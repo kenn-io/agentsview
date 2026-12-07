@@ -24,6 +24,10 @@ var (
 	ErrNotFound      = errors.New("raw sync object not found")
 	ErrConflict      = errors.New("raw sync conflict")
 	ErrMissingObject = errors.New("raw sync manifest references missing object")
+
+	// ErrCanonicalTooLarge is the ErrInvalid failure for a canonical manifest
+	// over ManifestLimits.MaxCanonicalBytes, and no other.
+	ErrCanonicalTooLarge = fmt.Errorf("%w", ErrInvalid)
 )
 
 const (
@@ -111,7 +115,7 @@ type ManifestLimits struct {
 func DefaultManifestLimits() ManifestLimits {
 	return ManifestLimits{
 		MaxCanonicalBytes: 1 << 20,
-		MaxEntries:        4096,
+		MaxEntries:        parser.RawCaptureMaxEntries,
 		MaxObjects:        16384,
 		MaxPathBytes:      4096,
 		MaxFileBytes:      16 << 30,
@@ -236,7 +240,7 @@ func ValidateAndCanonicalize(
 	encoded = append(encoded, '\n')
 	if len(encoded) > limits.MaxCanonicalBytes {
 		return CanonicalManifest{}, fmt.Errorf(
-			"%w: canonical manifest exceeds %d bytes", ErrInvalid, limits.MaxCanonicalBytes,
+			"%w: canonical manifest exceeds %d bytes", ErrCanonicalTooLarge, limits.MaxCanonicalBytes,
 		)
 	}
 	digest := sha256.Sum256(encoded)
@@ -391,14 +395,20 @@ func validateSourceKey(value string) error {
 }
 
 func validateEntries(manifest Manifest, limits ManifestLimits) ([]ObjectRef, error) {
-	if len(manifest.Entries) > limits.MaxEntries {
+	return ValidateEntryBatch(manifest.Entries, limits)
+}
+
+// ValidateEntryBatch checks the structural and object constraints for a set of
+// entries selected from one or more validated manifests.
+func ValidateEntryBatch(entries []Entry, limits ManifestLimits) ([]ObjectRef, error) {
+	if len(entries) > limits.MaxEntries {
 		return nil, fmt.Errorf("%w: manifest entry limit exceeded", ErrInvalid)
 	}
 	byDigest := make(map[string]ObjectRef)
-	filePaths := make(map[string]string, len(manifest.Entries))
+	filePaths := make(map[string]string, len(entries))
 	directoryPaths := make(map[string]string)
 	objectCount := 0
-	for _, entry := range manifest.Entries {
+	for _, entry := range entries {
 		if err := validateEntryPath(entry.Path, limits.MaxPathBytes); err != nil {
 			return nil, err
 		}

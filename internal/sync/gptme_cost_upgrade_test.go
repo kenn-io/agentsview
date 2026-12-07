@@ -13,6 +13,7 @@ import (
 )
 
 func TestGptmeCostUpgradeReparsesUnchangedSource(t *testing.T) {
+	t.Parallel()
 	const (
 		sessionID       = "gptme:2026-10-20-provider-cost"
 		previousVersion = 140

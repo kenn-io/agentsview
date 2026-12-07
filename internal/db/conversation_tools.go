@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"go.kenn.io/agentsview/internal/export"
 )
 
 // ConversationToolSummary describes what a session's tool calls did, without
@@ -115,6 +117,7 @@ func journalConversationToolSessionTx(tx transactionQueries, sessionID string) e
 //   - the classification of a call's result, which is written later. A
 //     write that rebuilds tool call rows journals the session itself
 //     (journalConversationToolSessionTx);
+//   - repository evidence saved after the transcript;
 //   - its start and end, which clip measured time;
 //   - the start, end and existence of a subagent session, which time the
 //     parent's delegating call;
@@ -163,6 +166,8 @@ func conversationToolTriggersSQL() string {
 		changed("started_at", "ended_at")+" AND "+active, journalParents("NEW.id"))
 	trigger("conversation_tool_call_outcome", "UPDATE OF observed_outcome ON tool_calls",
 		changed("observed_outcome")+" AND "+active, journal("NEW.session_id"))
+	trigger("conversation_tool_call_touches", "UPDATE OF repository_touches ON tool_calls",
+		changed("repository_touches")+" AND "+active, journal("NEW.session_id"))
 	// The usage policy can settle a stored session without rewriting it. The
 	// session's change row is created by its first session change.
 	trigger("conversation_tool_session_gap_insert", "INSERT ON conversation_session_changes",
@@ -178,9 +183,12 @@ func conversationToolTriggersSQL() string {
 
 // ensureConversationToolSchema installs the tool change journal and, on an
 // active archive that predates it, journals the sessions already stored.
-func ensureConversationToolSchema(ctx context.Context, tx *sql.Tx) error {
+func ensureConversationToolSchema(ctx context.Context, tx *sql.Tx, deferBackfills bool) error {
 	if _, err := tx.ExecContext(ctx, conversationToolSchemaSQL); err != nil {
 		return err
+	}
+	if deferBackfills {
+		return nil
 	}
 	active, err := conversationExportActiveTx(contextTransaction{ctx: ctx, tx: tx})
 	if err != nil || !active {
@@ -229,7 +237,7 @@ func requireConversationToolSchema(ctx context.Context, tx *sql.Tx) error {
 // summary change from the stored calls. A session under the usage storage
 // policy keeps its gap and gets no summary: its calls were removed, so their
 // absence is not a count of zero.
-func attachConversationToolSummaries(ctx context.Context, tx *sql.Tx, changes []ConversationChange, now time.Time) error {
+func attachConversationToolSummaries(ctx context.Context, tx *sql.Tx, changes []ConversationChange, now time.Time, repositories bool) error {
 	var ids []string
 	for _, change := range changes {
 		if change.Type == conversationToolChangeType && !change.Deleted && change.Gap == "" {
@@ -264,12 +272,19 @@ func attachConversationToolSummaries(ctx context.Context, tx *sql.Tx, changes []
 		outcome string
 	}
 	calls := make(map[string][]call, len(ids))
+	refsBySession := make(map[string][]export.ProjectReference)
+	seen := make(map[string]map[string]bool)
+	touchColumn, order := "NULL", ""
+	if repositories {
+		touchColumn = "tc.repository_touches"
+		order = " ORDER BY " + repositoryTouchOrderSQL("tc")
+	}
 	rows, err = tx.QueryContext(ctx, `SELECT tc.session_id,tc.category,TRIM(COALESCE(tc.skill_name,'')),COALESCE(tc.observed_outcome,''),
-		 tc.subagent_session_id,`+toolExecutionStartedSQL+`,`+toolExecutionCompletedSQL+`,s_sub.started_at,s_sub.ended_at
+		 tc.subagent_session_id,`+toolExecutionStartedSQL+`,`+toolExecutionCompletedSQL+`,s_sub.started_at,s_sub.ended_at,`+touchColumn+`
 		FROM tool_calls tc
 		JOIN messages m ON m.id = tc.message_id
 		LEFT JOIN sessions s_sub ON s_sub.id = tc.subagent_session_id
-		WHERE tc.session_id IN (SELECT value FROM json_each(?))`, string(encoded))
+		WHERE tc.session_id IN (SELECT value FROM json_each(?))`+order, string(encoded))
 	if err != nil {
 		return fmt.Errorf("reading session tool calls: %w", err)
 	}
@@ -277,9 +292,9 @@ func attachConversationToolSummaries(ctx context.Context, tx *sql.Tx, changes []
 	for rows.Next() {
 		var c call
 		var sessionID, skill string
-		var executionStart, executionEnd, subagentStart, subagentEnd sql.NullString
+		var executionStart, executionEnd, subagentStart, subagentEnd, touches sql.NullString
 		if err := rows.Scan(&sessionID, &c.row.Category, &skill, &c.outcome, &c.row.SubagentSessionID,
-			&executionStart, &executionEnd, &subagentStart, &subagentEnd); err != nil {
+			&executionStart, &executionEnd, &subagentStart, &subagentEnd, &touches); err != nil {
 			return err
 		}
 		if skill != "" {
@@ -288,6 +303,22 @@ func attachConversationToolSummaries(ctx context.Context, tx *sql.Tx, changes []
 		c.row.ExecutionStart, c.row.ExecutionEnd = executionStart.String, executionEnd.String
 		c.row.SubagentStart, c.row.SubagentEnd = subagentStart.String, subagentEnd.String
 		calls[sessionID] = append(calls[sessionID], c)
+		if touches.Valid {
+			refs, err := decodeArtifactRepositoryTouches(touches.String)
+			if err != nil {
+				return err
+			}
+			if seen[sessionID] == nil {
+				seen[sessionID] = map[string]bool{}
+			}
+			for _, ref := range refs {
+				if ref.Identity == nil || seen[sessionID][ref.Identity.Key] {
+					continue
+				}
+				seen[sessionID][ref.Identity.Key] = true
+				refsBySession[sessionID] = append(refsBySession[sessionID], ref)
+			}
+		}
 	}
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return err
@@ -339,6 +370,9 @@ func attachConversationToolSummaries(ctx context.Context, tx *sql.Tx, changes []
 		}
 		slices.SortFunc(summary.Skills, func(a, b ConversationSkillUse) int { return strings.Compare(a.Name, b.Name) })
 		change.ToolSummary = summary
+		if repositories {
+			change.Repositories = append([]export.ProjectReference{}, refsBySession[change.SessionID]...)
+		}
 	}
 	return nil
 }

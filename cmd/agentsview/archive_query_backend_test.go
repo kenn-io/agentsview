@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -51,46 +52,61 @@ func TestDaemonArchiveQueryBackendDefaultsMappedLocalTimezone(t *testing.T) {
 	assert.Equal(t, "2026-03-09", queries[1].Get("date"))
 }
 
-func TestResolveArchiveQueryBackendNoSyncStartsNoSyncDaemon(t *testing.T) {
-	testDataDir(t)
+func TestResolveArchiveQueryBackendNoSyncStartsCollectingDaemon(t *testing.T) {
+	dataDir := testDataDir(t)
 	var started bool
 	stubStartBackgroundServeForTransport(t, func(
 		_ context.Context, cfg *config.Config, _ time.Duration, _ bool,
 	) (*DaemonRuntime, error) {
 		started = true
-		assert.True(t, cfg.NoSync)
+		assert.False(t, cfg.NoSync)
+		assert.True(t, cfg.SkipInitialSync)
 		return &DaemonRuntime{Host: "127.0.0.1", Port: 12345}, nil
 	})
 
-	backend := resolveTestArchiveQueryBackend(t, defaultArchiveQueryPolicy(
+	backend, cleanup, err := resolveArchiveQueryBackendWithConfig(t.Context(), config.Config{DataDir: dataDir, DBPath: filepath.Join(dataDir, "sessions.db"), NoSync: true}, defaultArchiveQueryPolicy(
 		func(p *archiveQueryPolicy) { p.NoSync = true },
 	))
+	require.NoError(t, err)
+	t.Cleanup(cleanup)
 	assert.True(t, started)
 	assert.IsType(t, daemonArchiveQueryBackend{}, backend)
 }
 
 func TestResolveArchiveQueryBackendRefusesReadOnlyDaemonForFreshQueries(t *testing.T) {
-	dataDir := testDataDir(t)
+	for _, tc := range []struct {
+		name      string
+		autoStart bool
+	}{
+		{name: "without autostart", autoStart: false},
+		{name: "with autostart", autoStart: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dataDir := testDataDir(t)
 
-	var called bool
-	ts := sessionUsageRuntimeServer(t, func(
-		w http.ResponseWriter, r *http.Request,
-	) {
-		called = true
-		w.WriteHeader(http.StatusInternalServerError)
-	})
-	registerTestRuntime(t, dataDir, ts.URL, true)
+			var called bool
+			ts := sessionUsageRuntimeServer(t, func(
+				w http.ResponseWriter, r *http.Request,
+			) {
+				called = true
+				w.WriteHeader(http.StatusInternalServerError)
+			})
+			registerTestRuntime(t, dataDir, ts.URL, true)
 
-	_, cleanup, err := resolveArchiveQueryBackend(
-		t.Context(), defaultArchiveQueryPolicy(nil),
-	)
-	if cleanup != nil {
-		t.Cleanup(cleanup)
+			_, cleanup, err := resolveArchiveQueryBackend(
+				t.Context(), defaultArchiveQueryPolicy(func(p *archiveQueryPolicy) {
+					p.AutoStart = tc.autoStart
+				}),
+			)
+			if cleanup != nil {
+				t.Cleanup(cleanup)
+			}
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "read-only")
+			assert.NotContains(t, err.Error(), "--pg")
+			assert.False(t, called)
+		})
 	}
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "read-only")
-	assert.NotContains(t, err.Error(), "--pg")
-	assert.False(t, called)
 }
 
 func TestResolveArchiveQueryBackendUsesGeneratedAutostartToken(t *testing.T) {
@@ -233,13 +249,18 @@ func TestLocalSessionUsageRefreshesSubagentTranscripts(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, unsynced)
 
-	out, _, err := backend.SessionUsage(
-		ctx, sessionUsageQuery{SessionID: "parent-uuid"})
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, "INSERT INTO stats(key, value) VALUES ('scoped_upgrade_pending', 1)")
+		return err
+	}))
+	out, _, err := backend.SessionUsage(ctx, sessionUsageQuery{SessionID: "parent-uuid"})
 	require.NoError(t, err)
 	require.NotNil(t, out)
 	assert.Equal(t, 1, out.SubagentCount,
 		"the new subagent transcript must be ingested before the query")
-
+	pending, err := database.ScopedUpgradePending(ctx)
+	require.NoError(t, err)
+	assert.True(t, pending, "a per-session refresh must not clear the full-pass freshness marker")
 	child, err := database.GetSession(ctx, "agent-worker1")
 	require.NoError(t, err)
 	require.NotNil(t, child, "subagent session was not synced")
@@ -279,10 +300,38 @@ func TestLocalSessionUsageStaleArchiveReturnsStoredUsage(t *testing.T) {
 		assert.Equal(t, tokenUseExitErr, code)
 	})
 	assert.NotContains(t, retryStderr, "session not found")
-	out, _, err := backend.SessionUsage(t.Context(), sessionUsageQuery{SessionID: "saved", NoSync: true})
-	require.NoError(t, err)
-	require.NotNil(t, out)
-	assert.False(t, out.RefreshIncomplete)
+	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), "INSERT INTO stats(key, value) VALUES ('scoped_upgrade_pending', 1)")
+		return err
+	}))
+	stderr = captureStderr(t, func() {
+		out, _, err := backend.SessionUsage(t.Context(), sessionUsageQuery{SessionID: "saved", NoSync: true})
+		require.NoError(t, err)
+		require.NotNil(t, out)
+		assert.False(t, out.RefreshIncomplete)
+	})
+	assert.Contains(t, stderr, apiclient.ArchiveStaleWarning)
+}
+
+func TestLocalDailyUsageWarnsForScopedUpgrade(t *testing.T) {
+	database := dbtest.OpenTestDB(t)
+	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(),
+			"INSERT INTO stats(key, value) VALUES ('scoped_upgrade_pending', 1)",
+		)
+		return err
+	}))
+	backend := localArchiveQueryBackend{
+		database:      database,
+		offline:       true,
+		skipFreshData: true,
+	}
+
+	stderr := captureStderr(t, func() {
+		_, err := backend.DailyUsage(t.Context(), dailyUsageQuery{NoDefaultRange: true})
+		require.NoError(t, err)
+	})
+	assert.Contains(t, stderr, apiclient.ArchiveStaleWarning)
 }
 
 func TestLocalSessionUsageReportsNotFoundWhenStale(t *testing.T) {

@@ -13,8 +13,10 @@ vi.mock("../../api/client.js", () => ({
 
 import { friction } from "../../stores/friction.svelte.js";
 import { router } from "../../stores/router.svelte.js";
+import { settings } from "../../stores/settings.svelte.js";
 import { sync } from "../../stores/sync.svelte.js";
 import { ui } from "../../stores/ui.svelte.js";
+import { getServerUrl, SERVER_URL_KEY, setServerUrl } from "../../api/runtime.js";
 // @ts-ignore
 import FrictionPage from "./FrictionPage.svelte";
 
@@ -648,16 +650,215 @@ describe("FrictionPage", () => {
     expect(text).not.toContain("Build now");
   });
 
-  it("explains that the Friction Log is off when the server does not build digests", async () => {
-    sync.serverVersion = version({ friction_available: false, friction_build_allowed: false });
-    friction.dates = [];
-    friction.selectedDate = null;
-    friction.digest = null;
-    await render();
-    const text = document.body.textContent ?? "";
-    expect(text).toContain("Friction Log is off on this server");
-    expect(text).toContain("[friction] enabled = true");
-    expect(text).not.toContain("No friction digests yet");
+  describe("Friction Log off", () => {
+    function turnOnButton() {
+      return Array.from(document.querySelectorAll("button")).find(
+        (b) => b.textContent?.trim() === "Turn on",
+      );
+    }
+
+    beforeEach(() => {
+      sync.serverVersion = version({
+        friction_available: false,
+        friction_build_allowed: false,
+        friction_can_enable: true,
+      });
+      friction.dates = [];
+      friction.selectedDate = null;
+      friction.digest = null;
+      settings.restartSupported = true;
+    });
+
+    afterEach(() => {
+      settings.frictionEnableServer = null;
+      settings.restarting = false;
+      settings.restartSupported = false;
+      settings.restartFailed = false;
+      settings.restartError = null;
+      settings.saveError = null;
+    });
+
+    it.each([true, false])("shows the off state when enabling is %s", async (canEnable) => {
+      sync.serverVersion = version({
+        friction_available: false,
+        friction_build_allowed: false,
+        friction_can_enable: canEnable,
+      });
+      await render();
+      expect(document.body.textContent).toContain(
+        canEnable
+          ? "restarts AgentsView"
+          : "This AgentsView server can't turn on Friction Log from this page.",
+      );
+      if (!canEnable) {
+        expect(document.body.textContent).not.toContain("config.toml");
+        expect(document.body.textContent).not.toContain("restart the daemon");
+      }
+      expect(Boolean(turnOnButton())).toBe(canEnable);
+    });
+
+    it("waits for server information before showing the off-state description", async () => {
+      sync.serverVersion = null;
+      await render();
+      expect(document.body.textContent).toContain("Friction Log is off on this server");
+      expect(document.querySelector(".kit-empty-state__description")).toBeNull();
+      expect(turnOnButton()).toBeUndefined();
+    });
+
+    it("waits for a slow first save before offering restart recovery", async () => {
+      settings.restartSupported = false;
+      let finishSave!: () => void;
+      const save = vi.spyOn(settings, "save").mockImplementation(() => {
+        settings.saving = true;
+        return new Promise((resolve) => {
+          finishSave = () => {
+            settings.saving = false;
+            resolve(true);
+          };
+        });
+      });
+      const restart = vi.spyOn(settings, "restartDaemon").mockResolvedValue();
+      await render();
+      turnOnButton()!.click();
+      await tick();
+      expect(save).toHaveBeenCalledWith({ friction_enabled: true });
+      expect(document.body.textContent).not.toContain("Check connection");
+      expect(restart).not.toHaveBeenCalled();
+      finishSave();
+      await vi.waitFor(() => expect(restart).toHaveBeenCalledOnce());
+    });
+
+    it("does not restart another server when selection changes during save", async () => {
+      const originalServer = getServerUrl();
+      let finishSave!: (saved: boolean) => void;
+      vi.spyOn(settings, "save").mockReturnValue(
+        new Promise((resolve) => {
+          finishSave = resolve;
+        }),
+      );
+      const restart = vi.spyOn(settings, "restartDaemon").mockResolvedValue();
+      try {
+        setServerUrl("https://server-a.example.com");
+        await render();
+        turnOnButton()!.click();
+        setServerUrl("https://server-b.example.com");
+        finishSave(true);
+        await vi.waitFor(() =>
+          expect(restart).toHaveBeenCalledWith("https://server-a.example.com"),
+        );
+      } finally {
+        setServerUrl(originalServer);
+      }
+    });
+
+    it("shows a save error and does not restart", async () => {
+      vi.spyOn(settings, "save").mockImplementation(async () => {
+        settings.saveError = "Save failed";
+        return false;
+      });
+      const restart = vi.spyOn(settings, "restartDaemon");
+      await render();
+      turnOnButton()!.click();
+      await vi.waitFor(() =>
+        expect(document.querySelector('[role="alert"]')?.textContent).toContain("Save failed"),
+      );
+      expect(restart).not.toHaveBeenCalled();
+      expect(turnOnButton()).toBeDefined();
+    });
+
+    it("keeps restart recovery visible when refreshing the digest list fails", async () => {
+      let finishRestart!: () => void;
+      vi.spyOn(settings, "save").mockResolvedValue(true);
+      vi.spyOn(settings, "restartDaemon").mockImplementation(() => {
+        settings.restarting = true;
+        return new Promise((resolve) => {
+          finishRestart = resolve;
+        });
+      });
+      await render();
+      turnOnButton()!.click();
+      await vi.waitFor(() => expect(settings.restarting).toBe(true));
+      vi.mocked(friction.load).mockImplementation(async () => {
+        friction.loading.dates = true;
+      });
+      document
+        .querySelector<HTMLButtonElement>('button[aria-label="Refresh Friction Log"]')!
+        .click();
+      await tick();
+      expect(document.body.textContent).toContain("Restarting");
+      friction.loading.dates = false;
+      friction.errors.dates = "Network error";
+      settings.restarting = false;
+      settings.restartFailed = true;
+      finishRestart();
+      await tick();
+      expect(document.body.textContent).toContain("Check connection");
+      expect(document.body.textContent).not.toContain("agentsview serve status");
+    });
+
+    it("shows a refused restart after leaving and returning to Friction Log", async () => {
+      let refuseRestart!: () => void;
+      vi.spyOn(settings, "save").mockResolvedValue(true);
+      vi.spyOn(settings, "restartDaemon").mockImplementation(() => {
+        settings.restarting = true;
+        return new Promise((resolve) => {
+          refuseRestart = () => {
+            settings.restarting = false;
+            settings.restartFailed = true;
+            settings.restartError = "Address is in use";
+            resolve();
+          };
+        });
+      });
+      await render();
+      turnOnButton()!.click();
+      await vi.waitFor(() => expect(settings.restarting).toBe(true));
+      await unmount(component!);
+      component = undefined;
+      refuseRestart();
+      await render();
+      await vi.waitFor(() => expect(document.body.textContent).toContain("Address is in use"));
+      expect(document.body.textContent).toContain("Restart now");
+      expect(turnOnButton()).toBeUndefined();
+    });
+
+    it.each(["same tab", "another tab"])(
+      "hides recovery when %s selects a different server",
+      async (tab) => {
+        const originalServer = getServerUrl();
+        vi.spyOn(settings, "save").mockResolvedValue(true);
+        vi.spyOn(settings, "restartDaemon").mockImplementation(async () => {
+          settings.restartFailed = true;
+          settings.restartError = "Restart refused";
+        });
+        try {
+          await render();
+          turnOnButton()!.click();
+          await vi.waitFor(() => expect(document.body.textContent).toContain("Restart refused"));
+          if (tab === "same tab") setServerUrl("https://other.example");
+          else {
+            localStorage.setItem(SERVER_URL_KEY, "https://other.example");
+            window.dispatchEvent(new StorageEvent("storage", { key: SERVER_URL_KEY }));
+          }
+          await tick();
+          expect(document.body.textContent).not.toContain("Restart refused");
+          expect(turnOnButton()).toBeDefined();
+        } finally {
+          setServerUrl(originalServer);
+        }
+      },
+    );
+
+    it("offers connection recovery when restart is unsupported", async () => {
+      vi.spyOn(settings, "save").mockResolvedValue(true);
+      vi.spyOn(settings, "restartDaemon").mockImplementation(async () => {
+        settings.restartSupported = false;
+      });
+      await render();
+      turnOnButton()!.click();
+      await vi.waitFor(() => expect(document.body.textContent).toContain("Check connection"));
+      expect(turnOnButton()).toBeUndefined();
+    });
   });
 
   it("still shows stored digests when the server no longer builds them", async () => {

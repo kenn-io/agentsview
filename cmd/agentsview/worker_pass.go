@@ -259,6 +259,9 @@ func workerWritePassLocked(
 	mode string,
 	onLine func(workerLine),
 ) (workerResult, error) {
+	if err := prepareScopedConversationExport(ctx, database); err != nil {
+		log.Printf("prepare conversation export: %v", err)
+	}
 	if err := closeWriterForPass(recoveryCtx, database, mode+" pass"); err != nil {
 		return workerResult{}, fmt.Errorf("%w: %w", errWorkerHandoff, err)
 	}
@@ -278,7 +281,14 @@ func workerWritePassLocked(
 	}
 
 	request := syncWorkerRequest{Mode: mode, LinksPending: engine.PendingSubagentLinksExclusive()}
-	result, workerErr := launchSyncWorker(ctx, cfg, request, onLine)
+	result, workerErr := launchSyncWorker(ctx, cfg, request, func(line workerLine) {
+		if line.SessionsChanged {
+			engine.NotifySessionsChanged()
+		}
+		if onLine != nil {
+			onLine(line)
+		}
+	})
 	if result.Stats != nil {
 		if (mode == "sync" || mode == "audit") && result.LinkStateKnown {
 			engine.SetSubagentLinkRetryExclusive(result.Stats.LinksPending)
@@ -307,6 +317,9 @@ func workerWritePassLocked(
 		database.ReopenWriter,
 	); err != nil {
 		return result, err
+	}
+	if err := database.QueueToolIndexRepair(recoveryCtx); err != nil {
+		log.Printf("queue tool search index repair: %v", err)
 	}
 	// Any worker that actually launched may have rewritten the durable skip
 	// cache (new entries for synced files, deleted hash-qualified keys for
@@ -395,7 +408,7 @@ func launchSyncWorkerProcess(
 		)
 	}
 
-	cmd := exec.CommandContext(ctx, exe, syncWorkerChildArgs(os.Args[1:], request)...)
+	cmd := exec.CommandContext(ctx, exe, syncWorkerChildArgs(os.Args[1:], request)...) //nolint:forbidigo // the child writes diagnostics to the parent's console; a hidden console of its own could keep them out of a foreground terminal
 	// Config forwarding mirrors startServeBackgroundProcess: the child inherits
 	// the parent environment (per-agent dir overrides, AGENTSVIEW_* vars), plus
 	// the worker marker and the resolved data dir. syncWorkerChildArgs forwards

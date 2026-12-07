@@ -115,10 +115,15 @@ After subscribing to changes, the HTTP `/api/v1/events` stream sends
 `events_ready` on every connection. If you want updates for specific sessions on
 the same stream, you can repeat the `session` query parameter. For each one, the
 stream sends `session_ready` and `session.timing`, or `session_missing` if the
-initial lookup finds that the session does not exist or cannot be resolved. When
-you reconnect, the stream sends the readiness events again. To receive the
-changed session and message records themselves with a cursor for resuming, use
-the [change stream](/docs/conversation-export/#follow-changes-live).
+initial lookup finds that the session does not exist or cannot be resolved. The
+nonempty `session_ready` and `session_updated` SSE IDs use `v1:` followed by an
+opaque hash that changes when the session state or a direct child changes. An
+empty ID means the state could not be read. A session that becomes unresolved
+also gets `session_missing` and is no longer watched until the client
+reconnects. When you reconnect, the stream sends the readiness events again. To
+receive the changed session and message records themselves with a cursor for
+resuming, use the
+[change stream](/docs/conversation-export/#follow-changes-live).
 
 The web UI and generated API clients fetch filter options from these shared
 metadata endpoints:
@@ -572,7 +577,9 @@ Contract:
   ID must be a single path segment with reserved characters percent-encoded.
   Anything else is logged to the desktop log and ignored.
 - Pass an optional `?msg=<ordinal>` or `?msg=last` query to scroll to that
-  message. The app drops other query parameters.
+  message. The app drops other query parameters. An ordinal identifies a
+  position, so a transcript rewrite can make an existing link open a different
+  message.
 - If the app is already running, it focuses its window and navigates to the
   session. Otherwise, it launches and opens the session once its backend is
   ready. On Windows and Linux, a second launch forwards its URL to the running
@@ -656,9 +663,10 @@ one `SessionDetail` back, the CLI never picks one arbitrarily.
 
 Because the ambiguity check runs after the sync engine finishes, the file has
 already been parsed and every candidate session is written to the local
-archive. Re-run `session sync <id>` with the specific session you want. The
-`<id>` form resolves the file path from the archive, so it only works for
-sessions already stored there.
+archive. Re-run `session sync <id>` with the specific session you want. For
+Codex, an ID prefixed with `codex:` can find a session in configured source
+roots even before it is stored in the archive. Other session IDs resolve their
+file paths from the archive and must already be stored there.
 
 - `session sync` uses a writable local daemon when one is running, or starts a
   detached daemon when no compatible daemon is running. It then proxies to
@@ -677,7 +685,15 @@ ______________________________________________________________________
 ### Pull request links
 
 Each session's `pr_links` field lists pull requests found in retained user
-prompts or structured transcript records:
+prompts, literal `gh pr` commands in shell tool calls, full PR URLs in
+child-agent prompts, or structured transcript records. Supported actions are
+`view`, `checkout` (including `co`), `edit`, `diff`, `checks`, `comment`,
+`review`, `ready`, `merge`, `close`, `reopen`, `update-branch`, `lock`,
+`unlock`, and `revert`. A command names its pull request by URL or number,
+with `-R` or `--repo` set to `owner/repo` or `host/owner/repo`.
+AgentsView recognizes supported command flags and literal commands wrapped by
+`command`, `env`, `timeout`, or a shell. A selector or repository from a
+variable or substitution is not indexed.
 
 ```json
 "pr_links": [
@@ -696,6 +712,38 @@ worked on it. Claude Code also includes `pr-link` entries in its transcripts.
 Because Claude Code records these links for the whole transcript, every session
 split from that transcript, such as a rewind's fork, carries them like its name
 and git branch.
+
+A number requires an explicit repository. `-R owner/repo` uses `github.com`,
+including on GitHub Enterprise installations. Use a full URL or `-R
+host/owner/repo` for another host. A command containing `GH_HOST` does not
+produce a hostless `-R` link. Transcript-only and usage-only archives do not
+retain tool inputs, so they cannot recover command or child-agent prompt links.
+
+Set `resolve_push_links = true` in `config.toml` to look up pull requests
+for successful pushes to existing GitHub branches. AgentsView sends repository
+and branch names to GitHub using `gh` and its token. A PR must be open at the
+timestamp on the message containing the shell call. Calls without a timestamp
+are skipped. If a PR opens later while the command is still running, that push
+stays unlinked.
+
+Only a `git push --porcelain` report can prove a branch update. A shell call
+is skipped when it runs a literal push alongside an `sh -c`, `bash -c`, or
+`zsh -c` script whose text cannot be read. Stored output is not split by
+command, so output from other opaque commands in the same call, such as
+`eval`, sourced scripts, or other executables, may still be read as a push
+report. Ordinary push output and commands with dynamic option arguments are
+skipped. Only `github.com` remotes are supported.
+For forks, lookup searches the fork and its parent. Failed lookups remain
+eligible for the next pass. Lookups run at startup and every ten minutes,
+processing up to 100 branches per pass. Each pass first retries the least
+recently attempted failed branch, then the oldest and newest untried pushes.
+It processes the remaining untried pushes oldest first, followed by other
+failed branches, newest push first. A failed pass logs how many branches await
+links and how many have failed a lookup.
+
+All transcript-only and usage-only archives omit the inputs and results
+needed to derive push links. Hosted raw projection does not perform lookups;
+replicas receive links from the local archive.
 
 To filter by pull request, use `session list --pr` or the `pr` query parameter.
 Pass `owner/repo` for any pull request in that repository, `owner/repo#123` for
@@ -782,6 +830,9 @@ Over HTTP, send `PUT /api/v1/sessions/{id}/parent` with
 `parent_session_id`: it rejects `relationship_type`, and links always record
 `subagent`.
 
+Launcher hooks send their start time in the `X-Launcher-Started-At` header so
+later parent edits take precedence. This header requires API version 46 or later.
+
 When a link is applied, the worker becomes a subagent of the launching session
 and the response reports `relationship_type` as `subagent`. The worker nests
 under that session in the sidebar, and `session usage` includes its cost in
@@ -798,6 +849,9 @@ the launcher's total. The response also includes `session_found` and `applied`.
   classification unchanged in the meantime.
 - The link is stored separately from the transcript and survives reparses and
   full resyncs. Mirrors receive the resulting parent on push.
+- Sync records the same link for a `codex exec` or `claude -p` run whose
+  starting shell call shows the run's session ID, unless the run already has
+  one; see [`agentsview agent setup`](/docs/commands/#agentsview-agent-setup).
 - A session cannot be its own parent, and any link that would make a session
   its own ancestor returns HTTP 400. Clearing an absent link succeeds without
   changing the session.
@@ -958,6 +1012,9 @@ Substring (the default) and regex modes also scan `tool_calls.input_json`,
 `--cursor` is rejected); see [Semantic Search](/docs/semantic-search/) for
 setup, scoring, and limitations.
 
+SQLite substring, regex, and terms searches, and hybrid multi-word keyword
+scans, stop after two minutes and release their reader connection.
+
 On SQLite, PostgreSQL, and ClickHouse, a default multi-word search that
 includes `messages` returns exact text matches first, then messages ordered by
 how many query words they contain, with that count in `matched_words`. Unquoted
@@ -979,7 +1036,9 @@ unit), along with the lineage fields `subordinate`, `relationship`,
 `parent_session_id`, and `is_sidechain`. `ordinal` stays the anchor for the
 exact matched message in every mode. Only the lineage fields use `omitempty`,
 so a missing key unambiguously means a top-level session with no lineage,
-whereas `ordinal_range` is never omitted, even at `[0, 0]`. `score` is the only
+whereas `ordinal_range` is never omitted, even at `[0, 0]`. A match on an
+archived system message, such as hook output, also carries `is_system: true`;
+the key is omitted for ordinary messages. `score` is the only
 field emitted exclusively by `--semantic` and `--hybrid`. Outside `--semantic`
 and `--hybrid`, `--scope` is rejected; in those modes it supersedes
 `--include-children`, and subagent, fork-typed, or parent-linked sessions are
@@ -1335,11 +1394,15 @@ subagent transcripts without waiting for startup ingestion, sending
 `POST /api/v1/sessions/sync`. If the refresh is refused or fails, the command
 returns archived totals with a warning and sets `refresh_incomplete: true` in
 JSON. While `GET /api/v1/sync/status` reports `startup_pending`,
-`archive_stale`, or `sync_pending`, a missing daemon ID returns a retry error;
-once all three are clear, it returns exit 2 without `--wait`.
+`archive_stale`, `upgrade_pending`, or `sync_pending`, a missing daemon ID
+returns a retry error; once all four are clear, it returns exit 2 without
+`--wait`. A scoped parser upgrade can keep saved usage readable while the status
+remains pending until a successful authoritative pass clears the marker.
 
 Pass `--wait` to give HTTP lookup, ingestion, and refresh a shared 30-second
-budget after daemon discovery. When startup is deferred, combined usage
+budget after daemon discovery. While a scoped upgrade reports progress, each
+update extends the deadline by 30 seconds; the wait expires if progress stops.
+When startup is deferred, combined usage
 requests it once and keeps watching status if that request fails, without
 starting an archive rebuild. Once startup and rebuild are clear, a known
 session may refresh while catch-up is pending, and a missing ID is looked up
@@ -1353,20 +1416,30 @@ still absent while work remains pending returns a retry error.
 Daemon API 15 adds `sync_pending`, which stays true while ingestion catches up
 after an idle period, so older local clients must upgrade to interpret it. The
 field and catch-up warning clear when the pass finishes or fails, and failures
-are logged. Archive responses include `X-Agentsview-Archive-Stale: true` when a
-catch-up of changes held back by the background sync interval or an idle pause
-does not finish within the read's wait. A read within two minutes of another
-archive read starts no catch-up; the watcher keeps syncing at `sync_interval`
-during that time, so the read can miss up to that interval of changes. If an
-earlier read's catch-up is still running, the read shares its remaining wait
-and is marked stale if that wait runs out. Otherwise, it answers at once and is
-not marked stale. A required parser rebuild sets the stale header
-independently.
+are logged. API 31 adds `upgrade_pending` for scoped parser freshness and
+`writes_paused` for an active writer handoff. An incomplete upgrade keeps the
+freshness warning after writes resume. `archive_stale` remains the full-rebuild
+signal. Archive-data API responses include `X-Agentsview-Archive-Stale: true`
+when a catch-up of changes held back by the background sync interval or an
+idle pause does not finish within the read's wait. A read within two minutes
+of another archive read starts no catch-up; the watcher keeps syncing at
+`sync_interval` during that time, so the read can miss up to that interval
+of changes. If an earlier read's catch-up is still running, the read shares
+its remaining wait and is marked stale if that wait runs out. Otherwise, it
+answers at once and is not marked stale. A required parser rebuild sets the
+stale header independently. API 44 adds `collection_off` to sync status and
+`X-Agentsview-Not-Collecting: true` when local session collection is off. The
+header marks GET requests to `/sessions`, `/sessions/*`, `/session-stats`,
+`/session-ids/resolve`, `/recent-edits`, `/search`, and `/search/*`, and POST
+requests to `/commits/sessions` (all under `/api/v1`). Newer sessions may be
+missing from those results. An older explicit `--server` target may omit the
+header even when collection is off.
 
 With HTTP `--own-only`, the CLI reads usage from the archive and, if you pass
-`--wait`, can start deferred ingestion. HTTP `--no-sync` reads the archive and
-never starts source sync. If the wait fails, the command warns and sets
-`wait_incomplete: true` in JSON without marking a refresh. Direct and
+`--wait`, can start deferred ingestion. HTTP `--no-sync` reads the archive
+without requesting source sync. A daemon started by the query collects sessions
+in the background when source sync is enabled. If the wait fails, the command
+warns and sets `wait_incomplete: true` in JSON without marking a refresh. Direct and
 PostgreSQL reads do not wait for a daemon. HTTP archive-only waits require
 daemon API 15, and waits that refresh require API 26; upgrade or restart an
 older server, and upgrade the client for a newer server API. Direct mode still
@@ -1385,8 +1458,8 @@ This keeps the full subagent rollup and the exit codes above; combine it with
 `--own-only` only when you want to exclude subagents. Local and remote HTTP
 queries skip the sync request, so recent usage appears after the watcher or a
 separate sync indexes it, while PostgreSQL reads already use archived data. The
-local `--no-sync` path requires a compatible daemon and starts one with source
-synchronization disabled if needed. With `AGENTSVIEW_NO_DAEMON=1`, it requires
+local `--no-sync` path requires a compatible daemon and can start one that
+collects in the background. With `AGENTSVIEW_NO_DAEMON=1`, the lookup requires
 an existing compatible daemon.
 
 `session usage` uses a writable local daemon when one is running, or starts a
@@ -1456,7 +1529,7 @@ Response excerpt:
 
 ```json
 {
-  "schema_version": 8,
+  "schema_version": 9,
   "report_id": "v1.eyJ2IjoxLC4uLn0.signature",
   "sessions_total": 18,
   "sessions_next_cursor": "v1.eyJvZmZzZXQiOjIwMH0.signature",
@@ -1666,61 +1739,38 @@ payloads.
 ## Commit lookups
 
 Use `GET /api/v1/sessions/{id}/commits` to fetch `{"commits": [...]}` for one
-session, or `POST /api/v1/commits/sessions` with `{"shas": ["abc1234"]}` to get
+session, or `POST /api/v1/commits/sessions` with
+`{"shas": ["abc1234"], "origin": "github.com/owner/repo"}` to get
 `{"commits": [{"sha": "abc1234", "links": [...]}]}` in request order. Send 1 to
 200 hexadecimal SHAs or prefixes of 7 to 64 characters. Queries are
 case-insensitive, unknown SHAs return empty `links`, and invalid SHAs or array
-lengths return HTTP 400. PostgreSQL and ClickHouse replicas answer transcript
-and trailer link lookups after a push from a version that stores commit links,
-while hosted PostgreSQL returns HTTP 501.
+lengths return HTTP 400. The optional `origin` field restricts results to links
+recorded for that repository remote; pass any Git remote URL or normalized
+`host/owner/repo` value (credentials and `.git` suffixes are normalized away,
+and local paths or invalid remotes return HTTP 400). PostgreSQL and ClickHouse
+replicas answer transcript and trailer link lookups after a push from a version
+that stores commit links, while hosted PostgreSQL returns HTTP 501.
 
-Each link includes `session_id`, the recorded `sha`, `branch`, `subject`,
-`repository`, `message_ordinal`, `call_index`, `tool_use_id`, `committed_at`,
-and `source`. For `source: "transcript"`, `committed_at` is the tool call's
-message time. The `sha` matches what Git printed (usually a short prefix), and
-full SHAs match stored prefixes. `turn` contains `heuristic: false` along with
-the `ordinal` and `text` of the last nonempty, non-system user prompt before
-the commit call. Tool-result messages are excluded, text is capped at 2,000
-UTF-8 bytes, and `turn` is omitted if no eligible prompt exists.
+Every stored commit link carries a full 40-character SHA-1 or 64-character
+SHA-256 commit ID recorded from `Agent-Session` Git commit trailers. Full-SHA
+queries match stored SHAs by exact equality; shorter prefix queries match
+stored full SHAs that start with that prefix. Each link includes `session_id`,
+the full `sha`, `branch`, `subject`, `repository`, optional normalized `origin`
+(omitted when the repository has no network remote), `message_ordinal`,
+`call_index`, `tool_use_id`, `committed_at`, and `source`. `turn` contains
+`heuristic: true` along with the `ordinal` and `text` of the last nonempty,
+non-system user prompt at or before commit time within the activity window.
+Tool-result messages are excluded, text is capped at 2,000 UTF-8 bytes, and
+`turn` is omitted if no eligible prompt exists.
 
 Links pointing to trashed or permanently deleted sessions carry `missing: true`
 and omit `turn`; restoring a trashed session restores its turn. Every candidate
-link carries `ambiguous: true` when the matched SHAs cannot all refer to the
-same commit. The same SHA recorded by several sessions, or a short SHA paired
-with its full SHA, stays unambiguous.
+link carries `ambiguous: true` when a prefix query matches more than one
+distinct full SHA. The same full SHA recorded by several sessions stays
+unambiguous.
 
-Sessions permanently deleted before this release have no transcript links
-because their stored tool calls are already gone.
-
-To build a transcript link, AgentsView requires a `git commit` invocation
-(allowing Git global options) and Git's commit summary containing a 7- to
-64-character SHA in the call's stored output. Quiet commits and summaries with
-shorter SHAs create no link. Older Codex commands stored as argument arrays
-support direct Git calls as well as scripts passed to `sh`, `bash`, or `zsh`
-with `-c` or `-lc`. Codex output received in a later `write_stdin` poll links
-back to the original commit call when its process ID matches; polls without an
-originating commit call produce no links.
-
-Code-mode scripts with a single tool call and a fixed command literal can link
-commits even when output has no process ID, though command literals containing
-`${` produce no links. A single-call `write_stdin` script can also poll an
-earlier commit execution without an output process ID. Scripts with multiple
-tool calls cannot start new commit links because their output and working
-directories cannot be assigned to a single execution. Their polls require an
-output process ID matching an earlier commit call. Each session records a SHA
-once, at its first matching call. Decorated log lines are excluded. As a known
-limitation, a custom log format that prints one bare ref in the same shape as a
-commit summary can still create a link when the call also invokes `git commit`.
-
-Repository paths come from the tool's `workdir` or `cwd`, or fall back to the
-session's working directory. The last `cd` before the first commit invocation
-adjusts that base, and `git -C` overrides it. Relative paths join onto the base
-using the transcript's path style, while `~` paths stay literal. Any `cd` after
-that invocation is ignored, and a single shell execution committing in two
-repositories records the first directory for both commits.
-
-Archives configured with `archive_content = "transcripts"` keep trailer links
-but not transcript links; `"usage"` archives keep neither.
+Archives configured with `archive_content = "full"` or `"transcripts"` keep
+trailer links; `"usage"` archives keep none.
 
 ### Git trailer links
 
@@ -1763,7 +1813,3 @@ eligible prompt means no turn. A squash commit made hours after the session
 went quiet therefore has no suggested turn. Rebased commits use their preserved
 author time. This time rule adapts
 [Pando's fallback](https://github.com/backnotprop/pando/blob/80c8f91f3c445b080d49a95d7600ca6a348e9828/worker/src/understand/lookups.ts).
-A transcript link for the same session takes precedence when its SHA is a
-prefix of the trailer SHA, including a full SHA match. Git prints a short SHA
-that uniquely identifies the commit when it is made. Other sessions' trailer
-links stay visible.

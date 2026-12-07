@@ -329,12 +329,14 @@ func snapshotSplitSession(t *testing.T, database *db.DB, sessionID string) split
 // file stores, for cumulative and additive run shapes. Usage-only
 // archives drop most user rows, so they must match too.
 func TestClaudeIncrementalSplitMatchesFullParse(t *testing.T) {
+	t.Parallel()
 	archives := []config.ArchiveContent{
 		config.ArchiveContentFull, config.ArchiveContentUsage,
 	}
 	for _, archive := range archives {
 		for name, shape := range claudeSplitShapes {
 			t.Run(string(archive)+"/"+name, func(t *testing.T) {
+				t.Parallel()
 				testClaudeSplitMatchesFullParse(t, archive, shape.lines, shape.splitAfter)
 			})
 		}
@@ -390,6 +392,7 @@ func testClaudeSplitMatchesFullParse(
 // a sync that lands inside one assistant response must not re-parse the
 // whole transcript to finish it.
 func TestClaudeIncrementalSplitReparsesOnlyTheOpenRun(t *testing.T) {
+	t.Parallel()
 	counter := &claudeFullParseCounter{inner: claudeSplitFactory(t)}
 	env, dir := newClaudeSplitTestEnv(t, counter, config.ArchiveContentFull)
 
@@ -422,6 +425,7 @@ func TestClaudeIncrementalSplitReparsesOnlyTheOpenRun(t *testing.T) {
 // and parent, which chain from the stored tail, so the check passes and
 // the sync still re-parses only the open run.
 func TestClaudeIncrementalSplitStaysOnRunInDAGSession(t *testing.T) {
+	t.Parallel()
 	counter := &claudeFullParseCounter{inner: claudeSplitFactory(t)}
 	env, dir := newClaudeSplitTestEnv(t, counter, config.ArchiveContentFull)
 
@@ -458,6 +462,7 @@ func TestClaudeIncrementalSplitStaysOnRunInDAGSession(t *testing.T) {
 // tool_result sits between them, so the full parser keeps them apart and
 // the sync must append without re-parsing the whole transcript.
 func TestClaudeIncrementalSameIDAfterToolResultAppends(t *testing.T) {
+	t.Parallel()
 	counter := &claudeFullParseCounter{inner: claudeSplitFactory(t)}
 	env, dir := newClaudeSplitTestEnv(t, counter, config.ArchiveContentFull)
 
@@ -487,6 +492,7 @@ func TestClaudeIncrementalSameIDAfterToolResultAppends(t *testing.T) {
 // a split response rewrites only the rows from the run onward: earlier
 // rows keep their row identity and their pins.
 func TestClaudeIncrementalSplitLeavesEarlierRowsInPlace(t *testing.T) {
+	t.Parallel()
 	counter := &claudeFullParseCounter{inner: claudeSplitFactory(t)}
 	env, dir := newClaudeSplitTestEnv(t, counter, config.ArchiveContentFull)
 
@@ -528,6 +534,7 @@ func TestClaudeIncrementalSplitLeavesEarlierRowsInPlace(t *testing.T) {
 // completed tool_use run advances the stored cursor, so later syncs of
 // the same file neither re-parse it nor leave it unarchived.
 func TestClaudeIncrementalToolUseRunIsNotReparsedEverySync(t *testing.T) {
+	t.Parallel()
 	counter := &claudeFullParseCounter{inner: claudeSplitFactory(t)}
 	env, dir := newClaudeSplitTestEnv(t, counter, config.ArchiveContentFull)
 
@@ -572,6 +579,7 @@ func TestClaudeIncrementalToolUseRunIsNotReparsedEverySync(t *testing.T) {
 // failure surfaces and leaves the stored rows alone instead of being
 // swallowed as a fallback.
 func TestClaudeIncrementalSplitPropagatesReParseFailure(t *testing.T) {
+	t.Parallel()
 	factory := &claudeIncrementalErrorFactory{
 		inner: claudeSplitFactory(t),
 		// Call 1 parses the appended window, call 2 re-parses the run.
@@ -598,4 +606,26 @@ func TestClaudeIncrementalSplitPropagatesReParseFailure(t *testing.T) {
 	require.Len(t, msgs, 2)
 	assert.Equal(t, "Hello", msgs[1].Content,
 		"a failed re-parse must not advance the stored run")
+}
+
+func TestClaudeIncrementalSplitBeyondWindowFallsBack(t *testing.T) {
+	t.Parallel()
+	counter := &claudeFullParseCounter{inner: claudeSplitFactory(t)}
+	env, dir := newClaudeSplitTestEnv(t, counter, config.ArchiveContentFull)
+	shape := claudeSplitShapes["cumulative_text"]
+	lines := append([]string(nil), shape.lines...)
+	large := strings.Repeat("x", parser.ClaudeSplitScanWindow+1)
+	lines[2] = strings.Replace(lines[2], "Hello", large, 1)
+	lines[3] = strings.Replace(lines[3], "Hello world", large+" done", 1)
+	path := filepath.Join(dir, "proj", "split-large.jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(t, os.WriteFile(path, []byte(strings.Join(lines[:shape.splitAfter], "\n")+"\n"), 0o644))
+	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
+	counter.full.Store(0)
+	appendClaudeSplitLines(t, path, lines[shape.splitAfter:]...)
+	require.NoError(t, env.engine.SyncPathsContext(t.Context(), []string{path}))
+	assert.Equal(t, int64(1), counter.full.Load())
+	msgs := fetchMessages(t, env.db, "split-large")
+	require.Len(t, msgs, 2)
+	assert.Equal(t, large+" done", msgs[1].Content)
 }

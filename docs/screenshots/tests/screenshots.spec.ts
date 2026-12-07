@@ -1683,12 +1683,12 @@ test.describe('Settings', () => {
 
   test('settings in Spanish', async ({ page }) => {
     await openSettings(page);
-    await openSettingsPanel(page, 'Language');
+    await openSettingsPanel(page, 'General');
     await page.locator('button[title="Interface language"]').click();
     await page.getByRole('option', { name: 'Español', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Configuración', exact: true }).first()).toBeVisible();
     await page.getByRole('navigation', { name: 'Configuración' })
-      .getByRole('button', { name: /^Idioma\b/ }).click();
+      .getByRole('button', { name: /^General\b/ }).click();
     await expect(page.locator('button[title="Idioma de la interfaz"]')).toHaveText('Español');
     await snap(page, 'settings-spanish');
   });
@@ -1719,6 +1719,7 @@ test.describe('Settings', () => {
       const settings = await response.json();
       for (const provider of settings.session_providers) {
         if (provider.id !== 'codex') continue;
+        provider.scan_dirs = ['~/.codex/sessions', '~/.codex/archived_sessions'];
         provider.dirs = ['~/.codex/sessions', '~/.codex-work/sessions'];
         provider.homes = ['~/.codex-work'];
       }
@@ -1730,7 +1731,7 @@ test.describe('Settings', () => {
       has: page.locator('.provider-name', { hasText: /^Codex$/ }),
     });
     await expect(card.getByRole('textbox', { name: 'New Codex home directory' })).toBeVisible();
-    await expect(card.locator('.provider-home')).toContainText('~/.codex-work');
+    await expect(card.locator('.provider-homes .provider-home')).toContainText('~/.codex-work');
     await snapEl(card, 'settings-agent-homes');
   });
 
@@ -1816,7 +1817,7 @@ test.describe('Settings', () => {
       });
     });
     await page.route(
-      '**/api/v1/embeddings/generations',
+      '**/api/v1/embeddings/generations?*',
       async (route) => {
         await route.fulfill({
           status: 200,
@@ -1841,7 +1842,7 @@ test.describe('Settings', () => {
     await openSettings(page);
     const embeddingsSection = await openSettingsPanel(
       page,
-      'Embeddings'
+      'Search by meaning'
     );
     await embeddingsSection.scrollIntoViewIfNeeded();
     await expect(

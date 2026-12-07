@@ -1,8 +1,12 @@
 package db
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json/v2"
+	"fmt"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -105,14 +109,7 @@ func TestConversationVisibleUpgradeRetainsIdentity(t *testing.T) {
 	require.NoError(t, d.Close())
 	// The shipped index has stored-text metadata only. Dialogue already exists
 	// in the message archive; upgrading must not need its original source file.
-	raw, err := sql.Open("sqlite3", path)
-	require.NoError(t, err)
-	_, err = raw.ExecContext(t.Context(), `DROP TRIGGER conversation_visible_revise;
-ALTER TABLE conversation_messages DROP COLUMN visible_digest;
-ALTER TABLE conversation_messages DROP COLUMN visible_text_bytes;
-ALTER TABLE conversation_messages DROP COLUMN visible_gap;`)
-	require.NoError(t, err)
-	require.NoError(t, raw.Close())
+	removeVisibleProjectionColumns(t, path)
 	reader, err := OpenReadOnly(t.Context(), path)
 	require.NoError(t, err)
 	_, err = reader.ExportConversationChanges(t.Context(), ConversationExportOptions{TextMode: "visible"})
@@ -136,6 +133,87 @@ ALTER TABLE conversation_messages DROP COLUMN visible_gap;`)
 	require.NoError(t, err)
 	require.NotNil(t, copiedBody.Text)
 	assert.Equal(t, "Archived dialogue", *copiedBody.Text)
+
+	legacy, err := os.ReadFile(path)
+	require.NoError(t, err)
+	for _, route := range []string{"changes", "session", "message"} {
+		for _, writable := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/writable=%t", route, writable), func(t *testing.T) {
+				ctx := t.Context()
+				copyPath := filepath.Join(t.TempDir(), "archive.db")
+				require.NoError(t, os.WriteFile(copyPath, legacy, 0o600))
+				d, err := OpenDaemonWithProgress(ctx, copyPath, config.ArchiveContentFull, nil)
+				require.NoError(t, err)
+				t.Cleanup(func() { assert.NoError(t, d.Close()) })
+				require.True(t, d.DeferredMaintenancePending())
+				reader, err := OpenReadOnly(ctx, copyPath)
+				require.NoError(t, err)
+				t.Cleanup(func() { assert.NoError(t, reader.Close()) })
+				target := reader
+				if writable {
+					target = d
+				}
+				switch route {
+				case "changes":
+					visible, err := target.ExportConversationChanges(ctx, ConversationExportOptions{TextMode: "visible"})
+					if !writable {
+						require.ErrorIs(t, err, ErrConversationInitializationRequired)
+						_, err = reader.ExportConversationChanges(ctx, ConversationExportOptions{})
+						require.NoError(t, err)
+						return
+					}
+					require.NoError(t, err)
+					require.Len(t, visible.Changes, 1)
+					change := visible.Changes[0]
+					assert.Equal(t, before.Changes[0].MessageID, change.MessageID)
+					assert.Empty(t, change.Gap)
+					digest := sha256.Sum256([]byte("Archived dialogue"))
+					assert.Equal(t, hex.EncodeToString(digest[:]), change.Digest)
+					assert.EqualValues(t, len("Archived dialogue"), change.TextBytes)
+					readVisible, err := reader.ExportConversationChanges(ctx, ConversationExportOptions{TextMode: "visible"})
+					require.NoError(t, err)
+					require.Len(t, readVisible.Changes, 1)
+					assert.Equal(t, change, readVisible.Changes[0])
+				case "session":
+					var records []any
+					err = target.ExportConversationSession(ctx, ConversationSessionOptions{SessionID: "chat", TextMode: "visible"}, func(record any) error {
+						records = append(records, record)
+						return nil
+					})
+					if !writable {
+						require.ErrorIs(t, err, ErrConversationInitializationRequired)
+						assert.Empty(t, records)
+						return
+					}
+					require.NoError(t, err)
+					require.Len(t, records, 4)
+					message, ok := records[1].(ConversationSessionChange)
+					require.True(t, ok)
+					assert.Equal(t, before.Changes[0].MessageID, message.MessageID)
+					assert.Empty(t, message.Gap)
+					text, ok := records[2].(ConversationSessionText)
+					require.True(t, ok)
+					assert.Equal(t, "Archived dialogue", text.Text)
+				case "message":
+					opts := ConversationMessageOptions{TextMode: "visible", DatabaseID: before.DatabaseID, SessionID: "chat", MessageID: before.Changes[0].MessageID, Revision: before.Changes[0].Revision}
+					_, err = target.GetConversationMessage(ctx, opts)
+					if !writable {
+						require.ErrorIs(t, err, ErrConversationInitializationRequired)
+						return
+					}
+					require.ErrorIs(t, err, ErrConversationRevisionChanged)
+					visible, err := reader.ExportConversationChanges(ctx, ConversationExportOptions{TextMode: "visible"})
+					require.NoError(t, err)
+					require.Len(t, visible.Changes, 1)
+					opts.Revision = visible.Changes[0].Revision
+					body, err := reader.GetConversationMessage(ctx, opts)
+					require.NoError(t, err)
+					require.NotNil(t, body.Text)
+					assert.Equal(t, "Archived dialogue", *body.Text)
+				}
+			})
+		}
+	}
 
 	d, err = OpenIsolated(t.Context(), path)
 	require.NoError(t, err)
@@ -260,4 +338,157 @@ func TestConversationVisibleCarriesSessionClassification(t *testing.T) {
 			assert.Equal(t, "automated", got.Session.Automation)
 		})
 	}
+}
+
+func TestConversationVisibleBackfillUsageOnlySkipsPlaceholder(t *testing.T) {
+	for _, mode := range []string{"startup", "export", "maintenance"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := t.Context()
+			d := testDB(t)
+			path := d.Path()
+			d.SetArchiveContent(config.ArchiveContentUsage)
+			require.NoError(t, d.UpsertSession(ctx, Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
+			require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "chat", Role: "user", TokenUsage: []byte(`{"input_tokens":10}`)}}))
+			before, err := d.ExportConversationChanges(ctx, ConversationExportOptions{})
+			require.NoError(t, err)
+			for _, change := range before.Changes {
+				require.NotEqual(t, "message", change.Type)
+			}
+			require.NoError(t, d.Close())
+			removeVisibleProjectionColumns(t, path)
+			var dd *DB
+			if mode == "startup" {
+				dd, err = OpenIsolatedWithArchiveContent(ctx, path, config.ArchiveContentUsage)
+			} else {
+				dd, err = OpenDaemonWithProgress(ctx, path, config.ArchiveContentUsage, nil)
+			}
+			require.NoError(t, err)
+			t.Cleanup(func() { assert.NoError(t, dd.Close()) })
+			if mode != "startup" {
+				require.True(t, dd.DeferredMaintenancePending())
+			}
+			switch mode {
+			case "export":
+				_, err = dd.ExportConversationChanges(ctx, ConversationExportOptions{TextMode: "visible"})
+				require.NoError(t, err)
+			case "maintenance":
+				require.NoError(t, dd.RunDeferredMaintenance(ctx))
+			}
+			if mode != "startup" {
+				pending, err := conversationVisiblePending(ctx, dd.getReader())
+				require.NoError(t, err)
+				assert.False(t, pending)
+			}
+			var users int
+			require.NoError(t, dd.getReader().QueryRowContext(ctx, `SELECT count(*) FROM conversation_messages WHERE role='user' AND removed=0`).Scan(&users))
+			require.Zero(t, users)
+		})
+	}
+}
+
+func removeVisibleProjectionColumns(t *testing.T, path string) {
+	t.Helper()
+	raw, err := sql.Open("sqlite3", path)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, raw.Close()) })
+	_, err = raw.ExecContext(t.Context(), `DROP TRIGGER conversation_visible_revise;
+ALTER TABLE conversation_messages DROP COLUMN visible_digest;
+ALTER TABLE conversation_messages DROP COLUMN visible_text_bytes;
+ALTER TABLE conversation_messages DROP COLUMN visible_gap;`)
+	require.NoError(t, err)
+	require.NoError(t, raw.Close())
+}
+
+func TestConversationVisibleSessionMachinesAndDisplayNames(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	require.NoError(t, d.SetSyncState(ctx, "artifact_local_installation_id", "installation-a"))
+	require.NoError(t, d.SetSyncState(ctx, "machine_alias:oldhost.example", "installation-a"))
+	for _, s := range []struct{ id, machine, displayName, sessionName string }{
+		{id: "own", machine: "local"},
+		{id: "renamed-host", machine: "oldhost.example", sessionName: "Fix the parser"},
+		{id: "host-b~chat", machine: "host-b", displayName: "Rotate AKIA" + "7QHWN2DKR4FYPLJM", sessionName: "Source title"},
+	} {
+		require.NoError(t, d.UpsertSession(ctx, Session{ID: s.id, Agent: "codex", Project: "sample", Machine: s.machine}))
+		require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, "UPDATE sessions SET display_name=NULLIF(?,''), session_name=NULLIF(?,'') WHERE id=?", s.displayName, s.sessionName, s.id)
+			return err
+		}))
+		require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: s.id, Role: "user", Content: "hello", DialogueText: new("hello"), SourceUUID: "prompt"}}))
+	}
+
+	plain, err := d.ExportConversationChanges(ctx, ConversationExportOptions{TextMode: "visible"})
+	require.NoError(t, err)
+	wire, err := json.Marshal(plain)
+	require.NoError(t, err)
+	for _, field := range []string{"local_machine_id", "machine_id", "display_name"} {
+		assert.NotContains(t, string(wire), field, "a consumer that does not ask keeps the existing shape")
+	}
+
+	options := ConversationExportOptions{TextMode: "visible", Machines: true, DisplayNames: true}
+	page, err := d.ExportConversationChanges(ctx, options)
+	require.NoError(t, err)
+	assert.Equal(t, "installation-a", page.LocalMachineID)
+	type sessionFields struct{ machine, name string }
+	got := map[string]sessionFields{}
+	for _, change := range page.Changes {
+		if change.Type == "message" {
+			require.NotNil(t, change.Session)
+			got[change.SessionID] = sessionFields{change.Session.MachineID, change.Session.DisplayName}
+		}
+	}
+	assert.Equal(t, map[string]sessionFields{
+		"own":          {machine: "installation-a"},
+		"renamed-host": {machine: "installation-a", name: "Fix the parser"},
+		"host-b~chat":  {machine: "host-b", name: "Rotate AKIA…PLJM"},
+	}, got)
+
+	var header ConversationSessionHeader
+	require.NoError(t, d.ExportConversationSession(ctx, ConversationSessionOptions{TextMode: "visible", SessionID: "host-b~chat", Locality: true, Machines: true, DisplayNames: true}, func(record any) error {
+		if h, ok := record.(ConversationSessionHeader); ok {
+			header = h
+		}
+		return nil
+	}))
+	assert.Equal(t, "unknown", header.Locality)
+	assert.Equal(t, "installation-a", header.LocalMachineID)
+	require.NotNil(t, header.Session)
+	assert.Equal(t, "host-b", header.Session.MachineID)
+	assert.Equal(t, "Rotate AKIA…PLJM", header.Session.DisplayName)
+
+	// Renaming a session or moving it to another machine reaches incremental
+	// readers as a session change, without any message changing.
+	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, "UPDATE sessions SET display_name='Ship the release' WHERE id='host-b~chat'"); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, "UPDATE sessions SET machine='host-c' WHERE id='own'")
+		return err
+	}))
+	options.Checkpoint = page.Checkpoint
+	delta, err := d.ExportConversationChanges(ctx, options)
+	require.NoError(t, err)
+	got = map[string]sessionFields{}
+	for _, change := range delta.Changes {
+		require.Equal(t, "session", change.Type)
+		require.NotNil(t, change.Session)
+		got[change.SessionID] = sessionFields{change.Session.MachineID, change.Session.DisplayName}
+	}
+	assert.Equal(t, map[string]sessionFields{
+		"host-b~chat": {machine: "host-b", name: "Ship the release"},
+		"own":         {machine: "host-c"},
+	}, got)
+
+	_, err = d.ExportConversationChanges(ctx, ConversationExportOptions{TextMode: "stored", Machines: true})
+	assert.Error(t, err, "stored exports carry no session context")
+}
+
+func TestConversationVisibleMachinesRequireInstallationIdentity(t *testing.T) {
+	d := testDB(t)
+	require.NoError(t, d.UpsertSession(t.Context(), Session{ID: "own", Agent: "codex", Project: "sample", Machine: "local"}))
+	require.NoError(t, d.InsertMessages(t.Context(), []Message{{SessionID: "own", Role: "user", Content: "hello", DialogueText: new("hello"), SourceUUID: "prompt"}}))
+	_, err := d.ExportConversationChanges(t.Context(), ConversationExportOptions{TextMode: "visible", Machines: true})
+	require.ErrorContains(t, err, "installation identity")
+	_, err = d.ExportConversationChanges(t.Context(), ConversationExportOptions{TextMode: "visible", DisplayNames: true})
+	require.NoError(t, err, "display names need no installation identity")
 }

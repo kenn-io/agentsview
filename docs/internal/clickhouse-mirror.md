@@ -56,6 +56,11 @@ trigger another write. The marker is set after a clean full push.
 
 ## Decisions
 
+Account usage positions include the archive's database ID. A rebuild creates a
+new ID, so the next unfiltered push resends account usage with its new row IDs.
+Upgrading also resends it once to recover events missed by earlier releases.
+The mirror retains copies whose row IDs changed; usage reads count them once.
+
 **Whole-session writes, operator model from PostgreSQL.** Each push replaces
 whole sessions, gated by a fingerprint on the session row, and keeps its cursor
 in the mirror. PostgreSQL's local watermark plus remote reset blob was rejected
@@ -216,7 +221,9 @@ rewrites the whole session instead. A row in an older format lacks a stored
 message count, current dashboard facts, or a content fingerprint. Without a
 content fingerprint, any session-field change would rewrite the whole session,
 so the first push after upgrading republishes every session row of its archive
-once, with its content fingerprint, and keeps the messages.
+once, with its content fingerprint, and keeps the messages. The same row-only
+refresh records launcher-link provenance for Activity reports. Upgrade serve
+and every pushing client together so later pushes retain that provenance.
 
 **A session that only grew gets its new messages appended.** Most changed
 sessions are agent sessions that gained messages since the last push. On one

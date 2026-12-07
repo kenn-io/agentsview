@@ -92,6 +92,12 @@ func (cache *usageCache) usageRollupQuery(
 	if err != nil {
 		return usageFactsResult{}, err
 	}
+	if prepared.snapshot.catchingUp && usageCursorIncluded(filter) {
+		snapshot.CursorHighWater, _, err = readInstalledUsageCursor(ctx, conn, timezoneID)
+		if err != nil {
+			return usageFactsResult{}, err
+		}
+	}
 	var result usageFactsResult
 	if prepared.journaled && prepared.kind == usageQueryKindDayTotals {
 		result, err = readUsageDayTotals(ctx, conn, timezoneID, &snapshot, filter)

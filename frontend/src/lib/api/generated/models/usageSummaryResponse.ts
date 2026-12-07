@@ -17,6 +17,7 @@ import type { UsageSummaryResponseProjects } from "./usageSummaryResponseProject
 export interface UsageSummaryResponse {
   agentTotals: AgentTotal[];
   cacheStats: CacheStats;
+  catchingUp?: boolean;
   comparison?: Comparison;
   daily: DbDailyUsageEntry[];
   from: string;

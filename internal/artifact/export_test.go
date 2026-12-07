@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/export"
 )
 
 // exportOnlyKinds mirrors folderExchangeKinds, which are also the only kinds
@@ -783,6 +784,29 @@ func TestExportToStorePublishesDependenciesBeforeCheckpointAndSkipsUnchanged(t *
 	assert.False(t, store.creates[1].Created)
 }
 
+func TestExportSkipsPushedSessionWithLocalMachine(t *testing.T) {
+	database := testExportDB(t)
+	ctx := t.Context()
+	const origin = "push-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	require.NoError(t, database.SetSyncState(ctx, "artifact_local_machine_name", origin))
+	created, err := database.ApplySessionPush(ctx, db.SessionPushReceipt{SessionID: "pushed", SourceOrigin: origin, PayloadHash: strings.Repeat("a", 64)}, db.SessionBatchWrite{Session: db.Session{ID: "pushed", Agent: "claude", Machine: origin}, ReplaceMessages: true})
+	require.NoError(t, err)
+	require.True(t, created)
+	claims, err := database.PendingArtifactExports(ctx, 10)
+	require.NoError(t, err)
+	require.Len(t, claims, 1)
+	assert.Equal(t, "pushed", claims[0].SessionID)
+	store, err := newProtocolTestStore(t, t.TempDir())
+	require.NoError(t, err)
+	for _, full := range []bool{false, true} {
+		_, err := ExportToStore(ctx, database, store, ExportOptions{Origin: contractOrigin, Full: full})
+		require.NoError(t, err)
+		page, err := firstStoreEntryPage(ctx, store, contractOrigin, KindManifests, maxArtifactListPageSize)
+		require.NoError(t, err)
+		assert.Empty(t, page.Items)
+	}
+}
+
 func TestExportManifestVersionTracksPRLinks(t *testing.T) {
 	for _, links := range [][]db.PRLink{nil, {{URL: "https://github.com/owner/repo/pull/7", Host: "github.com", Repository: "owner/repo", Number: 7}}} {
 		database := testExportDB(t)
@@ -1500,7 +1524,7 @@ func TestExportToStorePublicationRevisionRejectsPhysicallyCreatedStaleCheckpoint
 	usageA, err := first.GetUsageEvents(ctx, "session-a")
 	require.NoError(t, err)
 	manifestA, _, err := exportLoadedSessionToStore(
-		ctx, filesystem, contractOrigin, sessionA, messagesA, usageA, nil, productionArtifactLimits(),
+		ctx, filesystem, contractOrigin, sessionA, messagesA, usageA, nil, "", productionArtifactLimits(), false,
 	)
 	require.NoError(t, err)
 	revisionA, changed, err := first.ApplyArtifactPublicationChanges(ctx, contractOrigin,
@@ -1526,7 +1550,7 @@ func TestExportToStorePublicationRevisionRejectsPhysicallyCreatedStaleCheckpoint
 	usageB, err := second.GetUsageEvents(ctx, "session-b")
 	require.NoError(t, err)
 	manifestB, _, err := exportLoadedSessionToStore(
-		ctx, filesystem, contractOrigin, sessionB, messagesB, usageB, nil, productionArtifactLimits(),
+		ctx, filesystem, contractOrigin, sessionB, messagesB, usageB, nil, "", productionArtifactLimits(), false,
 	)
 	require.NoError(t, err)
 	revisionB, changed, err := second.ApplyArtifactPublicationChanges(ctx, contractOrigin,
@@ -2229,6 +2253,7 @@ func TestExportRoundTripsSessionQualitySignals(t *testing.T) {
 func TestExportMessageSegmentVersions(t *testing.T) {
 	plain := db.Message{Role: "user", Content: "ordinary"}
 	prompt := db.Message{Ordinal: 1, Role: "user", Content: "prompt", DialogueText: new("prompt")}
+	touch := db.Message{Ordinal: 2, Role: "assistant", ToolCalls: []db.ToolCall{{RepositoryTouches: []export.ProjectReference{{DisplayLabel: "app", Resolution: export.ProjectResolutionResolved, Identity: &export.ProjectIdentity{Key: "p1:sha256:" + strings.Repeat("a", 64), RepositoryKey: "repo1:sha256:" + strings.Repeat("b", 64), Kind: export.ProjectKindGitRemote, NormalizedRemote: "example.com/app"}}}}}}
 	for _, tc := range []struct {
 		name            string
 		messages        []db.Message
@@ -2236,6 +2261,12 @@ func TestExportMessageSegmentVersions(t *testing.T) {
 		want            [][]db.Message
 		versions        []string
 	}{
+		{
+			name:     "repository reference raises every record to v6",
+			messages: []db.Message{plain, touch},
+			want:     [][]db.Message{{plain, touch}},
+			versions: []string{`"v":6`},
+		},
 		{
 			name:     "no dialogue keeps v4",
 			messages: []db.Message{plain},

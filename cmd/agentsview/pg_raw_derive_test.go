@@ -5,9 +5,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
+	"net/http"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -18,6 +22,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/pricing/catalog"
 	"go.kenn.io/agentsview/internal/rawderive"
 	"go.kenn.io/agentsview/internal/server"
 )
@@ -95,10 +100,72 @@ func TestMain(m *testing.M) {
 	// Match the default daemon fixtures; replacement tests set their own versions.
 	version = "test"
 	if os.Getenv("AGENTSVIEW_TEST_REAL_CLI") == "1" {
+		startBackgroundServeForTransport = ensureBackgroundServe
+		disableExternalNetworkForRealCLITest()
+		if os.Getenv("AGENTSVIEW_TEST_FIXED_PRICING") == "1" {
+			// Restart fixtures exercise real syncs, which share a lock with
+			// pricing refresh. Serve fixed catalogs so a slow external fetch
+			// cannot hold that lock past the fixture's HTTP deadline.
+			catalog.Transport = pricingCatalogTransport{}
+		}
 		main()
 		return
 	}
 	os.Exit(runWithTestRuntimeRoot(m))
+}
+
+func TestShellNoDaemonDoesNotLeakIntoTests(t *testing.T) {
+	home := t.TempDir()
+	tests := []string{
+		"TestDoSyncSkipsRedundantDaemonInitialSync",
+	}
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^("+strings.Join(tests, "|")+")$", "-test.timeout=2m", "-test.v")
+	isolateCLISources(t, home)
+	for _, entry := range os.Environ() {
+		key, _, _ := strings.Cut(entry, "=")
+		if strings.HasPrefix(key, "AGENTSVIEW_") || key == testRuntimeRootVar {
+			continue
+		}
+		cmd.Env = append(cmd.Env, entry)
+	}
+	cmd.Env = append(cmd.Env, "AGENTSVIEW_NO_DAEMON=1", "HOME="+home, "USERPROFILE="+home, "APPDATA="+filepath.Join(home, "appdata"), "LOCALAPPDATA="+filepath.Join(home, "localappdata"), "XDG_CONFIG_HOME="+filepath.Join(home, "config"), "XDG_DATA_HOME="+filepath.Join(home, "data"), "XDG_CACHE_HOME="+filepath.Join(home, "cache"))
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, "%s", out)
+	for _, name := range tests {
+		assert.Contains(t, string(out), "\n--- PASS: "+name+" (", "%s", out)
+	}
+}
+
+func disableExternalNetworkForRealCLITest() {
+	base, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		return
+	}
+	transport := base.Clone()
+	transport.Proxy = nil
+	dial := transport.DialContext
+	if dial == nil {
+		dial = (&net.Dialer{}).DialContext
+	}
+	transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		host, _, err := net.SplitHostPort(addr)
+		if err != nil {
+			return nil, fmt.Errorf("external network disabled in test: %w", err)
+		}
+		if !isLoopbackTestHost(host) {
+			return nil, fmt.Errorf("external network disabled in test: %s", host)
+		}
+		return dial(ctx, network, addr)
+	}
+	http.DefaultTransport = transport
+}
+
+func isLoopbackTestHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip, err := netip.ParseAddr(host)
+	return err == nil && ip.IsLoopback()
 }
 
 // testRuntimeRootEnv returns the runtime root variables for a helper child
@@ -116,10 +183,14 @@ const testRuntimeRootVar = "AVTEST_RUNTIME_ROOT"
 // runWithTestRuntimeRoot points XDG_RUNTIME_DIR at one short private directory
 // shared with helper child processes, which inherit the environment. Serve
 // tests with long t.TempDir data dirs put the Chrome host socket there, and
-// removing it at exit cleans up after children that tests kill.
+// removing it at exit cleans up after children that tests kill. It also clears
+// the shell's daemon setting; individual tests may set their own.
 func runWithTestRuntimeRoot(m *testing.M) int {
 	if os.Getenv(testRuntimeRootVar) != "" {
 		return m.Run()
+	}
+	if err := os.Unsetenv("AGENTSVIEW_NO_DAEMON"); err != nil {
+		panic(err)
 	}
 	root, err := os.MkdirTemp("", "av")
 	if err != nil {

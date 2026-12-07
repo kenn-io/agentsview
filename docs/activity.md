@@ -24,7 +24,7 @@ current time.
 
 The toolbar uses the shared range picker with calendar **Day**, **Week**,
 **Month**, and **Custom** selections. Activity opens to the current day. It
-adopts and publishes shared ranges only when **Settings > Date ranges > Link
+adopts and publishes shared ranges only when **Settings > General > Link
 date ranges across pages** is enabled, and it does not adopt a shared range
 wider than Activity can represent.
 
@@ -62,16 +62,31 @@ sessions, so **Total Cost** lines up with `agentsview report usage daily` for
 the same day and timezone. Usage rows that recur across related sessions are
 deduplicated before totaling, following the same rule the Usage page applies.
 
-Subagents include native child sessions and eligible `claude -p`, `codex exec`,
-or Grok headless runs. Claude Code `sdk-cli` workers qualify when their first
-real normalized prompt records `turnOrigin=sdk`, and a human origin wins over
+Subagents include native child sessions, externally linked runs, and
+non-automated parentless `claude -p`, `codex exec`, or Grok headless runs. Muse
+Personal delegated runs and subagent runs are Subagents too. Delegated runs are
+`runtime.browser_input`, or plain `runtime` whose first user message has
+`Carry out this assignment end to end, then report the result.` or
+`## Task and updates` as its whole first line; they record no parent. A subagent
+run is plain `runtime` whose first user message has the
+`[Subagent Context] You are running as a subagent (depth N/M); ...` banner as
+its whole first line; it links to the session named by its
+`- Requester agent id:` field and stays parentless when that field is missing or
+ambiguous. Claude Code `sdk-cli` workers qualify when their first real
+normalized prompt records `turnOrigin=sdk`, and a human origin wins over
 conflicting markers. A queued first prompt, missing or unknown origin, SDK
 library entrypoints, or an explicit provider kind blocks this inference. Human
 SDK conversations stay Interactive unless their prompts match an automation
-pattern, while known subagents keep that category even when their prompts match
-built-in or user `[automated]` patterns. Runs without a subagent relationship
-count as Automated when they carry a roborev tag or a matching first prompt,
-and prompt matching requires one or fewer real user messages.
+pattern. Real subagents keep the Subagents category even when scripted or their
+parent disappears: sessions with a parent, native subagent identities, Grok runs
+that their summary marks as subagents, and runs that a spawning session or
+launcher link ever gave a parent. A spawned run stays a subagent after its
+spawner is deleted; removing its launcher link with no spawn record left returns
+it to its own category. Other parentless headless runs whose prompts match
+built-in or user `[automated]` patterns, sessions tagged with `roborev` metadata
+(Codex `thread_source=roborev` or Claude `entrypoint=roborev`), or Muse Personal
+scheduled and upkeep runs count as Automated; prompt matching requires one or
+fewer real user messages.
 
 Parentless workers appear as sidebar roots, and flat lists, search, and CLI
 include them when children are requested. General stats and project, agent, and
@@ -83,9 +98,11 @@ their sources are unreadable. Historical worker repair can fail when sources are
 unreadable or deleted and archived rows, including replicas, lack worker
 evidence such as Claude SDK origin needed to distinguish workers from human SDK
 conversations or native Grok child-kind evidence omitted by older clients.
-Ambiguous rows keep their existing relationship. Classification audits preserve
-stored automation flags in usage-only archives, and new writes classify current
-evidence.
+Ambiguous rows keep their existing relationship. Usage-only archives do not
+keep prompt text. Each classification audit still marks sessions tagged
+`roborev` (as kind or entrypoint) as Automated. Other sessions keep their
+stored automation setting. AgentsView classifies new session data when it
+saves it.
 
 The session count separates subagents from interactive and automated
 conversations. Every known subagent counts as Subagents, including scripted
@@ -107,6 +124,14 @@ shows that class's count at the instant of that peak, so the segments always add
 up to the bar. The legend above the chart names the segments, and the label on
 the right gives the combined peak for the range. Interactive concurrency counts
 overlapping human-facing conversations and does not measure human attention.
+An interactive session also counts while a run it launched is active, including
+nested runs and runs that continue after the session's last message. The combined
+peak and bucket maximum include that waiting session.
+The launcher must match the Project, Agent, Machine, and Automation filters. A
+linked run can keep it active even when the run is excluded by those filters.
+Agent-minutes, cost, session counts, the sessions table, and bucket membership
+continue to use each session's own activity. Reporting exports use each session's
+own activity for concurrency as well.
 
 To see how often you send prompts, switch the chart to **User messages**. To see
 agent output, switch to **Assistant messages**. Both views count timestamped
@@ -246,12 +271,13 @@ For flags and response shape, see
 ### JSON contract
 
 `agentsview report activity --json` and `/api/v1/activity/report` emit schema
-version 8. The report contains a bounded first page of sessions,
+version 9. The report contains a bounded first page of sessions,
 `sessions_total`, `sessions_next_cursor`, and a signed `report_id` that ties
 later pages to the report. It does not include the old `intervals` array. The
 CLI and HTTP API share the same schema version and change together.
 
-Version 8 separates interactive, subagent, and automated sessions in session
+Version 9 counts interactive launchers while their runs work. Version 8
+separated interactive, subagent, and automated sessions in session
 counts, agent-minutes, costs, and concurrency. The three class counts sum to
 `totals.sessions`, and total usage and cost accounting is unchanged. Buckets
 include independent `max_interactive_agents`, `max_subagent_agents`, and
@@ -313,11 +339,10 @@ and the session-summary v1 contract shipped in 0.37.1. Releases 0.38.0 and
 reporting version 1. Version 2 corrected those markers, version 3 introduced
 exact microdollar money objects, and version 4 added resolved-model pricing
 provenance with complete request-pricing bands and application counts. Currently,
-usage daily JSON is version 6, session-summary export (`export sessions`) is
-version 7, and the activity report is version 8. Do not treat transitional
+usage daily JSON is version 6, session-summary export (`export sessions`) defaults
+to version 7 and offers version 8 with `--schema-version 8`, and the activity report is version 9. Do not treat transitional
 releases 0.38.0 and 0.38.1 as v1-compatible. Consumers should require the
-expected `schema_version` and ignore unknown additive fields. The commands do
-not provide an earlier-version output mode.
+expected `schema_version` and ignore unknown additive fields.
 
 The activity report includes the shared report-level `pricing` and `projects`
 blocks. `pricing.models` is keyed by reported model names, and each entry

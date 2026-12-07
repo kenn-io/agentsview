@@ -4,6 +4,7 @@ package postgres
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -106,6 +107,16 @@ func TestPGSearchContentWordBoundariesCLocale(t *testing.T) {
 				insertCSSession(t, store, row.id, "project", "claude", "2024-06-15T10:00:00Z", "2024-06-15T11:00:00Z")
 				insertCSMessage(t, store, row.id, 0, "user", row.body, "2024-06-15T10:00:00Z", false)
 			}
+			t.Run("regex-unrepresentable", func(t *testing.T) {
+				insertCSToolCall(t, store, "match", 0, 0, "Bash", "tool", "hello input", "hello result")
+				for _, source := range []string{"messages", "thinking", "tool_input", "tool_result"} {
+					for _, pattern := range []string{`\b你好`, `\bhello.*你好`} {
+						page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{Pattern: pattern, Mode: "regex", Project: "project", Sources: []string{source}, Limit: 10})
+						require.NoError(t, err, "%s: %s", source, pattern)
+						assert.Empty(t, page.Matches)
+					}
+				}
+			})
 			for _, mode := range []string{"substring", "fts"} {
 				t.Run(mode, func(t *testing.T) {
 					page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{
@@ -1385,6 +1396,106 @@ func TestSearch_DateRange(t *testing.T) {
 				}
 				assert.ElementsMatch(t, tc.want, ids, "query %s", query)
 			}
+		})
+	}
+}
+
+func TestPGSearchContentLongFoldedRegex(t *testing.T) {
+	store := setupContentSearch(t)
+	for _, project := range []string{"project-a", "project-b"} {
+		insertCSSession(t, store, project, project, "claude", "2026-05-01T10:00:00Z", "2026-05-01T10:30:00Z")
+		insertCSMessage(t, store, project, 0, "user", "short message", "2026-05-01T10:00:00Z", false)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	page, err := store.SearchContent(ctx, db.ContentSearchFilter{
+		Pattern: `(?i)` + strings.Repeat("a", 70000), Mode: "regex", Project: "project-a", Sources: []string{"messages"}, Limit: 10,
+	})
+	require.NoError(t, err)
+	assert.Empty(t, page.Matches)
+}
+
+func TestPGToolSearchInputPatterns(t *testing.T) {
+	t.Parallel()
+	store := setupContentSearch(t)
+	for _, session := range []string{"tool-scope-a", "tool-scope-b"} {
+		insertCSSession(t, store, session, "tool-project", "claude", "2026-05-01T10:00:00Z", "2026-05-01T10:30:00Z")
+		for ordinal := range 2 {
+			insertCSMessage(t, store, session, ordinal, "assistant", "running", "2026-05-01T10:00:00Z", false)
+			insertCSToolCall(t, store, session, ordinal, 0, "Bash", fmt.Sprintf("%s-%d", session, ordinal), `{"command":"needle search 123 ab !!!"}`, "")
+		}
+	}
+	_, err := store.DB().ExecContext(t.Context(), `UPDATE messages SET is_sidechain = true WHERE session_id='tool-scope-a' AND ordinal=1`)
+	require.NoError(t, err)
+	for _, query := range []struct{ mode, pattern string }{{"substring", "needle"}, {"substring", "ne"}, {"substring", "!!!"}, {"regex", "!!!"}, {"regex", "needle"}, {"regex", "ab"}, {"regex", "[0-9]+"}} {
+		t.Run(query.mode+"/"+query.pattern, func(t *testing.T) {
+			page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{Pattern: query.pattern, Mode: query.mode, Sources: []string{"tool_input"}, SessionID: "tool-scope-a", Scope: "top", Limit: 50})
+			require.NoError(t, err)
+			require.Len(t, page.Matches, 1)
+			assert.Equal(t, "tool-scope-a", page.Matches[0].SessionID)
+			assert.Equal(t, 0, page.Matches[0].Ordinal)
+			assert.Contains(t, page.Matches[0].Snippet, "needle search")
+		})
+	}
+	for _, query := range []struct{ mode, pattern string }{{"substring", "needle"}, {"substring", "!!!"}, {"regex", "needle"}, {"regex", "ab"}, {"regex", "!!!"}} {
+		page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{Pattern: query.pattern, Mode: query.mode, Sources: []string{"tool_input"}, Limit: 50})
+		require.NoError(t, err)
+		require.Len(t, page.Matches, 4)
+	}
+}
+
+func TestPGToolSearchScopedInputWork(t *testing.T) {
+	store := setupContentSearch(t)
+	pg := store.DB()
+	ctx := t.Context()
+	require.NoError(t, BuildToolSearchIndexes(ctx, pg, contentSearchSchema, true))
+	_, err := pg.ExecContext(ctx, `INSERT INTO sessions(id,machine,project,agent,started_at,message_count,user_message_count)
+		SELECT 'scoped-'||n,'machine','project','claude',now(),200,2 FROM generate_series(1,200) n;
+		INSERT INTO messages(session_id,ordinal,role,content)
+		SELECT 'scoped-'||s,n,'assistant','message' FROM generate_series(1,200) s CROSS JOIN generate_series(1,200) n;
+		INSERT INTO tool_calls(session_id,message_ordinal,call_index,tool_name,category,input_json)
+		SELECT 'scoped-'||s,n,0,'Read','Read','commonneedle' FROM generate_series(1,200) s CROSS JOIN generate_series(1,200) n;
+		ANALYZE sessions; ANALYZE messages; ANALYZE tool_calls`)
+	require.NoError(t, err)
+	for _, mode := range []string{"substring", "regex"} {
+		t.Run(mode, func(t *testing.T) {
+			filter := db.ContentSearchFilter{Pattern: "commonneedle", Mode: mode, SessionID: "scoped-1"}
+			pb := &paramBuilder{n: 1, args: []any{filter.SessionID}}
+			var branch string
+			if mode == "regex" {
+				branch = pgToolInputCandidateBranch(filter, []db.RegexText{{Text: filter.Pattern}}, pb)
+			} else {
+				branch = pgToolInputBranch(filter, escapeLike(filter.Pattern), pb)
+			}
+			var encoded []byte
+			err := pg.QueryRowContext(ctx, `EXPLAIN (ANALYZE, FORMAT JSON) WITH scoped AS (SELECT id FROM sessions WHERE id=$1) SELECT * FROM (`+branch+`) q`, pb.args...).Scan(&encoded)
+			require.NoError(t, err)
+			var nodes func(json.RawMessage) float64
+			nodes = func(data json.RawMessage) float64 {
+				var node struct {
+					Relation       string            `json:"Relation Name"`
+					Rows           float64           `json:"Actual Rows"`
+					Filtered       float64           `json:"Rows Removed by Filter"`
+					RecheckRemoved float64           `json:"Rows Removed by Index Recheck"`
+					Loops          float64           `json:"Actual Loops"`
+					Plans          []json.RawMessage `json:"Plans"`
+				}
+				require.NoError(t, json.Unmarshal(data, &node))
+				total := 0.0
+				if node.Relation == "tool_calls" {
+					total += (node.Rows + node.Filtered + node.RecheckRemoved) * node.Loops
+				}
+				for _, child := range node.Plans {
+					total += nodes(child)
+				}
+				return total
+			}
+			var raw []struct {
+				Plan json.RawMessage `json:"Plan"`
+			}
+			require.NoError(t, json.Unmarshal(encoded, &raw))
+			require.Len(t, raw, 1)
+			require.Less(t, nodes(raw[0].Plan), 1000.0, "scoped search should not read every tool call")
 		})
 	}
 }

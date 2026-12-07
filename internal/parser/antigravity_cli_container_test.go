@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -29,7 +28,7 @@ func writeAntigravitySummaryRow(t *testing.T, root, id, workspacePath string) {
 			app_data_dir TEXT NOT NULL DEFAULT ''
 		)`)
 	require.NoError(t, err)
-	uri := (&url.URL{Scheme: "file", Path: filepath.ToSlash(workspacePath)}).String()
+	uri := fileURI(workspacePath)
 	_, err = conn.ExecContext(t.Context(),
 		`INSERT OR REPLACE INTO conversation_summaries (conversation_id, title, workspace_uris, app_data_dir) VALUES (?, ?, ?, ?)`,
 		id, "Sample Title", `["`+uri+`"]`, "antigravity-acp",
@@ -151,6 +150,23 @@ func TestAntigravityCLIProviderExpandsMetaHarnessContainers(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, parsed.Results, 1)
 			assert.Equal(t, "antigravity-cli:"+idA, parsed.Results[0].Result.Session.ID)
+			assert.Equal(t, "Sample Title", parsed.Results[0].Result.Session.SessionName)
+			assert.True(t, parsed.Results[0].Result.Session.SessionNamePresent)
+
+			// Implicit sessions share a UUID with conversations/ and must not
+			// claim the conversation's title.
+			foundImplicitA, ok, err := provider.FindSource(t.Context(), FindSourceRequest{StoredFilePath: implicitA})
+			require.NoError(t, err)
+			require.True(t, ok)
+			implicitFP, err := provider.Fingerprint(t.Context(), foundImplicitA)
+			require.NoError(t, err)
+			parsedImplicit, err := provider.Parse(t.Context(), ParseRequest{
+				Source: foundImplicitA, Fingerprint: implicitFP, Machine: "devbox",
+			})
+			require.NoError(t, err)
+			require.Len(t, parsedImplicit.Results, 1)
+			assert.Empty(t, parsedImplicit.Results[0].Result.Session.SessionName)
+			assert.False(t, parsedImplicit.Results[0].Result.Session.SessionNamePresent)
 
 			// Changed-path routing maps .db-wal and brain transcript directly to the owning session.
 			changed, err := provider.SourcesForChangedPath(t.Context(), ChangedPathRequest{
@@ -317,13 +333,18 @@ func TestAntigravityCLIProviderContainerSkipsSymlinksAndReportsUnreadable(t *tes
 	assert.ErrorAs(t, err, &incomplete, "unreadable container must not report authoritative not-found")
 }
 
-func TestAntigravityCLIProviderContainerForeignMachineMarksRemoteCwd(t *testing.T) {
+func TestAntigravityCLIProviderContainerForeignMachinePreservesRemoteCwd(t *testing.T) {
 	base := t.TempDir()
 	container := filepath.Join(base, ".t3", "userdata", "providers", "antigravity")
 	const id = "55555555-6666-7777-8888-999999999991"
 	instanceRoot := filepath.Join(container, "hash1", "antigravity-acp")
 	writeAntigravityCLIProviderFixture(t, instanceRoot, id)
-	writeAntigravitySummaryRow(t, instanceRoot, id, "/remote/repo")
+	require.NoError(t, os.Remove(filepath.Join(instanceRoot, "history.jsonl")))
+	localRepo := filepath.Join(t.TempDir(), "conflicting-local-repo")
+	workspace := filepath.Join(localRepo, "recorded-project")
+	mustMkdir(t, filepath.Join(localRepo, ".git"))
+	mustMkdir(t, workspace)
+	writeAntigravitySummaryRow(t, instanceRoot, id, workspace)
 
 	provider, ok := NewProvider(AgentAntigravityCLI, ProviderConfig{
 		Roots:   []string{container},
@@ -337,8 +358,13 @@ func TestAntigravityCLIProviderContainerForeignMachineMarksRemoteCwd(t *testing.
 	source, found, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: id})
 	require.NoError(t, err)
 	require.True(t, found)
-	assert.Equal(t, SourceCwdRemote, source.CwdResolution.State)
-	assert.Empty(t, source.CwdResolution.Path)
+	assert.Equal(t, SourceCwdResolution{State: SourceCwdResolved, Path: workspace}, source.CwdResolution)
+
+	outcome, err := provider.Parse(t.Context(), ParseRequest{Source: source})
+	require.NoError(t, err)
+	require.Len(t, outcome.Results, 1)
+	assert.Equal(t, workspace, outcome.Results[0].Result.Session.Cwd)
+	assert.Equal(t, "recorded_project", outcome.Results[0].Result.Session.Project)
 }
 
 func TestAntigravityCLIProviderContainerInstanceNamedCacheOrBrain(t *testing.T) {

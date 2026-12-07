@@ -17,6 +17,7 @@ import {
   clampStoredSidebarWidth,
   clampStoredVitalsWidth,
 } from "../components/layout/sidebar-width.js";
+import { isRecord } from "../utils/is-record.js";
 
 type Theme = "light" | "dark";
 export type MessageLayout = "default" | "compact" | "stream" | "skim";
@@ -115,8 +116,8 @@ export function serializeBlockFilters(visible: Set<BlockType>): string {
 function parseHiddenBlocks(raw: string | null): Set<BlockType> {
   if (!raw) return new Set();
   try {
-    const parsed = JSON.parse(raw);
-    if (parsed && Array.isArray(parsed.hidden)) {
+    const parsed: unknown = JSON.parse(raw);
+    if (isRecord(parsed) && Array.isArray(parsed.hidden)) {
       return new Set(knownBlockTypes(parsed.hidden));
     }
   } catch {
@@ -330,10 +331,17 @@ class UIStore {
   sidebarWidth: number = $state(readStoredSidebarWidth());
   vitalsWidth: number = $state(readStoredVitalsWidth());
   activeModal: ModalType = $state(null);
+  importOpen = $state(false);
+  importProvider: "chatgpt" | "claude-ai" | null = $state(null);
+  openImport(provider: "chatgpt" | "claude-ai" | null = null) {
+    this.importProvider = provider;
+    this.importOpen = true;
+  }
   /** Whether the next gist publish should be secret instead of public. */
   publishSecret: boolean = $state(false);
   publishTarget: PublishTarget = $state(null);
   selectedOrdinal: number | null = $state(null);
+  linkedMessage: { sessionId: string; ordinal: number } | null = $state(null);
   pendingScrollOrdinal: number | null = $state(null);
   pendingScrollSession: string | null = $state(null);
   /** The tool call a pending jump expects at its message; null when any message at the ordinal will do. */
@@ -527,13 +535,14 @@ class UIStore {
 
     // Allow parent windows to control theme via postMessage
     if (typeof window !== "undefined") {
-      window.addEventListener("message", (event: MessageEvent) => {
+      window.addEventListener("message", (event: MessageEvent<unknown>) => {
+        const data = event.data;
         if (
-          event.data &&
-          event.data.type === "theme:set" &&
-          (event.data.theme === "light" || event.data.theme === "dark")
+          isRecord(data) &&
+          data.type === "theme:set" &&
+          (data.theme === "light" || data.theme === "dark")
         ) {
-          this.theme = event.data.theme;
+          this.theme = data.theme;
         }
       });
     }
@@ -548,6 +557,7 @@ class UIStore {
   }
 
   setBlockVisible(type: BlockType, visible: boolean) {
+    if (this.visibleBlocks.has(type) !== visible) this.linkedMessage = null;
     const next = new Set(this.visibleBlocks);
     if (visible) {
       next.add(type);
@@ -559,6 +569,7 @@ class UIStore {
   }
 
   toggleBlock(type: BlockType) {
+    this.linkedMessage = null;
     const next = new Set(this.visibleBlocks);
     if (next.has(type)) {
       next.delete(type);
@@ -570,6 +581,7 @@ class UIStore {
   }
 
   showAllBlocks() {
+    if (this.hasBlockFilters) this.linkedMessage = null;
     this.visibleBlocks = new Set(ALL_BLOCK_TYPES);
     this.persistBlockFilters();
   }
@@ -608,6 +620,7 @@ class UIStore {
   }
 
   setTranscriptMode(mode: TranscriptMode) {
+    if (this.transcriptMode !== mode) this.linkedMessage = null;
     this.transcriptMode = mode;
   }
 
@@ -636,14 +649,17 @@ class UIStore {
   }
 
   selectOrdinal(ordinal: number) {
+    if (this.linkedMessage?.ordinal !== ordinal) this.linkedMessage = null;
     this.selectedOrdinal = ordinal;
   }
 
   clearSelection() {
+    this.linkedMessage = null;
     this.selectedOrdinal = null;
   }
 
   clearScrollState() {
+    this.linkedMessage = null;
     this.selectedOrdinal = null;
     this.pendingScrollOrdinal = null;
     this.pendingScrollSession = null;
@@ -651,6 +667,12 @@ class UIStore {
   }
 
   scrollToOrdinal(ordinal: number, sessionId?: string, call?: ScrollCall) {
+    if (
+      this.linkedMessage &&
+      (this.linkedMessage.ordinal !== ordinal ||
+        (sessionId && this.linkedMessage.sessionId !== sessionId))
+    )
+      this.linkedMessage = null;
     this.followLatest = false;
     this.selectedOrdinal = ordinal;
     this.pendingScrollOrdinal = ordinal;
@@ -661,6 +683,7 @@ class UIStore {
   setFollowLatest(enabled: boolean) {
     this.followLatest = enabled;
     if (enabled) {
+      this.linkedMessage = null;
       this.followLatestRequest += 1;
       this.selectedOrdinal = null;
       this.pendingScrollOrdinal = null;

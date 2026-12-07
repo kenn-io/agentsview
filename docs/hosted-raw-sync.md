@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-11-19
+last_edited: 2026-12-05
 title: Hosted Raw Sync
 description: Upload original session files to an operator-managed server and resume interrupted transfers
 ---
@@ -83,8 +83,10 @@ raw_max_attempts = 5
 `cursor_secret` is a stable base64-encoded secret that stays the same across
 restarts of this instance. Keep authentication enabled even on loopback. Supply
 TLS through your reverse proxy and configure the exact public origin as you do
-for ordinary remote access. The shared server bearer token protects viewer APIs,
-while device credentials and scoped tokens protect raw-sync routes separately.
+for ordinary [remote access](/docs/remote-access/). The shared server bearer
+token protects viewer APIs, while device credentials and scoped tokens protect
+raw-sync routes separately. For ordinary one-way pushes from local SQLite
+archives instead of hosted raw custody, see [PostgreSQL Sync](/docs/pg-sync/).
 
 Run explicit provisioning with the owner target:
 
@@ -175,6 +177,11 @@ GRANT INSERT, DELETE ON hosted_sessions.starred_sessions,
   hosted_sessions.raw_session_links TO hosted_runtime;
 GRANT INSERT, DELETE ON hosted_sessions.friction_findings TO hosted_runtime;
 
+GRANT INSERT, UPDATE, DELETE ON hosted_sessions.model_pricing TO hosted_runtime;
+GRANT INSERT, DELETE ON hosted_sessions.model_pricing_bands TO hosted_runtime;
+GRANT INSERT, UPDATE ON hosted_sessions.genai_pricing,
+  hosted_sessions.pricing_meta, hosted_sessions.sync_metadata TO hosted_runtime;
+
 GRANT USAGE ON SEQUENCE hosted_sessions.raw_ingest_jobs_id_seq,
   hosted_sessions.tool_calls_id_seq, hosted_sessions.tool_result_events_id_seq,
   hosted_sessions.usage_events_id_seq, hosted_sessions.pinned_messages_id_seq
@@ -183,9 +190,15 @@ GRANT USAGE ON SEQUENCE hosted_sessions.raw_ingest_jobs_id_seq,
 
 For an existing deployment, run
 `agentsview replica pg hosted-provision provision` first, then apply the
-`raw_message_dialogue` and `UPDATE (dialogue_text)` grants above as the owner.
-`ON ALL TABLES` grants cover only tables that existed when they ran, and the
-runtime fails startup until both provisioning and these grants are complete.
+`raw_message_dialogue`, `UPDATE (dialogue_text)`, and pricing grants above as
+the owner. `ON ALL TABLES` grants cover only tables that existed when they ran,
+and the runtime fails startup until provisioning and the required raw sync
+grants are complete. The pricing grants are optional; they enable automatic
+price refresh.
+
+Hosted servers refresh prices at startup and daily. The runtime role needs the
+pricing grants above to save them. Without those grants, the server logs the
+error and keeps saved prices, or uses built-in rates when none are saved.
 
 Hosted storage keeps retained dialogue in `raw_message_dialogue` and copies it
 into materialized message rows. When dialogue repeats a message's content,
@@ -298,10 +311,16 @@ that limit before another claim fails the job with error class `lease`.
 Exhausted jobs stay failed until a new source or processing-version selection
 provides new work, or an operator runs `replica pg raw-reparse --repair`.
 
+A capture whose canonical manifest exceeds 1 MiB is never uploaded. The laptop
+names the source in a `raw capture rejected` warning on standard error, reports
+the backfill or watch pass incomplete, continues with other sources, and keeps
+the generations already uploaded for that source.
+
 Equivalent content from several devices coalesces when it shares a stable
-provider session identity. Piebald's numeric database IDs stay scoped to their
-source, so unrelated chats on different devices do not merge. Without a stable
-provider identity, sources stay separate even when their content matches.
+provider session identity. Piebald's numeric database IDs and Hermes session IDs
+stay scoped to their physical source, so unrelated chats, profiles, or devices
+do not merge. Without a stable provider identity, sources stay separate even
+when their content matches.
 
 Device machine filters are available in 0.47.0 and later. The **Machine** filter
 lists contributing devices by their enrollment display names. Its stable
@@ -417,8 +436,60 @@ owned schema fails rather than exposing physical storage identities. This
 rollback does not convert the schema back to a `replica pg push` destination.
 
 Back up PostgreSQL metadata and the immutable raw repository together. Automated
-retention and garbage collection of accepted generations, disaster rebuilds,
-enrollment UX, and migration cutover tooling remain outside this release.
+retention and garbage collection of accepted generations, disaster rebuilds, and
+enrollment UX remain outside this release.
+
+## Verify parity before cutover
+
+Before switching readers from a legacy `replica pg push` schema to a hosted
+raw-sync schema, stop pushing to the legacy target, let `source raw backfill` or
+`source raw watch` drain, and compare both schemas with `replica pg raw-parity`:
+
+```bash
+agentsview replica pg raw-parity --legacy legacy hosted --json
+```
+
+Omit `hosted` to use `default_pg`. Both targets must already be migrated to a
+current schema, and the hosted parse worker must run the same processing version
+as the CLI binary. To compare one laptop at a time, pass
+`--machine <legacy-machine>` and `--device <hosted-device-id>` together, and
+optionally `--provider <agent>`. Unscoped runs treat Piebald and Hermes sessions
+and host-prefixed legacy IDs (`host~id`) as unmatchable or legacy-only; pass
+`--machine` and `--device` together to pair them. To verify an adopted schema
+that holds both retained legacy rows and new raw projections in one schema, pass
+the same hosted target name to `--legacy` and as the hosted target.
+
+Each target runs inside a `REPEATABLE READ READ ONLY` transaction, and a
+least-privilege role with `SELECT` on the session content, exclusion, and raw
+metadata tables is enough. When comparing two separate targets, the command
+reads `raw_corpus_state` before and after the run and marks the report
+`unstable` if hosted projections changed while the check ran.
+
+The comparison matches legacy and hosted sessions by exact agent and recorded
+parser session ID, checks both materialized aliases and source-owned
+`raw_session_links` for parent, subagent, and `counted_under` relationships, and
+compares complete persisted rows across `sessions`, `messages` (including
+persisted usage counters), `tool_calls`, `tool_result_events`, `usage_events`,
+`session_plan_usage`, `session_usage_totals`, `secret_findings`, and
+`friction_findings`. Transport IDs, custody paths, clocks, curation state, and
+archive-local labels stay masked. Version-gated checks (friction, secrets, and
+quality signals) record report-level `notes` counts when rules versions differ
+or recency signals are still pending, and fail if hosted is missing versioned
+derivation that legacy already has. Local project overrides (`project_assigned`)
+are noted so operators can distinguish manual project rules from parser drift.
+
+The report emits counts, report-level `notes`, per-device/provider readiness in
+JSON, safe session references, and differing field names, capped at 100
+discrepancies with an `omitted_discrepancies` counter when more exist. It never
+prints transcript text, tool inputs, paths, or connection strings.
+
+`replica pg raw-parity` exits with status `0` only when `pass` is `true`: hosted
+state remained stable, every current source head in scope is projected at this
+binary's processing version with at least one projected head and one matched
+equal session, and zero sessions differ, remain one-sided, or stay ambiguous or
+unmatchable. When the check completes with `pass=false`, it writes the full
+report and exits with status `2`. Configuration, privilege, or database errors
+exit with status `1`.
 
 ## Backfill existing laptop sources
 
@@ -500,6 +571,129 @@ Keep the same device ID, credential, server, and provider configuration for the
 handoff. Because the watcher owns the same checkpoint writer and continues from
 the acknowledged source heads left by the backfill, do not run both commands at
 the same time.
+
+### Hermes homes and profiles
+
+Hermes supports native raw backfill and watch. Upgrade the hosted parse worker
+before uploading Hermes raw captures, or run `replica pg raw-reparse --repair`
+if an older worker already failed a Hermes job. Select Hermes with
+`--provider hermes` during backfill. Each home or profile uploads as one source:
+an online backup of `state.db`, when present, plus its JSONL and legacy
+`session_*.json` transcripts. Committed WAL content is included in the backup;
+SQLite coordination files are not uploaded separately. Homes containing only
+legacy transcripts are also supported. Augure Desktop remains separate and does
+not support raw capture.
+
+Every selected home or profile container must exist. A default configuration
+selects `~/.hermes/sessions`, `~/AppData/Local/hermes/sessions` and
+`~/.hermes/profiles` on every operating system, and backfill refuses to start
+while a selected root is missing. Set `hermes_sessions_dirs` to the roots that
+exist before the initial backfill.
+
+How a root is spelled decides what it captures:
+
+- `~/.hermes/sessions`, or any bare `.../sessions`, is the transcript directory
+  of its parent home, so the home is `~/.hermes` and its database is
+  `~/.hermes/state.db`. When that `sessions` is a link to a directory outside
+  the home, even a missing one, raw capture still uploads the home's own
+  database, never one next to the link's target. The outside transcripts are
+  not uploaded with the home, so discovery for that home stays incomplete and
+  warns. Adding that directory to `hermes_sessions_dirs` uploads it as a
+  separate source under its own root; the home's warning and incomplete status
+  remain. A link to another directory inside the home keeps that directory's
+  transcripts, and raw watch also watches the home's database and its WAL.
+- `.../state.db` makes its directory the home, whether the database exists yet
+  or not, including `~/.hermes/profiles/state.db`, which selects that database
+  alone unless `~/.hermes/profiles` is also configured as a container. Use it
+  for a home whose own directory is named `sessions`: a bare `.../sessions`
+  that contains its own `state.db` or `sessions/` is skipped as incomplete
+  discovery, with a message naming the `.../sessions/state.db` spelling to
+  configure instead.
+- Any other directory, including a link to another home's `sessions/`, is a home
+  or a flat transcript directory of its own and never picks up a database next
+  to it. An alias to a directory named `sessions`, `state.db` or
+  `.hermes/profiles` is uploaded as that directory's own home, never as a
+  container and never as its parent home.
+- `~/.hermes/profiles`, including a link to it, is a profiles container.
+
+Roles follow the spelling you configured, even after AgentsView resolves links
+in it. Two spellings of one directory, such as a link `~/.hermes/sessions` and
+an alias to the same transcripts, each keep their own role in either order and
+upload as two sources that carry the same transcript files. This includes a
+profiles container and a bare `.../sessions` directory that resolve to the same
+directory. Start a new run ID if you retarget a configured link or change a
+directory between an ordinary home and a profiles container, even if its
+resolved path stays the same. A database-only home can omit `sessions/`;
+AgentsView captures `state.db` and keeps the sessions path in its watch plan for
+transcripts added later. A configured profiles container stays the owner of its
+individual profile sources, including profiles created later. Symlinks and files
+directly inside the container are not profiles, as in local parsing, so they are
+not captured and do not stop the other profiles.
+
+Raw capture follows a linked `sessions/` directory or transcript only when the
+link resolves inside the same home, so one profile never captures another's
+files. A link to anywhere else, a dangling link and a directory with a
+transcript-shaped name are skipped without failing the home, while the rest of
+the home still uploads. A `sessions/` directory outside the home, including a
+missing outside target, leaves that home incomplete and warns even when the rest
+uploads. Add it as its own root, as described above, to upload it.
+
+Hosted Hermes refreshes replace session content but preserve archived sessions
+omitted from later snapshots, including removed database rows or transcripts.
+Delete or exclude archived sessions explicitly in AgentsView. Identical native
+session IDs in different homes stay separate and receive source-scoped public
+IDs (`hermes:<id>~source-...`); a bare local `hermes:<id>` resolves against
+`--server` only when unique across profiles and sources. Adding or removing a
+home's database keeps the same source identity. Offset-free transcript
+timestamps use the parser machine's timezone; exact local/hosted timestamp
+parity requires the same timezone.
+
+#### Hermes home size limits
+
+Each home or profile is one source with one manifest, so the
+[shared limits](#isolation-and-processing-limits) apply to each home separately,
+not summed across profiles:
+
+- **4,096 manifest entries.** `state.db` counts as one entry, and so does each
+  `.jsonl` and `session_*.json` transcript. A session with both a JSONL and a
+  legacy JSON transcript counts twice.
+- **1 MiB canonical manifest.** Entry paths count toward it, so a home within
+  the entry limit can still exceed the bound when its file names are long. Raw
+  capture then skips that home without uploading it, names it in a
+  `raw capture rejected` warning on standard error, and reports the pass
+  incomplete while other homes continue.
+- **1 GiB materialized source.** Custody can still retain a larger capture, but
+  the hosted worker fails that generation with a `size_limit` diagnostic.
+
+AgentsView counts a home's entries before backing up `state.db` or hashing any
+file. A home with more than 4,096 entries is skipped: discovery records it as
+incomplete with the home, the count it reached and the limit, then continues
+with sibling profiles and other providers. Watch keeps capturing and uploading
+the other homes, and a full audit reports discovery as incomplete. A backfill
+captures the other homes but stays incomplete, with `discovery_incomplete` in
+its failures, until the home is back within the limit. Sessions already archived
+from a skipped or `size_limit` home stay archived; skipping never deletes them.
+
+Watch limits how much discovery it does per audit. If an oversized home comes
+first, watch can take several hours to reach a later sibling without filesystem
+events. The discovery cursor resumes where it stopped at each audit interval.
+
+Backfill output, including `--format json`, and the checkpoint omit local paths,
+so they report only that discovery is incomplete. Each discovery pass of
+backfill or watch also writes a warning to standard error that names the skipped
+home or root and what to change, for example:
+
+```text
+hermes: raw capture skipped /data/hermes: Hermes home has at least 4097 manifest entries; the per-home limit is 4096
+hermes: raw capture skipped /data/agents/sessions: it holds its own state.db or sessions directory; configure /data/agents/sessions/state.db to upload it as a Hermes home
+```
+
+| Example                                                     | Entries      | Result                                |
+| ----------------------------------------------------------- | ------------ | ------------------------------------- |
+| `~/.hermes` with a 300 MiB `state.db` and 1,200 transcripts | 1,201        | Supported, about 0.5 GiB materialized |
+| Three profiles, each with a database and 4,095 transcripts  | 4,096 each   | Supported; each profile is separate   |
+| A home with `state.db` and 4,096 transcripts                | 4,097        | Skipped; discovery incomplete         |
+| A 900 MiB `state.db` plus 200 MiB of transcripts            | Within limit | Retained; worker reports `size_limit` |
 
 ## Laptop raw watch daemon
 
@@ -698,8 +892,8 @@ returned token as `Authorization: Bearer <token>` to
 
 - `source_heads` lists each device, configured root, provider, source key,
   generation, current manifest acceptance time, and independent parse-pending,
-  parse-leased, and parse-failed flags. `last_parse_completed_at` is the latest
-  `updated_at` of a completed parse job for the current manifest across
+  parse-leased, and parse-failed flags. `last_parse_completed_at` is the
+  latest `updated_at` of a completed parse job for the current manifest across
   processing versions, or `null` for generation-zero heads or when no current
   parse job has completed.
 - `parse_jobs` counts `ready`, `leased`, `retrying`, `complete`, `failed`, and
@@ -707,8 +901,8 @@ returned token as `Authorization: Bearer <token>` to
 - `active_device_count` and `devices` report unrevoked devices. Each device's
   `last_seen_at` is its latest token issuance, or `null` when it has no token.
 - `uploads` reports the stored-open upload count, remaining bytes, and the
-  oldest open upload. `oldest_open_session` is `null` when no stored-open upload
-  exists.
+  oldest open upload. `oldest_open_session` is `null` when no stored-open
+  upload exists.
 
 Empty `source_heads` and `devices` values return `[]`. A generation-zero head
 has a `null` `last_accepted_at` and false parse flags. Status reads use one
@@ -1029,3 +1223,55 @@ from outside the network. To plan a rollback, remove the machine route and stop
 its listener while keeping replay state, and revoke signing keys and native
 device credentials separately. This feature performs no public routing or
 deployment.
+
+## Stop local derivation
+
+Use a build that supports this setting. After confirming that raw uploads and
+hosted server reads work, set:
+
+```toml
+[raw_sync]
+hosted = true
+```
+
+`AGENTSVIEW_RAW_SYNC_HOSTED=true` overrides the config file. AgentsView rejects
+any other key under `[raw_sync]`, so a typo such as `hostd` cannot leave local
+derivation running unnoticed. A non-boolean value in
+`AGENTSVIEW_RAW_SYNC_HOSTED` is also rejected, and `source raw backfill` names
+the variable so you can fix it. Stop or restart any existing local daemon or
+other local process you intend to keep so it picks up the setting.
+
+`source raw watch` and `source raw backfill` continue capturing and uploading
+sources. The local archive opens read-only, and missing local archives serve as
+an empty read-only catalog without creating files on disk. Local semantic search
+is unavailable because query encoding stops. `report usage statusline` and
+`token-use` read the local archive, which can be out of date. Before enabling
+hosted mode, move per-session lookups from `token-use` to
+`agentsview session usage ID --server URL --json`, including any hooks that run
+it, and read current aggregate totals from the server's usage report. Hosted
+local reads skip pricing refresh and use stored, custom, or bundled fallback
+pricing as applicable.
+
+A build without this setting ignores `[raw_sync]` and
+`AGENTSVIEW_RAW_SYNC_HOSTED` like any other unknown setting and continues local
+derivation, so the setting does not stop a daemon or command from an older build
+that shares the same data directory.
+
+Raw capture does not cover every provider or S3 root.
+`agentsview source raw status` lists enabled providers with coverage gaps in the
+JSON key `unsupported_enabled_providers`. The key holds provider names only, not
+roots, and is absent when no enabled provider has a gap. Those inputs,
+configured archive attachments, and remote host sync stop deriving locally and
+need separate collection. Supported filesystem roots continue to be captured
+even when another root uses S3. Opt-in Codex Cloud fetch and live mirror
+acquisition continue unless `--no-sync` or archive-only mode disables them.
+
+Local parsing, classification, embedding, extraction, review work, replica
+pushes, and archive writes are blocked. This includes sync, artifact exchange,
+imports, pruning, database maintenance, and usage cursor writes. One-shot
+`capture run` and unfinished `capture report` recovery also stop; sealed and
+terminal capture reports remain readable. A pending archive compaction or an
+older archive schema blocks hosted archive reads until you disable hosted mode
+and `AGENTSVIEW_RAW_SYNC_HOSTED`, restart local ingestion to complete recovery
+or upgrade, verify uploads and hosted reads, and enable hosted mode again.
+`--local` does not re-enable local derivation.

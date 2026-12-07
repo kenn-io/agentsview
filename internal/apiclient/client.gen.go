@@ -384,7 +384,8 @@ func (o *PostAPIV1CommitsSessionsRequestOptions) GetHeader() (map[string]string,
 
 // PostAPIV1DataCompactRequestOptions is the options needed to make a request to PostAPIV1DataCompact.
 type PostAPIV1DataCompactRequestOptions struct {
-	Body *PostAPIV1DataCompactBody
+	Body   *PostAPIV1DataCompactBody
+	Header *PostAPIV1DataCompactHeaders
 }
 
 // Validate validates all the fields in the options.
@@ -396,6 +397,14 @@ func (o *PostAPIV1DataCompactRequestOptions) Validate() error {
 		if v, ok := any(o.Body).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append("Body", err)
+			}
+		}
+	}
+
+	if o.Header != nil {
+		if v, ok := any(o.Header).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Header", err)
 			}
 		}
 	}
@@ -423,7 +432,7 @@ func (o *PostAPIV1DataCompactRequestOptions) GetBody() any {
 
 // GetHeader returns the headers as a map.
 func (o *PostAPIV1DataCompactRequestOptions) GetHeader() (map[string]string, error) {
-	return nil, nil
+	return runtime.AsMap[string](o.Header)
 }
 
 // PostAPIV1DiagnosticsRequestOptions is the options needed to make a request to PostAPIV1Diagnostics.
@@ -2163,6 +2172,59 @@ func (o *PostAPIV1RemoteSyncManifestRequestOptions) GetHeader() (map[string]stri
 	return runtime.AsMap[string](o.Header)
 }
 
+// PostAPIV1RemoteSyncOriginMetadataRequestOptions is the options needed to make a request to PostAPIV1RemoteSyncOriginMetadata.
+type PostAPIV1RemoteSyncOriginMetadataRequestOptions struct {
+	Body   *PostAPIV1RemoteSyncOriginMetadataBody
+	Header *PostAPIV1RemoteSyncOriginMetadataHeaders
+}
+
+// Validate validates all the fields in the options.
+// Use it if fields validation was not run.
+func (o *PostAPIV1RemoteSyncOriginMetadataRequestOptions) Validate() error {
+	var errors runtime.ValidationErrors
+
+	if o.Body != nil {
+		if v, ok := any(o.Body).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Body", err)
+			}
+		}
+	}
+
+	if o.Header != nil {
+		if v, ok := any(o.Header).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Header", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+
+	return errors
+}
+
+// GetPathParams returns the path params as a map.
+func (o *PostAPIV1RemoteSyncOriginMetadataRequestOptions) GetPathParams() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetQuery returns the query params as a map.
+func (o *PostAPIV1RemoteSyncOriginMetadataRequestOptions) GetQuery() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *PostAPIV1RemoteSyncOriginMetadataRequestOptions) GetBody() any {
+	return o.Body
+}
+
+// GetHeader returns the headers as a map.
+func (o *PostAPIV1RemoteSyncOriginMetadataRequestOptions) GetHeader() (map[string]string, error) {
+	return runtime.AsMap[string](o.Header)
+}
+
 // GetAPIV1RemoteSyncTargetsRequestOptions is the options needed to make a request to GetAPIV1RemoteSyncTargets.
 type GetAPIV1RemoteSyncTargetsRequestOptions struct {
 	Header *GetAPIV1RemoteSyncTargetsHeaders
@@ -2524,6 +2586,50 @@ func (o *GetAPIV1SessionsRequestOptions) GetHeader() (map[string]string, error) 
 	return nil, nil
 }
 
+// PostAPIV1SessionsIngestRequestOptions is the options needed to make a request to PostAPIV1SessionsIngest.
+type PostAPIV1SessionsIngestRequestOptions struct {
+	Body *PostAPIV1SessionsIngestBody
+}
+
+// Validate validates all the fields in the options.
+// Use it if fields validation was not run.
+func (o *PostAPIV1SessionsIngestRequestOptions) Validate() error {
+	var errors runtime.ValidationErrors
+
+	if o.Body != nil {
+		if v, ok := any(o.Body).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Body", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+
+	return errors
+}
+
+// GetPathParams returns the path params as a map.
+func (o *PostAPIV1SessionsIngestRequestOptions) GetPathParams() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetQuery returns the query params as a map.
+func (o *PostAPIV1SessionsIngestRequestOptions) GetQuery() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *PostAPIV1SessionsIngestRequestOptions) GetBody() any {
+	return o.Body
+}
+
+// GetHeader returns the headers as a map.
+func (o *PostAPIV1SessionsIngestRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
 // PostAPIV1SessionsSyncRequestOptions is the options needed to make a request to PostAPIV1SessionsSync.
 type PostAPIV1SessionsSyncRequestOptions struct {
 	Body *PostAPIV1SessionsSyncBody
@@ -2854,6 +2960,7 @@ func (o *GetAPIV1SessionsIDMessagesRequestOptions) GetHeader() (map[string]strin
 type PutAPIV1SessionsIDParentRequestOptions struct {
 	PathParams *PutAPIV1SessionsIDParentPath
 	Body       *PutAPIV1SessionsIDParentBody
+	Header     *PutAPIV1SessionsIDParentHeaders
 }
 
 // Validate validates all the fields in the options.
@@ -2873,6 +2980,14 @@ func (o *PutAPIV1SessionsIDParentRequestOptions) Validate() error {
 		if v, ok := any(o.Body).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append("Body", err)
+			}
+		}
+	}
+
+	if o.Header != nil {
+		if v, ok := any(o.Header).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Header", err)
 			}
 		}
 	}
@@ -2900,7 +3015,7 @@ func (o *PutAPIV1SessionsIDParentRequestOptions) GetBody() any {
 
 // GetHeader returns the headers as a map.
 func (o *PutAPIV1SessionsIDParentRequestOptions) GetHeader() (map[string]string, error) {
-	return nil, nil
+	return runtime.AsMap[string](o.Header)
 }
 
 // GetAPIV1SessionsIDToolCallsRequestOptions is the options needed to make a request to GetAPIV1SessionsIDToolCalls.
@@ -3573,6 +3688,432 @@ func (c *Client) GetAPIV1ActivityReportStreamWithResponse(ctx context.Context, o
 					ContentType:   resp.Headers.Get("Content-Type"),
 					ContentLength: len(bodyBytes),
 					TargetType:    "GetAPIV1ActivityReportErrorResponseJSON504",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	default:
+
+		if resp.Raw != nil && resp.Raw.Body != nil {
+			_ = resp.Raw.Body.Close()
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("unexpected status code: %d", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
+}
+
+// PostAPIV1DataCompactStreamWithResponse is the envelope form: it populates
+// Stream200 instead of the buffered body field.
+func (c *Client) PostAPIV1DataCompactStreamWithResponse(ctx context.Context, options *PostAPIV1DataCompactRequestOptions, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1DataCompactResp, error) {
+	var err error
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:  c.apiClient.GetBaseURL() + "/api/v1/data/compact",
+		Method:      "POST",
+		Stream:      "text/event-stream",
+		Options:     options,
+		ContentType: "application/json",
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/api/v1/data/compact")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &PostAPIV1DataCompactResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+
+	switch resp.StatusCode {
+	case 200:
+		if !resp.Streaming {
+			return out, runtime.NewClientAPIError(
+				fmt.Errorf("expected a text/event-stream stream, got Content-Type %q", resp.Headers.Get("Content-Type")),
+				runtime.WithStatusCode(resp.StatusCode))
+		}
+		out.Stream200 = runtime.NewEventStream[[]byte](resp.Raw)
+		return out, nil
+	case 400:
+		out.JSON400 = new(PostAPIV1DataCompactErrorResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON400); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1DataCompactErrorResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 401:
+		out.JSON401 = new(PostAPIV1DataCompactErrorResponseJSON)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON401); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1DataCompactErrorResponseJSON",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 403:
+		out.JSON403 = new(PostAPIV1DataCompactErrorResponseJSON403)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON403); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1DataCompactErrorResponseJSON403",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 404:
+		out.JSON404 = new(PostAPIV1DataCompactErrorResponseJSON404)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON404); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1DataCompactErrorResponseJSON404",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 409:
+		out.JSON409 = new(PostAPIV1DataCompactErrorResponseJSON409)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON409); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1DataCompactErrorResponseJSON409",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 422:
+		out.JSON422 = new(PostAPIV1DataCompactErrorResponseJSON422)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON422); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1DataCompactErrorResponseJSON422",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 500:
+		out.JSON500 = new(PostAPIV1DataCompactErrorResponseJSON500)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON500); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1DataCompactErrorResponseJSON500",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 501:
+		out.JSON501 = new(PostAPIV1DataCompactErrorResponseJSON501)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON501); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1DataCompactErrorResponseJSON501",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 502:
+		out.JSON502 = new(PostAPIV1DataCompactErrorResponseJSON502)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON502); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1DataCompactErrorResponseJSON502",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 503:
+		out.JSON503 = new(PostAPIV1DataCompactErrorResponseJSON503)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON503); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1DataCompactErrorResponseJSON503",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 504:
+		out.JSON504 = new(PostAPIV1DataCompactErrorResponseJSON504)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON504); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1DataCompactErrorResponseJSON504",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	default:
+
+		if resp.Raw != nil && resp.Raw.Body != nil {
+			_ = resp.Raw.Body.Close()
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("unexpected status code: %d", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
+}
+
+// PostAPIV1EmbeddingsSwitchDrainStreamWithResponse is the envelope form: it populates
+// Stream200 instead of the buffered body field.
+func (c *Client) PostAPIV1EmbeddingsSwitchDrainStreamWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1EmbeddingsSwitchDrainResp, error) {
+	var err error
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/api/v1/embeddings/switch-drain",
+		Method:     "POST",
+		Stream:     "text/event-stream",
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/api/v1/embeddings/switch-drain")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &PostAPIV1EmbeddingsSwitchDrainResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+
+	switch resp.StatusCode {
+	case 200:
+		if !resp.Streaming {
+			return out, runtime.NewClientAPIError(
+				fmt.Errorf("expected a text/event-stream stream, got Content-Type %q", resp.Headers.Get("Content-Type")),
+				runtime.WithStatusCode(resp.StatusCode))
+		}
+		out.Stream200 = runtime.NewEventStream[[]byte](resp.Raw)
+		return out, nil
+	case 400:
+		out.JSON400 = new(PostAPIV1EmbeddingsSwitchDrainErrorResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON400); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1EmbeddingsSwitchDrainErrorResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 401:
+		out.JSON401 = new(PostAPIV1EmbeddingsSwitchDrainErrorResponseJSON)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON401); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1EmbeddingsSwitchDrainErrorResponseJSON",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 403:
+		out.JSON403 = new(PostAPIV1EmbeddingsSwitchDrainErrorResponseJSON403)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON403); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1EmbeddingsSwitchDrainErrorResponseJSON403",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 404:
+		out.JSON404 = new(PostAPIV1EmbeddingsSwitchDrainErrorResponseJSON404)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON404); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1EmbeddingsSwitchDrainErrorResponseJSON404",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 409:
+		out.JSON409 = new(PostAPIV1EmbeddingsSwitchDrainErrorResponseJSON409)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON409); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1EmbeddingsSwitchDrainErrorResponseJSON409",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 500:
+		out.JSON500 = new(PostAPIV1EmbeddingsSwitchDrainErrorResponseJSON500)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON500); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1EmbeddingsSwitchDrainErrorResponseJSON500",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 501:
+		out.JSON501 = new(PostAPIV1EmbeddingsSwitchDrainErrorResponseJSON501)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON501); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1EmbeddingsSwitchDrainErrorResponseJSON501",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 502:
+		out.JSON502 = new(PostAPIV1EmbeddingsSwitchDrainErrorResponseJSON502)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON502); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1EmbeddingsSwitchDrainErrorResponseJSON502",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 503:
+		out.JSON503 = new(PostAPIV1EmbeddingsSwitchDrainErrorResponseJSON503)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON503); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1EmbeddingsSwitchDrainErrorResponseJSON503",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 504:
+		out.JSON504 = new(PostAPIV1EmbeddingsSwitchDrainErrorResponseJSON504)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON504); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1EmbeddingsSwitchDrainErrorResponseJSON504",
 					Body:          bodyBytes,
 					Err:           err,
 				}
@@ -5865,6 +6406,7 @@ type ClientInterface interface {
 	PostAPIV1CommitsSessionsWithResponse(ctx context.Context, options *PostAPIV1CommitsSessionsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1CommitsSessionsResp, error)
 	PostAPIV1DaemonPersistWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1DaemonPersistResp, error)
 	PostAPIV1DataCompactWithResponse(ctx context.Context, options *PostAPIV1DataCompactRequestOptions, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1DataCompactResp, error)
+	PostAPIV1DataCompactStreamWithResponse(ctx context.Context, options *PostAPIV1DataCompactRequestOptions, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1DataCompactResp, error)
 	PostAPIV1DiagnosticsWithResponse(ctx context.Context, options *PostAPIV1DiagnosticsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1DiagnosticsResp, error)
 	PostAPIV1EmbeddingsBuildWithResponse(ctx context.Context, options *PostAPIV1EmbeddingsBuildRequestOptions, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1EmbeddingsBuildResp, error)
 	GetAPIV1EmbeddingsGenerationsWithResponse(ctx context.Context, options *GetAPIV1EmbeddingsGenerationsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1EmbeddingsGenerationsResp, error)
@@ -5872,6 +6414,8 @@ type ClientInterface interface {
 	PostAPIV1EmbeddingsGenerationsIDRetireWithResponse(ctx context.Context, options *PostAPIV1EmbeddingsGenerationsIDRetireRequestOptions, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1EmbeddingsGenerationsIDRetireResp, error)
 	PostAPIV1EmbeddingsSetupWithResponse(ctx context.Context, options *PostAPIV1EmbeddingsSetupRequestOptions, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1EmbeddingsSetupResp, error)
 	GetAPIV1EmbeddingsStatusWithResponse(ctx context.Context, options *GetAPIV1EmbeddingsStatusRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1EmbeddingsStatusResp, error)
+	PostAPIV1EmbeddingsSwitchDrainWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1EmbeddingsSwitchDrainResp, error)
+	PostAPIV1EmbeddingsSwitchDrainStreamWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1EmbeddingsSwitchDrainResp, error)
 	GetAPIV1EventsWithResponse(ctx context.Context, options *GetAPIV1EventsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1EventsResp, error)
 	GetAPIV1EventsStreamWithResponse(ctx context.Context, options *GetAPIV1EventsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1EventsResp, error)
 	PostAPIV1ExportConversationsInitializeWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1ExportConversationsInitializeResp, error)
@@ -5908,6 +6452,7 @@ type ClientInterface interface {
 	GetAPIV1RecentEditsWithResponse(ctx context.Context, options *GetAPIV1RecentEditsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1RecentEditsResp, error)
 	PostAPIV1RemoteSyncArchiveWithResponse(ctx context.Context, options *PostAPIV1RemoteSyncArchiveRequestOptions, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1RemoteSyncArchiveResp, error)
 	PostAPIV1RemoteSyncManifestWithResponse(ctx context.Context, options *PostAPIV1RemoteSyncManifestRequestOptions, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1RemoteSyncManifestResp, error)
+	PostAPIV1RemoteSyncOriginMetadataWithResponse(ctx context.Context, options *PostAPIV1RemoteSyncOriginMetadataRequestOptions, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1RemoteSyncOriginMetadataResp, error)
 	GetAPIV1RemoteSyncTargetsWithResponse(ctx context.Context, options *GetAPIV1RemoteSyncTargetsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1RemoteSyncTargetsResp, error)
 	PostAPIV1ResyncWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1ResyncResp, error)
 	PostAPIV1ResyncStreamWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1ResyncResp, error)
@@ -5919,6 +6464,7 @@ type ClientInterface interface {
 	GetAPIV1SessionIdsResolveWithResponse(ctx context.Context, options *GetAPIV1SessionIdsResolveRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1SessionIdsResolveResp, error)
 	GetAPIV1SessionStatsWithResponse(ctx context.Context, options *GetAPIV1SessionStatsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1SessionStatsResp, error)
 	GetAPIV1SessionsWithResponse(ctx context.Context, options *GetAPIV1SessionsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1SessionsResp, error)
+	PostAPIV1SessionsIngestWithResponse(ctx context.Context, options *PostAPIV1SessionsIngestRequestOptions, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1SessionsIngestResp, error)
 	PostAPIV1SessionsSyncWithResponse(ctx context.Context, options *PostAPIV1SessionsSyncRequestOptions, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1SessionsSyncResp, error)
 	GetAPIV1SessionsIDWithResponse(ctx context.Context, options *GetAPIV1SessionsIDRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1SessionsIDResp, error)
 	GetAPIV1SessionsIDChildrenWithResponse(ctx context.Context, options *GetAPIV1SessionsIDChildrenRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1SessionsIDChildrenResp, error)
@@ -9575,6 +10121,198 @@ func (c *Client) GetAPIV1EmbeddingsStatusWithResponse(ctx context.Context, optio
 					ContentType:   resp.Headers.Get("Content-Type"),
 					ContentLength: len(bodyBytes),
 					TargetType:    "GetAPIV1EmbeddingsStatusErrorResponseJSON504",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	default:
+		return out, runtime.NewClientAPIError(fmt.Errorf("unexpected status code: %d", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
+}
+
+// PostAPIV1EmbeddingsSwitchDrain Wait for embeddings builds before switching
+func (c *Client) PostAPIV1EmbeddingsSwitchDrainWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1EmbeddingsSwitchDrainResp, error) {
+	var err error
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/api/v1/embeddings/switch-drain",
+		Method:     "POST",
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/api/v1/embeddings/switch-drain")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &PostAPIV1EmbeddingsSwitchDrainResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+
+	switch resp.StatusCode {
+	case 200:
+		return out, nil
+	case 400:
+		out.JSON400 = new(PostAPIV1EmbeddingsSwitchDrainErrorResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON400); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1EmbeddingsSwitchDrainErrorResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 401:
+		out.JSON401 = new(PostAPIV1EmbeddingsSwitchDrainErrorResponseJSON)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON401); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1EmbeddingsSwitchDrainErrorResponseJSON",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 403:
+		out.JSON403 = new(PostAPIV1EmbeddingsSwitchDrainErrorResponseJSON403)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON403); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1EmbeddingsSwitchDrainErrorResponseJSON403",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 404:
+		out.JSON404 = new(PostAPIV1EmbeddingsSwitchDrainErrorResponseJSON404)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON404); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1EmbeddingsSwitchDrainErrorResponseJSON404",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 409:
+		out.JSON409 = new(PostAPIV1EmbeddingsSwitchDrainErrorResponseJSON409)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON409); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1EmbeddingsSwitchDrainErrorResponseJSON409",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 500:
+		out.JSON500 = new(PostAPIV1EmbeddingsSwitchDrainErrorResponseJSON500)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON500); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1EmbeddingsSwitchDrainErrorResponseJSON500",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 501:
+		out.JSON501 = new(PostAPIV1EmbeddingsSwitchDrainErrorResponseJSON501)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON501); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1EmbeddingsSwitchDrainErrorResponseJSON501",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 502:
+		out.JSON502 = new(PostAPIV1EmbeddingsSwitchDrainErrorResponseJSON502)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON502); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1EmbeddingsSwitchDrainErrorResponseJSON502",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 503:
+		out.JSON503 = new(PostAPIV1EmbeddingsSwitchDrainErrorResponseJSON503)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON503); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1EmbeddingsSwitchDrainErrorResponseJSON503",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 504:
+		out.JSON504 = new(PostAPIV1EmbeddingsSwitchDrainErrorResponseJSON504)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON504); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1EmbeddingsSwitchDrainErrorResponseJSON504",
 					Body:          bodyBytes,
 					Err:           err,
 				}
@@ -16234,6 +16972,101 @@ func (c *Client) PostAPIV1RemoteSyncManifestWithResponse(ctx context.Context, op
 	}
 }
 
+// PostAPIV1RemoteSyncOriginMetadata Read originating-machine project metadata
+func (c *Client) PostAPIV1RemoteSyncOriginMetadataWithResponse(ctx context.Context, options *PostAPIV1RemoteSyncOriginMetadataRequestOptions, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1RemoteSyncOriginMetadataResp, error) {
+	var err error
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:  c.apiClient.GetBaseURL() + "/api/v1/remote-sync/origin-metadata",
+		Method:      "POST",
+		Options:     options,
+		ContentType: "application/json",
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/api/v1/remote-sync/origin-metadata")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &PostAPIV1RemoteSyncOriginMetadataResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+
+	switch resp.StatusCode {
+	case 200:
+		out.JSON200 = new(PostAPIV1RemoteSyncOriginMetadataResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON200); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1RemoteSyncOriginMetadataResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		out.Headers200 = &PostAPIV1RemoteSyncOriginMetadataResp200Headers{
+			XAgentsViewRemoteSyncVersion: resp.Headers.Get("X-AgentsView-Remote-Sync-Version"),
+		}
+		return out, nil
+	case 400:
+		v := PostAPIV1RemoteSyncOriginMetadataErrorResponse(resp.Content)
+		out.Text400 = &v
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 401:
+		v := PostAPIV1RemoteSyncOriginMetadataErrorResponseText(resp.Content)
+		out.Text401 = &v
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 403:
+		v := PostAPIV1RemoteSyncOriginMetadataErrorResponseText403(resp.Content)
+		out.Text403 = &v
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 404:
+		v := PostAPIV1RemoteSyncOriginMetadataErrorResponseText404(resp.Content)
+		out.Text404 = &v
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 405:
+		v := PostAPIV1RemoteSyncOriginMetadataErrorResponseText405(resp.Content)
+		out.Text405 = &v
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 413:
+		v := PostAPIV1RemoteSyncOriginMetadataErrorResponseText413(resp.Content)
+		out.Text413 = &v
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 426:
+		v := PostAPIV1RemoteSyncOriginMetadataErrorResponseText426(resp.Content)
+		out.Text426 = &v
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 500:
+		v := PostAPIV1RemoteSyncOriginMetadataErrorResponseText500(resp.Content)
+		out.Text500 = &v
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 501:
+		v := PostAPIV1RemoteSyncOriginMetadataErrorResponseText501(resp.Content)
+		out.Text501 = &v
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 502:
+		v := PostAPIV1RemoteSyncOriginMetadataErrorResponseText502(resp.Content)
+		out.Text502 = &v
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 503:
+		v := PostAPIV1RemoteSyncOriginMetadataErrorResponseText503(resp.Content)
+		out.Text503 = &v
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	default:
+		return out, runtime.NewClientAPIError(fmt.Errorf("unexpected status code: %d", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
+}
+
 // GetAPIV1RemoteSyncTargets Resolve remote sync targets
 func (c *Client) GetAPIV1RemoteSyncTargetsWithResponse(ctx context.Context, options *GetAPIV1RemoteSyncTargetsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1RemoteSyncTargetsResp, error) {
 	var err error
@@ -16915,6 +17748,9 @@ func (c *Client) GetAPIV1SearchContentWithResponse(ctx context.Context, options 
 					Err:           err,
 				}
 			}
+		}
+		out.Headers200 = &GetAPIV1SearchContentResp200Headers{
+			XAgentsViewContentScanDeadline: resp.Headers.Get("X-AgentsView-Content-Scan-Deadline"),
 		}
 		return out, nil
 	case 400:
@@ -18193,6 +19029,98 @@ func (c *Client) GetAPIV1SessionsWithResponse(ctx context.Context, options *GetA
 				}
 			}
 		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	default:
+		return out, runtime.NewClientAPIError(fmt.Errorf("unexpected status code: %d", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
+}
+
+// PostAPIV1SessionsIngest Ingest one explicitly pushed normalized session
+func (c *Client) PostAPIV1SessionsIngestWithResponse(ctx context.Context, options *PostAPIV1SessionsIngestRequestOptions, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1SessionsIngestResp, error) {
+	var err error
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:  c.apiClient.GetBaseURL() + "/api/v1/sessions/ingest",
+		Method:      "POST",
+		Options:     options,
+		ContentType: "application/json",
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/api/v1/sessions/ingest")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &PostAPIV1SessionsIngestResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+
+	switch resp.StatusCode {
+	case 200:
+		out.JSON200 = new(PostAPIV1SessionsIngestResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON200); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1SessionsIngestResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, nil
+	case 400:
+		v := PostAPIV1SessionsIngestErrorResponse(resp.Content)
+		out.Text400 = &v
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 401:
+		v := PostAPIV1SessionsIngestErrorResponseText(resp.Content)
+		out.Text401 = &v
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 403:
+		v := PostAPIV1SessionsIngestErrorResponseText403(resp.Content)
+		out.Text403 = &v
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 404:
+		v := PostAPIV1SessionsIngestErrorResponseText404(resp.Content)
+		out.Text404 = &v
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 405:
+		v := PostAPIV1SessionsIngestErrorResponseText405(resp.Content)
+		out.Text405 = &v
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 409:
+		v := PostAPIV1SessionsIngestErrorResponseText409(resp.Content)
+		out.Text409 = &v
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 413:
+		v := PostAPIV1SessionsIngestErrorResponseText413(resp.Content)
+		out.Text413 = &v
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 415:
+		v := PostAPIV1SessionsIngestErrorResponseText415(resp.Content)
+		out.Text415 = &v
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 500:
+		v := PostAPIV1SessionsIngestErrorResponseText500(resp.Content)
+		out.Text500 = &v
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 501:
+		v := PostAPIV1SessionsIngestErrorResponseText501(resp.Content)
+		out.Text501 = &v
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 503:
+		v := PostAPIV1SessionsIngestErrorResponseText503(resp.Content)
+		out.Text503 = &v
 		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
 	default:
 		return out, runtime.NewClientAPIError(fmt.Errorf("unexpected status code: %d", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
@@ -23057,6 +23985,11 @@ func (g GetStartupProbeHeaders) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(g))
 }
 
+type PostAPIV1DataCompactHeaders struct {
+	// Accept Use text/event-stream to stream progress
+	Accept *string `json:"Accept,omitempty"`
+}
+
 type PostAPIV1RawSyncManifestsHeaders struct {
 	Authorization *string `json:"Authorization,omitempty"`
 }
@@ -23103,6 +24036,14 @@ func (p PostAPIV1RemoteSyncManifestHeaders) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(p))
 }
 
+type PostAPIV1RemoteSyncOriginMetadataHeaders struct {
+	XAgentsViewRemoteSyncVersion string `json:"X-AgentsView-Remote-Sync-Version" validate:"required"`
+}
+
+func (p PostAPIV1RemoteSyncOriginMetadataHeaders) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(p))
+}
+
 type GetAPIV1RemoteSyncTargetsHeaders struct {
 	// XAgentsViewRemoteSyncVersion Required remote-sync protocol version
 	XAgentsViewRemoteSyncVersion *string `json:"X-AgentsView-Remote-Sync-Version,omitempty"`
@@ -23111,6 +24052,11 @@ type GetAPIV1RemoteSyncTargetsHeaders struct {
 type GetAPIV1SearchContentHeaders struct {
 	// XAgentsViewSearchIntent Required for semantic/hybrid GET searches
 	XAgentsViewSearchIntent *string `json:"X-AgentsView-Search-Intent,omitempty"`
+}
+
+type PutAPIV1SessionsIDParentHeaders struct {
+	// XLauncherStartedAt Start time of the launcher hook in RFC3339 format
+	XLauncherStartedAt *string `json:"X-Launcher-Started-At,omitempty"`
 }
 
 type GetAPIV1ActivityReportReportIDSessionsPath struct {
@@ -23352,6 +24298,10 @@ type PostAPIV1RecallQueryBody = ServiceRecallQuery
 type PostAPIV1RemoteSyncArchiveBody = RemotesyncArchiveRequest
 
 type PostAPIV1RemoteSyncManifestBody = RemotesyncTargetSet
+
+type PostAPIV1RemoteSyncOriginMetadataBody = RemotesyncOriginMetadataRequest
+
+type PostAPIV1SessionsIngestBody = ArtifactSessionPushEnvelope
 
 type PostAPIV1SessionsSyncBody = ServiceSyncInput
 
@@ -23797,6 +24747,9 @@ func (g GetAPIV1AnalyticsToolsQuery) Validate() error {
 
 type GetAPIV1EmbeddingsGenerationsQuery struct {
 	Store *string `json:"store,omitempty"`
+
+	// OmitSearchEndpoint Skip resolving the search endpoint
+	OmitSearchEndpoint *bool `json:"omit_search_endpoint,omitempty"`
 }
 
 type PostAPIV1EmbeddingsGenerationsIDActivateQuery struct {
@@ -24828,6 +25781,9 @@ type GetAPIV1UsageSummaryQuery struct {
 
 	// SessionCounts Include distinct session counts
 	SessionCounts *bool `json:"session_counts,omitempty"`
+
+	// Partial Allow installed totals while usage catches up
+	Partial *bool `json:"partial,omitempty"`
 }
 
 func (g GetAPIV1UsageSummaryQuery) Validate() error {
@@ -25355,6 +26311,28 @@ type GetAPIV1EmbeddingsStatusErrorResponseJSON502 = APIErrorResponse
 type GetAPIV1EmbeddingsStatusErrorResponseJSON503 = APIErrorResponse
 
 type GetAPIV1EmbeddingsStatusErrorResponseJSON504 = APIErrorResponse
+
+type PostAPIV1EmbeddingsSwitchDrainResponse = []byte
+
+type PostAPIV1EmbeddingsSwitchDrainErrorResponse = APIErrorResponse
+
+type PostAPIV1EmbeddingsSwitchDrainErrorResponseJSON = APIErrorResponse
+
+type PostAPIV1EmbeddingsSwitchDrainErrorResponseJSON403 = APIErrorResponse
+
+type PostAPIV1EmbeddingsSwitchDrainErrorResponseJSON404 = APIErrorResponse
+
+type PostAPIV1EmbeddingsSwitchDrainErrorResponseJSON409 = APIErrorResponse
+
+type PostAPIV1EmbeddingsSwitchDrainErrorResponseJSON500 = APIErrorResponse
+
+type PostAPIV1EmbeddingsSwitchDrainErrorResponseJSON501 = APIErrorResponse
+
+type PostAPIV1EmbeddingsSwitchDrainErrorResponseJSON502 = APIErrorResponse
+
+type PostAPIV1EmbeddingsSwitchDrainErrorResponseJSON503 = APIErrorResponse
+
+type PostAPIV1EmbeddingsSwitchDrainErrorResponseJSON504 = APIErrorResponse
 
 type GetAPIV1EventsResponse = []byte
 
@@ -26107,6 +27085,34 @@ type PostAPIV1RemoteSyncManifestErrorResponseText502 string
 
 type PostAPIV1RemoteSyncManifestErrorResponseText503 string
 
+type PostAPIV1RemoteSyncOriginMetadataResponse = RemotesyncOriginMetadataResponse
+
+type PostAPIV1RemoteSyncOriginMetadataErrorResponse string
+
+func (r PostAPIV1RemoteSyncOriginMetadataErrorResponse) Error() string {
+	return "unmapped client error"
+}
+
+type PostAPIV1RemoteSyncOriginMetadataErrorResponseText string
+
+type PostAPIV1RemoteSyncOriginMetadataErrorResponseText403 string
+
+type PostAPIV1RemoteSyncOriginMetadataErrorResponseText404 string
+
+type PostAPIV1RemoteSyncOriginMetadataErrorResponseText405 string
+
+type PostAPIV1RemoteSyncOriginMetadataErrorResponseText413 string
+
+type PostAPIV1RemoteSyncOriginMetadataErrorResponseText426 string
+
+type PostAPIV1RemoteSyncOriginMetadataErrorResponseText500 string
+
+type PostAPIV1RemoteSyncOriginMetadataErrorResponseText501 string
+
+type PostAPIV1RemoteSyncOriginMetadataErrorResponseText502 string
+
+type PostAPIV1RemoteSyncOriginMetadataErrorResponseText503 string
+
 type GetAPIV1RemoteSyncTargetsResponse = RemotesyncTargetSet
 
 type GetAPIV1RemoteSyncTargetsErrorResponse = APIErrorResponse
@@ -26320,6 +27326,34 @@ type GetAPIV1SessionsErrorResponseJSON502 = APIErrorResponse
 type GetAPIV1SessionsErrorResponseJSON503 = APIErrorResponse
 
 type GetAPIV1SessionsErrorResponseJSON504 = APIErrorResponse
+
+type PostAPIV1SessionsIngestResponse = SessionPushResponse
+
+type PostAPIV1SessionsIngestErrorResponse string
+
+func (r PostAPIV1SessionsIngestErrorResponse) Error() string {
+	return "unmapped client error"
+}
+
+type PostAPIV1SessionsIngestErrorResponseText string
+
+type PostAPIV1SessionsIngestErrorResponseText403 string
+
+type PostAPIV1SessionsIngestErrorResponseText404 string
+
+type PostAPIV1SessionsIngestErrorResponseText405 string
+
+type PostAPIV1SessionsIngestErrorResponseText409 string
+
+type PostAPIV1SessionsIngestErrorResponseText413 string
+
+type PostAPIV1SessionsIngestErrorResponseText415 string
+
+type PostAPIV1SessionsIngestErrorResponseText500 string
+
+type PostAPIV1SessionsIngestErrorResponseText501 string
+
+type PostAPIV1SessionsIngestErrorResponseText503 string
 
 type PostAPIV1SessionsSyncResponse = service.SessionDetail
 
@@ -26974,6 +28008,7 @@ type PostAPIV1DataCompactResp struct {
 	Body         []byte
 	StatusCode   int
 	JSON200      *PostAPIV1DataCompactResponse
+	Stream200    *runtime.Stream[[]byte]
 	JSON400      *PostAPIV1DataCompactErrorResponse
 	JSON401      *PostAPIV1DataCompactErrorResponseJSON
 	JSON403      *PostAPIV1DataCompactErrorResponseJSON403
@@ -27109,6 +28144,23 @@ type GetAPIV1EmbeddingsStatusResp struct {
 	JSON502      *GetAPIV1EmbeddingsStatusErrorResponseJSON502
 	JSON503      *GetAPIV1EmbeddingsStatusErrorResponseJSON503
 	JSON504      *GetAPIV1EmbeddingsStatusErrorResponseJSON504
+}
+
+type PostAPIV1EmbeddingsSwitchDrainResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	Stream200    *runtime.Stream[[]byte]
+	JSON400      *PostAPIV1EmbeddingsSwitchDrainErrorResponse
+	JSON401      *PostAPIV1EmbeddingsSwitchDrainErrorResponseJSON
+	JSON403      *PostAPIV1EmbeddingsSwitchDrainErrorResponseJSON403
+	JSON404      *PostAPIV1EmbeddingsSwitchDrainErrorResponseJSON404
+	JSON409      *PostAPIV1EmbeddingsSwitchDrainErrorResponseJSON409
+	JSON500      *PostAPIV1EmbeddingsSwitchDrainErrorResponseJSON500
+	JSON501      *PostAPIV1EmbeddingsSwitchDrainErrorResponseJSON501
+	JSON502      *PostAPIV1EmbeddingsSwitchDrainErrorResponseJSON502
+	JSON503      *PostAPIV1EmbeddingsSwitchDrainErrorResponseJSON503
+	JSON504      *PostAPIV1EmbeddingsSwitchDrainErrorResponseJSON504
 }
 
 type GetAPIV1EventsResp struct {
@@ -27711,6 +28763,29 @@ type PostAPIV1RemoteSyncManifestResp struct {
 	Text503      *PostAPIV1RemoteSyncManifestErrorResponseText503
 }
 
+type PostAPIV1RemoteSyncOriginMetadataResp200Headers struct {
+	XAgentsViewRemoteSyncVersion string `header:"X-AgentsView-Remote-Sync-Version"`
+}
+
+type PostAPIV1RemoteSyncOriginMetadataResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *PostAPIV1RemoteSyncOriginMetadataResponse
+	Headers200   *PostAPIV1RemoteSyncOriginMetadataResp200Headers
+	Text400      *PostAPIV1RemoteSyncOriginMetadataErrorResponse
+	Text401      *PostAPIV1RemoteSyncOriginMetadataErrorResponseText
+	Text403      *PostAPIV1RemoteSyncOriginMetadataErrorResponseText403
+	Text404      *PostAPIV1RemoteSyncOriginMetadataErrorResponseText404
+	Text405      *PostAPIV1RemoteSyncOriginMetadataErrorResponseText405
+	Text413      *PostAPIV1RemoteSyncOriginMetadataErrorResponseText413
+	Text426      *PostAPIV1RemoteSyncOriginMetadataErrorResponseText426
+	Text500      *PostAPIV1RemoteSyncOriginMetadataErrorResponseText500
+	Text501      *PostAPIV1RemoteSyncOriginMetadataErrorResponseText501
+	Text502      *PostAPIV1RemoteSyncOriginMetadataErrorResponseText502
+	Text503      *PostAPIV1RemoteSyncOriginMetadataErrorResponseText503
+}
+
 type GetAPIV1RemoteSyncTargetsResp200Headers struct {
 	XAgentsViewRemoteSyncVersion string `header:"X-AgentsView-Remote-Sync-Version"`
 }
@@ -27769,11 +28844,16 @@ type GetAPIV1SearchResp struct {
 	JSON504      *GetAPIV1SearchErrorResponseJSON504
 }
 
+type GetAPIV1SearchContentResp200Headers struct {
+	XAgentsViewContentScanDeadline string `header:"X-AgentsView-Content-Scan-Deadline"`
+}
+
 type GetAPIV1SearchContentResp struct {
 	HTTPResponse *http.Response
 	Body         []byte
 	StatusCode   int
 	JSON200      *GetAPIV1SearchContentResponse
+	Headers200   *GetAPIV1SearchContentResp200Headers
 	JSON400      *GetAPIV1SearchContentErrorResponse
 	JSON401      *GetAPIV1SearchContentErrorResponseJSON
 	JSON403      *GetAPIV1SearchContentErrorResponseJSON403
@@ -27875,6 +28955,24 @@ type GetAPIV1SessionsResp struct {
 	JSON502      *GetAPIV1SessionsErrorResponseJSON502
 	JSON503      *GetAPIV1SessionsErrorResponseJSON503
 	JSON504      *GetAPIV1SessionsErrorResponseJSON504
+}
+
+type PostAPIV1SessionsIngestResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *PostAPIV1SessionsIngestResponse
+	Text400      *PostAPIV1SessionsIngestErrorResponse
+	Text401      *PostAPIV1SessionsIngestErrorResponseText
+	Text403      *PostAPIV1SessionsIngestErrorResponseText403
+	Text404      *PostAPIV1SessionsIngestErrorResponseText404
+	Text405      *PostAPIV1SessionsIngestErrorResponseText405
+	Text409      *PostAPIV1SessionsIngestErrorResponseText409
+	Text413      *PostAPIV1SessionsIngestErrorResponseText413
+	Text415      *PostAPIV1SessionsIngestErrorResponseText415
+	Text500      *PostAPIV1SessionsIngestErrorResponseText500
+	Text501      *PostAPIV1SessionsIngestErrorResponseText501
+	Text503      *PostAPIV1SessionsIngestErrorResponseText503
 }
 
 type PostAPIV1SessionsSyncResp struct {
@@ -28446,6 +29544,80 @@ func (a ArtifactExchangeRequest) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(a))
 }
 
+type ArtifactSessionPushEnvelope struct {
+	ExternalParentSessionID *string                              `json:"external_parent_session_id,omitempty"`
+	Manifest                map[string]any                       `json:"manifest"`
+	Segments                ArtifactSessionPushEnvelope_Segments `json:"segments" validate:"required"`
+	SessionID               string                               `json:"session_id" validate:"required"`
+	SessionTotal            *DBSessionUsageTotal                 `json:"session_total,omitempty"`
+	V                       int64                                `json:"v"`
+}
+
+func (a ArtifactSessionPushEnvelope) Validate() error {
+	var errors runtime.ValidationErrors
+	if v, ok := any(a.Segments).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Segments", err)
+		}
+	}
+	if err := typesValidator.Var(a.SessionID, "required"); err != nil {
+		errors = errors.Append("SessionID", err)
+	}
+	if a.SessionTotal != nil {
+		if v, ok := any(a.SessionTotal).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("SessionTotal", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type ArtifactSessionPushEnvelope_Segments []ArtifactSessionPushEnvelope_Segments_Item
+
+func (a ArtifactSessionPushEnvelope_Segments) Validate() error {
+	var errors runtime.ValidationErrors
+	if len(a) > 16 {
+		errors = errors.Add("Array", fmt.Sprintf("must have at most 16 items, got %d", len(a)))
+	}
+	for i, item := range a {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("[%d]", i), err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type ArtifactSessionPushEnvelope_Segments_Item struct {
+	Ndjson string `json:"ndjson" validate:"required"`
+	Sha256 string `json:"sha256" validate:"required"`
+}
+
+func (a ArtifactSessionPushEnvelope_Segments_Item) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(a.Ndjson, "required"); err != nil {
+		errors = errors.Append("Ndjson", err)
+	}
+	if err := typesValidator.Var(a.Sha256, "required"); err != nil {
+		errors = errors.Append("Sha256", err)
+	}
+	if err := runtime.ValidatePattern(a.Sha256, `^[0-9a-f]{64}$`); err != nil {
+		errors = errors.Append("Sha256", err)
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type ArtifactSyncResult struct {
 	ExportedSessions   int64  `json:"exported_sessions"`
 	ImportedMessages   int64  `json:"imported_messages"`
@@ -28485,7 +29657,8 @@ func (c CodexcloudHomeStatus) Validate() error {
 }
 
 type CommitSessionsInputBody struct {
-	Shas []string `json:"shas" validate:"required"`
+	Origin *string  `json:"origin,omitempty"`
+	Shas   []string `json:"shas" validate:"required"`
 }
 
 func (c CommitSessionsInputBody) Validate() error {
@@ -28783,6 +29956,7 @@ type DBContentMatch struct {
 	ContextBefore   []DBMessage         `json:"context_before,omitempty"`
 	DisplayName     *string             `json:"display_name" validate:"required"`
 	IsSidechain     *bool               `json:"is_sidechain,omitempty"`
+	IsSystem        *bool               `json:"is_system,omitempty"`
 
 	// Location Where the match occurred: message, thinking, tool_input, or tool_result.
 	Location string `json:"location" validate:"required"`
@@ -29236,6 +30410,29 @@ func (d DBRecentEditFile) Validate() error {
 }
 
 type DBRecentEditsResult = db.RecentEditsResult
+
+type DBRemoteOriginSessionIdentity struct {
+	CheckoutState        *string `json:"checkout_state,omitempty"`
+	FilePath             *string `json:"file_path,omitempty"`
+	GitBranch            *string `json:"git_branch,omitempty"`
+	GitRemote            *string `json:"git_remote,omitempty"`
+	GitRemoteName        *string `json:"git_remote_name,omitempty"`
+	ObservedAt           *string `json:"observed_at,omitempty"`
+	Project              string  `json:"project" validate:"required"`
+	RecordedGitRemote    *string `json:"recorded_git_remote,omitempty"`
+	RemoteCandidateCount *int64  `json:"remote_candidate_count,omitempty"`
+	RemoteResolution     *string `json:"remote_resolution,omitempty"`
+	RepositoryPath       *string `json:"repository_path,omitempty"`
+	RootPath             *string `json:"root_path,omitempty"`
+	SessionID            string  `json:"session_id" validate:"required"`
+	WorktreeName         *string `json:"worktree_name,omitempty"`
+	WorktreeRelationship *string `json:"worktree_relationship,omitempty"`
+	WorktreeRootPath     *string `json:"worktree_root_path,omitempty"`
+}
+
+func (d DBRemoteOriginSessionIdentity) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(d))
+}
 
 type DBScopedDistribution struct {
 	Buckets []DBDistributionBucketV1 `json:"buckets" validate:"required"`
@@ -31128,6 +32325,16 @@ type RecallScoreBreakdown struct {
 	Total                  float64 `json:"total"`
 }
 
+type RemoteHostStatus struct {
+	Host      string `json:"host" validate:"required"`
+	LastError string `json:"last_error" validate:"required"`
+	LastSync  string `json:"last_sync" validate:"required"`
+}
+
+func (r RemoteHostStatus) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(r))
+}
+
 type RemoteSyncFailure struct {
 	ErrorData string           `json:"error" validate:"required"`
 	Host      ConfigRemoteHost `json:"host"`
@@ -31204,15 +32411,16 @@ func (r RemoteSyncResponse) Validate() error {
 }
 
 type RemotesyncArchiveRequest struct {
-	CodexIndexFiles    map[string][]string     `json:"codex_index_files,omitempty"`
-	DeltaAppends       []RemotesyncDeltaAppend `json:"delta_appends,omitempty"`
-	DeltaFiles         *[]string               `json:"delta_files,omitempty"`
-	Dirs               map[string][]string     `json:"dirs"`
-	ExtraFiles         []string                `json:"extra_files,omitempty"`
-	Files              map[string][]string     `json:"files,omitempty"`
-	ForbiddenRoots     []string                `json:"forbidden_roots,omitempty"`
-	InstallationID     *string                 `json:"installation_id,omitempty"`
-	ProviderExtraFiles map[string][]string     `json:"provider_extra_files,omitempty"`
+	CodexIndexFiles         map[string][]string     `json:"codex_index_files,omitempty"`
+	DeltaAppends            []RemotesyncDeltaAppend `json:"delta_appends,omitempty"`
+	DeltaFiles              *[]string               `json:"delta_files,omitempty"`
+	Dirs                    map[string][]string     `json:"dirs"`
+	ExtraFiles              []string                `json:"extra_files,omitempty"`
+	Files                   map[string][]string     `json:"files,omitempty"`
+	ForbiddenRoots          []string                `json:"forbidden_roots,omitempty"`
+	InstallationID          *string                 `json:"installation_id,omitempty"`
+	OriginMetadataSupported *bool                   `json:"origin_metadata_supported,omitempty"`
+	ProviderExtraFiles      map[string][]string     `json:"provider_extra_files,omitempty"`
 }
 
 func (r RemotesyncArchiveRequest) Validate() error {
@@ -31277,19 +32485,49 @@ func (r RemotesyncManifestEntry) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(r))
 }
 
+type RemotesyncOriginMetadataRequest struct {
+	AfterRevision *int64  `json:"after_revision,omitempty"`
+	DatabaseID    *string `json:"database_id,omitempty"`
+}
+
+type RemotesyncOriginMetadataResponse struct {
+	Available  bool                            `json:"available"`
+	DatabaseID *string                         `json:"database_id,omitempty"`
+	Full       *bool                           `json:"full,omitempty"`
+	Revision   int64                           `json:"revision"`
+	Sessions   []DBRemoteOriginSessionIdentity `json:"sessions,omitempty"`
+}
+
+func (r RemotesyncOriginMetadataResponse) Validate() error {
+	var errors runtime.ValidationErrors
+	for i, item := range r.Sessions {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Sessions[%d]", i), err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type RemotesyncTargetSet struct {
-	CodexIndexFiles    map[string][]string `json:"codex_index_files,omitempty"`
-	Dirs               map[string][]string `json:"dirs"`
-	ExtraFiles         []string            `json:"extra_files,omitempty"`
-	Files              map[string][]string `json:"files,omitempty"`
-	ForbiddenRoots     []string            `json:"forbidden_roots,omitempty"`
-	InstallationID     *string             `json:"installation_id,omitempty"`
-	ProviderExtraFiles map[string][]string `json:"provider_extra_files,omitempty"`
+	CodexIndexFiles         map[string][]string `json:"codex_index_files,omitempty"`
+	Dirs                    map[string][]string `json:"dirs"`
+	ExtraFiles              []string            `json:"extra_files,omitempty"`
+	Files                   map[string][]string `json:"files,omitempty"`
+	ForbiddenRoots          []string            `json:"forbidden_roots,omitempty"`
+	InstallationID          *string             `json:"installation_id,omitempty"`
+	OriginMetadataSupported *bool               `json:"origin_metadata_supported,omitempty"`
+	ProviderExtraFiles      map[string][]string `json:"provider_extra_files,omitempty"`
 }
 
 type ResolveSessionIDsResponse struct {
 	Ids       []string `json:"ids" validate:"required"`
 	RawSuffix *bool    `json:"raw_suffix,omitempty"`
+	Trashed   *bool    `json:"trashed,omitempty"`
 }
 
 func (r ResolveSessionIDsResponse) Validate() error {
@@ -31658,6 +32896,16 @@ func (s ServiceUsagePairwiseComparisonSide) Validate() error {
 	return errors
 }
 
+type SessionPushResponse struct {
+	Agent     string `json:"agent" validate:"required"`
+	SessionID string `json:"session_id" validate:"required"`
+	Status    string `json:"status" validate:"required"`
+}
+
+func (s SessionPushResponse) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(s))
+}
+
 type SessionToolSequence struct {
 	Calls         []SessionToolSequenceCall `json:"calls" validate:"required"`
 	Ending        SessionToolSequenceEnding `json:"ending" validate:"required"`
@@ -31780,6 +33028,7 @@ type SessionUsageResponse struct {
 	HasCost             bool                            `json:"has_cost"`
 	HasRollupCost       *bool                           `json:"has_rollup_cost,omitempty"`
 	HasTokenData        bool                            `json:"has_token_data"`
+	ModelAliases        map[string]string               `json:"model_aliases,omitempty"`
 	Models              []string                        `json:"models" validate:"required"`
 	PeakContextTokens   int64                           `json:"peak_context_tokens"`
 	PlanUsage           *DBPlanUsageView                `json:"plan_usage,omitempty"`
@@ -31949,9 +33198,13 @@ type SyncSanitizeStats struct {
 
 type SyncStatusResponse struct {
 	// ArchiveStale Results may reflect the archive before a required parser rebuild
-	ArchiveStale bool          `json:"archive_stale"`
-	LastSync     string        `json:"last_sync" validate:"required"`
-	Progress     *SyncProgress `json:"progress,omitempty"`
+	ArchiveStale bool `json:"archive_stale"`
+
+	// CollectionOff Local session collection is off
+	CollectionOff bool               `json:"collection_off"`
+	LastSync      string             `json:"last_sync" validate:"required"`
+	Progress      *SyncProgress      `json:"progress,omitempty"`
+	RemoteHosts   []RemoteHostStatus `json:"remote_hosts" validate:"required"`
 
 	// StartupPending Startup ingestion has not completed successfully
 	StartupPending bool          `json:"startup_pending"`
@@ -31959,6 +33212,12 @@ type SyncStatusResponse struct {
 
 	// SyncPending Local ingestion is catching up after an idle period
 	SyncPending bool `json:"sync_pending"`
+
+	// UpgradePending Some session results may be out of date after a scoped parser upgrade
+	UpgradePending bool `json:"upgrade_pending"`
+
+	// WritesPaused Archive changes are paused during a maintenance pass
+	WritesPaused bool `json:"writes_paused"`
 }
 
 func (s SyncStatusResponse) Validate() error {
@@ -31970,6 +33229,16 @@ func (s SyncStatusResponse) Validate() error {
 		if v, ok := any(s.Progress).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append("Progress", err)
+			}
+		}
+	}
+	if err := typesValidator.Var(s.RemoteHosts, "required"); err != nil {
+		errors = errors.Append("RemoteHosts", err)
+	}
+	for i, item := range s.RemoteHosts {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("RemoteHosts[%d]", i), err)
 			}
 		}
 	}
@@ -32079,6 +33348,7 @@ type UpdateSessionLabelsInputBody struct {
 type UsageSummaryResponse struct {
 	AgentTotals            []AgentTotal                     `json:"agentTotals" validate:"required"`
 	CacheStats             CacheStats                       `json:"cacheStats"`
+	CatchingUp             *bool                            `json:"catchingUp,omitempty"`
 	Comparison             *Comparison                      `json:"comparison,omitempty"`
 	Daily                  []DBDailyUsageEntry              `json:"daily" validate:"required"`
 	From                   string                           `json:"from" validate:"required"`
@@ -32256,6 +33526,7 @@ type VectorSetupStatus struct {
 	Installing      bool    `json:"installing"`
 	MissingBytes    int64   `json:"missing_bytes"`
 	Provider        string  `json:"provider" validate:"required"`
+	Server          *string `json:"server,omitempty"`
 	TotalBytes      int64   `json:"total_bytes"`
 }
 
@@ -32273,7 +33544,9 @@ type VersionInfo struct {
 	FrictionAutoFile           *bool  `json:"friction_auto_file,omitempty"`
 	FrictionAvailable          bool   `json:"friction_available"`
 	FrictionBuildAllowed       bool   `json:"friction_build_allowed"`
+	FrictionCanEnable          *bool  `json:"friction_can_enable,omitempty"`
 	FrictionReadable           *bool  `json:"friction_readable,omitempty"`
+	HostPathsDetached          *bool  `json:"host_paths_detached,omitempty"`
 	InsightGenerationAvailable bool   `json:"insight_generation_available"`
 	KataAvailable              bool   `json:"kata_available"`
 	ReadOnly                   *bool  `json:"read_only,omitempty"`

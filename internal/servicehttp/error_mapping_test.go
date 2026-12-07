@@ -303,13 +303,52 @@ func TestFindSessionIDsByRawSuffixProbeFailure(t *testing.T) {
 	assert.NotErrorIs(t, err, service.ErrRawLookupUnsupported)
 }
 
+func TestFindSessionIDsByRawSuffixAcknowledgment(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		wantErr    error
+		wantIDs    []string
+	}{
+		{name: "absent", body: `{"ids":[]}`, wantErr: service.ErrRawLookupUnsupported},
+		{name: "false", body: `{"ids":[],"raw_suffix":false}`, wantErr: service.ErrRawLookupUnsupported},
+		{name: "trashed", body: `{"ids":[],"raw_suffix":true,"trashed":true}`, wantErr: db.ErrSessionTrashed},
+		{name: "old empty", body: `{"ids":[],"raw_suffix":true}`, wantErr: service.ErrRawLookupAmbiguousEmpty},
+		{name: "current empty", body: `{"ids":[],"raw_suffix":true,"trashed":false}`, wantIDs: []string{}},
+		{name: "true", body: `{"ids":["codex:abc"],"raw_suffix":true}`, wantIDs: []string{"codex:abc"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, _ := fixedServer(t, http.StatusOK, tc.body)
+			svc := NewHTTPBackendForServer(srv.URL, "", HTTPServerCapabilities{APIVersion: 29})
+			ids, err := svc.FindSessionIDsByRawSuffix(t.Context(), "abc", 5)
+			if tc.wantErr != nil {
+				require.ErrorIs(t, err, tc.wantErr)
+			} else {
+				require.NoError(t, err)
+			}
+			assert.Equal(t, tc.wantIDs, ids)
+		})
+	}
+}
+
+func TestFindSessionIDsByRawSuffixMissingRoutes(t *testing.T) {
+	for _, missing := range []string{"/api/v1/version", "/api/v1/session-ids/resolve"} {
+		t.Run(missing, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == missing {
+					http.NotFound(w, r)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"api_version":29}`))
+			}))
+			t.Cleanup(srv.Close)
+			_, err := NewHTTPBackend(srv.URL, "", false, "").FindSessionIDsByRawSuffix(t.Context(), "abc", 5)
+			require.ErrorIs(t, err, service.ErrRawLookupUnsupported)
+		})
+	}
+}
+
 func TestFindSessionIDsByRawSuffixVersionGate(t *testing.T) {
-	t.Run("unacknowledged response", func(t *testing.T) {
-		srv, _ := fixedServer(t, http.StatusOK, `{"ids":["claude:xabc"]}`)
-		ids, err := NewHTTPBackendForServer(srv.URL, "", HTTPServerCapabilities{APIVersion: 29}).FindSessionIDsByRawSuffix(t.Context(), "abc", 5)
-		require.ErrorIs(t, err, service.ErrRawLookupUnsupported)
-		assert.Nil(t, ids)
-	})
 	for _, tt := range []struct {
 		name      string
 		version   int

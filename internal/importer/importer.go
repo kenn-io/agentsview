@@ -111,10 +111,25 @@ func (f *lazyFTS) restore(ctx context.Context) error {
 	if f.onIndexing != nil {
 		f.onIndexing()
 	}
-	if err := f.sus.RebuildFTS(ctx); err != nil {
+	if err := f.sus.RebuildFTS(cleanupContext(ctx)); err != nil {
 		return fmt.Errorf("rebuilding FTS index: %w", err)
 	}
 	return nil
+}
+
+type cleanupOwnerKey struct{}
+
+// WithCleanupOwner returns ctx carrying owner, whose cancellation (daemon shutdown) stops import cleanup that must otherwise outlive ctx.
+func WithCleanupOwner(ctx, owner context.Context) context.Context {
+	return context.WithValue(ctx, cleanupOwnerKey{}, owner)
+}
+
+// cleanupContext returns the context for restoring search after an import. A cancelled request must not leave search missing, so cleanup survives ctx's cancellation; it still stops with the owner when one is set.
+func cleanupContext(ctx context.Context) context.Context {
+	if owner, ok := ctx.Value(cleanupOwnerKey{}).(context.Context); ok && owner != nil {
+		return owner
+	}
+	return context.WithoutCancel(ctx)
 }
 
 // ImportClaudeAIWithOptions reads a Claude.ai conversations.json export
@@ -267,22 +282,6 @@ func upsertConversation(
 	}
 	db.ApplyParsedSessionIdentity(&sess, s)
 
-	if err := store.UpsertSession(ctx, sess); err != nil {
-		if errors.Is(err, db.ErrSessionExcluded) {
-			return importSkipped, nil
-		}
-		return importNew, fmt.Errorf("upserting session: %w", err)
-	}
-
-	// Bump local_modified_at so incremental PG push picks up session_name
-	// changes even when the skip path below returns importSkipped (message
-	// count unchanged) and ReplaceSessionMessages is never called.
-	if localDB, ok := store.(*db.DB); ok {
-		if err := localDB.BumpLocalModifiedAt(ctx, s.ID); err != nil {
-			log.Printf("import: bumping local_modified_at for %s: %v", s.ID, err)
-		}
-	}
-
 	// Skip expensive message replacement when the conversation
 	// has not changed since the last import. Compare both
 	// message count and ended_at (source updated_at) to detect
@@ -299,23 +298,40 @@ func upsertConversation(
 			// projects rows, so raw parser output can differ from an
 			// unchanged archived copy.
 			if sameMessages(existingMsgs, storedFormMessages(store, msgs)) {
+				if err := store.UpsertSession(ctx, sess); err != nil {
+					if errors.Is(err, db.ErrSessionExcluded) {
+						return importSkipped, nil
+					}
+					return importNew, fmt.Errorf("upserting session: %w", err)
+				}
+				bumpImportedSession(ctx, store, s.ID)
 				return importSkipped, nil
 			}
 		}
 	}
 
-	// Suspend FTS before first message-changing operation to
-	// avoid per-row trigger overhead during bulk work.
-	fts.suspend(ctx)
-
-	if err := store.ReplaceSessionMessages(ctx, s.ID, msgs); err != nil {
-		return importNew, fmt.Errorf("replacing messages: %w", err)
+	if err := store.UpsertSessionWithMessages(ctx, sess, msgs); err != nil {
+		if errors.Is(err, db.ErrSessionExcluded) {
+			return importSkipped, nil
+		}
+		return importNew, fmt.Errorf("writing conversation: %w", err)
 	}
+	// Keep search intact if the first write fails; suspend it for later writes.
+	fts.suspend(ctx)
+	bumpImportedSession(ctx, store, s.ID)
 
 	if isNew {
 		return importNew, nil
 	}
 	return importUpdated, nil
+}
+
+func bumpImportedSession(ctx context.Context, store db.Store, sessionID string) {
+	if localDB, ok := store.(*db.DB); ok {
+		if err := localDB.BumpLocalModifiedAt(ctx, sessionID); err != nil {
+			log.Printf("import: bumping local_modified_at for %s: %v", sessionID, err)
+		}
+	}
 }
 
 // assetResolverAdapter bridges the importer's AssetIndex / CopyAsset

@@ -204,8 +204,13 @@ func parseS3URI(uri string) (bucket, key string) {
 // listS3 lists every object under an s3://bucket/prefix, returning each
 // object's full s3:// URI plus source metadata.
 func listS3(uri string) ([]S3Object, error) {
+	return ListS3ObjectsContext(context.Background(), uri)
+}
+
+// ListS3ObjectsContext lists objects under a prefix for a caller-controlled read.
+func ListS3ObjectsContext(ctx context.Context, uri string) ([]S3Object, error) {
 	bucket, prefix := parseS3URI(uri)
-	cl, err := s3Client(context.Background(), bucket)
+	cl, err := s3Client(ctx, bucket)
 	if err != nil {
 		return nil, err
 	}
@@ -217,7 +222,7 @@ func listS3(uri string) ([]S3Object, error) {
 		Bucket: new(bucket), Prefix: new(prefix), EncodingType: types.EncodingTypeUrl,
 	})
 	for pages.HasMorePages() {
-		page, err := pages.NextPage(context.Background())
+		page, err := pages.NextPage(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -252,12 +257,17 @@ func FetchS3Object(uri string) (io.ReadCloser, error) {
 }
 
 func fetchS3ObjectDefault(uri string) (io.ReadCloser, error) {
+	return FetchS3ObjectContext(context.Background(), uri)
+}
+
+// FetchS3ObjectContext opens one object with a caller-controlled context.
+func FetchS3ObjectContext(ctx context.Context, uri string) (io.ReadCloser, error) {
 	bucket, key := parseS3URI(uri)
-	cl, err := s3Client(context.Background(), bucket)
+	cl, err := s3Client(ctx, bucket)
 	if err != nil {
 		return nil, err
 	}
-	obj, err := cl.GetObject(context.Background(), &s3.GetObjectInput{
+	obj, err := cl.GetObject(ctx, &s3.GetObjectInput{
 		Bucket: new(bucket), Key: new(key),
 	})
 	if err != nil {
@@ -314,6 +324,11 @@ func s3MachineFromRoot(root, provider string) string {
 		}
 	}
 	return ""
+}
+
+// S3MachineFromRoot returns the machine identity used by S3 discovery.
+func S3MachineFromRoot(root string, agent AgentType) string {
+	return s3MachineFromRoot(root, string(agent))
 }
 
 func pathBase(p string) string {
@@ -436,15 +451,16 @@ func s3SourceRefFromDiscoveredFile(root string, file DiscoveredFile) SourceRef {
 // the root, derives the source machine from that layout, and emits a
 // DiscoveredFile for each object Keep accepts. Keep and Project receive both the
 // raw relative path and its pre-split segments so a provider expresses its
-// selection and project rules without re-splitting. Sidecars, when set, returns
-// the companion objects whose size/mtime/fingerprint fold into the session's
-// freshness identity; providers without sidecars leave it nil, and providers
-// that derive the project from session content leave Project nil.
+// selection and project rules without re-splitting. Sidecars, when set, builds
+// a matcher for companion objects whose size, mtime, and fingerprint fold into
+// the session's freshness identity. Match order is unspecified; the fold is
+// order-insensitive. Providers without sidecars leave it nil; providers that
+// derive the project from session content leave Project nil.
 type S3SessionScanner struct {
 	Agent    AgentType
 	Keep     func(rel string, segs []string) bool
 	Project  func(rel string, segs []string) string
-	Sidecars func(uri string, all []S3Object) []S3Object
+	Sidecars func(all []S3Object) func(uri string) []S3Object
 }
 
 // s3PrefixScan is the shared S3 discovery body for the
@@ -456,6 +472,10 @@ func s3PrefixScan(root string, scan S3SessionScanner) []DiscoveredFile {
 		return nil
 	}
 	machine := s3MachineFromRoot(root, string(scan.Agent))
+	var sidecars func(string) []S3Object
+	if scan.Sidecars != nil {
+		sidecars = scan.Sidecars(objects)
+	}
 	var out []DiscoveredFile
 	for _, obj := range objects {
 		rel, ok := s3RelativePath(root, obj.URI)
@@ -467,8 +487,8 @@ func s3PrefixScan(root string, scan S3SessionScanner) []DiscoveredFile {
 			continue
 		}
 		source := obj
-		if scan.Sidecars != nil {
-			for _, sidecar := range scan.Sidecars(obj.URI, objects) {
+		if sidecars != nil {
+			for _, sidecar := range sidecars(obj.URI) {
 				source = foldS3ObjectMetadata(source, sidecar)
 			}
 		}

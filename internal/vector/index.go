@@ -146,6 +146,7 @@ func (s IndexSpec) stampsTable() string      { return s.VectorsPrefix + "_stamps
 func (s IndexSpec) chunksTable() string      { return s.VectorsPrefix + "_chunks" }
 func (s IndexSpec) repairQueueTable() string { return s.VectorsPrefix + "_repair_queue" }
 func (s IndexSpec) reuseTable() string       { return s.VectorsPrefix + "_reuse" }
+func (s IndexSpec) chunkTextTable() string   { return s.VectorsPrefix + "_chunk_text" }
 
 // MessageIndexSpec is the conversation-message embedding store. Its table
 // names and metadata keys predate IndexSpec.
@@ -216,13 +217,14 @@ type Index struct {
 // GenerationInfo describes one embedding generation and its coverage of the
 // current mirror, for CLI and status display.
 type GenerationInfo struct {
-	ID          int64  `json:"id"` // generations-table ordinal, CLI-facing
-	State       string `json:"state"`
-	Model       string `json:"model"`
-	Dimension   int    `json:"dimension"`
-	Fingerprint string `json:"fingerprint"`
-	Embedded    int64  `json:"embedded"` // stamped docs
-	Missing     int64  `json:"missing"`  // mirror docs not stamped
+	ID             int64  `json:"id"` // generations-table ordinal, CLI-facing
+	State          string `json:"state"`
+	Model          string `json:"model"`
+	Dimension      int    `json:"dimension"`
+	SearchEndpoint string `json:"search_endpoint,omitempty"`
+	Fingerprint    string `json:"fingerprint"`
+	Embedded       int64  `json:"embedded"` // stamped docs
+	Missing        int64  `json:"missing"`  // mirror docs not stamped
 	// Store names the embedding store this generation belongs to (e.g.
 	// "messages"). Populated by the CLI after fetching, not by the daemon
 	// API, since generation IDs are only unique within a store.
@@ -328,6 +330,19 @@ func OpenSpec(
 	}
 	if !readOnly {
 		if spec.Name == "messages" {
+			if _, err := db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS `+spec.chunkTextTable()+` (ordinal INTEGER NOT NULL, doc_key TEXT NOT NULL, chunk_index INTEGER NOT NULL, revision TEXT NOT NULL, text_hash TEXT NOT NULL, PRIMARY KEY (ordinal, doc_key, chunk_index)) WITHOUT ROWID`); err != nil {
+				db.Close()
+				return nil, fmt.Errorf("creating chunk text table: %w", err)
+			}
+			if _, err := db.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS `+spec.chunkTextTable()+`_hash ON `+spec.chunkTextTable()+` (ordinal, text_hash)`); err != nil {
+				db.Close()
+				return nil, fmt.Errorf("creating chunk text index: %w", err)
+			}
+			if _, err := db.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS `+spec.chunkTextTable()+`_doc ON `+spec.chunkTextTable()+` (doc_key)`); err != nil {
+				db.Close()
+				return nil, fmt.Errorf("creating chunk text document index: %w", err)
+			}
+
 			if _, err := db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS `+spec.reuseTable()+` (ordinal INTEGER NOT NULL, doc_key TEXT NOT NULL, text_hash TEXT NOT NULL, embedding BLOB NOT NULL, PRIMARY KEY (ordinal, doc_key, text_hash)) WITHOUT ROWID`); err != nil {
 				db.Close()
 				return nil, fmt.Errorf("creating chunk reuse table: %w", err)

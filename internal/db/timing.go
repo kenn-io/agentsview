@@ -45,6 +45,7 @@ type TurnTiming struct {
 }
 
 type CallTiming struct {
+	CallIndex         int     `json:"call_index"`
 	ToolUseID         string  `json:"tool_use_id"`
 	ToolName          string  `json:"tool_name"`
 	Category          string  `json:"category"`
@@ -75,6 +76,7 @@ type TurnRow struct {
 // All backends pass raw execution evidence to AssembleTiming.
 type CallRow struct {
 	MessageID         int64
+	CallIndex         int
 	ToolUseID         string
 	ToolName          string
 	Category          string
@@ -211,6 +213,7 @@ func (db *DB) queryCallRows(
 	rows, err := db.getReader().QueryContext(ctx, `
 		SELECT
 		  tc.message_id,
+		  tc.call_index,
 		  tc.tool_use_id,
 		  tc.tool_name,
 		  tc.category,
@@ -225,7 +228,7 @@ func (db *DB) queryCallRows(
 		JOIN messages m ON m.id = tc.message_id
 		LEFT JOIN sessions s_sub ON s_sub.id = tc.subagent_session_id
 		WHERE tc.session_id = ?
-		ORDER BY tc.message_id, tc.id
+		ORDER BY tc.message_id, COALESCE(tc.call_index, 2147483647), tc.id
 	`, sessionID)
 	if err != nil {
 		return nil, err
@@ -235,14 +238,18 @@ func (db *DB) queryCallRows(
 	var out []CallRow
 	for rows.Next() {
 		var r CallRow
+		var callIndex sql.NullInt64
 		var toolUseID, inputJSON sql.NullString
 		var skill, sub, executionStarted, executionCompleted, subagentStarted, subagentEnded sql.NullString
 		if err := rows.Scan(
-			&r.MessageID, &toolUseID, &r.ToolName, &r.Category,
+			&r.MessageID, &callIndex, &toolUseID, &r.ToolName, &r.Category,
 			&skill, &sub, &inputJSON, &executionStarted, &executionCompleted,
 			&subagentStarted, &subagentEnded,
 		); err != nil {
 			return nil, err
+		}
+		if callIndex.Valid {
+			r.CallIndex = int(callIndex.Int64)
 		}
 		if toolUseID.Valid {
 			r.ToolUseID = toolUseID.String
@@ -299,7 +306,10 @@ func AssembleTiming(
 	intervals := assembleTurnActivity(out, sess, turns, calls, now)
 	callsByMsg := map[int64][]CallTiming{}
 	for i, r := range calls {
+		pos := len(callsByMsg[r.MessageID])
+		callIndex := max(pos, r.CallIndex)
 		c := CallTiming{
+			CallIndex:         callIndex,
 			ToolUseID:         r.ToolUseID,
 			ToolName:          r.ToolName,
 			Category:          r.Category,

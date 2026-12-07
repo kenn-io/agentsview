@@ -80,14 +80,8 @@ func (s *ReplicaSession) Push(
 	if err := RefreshPricing(ctx, s.EnsurePricing); err != nil {
 		return storage.PushResult{}, err
 	}
-	if s.target == nil {
-		done := s.stage(StageConnect)
-		target, err := s.Connect(ctx)
-		if err != nil {
-			return storage.PushResult{}, err
-		}
-		s.target = target
-		done()
+	if err := s.Open(ctx); err != nil {
+		return storage.PushResult{}, err
 	}
 	done := s.stage(StageSchema)
 	if err := s.target.EnsureSchema(ctx); err != nil {
@@ -103,6 +97,23 @@ func (s *ReplicaSession) Push(
 		s.Close()
 	}
 	return result, err
+}
+
+// Open connects to the replica unless the session is already connected. A
+// one-shot push opens before its local sync, so an unreachable replica fails
+// before a full source scan, and the push reuses that connection.
+func (s *ReplicaSession) Open(ctx context.Context) error {
+	if s.target != nil {
+		return nil
+	}
+	done := s.stage(StageConnect)
+	target, err := s.Connect(ctx)
+	if err != nil {
+		return err
+	}
+	s.target = target
+	done()
+	return nil
 }
 
 // Close drops the replica connection. The session can push again afterward.

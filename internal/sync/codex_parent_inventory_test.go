@@ -54,11 +54,13 @@ func (p *codexPageRestoreProvider) DiscoverEach(ctx context.Context, yield func(
 }
 
 func TestCodexParentInventoryBatchRetriesUnchangedForks(t *testing.T) {
+	t.Parallel()
 	const parent = "11111111-1111-4111-8111-111111111111"
 	const page = "44444444-4444-4444-8444-444444444444"
 	const timestamp = "2026-09-01T10:00:00Z"
 	for _, route := range []string{"changed plan", "changed paths", "full sync", "reconciliation"} {
 		t.Run(route, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			parentPath := filepath.Join(root, "rollout-2026-09-01T10-00-00-"+parent+".jsonl")
 			require.NoError(t, os.WriteFile(parentPath, []byte(testjsonl.JoinJSONL(
@@ -146,6 +148,7 @@ func TestCodexParentInventoryBatchRetriesUnchangedForks(t *testing.T) {
 }
 
 func TestRebuildPreservesForksWhenParentInventoryChanges(t *testing.T) {
+	t.Parallel()
 	const parent = "11111111-1111-4111-8111-111111111111"
 	const page = "44444444-4444-4444-8444-444444444444"
 	const timestamp = "2026-09-01T10:00:00Z"
@@ -210,5 +213,63 @@ func TestRebuildPreservesForksWhenParentInventoryChanges(t *testing.T) {
 	for _, fork := range forks {
 		assert.Equal(t, []string{"new answer"}, messageContents(t, database, "codex:"+fork))
 		assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(t.Context(), "codex:"+fork))
+	}
+}
+
+func TestCodexInventoryCleanupAfterCanceledRemoteWrite(t *testing.T) {
+	for _, route := range []string{"full", "changed"} {
+		t.Run(route, func(t *testing.T) {
+			const parent = "11111111-1111-4111-8111-111111111111"
+			const fork = "22222222-2222-4222-8222-222222222222"
+			const page = "44444444-4444-4444-8444-444444444444"
+			const timestamp = "2026-09-01T10:00:00Z"
+			root := t.TempDir()
+			parentPath := filepath.Join(root, "rollout-2026-09-01T10-00-00-"+parent+".jsonl")
+			pagePath := filepath.Join(root, "rollout-2026-09-01T10-01-00-"+parent+"_"+page+".jsonl")
+			forkPath := filepath.Join(root, "rollout-2026-09-01T11-00-00-"+fork+".jsonl")
+			require.NoError(t, os.WriteFile(parentPath, []byte(testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(parent, "/work/project", "user", timestamp), testjsonl.CodexTurnContextWithIDJSON("gpt-5", "head-turn", timestamp))), 0o600))
+			pageContent := testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(parent, "/work/project", "user", timestamp), testjsonl.CodexTurnContextWithIDJSON("gpt-5", "page-turn", timestamp))
+			require.NoError(t, os.WriteFile(forkPath, []byte(testjsonl.JoinJSONL(testjsonl.CodexForkedSessionMetaJSON(fork, parent, "/work/project", "user", timestamp), testjsonl.CodexTurnContextWithIDJSON("gpt-5", "page-turn", timestamp), testjsonl.CodexMsgJSON("assistant", "copied page", timestamp), testjsonl.CodexTurnContextWithIDJSON("gpt-5", "new-turn", timestamp), testjsonl.CodexMsgJSON("assistant", "new answer", timestamp))), 0o600))
+			delegate, ok := parser.ProviderFactoryByType(parser.AgentCodex)
+			require.True(t, ok)
+			factory := &codexPageRestoreFactory{ProviderFactory: delegate, forkPaths: map[string]bool{forkPath: true}, restore: func() error { return os.WriteFile(pagePath, []byte(pageContent), 0o600) }}
+			database := openTestDB(t)
+			cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "remote", ProviderFactories: []parser.ProviderFactory{factory}, Ephemeral: true, DisableFilesystemProjectDiscovery: true}
+			engine := NewEngine(t.Context(), database, cfg)
+			t.Cleanup(engine.Close)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			ctx = WithWriteTurn(ctx, func(ctx context.Context) (func(), error) {
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
+				return func() {}, nil
+			})
+			engine.writeBatchOverride = func(batch []pendingWrite, mode syncWriteMode, force bool) (int, int, int, int) {
+				result := engine.writeBatchWithOutcomeContext(context.WithoutCancel(ctx), batch, mode, force)
+				cancel()
+				return result.writtenSessions, result.writtenMessages, result.failedSessions, result.cwdFiltered
+			}
+			if route == "full" {
+				stats := engine.SyncAll(ctx, nil)
+				require.True(t, stats.Aborted)
+			} else {
+				source, found, err := delegate.NewProvider(parser.ProviderConfig{Roots: []string{root}}).FindSource(t.Context(), parser.FindSourceRequest{RawSessionID: fork})
+				require.NoError(t, err)
+				require.True(t, found)
+				result, err := engine.SyncChangedPathPlanContext(ctx, ChangedPathPlan{Files: []parser.DiscoveredFile{{Path: forkPath, Agent: parser.AgentCodex, ProviderSource: &source, ProviderProcess: true}}}, nil)
+				require.ErrorIs(t, err, context.Canceled)
+				require.True(t, result.Stats.Aborted)
+			}
+			require.NotEmpty(t, messageContents(t, database, "codex:"+fork))
+			require.Less(t, database.GetSessionDataVersion(t.Context(), "codex:"+fork), db.CurrentDataVersion())
+			engine.Close()
+			engine = NewEngine(t.Context(), database, cfg)
+			t.Cleanup(engine.Close)
+			stats := engine.SyncAll(t.Context(), nil)
+			require.True(t, stats.ProcessingComplete())
+			require.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(t.Context(), "codex:"+fork))
+			require.Equal(t, []string{"new answer"}, messageContents(t, database, "codex:"+fork))
+		})
 	}
 }

@@ -1,6 +1,7 @@
 ---
 title: Remote Access
 description: Access AgentsView from other devices on your network
+last_edited: 2026-11-22
 ---
 
 By default, AgentsView binds to `127.0.0.1`, so only your local machine can
@@ -84,6 +85,83 @@ token.
 
 When `require_auth` is disabled, normal local loopback use remains ungated.
 
+## Push one archived session
+
+An explicit push can copy one normalized session to another instance. The
+receiver must run normal writable SQLite `serve`. PostgreSQL,
+DuckDB and ClickHouse read servers cannot accept these pushes.
+
+On the receiver, set both operator settings and restart the daemon:
+
+```toml
+require_auth = true
+accept_session_push = true # off by default
+```
+
+On the sender, supply the receiver's bearer token through an environment
+variable or a token file, then select the exact archive ID:
+
+```bash
+agentsview push codex:example --agent codex \
+  --to https://agents.example.com --token-env TEAM_TOKEN --json
+agentsview push example --agent claude \
+  --to https://agents.example.com --token-file /path/to/token --json
+```
+
+The default token variable is `AGENTSVIEW_PUSH_TOKEN`. Tokens cannot be passed
+as literal command arguments. The destination must use HTTPS, except for
+loopback development receivers, and redirects are rejected. A URL mount prefix
+is supported, for example `https://agents.example.com/view`.
+
+Use the canonical stored ID: `codex:<ID>` for Codex, `pi:<ID>` for Pi, and the
+unprefixed ID for Claude. `--agent` verifies the selected row; it does not
+resolve a native ID or search for another session. Missing sessions fail
+without syncing or reading provider files. The sender reads only its local
+SQLite archive, selected by `AGENTSVIEW_DATA_DIR` or the usual home directory.
+
+The selected session's metadata, normalized messages, tool calls and results,
+and usage data leave the archive. Metadata includes its project, working
+directory, branch, timestamps, and derived signals. Parent and child references remain references;
+their sessions are never loaded. Images retained in the selected transcript are
+included, including images read from the source asset directory. Missing, corrupt,
+or oversized image assets stop the push. Raw files, checkpoints, archive-wide
+metadata, and embeddings aren't transferred. Receiver content and image policies
+still apply. Usage-only archives cannot send or receive transcript pushes.
+
+The first accepted transcript is immutable in this version. Retrying it returns
+`"status":"unchanged"` without rewriting the receiver's session or curation,
+even if the sender's metadata, usage, or parent link changes. Retries don't
+update the receiver's parent link.
+A sender archive with a new identity cannot retry a previously accepted ID;
+the receiver reports a conflict even when the transcript is unchanged.
+A changed transcript or an existing session with the same ID returns a conflict;
+there is no force replacement. Finish recording a session before pushing it.
+A retry while the session is in Trash returns a conflict; restore it before retrying.
+Permanently deleting a pushed session keeps its receipt, so that ID cannot be
+accepted again, even if the transcript is unchanged.
+There is no command or API to release that receipt.
+Ordinary source ingestion cannot replace a pushed snapshot. Rebuilds reserve
+its ID before parsing and preserve the archived transcript with its receipt.
+Received pushes are not published by the receiver's artifact exchange.
+References in a pushed transcript do not grant writes to other sessions.
+They also never mark the sessions they name as launched by the pushed
+transcript, on the receiver or on its PostgreSQL replicas.
+Successful JSON output contains `session_id`, `agent`, and `status` (`created`
+or `unchanged`). Failures return nonzero and leave stdout empty.
+
+A push to an archive awaiting a required rebuild returns 503 until the rebuild
+finishes.
+The receiver accepts one push at a time, including while reading its upload;
+other pushes receive 503 and can retry after it finishes.
+
+The authenticated endpoint is `POST /api/v1/sessions/ingest`. It accepts only
+versioned, uncompressed JSON up to 64 MiB, including escaping overhead, with
+the artifact format's additional collection limits. Oversize or malformed
+input fails before insertion; sessions are never truncated to fit.
+Use the normal bearer-authenticated listener. The optional restricted signed
+listener does not permit session ingest; configuring a request-signing key
+does not grant that permission or widen its 4 MiB request limit.
+
 ## HTTP remote sync
 
 A `[[remote_hosts]]` entry syncs a remote machine over either HTTP, described
@@ -113,6 +191,13 @@ identity, so a consumer that receives exports from both can tell they describe
 the same machine and count its activity once. A remote running an older
 AgentsView reports no identity, and its sessions keep `host` in exports too.
 
+When the remote has a local AgentsView archive, HTTP and SSH remote sync also
+fetch originating-machine session project identity snapshots (Git remote,
+worktree relationship, and repository project label) incrementally by revision
+and apply them to imported sessions without probing the collector's local
+filesystem. Remotes without an archive or running an older AgentsView continue
+syncing transcripts with unresolved project identity as before.
+
 The daemon on the remote machine must bind to a non-loopback interface by
 setting `host = "0.0.0.0"` with `require_auth = true` in its `config.toml`, or
 every sync fails with a connection-refused error. See
@@ -141,6 +226,10 @@ specific fix:
   loopback, or uses a different port than the URL.
 - DNS and timeout messages point back to the configured `url`.
 
+An HTTP remote that sends nothing for three minutes times out; transfers that
+keep making progress can take longer.
+Each HTTPS sync request opens a fresh connection, including a new TLS handshake.
+
 A bare `agentsview source sync` treats offline, unreachable, and timed-out
 configured HTTP hosts as absent fleet members. It prints a skipped-host progress
 line, continues with local and reachable remote sources, and exits with success
@@ -156,6 +245,13 @@ set `interval` on its `[[remote_hosts]]` entry; omit `interval` or set it to
 `0s` for manual sync only. See
 [`agentsview source sync`](/docs/commands/#agentsview-sync) for single-host
 selection and failure behavior.
+
+When a remote host stops syncing, the web UI status bar highlights that host in
+red (and adds **Sync failed** on narrow screens). Click, tap, or press Enter on
+the status indicator to view the cause (such as a rejected token, an outdated
+remote, or an unreachable host) and when that host last synced successfully.
+`GET /api/v1/sync/status` exposes the same per-host status for scripts and
+monitoring.
 
 ## SSH remote sync
 
@@ -283,8 +379,15 @@ AgentsView reports that as a failure instead of skipping the host.
   fails with an error that names this cause.
 - The first sync to a remote, and the first after each upgrade, uploads about 50
   MB. A development build uploads itself again after each rebuild.
-- A `serve` process killed with `SIGKILL` can leave one
-  `agentsview-sqlite-snapshot-*` directory in the remote's temporary directory.
+- AgentsView removes each snapshot after adding it to the archive. A `serve`
+  process killed with `SIGKILL` can leave `agentsview-sqlite-snapshot-*`
+  directories on the remote. Later syncs do not clean them; delete them when no
+  sync is active. Snapshots use `<user cache>/agentsview/tmp` first
+  (`~/.cache/agentsview/tmp` on Linux), unless a temporary directory override is
+  set; then they use the temp directory first. They try the other location if
+  the first fails. The temp directory follows `TMPDIR` on Unix, `TMP` or `TEMP`
+  on Windows, and `SystemTemp` for Windows SYSTEM processes, or the platform
+  default.
 - Offline detection depends on OpenSSH's English error text. With another ssh
   client or new OpenSSH wording, AgentsView reports an unreachable host as a
   failure instead of skipping it.
@@ -437,8 +540,11 @@ A full HTTP transfer happens in these cases:
 
 - the per-host mirror is new or was removed
 - every manifest file is missing or changed
-- a delta request is rejected after a manifest succeeded, in which case the
-  collector retries once with a full archive
+- a remote refuses a delta request after a manifest succeeded, in which case
+  the collector retries once with a full archive
+
+A timeout (HTTP 408), rate limit (429), or server error (5xx except 501)
+fails the host's sync. The next sync retries the changed files.
 
 Windsurf's curated export is also fetched in full on every sync, independently
 of the directory-scoped archive decision.

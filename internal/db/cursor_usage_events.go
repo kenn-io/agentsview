@@ -15,10 +15,13 @@ import (
 	"go.kenn.io/agentsview/internal/money"
 )
 
+const CursorAttributionPendingPrefix = "cursor_attribution_pending_v1:"
+
 // CursorUsageEvent stores authoritative account billing data. Agent defaults
 // to cursor for Cursor admin API imports; xAI CSV imports identify each product.
 // Events are deduped by a stable fingerprint; account attribution can update existing rows.
 type CursorUsageEvent struct {
+	ConversationID   string
 	ID               int64
 	Agent            string
 	OccurredAt       string
@@ -48,10 +51,14 @@ CREATE TABLE IF NOT EXISTS cursor_account_polls (
 const cursorAccountEventIndexSQL = `CREATE INDEX IF NOT EXISTS idx_cursor_usage_events_account_time
 ON cursor_usage_events(agent, account_user_id, occurred_at, account_polled_at)`
 
-func (db *DB) ensureCursorUsageEventsSchemaLocked(ctx context.Context, w *writerHandle) error {
+const cursorCacheSourceIndexSQL = `CREATE INDEX IF NOT EXISTS idx_cursor_usage_events_cache_source
+ON cursor_usage_events(COALESCE(cache_source_id, id))`
+
+func (db *DB) ensureCursorUsageEventsSchemaLocked(ctx context.Context, w *writerHandle, deferIndexes bool) error {
 	if _, err := w.Exec(ctx, `
 		CREATE TABLE IF NOT EXISTS cursor_usage_events (
 			id INTEGER PRIMARY KEY,
+			cache_source_id INTEGER,
 			agent TEXT NOT NULL DEFAULT 'cursor',
 			occurred_at TEXT NOT NULL,
 			model TEXT NOT NULL,
@@ -66,6 +73,7 @@ func (db *DB) ensureCursorUsageEventsSchemaLocked(ctx context.Context, w *writer
 			user_email TEXT NOT NULL DEFAULT '',
 			account_user_id TEXT NOT NULL DEFAULT '',
 			account_polled_at TEXT NOT NULL DEFAULT '',
+			conversation_id TEXT NOT NULL DEFAULT '',
 			is_headless INTEGER NOT NULL DEFAULT 0,
 			dedup_key TEXT NOT NULL DEFAULT ''
 		);
@@ -79,15 +87,42 @@ func (db *DB) ensureCursorUsageEventsSchemaLocked(ctx context.Context, w *writer
 	`); err != nil {
 		return fmt.Errorf("creating cursor_usage_events: %w", err)
 	}
-	if _, err := w.Exec(ctx, cursorAccountEventIndexSQL); err != nil {
-		return fmt.Errorf("indexing Cursor account usage: %w", err)
+	if !deferIndexes {
+		if _, err := w.Exec(ctx, cursorCacheSourceIndexSQL); err != nil {
+			return fmt.Errorf("indexing Cursor usage cache source: %w", err)
+		}
+		if _, err := w.Exec(ctx, cursorAccountEventIndexSQL); err != nil {
+			return fmt.Errorf("indexing Cursor account usage: %w", err)
+		}
 	}
 	return nil
 }
 
+const cursorUsageConversationsQuery = `SELECT conversation_id FROM cursor_usage_events WHERE dedup_key != '' AND dedup_key = ?
+UNION ALL SELECT conversation_id FROM cursor_usage_events WHERE dedup_key != '' AND dedup_key >= ? AND dedup_key < ?`
+
+// CursorUsageConversations returns the stored conversations for a fingerprint.
+func (db *DB) CursorUsageConversations(ctx context.Context, key string) ([]string, error) {
+	rows, err := db.getReader().Query(ctx, cursorUsageConversationsQuery, key, key+":", key+";")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var conversations []string
+	for rows.Next() {
+		var conversation string
+		if err := rows.Scan(&conversation); err != nil {
+			return nil, err
+		}
+		conversations = append(conversations, conversation)
+	}
+	return conversations, rows.Err()
+}
+
 type CursorAccountHour struct {
-	UserID string
-	Start  time.Time
+	UserID   string
+	Start    time.Time
+	Preserve bool
 }
 
 const cursorAccountHoursQuery = `SELECT account_user_id, hour_start FROM cursor_account_polls WHERE hour_start >= ? AND hour_start < ?`
@@ -114,15 +149,28 @@ func (db *DB) CursorAccountHours(ctx context.Context, start, end time.Time) ([]C
 	return hours, rows.Err()
 }
 
-const (
-	cursorAccountPreviousPollQuery = `INSERT INTO cursor_account_polls(account_user_id,hour_start,polled_at) SELECT account_user_id, ` + reportingCursorHour + `, ? FROM cursor_usage_events WHERE account_user_id != '' AND account_user_id != ? AND dedup_key != '' AND dedup_key IN (SELECT value FROM json_each(?)) AND account_polled_at < ? ON CONFLICT(account_user_id,hour_start) DO UPDATE SET polled_at = max(polled_at,excluded.polled_at)`
-	cursorAccountAssignQuery       = `UPDATE cursor_usage_events SET account_user_id = ?, account_polled_at = ? WHERE dedup_key != '' AND dedup_key IN (SELECT value FROM json_each(?)) AND account_polled_at < ?`
+const cursorFingerprintLen = sha256.Size * 2
+
+var (
+	cursorAccountKeyMatch          = fmt.Sprintf(`dedup_key != '' AND dedup_key IN (SELECT value FROM json_each(?3) UNION SELECT substr(value,1,%[1]d) FROM json_each(?3) WHERE substr(value,%[2]d,1) = ':') AND (dedup_key IN (SELECT value FROM json_each(?3)) OR (conversation_id != '' AND substr(dedup_key,1,%[1]d) || ':' || conversation_id IN (SELECT value FROM json_each(?3))))`, cursorFingerprintLen, cursorFingerprintLen+1)
+	cursorAccountPreviousPollQuery = `INSERT INTO cursor_account_polls(account_user_id,hour_start,polled_at) SELECT account_user_id, ` + reportingCursorHour + `, ? FROM cursor_usage_events WHERE account_user_id != '' AND account_user_id != ? AND ` + cursorAccountKeyMatch + ` AND account_polled_at < ? ON CONFLICT(account_user_id,hour_start) DO UPDATE SET polled_at = max(polled_at,excluded.polled_at)`
+	cursorAccountAssignQuery       = `UPDATE cursor_usage_events SET account_user_id = ?, account_polled_at = ? WHERE ` + cursorAccountKeyMatch + ` AND account_polled_at < ?`
 )
 
 // RecordCursorAccountPoll commits matched events and completed prior hours together.
 func (db *DB) RecordCursorAccountPoll(ctx context.Context, assignments map[string][]string, polledAt time.Time, hours []CursorAccountHour) error {
 	stamp := polledAt.UTC().Format("2006-01-02T15:04:05.000000Z")
 	return db.Update(ctx, func(tx *sql.Tx) error {
+		priorPolls := map[CursorAccountHour]string{}
+		for _, hour := range hours {
+			if hour.Preserve {
+				var prior string
+				if err := tx.QueryRowContext(ctx, `SELECT max(COALESCE((SELECT polled_at FROM cursor_account_polls WHERE account_user_id=? AND hour_start=?),''), COALESCE((SELECT max(account_polled_at) FROM cursor_usage_events WHERE agent='cursor' AND account_user_id=? AND occurred_at >= ? AND occurred_at < ? AND `+reportingCursorHour+` = ?),''))`, hour.UserID, hour.Start.Unix(), hour.UserID, hour.Start.Add(-time.Second).UTC().Format(time.RFC3339), hour.Start.Add(time.Hour+time.Second).UTC().Format(time.RFC3339), hour.Start.Unix()).Scan(&prior); err != nil {
+					return err
+				}
+				priorPolls[hour] = prior
+			}
+		}
 		for id, keys := range assignments {
 			encoded, err := json.Marshal(keys)
 			if err != nil {
@@ -135,6 +183,11 @@ func (db *DB) RecordCursorAccountPoll(ctx context.Context, assignments map[strin
 				return fmt.Errorf("assigning Cursor usage account: %w", err)
 			}
 		}
+		for hour, prior := range priorPolls {
+			if _, err := tx.ExecContext(ctx, `UPDATE cursor_usage_events SET account_polled_at=? WHERE agent='cursor' AND account_user_id=? AND account_polled_at != '' AND account_polled_at >= ? AND account_polled_at < ? AND occurred_at >= ? AND occurred_at < ? AND `+reportingCursorHour+` = ?`, stamp, hour.UserID, prior, stamp, hour.Start.Add(-time.Second).UTC().Format(time.RFC3339), hour.Start.Add(time.Hour+time.Second).UTC().Format(time.RFC3339), hour.Start.Unix()); err != nil {
+				return fmt.Errorf("preserving unresolved Cursor account usage: %w", err)
+			}
+		}
 		for _, hour := range hours {
 			if _, err := tx.ExecContext(ctx, `INSERT INTO cursor_account_polls(account_user_id,hour_start,polled_at) VALUES (?,?,?) ON CONFLICT(account_user_id,hour_start) DO UPDATE SET polled_at = max(polled_at,excluded.polled_at)`, hour.UserID, hour.Start.Unix(), stamp); err != nil {
 				return fmt.Errorf("recording Cursor account poll: %w", err)
@@ -143,6 +196,11 @@ func (db *DB) RecordCursorAccountPoll(ctx context.Context, assignments map[strin
 		return nil
 	})
 }
+
+const (
+	cursorUsageFindQuery  = `SELECT conversation_id FROM cursor_usage_events WHERE dedup_key != '' AND dedup_key=?`
+	cursorUsageClaimQuery = `UPDATE cursor_usage_events SET cache_source_id=COALESCE(cache_source_id,id), conversation_id=?, id=(SELECT MAX(id)+1 FROM cursor_usage_events) WHERE dedup_key != '' AND dedup_key=?`
+)
 
 // InsertCursorUsageEvents appends account usage rows and ignores duplicates
 // with the same billing identity or stable fingerprint.
@@ -176,6 +234,25 @@ func (db *DB) InsertCursorUsageEvents(ctx context.Context,
 			return errors.New("cursor usage event dedup key is required")
 		}
 
+		conversationID := SanitizeUTF8(strings.TrimSpace(ev.ConversationID))
+		var storedConversation string
+		err := tx.QueryRowContext(ctx, cursorUsageFindQuery, ev.DedupKey).Scan(&storedConversation)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("querying cursor usage event: %w", err)
+		}
+		if err == nil {
+			if conversationID == "" || storedConversation == conversationID {
+				continue
+			}
+			if storedConversation == "" {
+				if _, err := tx.ExecContext(ctx, cursorUsageClaimQuery, conversationID, ev.DedupKey); err != nil {
+					return fmt.Errorf("updating Cursor conversation ID: %w", err)
+				}
+				continue
+			}
+			ev.DedupKey += ":" + conversationID
+		}
+
 		isHeadless := 0
 		if ev.IsHeadless {
 			isHeadless = 1
@@ -187,14 +264,14 @@ func (db *DB) InsertCursorUsageEvents(ctx context.Context,
 				input_tokens, output_tokens,
 				cache_write_tokens, cache_read_tokens,
 				charged_microdollars, cursor_token_fee_microdollars,
-				user_id, user_email, is_headless, dedup_key
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				user_id, user_email, is_headless, dedup_key, conversation_id
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			SanitizeUTF8(ev.Agent), ev.OccurredAt, SanitizeUTF8(ev.Model), SanitizeUTF8(ev.Kind),
 			ev.InputTokens, ev.OutputTokens,
 			ev.CacheWriteTokens, ev.CacheReadTokens,
 			ev.Charged.Microdollars, ev.CursorTokenFee.Microdollars,
 			SanitizeUTF8(ev.UserID), SanitizeUTF8(ev.UserEmail),
-			isHeadless, ev.DedupKey,
+			isHeadless, ev.DedupKey, conversationID,
 		); err != nil {
 			return fmt.Errorf("inserting cursor usage event: %w", err)
 		}
@@ -205,6 +282,36 @@ func (db *DB) InsertCursorUsageEvents(ctx context.Context,
 	}
 	db.notifyCursorUsage()
 	return nil
+}
+
+// CursorUsageFingerprint extracts the fingerprint from a conversation key.
+func CursorUsageFingerprint(key string) string {
+	if len(key) > cursorFingerprintLen+1 && key[cursorFingerprintLen] == ':' {
+		if _, err := hex.DecodeString(key[:cursorFingerprintLen]); err == nil {
+			return key[:cursorFingerprintLen]
+		}
+	}
+	return key
+}
+
+// CursorUsageMirrorRow selects and keys an event for the requested mirror table.
+func CursorUsageMirrorRow(ev CursorUsageEvent, conversations bool) (CursorUsageEvent, bool) {
+	if conversations {
+		if ev.ConversationID == "" {
+			return ev, false
+		}
+		// The same conversation keeps one key across archives.
+		ev.DedupKey = CursorUsageFingerprint(ev.DedupKey) + ":" + ev.ConversationID
+	} else if ev.DedupKey != CursorUsageFingerprint(ev.DedupKey) {
+		return ev, false
+	}
+	return ev, true
+}
+
+// CursorUsageMirrorPredicate drops legacy rows when a conversation is known.
+// bounds limits the subquery to the selected event-time range.
+func CursorUsageMirrorPredicate(bounds string) string {
+	return `cu.dedup_key NOT IN (SELECT fingerprint FROM cursor_usage_conversations WHERE 1=1` + bounds + `)`
 }
 
 // CursorUsageEventDedupKey returns the stable cross-backend identity for a
@@ -294,7 +401,7 @@ func (db *DB) GetCursorUsageEvents(
 			input_tokens, output_tokens,
 			cache_write_tokens, cache_read_tokens,
 			charged_microdollars, cursor_token_fee_microdollars,
-			user_id, user_email, is_headless, dedup_key
+			user_id, user_email, is_headless, dedup_key, conversation_id
 		FROM cursor_usage_events
 		WHERE id > ?
 		ORDER BY occurred_at, id`, sinceID)
@@ -312,7 +419,7 @@ func (db *DB) GetCursorUsageEvents(
 			&ev.InputTokens, &ev.OutputTokens,
 			&ev.CacheWriteTokens, &ev.CacheReadTokens,
 			&ev.Charged, &ev.CursorTokenFee,
-			&ev.UserID, &ev.UserEmail, &isHeadless, &ev.DedupKey,
+			&ev.UserID, &ev.UserEmail, &isHeadless, &ev.DedupKey, &ev.ConversationID,
 		); err != nil {
 			return nil, fmt.Errorf("scanning cursor usage event: %w", err)
 		}

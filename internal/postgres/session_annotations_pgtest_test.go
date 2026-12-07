@@ -37,6 +37,11 @@ func TestPGPushRepushesAnnotationOnlyChanges(t *testing.T) {
 	const id = dbtest.AnnotatedOtherID
 	_, err := syncer.Push(ctx, true, nil)
 	require.NoError(t, err, "initial Push")
+	store, err := NewStore(ctx, testPGURL(t), syncer.schema, true)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	marker, err := store.GetSessionTreeMarker(ctx, id)
+	require.NoError(t, err)
 
 	readPG := func(t *testing.T) (string, []string) {
 		t.Helper()
@@ -58,6 +63,9 @@ func TestPGPushRepushesAnnotationOnlyChanges(t *testing.T) {
 	result, err := syncer.Push(ctx, false, nil)
 	require.NoError(t, err, "label-only Push")
 	assert.Equal(t, 1, result.SessionsPushed)
+	updatedMarker, err := store.GetSessionTreeMarker(ctx, id)
+	require.NoError(t, err)
+	assert.NotEqual(t, marker, updatedMarker)
 	_, labels := readPG(t)
 	assert.Equal(t, []string{"role=lead", "ticket=example-b"}, labels)
 
@@ -139,4 +147,21 @@ func TestSessionExclusionCounts(t *testing.T) {
 		}
 		require.NoError(t, rows.Err())
 	})
+}
+
+func TestPGPushResolvedBranchPRLink(t *testing.T) {
+	syncer, local, _, ctx := newSessionProvenancePushSync(t, "agentsview")
+	dbtest.SeedPushPRSession(t, local)
+	_, err := syncer.Push(ctx, true, nil)
+	require.NoError(t, err)
+	dbtest.ResolvePushPRSession(t, local)
+	_, err = syncer.Push(ctx, false, nil)
+	require.NoError(t, err)
+	store, err := NewStore(ctx, testPGURL(t), syncer.schema, true)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	page, err := store.ListSessions(ctx, db.SessionFilter{PR: db.PRFilter{Repository: "example/project", Number: 42}})
+	require.NoError(t, err)
+	require.Len(t, page.Sessions, 1)
+	assert.Equal(t, "push-pr-session", page.Sessions[0].ID)
 }

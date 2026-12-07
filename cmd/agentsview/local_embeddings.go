@@ -11,7 +11,6 @@ import (
 	"go.kenn.io/kit/embedclient"
 	"go.kenn.io/kit/embedconfig"
 	"go.kenn.io/kit/embedlocal"
-	kitvec "go.kenn.io/kit/vector"
 
 	"go.kenn.io/agentsview/internal/config"
 )
@@ -72,10 +71,10 @@ func prepareLocalEmbeddings(ctx context.Context, cfg config.Config, name string,
 // daemonSetupClient returns the local daemon's client and whether it asks to
 // turn search on. An unavailable daemon or status counts as no pending setup.
 func daemonSetupClient(ctx context.Context, cfg config.Config) (embeddingsDaemonClient, bool) {
-	if !IsLocalDaemonActive(cfg.DataDir, cfg.AuthToken) {
+	if !IsLocalDaemonActive(ctx, cfg.DataDir, cfg.AuthToken) {
 		return embeddingsDaemonClient{}, false
 	}
-	client, err := resolveEmbeddingsDaemonClient(cfg)
+	client, err := resolveEmbeddingsDaemonClient(ctx, cfg)
 	if err != nil {
 		return client, false
 	}
@@ -85,10 +84,10 @@ func daemonSetupClient(ctx context.Context, cfg config.Config) (embeddingsDaemon
 
 func downloadMegabytes(size int64) int64 { return (size + 999999) / 1000000 }
 
-func lazyLocalEncoder(c config.VectorEmbeddingsConfig, name string, server config.VectorEmbeddingsServerConfig, role embedconfig.Role, retryRateLimits bool) kitvec.EncodeFunc {
+func lazyLocalEncoder(c config.VectorEmbeddingsConfig, name string, server config.VectorEmbeddingsServerConfig, role embedconfig.Role, retryRateLimits bool) vectorEncoder {
 	var mu sync.Mutex
-	var cached *kitvec.EncodeFunc
-	return func(ctx context.Context, texts []string) ([][]float32, error) {
+	var cached *vectorEncoder
+	return vectorEncoder{Encode: func(ctx context.Context, texts []string) ([][]float32, error) {
 		mu.Lock()
 		current := cached
 		mu.Unlock()
@@ -112,7 +111,7 @@ func lazyLocalEncoder(c config.VectorEmbeddingsConfig, name string, server confi
 			current = cached
 			mu.Unlock()
 		}
-		vectors, err := (*current)(ctx, texts)
+		vectors, err := current.Encode(ctx, texts)
 		if _, ok := errors.AsType[*embedclient.TransportError](err); ok {
 			mu.Lock()
 			if cached == current {
@@ -121,5 +120,21 @@ func lazyLocalEncoder(c config.VectorEmbeddingsConfig, name string, server confi
 			mu.Unlock()
 		}
 		return vectors, err
-	}
+	}, Endpoint: func(ctx context.Context) (string, error) {
+		// A report reads the server search picked, or looks one up without
+		// picking it, so a later search still rediscovers after a restart.
+		mu.Lock()
+		current := cached
+		mu.Unlock()
+		if current != nil {
+			return current.Endpoint(ctx)
+		}
+		endpoint, err := localEmbeddingEndpoint(ctx, embedlocal.Options{SkipOllama: server.Local})
+		if err != nil {
+			return "", err
+		}
+		deployment := server
+		deployment.Endpoint = endpoint
+		return deployment.EmbedDeployment().Canonical()
+	}}
 }

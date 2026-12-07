@@ -79,19 +79,8 @@
   background: var(--agentsview-bg-raised);
 }
 
-.md-logo {
-  width: auto;
-}
-
 .agentsview-logo-link {
   text-decoration: none;
-}
-
-.agentsview-logo-mark {
-  color: var(--agentsview-text);
-  font-size: 0.72rem;
-  font-weight: 700;
-  letter-spacing: 0;
 }
 
 .md-typeset a {

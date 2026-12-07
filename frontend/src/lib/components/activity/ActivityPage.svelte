@@ -19,7 +19,7 @@
   } from "../../stores/yokedDates.svelte.js";
   import ProjectTypeahead from "../layout/ProjectTypeahead.svelte";
   import FilterChip from "../shared/FilterChip.svelte";
-  import { Card, EmptyState, Typeahead, type TypeaheadOption } from "@kenn-io/kit-ui";
+  import { Card, EmptyState, overlayScrollbars, Typeahead, type TypeaheadOption } from "@kenn-io/kit-ui";
   import LoadError from "../shared/LoadError.svelte";
   import RefreshControl from "../shared/RefreshControl.svelte";
   import {
@@ -494,7 +494,7 @@
     {/if}
   </div>
 
-  <div class="activity-content">
+  <div class="activity-content" {@attach overlayScrollbars({ axis: "y" })}>
     <!-- Report-first ordering: once a report is loaded it stays mounted through
          every background refresh, so a periodic/SSE-driven reload updates props
          in place instead of swapping in the full-screen "Loading" state and
@@ -626,7 +626,9 @@
   .activity-partial-note {
     margin-left: auto;
     font-size: 11px;
-    color: var(--accent-amber);
+    /* Amber mixed toward the primary ink keeps the 11px note above 4.5:1;
+       plain light amber is about 3.2:1 on white. */
+    color: color-mix(in srgb, var(--accent-amber) 65%, var(--text-primary));
     white-space: nowrap;
   }
 

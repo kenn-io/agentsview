@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path"
 	"path/filepath"
@@ -53,6 +54,7 @@ func applyIDPrefixToParsedResult(
 	result.Session.SourceSessionID = applyIDPrefixToID(
 		prefix, result.Session.SourceSessionID,
 	)
+	result.Session.LaunchedRuns = applyIDPrefixToIDs(prefix, result.Session.LaunchedRuns)
 	for i := range result.Messages {
 		for j := range result.Messages[i].ToolCalls {
 			call := &result.Messages[i].ToolCalls[j]
@@ -201,12 +203,15 @@ func (e *Engine) processS3Session(
 	idPrefix := s3SessionIDPrefix(file.Machine)
 	sourceFingerprint := s3SourceFingerprint(file)
 	storedID, lookupErr := e.s3StoredSessionID(ctx, file, p)
-	sourceChanged := lookupErr != nil || storedID == "" || e.s3SourceMetadataChangedFromInfo(ctx,
-		file, storedID,
-		sourceInfo.Size(),
-		sourceInfo.ModTime().UnixNano(),
-		sourceFingerprint,
-	)
+	sourceChanged := true
+	var stored bool
+	var metadataReason string
+	if lookupErr == nil && storedID != "" {
+		sourceChanged, stored = e.s3SourceMetadataChangedFromInfo(ctx,
+			file, storedID, sourceInfo.Size(), sourceInfo.ModTime().UnixNano(), sourceFingerprint,
+		)
+	}
+
 	switch file.Agent {
 	case parser.AgentClaude:
 		sessionID := strings.TrimSuffix(sourceInfo.Name(), ".jsonl")
@@ -274,6 +279,9 @@ func (e *Engine) processS3Session(
 						}
 					}
 				}
+				if indexNameChanged {
+					metadataReason = "session index title changed"
+				}
 				if sess != nil &&
 					sess.Project != "" &&
 					!parser.NeedsProjectReparse(sess.Project) &&
@@ -312,6 +320,24 @@ func (e *Engine) processS3Session(
 	if err != nil {
 		return processResult{err: err}
 	}
+	if file.Agent == parser.AgentClaude || file.Agent == parser.AgentCodex {
+		restored := lookupErr == nil && storedID != "" && !stored && e.db.GetSessionFilePath(ctx, storedID) == file.Path
+		if restored {
+			log.Printf("full parse %s %s: source restored", file.Agent, file.Path)
+		} else if sourceChanged && stored {
+			log.Printf("full parse %s %s: source changed", file.Agent, file.Path)
+		} else if stored {
+			if metadataReason == "" {
+				sess, _ := e.db.GetSession(ctx, storedID)
+				if sess != nil && (sess.Project == "" || parser.NeedsProjectReparse(sess.Project)) {
+					metadataReason = "project needs reparse"
+				} else {
+					metadataReason = "session metadata changed"
+				}
+			}
+			log.Printf("full parse %s %s: %s", file.Agent, file.Path, metadataReason)
+		}
+	}
 	rc, err := fetchS3Object(file.Path)
 	if err != nil {
 		return processResult{err: err, noCacheSkip: true, retentionLease: lease}
@@ -349,6 +375,11 @@ func (e *Engine) processS3Session(
 		}
 		hydratedToolResults = rewrote
 		sawPersistedToolResults = sawPersisted
+		if file.Agent == parser.AgentClaude {
+			if err := hydrateS3ClaudeSubagentMeta(tmp, file.Path); err != nil {
+				return processResult{err: err, noCacheSkip: true, retentionLease: lease}
+			}
+		}
 	case file.Agent == parser.AgentCodex:
 		configuredRoot := ""
 		if file.ProviderSource != nil {
@@ -524,9 +555,7 @@ func (e *Engine) parseMaterializedS3Source(
 		}
 		staged.staged.disableSignals = e.disableSignalRecompute
 		staged.stagedGCRelease = beginStagedColdSync()
-		outcome, err = stagedCodexParseOutcome(ctx, providerConfig, source,
-			parser.SourceFingerprint{}, staged.staged,
-		)
+		outcome, err = stagedCodexParseOutcome(ctx, provider, machine, source, staged.staged)
 	} else {
 		outcome, err = provider.Parse(ctx, parser.ParseRequest{
 			Source:     source,
@@ -568,11 +597,15 @@ func (e *Engine) parseMaterializedS3Source(
 	// session but excludes its ID), and the caller needs those IDs to drop the
 	// previously-archived row on resync. ForceReplace must survive too.
 	res := processResult{
+		// An oversized source holds nothing this pass can ingest. Treat it
+		// as a skip so the first pass counts it and the skip cache keeps
+		// the object from being fetched again while it is unchanged.
+		skip:                     outcome.SkipReason == parser.SkipOversized && !outcome.ForceReplace,
 		results:                  parseOutcomeResults(outcome.Results),
 		excludedSessionIDs:       append([]string(nil), outcome.ExcludedSessionIDs...),
 		forceReplace:             outcome.ForceReplace,
 		retrySessionIDs:          retrySessionIDs,
-		suppressPresenceSweep:    !outcome.ResultSetComplete,
+		suppressPresenceSweep:    skipSuppressesPresenceSweep(outcome.SkipReason) || !outcome.ResultSetComplete,
 		providerFailureCount:     providerFailureCount,
 		providerWideFailureCount: providerWideFailureCount,
 		noCacheSkip:              !providerOutcomeAllowsCleanSkipCache(outcome),
@@ -581,6 +614,11 @@ func (e *Engine) parseMaterializedS3Source(
 	}
 	for i := range res.results {
 		res.results[i].Session.File.Path = file.Path
+		// An unscoped object has no proven machine of origin, even though
+		// parsing uses the host's machine as a fallback.
+		if file.Machine == "" {
+			res.results[i].Session.StartCwd = ""
+		}
 	}
 	if collisionPolicyApplies(provider) {
 		e.applyProviderFilePathPolicies(ctx, provider, file.Agent, file.Path, &res, s3SessionIDPrefix(file.Machine))

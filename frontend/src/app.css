@@ -91,19 +91,19 @@
   --accent-blue-ink: var(--accent-blue);
   --accent-purple-ink: var(--accent-purple);
   --accent-red-ink: var(--accent-red);
-  --accent-rose-ink: var(--accent-rose);
+  --accent-rose-ink: #d51b44; /* kit-ui-check-ignore: app token definition */
   --accent-black-ink: var(--accent-black);
   --accent-violet-ink: var(--accent-violet);
-  --accent-amber-ink: #b05f00; /* kit-ui-check-ignore: app token definition */
-  --accent-green-ink: #02845c; /* kit-ui-check-ignore: app token definition */
-  --accent-teal-ink: #028277; /* kit-ui-check-ignore: app token definition */
-  --accent-coral-ink: #db3529; /* kit-ui-check-ignore: app token definition */
-  --accent-indigo-ink: #5f62ec; /* kit-ui-check-ignore: app token definition */
-  --accent-orange-ink: #aa6203; /* kit-ui-check-ignore: app token definition */
-  --accent-sky-ink: #027ab8; /* kit-ui-check-ignore: app token definition */
-  --accent-pink-ink: #d42f85; /* kit-ui-check-ignore: app token definition */
-  --accent-lime-ink: #4e8103; /* kit-ui-check-ignore: app token definition */
-  --accent-cyan-ink: #017e9b; /* kit-ui-check-ignore: app token definition */
+  --accent-amber-ink: #a65a00; /* kit-ui-check-ignore: app token definition */
+  --accent-green-ink: #027c56; /* kit-ui-check-ignore: app token definition */
+  --accent-teal-ink: #027a70; /* kit-ui-check-ignore: app token definition */
+  --accent-coral-ink: #ce3227; /* kit-ui-check-ignore: app token definition */
+  --accent-indigo-ink: #595cde; /* kit-ui-check-ignore: app token definition */
+  --accent-orange-ink: #a25c03; /* kit-ui-check-ignore: app token definition */
+  --accent-sky-ink: #0273ae; /* kit-ui-check-ignore: app token definition */
+  --accent-pink-ink: #c72c7d; /* kit-ui-check-ignore: app token definition */
+  --accent-lime-ink: #497903; /* kit-ui-check-ignore: app token definition */
+  --accent-cyan-ink: #017692; /* kit-ui-check-ignore: app token definition */
   /* Tool-category color map (see internal/parser/taxonomy.go for normalized values) */
   --cat-read: #4a7ba8; /* Read, Grep, Glob */ /* kit-ui-check-ignore: app token definition */
   --cat-edit: #5a8b3a; /* Edit, Write */ /* kit-ui-check-ignore: app token definition */
@@ -158,7 +158,7 @@
   --usage-series-teal: var(--accent-teal); /* kit-ui-check-ignore: app token definition */
   --usage-series-amber: var(--accent-amber); /* kit-ui-check-ignore: app token definition */
   --accent-rose: #fb7185; /* kit-ui-check-ignore: app token definition */
-  --accent-coral: #f34e3f; /* kit-ui-check-ignore: app token definition */
+  --accent-coral: #ff6f61; /* kit-ui-check-ignore: app token definition */
   --accent-black: #b0b0b0; /* kit-ui-check-ignore: app token definition */
   --accent-indigo: #818cf8; /* kit-ui-check-ignore: app token definition */
   --accent-orange: #f0a050; /* kit-ui-check-ignore: app token definition */
@@ -184,6 +184,7 @@
   --accent-cyan-foreground: #07111f; /* kit-ui-check-ignore: app token definition */
   --accent-violet-foreground: #07111f; /* kit-ui-check-ignore: app token definition */
   --accent-amber-ink: var(--accent-amber);
+  --accent-rose-ink: var(--accent-rose);
   --accent-green-ink: var(--accent-green);
   --accent-teal-ink: var(--accent-teal);
   --accent-coral-ink: var(--accent-coral);
@@ -203,16 +204,36 @@
   --chart-series-6: #e66767; /* kit-ui-check-ignore: app token definition */
   --chart-series-other: #898781; /* kit-ui-check-ignore: app token definition */
   --usage-series-other: color-mix(in srgb, var(--text-muted) 42%, var(--bg-surface));
-  --user-bg: color-mix(in srgb, var(--accent-blue) 7%, var(--bg-primary));
-  --assistant-bg: color-mix(in srgb, var(--text-primary) 2%, var(--bg-primary));
-  /* Dark tool groups sit a step above the page, so thinking needs a larger
-     violet share than light to read as the same faint band. */
-  --thinking-bg: color-mix(in srgb, var(--accent-purple) 12%, var(--bg-primary));
-  --tool-bg: color-mix(in srgb, var(--text-primary) 3.5%, var(--bg-primary));
-  --code-bg: #0d0d14; /* kit-ui-check-ignore: app token definition */
+  --user-bg: color-mix(in srgb, var(--accent-blue) 8%, var(--bg-surface));
+  --assistant-bg: var(--bg-surface);
+  /* Mix role surfaces from --bg-surface (matching light mode) so cards stay
+     distinct above the canvas, while tool groups step slightly above
+     assistant prose and code blocks recess below cards. */
+  --thinking-bg: color-mix(in srgb, var(--accent-purple) 10%, var(--bg-surface));
+  --tool-bg: color-mix(in srgb, var(--text-primary) 3%, var(--bg-surface));
+  --code-bg: #08090c; /* kit-ui-check-ignore: app token definition */
   --code-text: #cdd6f4; /* kit-ui-check-ignore: app token definition */
   --viewport-indicator: rgba(255, 255, 255, 0.08); /* kit-ui-check-ignore: app token definition */
   --message-role-tint: 14%;
+}
+
+/* kit-ui's named themes (themes.css, active under data-kit-theme) set their
+   own --accent-teal at higher specificity than the blocks above. Repeat the
+   app's teal here, after themes.css, so teal stays apart from --accent-cyan
+   under every theme. */
+:root[data-kit-theme] {
+  --accent-teal: #0d9488; /* kit-ui-check-ignore: app token definition */
+}
+
+:root.dark[data-kit-theme] {
+  --accent-teal: #2dd4bf; /* kit-ui-check-ignore: app token definition */
+}
+
+/* Quiet swaps in the OS system faces. Keep the bundled Inter and JetBrains
+   Mono (fonts.css), which body's font-feature-settings target. */
+:root[data-kit-theme="quiet"] {
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  --font-mono: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
 }
 
 /* High contrast: the folded "Other" tail stays quieter than the named
@@ -322,27 +343,9 @@ body {
   flex-direction: column;
 }
 
-/* Scrollbar styling */
-::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-
-::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-::-webkit-scrollbar-thumb {
-  background: var(--border-default);
-  border-radius: 3px;
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background: var(--text-muted);
-}
-
-/* Selection */
-::selection {
+/* Selection. Named themes tint the selection with a translucent accent and
+   keep the text color, which white foreground ink would wash out. */
+:root:not([data-kit-theme]) ::selection {
   background: var(--accent-blue);
   color: var(--accent-blue-foreground);
 }

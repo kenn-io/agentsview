@@ -760,8 +760,8 @@ func (db *DB) upsertProjectIdentityObservationWithSnapshotProject(
 		return fmt.Errorf("beginning project identity observation upsert: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := upsertProjectIdentityObservationWithSnapshotProjectTxContext(
-		ctx, tx, obs, snapshotProject, false, allowSnapshotProjectCorrection,
+	if err := db.upsertProjectIdentityObservationWithSnapshotProjectTxContext(
+		ctx, tx, obs, snapshotProject, false, allowSnapshotProjectCorrection, false,
 	); err != nil {
 		return err
 	}
@@ -854,7 +854,7 @@ func (db *DB) upsertSessionWithProjectIdentity(ctx context.Context,
 		return sessionUpsertResult{}, err
 	}
 	if result.structuredPRLinksChanged && !db.usageOnlyStorage() {
-		if err := refreshSessionPromptPRLinksTx(tx, s.ID); err != nil {
+		if err := refreshSessionPromptPRLinksTx(ctx, tx, s.ID); err != nil {
 			return result, err
 		}
 	}
@@ -864,8 +864,8 @@ func (db *DB) upsertSessionWithProjectIdentity(ctx context.Context,
 		}
 	}
 	if obs.Project != "" {
-		if err := upsertProjectIdentityObservationWithSnapshotProjectTxContext(
-			ctx, tx, obs, snapshotProject, result.inserted, true,
+		if err := db.upsertProjectIdentityObservationWithSnapshotProjectTxContext(
+			ctx, tx, obs, snapshotProject, result.inserted, true, s.RecordedProject,
 		); err != nil {
 			return sessionUpsertResult{}, err
 		}
@@ -885,31 +885,34 @@ func (db *DB) upsertSessionWithProjectIdentity(ctx context.Context,
 	return result, nil
 }
 
-func upsertProjectIdentityObservationTxContext(
+func (db *DB) upsertProjectIdentityObservationTxContext(
 	ctx context.Context,
 	tx *sql.Tx,
 	obs export.ProjectIdentityObservation,
 ) error {
-	return upsertProjectIdentityObservationWithSnapshotProjectTxContext(
-		ctx, tx, obs, obs.Project, false, false,
+	return db.upsertProjectIdentityObservationWithSnapshotProjectTxContext(
+		ctx, tx, obs, obs.Project, false, false, false,
 	)
 }
 
-func upsertProjectIdentityObservationWithSnapshotProjectTxContext(
+func (db *DB) upsertProjectIdentityObservationWithSnapshotProjectTxContext(
 	ctx context.Context,
 	tx *sql.Tx,
 	obs export.ProjectIdentityObservation,
 	snapshotProject string,
 	sessionInserted bool,
 	allowSnapshotProjectCorrection bool,
+	recordedProject bool,
 ) error {
 	normalized, err := normalizeProjectIdentityObservation(obs)
 	if err != nil {
 		return err
 	}
-	normalized, err = attributeRepositoryObservationTx(ctx, tx, normalized, snapshotProject)
-	if err != nil {
-		return err
+	if !recordedProject {
+		normalized, err = db.attributeRepositoryObservationTx(ctx, tx, normalized, snapshotProject)
+		if err != nil {
+			return err
+		}
 	}
 	if err := upsertProjectIdentityObservationExec(
 		ctx, tx,
@@ -1080,7 +1083,7 @@ func (db *DB) RestoreSessionProjectsFromIdentitySnapshots(
 			return 0, err
 		}
 	}
-	if _, err := repairRepositoryProjectsTx(ctx, tx, "", true); err != nil {
+	if _, err := db.repairRepositoryProjectsTx(ctx, tx, "", true); err != nil {
 		return 0, err
 	}
 	if err := tx.Commit(); err != nil {

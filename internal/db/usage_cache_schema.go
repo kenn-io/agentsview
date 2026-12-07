@@ -460,10 +460,11 @@ type usageCacheProbe struct {
 type usageCacheManager struct {
 	usageWindowObserver usageWindowObserver
 
-	archivePath string
-	archive     *DB
-	ctx         context.Context
-	cancel      context.CancelFunc
+	archivePath   string
+	temporaryOnly bool
+	archive       *DB
+	ctx           context.Context
+	cancel        context.CancelFunc
 
 	mu          sync.Mutex
 	retireMu    sync.Mutex
@@ -499,6 +500,74 @@ func usageCacheGenerationPath(
 	return filepath.Join(filepath.Dir(archivePath), name)
 }
 
+// UsageCacheFiles returns supported generation paths for an archive identity.
+func UsageCacheFiles(archivePath, databaseID string) []string {
+	var paths []string
+	for version := usageCacheUpgradeFrom; version <= usageCacheFormatVersion; version++ {
+		paths = append(paths, usageCacheGenerationPath(archivePath, version, databaseID))
+	}
+	return paths
+}
+
+// UsableCopiedUsageCache reports whether a cache can seed the copied archive.
+func UsableCopiedUsageCache(ctx context.Context, path, databaseID string) (bool, error) {
+	probe := probeUsageCache(ctx, path)
+	if probe.Err != nil {
+		if unusableUsageCache(probe.Err, false) {
+			return false, nil
+		}
+		return false, probe.Err
+	}
+	if !probe.Recognized || probe.SourceDatabaseID != databaseID || probe.FormatVersion < usageCacheUpgradeFrom || probe.FormatVersion > usageCacheFormatVersion || probe.RetirementProtocolVersion != usageCacheRetirementProtocolVersion || filepath.Base(path) != filepath.Base(usageCacheGenerationPath(path, probe.FormatVersion, databaseID)) || (probe.FormatVersion == usageCacheFormatVersion && !probe.Compatible) {
+		return false, nil
+	}
+	return true, nil
+}
+
+// UnusableCopiedUsageCacheError identifies corruption or an incomplete cache schema.
+func UnusableCopiedUsageCacheError(err error, conversion bool) bool {
+	return unusableUsageCache(err, conversion)
+}
+
+// RelabelCopiedUsageRollups keeps cached summaries under the detached archive's labels.
+func RelabelCopiedUsageRollups(ctx context.Context, path, archivePath string) (retErr error) {
+	database, err := openUsageCacheDatabase(ctx, path)
+	if err != nil {
+		return err
+	}
+	defer func() { retErr = errors.Join(retErr, database.Close()) }()
+	conn, err := database.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { retErr = errors.Join(retErr, conn.Close()) }()
+	if _, err := conn.ExecContext(ctx, `ATTACH DATABASE ? AS copied_archive`, makeDSN(archivePath, true)); err != nil {
+		return err
+	}
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, query := range []string{
+		`DELETE FROM usage_rollup_installs WHERE session_id != ? AND session_id NOT IN (SELECT id FROM copied_archive.sessions)`,
+		`CREATE TEMP TABLE copied_daily_rollups AS SELECT d.* FROM usage_daily_rollups d JOIN usage_rollup_installs i ON i.id=d.rollup_install_id JOIN copied_archive.sessions s ON s.id=i.session_id WHERE i.project != s.project`,
+		`DELETE FROM usage_daily_rollups WHERE rollup_install_id IN (SELECT i.id FROM usage_rollup_installs i JOIN copied_archive.sessions s ON s.id=i.session_id WHERE i.project != s.project)`,
+		`UPDATE usage_rollup_installs SET project=(SELECT project FROM copied_archive.sessions WHERE id=usage_rollup_installs.session_id) WHERE session_id IN (SELECT id FROM copied_archive.sessions)`,
+		`INSERT INTO usage_daily_rollups SELECT * FROM copied_daily_rollups`,
+		`DROP TABLE copied_daily_rollups`,
+	} {
+		var args []any
+		if strings.Contains(query, "session_id != ?") {
+			args = append(args, usageRollupCursorSessionID)
+		}
+		if _, err := tx.ExecContext(ctx, query, args...); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 func (m *usageCacheManager) Generation(
 	ctx context.Context, databaseID string,
 ) (*usageCache, error) {
@@ -523,12 +592,21 @@ func (m *usageCacheManager) Generation(
 		return cache, nil
 	}
 
-	cache, err := m.openPersistentGeneration(ctx, databaseID)
-	if err != nil {
-		log.Printf("warning: opening persistent usage cache in %s failed; using a temporary cache: %v", filepath.Dir(m.archivePath), err)
+	var cache *usageCache
+	var err error
+	if m.temporaryOnly {
 		cache, err = openTemporaryUsageCache(ctx, databaseID)
 		if err != nil {
 			return nil, fmt.Errorf("opening temporary usage cache: %w", err)
+		}
+	} else {
+		cache, err = m.openPersistentGeneration(ctx, databaseID)
+		if err != nil {
+			log.Printf("warning: opening persistent usage cache in %s failed; using a temporary cache: %v", filepath.Dir(m.archivePath), err)
+			cache, err = openTemporaryUsageCache(ctx, databaseID)
+			if err != nil {
+				return nil, fmt.Errorf("opening temporary usage cache: %w", err)
+			}
 		}
 	}
 	if cache == nil {
@@ -844,8 +922,8 @@ func openUsageCacheDatabase(ctx context.Context, path string) (*sql.DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("opening usage cache %s: %w", path, err)
 	}
-	database.SetMaxOpenConns(readerMaxOpenConns)
-	database.SetMaxIdleConns(readerMaxOpenConns)
+	database.SetMaxOpenConns(usageCacheReaderConns)
+	database.SetMaxIdleConns(usageCacheReaderConns)
 	if err := database.PingContext(ctx); err != nil {
 		_ = database.Close()
 		return nil, fmt.Errorf("opening usage cache %s: %w", path, err)

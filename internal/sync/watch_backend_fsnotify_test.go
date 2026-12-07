@@ -1485,10 +1485,12 @@ func TestFSNotifyBackendOverflowReinstallsShallowWatches(t *testing.T) {
 }
 
 func TestNativeEventQueueOverflowSurfacesLostEventsOnce(t *testing.T) {
-	queue := newNativeEventQueue()
+	t.Parallel()
+	const limit = 4
+	queue := newNativeEventQueue(limit)
 	stop := make(chan struct{})
 	queue.push(nativeItem{retry: true})
-	for range nativeEventQueueLimit + 1 {
+	for range limit + 1 {
 		queue.push(nativeItem{event: fsnotify.Event{Name: "before", Op: fsnotify.Write}})
 	}
 	queue.push(nativeItem{event: fsnotify.Event{Name: "after", Op: fsnotify.Write}})
@@ -1520,6 +1522,8 @@ func TestNativeEventQueueOverflowSurfacesLostEventsOnce(t *testing.T) {
 
 func TestFSNotifyBackendQueueOverflowRequestsFullSync(t *testing.T) {
 	backend := testFSNotifyBackend(t)
+	const queueLimit = 8
+	backend.queue = newNativeEventQueue(queueLimit)
 	native := newSerialNativeWatcher()
 	go native.run()
 	t.Cleanup(native.Stop)
@@ -1528,7 +1532,7 @@ func TestFSNotifyBackendQueueOverflowRequestsFullSync(t *testing.T) {
 	require.NoError(t, backend.Start())
 
 	root := t.TempDir()
-	burst := make([]fsnotify.Event, 0, nativeEventQueueLimit+8)
+	burst := make([]fsnotify.Event, 0, queueLimit+8)
 	for range cap(burst) {
 		burst = append(burst, fsnotify.Event{Name: filepath.Join(root, "f"), Op: fsnotify.Write})
 	}

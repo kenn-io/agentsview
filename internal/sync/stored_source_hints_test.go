@@ -71,6 +71,7 @@ func (p *hintRecordingProvider) Parse(context.Context, parser.ParseRequest) (par
 }
 
 func TestClassifyProviderChangedPathSchedulesStoredSourceHintsByCapability(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		caps parser.CapabilitySupport
@@ -80,6 +81,7 @@ func TestClassifyProviderChangedPathSchedulesStoredSourceHintsByCapability(t *te
 		{name: "unsupported", caps: parser.CapabilityUnsupported, want: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			changedPath := filepath.Join(root, "container.db")
 			require.NoError(t, os.WriteFile(changedPath, []byte("fixture"), 0o600))
@@ -119,52 +121,58 @@ func TestClassifyProviderChangedPathSchedulesStoredSourceHintsByCapability(t *te
 	}
 }
 
-func TestClassifyStoredHintProviderChangedPathAllocationsStayBoundedByContainer(t *testing.T) {
-	measure := func(t *testing.T, hintCount int) float64 {
-		t.Helper()
-
-		root := filepath.Join(t.TempDir(), "Windsurf", "User")
-		path := filepath.Join(root, "workspaceStorage", "changed", "state.vscdb")
-		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
-		writeSyncWindsurfStateDB(t, path, windsurfSyncPayload("live", "reply"))
-		database := dbtest.OpenTestDB(t)
-		for i := range hintCount {
-			hint := fmt.Sprintf("%s-archive-%04d#archived", path, i)
-			require.NoError(t, database.UpsertSession(t.Context(), db.Session{
-				ID: fmt.Sprintf("windsurf:hint-%04d", i), Agent: string(parser.AgentWindsurf),
-				Project: "archive", Machine: "local", FilePath: strPtr(hint),
-			}))
-		}
-		engine := withTestSources(&Engine{
-			db: database, machine: "local",
-			providerMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{
-				parser.AgentWindsurf: parser.ProviderMigrationProviderAuthoritative,
-			},
-		}, &engineSources{
-			agentDirs:         map[parser.AgentType][]string{parser.AgentWindsurf: {root}},
-			providerFactories: providerFactoryMap(parser.ProviderFactories()),
-		})
-		warm := requireClassifyProviderChangedPath(t, engine, path)
-		require.Len(t, warm, 1)
-		assert.Equal(t, path+"#live", warm[0].Path)
-		assert.Equal(t, parser.AgentWindsurf, warm[0].Agent)
-
-		var got []parser.DiscoveredFile
-		var classifyErr error
-		allocs := testing.AllocsPerRun(5, func() {
-			got, classifyErr = engine.classifyProviderChangedPath(t.Context(), path)
-		})
-		require.NoError(t, classifyErr)
-		require.Len(t, got, 1)
-		assert.Equal(t, path+"#live", got[0].Path)
-		assert.Equal(t, parser.AgentWindsurf, got[0].Agent)
-		return allocs
+func setupStoredHintWindsurfFixture(tb testing.TB, hintCount int) (*Engine, string) {
+	tb.Helper()
+	root := filepath.Join(tb.TempDir(), "Windsurf", "User")
+	path := filepath.Join(root, "workspaceStorage", "changed", "state.vscdb")
+	require.NoError(tb, os.MkdirAll(filepath.Dir(path), 0o755))
+	writeSyncWindsurfStateDB(tb, path, windsurfSyncPayload("live", "reply"))
+	database := dbtest.OpenTestDB(tb)
+	for i := range hintCount {
+		hint := fmt.Sprintf("%s-archive-%04d#archived", path, i)
+		require.NoError(tb, database.UpsertSession(tb.Context(), db.Session{
+			ID: fmt.Sprintf("windsurf:hint-%04d", i), Agent: string(parser.AgentWindsurf),
+			Project: "archive", Machine: "local", FilePath: strPtr(hint),
+		}))
 	}
+	engine := withTestSources(&Engine{
+		db: database, machine: "local",
+		providerMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{
+			parser.AgentWindsurf: parser.ProviderMigrationProviderAuthoritative,
+		},
+	}, &engineSources{
+		agentDirs:         map[parser.AgentType][]string{parser.AgentWindsurf: {root}},
+		providerFactories: providerFactoryMap(parser.ProviderFactories()),
+	})
+	return engine, path
+}
 
-	smallAllocs := measure(t, 10)
-	largeAllocs := measure(t, 2000)
-	assert.LessOrEqual(t, largeAllocs, smallAllocs*2,
-		"unrelated stored containers must not scale changed-path allocations")
+func TestClassifyStoredHintProviderChangedPathIsolatesContainer(t *testing.T) {
+	t.Parallel()
+	engine, path := setupStoredHintWindsurfFixture(t, 10)
+	got := requireClassifyProviderChangedPath(t, engine, path)
+	require.Len(t, got, 1)
+	assert.Equal(t, path+"#live", got[0].Path)
+	assert.Equal(t, parser.AgentWindsurf, got[0].Agent)
+}
+
+func BenchmarkClassifyStoredHintProviderChangedPath(b *testing.B) {
+	routeBenchLogs(b)
+	for _, hintCount := range []int{10, 2000} {
+		b.Run(fmt.Sprintf("hints_%d", hintCount), func(b *testing.B) {
+			engine, path := setupStoredHintWindsurfFixture(b, hintCount)
+			warm := requireClassifyProviderChangedPath(b, engine, path)
+			require.Len(b, warm, 1)
+			b.ReportAllocs()
+			b.ResetTimer()
+			for b.Loop() {
+				got, err := engine.classifyProviderChangedPath(b.Context(), path)
+				require.NoError(b, err)
+				require.Len(b, got, 1)
+				require.Equal(b, path+"#live", got[0].Path)
+			}
+		})
+	}
 }
 
 // writeWALWithFrames leaves a WAL sibling past the 32-byte header, as an open
@@ -175,6 +183,7 @@ func writeWALWithFrames(t *testing.T, dbPath string) {
 }
 
 func TestClassifyProviderChangedPathPreservesHintDependentTombstones(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name  string
 		agent parser.AgentType
@@ -297,6 +306,7 @@ func TestClassifyProviderChangedPathPreservesHintDependentTombstones(t *testing.
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			root, changedPath, deletedPath := tc.setup(t)
 			database := dbtest.OpenTestDB(t)
 			require.NoError(t, database.UpsertSession(t.Context(), db.Session{

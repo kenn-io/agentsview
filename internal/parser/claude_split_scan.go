@@ -2,6 +2,7 @@ package parser
 
 import (
 	"bytes"
+	"errors"
 	"os"
 
 	"github.com/tidwall/gjson"
@@ -9,6 +10,11 @@ import (
 
 // claudeSplitScanChunk bounds one backward read while locating the run.
 const claudeSplitScanChunk = 64 << 10
+
+// ClaudeSplitScanWindow bounds the backward scan and split suffix reparse.
+const ClaudeSplitScanWindow = 256 << 10
+
+var errClaudeSplitWindow = errors.New("claude split scan exceeds window")
 
 // claudeSplitRecord classifies one transcript record seen by the
 // backward scan.
@@ -69,7 +75,7 @@ func ClaudeSplitRunStart(
 	}
 	defer f.Close()
 
-	reader := claudeBackwardReader{f: f, pos: offset}
+	reader := claudeBackwardReader{f: f, pos: offset, floor: max(0, offset-ClaudeSplitScanWindow)}
 	runStart := int64(-1)
 	for {
 		line, lineStart, ok, err := reader.prev()
@@ -122,16 +128,20 @@ func claudeSplitRecordClass(line []byte, messageID string) claudeSplitRecord {
 // assembled is read separately, so a record that spans a chunk boundary
 // is returned whole.
 type claudeBackwardReader struct {
-	f   *os.File
-	pos int64 // exclusive end of the region not yet returned
-	buf []byte
-	lo  int64 // file offset of buf[0]
+	f     *os.File
+	pos   int64 // exclusive end of the region not yet returned
+	floor int64
+	buf   []byte
+	lo    int64 // file offset of buf[0]
 }
 
 // prev returns the complete line ending immediately before pos. The
 // second result is the line's start offset.
 func (r *claudeBackwardReader) prev() ([]byte, int64, bool, error) {
-	if r.pos <= 0 {
+	if r.pos <= r.floor {
+		if r.floor > 0 {
+			return nil, 0, false, errClaudeSplitWindow
+		}
 		return nil, 0, false, nil
 	}
 	for {
@@ -146,7 +156,10 @@ func (r *claudeBackwardReader) prev() ([]byte, int64, bool, error) {
 				r.pos = newline
 				return line, newline + 1, true, nil
 			}
-			if r.lo == 0 {
+			if r.lo == r.floor {
+				if r.floor > 0 {
+					return nil, 0, false, errClaudeSplitWindow
+				}
 				line, err := r.line(0, r.pos)
 				if err != nil {
 					return nil, 0, false, err
@@ -159,7 +172,7 @@ func (r *claudeBackwardReader) prev() ([]byte, int64, bool, error) {
 		if r.buf != nil {
 			hi = r.lo
 		}
-		lo := max(int64(0), hi-claudeSplitScanChunk)
+		lo := max(r.floor, hi-claudeSplitScanChunk)
 		buf := make([]byte, hi-lo)
 		if _, err := r.f.ReadAt(buf, lo); err != nil {
 			return nil, 0, false, err

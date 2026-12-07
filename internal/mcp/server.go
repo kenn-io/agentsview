@@ -118,7 +118,11 @@ func newServer(opts ServeOptions) *mcp.Server {
 	if version == "" {
 		version = "dev"
 	}
-	instructions := "Use returned web_url values when linking to recorded sessions."
+	catalog := fullSkills
+	if opts.Profile == ProfileMemory {
+		catalog = memorySkills
+	}
+	instructions := "Use returned web_url values when linking to recorded sessions.\n" + catalog.Instructions()
 	if opts.Profile != ProfileMemory {
 		instructions += routeInstructions
 	}
@@ -141,12 +145,14 @@ func newServer(opts ServeOptions) *mcp.Server {
 			if method != "tools/call" {
 				return next(ctx, method, request)
 			}
-			ctx, stale := apiclient.TrackArchiveFreshness(ctx, nil)
+			ctx, _ = apiclient.TrackArchiveFreshness(ctx, nil)
 			start := time.Now()
 			result, err := next(ctx, method, request)
 			elapsed := time.Since(start)
-			if call, ok := result.(*mcp.CallToolResult); ok && call != nil && stale() {
-				call.Content = append(call.Content, &mcp.TextContent{Text: "Warning: " + apiclient.ArchiveStaleWarning})
+			if call, ok := result.(*mcp.CallToolResult); ok && call != nil {
+				for _, warning := range apiclient.ArchiveWarnings(ctx) {
+					call.Content = append(call.Content, &mcp.TextContent{Text: apiclient.FormatArchiveWarning(warning)})
+				}
 			}
 			if req, ok := request.(*mcp.CallToolRequest); ok {
 				var tool *mcp.Tool
@@ -179,6 +185,10 @@ func newServer(opts ServeOptions) *mcp.Server {
 		ReadOnlyHint: true, DestructiveHint: &nonDestructive,
 		IdempotentHint: true, OpenWorldHint: &openWorld,
 	}
+	skillsTool := catalog.Tool()
+	skillsTool.Annotations = readOnly
+	s.AddTool(skillsTool, catalog.Handler)
+
 	memoryOnly := opts.Profile == ProfileMemory
 
 	mcp.AddTool(s, &mcp.Tool{Name: ToolGetCompactionSummaries, Description: "Read full compaction summaries for one session_id or sessions active since active_since. Use next_cursor to continue.", Annotations: readOnly}, t.compactionSummaries)
@@ -272,6 +282,7 @@ func newServer(opts ServeOptions) *mcp.Server {
 			"current conversation) are excluded unless include_active is set; current_session_id replaces " +
 			"that heuristic with one exact exclusion. One-shot and automated " +
 			"sessions are excluded by default; set include_one_shot or include_automated to include them. " +
+			"System messages such as hook output are excluded unless exclude_system is false. " +
 			"Empty first pages return measured hints with code, message, and retry_with arguments; preserve other arguments when retrying.",
 		Annotations: externalRead,
 	}, t.searchContent)

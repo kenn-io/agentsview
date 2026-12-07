@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"math"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -19,7 +18,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -352,14 +350,14 @@ func TestServeCommandMountsWritableServerAtBasePath(t *testing.T) {
 }
 
 func TestServeSkipInitialSyncStillReparsesStaleArchive(t *testing.T) {
-	for _, kind := range []string{"data version", "archive only", "scoped pending", "schema repair"} {
+	for _, kind := range []string{"data version", "archive only", "schema repair", "archive only schema repair"} {
 		t.Run(kind, func(t *testing.T) {
 			cfg := testConfigWithClaudeFixture(t)
 			cfg.Host = "127.0.0.1"
 			database, err := db.Open(t.Context(), cfg.DBPath)
 			require.NoError(t, err)
 			dbtest.SeedSessionWithMessages(t, database, "retained", "project", []db.Message{dbtest.UserMsg("retained", 0, "retained transcript")})
-			if kind == "archive only" {
+			if kind == "archive only" || kind == "archive only schema repair" {
 				require.NoError(t, database.EnableArchiveOnly(t.Context()))
 			}
 			require.NoError(t, database.Close())
@@ -368,11 +366,7 @@ func TestServeSkipInitialSyncStillReparsesStaleArchive(t *testing.T) {
 			} else {
 				conn, err := sql.Open("sqlite3", cfg.DBPath)
 				require.NoError(t, err)
-				statement := "INSERT INTO stats(key, value) VALUES ('scoped_upgrade_pending', 1)"
-				if kind == "schema repair" {
-					statement = "ALTER TABLE tool_calls DROP COLUMN result_content_length"
-				}
-				_, err = conn.ExecContext(t.Context(), statement)
+				_, err = conn.ExecContext(t.Context(), "ALTER TABLE tool_calls DROP COLUMN result_content_length")
 				require.NoError(t, err)
 				require.NoError(t, conn.Close())
 			}
@@ -446,6 +440,7 @@ func TestServeLegacyImageTextHelperProcess(t *testing.T) {
 	t.Setenv("GH_TOKEN", "")
 	t.Setenv("GITHUB_TOKEN", "")
 	t.Setenv("GH_CONFIG_DIR", t.TempDir())
+	t.Setenv(syncWorkerChildEnvVar, "1")
 	localTransport := http.DefaultTransport
 	transport := localTransport.(*http.Transport).Clone()
 	transport.DialContext = func(context.Context, string, string) (net.Conn, error) {
@@ -456,48 +451,94 @@ func TestServeLegacyImageTextHelperProcess(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(data), &cfg))
 	cfg.DBPath = filepath.Join(cfg.DataDir, "sessions.db")
 	cfg.AgentDirs = map[parser.AgentType][]string{parser.AgentClaude: {os.Getenv("AGENTSVIEW_IMAGE_SERVE_SOURCES")}}
+	restore := stubLaunchSyncWorker(t, func(ctx context.Context, cfg config.Config, req syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
+		var out bytes.Buffer
+		err := runSyncWorkerContext(ctx, cfg, req, &out)
+		return decodeSingleResult(t, &out), err
+	})
+	defer restore()
 	original := writeDaemonRuntimeWithAuthAndNoSync
+	type readiness struct {
+		base                      string
+		fullRebuild, schemaRepair bool
+		err                       error
+	}
+	ready := make(chan readiness, 1)
 	writeDaemonRuntimeWithAuthAndNoSync = func(lifetime *daemonLifetime, dataDir, host string, port int, version, browserURL string, readOnly, requireAuth, noSync bool, explicitPort *int, caddyPID ...int) (string, error) {
 		base := fmt.Sprintf("http://%s:%d", host, port)
-		client := &http.Client{Timeout: 10 * time.Second, Transport: localTransport}
-		stale, _, err := db.ArchiveResyncState(t.Context(), cfg.DBPath)
+		_, fullRebuild, schemaRepair, err := db.ArchiveResyncState(t.Context(), cfg.DBPath)
+		path, writeErr := original(lifetime, dataDir, host, port, version, browserURL, readOnly, requireAuth, noSync, explicitPort, caddyPID...)
+		ready <- readiness{base, fullRebuild, schemaRepair, err}
+		return path, writeErr
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		runServe(ctx, cfg, serveOptions{}, 0)
+	}()
+	defer func() { cancel(); <-done }()
+	var state readiness
+	select {
+	case state = <-ready:
+	case <-done:
+		require.FailNow(t, "server stopped before readiness")
+	case <-time.After(20 * time.Second):
+		require.FailNow(t, "server did not become ready")
+	}
+	require.NoError(t, state.err)
+	require.False(t, state.fullRebuild, "full rebuild must finish before readiness")
+	require.False(t, state.schemaRepair, "schema repair must finish before readiness")
+	base := state.base
+	client := &http.Client{Timeout: 10 * time.Second, Transport: localTransport}
+	require.Eventually(t, func() bool {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, base+"/api/v1/sync/status", nil)
 		require.NoError(t, err)
-		require.False(t, stale, "startup reconciliation must finish before readiness")
+		resp, err := client.Do(req)
+		if err != nil {
+			return false
+		}
+		defer resp.Body.Close()
+		var status struct {
+			StartupPending bool `json:"startup_pending"`
+			UpgradePending bool `json:"upgrade_pending"`
+		}
+		return resp.StatusCode == http.StatusOK && json.UnmarshalRead(resp.Body, &status) == nil && !status.StartupPending && !status.UpgradePending
+	}, 20*time.Second, time.Second)
+	require.Eventually(t, func() bool {
 		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, base+"/api/v1/sessions/session0/messages", nil)
 		require.NoError(t, err)
 		resp, err := client.Do(req)
-		require.NoError(t, err)
-		body, err := io.ReadAll(resp.Body)
-		require.NoError(t, err)
-		require.NoError(t, resp.Body.Close())
-		require.Equal(t, http.StatusOK, resp.StatusCode)
-		require.Contains(t, string(body), "hello")
-		req, err = http.NewRequestWithContext(t.Context(), http.MethodGet, base+"/api/v1/sessions/replacement/messages", nil)
-		require.NoError(t, err)
-		resp, err = client.Do(req)
-		require.NoError(t, err)
-		body, err = io.ReadAll(resp.Body)
-		require.NoError(t, err)
-		require.NoError(t, resp.Body.Close())
-		require.Equal(t, http.StatusOK, resp.StatusCode)
-		require.Contains(t, string(body), "updated transcript")
-		if os.Getenv("AGENTSVIEW_IMAGE_SERVE_RESTART") == "1" {
-			require.Eventually(t, func() bool {
-				req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, base+"/api/v1/search?q=invoice+marker&include_one_shot=true", nil)
-				require.NoError(t, err)
-				resp, err := client.Do(req)
-				if err != nil {
-					return false
-				}
-				body, err := io.ReadAll(resp.Body)
-				require.NoError(t, resp.Body.Close())
-				return err == nil && resp.StatusCode == http.StatusOK && strings.Contains(string(body), "retained-image")
-			}, 20*time.Second, time.Second)
+		if err != nil {
+			return false
 		}
-		fmt.Println("archive rebuild complete")
-		return original(lifetime, dataDir, host, port, version, browserURL, readOnly, requireAuth, noSync, explicitPort, caddyPID...)
+		body, err := io.ReadAll(resp.Body)
+		require.NoError(t, resp.Body.Close())
+		return err == nil && resp.StatusCode == http.StatusOK && strings.Contains(string(body), "hello")
+	}, 20*time.Second, time.Second)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, base+"/api/v1/sessions/replacement/messages", nil)
+	require.NoError(t, err)
+	resp, err := client.Do(req)
+	require.NoError(t, err)
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	require.Contains(t, string(body), "updated transcript")
+	if os.Getenv("AGENTSVIEW_IMAGE_SERVE_RESTART") == "1" {
+		require.Eventually(t, func() bool {
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, base+"/api/v1/search?q=invoice+marker&include_one_shot=true", nil)
+			require.NoError(t, err)
+			resp, err := client.Do(req)
+			if err != nil {
+				return false
+			}
+			body, err := io.ReadAll(resp.Body)
+			require.NoError(t, resp.Body.Close())
+			return err == nil && resp.StatusCode == http.StatusOK && strings.Contains(string(body), "retained-image")
+		}, 20*time.Second, time.Second)
 	}
-	runServe(t.Context(), cfg, serveOptions{}, 0)
+	fmt.Println("archive rebuild complete")
 }
 
 func TestServeStaleArchiveHelperProcess(t *testing.T) {
@@ -517,9 +558,9 @@ func TestServeStaleArchiveHelperProcess(t *testing.T) {
 	cfg.AgentDirs = map[parser.AgentType][]string{parser.AgentClaude: {os.Getenv("AGENTSVIEW_STALE_SERVE_SOURCES")}}
 	kind := os.Getenv("AGENTSVIEW_STALE_SERVE_KIND")
 	release, launched, rebuilt := make(chan struct{}), make(chan struct{}), make(chan struct{})
-	needsResync, _, err := db.ArchiveResyncState(t.Context(), cfg.DBPath)
+	needsResync, _, _, err := db.ArchiveResyncState(t.Context(), cfg.DBPath)
 	require.NoError(t, err)
-	backgroundRebuild := kind == "data version" || kind == "archive only" || kind == "" && needsResync
+	backgroundRebuild := kind == "data version" || kind == "archive only" || kind == "schema repair" || kind == "archive only schema repair" || kind == "" && needsResync
 	if backgroundRebuild {
 		stubLaunchSyncWorker(t, func(ctx context.Context, cfg config.Config, request syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
 			defer close(rebuilt)
@@ -581,14 +622,14 @@ func TestServeStaleArchiveHelperProcess(t *testing.T) {
 				if json.UnmarshalRead(resp.Body, &status) != nil || status.Progress != nil {
 					return false
 				}
-				stale, _, err := db.ArchiveResyncState(t.Context(), cfg.DBPath)
+				stale, _, _, err := db.ArchiveResyncState(t.Context(), cfg.DBPath)
 				return err == nil && !stale
 			}, 20*time.Second, 10*time.Millisecond, "replacement archive must be installed and fresh")
 		}
-		stale, _, err := db.ArchiveResyncState(t.Context(), cfg.DBPath)
+		stale, _, _, err := db.ArchiveResyncState(t.Context(), cfg.DBPath)
 		require.NoError(t, err)
 		require.False(t, stale, "startup reconciliation must finish before readiness")
-		if kind == "data version" || kind == "scoped pending" || kind == "schema repair" {
+		if kind == "data version" || kind == "schema repair" {
 			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, base+"/api/v1/sessions/session0/messages", nil)
 			require.NoError(t, err)
 			resp, err := client.Do(req)
@@ -1382,70 +1423,46 @@ func TestStartRemoteHostSync_EmitsAfterSuccess(t *testing.T) {
 	})
 }
 
-func TestRemoteHostSyncFuncSerializesWithEngineExclusiveLock(t *testing.T) {
+func TestRemoteHostSyncFuncAllowsLocalWorkDuringFetch(t *testing.T) {
 	database := dbtest.OpenTestDB(t)
-	engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{
-		AgentDirs: map[parser.AgentType][]string{},
-		Machine:   "local",
-	})
-
-	remoteEntered := make(chan struct{})
-	releaseRemote := make(chan struct{})
-	syncFn := remoteHostSyncFunc(
-		t.Context(),
-		config.Config{},
-		database,
-		engine,
-		config.RemoteHost{Host: "test-host"},
-		func(
-			context.Context, config.Config, *db.DB, config.RemoteHost, bool,
-		) (remotesync.SyncStats, error) {
-			close(remoteEntered)
-			<-releaseRemote
+	engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{Machine: "local"})
+	t.Cleanup(engine.Close)
+	entered, release := make(chan struct{}), make(chan struct{})
+	syncFn := remoteHostSyncFunc(t.Context(), config.Config{}, database, engine,
+		config.RemoteHost{Host: "test-host", Transport: config.RemoteTransportHTTP},
+		func(context.Context, config.Config, *db.DB, config.RemoteHost, bool) (remotesync.SyncStats, error) {
+			close(entered)
+			<-release
 			return remotesync.SyncStats{}, nil
-		},
-	)
-
-	syncErr := make(chan error, 1)
-	go func() {
-		_, err := syncFn()
-		syncErr <- err
-	}()
-
+		})
+	done := make(chan error, 1)
+	go func() { _, err := syncFn(); done <- err }()
 	select {
-	case <-remoteEntered:
-	case <-time.After(time.Second):
-		require.FailNow(t, "remote sync did not enter")
+	case <-entered:
+	case <-time.After(10 * time.Second):
+		close(release)
+		require.FailNow(t, "remote fetch did not start")
 	}
-
-	exclusiveEntered := make(chan struct{})
-	exclusiveErr := make(chan error, 1)
+	localDone := make(chan error, 1)
 	go func() {
-		exclusiveErr <- engine.RunExclusive(func() error {
-			close(exclusiveEntered)
-			return nil
+		localDone <- engine.RunExclusive(func() error {
+			_, err := database.InsertInsight(t.Context(), db.Insight{Type: "daily_activity", DateFrom: "2025-01-15", DateTo: "2025-01-15", Agent: "claude", Content: "summary"})
+			return err
 		})
 	}()
-
 	select {
-	case <-exclusiveEntered:
-		assert.Fail(t, "exclusive operation overlapped scheduled remote sync")
-	case <-time.After(50 * time.Millisecond): //nolint:kennlint // deadlinetest: absence check; the held remote sync keeps the exclusive operation out
-	}
-
-	close(releaseRemote)
-
-	select {
-	case err := <-syncErr:
+	case err := <-localDone:
 		require.NoError(t, err)
-	case <-time.After(time.Second):
-		require.FailNow(t, "scheduled remote sync did not finish")
+	case <-time.After(10 * time.Second):
+		close(release)
+		require.FailNow(t, "local work blocked during fetch")
 	}
+	close(release)
 	select {
-	case err := <-exclusiveErr:
+	case err := <-done:
 		require.NoError(t, err)
-	case <-time.After(time.Second):
-		require.FailNow(t, "exclusive operation did not finish")
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "remote sync did not finish")
 	}
 }
 
@@ -1462,8 +1479,16 @@ func (r *scheduledLockOrderRunner) RunExclusive(work func() error) error {
 	return work()
 }
 
+func (r *scheduledLockOrderRunner) HoldExclusiveCtx(ctx context.Context) (func(), error) {
+	if r.held {
+		return nil, errors.New("engine lock acquired recursively")
+	}
+	r.held = true
+	return func() { r.held = false }, nil
+}
+
 type scheduledLockOrderCleanupError struct {
-	runner  remoteSyncExclusiveRunner
+	runner  *scheduledLockOrderRunner
 	retries int
 }
 
@@ -1492,8 +1517,14 @@ func TestRemoteHostSyncFuncAcquiresHTTPCleanupBeforeEngine(t *testing.T) {
 	originalHTTP := runRemoteHostSync
 	httpCalls := 0
 	runRemoteHostSync = func(
-		context.Context, config.Config, *db.DB, config.RemoteHost, bool,
+		ctx context.Context, _ config.Config, _ *db.DB, _ config.RemoteHost, _ bool,
 	) (remotesync.SyncStats, error) {
+		release, err := agentsync.HoldWriteTurn(ctx)
+		if err != nil {
+			return remotesync.SyncStats{}, err
+		}
+		defer release()
+		assert.True(t, runner.held)
 		httpCalls++
 		return remotesync.SyncStats{SessionsSynced: 1}, nil
 	}
@@ -1592,7 +1623,7 @@ func TestRemoteHostSyncFuncDispatchesHTTPTransport(t *testing.T) {
 	assert.Equal(t, "https://test-host.example.test", called.URL)
 }
 
-func TestRemoteHostSyncFuncForcesFullWhenDatabaseNeedsResync(t *testing.T) {
+func TestRemoteHostSyncFuncDoesNotForceFullWhenDatabaseNeedsResync(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "test.db")
 	database, err := db.Open(t.Context(), dbPath)
 	require.NoError(t, err)
@@ -1613,7 +1644,7 @@ func TestRemoteHostSyncFuncForcesFullWhenDatabaseNeedsResync(t *testing.T) {
 		Machine:   "local",
 	})
 
-	var gotFull bool
+	gotFull := true
 	syncFn := remoteHostSyncFunc(
 		t.Context(),
 		config.Config{},
@@ -1632,7 +1663,135 @@ func TestRemoteHostSyncFuncForcesFullWhenDatabaseNeedsResync(t *testing.T) {
 	_, err = syncFn()
 
 	require.NoError(t, err)
-	assert.True(t, gotFull, "scheduled remote sync should force full when DB needs resync")
+	assert.False(t, gotFull,
+		"scheduled remote sync should let per-host version tracking rebuild without forcing explicit-full")
+}
+
+func TestCollectorOnlyScheduledRemoteSyncDoesNotLoopFullAfterUpgrade(t *testing.T) {
+	remoteAgentDir := t.TempDir()
+	projDir := filepath.Join(remoteAgentDir, "-home-proj")
+	require.NoError(t, os.MkdirAll(projDir, 0o755))
+	sessionFile := filepath.Join(projDir, "remote-sess.jsonl")
+	require.NoError(t, os.WriteFile(sessionFile, []byte(testjsonl.NewSessionBuilder().
+		AddClaudeUser("2026-01-01T00:00:00Z", "hello from remote").
+		AddClaudeAssistant("2026-01-01T00:00:01Z", "hi from remote").
+		String()), 0o644))
+
+	remoteDataDir := t.TempDir()
+	remoteDB, err := db.Open(t.Context(), filepath.Join(remoteDataDir, "sessions.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, remoteDB.Close()) })
+
+	remoteCfg := config.Config{
+		Host:      "127.0.0.1",
+		DataDir:   remoteDataDir,
+		AuthToken: "remote-token",
+		AgentDirs: map[parser.AgentType][]string{
+			parser.AgentClaude: {remoteAgentDir},
+		},
+	}
+	var manifestRequests, archiveRequests atomic.Int32
+	remoteHandler := server.New(remoteCfg, remoteDB, nil).Handler()
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/remote-sync/manifest":
+			manifestRequests.Add(1)
+		case "/api/v1/remote-sync/archive":
+			archiveRequests.Add(1)
+		}
+		remoteHandler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(ts.Close)
+
+	collectorDataDir := t.TempDir()
+	collectorCfg := config.Config{
+		DataDir:        collectorDataDir,
+		DBPath:         filepath.Join(collectorDataDir, "sessions.db"),
+		InstallationID: "0123456789abcdef0123456789abcdef",
+		RemoteHosts: []config.RemoteHost{{
+			Host:      "remote-box",
+			Transport: config.RemoteTransportHTTP,
+			URL:       ts.URL,
+			Token:     "remote-token",
+		}},
+	}
+	database, err := db.Open(t.Context(), collectorCfg.DBPath)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		if database != nil {
+			require.NoError(t, database.Close())
+		}
+	})
+	engine1 := agentsync.NewEngine(t.Context(), database, workerEngineConfig(collectorCfg))
+
+	var lastStats remotesync.SyncStats
+	newSyncFn := func(targetDB *db.DB, runner remoteSyncExclusiveRunner) func() (int, error) {
+		return remoteHostSyncFunc(
+			t.Context(), collectorCfg, targetDB, runner, collectorCfg.RemoteHosts[0],
+			func(
+				ctx context.Context, cfg config.Config, d *db.DB,
+				rh config.RemoteHost, full bool,
+			) (remotesync.SyncStats, error) {
+				stats, err := runRemoteSyncTransportWithCleanup(ctx, cfg, d, rh, full, false)
+				lastStats = stats
+				return stats, err
+			},
+		)
+	}
+
+	syncFn := newSyncFn(database, engine1)
+	synced, err := syncFn()
+	require.NoError(t, err)
+	assert.Equal(t, 1, synced)
+	assert.Equal(t, int32(1), manifestRequests.Load())
+	assert.Equal(t, int32(1), archiveRequests.Load())
+
+	// Simulate an upgrade bumping the archive data version.
+	engine1.Close()
+	require.NoError(t, database.Close())
+	database = nil
+	markArchiveStale(t, collectorCfg.DBPath)
+
+	database, err = db.Open(t.Context(), collectorCfg.DBPath)
+	require.NoError(t, err)
+	require.True(t, database.NeedsResync())
+	require.NoError(t, database.SetRemoteImportDataVersion(t.Context(), "remote-box", 1))
+	engine := agentsync.NewEngine(t.Context(), database, workerEngineConfig(collectorCfg))
+	t.Cleanup(engine.Close)
+
+	// Even before a local resync clears NeedsResync(), scheduled remote syncs
+	// must NOT force explicit-full or re-download unchanged archives.
+	syncFn = newSyncFn(database, engine)
+	_, err = syncFn()
+	require.NoError(t, err)
+	assert.Equal(t, remotesync.FullImportDataRebuild, lastStats.FullReason)
+	assert.Equal(t, int32(1), archiveRequests.Load(),
+		"upgraded remote sync must reuse its local mirror instead of re-downloading")
+
+	// A second tick before NeedsResync() clears stays incremental.
+	_, err = syncFn()
+	require.NoError(t, err)
+	assert.Empty(t, lastStats.FullReason)
+	assert.Equal(t, int32(1), archiveRequests.Load())
+
+	// Collector-only local resync clears NeedsResync() and keeps remote rows.
+	resyncStats := engine.ResyncAll(t.Context(), nil)
+	require.False(t, resyncStats.Aborted)
+	assert.True(t, resyncStats.ArchiveRebuilt)
+	assert.False(t, database.NeedsResync())
+	assert.Equal(t, 1, resyncStats.OrphanedCopied)
+
+	// First tick after DB replacement rebuilds from the local mirror once.
+	_, err = syncFn()
+	require.NoError(t, err)
+	assert.Equal(t, remotesync.FullImportDataRebuild, lastStats.FullReason)
+	assert.Equal(t, int32(1), archiveRequests.Load())
+
+	// Next tick returns to incremental mode with zero full-rebuild work.
+	_, err = syncFn()
+	require.NoError(t, err)
+	assert.Empty(t, lastStats.FullReason)
+	assert.Equal(t, int32(1), archiveRequests.Load())
 }
 
 func TestStartRemoteHostSync_TracksRemoteWorkForIdleReaper(t *testing.T) {
@@ -3065,47 +3224,126 @@ func TestPrintSyncSummaryAnomalySection(t *testing.T) {
 }
 
 func TestOpenReadOnlyDBRejectsStaleArchive(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "sessions.db")
-	writer := dbtest.OpenTestDBAt(t, path)
-	require.NoError(t, writer.Close())
-	raw, err := sql.Open("sqlite3", path)
-	require.NoError(t, err)
-	_, err = raw.ExecContext(t.Context(), "PRAGMA user_version = 129")
-	require.NoError(t, err)
-	require.NoError(t, raw.Close())
-
-	// Recovery must still be able to read the archive to build its replacement.
+	_, path := staleExportArchive(t)
 	recovery, err := db.OpenReadOnly(t.Context(), path)
 	require.NoError(t, err)
 	assert.True(t, recovery.NeedsResync())
 	require.NoError(t, recovery.Close())
 
-	reader, err := openReadOnlyDB(t.Context(), config.Config{DBPath: path})
-	if reader != nil {
-		t.Cleanup(func() { reader.Close() })
+	for _, tc := range []struct {
+		name                           string
+		allowScoped, promoted, wantErr bool
+		version                        int
+	}{
+		{"strict promoted", false, true, true, 0},
+		{"scoped unpromoted version 188", true, false, true, scopedUpgradeFixtureVersion},
+		{"scoped unpromoted version 204", true, false, true, 204},
+		{"scoped unpromoted version 208", true, false, true, db.CurrentDataVersion() - 1},
+		{"scoped promoted", true, true, false, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "sessions.db")
+			writer := dbtest.OpenTestDBAt(t, path)
+			require.NoError(t, writer.Close())
+			if tc.promoted {
+				promoteScopedUpgradeForTest(t, path)
+			} else {
+				raw, err := sql.Open("sqlite3", path)
+				require.NoError(t, err)
+				_, err = raw.ExecContext(t.Context(), fmt.Sprintf("PRAGMA user_version = %d", tc.version))
+				require.NoError(t, err)
+				require.NoError(t, raw.Close())
+			}
+			var reader *db.DB
+			var err error
+			if tc.allowScoped {
+				reader, err = openReadOnlyDBAllowScoped(t.Context(), config.Config{DBPath: path})
+			} else {
+				reader, err = openReadOnlyDB(t.Context(), config.Config{DBPath: path})
+			}
+			if tc.wantErr {
+				require.Error(t, err)
+				assert.Nil(t, reader)
+				assert.Contains(t, err.Error(), "agentsview daemon restart")
+			} else {
+				require.NoError(t, err)
+				require.NoError(t, reader.Close())
+			}
+		})
 	}
-	require.Error(t, err)
-	assert.Nil(t, reader)
-	assert.Contains(t, err.Error(), "agentsview daemon restart")
 }
 
-func TestSchemaUpgradeHint(t *testing.T) {
-	t.Run("guides outdated-schema errors to a daemon restart", func(t *testing.T) {
-		base := &db.SchemaUpgradeRequiredError{
-			Table:  "tool_calls",
-			Column: "file_path",
+func TestOpenReadOnlyDBUpgradeAdvice(t *testing.T) {
+	for _, schema := range []bool{false, true} {
+		for _, state := range []string{"no daemon", "external startup", "own startup"} {
+			t.Run(fmt.Sprintf("schema=%t/%s", schema, state), func(t *testing.T) {
+				dataDir, path := staleExportArchive(t)
+				if schema {
+					raw, err := sql.Open("sqlite3", path)
+					require.NoError(t, err)
+					_, err = raw.ExecContext(t.Context(), "DROP INDEX idx_messages_usage_timestamp")
+					require.NoError(t, err)
+					require.NoError(t, raw.Close())
+				}
+				switch state {
+				case "external startup":
+					holdExternalDaemonStartLock(t, dataDir)
+				case "own startup":
+					MarkDaemonStarting(t.Context(), dataDir)
+					t.Cleanup(func() { UnmarkDaemonStarting(dataDir) })
+				}
+				reader, err := openReadOnlyDB(t.Context(), config.Config{DataDir: dataDir, DBPath: path})
+				if reader != nil {
+					t.Cleanup(func() { reader.Close() })
+				}
+				require.Error(t, err)
+				assert.Nil(t, reader)
+				if schema {
+					assert.True(t, db.IsSchemaUpgradeRequired(err))
+				}
+				if state == "external startup" {
+					assert.Contains(t, err.Error(), "AgentsView is starting and upgrading this archive")
+					assert.NotContains(t, err.Error(), "daemon restart")
+				} else {
+					assert.Contains(t, err.Error(), "agentsview daemon restart")
+					assert.NotContains(t, err.Error(), "AgentsView is starting")
+				}
+			})
 		}
-		got := schemaUpgradeHint(base)
-		// The original error stays wrappable so logs keep the detail, and the
-		// hint names the command that actually runs the pending migration.
-		require.ErrorIs(t, got, base)
-		assert.Contains(t, got.Error(), "agentsview daemon restart")
-	})
+	}
+}
 
-	t.Run("passes unrelated errors through unchanged", func(t *testing.T) {
-		base := errors.New("disk is on fire")
-		assert.Equal(t, base, schemaUpgradeHint(base))
-	})
+// staleExportArchive seeds an archive in the test data dir whose data version
+// is older than this binary, so read-only opens refuse it as needing resync.
+func staleExportArchive(t *testing.T) (dataDir, path string) {
+	t.Helper()
+	dataDir = testDataDir(t)
+	path = filepath.Join(dataDir, "sessions.db")
+	require.NoError(t, seedExportSessionsArchiveAt(t, path).Close())
+	raw, err := sql.Open("sqlite3", path)
+	require.NoError(t, err)
+	_, err = raw.ExecContext(t.Context(), "PRAGMA user_version = 129")
+	require.NoError(t, err)
+	require.NoError(t, raw.Close())
+	return dataDir, path
+}
+
+var staleArchiveExportCommands = [][]string{
+	{"export", "day", "2026-06-01"},
+	{"export", "conversations", "changes"},
+}
+
+func TestExportDuringDaemonStartingSaysToWait(t *testing.T) {
+	dataDir, _ := staleExportArchive(t)
+	holdExternalDaemonStartLock(t, dataDir)
+	for _, args := range staleArchiveExportCommands {
+		stdout, _, err := executeExportSessionsCommand(newRootCommand(), args...)
+		require.Error(t, err, args)
+		assert.Empty(t, stdout, args)
+		assert.Contains(t, err.Error(), "archive data needs resync", args)
+		assert.Contains(t, err.Error(), "AgentsView is starting and upgrading this archive. Try again once it's running.", args)
+		assert.NotContains(t, err.Error(), "daemon restart", args)
+	}
 }
 
 type watchSyncRecorder struct {
@@ -3673,22 +3911,22 @@ func TestSyncWatchBatchReportsClassifiedReconciliationRetryScope(t *testing.T) {
 // The serve daemon installs its default soft memory limit only when the
 // operator has not set GOMEMLIMIT themselves.
 func TestApplyServeMemoryLimit(t *testing.T) {
-	prev := debug.SetMemoryLimit(-1)
-	t.Cleanup(func() { debug.SetMemoryLimit(prev) })
-
 	t.Run("sets the default when GOMEMLIMIT is unset", func(t *testing.T) {
 		t.Setenv("GOMEMLIMIT", "")
-		debug.SetMemoryLimit(math.MaxInt64)
-		applyServeMemoryLimit()
-		assert.Equal(t, int64(serveMemoryLimitBytes),
-			debug.SetMemoryLimit(-1))
+		var limits []int64
+		applyServeMemoryLimit(func(limit int64) int64 {
+			limits = append(limits, limit)
+			return 0
+		})
+		assert.Equal(t, []int64{serveMemoryLimitBytes}, limits)
 	})
 
 	t.Run("respects an operator override", func(t *testing.T) {
 		t.Setenv("GOMEMLIMIT", "1GiB")
-		debug.SetMemoryLimit(math.MaxInt64)
-		applyServeMemoryLimit()
-		assert.Equal(t, int64(math.MaxInt64), debug.SetMemoryLimit(-1))
+		applyServeMemoryLimit(func(int64) int64 {
+			assert.Fail(t, "an operator GOMEMLIMIT must leave the limit alone")
+			return 0
+		})
 	})
 }
 
@@ -4347,7 +4585,7 @@ func TestServeLifetimesReleaseDebugLog(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan error, 1)
 		go func() { done <- runServe(ctx, cfg, serveOptions{}, 0) }()
-		require.Eventually(t, func() bool { return FindDaemonRuntime(dir) != nil }, 30*time.Second, 100*time.Millisecond)
+		require.Eventually(t, func() bool { return FindDaemonRuntime(t.Context(), dir) != nil }, 30*time.Second, 100*time.Millisecond)
 		cancel()
 		select {
 		case err := <-done:

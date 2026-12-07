@@ -145,7 +145,7 @@ func chUsageRollupExceptionsSQL(build, format string) string {
 				GROUP BY dedup_group
 				HAVING length(units) > 1 OR uniqExact(rollup_ts_null) > 1
 					OR (NOT any(rollup_claude) AND uniqExact(model) > 1)
-					OR dedup_group IN (SELECT concat('usage:', dedup_key) FROM cursor_usage_events WHERE dedup_key != '')
+					OR dedup_group IN (SELECT concat('usage:', dedup_key) FROM cursor_usage_events WHERE dedup_key != '' UNION ALL SELECT concat('usage:', dedup_key) FROM cursor_usage_conversations WHERE dedup_key != '')
 			) ARRAY JOIN units AS unit
 		)
 		SETTINGS ` + chPreparedUsageRefreshSettings

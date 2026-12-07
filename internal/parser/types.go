@@ -6,10 +6,14 @@ import (
 	"encoding/hex"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"go.kenn.io/agentsview/internal/money"
+	"go.kenn.io/agentsview/internal/pathutil"
 )
 
 // AgentType identifies the AI agent that produced a session.
@@ -150,6 +154,10 @@ type AgentDef struct {
 	// data directory in slash form, for sources AgentsView writes itself. Such an agent
 	// has no user-configurable directories.
 	DataDirRoot string
+
+	// RootDBFile names the database file a configured root may point at
+	// directly. Empty means the agent's roots must be directories.
+	RootDBFile string
 
 	// WatchRootsFunc resolves the directories to watch for live
 	// updates under a configured root, for agents whose watch
@@ -834,6 +842,7 @@ var Registry = []AgentDef{
 	},
 	{
 		Type:                  AgentHermes,
+		RootDBFile:            "state.db",
 		DisplayName:           "Hermes Agent",
 		EnvVar:                "HERMES_SESSIONS_DIR",
 		ConfigKey:             "hermes_sessions_dirs",
@@ -854,6 +863,7 @@ var Registry = []AgentDef{
 		// Hermes store is never claimed, while explicitly configured roots
 		// are trusted as given (TraeX precedent).
 		Type:        AgentAugureDesktop,
+		RootDBFile:  "state.db",
 		DisplayName: "Augure Desktop",
 		EnvVar:      "AUGURE_DESKTOP_DIR",
 		ConfigKey:   "augure_desktop_dirs",
@@ -895,6 +905,7 @@ var Registry = []AgentDef{
 	},
 	{
 		Type:              AgentGoose,
+		RootDBFile:        GooseDBName,
 		DisplayName:       "Goose",
 		EnvVar:            "GOOSE_PATH_ROOT",
 		ConfigKey:         "goose_dirs",
@@ -1050,6 +1061,7 @@ var Registry = []AgentDef{
 			"conversations",
 			"implicit",
 			"brain",
+			"annotations",
 		},
 		FileBased: true,
 	},
@@ -1267,6 +1279,7 @@ var Registry = []AgentDef{
 		// ~/.local/share/crush/projects.json; the provider expands that
 		// registry into roots at configuration time.
 		Type:        AgentCrush,
+		RootDBFile:  CrushDBName,
 		DisplayName: "Charm Crush",
 		EnvVar:      "CRUSH_DIR",
 		ConfigKey:   "crush_dirs",
@@ -1295,6 +1308,17 @@ var Registry = []AgentDef{
 	},
 }
 
+// SessionIDCandidates returns the exact ID followed by registered agent prefixes.
+func SessionIDCandidates(raw string) []string {
+	ids := []string{raw}
+	for _, def := range Registry {
+		if def.IDPrefix != "" {
+			ids = append(ids, def.IDPrefix+raw)
+		}
+	}
+	return ids
+}
+
 // AgentByType returns the AgentDef for the given type.
 func AgentByType(t AgentType) (AgentDef, bool) {
 	for _, def := range Registry {
@@ -1303,6 +1327,27 @@ func AgentByType(t AgentType) (AgentDef, bool) {
 		}
 	}
 	return AgentDef{}, false
+}
+
+// CheckScanRootKind rejects an existing local root that is a file, unless it is
+// the database file the agent's provider accepts in place of a directory.
+func CheckScanRootKind(ctx context.Context, agent AgentType, root string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	path, err := pathutil.ExpandHome(root)
+	if err != nil {
+		return err
+	}
+	info, err := os.Stat(path)
+	if err != nil || info.IsDir() {
+		return err
+	}
+	def, _ := AgentByType(agent)
+	if def.RootDBFile == "" || filepath.Base(path) != def.RootDBFile {
+		return errors.New("not a folder")
+	}
+	return nil
 }
 
 // RemoteSyncExcludedAgent reports whether the agent's raw source tree must
@@ -1526,6 +1571,10 @@ const SessionKindNonInteractive = "non-interactive"
 // is the roborev feature tag (`codex exec --thread-source roborev`).
 const SessionKindRoborev = "roborev"
 
+// SessionKindMuseBackground marks a Muse Personal scheduled job or upkeep
+// pass that Muse started itself, rather than a conversation with the person.
+const SessionKindMuseBackground = "muse-background"
+
 // FileInfo holds file system metadata for a session source file.
 type FileInfo struct {
 	Path   string
@@ -1563,13 +1612,14 @@ type CodexMessageOrigin struct {
 
 // ParsedSession holds session metadata extracted from a JSONL file.
 type ParsedSession struct {
-	CodexFork  *CodexForkInfo `json:"-"`
-	ID         string
-	Project    string
-	Machine    string
-	Agent      AgentType
-	AgentLabel string
-	Entrypoint string
+	RecordedProject bool           `json:"-"`
+	CodexFork       *CodexForkInfo `json:"-"`
+	ID              string
+	Project         string
+	Machine         string
+	Agent           AgentType
+	AgentLabel      string
+	Entrypoint      string
 	// SessionKind is a provider-owned top-level session classification marker
 	// (for example, Claude Code "bg" or Grok "non-interactive"); empty for
 	// interactive sessions and for agents that do not emit one.
@@ -1577,7 +1627,9 @@ type ParsedSession struct {
 	ParentSessionID  string
 	RelationshipType RelationshipType
 	Cwd              string
-	GitBranch        string
+	// StartCwd is the first recorded working folder; empty means unknown.
+	StartCwd  string
+	GitBranch string
 	// GitRemote is the sanitized repository URL recorded by the provider.
 	// It remains evidence when the original checkout is no longer available.
 	GitRemote          string
@@ -1616,6 +1668,9 @@ type ParsedSession struct {
 	MessageCount     int
 	UserMessageCount int
 	File             FileInfo
+	// LaunchedRuns lists the stored IDs of the codex exec and claude -p runs
+	// whose starting shell call in this transcript shows the run's own ID.
+	LaunchedRuns []string
 
 	// TerminationStatus describes how the session appears to have
 	// ended. Empty string = unknown (parser did not classify, or
@@ -1635,6 +1690,16 @@ type ParsedSession struct {
 	// claudeRenameSeen preserves explicit title precedence when combining
 	// transcripts, including a /rename command that cleared the title.
 	claudeRenameSeen bool
+	// claudeMetaTitleOnly reports that SessionName came from a sibling
+	// .meta.json sidecar rather than a transcript title record, so transcript
+	// ai-title records keep precedence across subagent continuations.
+	claudeMetaTitleOnly bool
+
+	// HasOpenClawStrippedNavigation reports that at least one SQLite
+	// transcript_events row decoded from metadata-only navigation_json with
+	// empty message or tool-result body content, so sync preserves previously
+	// archived transcript content instead of overwriting it with placeholders.
+	HasOpenClawStrippedNavigation bool `json:"has_openclaw_stripped_navigation,omitempty"`
 
 	TotalOutputTokens    int
 	PeakContextTokens    int
@@ -1734,12 +1799,31 @@ type ParsedToolResult struct {
 	Source        string
 	Status        string
 	ContentLength int
-	ContentRaw    string // raw JSON of the content field; decode with DecodeContent
+	ContentRaw    string // raw JSON of the content field; read it with DecodedContent
+	// ContentText is the decoded content of a result the parser read as text,
+	// such as a Claude tool output saved to a side file. It takes the place of
+	// ContentRaw, which is then empty, so the text is never escaped into JSON
+	// and decoded back out. An empty result always uses ContentRaw.
+	ContentText string
 	// PersistedOutputUnresolved is set, transiently and parse-time only, when
 	// this block genuinely referenced a Claude or iCodeMate
 	// persistedOutputPath side file that failed to resolve. It is never
 	// derived from ContentRaw's shape, only from that resolution attempt.
 	PersistedOutputUnresolved bool
+}
+
+// DecodedContent returns the result's display payload.
+func (r ParsedToolResult) DecodedContent() string {
+	return DecodedToolResultContent(r.ContentText, r.ContentRaw)
+}
+
+// DecodedToolResultContent returns text when a parser supplied the decoded
+// content of a tool result, and otherwise decodes the raw JSON content.
+func DecodedToolResultContent(text, raw string) string {
+	if text != "" {
+		return text
+	}
+	return DecodeContent(raw)
 }
 
 // ParsedToolResultEvent is a canonical chronological update attached

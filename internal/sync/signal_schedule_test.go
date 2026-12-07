@@ -152,6 +152,7 @@ func (h *schedulerHarness) elapsed(start time.Time) time.Duration {
 }
 
 func TestSignalSchedulerFirstMarkRunsInline(t *testing.T) {
+	t.Parallel()
 	h := newSchedulerHarness(10 * time.Second)
 
 	h.sched.markDirty(t.Context(), "s1")
@@ -163,6 +164,7 @@ func TestSignalSchedulerFirstMarkRunsInline(t *testing.T) {
 }
 
 func TestSignalSchedulerDefersWithinIntervalThenFlushes(t *testing.T) {
+	t.Parallel()
 	h := newSchedulerHarness(10 * time.Second)
 
 	h.sched.markDirty(t.Context(), "s1")
@@ -190,6 +192,7 @@ func TestSignalSchedulerDefersWithinIntervalThenFlushes(t *testing.T) {
 }
 
 func TestSignalSchedulerContinuousMarksHonorInterval(t *testing.T) {
+	t.Parallel()
 	h := newSchedulerHarness(10 * time.Second)
 
 	// Simulate a streaming session touching the scheduler every
@@ -215,6 +218,7 @@ func TestSignalSchedulerContinuousMarksHonorInterval(t *testing.T) {
 // few seconds apart. Each gap is long enough to look like the end of a
 // burst, so only the interval may bound the recomputes.
 func TestSignalSchedulerBatchedMarksHonorInterval(t *testing.T) {
+	t.Parallel()
 	h := newSchedulerHarness(10 * time.Second)
 
 	h.sched.markDirty(t.Context(), "s1")
@@ -232,6 +236,7 @@ func TestSignalSchedulerBatchedMarksHonorInterval(t *testing.T) {
 }
 
 func TestSignalSchedulerReportsTimerFlushes(t *testing.T) {
+	t.Parallel()
 	h := newSchedulerHarness(10 * time.Second)
 	reports := 0
 	h.sched.flushed = func() { reports++ }
@@ -267,6 +272,7 @@ func TestSignalSchedulerReportsTimerFlushes(t *testing.T) {
 // Each deferred session recomputes when its own interval ends, not a
 // full interval after whichever timer happened to be pending.
 func TestSignalSchedulerFlushesEachSessionAtItsDeadline(t *testing.T) {
+	t.Parallel()
 	h := newSchedulerHarness(10 * time.Second)
 	start := h.sched.now()
 
@@ -289,6 +295,7 @@ func TestSignalSchedulerFlushesEachSessionAtItsDeadline(t *testing.T) {
 }
 
 func TestSignalSchedulerEarlierDeadlineMovesTimer(t *testing.T) {
+	t.Parallel()
 	h := newSchedulerHarness(10 * time.Second)
 	start := h.sched.now()
 
@@ -310,6 +317,7 @@ func TestSignalSchedulerEarlierDeadlineMovesTimer(t *testing.T) {
 }
 
 func TestSignalSchedulerSessionsIndependent(t *testing.T) {
+	t.Parallel()
 	h := newSchedulerHarness(10 * time.Second)
 
 	h.sched.markDirty(t.Context(), "a")
@@ -320,6 +328,7 @@ func TestSignalSchedulerSessionsIndependent(t *testing.T) {
 }
 
 func TestSignalSchedulerFlushAllRunsEverythingPending(t *testing.T) {
+	t.Parallel()
 	h := newSchedulerHarness(10 * time.Second)
 
 	h.sched.markDirty(t.Context(), "a")
@@ -340,6 +349,7 @@ func TestSignalSchedulerFlushAllRunsEverythingPending(t *testing.T) {
 }
 
 func TestSignalSchedulerTimerArmsOncePerBurstAndRearms(t *testing.T) {
+	t.Parallel()
 	h := newSchedulerHarness(10 * time.Second)
 
 	h.sched.markDirty(t.Context(), "s1")
@@ -369,6 +379,7 @@ func TestSignalSchedulerTimerArmsOncePerBurstAndRearms(t *testing.T) {
 }
 
 func TestSignalSchedulerStopFlushesAndRunsInlineAfter(t *testing.T) {
+	t.Parallel()
 	h := newSchedulerHarness(10 * time.Second)
 
 	h.sched.markDirty(t.Context(), "s1")
@@ -398,6 +409,7 @@ func TestSignalSchedulerStopFlushesAndRunsInlineAfter(t *testing.T) {
 // running on the timer goroutine must finish before stop returns,
 // or the owner could close the DB underneath it.
 func TestSignalSchedulerStopWaitsForInflightTimerRun(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		started := make(chan struct{})
 		release := make(chan struct{})
@@ -461,6 +473,7 @@ func TestSignalSchedulerStopWaitsForInflightTimerRun(t *testing.T) {
 // must recompute pending sessions via the inline callback, never
 // the deferred (lock-taking) one, and leave the scheduler running.
 func TestSignalSchedulerFlushAllInlineUsesInlinePath(t *testing.T) {
+	t.Parallel()
 	h := newSchedulerHarness(10 * time.Second)
 
 	h.sched.markDirty(t.Context(), "s1")
@@ -486,6 +499,7 @@ func TestSignalSchedulerFlushAllInlineUsesInlinePath(t *testing.T) {
 // the sync lock only in exclusive, so misrouting either way would
 // mean recomputes racing sync writes or a self-deadlock.
 func TestSignalSchedulerRoutesDeferredRunsSeparately(t *testing.T) {
+	t.Parallel()
 	h := newSchedulerHarness(10 * time.Second)
 
 	h.sched.markDirty(t.Context(), "s1")
@@ -519,6 +533,7 @@ func TestSignalSchedulerRoutesDeferredRunsSeparately(t *testing.T) {
 // read an older message snapshot and then overwrite signals written
 // by that sync.
 func TestDeferredSignalRecomputeSerializesWithSync(t *testing.T) {
+	t.Parallel()
 	fx := newEngineFixture(t)
 	e := fx.engine
 
@@ -555,6 +570,7 @@ func TestDeferredSignalRecomputeSerializesWithSync(t *testing.T) {
 // pre-push flush (flushAllInline in SyncThenRun) sees no pending
 // work and pushes stale signal fields.
 func TestLockedFlushSeesSessionClaimedByBlockedTimer(t *testing.T) {
+	t.Parallel()
 	fx := newEngineFixture(t)
 	e := fx.engine
 
@@ -631,6 +647,7 @@ func secretLeakCount(t *testing.T, fx *engineFixture, sessionID string) int {
 }
 
 func TestWriteIncrementalDebouncesSignalRecompute(t *testing.T) {
+	t.Parallel()
 	fx := newEngineFixture(t)
 	path := fx.writeClaudeSession(t, "proj", "sig-debounce.jsonl", "hello")
 	fx.engine.SyncAll(t.Context(), nil)
@@ -668,6 +685,7 @@ func TestWriteIncrementalDebouncesSignalRecompute(t *testing.T) {
 }
 
 func TestWriteIncrementalRecomputesSignalsWhenCanceledAfterCommit(t *testing.T) {
+	t.Parallel()
 	fx := newEngineFixture(t)
 	path := fx.writeClaudeSession(t, "proj", "sig-cancel.jsonl", "hello")
 	fx.engine.SyncAll(t.Context(), nil)
@@ -692,6 +710,7 @@ func TestWriteIncrementalRecomputesSignalsWhenCanceledAfterCommit(t *testing.T) 
 }
 
 func TestClaudeAssistantAppendDebouncesSignalRecompute(t *testing.T) {
+	t.Parallel()
 	fx := newEngineFixture(t)
 	path := fx.writeClaudeSession(t, "proj", "assistant-debounce.jsonl", "hello")
 	fx.engine.SyncAll(t.Context(), nil)
@@ -720,6 +739,7 @@ func TestClaudeAssistantAppendDebouncesSignalRecompute(t *testing.T) {
 // deferred signal recompute must be flushed before work runs or the
 // push carries stale fields such as secret_leak_count.
 func TestSyncThenRunFlushesSignalsBeforeWork(t *testing.T) {
+	t.Parallel()
 	fx := newEngineFixture(t)
 	path := fx.writeClaudeSession(t, "proj", "sig-flush.jsonl", "hello")
 	fx.engine.SyncAll(t.Context(), nil)
@@ -749,6 +769,7 @@ func TestSyncThenRunFlushesSignalsBeforeWork(t *testing.T) {
 // each batch reloads the session's whole history, and the timer pass must
 // report the new signals because the batch already reported its change.
 func TestWatchBatchLeavesDeferredSignalsToTimer(t *testing.T) {
+	t.Parallel()
 	fx := newEngineFixture(t)
 	em := &fakeEmitter{}
 	fx.engineWithEmitter(t.Context(), em)
@@ -804,6 +825,7 @@ func TestWatchBatchLeavesDeferredSignalsToTimer(t *testing.T) {
 // daemon push path: the sync ran in a worker process, so the push half runs
 // through RunExclusiveFlushed and must still observe flushed signal fields.
 func TestRunExclusiveFlushedFlushesSignalsBeforeWork(t *testing.T) {
+	t.Parallel()
 	fx := newEngineFixture(t)
 	path := fx.writeClaudeSession(t, "proj", "sig-flush-excl.jsonl", "hello")
 	fx.engine.SyncAll(t.Context(), nil)
@@ -830,6 +852,7 @@ func TestRunExclusiveFlushedFlushesSignalsBeforeWork(t *testing.T) {
 // A push that settles deferred signals reports nothing itself, so the
 // recomputed session must still reach live readers.
 func TestExplicitSignalFlushReportsToLiveReaders(t *testing.T) {
+	t.Parallel()
 	fx := newEngineFixture(t)
 	em := &fakeEmitter{}
 	fx.engineWithEmitter(t.Context(), em)
@@ -864,6 +887,7 @@ func TestExplicitSignalFlushReportsToLiveReaders(t *testing.T) {
 }
 
 func TestSettleForPushFlushesSignals(t *testing.T) {
+	t.Parallel()
 	fx := newEngineFixture(t)
 	path := fx.writeClaudeSession(t, "proj", "sig-flush-settle.jsonl", "hello")
 	fx.engine.SyncAll(t.Context(), nil)
@@ -917,6 +941,7 @@ func TestSettleForPushStopsWaitingWhenContextEnds(t *testing.T) {
 }
 
 func TestSignalSchedulerRealTimerFlushes(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		var mu sync.Mutex
 		var runs int

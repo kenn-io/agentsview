@@ -92,6 +92,10 @@ func TestUsageRowsVersionProbeFailure(t *testing.T) {
 func TestUsageMemosSurviveMerges(t *testing.T) {
 	ctx := t.Context()
 	local, syncer, store := newPreparedUsageStore(t)
+	require.NoError(t, local.InsertCursorUsageEvents(ctx, []db.CursorUsageEvent{{
+		OccurredAt: "2026-01-12T05:00:00Z", Model: "round-test", ConversationID: "conversation-a", InputTokens: 7,
+	}}))
+	pushPreparedUsage(t, syncer)
 	require.NoError(t, syncer.syncModelPricing(ctx))
 	runPreparedUsageRefresh(t, store)
 	for _, table := range chUsageReadTables {

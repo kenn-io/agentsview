@@ -360,6 +360,7 @@ func (c *usageRollupCoordinator) ensureWindow(
 		c.mu.Lock()
 		call.waiters--
 		c.mu.Unlock()
+		waitUsageCoverageWork(ctx, call.done)
 		return nil, usageRollupMetrics{}, ctx.Err()
 	case <-call.done:
 		return call.installs, call.metrics, call.err

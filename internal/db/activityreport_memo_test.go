@@ -51,7 +51,8 @@ func TestActivityMemoReuseAndReset(t *testing.T) {
 			case "stale store":
 				key := activityMemoKey{"s", q.RangeStart.Add(-time.Duration(q.GapCapSeconds) * time.Second).UnixMicro()}
 				generation := d.activityMemo.generation
-				entry := d.activityMemo.entries[key].Value.(activityMemoEntry)
+				entry, ok := d.activityMemo.peek(key)
+				require.True(t, ok)
 				replacement := testDB(t)
 				insertSession(t, replacement, "s", "p")
 				seedMessage(t, replacement, "s", 0, "user", "2026-06-16T10:00:00Z", "")
@@ -142,7 +143,7 @@ func TestActivityMemoOverflowSkipsReport(t *testing.T) {
 	}
 	q := dayQuery(t, "2026-06-16", "UTC")
 	assert.Len(t, activityRuns(t, d, q, "large", "small"), 2)
-	assert.Empty(t, d.activityMemo.entries)
+	assert.Zero(t, d.activityMemo.Len())
 	rewriteActivityModels(t, d, "reread", "large", "small")
 	assert.Equal(t, []string{"large", "small"}, rereadRuns(activityRuns(t, d, q, "large", "small"), "reread"))
 }
@@ -240,12 +241,17 @@ func TestActivityMemoReportReuse(t *testing.T) {
 	assert.Equal(t, []string{"changed-reread", "m"}, reportModels(updated))
 }
 
-// A report over thousands of sessions finds every one kept.
+// A report finds every one of its sessions kept, and the default byte budget
+// holds a report over far more sessions than the test seeds: the memo has no
+// entry cap, so its byte budget alone decides how many sessions a report keeps.
 func TestActivityMemoReportKeepsManySessions(t *testing.T) {
+	const sessions = 64
 	d := testDB(t)
 	start := time.Date(2026, 6, 16, 10, 0, 0, 0, time.UTC)
-	for i := range 4_097 {
+	ids := make([]string, sessions)
+	for i := range ids {
 		id := fmt.Sprintf("s-%04d", i)
+		ids[i] = id
 		at := start.Add(time.Duration(i) * time.Second)
 		insertSession(t, d, id, "p", func(s *Session) {
 			s.StartedAt = Ptr(at.Format(time.RFC3339))
@@ -258,18 +264,18 @@ func TestActivityMemoReportKeepsManySessions(t *testing.T) {
 	f := AnalyticsFilter{Timezone: "UTC"}
 	cold, err := d.BuildActivityReportArtifacts(t.Context(), f, q, nil)
 	require.NoError(t, err)
-	assert.InEpsilon(t, 4_097.0, cold.Report.Totals.AgentMinutes, 1e-9)
-	require.Len(t, d.activityMemo.entries, 4_097)
-	ids := make([]string, 4_097)
-	for i := range ids {
-		ids[i] = fmt.Sprintf("s-%04d", i)
-	}
+	assert.InEpsilon(t, float64(sessions), cold.Report.Totals.AgentMinutes, 1e-9)
+	require.Equal(t, sessions, d.activityMemo.Len())
+	// The documented sizing: a month of 100,000 sessions fits the default
+	// budget. Project it from what these sessions take.
+	perSession := d.activityMemo.bytes / sessions
+	assert.GreaterOrEqual(t, activityMemoMaxBytes/perSession, int64(100_000))
 	rewriteActivityModels(t, d, "reread", ids...)
 	clearKeptActivity(d)
 	warm, err := d.BuildActivityReportArtifacts(t.Context(), f, q, nil)
 	require.NoError(t, err)
 	assert.Equal(t, cold.Report.Totals, warm.Report.Totals)
-	assert.Len(t, d.activityMemo.entries, 4_097)
+	assert.Equal(t, sessions, d.activityMemo.Len())
 	assert.Equal(t, []string{"m"}, reportModels(warm))
 }
 

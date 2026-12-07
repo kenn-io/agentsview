@@ -1,8 +1,10 @@
 <script lang="ts">
+  import { overlayScrollbars } from "@kenn-io/kit-ui";
   import DocbankStatus from "../content/DocbankStatus.svelte";
   import {
     ChartColumnIcon,
     CheckIcon,
+    ChevronLeftIcon,
     EllipsisIcon,
     LightbulbIcon,
     LinkIcon,
@@ -78,7 +80,7 @@
 
   let mainModelInfo = $derived(
     messagesStore.sessionId === session?.id
-      ? messagesStore.mainModelInfo
+      ? messagesStore.displayMainModelInfo
       : { model: "", reasoningEffort: "" },
   );
   let mainModel = $derived(formatModelEffort(mainModelInfo));
@@ -369,8 +371,10 @@
     class="breadcrumb-link"
     onclick={onBack}
     title={m.session_breadcrumb_back_to_sessions()}
+    aria-label={m.session_breadcrumb_sessions()}
   >
-    {m.session_breadcrumb_sessions()}
+    <ChevronLeftIcon class="breadcrumb-back-icon" size="14" aria-hidden="true" />
+    <span class="breadcrumb-link-label">{m.session_breadcrumb_sessions()}</span>
   </button>
   <span class="breadcrumb-sep">/</span>
   {#if renaming}
@@ -385,7 +389,7 @@
       }}
       onblur={submitRename}
     />
-    {#if renameError}<span class="rename-error" role="alert">{renameError}</span>{/if}
+    {#if renameError}<span class="rename-error" role="alert" title={renameError}>{renameError}</span>{/if}
   {:else}
     <span class="breadcrumb-current">
       {session?.display_name ?? session?.project ?? ""}
@@ -412,99 +416,103 @@
          separates groups; items inside a group are spaced only. Groups with
          nothing to show are left out, so no placeholder renders. -->
     <span class="breadcrumb-meta">
-      <span class="meta-group meta-identity">
-        <span
-          class="agent-badge"
-          style:--agent-ink={agentInk(session.agent)}
-          title={agentTitle}
-        >{agentLabel(session.agent, session.agent_label)}</span>
-        {#if mainModelInfo.model}
+      <!-- The groups share one wrapper so the phone strip can scroll them
+           sideways while the open menu and actions after it stay put and
+           their menus are not clipped by the scroller. -->
+      <span class="meta-groups" {@attach overlayScrollbars({ axis: "x" })}>
+        <span class="meta-group meta-identity">
           <span
-            class="model-badge"
-            class:model-badge--with-effort={mainModelInfo.reasoningEffort}
-            title={mainModel}
-          ><span class="model-badge__model">{mainModelInfo.model}</span>{#if mainModelInfo.reasoningEffort}{" "}<span class="model-badge__effort">{mainModelInfo.reasoningEffort}</span>{/if}</span>
-        {/if}
-        {#if session.agent === "antigravity-cli" && session.transcript_fidelity === "summary"}
-          <a
-            class="summary-badge"
-            href="https://github.com/kenn-io/agentsview#antigravity-cli-high-resolution-transcripts"
-            target="_blank"
-            rel="noopener noreferrer"
-            title={m.session_breadcrumb_summary_mode_tooltip()}
-          >{m.session_breadcrumb_summary_mode()}</a>
-        {/if}
-        {#if session.parser_malformed_lines}
-          <span
-            class="malformed-badge"
-            title={m.session_breadcrumb_malformed_lines_tooltip({
+            class="agent-badge"
+            style:--agent-ink={agentInk(session.agent)}
+            title={agentTitle}
+          >{agentLabel(session.agent, session.agent_label)}</span>
+          {#if mainModelInfo.model}
+            <span
+              class="model-badge"
+              class:model-badge--with-effort={mainModelInfo.reasoningEffort}
+              title={mainModel}
+            ><span class="model-badge__model">{mainModelInfo.model}</span>{#if mainModelInfo.reasoningEffort}{" "}<span class="model-badge__effort">{mainModelInfo.reasoningEffort}</span>{/if}</span>
+          {/if}
+          {#if session.agent === "antigravity-cli" && session.transcript_fidelity === "summary"}
+            <a
+              class="summary-badge"
+              href="https://github.com/kenn-io/agentsview#antigravity-cli-high-resolution-transcripts"
+              target="_blank"
+              rel="noopener noreferrer"
+              title={m.session_breadcrumb_summary_mode_tooltip()}
+            >{m.session_breadcrumb_summary_mode()}</a>
+          {/if}
+          {#if session.parser_malformed_lines}
+            <span
+              class="malformed-badge"
+              title={m.session_breadcrumb_malformed_lines_tooltip({
+                count: session.parser_malformed_lines,
+                countLabel: formatCount(session.parser_malformed_lines),
+              })}
+            >{m.session_breadcrumb_malformed_lines({
               count: session.parser_malformed_lines,
               countLabel: formatCount(session.parser_malformed_lines),
-            })}
-          >{m.session_breadcrumb_malformed_lines({
-            count: session.parser_malformed_lines,
-            countLabel: formatCount(session.parser_malformed_lines),
-          })}</span>
+            })}</span>
+          {/if}
+          {#if (session.agent === "antigravity" || session.agent === "antigravity-cli") && session.decode_confidence === "low"}
+            <span
+              class="decode-badge"
+              title={m.session_breadcrumb_antigravity_decode_confidence_low_tooltip()}
+            >{m.session_breadcrumb_antigravity_decode_confidence_low()}</span>
+          {/if}
+        </span>
+        {#if session.started_at}
+          <span class="meta-group meta-time">
+            <span class="session-time">
+              {new Date(session.started_at).toLocaleDateString(
+                undefined,
+                {
+                  year: ui.alwaysShowYear ? "numeric" : undefined,
+                  month: "short",
+                  day: "numeric",
+                },
+              )}
+              {new Date(session.started_at).toLocaleTimeString(
+                undefined,
+                { hour: "2-digit", minute: "2-digit" },
+              )}
+            </span>
+          </span>
         {/if}
-        {#if (session.agent === "antigravity" || session.agent === "antigravity-cli") && session.decode_confidence === "low"}
-          <span
-            class="decode-badge"
-            title={m.session_breadcrumb_antigravity_decode_confidence_low_tooltip()}
-          >{m.session_breadcrumb_antigravity_decode_confidence_low()}</span>
+        {#if usageStats.hasStats}
+          <span class="meta-group meta-stats">
+            <SessionUsageStats usage={usageStats} />
+          </span>
+        {/if}
+        {#if session.health_grade || session.id}
+          <span class="meta-group meta-ref">
+            {#if session.health_grade}
+              <button
+                class="grade-badge"
+                bind:this={gradeBtnEl}
+                style:--grade-ink={gradeStyle.text}
+                onclick={() => ui.toggleSignalPanel()}
+                title={m.session_breadcrumb_session_health_and_tool_sequences()}
+                aria-expanded={ui.signalPanelOpen}
+              >
+                {getGradeLabel(session.health_grade)}
+              </button>
+            {/if}
+            {#if session.id}
+              {@const rawId = sessionDisplayId(session.id)}
+              <button
+                class="session-id"
+                title={m.session_breadcrumb_copy_session_id_value({ id: rawId })}
+                onclick={() => copySessionId(rawId, session.id)}
+              >
+                {copiedSessionId === session.id
+                  ? m.session_breadcrumb_copied()
+                  : rawId.slice(0, 8)}
+              </button>
+            {/if}
+          </span>
         {/if}
       </span>
-      {#if session.started_at}
-        <span class="meta-group meta-time">
-          <span class="session-time">
-            {new Date(session.started_at).toLocaleDateString(
-              undefined,
-              {
-                year: ui.alwaysShowYear ? "numeric" : undefined,
-                month: "short",
-                day: "numeric",
-              },
-            )}
-            {new Date(session.started_at).toLocaleTimeString(
-              undefined,
-              { hour: "2-digit", minute: "2-digit" },
-            )}
-          </span>
-        </span>
-      {/if}
-      {#if usageStats.hasStats}
-        <span class="meta-group meta-stats">
-          <SessionUsageStats usage={usageStats} />
-        </span>
-      {/if}
-      {#if session.health_grade || session.id}
-        <span class="meta-group meta-ref">
-          {#if session.health_grade}
-            <button
-              class="grade-badge"
-              bind:this={gradeBtnEl}
-              style:--grade-ink={gradeStyle.text}
-              onclick={() => ui.toggleSignalPanel()}
-              title={m.session_breadcrumb_session_health_and_tool_sequences()}
-              aria-expanded={ui.signalPanelOpen}
-            >
-              {getGradeLabel(session.health_grade)}
-            </button>
-          {/if}
-          {#if session.id}
-            {@const rawId = sessionDisplayId(session.id)}
-            <button
-              class="session-id"
-              title={m.session_breadcrumb_copy_session_id_value({ id: rawId })}
-              onclick={() => copySessionId(rawId, session.id)}
-              aria-label={m.session_breadcrumb_copy_session_id()}
-            >
-              {copiedSessionId === session.id
-                ? m.session_breadcrumb_copied()
-                : rawId.slice(0, 8)}
-            </button>
-          {/if}
-        </span>
-      {/if}
       {#if !twoRowHeader}
         <SessionOpenMenu {openers} />
       {/if}
@@ -551,6 +559,10 @@
     color: var(--accent-blue);
   }
 
+  .breadcrumb-link :global(.breadcrumb-back-icon) {
+    display: none;
+  }
+
   .breadcrumb-sep {
     opacity: 0.3;
     font-size: 10px;
@@ -594,6 +606,12 @@
     margin-left: auto;
     min-width: 0;
     flex-shrink: 1;
+  }
+
+  /* Above phone width the wrapper does not take part in layout, so the
+     groups lay out and wrap as direct items of the metadata row. */
+  .meta-groups {
+    display: contents;
   }
 
   /* The agent name is set in its agent color, the same mix the sidebar
@@ -664,24 +682,36 @@
      session ID: an 11px outlined label on no fill. Figures (date, usage,
      cost, model) are plain muted text, so the title stays the strongest
      element in the header. */
+  /* The visible chip is the padding box: an inset shadow draws its edge
+     and the hover fill stops at it. A transparent border grows the hit box
+     to 24px tall around the 18px chip, and the negative margin keeps the
+     chip's footprint. It grows mostly downward: the header row above sits
+     1px away, and an overlap would shrink both targets. The side borders
+     match the top so they cannot read as a stripe. The outer radii keep
+     the chip's own corner radius. */
   .grade-badge,
   .session-id {
     display: inline-flex;
     align-items: center;
-    padding: 0 5px;
+    margin: -1px -1px -5px;
+    padding: 1px 6px;
     font-size: 11px;
     font-weight: 500;
     line-height: 16px;
     background: transparent;
-    border: 1px solid var(--border-default);
-    border-radius: var(--radius-sm);
+    background-clip: padding-box;
+    border: solid transparent;
+    border-width: 1px 1px 5px;
+    border-radius: calc(var(--radius-sm) + 1px) / calc(var(--radius-sm) + 1px)
+      calc(var(--radius-sm) + 1px) calc(var(--radius-sm) + 5px) calc(var(--radius-sm) + 5px);
+    box-shadow: inset 0 0 0 1px var(--border-default);
     white-space: nowrap;
     flex-shrink: 0;
   }
 
   .grade-badge:hover,
   .session-id:hover {
-    background: var(--bg-surface-hover);
+    background-color: var(--bg-surface-hover);
   }
 
   .summary-badge {
@@ -759,6 +789,9 @@
 
   /* The grade keeps its ink so the chip still signals health. */
   .grade-badge {
+    /* A one-letter grade still gets a 24px-wide hit box (border-box). */
+    min-width: 24px;
+    justify-content: center;
     font-weight: 600;
     color: color-mix(in srgb, var(--grade-ink) 62%, var(--text-primary));
     cursor: pointer;
@@ -977,17 +1010,13 @@
      reading column (MessageList .virtual-row), so the title shares the
      first card's left edge and the stats end at its right edge. The bottom
      rule still spans the pane. A pane narrower than the column keeps the
-     usual 14px inset. The transcript's scrollbar (MessageList publishes
-     its width) narrows the area the column centers in, so it is left out
-     of the centering and added back on the right. */
+     usual 14px inset. */
   /* kit-ui-check-ignore: content breakpoint where the title, transcript controls, and actions stop fitting one row; the script's wideQuery uses the same width */
   @media (min-width: 1100px) {
     .session-breadcrumb {
-      --column-inset: calc(
-        (100% - var(--transcript-scrollbar, 0px) - var(--reading-column)) / 2
-      );
+      --column-inset: calc((100% - var(--reading-column)) / 2);
       padding-left: max(14px, var(--column-inset));
-      padding-right: max(14px, calc(var(--column-inset) + var(--transcript-scrollbar, 0px)));
+      padding-right: max(14px, var(--column-inset));
     }
   }
 
@@ -1024,14 +1053,92 @@
     }
   }
 
+  @media (max-width: 760px) {
+    .minimap-btn {
+      display: none;
+    }
+  }
+
   @media (max-width: 640px) {
+    /* Positioned so the Resume menu and its feedback panel can align to
+       the header's right edge. */
     .session-breadcrumb {
+      position: relative;
+      flex-wrap: wrap;
+      height: auto;
+      min-height: 32px;
       gap: 4px;
       padding: 0 6px;
     }
 
+    /* The back link shrinks to a chevron so a 320px header still fits
+       the title, a usable metadata strip, and every action. Its label
+       stays for screen readers. */
+    .breadcrumb-link {
+      position: relative;
+      display: flex;
+      align-items: center;
+    }
+
+    .breadcrumb-link :global(.breadcrumb-back-icon) {
+      display: block;
+    }
+
+    .breadcrumb-link-label {
+      display: none;
+    }
+
+    .breadcrumb-sep {
+      display: none;
+    }
+
+    /* The title, or the rename input in its place, shares the remaining
+       space with the metadata groups, which scroll sideways; the
+       open menu and actions after them stay in view, outside the
+       scroller, so their menus are not clipped. */
+    .breadcrumb-current,
+    .rename-input {
+      flex: 1 1 6em;
+      min-width: calc(32px * var(--agentsview-zoom-compensation, 1));
+    }
+
+    /* Keep the full error readable without taking space from the header. */
+    .rename-error {
+      position: absolute;
+      top: 100%;
+      left: 6px;
+      max-width: calc(100% - 12px);
+      margin-top: 4px;
+      padding: 4px 8px;
+      overflow-wrap: anywhere;
+      background: var(--bg-popover);
+      border: 1px solid var(--border-popover);
+      border-radius: var(--radius-md);
+      box-shadow: var(--shadow-lg);
+      z-index: var(--z-popover);
+      pointer-events: none;
+    }
+
     .breadcrumb-meta {
       gap: 1px;
+      flex: 1 1 auto;
+      flex-wrap: wrap;
+      min-width: min(100%, 150px);
+    }
+
+    /* Keep 48 screen pixels of metadata at any interface zoom. Reserve the
+       track height below the badges so it cannot intercept their clicks. */
+    .meta-groups {
+      display: flex;
+      align-items: center;
+      gap: 1px;
+      min-width: calc(48px * var(--agentsview-zoom-compensation, 1));
+      min-height: calc(30px + var(--scrollbar-track-size));
+      flex: 1 1 0;
+      container-type: inline-size;
+      padding-bottom: var(--scrollbar-track-size);
+      margin-bottom: calc(-1 * var(--scrollbar-track-size));
+      overflow-x: auto;
     }
 
     .meta-identity > .agent-badge {
@@ -1039,10 +1146,19 @@
     }
 
     /* The phone header is one fixed-height strip that scrolls sideways,
-       so its groups stay on one line. */
+       so its groups stay on one line at full width. A group that shrank
+       would let its badges paint over the next group. */
     .meta-group {
       flex-wrap: nowrap;
+      flex-shrink: 0;
       max-width: none;
+    }
+
+    .meta-stats :global(.cost-badge) {
+      max-width: 100cqi;
+      white-space: normal;
+      overflow-wrap: anywhere;
+      line-height: 12px;
     }
 
     /* The phone strip scrolls sideways and may start with an empty

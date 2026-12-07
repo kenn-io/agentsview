@@ -278,7 +278,11 @@ func ForEachOpenCodeSessionMeta(
 			if err != nil {
 				return err
 			}
-			columns, joins := openCodeV2AggregateSQL(v2, false)
+			partRows, err := openCodePartRowsCached(ctx, db, dbPath)
+			if err != nil {
+				return err
+			}
+			columns, joins := openCodeV2AggregateSQL(v2, partRows, false)
 			watermark, counts, baseJoins := openCodeCompositeMtimeExpr, openCodeCompositeCountsExpr, openCodeCompositeMtimeJoins
 			if table == "session_v2" {
 				watermark, counts, baseJoins = openCodeSessionRowWatermarkExpr, openCodeV2BaseCountsExpr, openCodeSessionCompositeMtimeJoins
@@ -359,7 +363,11 @@ func openCodeSessionCompositeMtime(ctx context.Context,
 		if err != nil {
 			return 0, "", false, err
 		}
-		columns, _ := openCodeV2AggregateSQL(v2, true)
+		partRows, err := openCodePartRowsCached(ctx, db, dbPath)
+		if err != nil {
+			return 0, "", false, err
+		}
+		columns, _ := openCodeV2AggregateSQL(v2, partRows, true)
 		watermark, counts := openCodeSessionCompositeMtimeExpr, openCodeSessionCompositeCountsExpr
 		if table == "session_v2" {
 			watermark, counts = openCodeSessionRowWatermarkExpr, openCodeV2BaseCountsExpr
@@ -415,12 +423,19 @@ func openCodeSessionWatermark(ctx context.Context,
 		if err != nil {
 			return 0, false, err
 		}
+		partRows, err := openCodePartRowsCached(ctx, db, dbPath)
+		if err != nil {
+			return 0, false, err
+		}
 		watermark := openCodeSessionCompositeMtimeExpr
 		if table == "session_v2" {
 			watermark = openCodeSessionRowWatermarkExpr
 		}
 		if v2 != openCodeProjectionAbsent {
 			watermark = "MAX(" + watermark + ", COALESCE((SELECT MAX(time_updated) FROM session_message WHERE session_id = s.id), 0))"
+			if partRows {
+				watermark = "MAX(" + watermark + ", COALESCE((SELECT MAX(time_updated) FROM session_part WHERE session_id = s.id), 0))"
+			}
 		}
 		query = "SELECT " + watermark +
 			" FROM " + from + " s" + openCodeSessionCompositeMtimeJoins +
@@ -833,6 +848,8 @@ type openCodeSessionSchemaCacheEntry struct {
 	compositeOnce     bool
 	projectionFormat  openCodeProjectionFormat
 	v2Once            bool
+	hasPartRows       bool
+	partRowsOnce      bool
 	sessionTables     []string
 	hasTimeIdle       bool
 	hasMigrationState bool
@@ -1292,7 +1309,11 @@ func buildOpenCodeSessionContext(
 	var projected []ParsedMessage
 	var projectionHash string
 	if v2 != openCodeProjectionAbsent {
-		projected, _, projectionHash, err = loadOpenCodeV2Messages(ctx, db, s.id, cwd, v2)
+		partRows, err := openCodePartRowsCached(ctx, db, dbPath)
+		if err != nil {
+			return nil, nil, err
+		}
+		projected, _, projectionHash, err = loadOpenCodeV2Messages(ctx, db, s.id, cwd, v2, partRows)
 		if err != nil {
 			return nil, nil, err
 		}

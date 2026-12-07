@@ -7,9 +7,12 @@ import (
 	"database/sql"
 	"encoding/json/v2"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -159,7 +162,8 @@ func TestDashboardPartsReuseAcrossAgentAndDateFilters(t *testing.T) {
 	_, _, handled, err = d.dashboardParts(ctx, AnalyticsFilter{Timezone: "UTC"})
 	require.NoError(t, err)
 	require.True(t, handled)
-	d.dashboardMemo.slot, d.dashboardMemo.version, d.dashboardMemo.parts, d.dashboardMemo.bytes = "", "", nil, 0
+	d.dashboardMemo.slot, d.dashboardMemo.version = "", ""
+	d.dashboardMemo.reset()
 	_, _, handled, err = d.dashboardParts(ctx, AnalyticsFilter{Timezone: "UTC"})
 	require.NoError(t, err)
 	require.True(t, handled)
@@ -275,6 +279,7 @@ func TestDashboardPartsRawMessageEdits(t *testing.T) {
 		{"insert", `INSERT INTO messages(session_id,ordinal,role,content,content_length,timestamp) VALUES('s',2,'assistant','later',20,'2024-06-01T09:02:00Z')`, 1, 3, 1, 13},
 		{"delete", `DELETE FROM messages WHERE session_id='s' AND ordinal=1`, 1, 1, 0, 0},
 		{"length", `UPDATE messages SET content_length=20 WHERE session_id='s' AND ordinal=1`, 1, 2, 1, 20},
+		{"thinking", `UPDATE messages SET has_thinking=1 WHERE session_id='s' AND ordinal=1`, 1, 2, 1, 6},
 		{"tool", `DELETE FROM tool_calls WHERE session_id='s'`, 1, 2, 0, 6},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -391,46 +396,237 @@ func TestDashboardPartsReleasesScanPermitBeforeFill(t *testing.T) {
 	}
 }
 
-func TestDashboardPartsMemoRespectsSizeLimit(t *testing.T) {
-	t.Run("oversized part", func(t *testing.T) {
-		var memo dashboardPartsMemo
-		small := kept.Part[dashboardPart]{ID: "a", Fingerprint: "v"}
-		large := kept.Part[dashboardPart]{ID: "b", Fingerprint: "v", Value: dashboardPart{Velocity: SessionVelocity{TurnCycles: make([]float64, 8_388_592)}}}
-		require.EqualValues(t, kept.DefaultMaxBytes+2, dashboardPartBytes(large))
-		memo.store("UTC", "version", map[string]kept.Part[dashboardPart]{"a": small})
-		memo.store("UTC", "version", map[string]kept.Part[dashboardPart]{"b": large})
-		parts := make(map[string]kept.Part[dashboardPart])
-		missing := memo.reuse("UTC", "version", []string{"a", "b"}, map[string]string{"a": "v", "b": "v"}, parts)
-		assert.Equal(t, []string{"b"}, missing)
-		assert.Equal(t, map[string]kept.Part[dashboardPart]{"a": small}, parts)
-	})
-	t.Run("successive fills", func(t *testing.T) {
-		var memo dashboardPartsMemo
-		versions := make(map[string]string, 24_000)
-		ids := make([]string, 0, 24_000)
-		for batch := range 2 {
-			fill := make(map[string]kept.Part[dashboardPart], 12_000)
-			for i := range 12_000 {
-				id := fmt.Sprintf("s%05d", batch*12_000+i)
-				hours := make(map[int]int, 168)
-				for hour := range 168 {
-					hours[hour] = 1
-				}
-				fill[id] = kept.Part[dashboardPart]{ID: id, Fingerprint: "v", Value: dashboardPart{Hours: hours}}
-				ids = append(ids, id)
-				versions[id] = "v"
+func TestDashboardPartsMemoOversizedBatchPreservesHotParts(t *testing.T) {
+	part := func(id string) kept.Part[dashboardPart] { return kept.Part[dashboardPart]{ID: id, Fingerprint: "v"} }
+	a, b, c, d := part("a"), part("b"), part("c"), part("d")
+	cases := []struct {
+		name      string
+		initial   map[string]kept.Part[dashboardPart]
+		selection map[string]kept.Part[dashboardPart]
+	}{
+		{
+			name:      "preserve selected memo part",
+			initial:   map[string]kept.Part[dashboardPart]{"a": a},
+			selection: map[string]kept.Part[dashboardPart]{"a": a, "b": b, "c": c, "d": d},
+		},
+		{
+			name:      "retain fitting cold parts",
+			selection: map[string]kept.Part[dashboardPart]{"a": a, "b": b, "c": c},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			memo := dashboardPartsMemo{maxBytes: 2 * dashboardPartBytes(a)}
+			if len(tc.initial) > 0 {
+				memo.storeParts("UTC", "version", tc.initial)
 			}
-			memo.store("UTC", "version", fill)
-			assert.LessOrEqual(t, memo.bytes, int64(kept.DefaultMaxBytes))
+			memo.storeParts("UTC", "version", tc.selection)
+			assert.Equal(t, []string{"a", "b"}, memo.keys())
+			assert.Equal(t, dashboardPartBytes(a)+dashboardPartBytes(b), memo.bytes)
+		})
+	}
+}
+
+func TestDashboardPartsBroadSelectionPreservesHotParts(t *testing.T) {
+	t.Setenv("CACHE_DIRECTORY", t.TempDir())
+	d := testDB(t)
+	ctx := t.Context()
+	for _, id := range []string{"a", "b", "c"} {
+		insertSession(t, d, id, id, func(s *Session) { s.Agent = "codex" })
+		insertMessages(t, d, userMsgAt(id, 0, "hello", "2024-06-01T09:00:00Z"))
+	}
+	var reads [][]string
+	dashboardPartsReadObserver = func(ids []string) { reads = append(reads, append([]string(nil), ids...)) }
+	t.Cleanup(func() { dashboardPartsReadObserver = nil })
+	_, _, handled, err := d.dashboardParts(ctx, AnalyticsFilter{Timezone: "UTC", Project: "a"})
+	require.NoError(t, err)
+	require.True(t, handled)
+	d.dashboardMemo.maxBytes = 2 * d.dashboardMemo.bytes
+	_, _, handled, err = d.dashboardParts(ctx, AnalyticsFilter{Timezone: "UTC"})
+	require.NoError(t, err)
+	require.True(t, handled)
+	_, _, handled, err = d.dashboardParts(ctx, AnalyticsFilter{Timezone: "UTC", Project: "a", Agent: "codex"})
+	require.NoError(t, err)
+	require.True(t, handled)
+	assert.Equal(t, [][]string{{"a"}, {"b", "c"}}, reads)
+}
+
+func TestDashboardPartsSavedFilterRefreshesMemoRecency(t *testing.T) {
+	t.Setenv("CACHE_DIRECTORY", t.TempDir())
+	d := testDB(t)
+	ctx := t.Context()
+	for _, id := range []string{"a", "b", "c"} {
+		insertSession(t, d, id, id, func(s *Session) { s.Agent = "codex" })
+		insertMessages(t, d, userMsgAt(id, 0, "hello", "2024-06-01T09:00:00Z"))
+	}
+	var reads [][]string
+	dashboardPartsReadObserver = func(ids []string) { reads = append(reads, append([]string(nil), ids...)) }
+	t.Cleanup(func() { dashboardPartsReadObserver = nil })
+	for _, id := range []string{"a", "b"} {
+		_, _, handled, err := d.dashboardParts(ctx, AnalyticsFilter{Timezone: "UTC", Project: id})
+		require.NoError(t, err)
+		require.True(t, handled)
+		if id == "a" {
+			part, ok := d.dashboardMemo.peek(id)
+			require.True(t, ok)
+			d.dashboardMemo.maxBytes = 2 * dashboardPartBytes(part)
 		}
-		parts := make(map[string]kept.Part[dashboardPart])
-		missing := memo.reuse("UTC", "version", ids, versions, parts)
-		assert.NotEmpty(t, missing)
-		assert.NotEmpty(t, parts)
+	}
+	_, _, handled, err := d.dashboardParts(ctx, AnalyticsFilter{Timezone: "UTC", Project: "a"})
+	require.NoError(t, err)
+	require.True(t, handled)
+	_, _, handled, err = d.dashboardParts(ctx, AnalyticsFilter{Timezone: "UTC", Project: "c"})
+	require.NoError(t, err)
+	require.True(t, handled)
+
+	assert.Equal(t, [][]string{{"a"}, {"b"}, {"c"}}, reads)
+	assert.Contains(t, d.dashboardMemo.keys(), "a")
+	assert.NotContains(t, d.dashboardMemo.keys(), "b")
+	assert.Contains(t, d.dashboardMemo.keys(), "c")
+}
+
+func TestDashboardPartsMemoSkipsOversizedPart(t *testing.T) {
+	t.Run("larger than budget", func(t *testing.T) {
+		small := kept.Part[dashboardPart]{ID: "a", Fingerprint: "v"}
+		large := kept.Part[dashboardPart]{ID: "b", Fingerprint: "v", Value: dashboardPart{Velocity: SessionVelocity{TurnCycles: make([]float64, 1)}}}
+		memo := dashboardPartsMemo{maxBytes: dashboardPartBytes(small)}
+		require.Greater(t, dashboardPartBytes(large), memo.maxBytes)
+		memo.storeParts("UTC", "version", map[string]kept.Part[dashboardPart]{"a": small})
+		memo.storeParts("UTC", "version", map[string]kept.Part[dashboardPart]{"b": large})
+		got := make(map[string]kept.Part[dashboardPart])
+		memo.reuseSelection("UTC", "version", []dashboardSession{{ID: "a"}, {ID: "b"}}, map[string]string{"a": "v", "b": "v"}, got)
+		assert.Equal(t, map[string]kept.Part[dashboardPart]{"a": small}, got)
+	})
+	t.Run("larger than remaining budget preserves unrelated entry", func(t *testing.T) {
+		part := func(id string, cycles int) kept.Part[dashboardPart] {
+			return kept.Part[dashboardPart]{ID: id, Fingerprint: "v", Value: dashboardPart{Velocity: SessionVelocity{TurnCycles: make([]float64, cycles)}}}
+		}
+		a, unrelated, large := part("a", 0), part("x", 0), part("b", 20)
+		maxBytes := 2 * dashboardPartBytes(a)
+		require.Less(t, dashboardPartBytes(large), maxBytes)
+		require.Greater(t, dashboardPartBytes(large), maxBytes-dashboardPartBytes(a))
+		memo := dashboardPartsMemo{maxBytes: maxBytes}
+		memo.storeParts("UTC", "version", map[string]kept.Part[dashboardPart]{"x": unrelated})
+		memo.storeParts("UTC", "version", map[string]kept.Part[dashboardPart]{"a": a, "b": large})
+		assert.Equal(t, []string{"x", "a"}, memo.keys())
+		assert.Equal(t, maxBytes, memo.bytes)
 	})
 }
 
-func TestDashboardPartsFallsBackWhenWriterClosed(t *testing.T) {
+func TestDashboardPartsMemoEvictsLeastRecentlyUsed(t *testing.T) {
+	part := func(id, fingerprint string, cycles int) kept.Part[dashboardPart] {
+		return kept.Part[dashboardPart]{ID: id, Fingerprint: fingerprint, Value: dashboardPart{Velocity: SessionVelocity{TurnCycles: make([]float64, cycles)}}}
+	}
+	t.Run("matching reuse promotes", func(t *testing.T) {
+		a, b, c, d := part("a", "v", 0), part("b", "v", 0), part("c", "v", 0), part("d", "v", 0)
+		memo := dashboardPartsMemo{maxBytes: 3 * dashboardPartBytes(a)}
+		for _, p := range []kept.Part[dashboardPart]{a, b, c} {
+			memo.storeParts("UTC", "version", map[string]kept.Part[dashboardPart]{p.ID: p})
+		}
+		memo.reuseSelection("UTC", "version", []dashboardSession{{ID: "a"}}, map[string]string{"a": "v"}, make(map[string]kept.Part[dashboardPart]))
+		memo.storeParts("UTC", "version", map[string]kept.Part[dashboardPart]{"d": d})
+		assert.Equal(t, []string{"c", "a", "d"}, memo.keys())
+		assert.Equal(t, 3*dashboardPartBytes(a), memo.bytes)
+	})
+	t.Run("stale reuse does not promote", func(t *testing.T) {
+		a, b, c := part("a", "v", 0), part("b", "v", 0), part("c", "v", 0)
+		memo := dashboardPartsMemo{maxBytes: 2 * dashboardPartBytes(a)}
+		memo.storeParts("UTC", "version", map[string]kept.Part[dashboardPart]{"a": a, "b": b})
+		got := make(map[string]kept.Part[dashboardPart])
+		memo.reuseSelection("UTC", "version", []dashboardSession{{ID: "a"}}, map[string]string{"a": "new"}, got)
+		assert.Empty(t, got)
+		assert.NotContains(t, memo.keys(), "a")
+		memo.storeParts("UTC", "version", map[string]kept.Part[dashboardPart]{"c": c})
+		assert.Equal(t, []string{"b", "c"}, memo.keys())
+	})
+	t.Run("unequal part sizes update accounting", func(t *testing.T) {
+		a, b, c := part("a", "v", 0), part("b", "version", 0), part("c", "v", 0)
+		memo := dashboardPartsMemo{maxBytes: dashboardPartBytes(a) + dashboardPartBytes(b)}
+		memo.storeParts("UTC", "version", map[string]kept.Part[dashboardPart]{"a": a, "b": b})
+		memo.storeParts("UTC", "version", map[string]kept.Part[dashboardPart]{"c": c})
+		assert.Equal(t, []string{"b", "c"}, memo.keys())
+		assert.Equal(t, dashboardPartBytes(b)+dashboardPartBytes(c), memo.bytes)
+	})
+	t.Run("stale selected entry does not block fitting parts", func(t *testing.T) {
+		a, freshZ := part("a", "v", 10), part("z", "new", 10)
+		staleZ, unrelated := part("z", "old", 18), part("y", "v", 1)
+		maxBytes := dashboardPartBytes(a) + dashboardPartBytes(freshZ)
+		require.LessOrEqual(t, dashboardPartBytes(staleZ)+dashboardPartBytes(unrelated), maxBytes)
+		require.Greater(t, dashboardPartBytes(staleZ), maxBytes-dashboardPartBytes(a))
+		memo := dashboardPartsMemo{maxBytes: maxBytes}
+		memo.storeParts("UTC", "version", map[string]kept.Part[dashboardPart]{"y": unrelated, "z": staleZ})
+		memo.storeParts("UTC", "version", map[string]kept.Part[dashboardPart]{"a": a, "z": freshZ})
+		assert.Equal(t, []string{"a", "z"}, memo.keys())
+		assert.Equal(t, maxBytes, memo.bytes)
+	})
+}
+
+func TestDashboardPartBytesCoversStructuralPayload(t *testing.T) {
+	t.Parallel()
+	small := kept.Part[dashboardPart]{
+		ID:          "session-00000001",
+		Fingerprint: "version",
+		Value: dashboardPart{
+			Hours:    map[int]int{0: 1},
+			Velocity: SessionVelocity{TurnCycles: []float64{1.0}, FirstResponse: new(float64)},
+		},
+	}
+	large := kept.Part[dashboardPart]{
+		ID:          "session-00000002",
+		Fingerprint: "version",
+		Value: dashboardPart{
+			Hours:    make(map[int]int, 168),
+			Velocity: SessionVelocity{TurnCycles: make([]float64, 8), FirstResponse: new(float64)},
+		},
+	}
+	for hour := range 168 {
+		large.Value.Hours[hour] = hour
+	}
+
+	minPayload := func(p kept.Part[dashboardPart]) int64 {
+		return int64(unsafe.Sizeof(p)) +
+			int64(len(p.ID)+len(p.Fingerprint)) +
+			int64(len(p.Value.Hours))*int64(unsafe.Sizeof(int(0))*2) +
+			int64(len(p.Value.Velocity.TurnCycles))*int64(unsafe.Sizeof(float64(0)))
+	}
+	assert.GreaterOrEqual(t, dashboardPartBytes(small), minPayload(small))
+	assert.GreaterOrEqual(t, dashboardPartBytes(large), minPayload(large))
+	assert.Greater(t, dashboardPartBytes(large), dashboardPartBytes(small))
+
+	memo := dashboardPartsMemo{maxBytes: 1 << 20}
+	memo.storeParts("UTC", "version", map[string]kept.Part[dashboardPart]{small.ID: small, large.ID: large})
+	assert.Equal(t, dashboardPartBytes(small)+dashboardPartBytes(large), memo.bytes)
+}
+
+func BenchmarkDashboardPartsMemoStore(b *testing.B) {
+	const count = 500
+	ids := make([]string, count)
+	for i := range count {
+		ids[i] = fmt.Sprintf("session-%08d", i)
+	}
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	var memo dashboardPartsMemo
+	for b.Loop() {
+		memo = dashboardPartsMemo{maxBytes: 1 << 30}
+		for _, id := range ids {
+			p := kept.Part[dashboardPart]{ID: id, Fingerprint: "version", Value: dashboardPart{
+				Hours:    make(map[int]int, 168),
+				Velocity: SessionVelocity{TurnCycles: make([]float64, 1, 8), FirstResponse: new(float64)},
+			}}
+			for hour := range 168 {
+				p.Value.Hours[hour] = hour
+			}
+			memo.storeParts("UTC", "version", map[string]kept.Part[dashboardPart]{id: p})
+		}
+	}
+	b.StopTimer()
+	require.Equal(b, count, memo.Len())
+	b.ReportMetric(float64(memo.bytes), "estimated-B/op")
+}
+
+func TestDashboardPartsWorksWhenWriterClosed(t *testing.T) {
 	t.Setenv("CACHE_DIRECTORY", t.TempDir())
 	d := testDB(t)
 	ctx := t.Context()
@@ -458,6 +654,9 @@ func TestDashboardPartsFallsBackWhenWriterClosed(t *testing.T) {
 	assert.Equal(t, 2, activity.Series[0].Messages)
 	assert.Equal(t, 1, activity.Series[0].ToolCalls)
 	require.NoError(t, d.CloseWriter())
+	_, _, handled, err := d.dashboardParts(ctx, f)
+	require.NoError(t, err)
+	require.True(t, handled)
 
 	t.Run("activity", func(t *testing.T) {
 		got, err := d.GetAnalyticsActivity(ctx, f, "day")
@@ -474,4 +673,219 @@ func TestDashboardPartsFallsBackWhenWriterClosed(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, velocity, got)
 	})
+}
+
+func TestDashboardPartsDoNotWaitOnWriterLock(t *testing.T) {
+	t.Setenv("CACHE_DIRECTORY", t.TempDir())
+	d := testDB(t)
+	ctx := t.Context()
+	insertSession(t, d, "s", "project", func(s *Session) { s.StartedAt = new("2024-06-01T09:00:00Z"); s.MessageCount = 2 })
+	insertMessages(t, d, userMsgAt("s", 0, "hello", "2024-06-01T09:00:00Z"), asstMsgAt("s", 1, "answer", "2024-06-01T09:01:00Z"))
+	f := AnalyticsFilter{Timezone: "UTC"}
+	d.readOnly = true
+	activity, err := d.GetAnalyticsActivity(ctx, f, "day")
+	require.NoError(t, err)
+	hours, err := d.GetAnalyticsHourOfWeek(ctx, f)
+	require.NoError(t, err)
+	velocity, err := d.analyticsVelocity(ctx, f)
+	require.NoError(t, err)
+	d.readOnly = false
+	d.mu.Lock()
+	done := make(chan struct{}, 3)
+	go func() {
+		defer func() { done <- struct{}{} }()
+		got, err := d.GetAnalyticsActivity(ctx, f, "day")
+		assert.NoError(t, err)
+		assert.Equal(t, activity, got)
+	}()
+	go func() {
+		defer func() { done <- struct{}{} }()
+		got, err := d.GetAnalyticsHourOfWeek(ctx, f)
+		assert.NoError(t, err)
+		assert.Equal(t, hours, got)
+	}()
+	go func() {
+		defer func() { done <- struct{}{} }()
+		got, err := d.analyticsVelocity(ctx, f)
+		assert.NoError(t, err)
+		assert.Equal(t, velocity, got)
+	}()
+	guard := time.NewTimer(5 * time.Second)
+	defer guard.Stop()
+	for i := range 3 {
+		select {
+		case <-done:
+		case <-guard.C:
+			d.mu.Unlock()
+			for range 3 - i {
+				<-done
+			}
+			require.FailNow(t, "dashboard reads waited on the writer lock")
+		}
+	}
+	d.mu.Unlock()
+	for range bulkReadSlots {
+		release, err := d.acquireBulkRead(ctx)
+		require.NoError(t, err)
+		t.Cleanup(release)
+	}
+}
+
+func TestDashboardPartsDirtySessionReuseAndInvalidation(t *testing.T) {
+	t.Setenv("CACHE_DIRECTORY", t.TempDir())
+	d := testDB(t)
+	ctx := t.Context()
+	insertSession(t, d, "s", "project", func(s *Session) { s.StartedAt = new("2024-06-01T09:00:00Z"); s.MessageCount = 2 })
+	user := userMsgAt("s", 0, "hello", "2024-06-01T09:00:00Z")
+	assistant := asstMsgAt("s", 1, "answer", "2024-06-01T09:01:00Z")
+	insertMessages(t, d, user, assistant)
+	var reads [][]string
+	dashboardPartsReadObserver = func(ids []string) { reads = append(reads, append([]string(nil), ids...)) }
+	t.Cleanup(func() { dashboardPartsReadObserver = nil })
+	f := AnalyticsFilter{Timezone: "UTC"}
+	_, err := d.GetAnalyticsActivity(ctx, f, "day")
+	require.NoError(t, err)
+	_, err = d.GetAnalyticsActivity(ctx, f, "day")
+	require.NoError(t, err)
+	f.Project = "project"
+	_, err = d.GetAnalyticsActivity(ctx, f, "day")
+	require.NoError(t, err)
+	assert.Equal(t, [][]string{{"s"}}, reads)
+	_, err = d.getWriter().ExecContext(ctx, `UPDATE messages SET content_length=200 WHERE session_id='s' AND ordinal=1`)
+	require.NoError(t, err)
+	got, err := d.analyticsVelocity(ctx, f)
+	require.NoError(t, err)
+	d.readOnly = true
+	want, err := d.analyticsVelocity(ctx, f)
+	require.NoError(t, err)
+	assert.Equal(t, want, got)
+	d.readOnly = false
+	_, err = d.getWriter().ExecContext(ctx, `UPDATE messages SET has_thinking=1 WHERE session_id='s' AND ordinal=1`)
+	require.NoError(t, err)
+	activity, err := d.GetAnalyticsActivity(ctx, f, "day")
+	require.NoError(t, err)
+	d.readOnly = true
+	scan, err := d.GetAnalyticsActivity(ctx, f, "day")
+	require.NoError(t, err)
+	assert.Equal(t, scan, activity)
+	assert.Len(t, reads, 3)
+}
+
+func TestDashboardPartsDirtyFillChangesAfterWrite(t *testing.T) {
+	t.Setenv("CACHE_DIRECTORY", t.TempDir())
+	d := testDB(t)
+	ctx := t.Context()
+	insertSession(t, d, "s", "project", func(s *Session) { s.StartedAt = new("2024-06-01T09:00:00Z"); s.MessageCount = 2 })
+	insertMessages(t, d, userMsgAt("s", 0, "hello", "2024-06-01T09:00:00Z"), asstMsgAt("s", 1, "answer", "2024-06-01T09:01:00Z"))
+	entered, unblock := make(chan struct{}), make(chan struct{})
+	var reads atomic.Int32
+	dashboardPartsReadObserver = func([]string) {
+		if reads.Add(1) == 1 {
+			close(entered)
+			<-unblock
+		}
+	}
+	t.Cleanup(func() { dashboardPartsReadObserver = nil })
+	f := AnalyticsFilter{Timezone: "UTC"}
+	done := make(chan error, 1)
+	go func() { _, err := d.GetAnalyticsVelocity(ctx, f); done <- err }()
+	<-entered
+	_, err := d.getWriter().ExecContext(ctx, `UPDATE messages SET content_length=200 WHERE session_id='s' AND ordinal=1`)
+	if err != nil {
+		close(unblock)
+		<-done
+		require.NoError(t, err)
+	}
+	type result struct {
+		value VelocityResponse
+		err   error
+	}
+	second := make(chan result, 1)
+	go func() { value, err := d.GetAnalyticsVelocity(ctx, f); second <- result{value, err} }()
+	var got result
+	select {
+	case got = <-second:
+	case <-time.After(5 * time.Second):
+		close(unblock)
+		<-done
+		<-second
+		require.FailNow(t, "new request joined the stale fill")
+	}
+	close(unblock)
+	require.NoError(t, <-done)
+	require.NoError(t, got.err)
+	d.readOnly = true
+	want, err := d.analyticsVelocity(ctx, f)
+	require.NoError(t, err)
+	d.readOnly = false
+	assert.Equal(t, want, got.value)
+	again, err := d.GetAnalyticsVelocity(ctx, f)
+	require.NoError(t, err)
+	assert.Equal(t, want, again)
+}
+
+func TestDashboardPartsUnrelatedWriteKeepsSelection(t *testing.T) {
+	t.Setenv("CACHE_DIRECTORY", t.TempDir())
+	d := testDB(t)
+	ctx := t.Context()
+	for _, id := range []string{"a", "b"} {
+		insertSession(t, d, id, id, func(s *Session) { s.StartedAt = new("2024-06-01T09:00:00Z") })
+		insertMessages(t, d, userMsgAt(id, 0, "hello", "2024-06-01T09:00:00Z"))
+	}
+	f := AnalyticsFilter{Timezone: "UTC", Project: "a"}
+	_, _, _, err := d.dashboardParts(ctx, f)
+	require.NoError(t, err)
+	insertMessages(t, d, asstMsgAt("b", 1, "answer", "2024-06-01T09:01:00Z"))
+	var reads int
+	dashboardPartsReadObserver = func([]string) { reads++ }
+	t.Cleanup(func() { dashboardPartsReadObserver = nil })
+	_, _, _, err = d.dashboardParts(ctx, f)
+	require.NoError(t, err)
+	assert.Zero(t, reads)
+}
+
+func TestDashboardPartsToolsReadKeepsParts(t *testing.T) {
+	t.Setenv("CACHE_DIRECTORY", t.TempDir())
+	d := testDB(t)
+	ctx := t.Context()
+	insertSession(t, d, "s", "project")
+	insertMessages(t, d, userMsgAt("s", 0, "hello", "2024-06-01T09:00:00Z"))
+	var reads int
+	dashboardPartsReadObserver = func([]string) { reads++ }
+	t.Cleanup(func() { dashboardPartsReadObserver = nil })
+	f := AnalyticsFilter{Timezone: "UTC"}
+	_, err := d.GetAnalyticsActivity(ctx, f, "day")
+	require.NoError(t, err)
+	_, err = d.GetAnalyticsTools(ctx, f)
+	require.NoError(t, err)
+	_, err = d.GetAnalyticsActivity(ctx, f, "day")
+	require.NoError(t, err)
+	assert.Equal(t, 1, reads)
+}
+
+func TestDashboardPartsFreshArchiveTracksWrites(t *testing.T) {
+	t.Setenv("CACHE_DIRECTORY", t.TempDir())
+	path := filepath.Join(t.TempDir(), "archive.db")
+	require.NoError(t, os.WriteFile(path, nil, 0o600))
+	d, err := OpenFreshIsolatedContext(t.Context(), path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, d.Close()) })
+	insertSession(t, d, "s", "project", func(s *Session) { s.StartedAt = new("2024-06-01T09:00:00Z") })
+	insertMessages(t, d, userMsgAt("s", 0, "hello", "2024-06-01T09:00:00Z"))
+	f := AnalyticsFilter{Timezone: "UTC"}
+	_, parts, handled, err := d.dashboardParts(t.Context(), f)
+	require.NoError(t, err)
+	require.True(t, handled)
+	require.Equal(t, 1, parts["s"].Value.Messages)
+	insertMessages(t, d, asstMsgAt("s", 1, "answer", "2024-06-01T09:01:00Z"))
+	_, parts, handled, err = d.dashboardParts(t.Context(), f)
+	require.NoError(t, err)
+	require.True(t, handled)
+	assert.Equal(t, 2, parts["s"].Value.Messages)
+	_, err = d.getWriter().ExecContext(t.Context(), `INSERT INTO tool_calls(message_id, session_id, tool_name, category) SELECT id, session_id, 'Read', 'Read' FROM messages WHERE session_id='s' AND ordinal=1`)
+	require.NoError(t, err)
+	_, parts, handled, err = d.dashboardParts(t.Context(), f)
+	require.NoError(t, err)
+	require.True(t, handled)
+	assert.Equal(t, 1, parts["s"].Value.Tools)
 }

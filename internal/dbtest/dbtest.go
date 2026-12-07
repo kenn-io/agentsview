@@ -49,12 +49,12 @@ func WriteTestFile(
 // owning *sql.DB has been closed. A runtime.GC() runs first so
 // any finalizer-driven stmt cleanup in mattn/go-sqlite3 releases
 // its file handles before the directory removal is attempted.
-func MkdirTempWithCleanup(t *testing.T) string {
-	t.Helper()
-	dir := t.TempDir()
-	t.Cleanup(func() {
+func MkdirTempWithCleanup(tb testing.TB) string {
+	tb.Helper()
+	dir := tb.TempDir()
+	tb.Cleanup(func() {
 		runtime.GC()
-		assert.EventuallyWithT(t, func(collect *assert.CollectT) {
+		assert.EventuallyWithT(tb, func(collect *assert.CollectT) {
 			assert.NoError(collect, os.RemoveAll(dir))
 		}, 10*time.Second, 25*time.Millisecond, "removing temp dir %s", dir)
 	})
@@ -63,58 +63,58 @@ func MkdirTempWithCleanup(t *testing.T) string {
 
 // OpenTestDB creates a temporary SQLite database for testing.
 // The database is automatically closed when the test completes.
-func OpenTestDB(t *testing.T) *db.DB {
-	t.Helper()
-	dir := MkdirTempWithCleanup(t)
-	return OpenTestDBAt(t, filepath.Join(dir, "test.db"))
+func OpenTestDB(tb testing.TB) *db.DB {
+	tb.Helper()
+	dir := MkdirTempWithCleanup(tb)
+	return OpenTestDBAt(tb, filepath.Join(dir, "test.db"))
 }
 
 // OpenTestDBAt opens a temporary SQLite database at path for testing, creating
 // it from the shared current-schema template when it does not exist. The
 // database is automatically closed when the test completes.
-func OpenTestDBAt(t *testing.T, path string) *db.DB {
-	t.Helper()
-	EnsureTestDBAt(t, path)
-	d, err := db.Open(t.Context(), path)
-	require.NoError(t, err, "opening test db")
-	t.Cleanup(func() { d.Close() })
+func OpenTestDBAt(tb testing.TB, path string) *db.DB {
+	tb.Helper()
+	EnsureTestDBAt(tb, path)
+	d, err := db.Open(tb.Context(), path)
+	require.NoError(tb, err, "opening test db")
+	tb.Cleanup(func() { d.Close() })
 	return d
 }
 
 // EnsureTestDBAt creates a current-schema SQLite test database at path when it
 // does not already exist. Existing files are left intact so callers can reopen
 // and add more fixture rows without losing earlier writes.
-func EnsureTestDBAt(t *testing.T, path string) {
-	t.Helper()
-	ensureTestDBAtWith(t, path, func(path string) error {
-		return copyTestDBTemplate(t.Context(), path)
+func EnsureTestDBAt(tb testing.TB, path string) {
+	tb.Helper()
+	ensureTestDBAtWith(tb, path, func(path string) error {
+		return copyTestDBTemplate(tb.Context(), path)
 	})
 }
 
 func ensureTestDBAtWith(
-	t *testing.T, path string, copyTemplate func(string) error,
+	tb testing.TB, path string, copyTemplate func(string) error,
 ) {
-	t.Helper()
+	tb.Helper()
 	_, err := os.Stat(path)
 	if err == nil {
 		return
 	}
 	if !errors.Is(err, os.ErrNotExist) {
-		require.NoError(t, err, "checking test db %s", path)
+		require.NoError(tb, err, "checking test db %s", path)
 	}
 	if err := copyTemplate(path); err != nil {
 		// The shared template is only a setup-cost optimization.
 		// Never let a template failure poison every test in the
 		// binary; build this database from scratch instead.
-		t.Logf("test db template unavailable, creating %s from scratch: %v",
+		tb.Logf("test db template unavailable, creating %s from scratch: %v",
 			path, err)
 		for _, suffix := range []string{"", "-wal", "-shm"} {
 			_ = os.Remove(path + suffix)
 		}
-		d, openErr := db.Open(t.Context(), path)
-		require.NoError(t, openErr, "creating test db from scratch")
+		d, openErr := db.Open(tb.Context(), path)
+		require.NoError(tb, openErr, "creating test db from scratch")
 		if closeErr := d.Close(); closeErr != nil {
-			require.NoError(t, closeErr, "closing scratch test db")
+			require.NoError(tb, closeErr, "closing scratch test db")
 		}
 	}
 }

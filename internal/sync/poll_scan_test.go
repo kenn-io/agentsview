@@ -65,6 +65,7 @@ func requirePollChangeTimes(t *testing.T) {
 }
 
 func TestPollProviderRootsGroupedSyncsChangedFilesWithoutReconciling(t *testing.T) {
+	t.Parallel()
 	requirePollChangeTimes(t)
 	root := t.TempDir()
 	path := filepath.Join(root, "project", "polled.jsonl")
@@ -88,6 +89,7 @@ func TestPollProviderRootsGroupedSyncsChangedFilesWithoutReconciling(t *testing.
 }
 
 func TestPollProviderRootsGroupedSeesEqualSizeRewriteWithRestoredMtime(t *testing.T) {
+	t.Parallel()
 	requirePollChangeTimes(t)
 	root := t.TempDir()
 	path := filepath.Join(root, "project", "rewritten.jsonl")
@@ -112,6 +114,7 @@ func TestPollProviderRootsGroupedSeesEqualSizeRewriteWithRestoredMtime(t *testin
 }
 
 func TestPollProviderRootsGroupedReconcilesVanishedFiles(t *testing.T) {
+	t.Parallel()
 	requirePollChangeTimes(t)
 	root := t.TempDir()
 	kept := filepath.Join(root, "project", "kept.jsonl")
@@ -132,6 +135,7 @@ func TestPollProviderRootsGroupedReconcilesVanishedFiles(t *testing.T) {
 }
 
 func TestPollProviderRootsGroupedSyncsCodexTitleIndexChange(t *testing.T) {
+	t.Parallel()
 	requirePollChangeTimes(t)
 	home := t.TempDir()
 	root := filepath.Join(home, "sessions")
@@ -202,6 +206,7 @@ func TestPollProviderRootsGroupedKeepsSnapshotsOnlyAfterArchiveWork(t *testing.T
 }
 
 func TestPollProviderRootsGroupedSharesRowBudget(t *testing.T) {
+	t.Parallel()
 	requirePollChangeTimes(t)
 	rootA, rootB := t.TempDir(), t.TempDir()
 	for _, root := range []string{rootA, rootB} {
@@ -225,6 +230,7 @@ func TestPollProviderRootsGroupedSharesRowBudget(t *testing.T) {
 }
 
 func TestPollProviderRootsGroupedSyncsChangesAcrossPages(t *testing.T) {
+	t.Parallel()
 	requirePollChangeTimes(t)
 	root := t.TempDir()
 	writeClaudePollSession(t, filepath.Join(root, "project", "seed.jsonl"), "seed")
@@ -245,6 +251,7 @@ func TestPollProviderRootsGroupedSyncsChangesAcrossPages(t *testing.T) {
 }
 
 func TestPollProviderRootsGroupedReconcilesRootsItCannotCompare(t *testing.T) {
+	t.Parallel()
 	requirePollChangeTimes(t)
 	if runtime.GOOS == "windows" {
 		t.Skip("creating symbolic links needs extra privileges on Windows")
@@ -271,6 +278,7 @@ func TestPollProviderRootsGroupedReconcilesRootsItCannotCompare(t *testing.T) {
 }
 
 func TestPollProviderRootsGroupedReleasesSnapshots(t *testing.T) {
+	t.Parallel()
 	requirePollChangeTimes(t)
 	root := t.TempDir()
 	writeClaudePollSession(t, filepath.Join(root, "project", "released.jsonl"), "first")
@@ -298,6 +306,7 @@ func TestPollProviderRootsGroupedReleasesSnapshots(t *testing.T) {
 }
 
 func TestScanPollRootsLimits(t *testing.T) {
+	t.Parallel()
 	requirePollChangeTimes(t)
 	root := t.TempDir()
 	for _, name := range []string{"a.jsonl", "b.jsonl", "c.jsonl"} {
@@ -307,49 +316,56 @@ func TestScanPollRootsLimits(t *testing.T) {
 	plan := []parser.WatchRoot{{Path: root, Recursive: true, IncludeGlobs: []string{"*.jsonl"}}}
 	seed := maphash.MakeSeed()
 
-	full, err := scanPollRoots(t.Context(), seed, plan, nil, 3)
+	full, err := scanPollRoots(t.Context(), seed, plan, nil, 3, pollScanMaxChangedPaths)
 	require.NoError(t, err)
 	assert.Len(t, full.rows, 3, "only matching files are rows")
 	assert.Empty(t, full.changed, "a first scan reports no changes")
 
-	_, err = scanPollRoots(t.Context(), seed, plan, nil, 2)
+	_, err = scanPollRoots(t.Context(), seed, plan, nil, 2, pollScanMaxChangedPaths)
 	require.ErrorIs(t, err, errPollScanIneligible, "too many files to retain")
 
 	edited := slices.Clone(full.rows)
 	for i := range edited {
 		edited[i].signature++
 	}
-	changed, err := scanPollRoots(t.Context(), seed, plan, edited, 3)
+	changed, err := scanPollRoots(t.Context(), seed, plan, edited, 3, pollScanMaxChangedPaths)
 	require.NoError(t, err)
 	assert.Len(t, changed.changed, 3, "every file whose signature differs is changed")
 
 	missing, err := scanPollRoots(t.Context(), seed,
-		[]parser.WatchRoot{{Path: filepath.Join(root, "absent"), IncludeGlobs: []string{"*.jsonl"}}}, full.rows, 3)
+		[]parser.WatchRoot{{Path: filepath.Join(root, "absent"), IncludeGlobs: []string{"*.jsonl"}}}, full.rows, 3, pollScanMaxChangedPaths)
 	require.NoError(t, err)
 	assert.True(t, missing.vanished, "a missing root vanishes every previous row")
 }
 
 func TestScanPollRootsReconcilesLargeChangeSets(t *testing.T) {
+	t.Parallel()
 	requirePollChangeTimes(t)
 	root := t.TempDir()
-	for i := range pollScanMaxChangedPaths + 1 {
+	const maxChanged = 3
+	for i := range maxChanged + 1 {
 		require.NoError(t, os.WriteFile(filepath.Join(root, fmt.Sprintf("%04d.jsonl", i)), []byte("{}\n"), 0o644))
 	}
 	plan := []parser.WatchRoot{{Path: root, IncludeGlobs: []string{"*.jsonl"}}}
 	seed := maphash.MakeSeed()
-	first, err := scanPollRoots(t.Context(), seed, plan, nil, pollScanMaxRows)
+	first, err := scanPollRoots(t.Context(), seed, plan, nil, pollScanMaxRows, maxChanged)
 	require.NoError(t, err)
 	edited := slices.Clone(first.rows)
 	for i := range edited {
 		edited[i].signature++
 	}
 
-	_, err = scanPollRoots(t.Context(), seed, plan, edited, pollScanMaxRows)
+	atLimit, err := scanPollRoots(t.Context(), seed, plan, edited, pollScanMaxRows, maxChanged+1)
+	require.NoError(t, err)
+	assert.Len(t, atLimit.changed, maxChanged+1, "a change set at the limit is compared")
+
+	_, err = scanPollRoots(t.Context(), seed, plan, edited, pollScanMaxRows, maxChanged)
 
 	require.ErrorIs(t, err, errPollScanIneligible)
 }
 
 func TestPollProviderRootsGroupedComparesRootsWithUnrelatedLinks(t *testing.T) {
+	t.Parallel()
 	requirePollChangeTimes(t)
 	if runtime.GOOS == "windows" {
 		t.Skip("creating symbolic links needs extra privileges on Windows")
@@ -374,6 +390,7 @@ func TestPollProviderRootsGroupedComparesRootsWithUnrelatedLinks(t *testing.T) {
 }
 
 func TestPollProviderRootsGroupedComparesEmptyRoots(t *testing.T) {
+	t.Parallel()
 	requirePollChangeTimes(t)
 	root := t.TempDir()
 	f := newPollScanFixture(t, map[parser.AgentType][]string{parser.AgentClaude: {root}})
@@ -390,6 +407,7 @@ func TestPollProviderRootsGroupedComparesEmptyRoots(t *testing.T) {
 }
 
 func TestPollProviderRootsGroupedReconcilesUnreadableFolders(t *testing.T) {
+	t.Parallel()
 	requirePollChangeTimes(t)
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("needs a folder its owner cannot read")
@@ -403,7 +421,7 @@ func TestPollProviderRootsGroupedReconcilesUnreadableFolders(t *testing.T) {
 	group := ProviderRootsGroup{Agent: parser.AgentClaude, Roots: []string{root}}
 
 	plan := []parser.WatchRoot{{Path: root, Recursive: true, IncludeGlobs: []string{"*.jsonl"}}}
-	_, err := scanPollRoots(t.Context(), maphash.MakeSeed(), plan, nil, pollScanMaxRows)
+	_, err := scanPollRoots(t.Context(), maphash.MakeSeed(), plan, nil, pollScanMaxRows, pollScanMaxChangedPaths)
 	require.ErrorIs(t, err, errPollScanIneligible, "a folder the scan cannot read is left to reconciliation")
 
 	_ = f.engine.PollProviderRootsGrouped(t.Context(), []ProviderRootsGroup{group}, false)
@@ -412,6 +430,7 @@ func TestPollProviderRootsGroupedReconcilesUnreadableFolders(t *testing.T) {
 }
 
 func TestPollProviderRootsGroupedSyncsLaterPagesPastAFailure(t *testing.T) {
+	t.Parallel()
 	requirePollChangeTimes(t)
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("needs a file its owner cannot read")
@@ -437,6 +456,7 @@ func TestPollProviderRootsGroupedSyncsLaterPagesPastAFailure(t *testing.T) {
 }
 
 func TestPollProviderRootsGroupedLeavesDisappearedChangesToReconciliation(t *testing.T) {
+	t.Parallel()
 	requirePollChangeTimes(t)
 	root := t.TempDir()
 	path := filepath.Join(root, "project", "gone.jsonl")
@@ -456,6 +476,7 @@ func TestPollProviderRootsGroupedLeavesDisappearedChangesToReconciliation(t *tes
 }
 
 func TestPollProviderRootsGroupedComparesLinkedRoots(t *testing.T) {
+	t.Parallel()
 	requirePollChangeTimes(t)
 	if runtime.GOOS == "windows" {
 		t.Skip("creating symbolic links needs extra privileges on Windows")
@@ -476,6 +497,7 @@ func TestPollProviderRootsGroupedComparesLinkedRoots(t *testing.T) {
 }
 
 func TestForgetPollScansRereadsRestoredSessions(t *testing.T) {
+	t.Parallel()
 	requirePollChangeTimes(t)
 	root := t.TempDir()
 	path := filepath.Join(root, "project", "trashed.jsonl")
@@ -499,6 +521,7 @@ func TestForgetPollScansRereadsRestoredSessions(t *testing.T) {
 }
 
 func TestForgetPollScansDuringAPassDropsItsSnapshots(t *testing.T) {
+	t.Parallel()
 	requirePollChangeTimes(t)
 	root := t.TempDir()
 	writeClaudePollSession(t, filepath.Join(root, "project", "busy.jsonl"), "first")
@@ -518,6 +541,7 @@ func TestForgetPollScansDuringAPassDropsItsSnapshots(t *testing.T) {
 }
 
 func TestPollScanGlobsComparable(t *testing.T) {
+	t.Parallel()
 	assert.True(t, pollScanGlobsComparable([]string{"*.jsonl", "session_index.jsonl"}))
 	assert.False(t, pollScanGlobsComparable([]string{"*.jsonl", "projects/*.jsonl"}), "a path glob never matches a base name")
 	assert.False(t, pollScanGlobsComparable([]string{`sub\\*.jsonl`}), "a Windows path glob never matches a base name")
@@ -525,6 +549,7 @@ func TestPollScanGlobsComparable(t *testing.T) {
 }
 
 func TestPollProviderRootsGroupedReconcilesLinkedSessionFiles(t *testing.T) {
+	t.Parallel()
 	requirePollChangeTimes(t)
 	if runtime.GOOS == "windows" {
 		t.Skip("creating symbolic links needs extra privileges on Windows")

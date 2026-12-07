@@ -221,6 +221,9 @@ the **Usage** button in the header or directly at `/usage`. It gives you a
 focused view of cost and token totals driven by the same data the CLI commands
 read.
 
+When recent sessions are still being processed, the page can show saved totals
+with a catching-up status. The totals update when processing finishes.
+
 ![Token usage dashboard](/docs/assets/generated/screenshots/usage-page.png)
 
 The page is organized into four panels: summary cards, a cost trend over time,
@@ -244,7 +247,7 @@ The toolbar at the top of the page scopes the entire dashboard. Pick a start
 and end date with the date inputs, or narrow the view with the **Project**,
 **Agent**, and **Model** dropdowns. Usage opens to a rolling 30-day range.
 Linking its date selection to other date-aware pages is optional; to turn it
-on, go to **Settings > Date ranges > Link date ranges across pages**. The URL
+on, go to **Settings > General > Link date ranges across pages**. The URL
 preserves dates and shareable filters, while project exclusions by key and the
 opened attribution project stay on the current page because project keys belong
 to the current archive set. A **Clear filters** link appears next to the
@@ -344,8 +347,9 @@ preserve the range selected with the chart's brush.
 
 Pick **Smooth**, **Lines**, or **Bars** in the chart header, and the page
 saves that style in your browser. Days with no spend stay visible as zero, and
-you can drag across the chart to select a narrower date range. The same
-controls work in **Tokens** mode.
+you can drag across the chart to select a narrower date range. Hovering a day
+shows the day's total cost or tokens above the per-series breakdown, counting
+only the series drawn on the chart. The same controls work in **Tokens** mode.
 
 ![Cost over time chart](/docs/assets/generated/screenshots/usage-cost-trend.png)
 
@@ -668,13 +672,26 @@ quoted model keys to `~/.agentsview/config.toml`, then restart AgentsView:
 
 Usage combines both variants as `qwen3.6` and adds their tokens and costs
 together. Analytics gets the grouped **Model** filter, though it has no
-per-model rows. Each variant keeps its own pricing before totals are combined.
+per-model rows. Activity shows the group in its session table and model
+breakdown. Each variant keeps its own pricing before totals are combined.
 Keys and names must be non-empty, cannot have surrounding whitespace or commas,
 and cannot form alias chains or use the reserved names `__all__` and
 `__other__`.
 
 Plan-only usage counts each session once per model group, even if the session
 uses several variants in that group.
+
+Activity names models once its backend has aggregated the period, so its session
+table and model breakdown show a group name rather than the gateway key behind
+it. Breakdown rows that land in one group merge, and their agent minutes and
+costs add up under it. The **Models** total counts those groups.
+
+A session page names models the same way: its header badge, the chip that marks
+a message from another model, and each row of its usage breakdown show the
+group. Only the displayed name changes. The archive, the session messages and
+usage API, session exports, `report usage daily`, MCP, and the Resume command
+keep the reported model name. The session usage API also returns the
+`model_aliases` map, which the page uses to show group names.
 
 A saved filter naming one model variant keeps its one-variant meaning after you
 configure an alias, and the picker reflects that selection on the group row.
@@ -929,8 +946,8 @@ reporting workflow also:
   second index to keep fresh.
 - **Reads committed archive data.** Daily reports can run while the daemon
   imports new source changes. Run `agentsview source sync` first if those
-  changes must be included. Statusline finishes pending startup ingestion
-  before querying, while session usage attempts a targeted refresh by default
+  changes must be included. Statusline reads saved totals without waiting for
+  startup ingestion, while session usage attempts a targeted refresh by default
   and can return saved totals while startup is pending.
 
 <a id="agentsview-usage-daily"></a>
@@ -948,12 +965,15 @@ can keep running in the daemon, and canceling daemon startup leaves the
 detached child running.
 
 Full parser rebuilds continue serving the retained archive while rebuilding,
-and CLI reports print a stale warning to stderr. Scoped upgrades and schema
-repairs finish before the daemon serves requests. While waiting for those
-upgrades and repairs at startup, the CLI displays phases and keeps waiting as
+and CLI reports print a stale warning to stderr. Scoped upgrades serve saved
+rows while affected agents reparse, so reports can use those saved rows. Schema
+repairs finish before the daemon serves requests. While waiting for repairs at
+startup, the CLI displays phases and keeps waiting as
 long as progress updates arrive, including when a foreground server starts in
 another terminal. Restart older daemons after upgrading so the usage progress
 endpoint is available.
+During a scoped upgrade, daily reports may use saved totals and print the stale
+warning to stderr until a successful authoritative pass clears the marker.
 
 ```bash
 agentsview report usage daily [flags]
@@ -969,7 +989,7 @@ agentsview report usage daily [flags]
 | `--agent`     |               | Filter by agent name (e.g. `claude`, `codex`)                            |
 | `--breakdown` | `false`       | Show indented per-model sub-rows under each day                          |
 | `--offline`   | `false`       | Read the archive directly without sync or pricing fetches                |
-| `--no-sync`   | `false`       | Skip source refresh; a new daemon starts without automatic sync          |
+| `--no-sync`   | `false`       | Skip source refresh; daemon may collect in the background                |
 | `--timezone`  | system        | IANA timezone name used for date bucketing                               |
 
 The default 30-day window applies only when you omit `--since`, `--until`, and
@@ -1266,8 +1286,8 @@ the display label or catalog key, represents project continuity.
 ## `agentsview report usage statusline`
 
 Print today's spend on a single line for shell prompts, tmux status lines, and
-window titles. The command has a 30-second deadline covering startup and the
-report request, and returns an error if that deadline expires.
+window titles. The command has a 30-second deadline covering daemon startup and
+the report request, and returns an error if that deadline expires.
 
 ```bash
 agentsview report usage statusline [flags]
@@ -1356,19 +1376,21 @@ take time.
 `usage daily` reads committed archive data. When it starts a daemon, routine
 source ingestion runs after the daemon is ready. If your report must include
 new source changes, run `agentsview source sync` first. Full parser rebuilds
-continue serving the retained archive with a stale warning, while scoped
-upgrades and schema repairs finish before the daemon serves requests.
+continue serving the retained archive with a stale warning. Scoped upgrades
+serve saved rows while affected agents reparse. Schema repairs finish before
+the daemon serves requests.
 
-`usage statusline` waits for pending startup ingestion to finish before
-querying, even when an earlier daily report started the daemon. After startup
-ingestion finishes, subsequent queries do not repeat a full sync. The daemon's
-file watcher handles later source changes. During a full parser rebuild,
-statusline skips startup ingestion and reads the retained archive with a stale
-warning.
+`usage statusline` reads saved archive totals without waiting for startup
+ingestion, both during routine startup and during a full parser rebuild.
+Sessions imported later can appear on a later refresh. During a full parser
+rebuild, statusline reads the retained archive with a stale warning. The
+daemon's file watcher handles later source changes.
 
 By default, `session usage` (and its `token-use` alias) tries to refresh known
 sessions without waiting. To wait for startup or a rebuild before refreshing,
 pass `session usage --wait` (known sessions can still refresh during catch-up).
+The wait has a 30-second deadline that extends while a scoped upgrade reports
+progress. It ends after 30 seconds without progress.
 Missing sessions are retried until the wait expires: a confirmed missing ID
 exits with code 2 when status is clear, while an incomplete lookup, pending
 work, or unavailable status returns a retry error. Passing `--own-only --wait`
@@ -1378,8 +1400,8 @@ and combined totals include archived descendants. See the
 refresh behavior, missing-session exit codes, and the `refresh_incomplete` JSON
 field.
 
-`--no-sync` skips source refresh and starts any new daemon without automatic
-sync, though it does not disable sync on a daemon that is already running.
+`--no-sync` skips source refresh. A daemon started by the query may collect
+sessions in the background.
 `--offline` reads the archive directly without starting a daemon, syncing
 sources, or fetching pricing. When daemon autostart is disabled, a direct
 online query still runs its incremental refresh before reading. Read-only

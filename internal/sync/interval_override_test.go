@@ -13,6 +13,7 @@ import (
 )
 
 func TestWatcherIntervalOverride(t *testing.T) {
+	t.Parallel()
 	const batchDelay = 500 * time.Millisecond
 	for _, tt := range []struct {
 		name                string
@@ -34,6 +35,7 @@ func TestWatcherIntervalOverride(t *testing.T) {
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				override := &IntervalOverride{}
 				t.Cleanup(override.Hold(tt.shorter))
@@ -74,6 +76,7 @@ func TestWatcherIntervalOverride(t *testing.T) {
 }
 
 func TestWatcherIntervalOverrideChangeReschedules(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		const (
 			batchDelay = 500 * time.Millisecond
@@ -125,6 +128,7 @@ func TestWatcherIntervalOverrideChangeReschedules(t *testing.T) {
 // A provider reload replaces the watcher while clients keep their holds, so a
 // held live interval must come from each watcher's own settings.
 func TestWatcherResolvesHeldIntervalFromItsLiveInterval(t *testing.T) {
+	t.Parallel()
 	const background = 10 * time.Minute
 	for _, tt := range []struct {
 		name       string
@@ -137,6 +141,7 @@ func TestWatcherResolvesHeldIntervalFromItsLiveInterval(t *testing.T) {
 		{name: "a shorter live interval beats the change stream", hold: time.Second, live: 200 * time.Millisecond, want: 200 * time.Millisecond},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				override := &IntervalOverride{}
 				t.Cleanup(override.Hold(tt.hold))
@@ -169,6 +174,7 @@ func TestWatcherResolvesHeldIntervalFromItsLiveInterval(t *testing.T) {
 // A watcher with a long interval for when nobody is waiting must still retry
 // a failed sync at the pace of a client that is waiting.
 func TestWatcherRetryFollowsWaitingClientPace(t *testing.T) {
+	t.Parallel()
 	const (
 		background = 10 * time.Minute
 		live       = 5 * time.Second
@@ -182,6 +188,7 @@ func TestWatcherRetryFollowsWaitingClientPace(t *testing.T) {
 		{name: "client connects while the retry waits", connectAfter: time.Minute, want: time.Minute},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				override := &IntervalOverride{}
 				backend := newFakeWatchBackend()
@@ -241,6 +248,7 @@ func TestWatcherRetryFollowsWaitingClientPace(t *testing.T) {
 }
 
 func TestIntervalOverrideUsesShortestHold(t *testing.T) {
+	t.Parallel()
 	override := &IntervalOverride{}
 	require.Zero(t, override.Value())
 

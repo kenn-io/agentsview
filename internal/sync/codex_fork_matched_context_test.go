@@ -13,6 +13,7 @@ import (
 )
 
 func TestCodexForkMatchedMessageKeepsSourceBoundary(t *testing.T) {
+	t.Parallel()
 	for _, stage := range []int64{1, 1 << 30} {
 		for _, tc := range []struct {
 			name                          string
@@ -29,6 +30,7 @@ func TestCodexForkMatchedMessageKeepsSourceBoundary(t *testing.T) {
 			{"changed_boundary_control", "earlier-turn", "new-child-turn", true, true, "earlier-turn", true},
 		} {
 			t.Run(fmt.Sprintf("stage=%d/%s", stage, tc.name), func(t *testing.T) {
+				t.Parallel()
 				e, d, cp, pp, meta := forkReviewEngine(t, stage, parser.AgentCodex)
 				id := "codex:" + forkReviewChild
 				replay := testjsonl.JoinJSONL(
@@ -99,9 +101,11 @@ func TestCodexForkMatchedMessageKeepsSourceBoundary(t *testing.T) {
 // This synthetic partial import loses a message-free child boundary but keeps
 // its matching child message. Recovered parent pages arrive in separate steps.
 func TestCodexForkMatchedContextSurvivesResolvedRefreshes(t *testing.T) {
+	t.Parallel()
 	for _, stage := range []int64{1, 1 << 30} {
 		for _, keepBoundary := range []bool{false, true} {
 			t.Run(fmt.Sprintf("stage=%d/keep_boundary=%v", stage, keepBoundary), func(t *testing.T) {
+				t.Parallel()
 				e, d, cp, pp, meta := forkReviewEngine(t, stage, parser.AgentCodex)
 				id := "codex:" + forkReviewChild
 				replay := testjsonl.JoinJSONL(

@@ -136,12 +136,13 @@ func (s *Sync) commitWorktreeMappingPublication(
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO source_worktree_project_mappings
 			(source_archive_id, machine, path_prefix, layout, project,
-			 original_project, enabled, updated_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+			 original_project, enabled, updated_at, pattern)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $11)
 			ON CONFLICT (source_archive_id, machine, path_prefix)
 			DO UPDATE SET
 				layout = EXCLUDED.layout,
 				project = EXCLUDED.project,
+				pattern = EXCLUDED.pattern,
 				original_project = CASE
 					WHEN $9
 					 AND EXCLUDED.original_project = ''
@@ -160,7 +161,7 @@ func (s *Sync) commitWorktreeMappingPublication(
 				updated_at = EXCLUDED.updated_at`,
 			s.archiveID, m.Machine, m.PathPrefix, m.Layout, m.Project,
 			m.OriginalProject, m.Enabled, m.UpdatedAt,
-			s.isFiltered(), publicationScope); err != nil {
+			s.isFiltered(), publicationScope, m.Pattern); err != nil {
 			return fmt.Errorf("upserting mapping mirror row: %w", err)
 		}
 		if _, err := tx.ExecContext(ctx, `

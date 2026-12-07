@@ -13,6 +13,26 @@ import (
 // HTTP session list rejects larger batches.
 const MaxListSessionIDs = 100
 
+// ContentSearchContext shares a local keyword deadline with follow-up searches.
+func ContentSearchContext(ctx context.Context, svc SessionService, req ContentSearchRequest) (context.Context, context.CancelFunc) {
+	if len(req.Concepts) == 0 && req.Mode != "semantic" && req.Mode != "fts" {
+		ctx = db.WithContentScanBudget(ctx)
+		local, ok := svc.(interface{ LocalContentScan() bool })
+		if ok && local.LocalContentScan() && req.Mode != "hybrid" {
+			return db.WithContentScanDeadline(ctx)
+		}
+	}
+	return ctx, func() {}
+}
+
+// ContentSearchFollowupContext applies the remaining keyword budget to follow-ups.
+func ContentSearchFollowupContext(ctx context.Context, svc SessionService, req ContentSearchRequest) (context.Context, context.CancelFunc) {
+	if len(req.Concepts) == 0 && req.Mode != "semantic" && req.Mode != "fts" && !db.ContentScanDeadline(ctx).IsZero() {
+		return db.WithContentScanDeadline(ctx)
+	}
+	return ctx, func() {}
+}
+
 // ContentSearchHint describes a measured reason an empty search can hide matches.
 // RetryWith contains the arguments to change while preserving the original request.
 type ContentSearchHint struct {
@@ -229,7 +249,7 @@ func SearchContentHints(ctx context.Context, svc SessionService, req ContentSear
 		args["include_children"] = true
 	}
 	if len(args) == 0 {
-		return nil
+		return systemHints(ctx, svc, req, vector, keepMatch)
 	}
 
 	search := func(retry ContentSearchRequest) *ContentSearchResult {
@@ -405,5 +425,52 @@ func SearchContentHints(ctx context.Context, svc SessionService, req ContentSear
 			}), true
 		})
 	}
-	return hints
+	return append(hints, systemHints(ctx, svc, req, vector, keepMatch)...)
+}
+
+// systemHints measures matches that exclude_system hid from an empty first
+// page: it reruns the search with system messages included and every other
+// argument unchanged. Terms mode and the semantic and hybrid searches always
+// drop system rows, so the flag cannot hide anything there.
+func systemHints(ctx context.Context, svc SessionService, req ContentSearchRequest, vector bool, keepMatch func(db.ContentMatch) bool) []ContentSearchHint {
+	if !req.ExcludeSystem || vector || req.Mode == "terms" {
+		return nil
+	}
+	retry := req
+	retry.ExcludeSystem, retry.Context = false, 0
+	page, err := svc.SearchContent(ctx, retry)
+	if err != nil {
+		return nil
+	}
+	// Caller-side activity filtering can drop matches on later pages too,
+	// so a page with more after it gives only a lower bound.
+	callerFiltered := keepMatch != nil && !page.ActiveFilterApplied
+	count := 0
+	lower := page.CandidateTruncated || callerFiltered && page.NextCursor != 0
+	for _, match := range page.Matches {
+		if callerFiltered && !keepMatch(match) {
+			lower = true
+			continue
+		}
+		count++
+	}
+	if count == 0 {
+		return nil
+	}
+	n := strconv.Itoa(count)
+	wording := "matches are"
+	if count == 1 {
+		wording = "match is"
+	}
+	switch {
+	case lower:
+		n = "at least " + n
+	case page.NextCursor != 0:
+		n, wording = "more than "+n, "matches are"
+	}
+	return []ContentSearchHint{{
+		Code:      "excluded_system",
+		Message:   fmt.Sprintf("%s %s in system messages such as hook output, hidden by default", n, wording),
+		RetryWith: map[string]any{"exclude_system": false},
+	}}
 }

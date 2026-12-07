@@ -11,7 +11,10 @@ export function codexThreadId(id: string): string {
 const CODEX_FORMAT_AGENTS = new Set(["codex", "traex", "augure-code", "open-interpreter"]);
 
 /** Agent types that support CLI session resumption. */
-const RESUME_AGENTS: Record<string, (sessionId: string) => string> = Object.create(null);
+const RESUME_AGENTS: Record<string, (sessionId: string) => string> = Object.create(null) as Record<
+  string,
+  (sessionId: string) => string
+>;
 RESUME_AGENTS["claude"] = (id) => `claude --resume ${shellQuote(id)}`;
 RESUME_AGENTS["codex"] = (id) => `codex resume ${shellQuote(codexThreadId(id))}`;
 // TraeX ships the traex, traecli, and trae-cli aliases; use the shortest.

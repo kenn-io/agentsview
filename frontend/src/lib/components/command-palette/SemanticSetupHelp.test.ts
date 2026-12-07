@@ -33,7 +33,8 @@ vi.mock("../../utils/clipboard.js", () => ({
 }));
 
 // @ts-ignore
-import SemanticSetupHelp, { __resetResolvedBuildIds } from "./SemanticSetupHelp.svelte";
+import SemanticSetupHelp from "./SemanticSetupHelp.svelte";
+import { __resetResolvedBuildIds } from "./semanticSetupRetries.js";
 
 const embeddingsService = EmbeddingsService as unknown as {
   getApiV1EmbeddingsStatus: ReturnType<typeof vi.fn>;

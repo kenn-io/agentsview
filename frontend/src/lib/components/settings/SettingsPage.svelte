@@ -1,6 +1,7 @@
 <script lang="ts">
   import {
     Button,
+    overlayScrollbars,
     SearchInput,
     SettingsLayout,
     SettingsSection,
@@ -16,6 +17,7 @@
   import { m } from "../../i18n/index.js";
   import AppearanceSettings from "./AppearanceSettings.svelte";
   import AgentDirSettings from "./AgentDirSettings.svelte";
+  import SyncSettings from "./SyncSettings.svelte";
   import DateRangeSettings from "./DateRangeSettings.svelte";
   import TerminalSettings from "./TerminalSettings.svelte";
   import ArchiveContentSettings from "./ArchiveContentSettings.svelte";
@@ -26,10 +28,11 @@
   import RemoteSettings from "./RemoteSettings.svelte";
   import LoadError from "../shared/LoadError.svelte";
   import LoadingState from "../shared/LoadingState.svelte";
-  import { settingsPanels } from "./settingsPanels.js";
+  import { movedSettingsPanels, settingsPanels } from "./settingsPanels.js";
 
+  let terminal: TerminalSettings | undefined = $state();
   let authTokenInput: string = $state("");
-  let active = $derived(router.params.panel ?? "appearance");
+  let active = $derived(movedSettingsPanels.get(router.params.panel ?? "") ?? router.params.panel ?? "appearance");
   let searchQuery = $state("");
   let pageElement: HTMLElement;
   const panels = $derived(settingsPanels());
@@ -115,7 +118,7 @@
   bind:this={pageElement}
 >
   {#if settings.loading || !settings.loaded || settings.needsAuth || settings.error}
-    <div class="settings-standalone">
+    <div class="settings-standalone" {@attach overlayScrollbars({ axis: "y" })}>
       <div class="settings-header">
         <h2 class="settings-title">{m.settings_title()}</h2>
       </div>
@@ -202,18 +205,20 @@
             <SettingsSection title={meta.title} description={meta.description}>
               {#if meta.id === "appearance"}
                 <AppearanceSettings />
-              {:else if meta.id === "language"}
-                <LanguageSettings />
-              {:else if meta.id === "date-ranges"}
-                <DateRangeSettings />
-              {:else if meta.id === "terminal"}
-                <TerminalSettings />
+              {:else if meta.id === "general"}
+                <div class="panel-stack">
+                  <LanguageSettings beforeChange={() => terminal?.handOffDraft()} />
+                  <DateRangeSettings />
+                  <TerminalSettings bind:this={terminal} />
+                </div>
               {:else if meta.id === "agent-directories"}
                 <AgentDirSettings />
+              {:else if meta.id === "sync"}
+                <SyncSettings />
               {:else if meta.id === "tool-result-images"}
                 <!-- What ingestion keeps from new tool results, then the
                      cleanup of images already stored. -->
-                <div class="tool-images-panel">
+                <div class="panel-stack">
                   <ArchiveContentSettings />
                   <ToolImageCleanup />
                 </div>
@@ -284,7 +289,7 @@
     margin: 0;
   }
 
-  .tool-images-panel {
+  .panel-stack {
     display: flex;
     flex-direction: column;
     gap: var(--space-5);
@@ -292,12 +297,6 @@
 
   .settings-panel[hidden] {
     display: none;
-  }
-
-  /* Reserve the scrollbar's width up front so the centered panel does not
-     shift when switching to a panel tall enough to scroll. */
-  .settings-page :global(.kit-settings__scroll) {
-    scrollbar-gutter: stable;
   }
 
   /* Local overrides of kit-ui SettingsLayout: readable nav summaries and

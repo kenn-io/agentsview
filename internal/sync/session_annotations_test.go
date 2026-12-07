@@ -31,14 +31,6 @@ func TestSessionAnnotationWritesDuringSync(t *testing.T) {
 					_, err := engine.UpdateSessionLabels(ctx, "worker", []string{"second"}, []string{"first"})
 					return err
 				}, []string{"second"}, nil, "proj"},
-				{"set parent", func(ctx context.Context, engine *Engine) error {
-					_, err := engine.SetSessionExternalParent(ctx, "worker", "manager")
-					return err
-				}, []string{"second"}, new("manager"), "proj"},
-				{"clear parent", func(ctx context.Context, engine *Engine) error {
-					_, err := engine.ClearSessionExternalParent(ctx, "worker")
-					return err
-				}, []string{"second"}, nil, "proj"},
 				{"assign project", func(ctx context.Context, engine *Engine) error {
 					_, err := engine.AssignSessionProject(ctx, "worker", "assigned")
 					return err
@@ -87,10 +79,6 @@ func TestSessionAnnotationWritesDuringSync(t *testing.T) {
 							labels = []string{"first"}
 						}
 						_, err := fx.db.SetSessionLabels(t.Context(), "worker", labels)
-						require.NoError(t, err)
-					}
-					if tc.name == "clear parent" {
-						_, err := fx.db.SetSessionExternalParent(t.Context(), "worker", "manager")
 						require.NoError(t, err)
 					}
 					if tc.name == "clear project" {
@@ -153,6 +141,7 @@ func TestSessionAnnotationWritesDuringSync(t *testing.T) {
 }
 
 func TestSessionAnnotationWritesEmitOnlyOnChange(t *testing.T) {
+	t.Parallel()
 	fx := newEngineFixture(t)
 	emitter := &fakeEmitter{}
 	fx.engineWithEmitter(t.Context(), emitter)
@@ -187,17 +176,4 @@ func TestSessionAnnotationWritesEmitOnlyOnChange(t *testing.T) {
 	_, err = fx.engine.SetSessionLabels(ctx, "not-synced", []string{"ticket=A"})
 	require.NoError(t, err)
 	expectEmits(t, 0, "labeling a session that has not synced")
-
-	_, err = fx.engine.SetSessionExternalParent(ctx, "worker", "manager")
-	require.NoError(t, err)
-	expectEmits(t, 1, "applying a parent link")
-	_, err = fx.engine.SetSessionExternalParent(ctx, "worker", "manager")
-	require.NoError(t, err)
-	expectEmits(t, 0, "re-recording the same parent link")
-	_, err = fx.engine.SetSessionExternalParent(ctx, "pending", "manager")
-	require.NoError(t, err)
-	expectEmits(t, 0, "linking a session that has not synced")
-	_, err = fx.engine.ClearSessionExternalParent(ctx, "worker")
-	require.NoError(t, err)
-	expectEmits(t, 1, "clearing an applied parent link")
 }

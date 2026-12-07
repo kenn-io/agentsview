@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"path/filepath"
 	"slices"
+	"strings"
 
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
@@ -42,7 +44,7 @@ func (db *DB) migrateRepositoryProjects(ctx context.Context, progress OpenProgre
 			return err
 		}
 		progress.report("Repairing repository project names")
-		if _, err := repairRepositoryProjectsTx(ctx, tx, "", true); err != nil {
+		if _, err := db.repairRepositoryProjectsTx(ctx, tx, "", true); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO stats (key, value)
@@ -55,13 +57,14 @@ func (db *DB) migrateRepositoryProjects(ctx context.Context, progress OpenProgre
 // Cache within a transaction, never across writes or archives. A saved choice
 // prevents later imports or pruning from changing an established name.
 type repositoryProjectResolver struct {
+	db       *DB
 	tx       *sql.Tx
 	hasNames bool
 	names    map[string]repositoryProjectName
 	mappings map[string][]WorktreeProjectMapping
 }
 
-func newRepositoryProjectResolver(ctx context.Context, tx *sql.Tx) (*repositoryProjectResolver, error) {
+func (db *DB) newRepositoryProjectResolver(ctx context.Context, tx *sql.Tx) (*repositoryProjectResolver, error) {
 	var hasNames bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
 		SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'repository_project_names'
@@ -69,7 +72,7 @@ func newRepositoryProjectResolver(ctx context.Context, tx *sql.Tx) (*repositoryP
 		return nil, err
 	}
 	return &repositoryProjectResolver{
-		tx: tx, hasNames: hasNames,
+		db: db, tx: tx, hasNames: hasNames,
 		names: map[string]repositoryProjectName{}, mappings: map[string][]WorktreeProjectMapping{},
 	}, nil
 }
@@ -91,8 +94,9 @@ func (r *repositoryProjectResolver) name(ctx context.Context, remote string) (re
 		}
 	}
 	base := parser.NormalizeName(path.Base(remote))
-	rows, err := r.tx.QueryContext(ctx, `SELECT DISTINCT project, repository_path, worktree_relationship, recorded_git_remote
-		FROM session_project_identity_snapshots WHERE normalized_remote = ? AND remote_resolution = 'resolved'`, remote)
+	rows, err := r.tx.QueryContext(ctx, `SELECT DISTINCT snap.project, snap.repository_path, snap.worktree_relationship, snap.recorded_git_remote, s.agent, COALESCE(s.file_path, '')
+		FROM session_project_identity_snapshots snap JOIN sessions s ON s.id = snap.session_id
+		WHERE snap.normalized_remote = ? AND snap.remote_resolution = 'resolved'`, remote)
 	if err != nil {
 		return name, err
 	}
@@ -100,10 +104,13 @@ func (r *repositoryProjectResolver) name(ctx context.Context, remote string) (re
 	aliases := map[string]bool{}
 	exact := false
 	for rows.Next() {
-		var project, root, recorded string
+		var project, root, recorded, agent, sourcePath string
 		var relationship export.WorktreeRelationship
-		if err := rows.Scan(&project, &root, &relationship, &recorded); err != nil {
+		if err := rows.Scan(&project, &root, &relationship, &recorded, &agent, &sourcePath); err != nil {
 			return name, err
+		}
+		if codexProjectIsSourceLabel(agent, sourcePath, project) {
+			continue
 		}
 		if recorded != "" {
 			if sourceRemote, ok := export.NormalizeGitRemote(recorded); !ok || sourceRemote != remote {
@@ -136,11 +143,31 @@ func (r *repositoryProjectResolver) name(ctx context.Context, remote string) (re
 
 type repositoryProjectCandidate struct {
 	worktreeMappingSessionUpdate
-	remote string
+	remote, agent, sourcePath string
+}
+
+func codexProjectIsSourceLabel(agent, sourcePath, project string) bool {
+	if agent != string(parser.AgentCodex) || project == "" {
+		return false
+	}
+	sourcePath = strings.ReplaceAll(sourcePath, `\`, "/")
+	marker := strings.LastIndex(sourcePath, "/.codex-run-v1-")
+	if marker < 0 {
+		return false
+	}
+	root := sourcePath[:marker]
+	if project != "." {
+		suffix := "/" + project
+		if !strings.HasSuffix(root, suffix) {
+			return false
+		}
+		root = strings.TrimSuffix(root, suffix) + "/"
+	}
+	return parser.CodexSourceLabel(filepath.FromSlash(root), filepath.FromSlash(sourcePath)) == project
 }
 
 func repositoryProjectCandidates(ctx context.Context, tx *sql.Tx, sessionID, project string) ([]repositoryProjectCandidate, error) {
-	query := `SELECT s.id, s.machine, s.cwd, s.project, snap.recorded_git_remote
+	query := `SELECT s.id, s.machine, s.cwd, s.project, snap.recorded_git_remote, s.agent, COALESCE(s.file_path, '')
 		FROM sessions s JOIN session_project_identity_snapshots snap ON snap.session_id = s.id
 		WHERE s.deleted_at IS NULL AND s.project = snap.project
 		AND snap.recorded_git_remote != ''
@@ -164,7 +191,7 @@ func repositoryProjectCandidates(ctx context.Context, tx *sql.Tx, sessionID, pro
 	for rows.Next() {
 		var c repositoryProjectCandidate
 		var raw string
-		if err := rows.Scan(&c.id, &c.machine, &c.cwd, &c.currentProject, &raw); err != nil {
+		if err := rows.Scan(&c.id, &c.machine, &c.cwd, &c.currentProject, &raw, &c.agent, &c.sourcePath); err != nil {
 			return nil, err
 		}
 		// Producer evidence wins over a possibly unrelated repository on the
@@ -178,10 +205,13 @@ func repositoryProjectCandidates(ctx context.Context, tx *sql.Tx, sessionID, pro
 }
 
 func (r *repositoryProjectResolver) resolve(ctx context.Context, c repositoryProjectCandidate) (repositoryProjectName, bool, error) {
+	if codexProjectIsSourceLabel(c.agent, c.sourcePath, c.currentProject) {
+		return repositoryProjectName{}, false, nil
+	}
 	mappings, ok := r.mappings[c.machine]
 	if !ok {
 		var err error
-		mappings, err = loadActiveWorktreeMappingsTx(ctx, r.tx, c.machine)
+		mappings, err = r.db.loadActiveWorktreeMappings(ctx, r.tx, c.machine)
 		if err != nil {
 			return repositoryProjectName{}, false, err
 		}
@@ -212,7 +242,7 @@ func (r *repositoryProjectResolver) apply(ctx context.Context, c repositoryProje
 // Resolve the effective label before publishing aggregate evidence. Snapshot
 // reconciliation must see both the final session project and the new remote
 // observation, especially when repairing older root-only evidence.
-func attributeRepositoryObservationTx(ctx context.Context, tx *sql.Tx, obs export.ProjectIdentityObservation, sourceProject string) (export.ProjectIdentityObservation, error) {
+func (db *DB) attributeRepositoryObservationTx(ctx context.Context, tx *sql.Tx, obs export.ProjectIdentityObservation, sourceProject string) (export.ProjectIdentityObservation, error) {
 	if !obs.SourceRecorded || obs.SessionID == "" || obs.Project != sourceProject ||
 		obs.WorktreeRelationship != export.WorktreeUnknown {
 		return obs, nil
@@ -222,19 +252,19 @@ func attributeRepositoryObservationTx(ctx context.Context, tx *sql.Tx, obs expor
 		return obs, nil
 	}
 	c := repositoryProjectCandidate{remote: remote}
-	err := tx.QueryRowContext(ctx, `SELECT s.id, s.machine, s.cwd, s.project FROM sessions s
+	err := tx.QueryRowContext(ctx, `SELECT s.id, s.machine, s.cwd, s.project, s.agent, COALESCE(s.file_path, '') FROM sessions s
 		WHERE s.id = ? AND s.project = ? AND s.deleted_at IS NULL
 		AND NOT EXISTS (SELECT 1 FROM session_project_identity_snapshots snap
 			WHERE snap.session_id = s.id AND snap.worktree_relationship NOT IN ('', 'unknown'))
 		AND NOT EXISTS (SELECT 1 FROM session_project_assignments a WHERE a.session_id = s.id)`,
-		obs.SessionID, sourceProject).Scan(&c.id, &c.machine, &c.cwd, &c.currentProject)
+		obs.SessionID, sourceProject).Scan(&c.id, &c.machine, &c.cwd, &c.currentProject, &c.agent, &c.sourcePath)
 	if errors.Is(err, sql.ErrNoRows) {
 		return obs, nil
 	}
 	if err != nil {
 		return obs, err
 	}
-	r, err := newRepositoryProjectResolver(ctx, tx)
+	r, err := db.newRepositoryProjectResolver(ctx, tx)
 	if err != nil {
 		return obs, err
 	}
@@ -250,7 +280,7 @@ func attributeRepositoryObservationTx(ctx context.Context, tx *sql.Tx, obs expor
 }
 
 // Restore automatic attribution after clearing an explicit assignment.
-func applyRecordedRepositoryProjectTx(ctx context.Context, tx *sql.Tx, sessionID string) error {
+func (db *DB) applyRecordedRepositoryProjectTx(ctx context.Context, tx *sql.Tx, sessionID string) error {
 	if sessionID == "" {
 		return nil
 	}
@@ -258,7 +288,7 @@ func applyRecordedRepositoryProjectTx(ctx context.Context, tx *sql.Tx, sessionID
 	if err != nil || len(candidates) == 0 {
 		return err
 	}
-	r, err := newRepositoryProjectResolver(ctx, tx)
+	r, err := db.newRepositoryProjectResolver(ctx, tx)
 	if err != nil {
 		return err
 	}
@@ -290,7 +320,7 @@ func (db *DB) PreviewRepositoryProjects(ctx context.Context, project string) (Re
 		return RepositoryProjectRepair{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	return repairRepositoryProjectsTx(ctx, tx, project, false)
+	return db.repairRepositoryProjectsTx(ctx, tx, project, false)
 }
 
 // RepairRepositoryProjects changes project metadata atomically, keeping
@@ -306,7 +336,7 @@ func (db *DB) RepairRepositoryProjects(ctx context.Context, project string) (Rep
 		return RepositoryProjectRepair{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	report, err := repairRepositoryProjectsTx(ctx, tx, project, true)
+	report, err := db.repairRepositoryProjectsTx(ctx, tx, project, true)
 	if err != nil {
 		return RepositoryProjectRepair{}, fmt.Errorf("repairing repository projects: %w", err)
 	}
@@ -316,13 +346,13 @@ func (db *DB) RepairRepositoryProjects(ctx context.Context, project string) (Rep
 	return report, nil
 }
 
-func repairRepositoryProjectsTx(ctx context.Context, tx *sql.Tx, project string, apply bool) (RepositoryProjectRepair, error) {
+func (db *DB) repairRepositoryProjectsTx(ctx context.Context, tx *sql.Tx, project string, apply bool) (RepositoryProjectRepair, error) {
 	report := RepositoryProjectRepair{Changes: []RepositoryProjectChange{}}
 	candidates, err := repositoryProjectCandidates(ctx, tx, "", project)
 	if err != nil {
 		return report, err
 	}
-	r, err := newRepositoryProjectResolver(ctx, tx)
+	r, err := db.newRepositoryProjectResolver(ctx, tx)
 	if err != nil {
 		return report, err
 	}

@@ -376,3 +376,125 @@ func TestPGActivityReportKeptJournalRecreated(t *testing.T) {
 	ensureUsageChangeJournalPG(t.Context(), syncer.pg)
 	require.Empty(t, pgKeptBuild(t, store, f, q, true).Sessions)
 }
+
+func TestPGActivityReportKeptSpawnEdgeChangesLauncher(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	local, syncer, store := newUsageJournalFixture(t)
+	pgKeptSession(t, local, "parent", "project-a", "2026-06-12")
+	pgKeptSession(t, local, "owner", "project-b", "2026-06-12")
+	pgKeptSession(t, local, "child", "project-b", "2026-06-14")
+	_, err := local.SetSessionExternalParent(ctx, "child", "parent")
+	require.NoError(t, err)
+	pgKeptPush(t, syncer, false)
+	_, err = syncer.pg.ExecContext(ctx, `DROP FUNCTION mark_activity_spawn() CASCADE; UPDATE sync_metadata SET value='3' WHERE key='usage_change_journal_version'`)
+	require.NoError(t, err)
+	require.NoError(t, EnsureSchema(ctx, syncer.pg, syncer.schema))
+	q, f := pgDayQuery(t, "2026-06-14", "UTC"), db.AnalyticsFilter{Timezone: "UTC", Project: "project-a"}
+	assert.Equal(t, 1, pgKeptBuild(t, store, f, q, true).Report.InteractivePeak.Agents)
+	pgKeptBuild(t, store, f, q, false)
+	_, err = syncer.pg.ExecContext(ctx, `INSERT INTO tool_calls (session_id, tool_name, category, message_ordinal, subagent_session_id) VALUES ('owner', 'Task', 'Task', 0, 'child')`)
+	require.NoError(t, err)
+	assert.Zero(t, pgKeptBuild(t, store, f, q, true).Report.InteractivePeak.Agents)
+	_, err = syncer.pg.ExecContext(ctx, `UPDATE tool_calls SET subagent_session_id = 'parent' WHERE session_id = 'owner'`)
+	require.NoError(t, err)
+	assert.Equal(t, 1, pgKeptBuild(t, store, f, q, true).Report.InteractivePeak.Agents)
+	_, err = syncer.pg.ExecContext(ctx, `UPDATE tool_calls SET subagent_session_id = 'child' WHERE session_id = 'owner'`)
+	require.NoError(t, err)
+	assert.Zero(t, pgKeptBuild(t, store, f, q, true).Report.InteractivePeak.Agents)
+	_, err = syncer.pg.ExecContext(ctx, `DELETE FROM tool_calls WHERE session_id = 'owner' AND subagent_session_id = 'child'`)
+	require.NoError(t, err)
+	assert.Equal(t, 1, pgKeptBuild(t, store, f, q, true).Report.InteractivePeak.Agents)
+}
+
+func TestPGActivityReportKeptLauncherChange(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	local, syncer, store := newUsageJournalFixture(t)
+	pgKeptSession(t, local, "parent", "project-a", "2026-06-12")
+	pgKeptSession(t, local, "child", "project-b", "2026-06-14")
+	pgKeptPush(t, syncer, false)
+	q, f := pgDayQuery(t, "2026-06-14", "UTC"), db.AnalyticsFilter{Timezone: "UTC", Project: "project-a"}
+	assert.Zero(t, pgKeptBuild(t, store, f, q, true).Report.Peak.Agents)
+	pgKeptBuild(t, store, f, q, false)
+	_, err := local.SetSessionExternalParent(ctx, "child", "parent")
+	require.NoError(t, err)
+	pgKeptPush(t, syncer, false)
+	assert.Equal(t, 1, pgKeptBuild(t, store, f, q, true).Report.InteractivePeak.Agents)
+	pgKeptBuild(t, store, f, q, false)
+	parent, err := local.GetSession(ctx, "parent")
+	require.NoError(t, err)
+	parent.IsAutomated = true
+	require.NoError(t, local.UpsertSession(ctx, *parent))
+	require.NoError(t, local.BumpLocalModifiedAt(ctx, parent.ID))
+	pgKeptPush(t, syncer, false)
+	automated := pgKeptBuild(t, store, f, q, true)
+	assert.Zero(t, automated.Report.InteractivePeak.Agents)
+	store.runtimeState().activityKept.DeleteSlots(func(string) bool { return true })
+	store.runtimeState().activityInputs.DeleteSlots(func(string) bool { return true })
+	requirePGKeptEqual(t, automated, pgKeptBuild(t, store, f, q, true))
+	parent.IsAutomated = false
+	require.NoError(t, local.UpsertSession(ctx, *parent))
+	require.NoError(t, local.BumpLocalModifiedAt(ctx, parent.ID))
+	pgKeptPush(t, syncer, false)
+	assert.Equal(t, 1, pgKeptBuild(t, store, f, q, true).Report.InteractivePeak.Agents)
+	_, err = local.ClearSessionExternalParent(ctx, "child")
+	require.NoError(t, err)
+	pgKeptPush(t, syncer, false)
+	cleared := pgKeptBuild(t, store, f, q, true)
+	assert.Zero(t, cleared.Report.InteractivePeak.Agents)
+	store.runtimeState().activityKept.DeleteSlots(func(string) bool { return true })
+	store.runtimeState().activityInputs.DeleteSlots(func(string) bool { return true })
+	requirePGKeptEqual(t, cleared, pgKeptBuild(t, store, f, q, true))
+}
+
+func TestPGPushedTranscriptReferenceKeepsLauncherLinkedWorker(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	local, syncer, store := newUsageJournalFixture(t)
+	// The launcher runs on an earlier day, so the day's peak counts only
+	// the worker it launched.
+	pgKeptSession(t, local, "launcher", "project-a", "2026-06-12")
+	pgKeptSession(t, local, "worker", "project-b", "2026-06-14")
+	require.NoError(t, local.UpsertSession(ctx, db.Session{
+		ID: "bot", Project: "project-b", Machine: "test-machine", Agent: "claude", IsAutomated: true,
+		CreatedAt: "2026-06-14T10:00:00Z", StartedAt: new("2026-06-14T10:00:00Z"), MessageCount: 1,
+	}))
+	for _, id := range []string{"worker", "bot"} {
+		_, err := local.SetSessionExternalParent(ctx, id, "launcher")
+		require.NoError(t, err)
+	}
+	// A transcript pushed from another archive names both workers in tool
+	// calls. The references do not show that the transcript launched them.
+	_, err := local.ApplySessionPush(ctx,
+		db.SessionPushReceipt{SessionID: "pushed", SourceOrigin: "push-0123456789abcdef0123456789abcdef", PayloadHash: "fixture"},
+		db.SessionBatchWrite{
+			Session: db.Session{ID: "pushed", Project: "project-b", Agent: "claude", CreatedAt: "2026-06-14T10:00:00Z", StartedAt: new("2026-06-14T10:00:00Z"), MessageCount: 1, UserMessageCount: 1},
+			Messages: []db.Message{{SessionID: "pushed", Ordinal: 0, Role: "assistant", Content: "delegated", Timestamp: "2026-06-14T10:00:00Z",
+				ToolCalls: []db.ToolCall{
+					{SessionID: "pushed", ToolName: "Task", Category: "Task", SubagentSessionID: "worker"},
+					{SessionID: "pushed", ToolName: "Task", Category: "Task", SubagentSessionID: "bot"},
+				}}},
+			ReplaceMessages: true,
+		})
+	require.NoError(t, err)
+	pgKeptPush(t, syncer, false)
+
+	q, f := pgDayQuery(t, "2026-06-14", "UTC"), db.AnalyticsFilter{Timezone: "UTC", Project: "project-a"}
+	assert.Equal(t, 1, pgKeptBuild(t, store, f, q, true).Report.InteractivePeak.Agents,
+		"the launcher still counts the worker it launched")
+	sidebarIDs := func(index db.SidebarSessionIndex) []string {
+		var ids []string
+		for _, row := range index.Sessions {
+			ids = append(ids, row.ID)
+		}
+		return ids
+	}
+	filter := db.SessionFilter{ExcludeAutomated: true}
+	sqlite, err := local.GetSidebarSessionIndex(ctx, filter)
+	require.NoError(t, err)
+	require.Contains(t, sidebarIDs(sqlite), "bot", "SQLite keeps the launched worker under its launcher")
+	replica, err := store.GetSidebarSessionIndex(ctx, filter)
+	require.NoError(t, err)
+	assert.Contains(t, sidebarIDs(replica), "bot", "the replica must match SQLite")
+}

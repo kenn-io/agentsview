@@ -44,6 +44,10 @@ func ConvertSessionContext(
 		FileInode:         int64Ptr(parsed.File.Inode),
 		FileDevice:        int64Ptr(parsed.File.Device),
 		FileHash:          stringPtr(parsed.File.Hash),
+		LaunchedRuns:      slices.Clone(parsed.LaunchedRuns),
+	}
+	if parsed.Agent == parser.AgentClaude || parsed.Agent == parser.AgentCodex {
+		session.StartCwd = parsed.StartCwd
 	}
 	db.ApplyParsedSessionIdentity(&session, parsed)
 	if parsed.FirstMessage != "" {
@@ -294,7 +298,7 @@ func ConvertToolResultsContext(
 		results[i] = db.ToolResult{
 			ToolUseID: result.ToolUseID, ContentLength: result.ContentLength,
 			Source: result.Source, Status: result.Status,
-			ContentRaw: result.ContentRaw,
+			ContentRaw: result.ContentRaw, ContentText: result.ContentText,
 		}
 	}
 	return results, ctx.Err()

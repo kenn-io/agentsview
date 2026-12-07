@@ -7,7 +7,10 @@ import (
 	"strings"
 )
 
-const searchTierMatches = 1 << 16
+// searchTierMatches is a package variable so serial unit tests can exercise
+// tier boundaries on small fixtures. Tests overriding it must not call
+// t.Parallel().
+var searchTierMatches = 1 << 16
 
 // searchTierFloor returns the lowest rowid of the newest searchTierMatches
 // eligible matches when older ones exist. Smaller result sets keep one tier.

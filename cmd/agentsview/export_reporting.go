@@ -7,6 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
@@ -78,7 +79,7 @@ func newExportHourCommand(deps exportReportingDeps) *cobra.Command {
 				return fmt.Errorf("reporting hour %q is unavailable", args[0])
 			}
 			return writeCanonicalReportingDocument(
-				cmd, day.Hours[index],
+				cmd, day.Hours[index], database,
 			)
 		},
 	}
@@ -86,7 +87,7 @@ func newExportHourCommand(deps exportReportingDeps) *cobra.Command {
 	schemaVersion = bindReportingSchemaVersion(command)
 	projectKeys = bindReportingProjectKeys(command)
 	bucket = bindReportingBucket(command)
-	byMachine = command.Flags().Bool("by-machine", false, "Include snapshots by originating machine (schemas 5 and 6)")
+	byMachine = command.Flags().Bool("by-machine", false, "Include snapshots by originating machine (schemas 5 through 8)")
 	return command
 }
 
@@ -131,14 +132,14 @@ func newExportDayCommand(deps exportReportingDeps) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return writeCanonicalReportingDocument(cmd, day)
+			return writeCanonicalReportingDocument(cmd, day, database)
 		},
 	}
 	profile = bindExportProfile(command)
 	schemaVersion = bindReportingSchemaVersion(command)
 	projectKeys = bindReportingProjectKeys(command)
 	bucket = bindReportingBucket(command)
-	byMachine = command.Flags().Bool("by-machine", false, "Include snapshots by originating machine (schemas 5 and 6)")
+	byMachine = command.Flags().Bool("by-machine", false, "Include snapshots by originating machine (schemas 5 through 8)")
 	return command
 }
 
@@ -215,14 +216,14 @@ func newExportDigestCommand(deps exportReportingDeps) *cobra.Command {
 			if export.IsJointReportingSchema(*schemaVersion) {
 				digest.BucketSeconds = int(duration / time.Second)
 			}
-			return writeCanonicalReportingDocument(cmd, digest)
+			return writeCanonicalReportingDocument(cmd, digest, database)
 		},
 	}
 	profile = bindExportProfile(command)
 	schemaVersion = bindReportingSchemaVersion(command)
 	projectKeys = bindReportingProjectKeys(command)
 	bucket = bindReportingBucket(command)
-	byMachine = command.Flags().Bool("by-machine", false, "Include snapshots by originating machine (schemas 5 and 6)")
+	byMachine = command.Flags().Bool("by-machine", false, "Include snapshots by originating machine (schemas 5 through 8)")
 	command.Flags().StringVar(
 		&fromValue, "from", "", "First UTC date (YYYY-MM-DD)",
 	)
@@ -238,7 +239,7 @@ func bindReportingSchemaVersion(command *cobra.Command) *int {
 		version,
 		"schema-version",
 		export.ReportingSchemaVersion,
-		fmt.Sprintf("Reporting export schema version (%d, %d, or %d)", export.ReportingSchemaVersion, export.ReportingJointSchemaVersion, export.ReportingAccountSchemaVersion),
+		fmt.Sprintf("Reporting export schema version (%d, %d, %d, %d, or %d)", export.ReportingSchemaVersion, export.ReportingJointSchemaVersion, export.ReportingAccountSchemaVersion, export.ReportingCursorSchemaVersion, export.ReportingTouchSchemaVersion),
 	)
 	return version
 }
@@ -246,7 +247,7 @@ func bindReportingSchemaVersion(command *cobra.Command) *int {
 func bindReportingProjectKeys(command *cobra.Command) *[]string {
 	keys := new([]string)
 	command.Flags().StringArrayVar(keys, "project-key", nil,
-		"Limit the complete export to an archive project key (repeatable; schema 5)")
+		"Limit the complete export to an archive project key (repeatable; schemas 5 through 8)")
 	return keys
 }
 
@@ -276,13 +277,14 @@ func openReportingExportDB(
 		return nil, func() {}, err
 	}
 	applyEmptyCatalogPricing(database, appConfig.CustomModelPricing)
+	database.SetReportingMachine(appConfig.ReportingMachineID)
 	return database, func() {
 		_ = database.Close()
 	}, nil
 }
 
 func writeCanonicalReportingDocument(
-	cmd *cobra.Command, document any,
+	cmd *cobra.Command, document any, database *db.DB,
 ) error {
 	canonical, err := export.MarshalCanonical(document)
 	if err != nil {
@@ -291,6 +293,9 @@ func writeCanonicalReportingDocument(
 	canonical = append(canonical, '\n')
 	if _, err := cmd.OutOrStdout().Write(canonical); err != nil {
 		return fmt.Errorf("write reporting export: %w", err)
+	}
+	if database.NeedsResync() {
+		fmt.Fprintln(cmd.ErrOrStderr(), apiclient.ArchiveStaleWarning)
 	}
 	return nil
 }

@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -264,7 +263,7 @@ func (d *DB) CopyOrphanedDataFromExcluding(
 		}
 		if !d.usageOnlyStorage() {
 			for _, id := range ids {
-				if err := refreshSessionPromptPRLinksTx(tx, id); err != nil {
+				if err := refreshSessionPromptPRLinksTx(ctx, tx, id); err != nil {
 					return nil, fmt.Errorf("refreshing orphaned prompt PR links: %w", err)
 				}
 			}
@@ -436,7 +435,7 @@ func (d *DB) CopyTrashedDataFrom(ctx context.Context, sourcePath string) ([]stri
 	}
 	if !d.usageOnlyStorage() {
 		for _, id := range ids {
-			if err := refreshSessionPromptPRLinksTx(tx, id); err != nil {
+			if err := refreshSessionPromptPRLinksTx(ctx, tx, id); err != nil {
 				return nil, fmt.Errorf("refreshing trashed prompt PR links: %w", err)
 			}
 		}
@@ -500,6 +499,7 @@ func copiedSessionIDs(ctx context.Context, queryer interface {
 // floors across the temp-database resync swap. Transient bookkeeping such as
 // last_sync_* timestamps is deliberately left behind so the rebuilt DB reports
 // its own sync times.
+// Immutable session push receipts survive independently of retained sessions.
 func (d *DB) CopySyncStateFrom(ctx context.Context, sourcePath string) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -537,6 +537,7 @@ func (d *DB) CopySyncStateFrom(ctx context.Context, sourcePath string) error {
 			   OR key LIKE 'pg\_full\_push\_run\_v1:%' ESCAPE '\'
 			   OR key = 'pg_push_state_saved_v1'
 			   OR key LIKE 'pg\_push\_state\_saved\_v1:%' ESCAPE '\'
+			   OR key LIKE 'cursor\_attribution\_pending\_v1:%' ESCAPE '\'
 			   OR key LIKE 'artifact\_%' ESCAPE '\'
 			   OR key LIKE 'machine\_label:%' ESCAPE '\'
 			   OR key LIKE 'machine\_alias:%' ESCAPE '\'
@@ -1181,7 +1182,34 @@ func (d *DB) CopyCommitTrailersFrom(ctx context.Context, sourcePath string) erro
 		return err
 	}
 	if hasTrailers {
-		if _, err := conn.ExecContext(ctx, `INSERT OR IGNORE INTO commit_trailers SELECT * FROM old_db.commit_trailers`); err != nil {
+		colRows, err := conn.QueryContext(ctx, `SELECT name FROM pragma_table_info('commit_trailers', 'old_db')`)
+		if err != nil {
+			return fmt.Errorf("inspecting commit trailers columns: %w", err)
+		}
+		defer colRows.Close()
+		hasOrigin := false
+		for colRows.Next() {
+			var name string
+			if err := colRows.Scan(&name); err != nil {
+				return fmt.Errorf("scanning commit trailers column: %w", err)
+			}
+			switch name {
+			case "session_id", "sha", "branch", "subject", "repository", "committed_at", "project":
+			case "origin":
+				hasOrigin = true
+			default:
+				return fmt.Errorf("copying commit trailers: unsupported column %q", name)
+			}
+		}
+		if err := colRows.Err(); err != nil {
+			return fmt.Errorf("reading commit trailers columns: %w", err)
+		}
+		colRows.Close()
+		originExpr := "''"
+		if hasOrigin {
+			originExpr = "origin"
+		}
+		if _, err := conn.ExecContext(ctx, `INSERT OR IGNORE INTO commit_trailers (session_id,sha,branch,subject,repository,origin,committed_at,project) SELECT session_id,sha,branch,subject,repository,`+originExpr+`,committed_at,project FROM old_db.commit_trailers WHERE length(sha) IN (40,64) AND sha NOT GLOB '*[^0-9a-f]*'`); err != nil {
 			return fmt.Errorf("copying commit trailers: %w", err)
 		}
 	}
@@ -1303,21 +1331,6 @@ func (d *DB) CopyExcludedSessionsFrom(
 			}
 		}
 	}
-	if d.ArchiveContent() == config.ArchiveContentFull {
-		var hasLinks bool
-		if err := conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM old_db.sqlite_master WHERE type='table' AND name='commit_links')`).Scan(&hasLinks); err != nil {
-			return err
-		}
-		if hasLinks {
-			if _, err := conn.ExecContext(ctx, `INSERT OR IGNORE INTO commit_links
-    (session_id,sha,branch,subject,repository,message_ordinal,call_index,tool_use_id,committed_at,project)
-    SELECT l.session_id,l.sha,l.branch,l.subject,l.repository,l.message_ordinal,l.call_index,l.tool_use_id,l.committed_at,l.project
-    FROM old_db.commit_links l WHERE NOT EXISTS (SELECT 1 FROM old_db.sessions s WHERE s.id=l.session_id)`); err != nil {
-				return fmt.Errorf("copying excluded commit links: %w", err)
-			}
-		}
-	}
-
 	return nil
 }
 
@@ -1534,6 +1547,20 @@ func (d *DB) CopySessionMetadataFrom(
 		}
 		if _, err := applySessionExternalParents(ctx, tx); err != nil {
 			return err
+		}
+	}
+	// A reparsed worker whose spawner is gone has no spawn edge left to link
+	// it, so it keeps the spawn record and subagent role the old archive held.
+	if oldDBHasColumn(ctx, tx, "sessions", "spawn_linked") {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE main.sessions
+			SET spawn_linked = 1,
+				relationship_type = IIF(COALESCE(relationship_type, '') = ''
+					AND COALESCE(parent_session_id, '') = ''
+					AND parser_relationship_type = 'subagent', 'subagent', relationship_type)
+			WHERE spawn_linked = 0
+			  AND id IN (SELECT id FROM old_db.sessions WHERE spawn_linked = 1)`); err != nil {
+			return fmt.Errorf("copying session spawn records: %w", err)
 		}
 	}
 
@@ -1753,6 +1780,10 @@ func (d *DB) CopySessionMetadataFrom(
 		if oldDBHasColumn(ctx, tx, "cursor_usage_events", "account_user_id") {
 			accountID, polledAt = "account_user_id", "account_polled_at"
 		}
+		conversationID := "''"
+		if oldDBHasColumn(ctx, tx, "cursor_usage_events", "conversation_id") {
+			conversationID = "conversation_id"
+		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO main.cursor_usage_events (
 				agent,
@@ -1760,14 +1791,14 @@ func (d *DB) CopySessionMetadataFrom(
 				input_tokens, output_tokens,
 				cache_write_tokens, cache_read_tokens,
 				charged_microdollars, cursor_token_fee_microdollars,
-				user_id, user_email, is_headless, dedup_key, account_user_id, account_polled_at
+				user_id, user_email, is_headless, dedup_key, account_user_id, account_polled_at, conversation_id
 			)
 			SELECT `+agentColumn+`,
 				occurred_at, model, kind,
 				input_tokens, output_tokens,
 				cache_write_tokens, cache_read_tokens,
 				charged_microdollars, cursor_token_fee_microdollars,
-				user_id, user_email, is_headless, dedup_key, `+accountID+`, `+polledAt+`
+				user_id, user_email, is_headless, dedup_key, `+accountID+`, `+polledAt+`, `+conversationID+`
 			FROM old_db.cursor_usage_events
 			ORDER BY occurred_at, id`); err != nil {
 			return fmt.Errorf("copying cursor usage events: %w", err)
@@ -1804,6 +1835,7 @@ func (d *DB) CopySessionMetadataFrom(
 				'conversation_publication_revision',
 				'conversation_pruned_revision',
 				'conversation_prune_mark',
+				'conversation_churn_scan',
 				'conversation_usage_revision',
 				'conversation_tool_revision',
 				'worktree_mapping_publication_revision'
@@ -2154,6 +2186,10 @@ func (d *DB) CopySessionMetadataFrom(
 		if oldDBHasColumn(ctx, tx, "worktree_project_mappings", "layout") {
 			layoutSelect = "layout"
 		}
+		patternSelect := "''"
+		if oldDBHasColumn(ctx, tx, "worktree_project_mappings", "pattern") {
+			patternSelect = "pattern"
+		}
 		originalProjectSelect := "''"
 		if oldDBHasColumn(ctx, tx, "worktree_project_mappings", "original_project") {
 			originalProjectSelect = "original_project"
@@ -2171,16 +2207,17 @@ func (d *DB) CopySessionMetadataFrom(
 		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO main.worktree_project_mappings
-				(machine, path_prefix, layout, project, original_project,
+				(machine, path_prefix, layout, project, pattern, original_project,
 				 enabled, created_at, updated_at)
 			SELECT machine, replace(path_prefix, char(92), '/'),
-				`+layoutSelect+`, project,
+				`+layoutSelect+`, project, `+patternSelect+`,
 				`+originalProjectSelect+`, enabled, created_at, updated_at
 			FROM old_db.worktree_project_mappings
 			WHERE true
 			ON CONFLICT(machine, path_prefix) DO UPDATE SET
 				layout = excluded.layout,
 				project = excluded.project,
+				pattern = excluded.pattern,
 				original_project = CASE
 					WHEN worktree_project_mappings.original_project = ''
 						THEN excluded.original_project
@@ -2200,6 +2237,12 @@ func (d *DB) CopySessionMetadataFrom(
 		); err != nil {
 			return fmt.Errorf("clearing copied pin notes: %w", err)
 		}
+	}
+	if err := restoreBranchPushLinksTx(ctx, tx); err != nil {
+		return err
+	}
+	if err := copyRepositoryTouchEvidence(ctx, tx, d.usageOnlyStorage()); err != nil {
+		return fmt.Errorf("copying repository touches: %w", err)
 	}
 	return tx.Commit()
 }
@@ -2240,8 +2283,10 @@ func orphanSessionCols(ctx context.Context, tx *sql.Tx) string {
 	if oldDBHasColumn(ctx, tx, "sessions", "parser_parent_session_id") {
 		cols = append(cols, "parser_parent_session_id")
 	}
-	if oldDBHasColumn(ctx, tx, "sessions", "parser_relationship_type") {
-		cols = append(cols, "parser_relationship_type")
+	for _, c := range []string{"parser_relationship_type", "relationship_inferred", "spawn_linked"} {
+		if oldDBHasColumn(ctx, tx, "sessions", c) {
+			cols = append(cols, c)
+		}
 	}
 	for _, c := range []string{"agent_label", "entrypoint", "session_kind"} {
 		if oldDBHasColumn(ctx, tx, "sessions", c) {
@@ -2281,7 +2326,7 @@ func orphanSessionCols(ctx context.Context, tx *sql.Tx) string {
 		"missing_verification_count",
 		"duplicate_prompt_count", "no_code_context_count",
 		"runaway_tool_loop_count",
-		"cwd", "git_branch", "pr_links", "structured_pr_links", "source_session_id",
+		"cwd", "start_cwd", "git_branch", "pr_links", "structured_pr_links", "source_session_id",
 		"source_version", "group_key", "transcript_fidelity", "parser_malformed_lines",
 		"is_truncated", "last_write_incremental",
 		"termination_status", "transcript_revision",
@@ -2456,6 +2501,13 @@ func copySessionDataForIDs(
 	); err != nil {
 		return fmt.Errorf("copying sessions: %w", err)
 	}
+	if oldDBHasTable(ctx, tx, "branch_pushes") {
+		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO branch_pushes(session_id,repo,branch,call_at,pr_links,attempted_at)
+SELECT copied.id,p.repo,p.branch,p.call_at,p.pr_links,p.attempted_at
+FROM old_db.branch_pushes p JOIN `+tempIDsTable+` copied ON copied.source_id=p.session_id`); err != nil {
+			return fmt.Errorf("copying branch pushes: %w", err)
+		}
+	}
 	if oldDBHasTable(ctx, tx, "archive_session_provenance") {
 		if err := copyAttachedArchiveStateTx(ctx, tx); err != nil {
 			return err
@@ -2485,6 +2537,13 @@ func copySessionDataForIDs(
  SELECT copied.id, state.state_json FROM old_db.codex_fork_state state
  JOIN `+tempIDsTable+` copied ON copied.source_id = state.session_id`); err != nil {
 			return fmt.Errorf("copying Codex fork provenance: %w", err)
+		}
+	}
+	if oldDBHasTable(ctx, tx, "codex_cloud_accounts") {
+		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO codex_cloud_accounts (session_id, account_key)
+ SELECT copied.id, account.account_key FROM old_db.codex_cloud_accounts account
+ JOIN `+tempIDsTable+` copied ON copied.source_id = account.session_id`); err != nil {
+			return fmt.Errorf("copying Codex cloud accounts: %w", err)
 		}
 	}
 	if oldDBHasTable(ctx, tx, "claude_subagent_sources") {
@@ -2690,7 +2749,7 @@ func copySessionDataForIDs(
 		toolCallCols = append(toolCallCols, "call_index")
 		toolCallSelect = append(toolCallSelect, "NULL")
 	}
-	for _, column := range []string{"observed_outcome", "observed_repeat", "sequence_ending"} {
+	for _, column := range []string{"observed_outcome", "observed_repeat", "sequence_ending", "repository_touches"} {
 		toolCallCols = append(toolCallCols, column)
 		if oldDBHasColumn(ctx, tx, "tool_calls", column) {
 			toolCallSelect = append(toolCallSelect, "otc."+column)
@@ -2754,15 +2813,6 @@ func copySessionDataForIDs(
 		}
 	}
 
-	if oldDBHasTable(ctx, tx, "commit_links") {
-		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO commit_links
-   (session_id,sha,branch,subject,repository,message_ordinal,call_index,tool_use_id,committed_at,project)
-   SELECT `+sessionID+`,sha,branch,subject,repository,message_ordinal,call_index,tool_use_id,committed_at,project
-   FROM old_db.commit_links WHERE session_id IN (SELECT source_id FROM `+tempIDsTable+`)`); err != nil {
-			return fmt.Errorf("copying commit links: %w", err)
-		}
-	}
-
 	if oldDBHasTable(ctx, tx, "secret_findings") {
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO secret_findings
@@ -2804,6 +2854,19 @@ func copySessionDataForIDs(
 
 	if err := copyPinnedMessagesForIDs(ctx, tx, tempIDsTable); err != nil {
 		return err
+	}
+	return deriveCopiedPushLinks(ctx, tx, tempIDsTable)
+}
+
+func deriveCopiedPushLinks(ctx context.Context, tx *sql.Tx, tempIDsTable string) error {
+	ids, err := sessionIDsTx(ctx, tx, `id IN (SELECT id FROM `+tempIDsTable+`) AND id IN (SELECT session_id FROM tool_calls WHERE category='Bash' AND input_json LIKE '%git%' AND input_json LIKE '%push%')`)
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if err := refreshSessionCommitLinksTx(contextTransaction{ctx: ctx, tx: tx}, id); err != nil {
+			return fmt.Errorf("deriving copied push links: %w", err)
+		}
 	}
 	return nil
 }

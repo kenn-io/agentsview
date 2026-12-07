@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/stringutil"
 )
@@ -68,7 +69,7 @@ const (
 	// 999-variable limit so binaries built against older SQLite
 	// versions still work.
 	messageInsertRowsPerStmt         = 31  // 32 params per row
-	toolCallInsertRowsPerStmt        = 66  // 15 params per row
+	toolCallInsertRowsPerStmt        = 62  // 16 params per row
 	toolResultEventInsertRowsPerStmt = 70  // 14 params per row
 	toolCallAgentStateRowsPerStmt    = 142 // 7 params per row
 )
@@ -76,6 +77,8 @@ const (
 // ToolCall represents a single tool invocation stored in
 // the tool_calls table.
 type ToolCall struct {
+	usageTouchCandidate bool
+	usageRebuildTouch   bool
 	ObservedOutcome     *string           `json:"-"`
 	ObservedRepeat      *string           `json:"-"`
 	SequenceEnding      *string           `json:"-"`
@@ -92,6 +95,9 @@ type ToolCall struct {
 	ResultContent       string            `json:"result_content,omitempty"`
 	SubagentSessionID   string            `json:"subagent_session_id,omitempty"`
 	ResultEvents        []ToolResultEvent `json:"result_events,omitempty"`
+	// RepositoryTouches lists the repositories the call touched, in the
+	// order observed; the last is the call's final touch.
+	RepositoryTouches []export.ProjectReference `json:"-"`
 	// Rendering is the exact text the parser inlined into the message
 	// content for this call. It is consumed by the storage projection and
 	// never persisted.
@@ -105,6 +111,14 @@ type ToolResult struct {
 	Status        string
 	ContentLength int
 	ContentRaw    string // raw JSON of the content field; decode lazily
+	// ContentText takes the place of ContentRaw when the parser read the
+	// result as text; see parser.ParsedToolResult.ContentText.
+	ContentText string
+}
+
+// DecodedContent returns the result's display payload.
+func (r ToolResult) DecodedContent() string {
+	return parser.DecodedToolResultContent(r.ContentText, r.ContentRaw)
 }
 
 // ToolResultEvent represents a canonical chronological result update.
@@ -591,6 +605,9 @@ func (db *DB) GetMessages(
 
 // MessageSnapshot reads messages from one read-only transaction, so every
 // page sees the same transcript while sync keeps writing the archive.
+// While a snapshot is open, read through it instead of the DB: the snapshot
+// holds a reader connection, and a DB read paused by an archive swap would
+// keep that connection from draining until the swap gives up.
 type MessageSnapshot struct {
 	tx *sql.Tx
 }
@@ -610,6 +627,24 @@ func (s *MessageSnapshot) GetMessages(
 	sessionID string, from, limit int, asc bool,
 ) ([]Message, error) {
 	return getMessagesWith(ctx, s.tx, sessionID, from, limit, asc)
+}
+
+// GetUsageEvents works like DB.GetUsageEvents, reading from the snapshot.
+func (s *MessageSnapshot) GetUsageEvents(
+	ctx context.Context, sessionID string,
+) ([]UsageEvent, error) {
+	return usageEventsWithQuerier(ctx, s.tx, sessionID, 0)
+}
+
+// SortedUsageEventFingerprints works like DB.SortedUsageEventFingerprints,
+// reading from the snapshot.
+func (s *MessageSnapshot) SortedUsageEventFingerprints(
+	ctx context.Context, sessionIDs []string,
+	normalizeTimestamp func(string) string,
+) (map[string]string, error) {
+	return usageEventFingerprintsWithQuerier(
+		ctx, s.tx, sessionIDs, normalizeTimestamp, true,
+	)
 }
 
 // LegacyVSCodeReplyAnchors reads request anchors from the publication snapshot.
@@ -1385,8 +1420,16 @@ func multiRowPlaceholders(rows, cols int) string {
 func insertToolCallsChunkTx(
 	tx transactionQueries, calls []ToolCall,
 ) error {
-	args := make([]any, 0, len(calls)*15)
+	calls = retainedUsageToolCalls(calls)
+	if len(calls) == 0 {
+		return nil
+	}
+	args := make([]any, 0, len(calls)*16)
 	for _, tc := range calls {
+		touches, err := encodeRepositoryTouches(tc)
+		if err != nil {
+			return err
+		}
 		args = append(args,
 			tc.MessageID, tc.SessionID,
 			tc.ToolName, tc.Category,
@@ -1398,6 +1441,7 @@ func insertToolCallsChunkTx(
 			nilIfEmpty(tc.SubagentSessionID),
 			nilIfEmpty(tc.FilePath),
 			tc.CallIndex, tc.ObservedOutcome, tc.ObservedRepeat, tc.SequenceEnding,
+			touches,
 		)
 	}
 	query := `
@@ -1405,13 +1449,52 @@ func insertToolCallsChunkTx(
 			(message_id, session_id, tool_name, category,
 			 tool_use_id, input_json, skill_name,
 			 result_content_length, result_content, subagent_session_id,
-			 file_path, call_index, observed_outcome, observed_repeat, sequence_ending)
-		VALUES ` + multiRowPlaceholders(len(calls), 15)
+			 file_path, call_index, observed_outcome, observed_repeat, sequence_ending,
+			 repository_touches)
+		VALUES ` + multiRowPlaceholders(len(calls), 16)
 	if _, err := tx.Exec(query, args...); err != nil {
 		return fmt.Errorf(
 			"inserting tool_calls batch (%d rows): %w",
 			len(calls), err,
 		)
+	}
+	return nil
+}
+
+func retainedUsageToolCalls(calls []ToolCall) []ToolCall {
+	discard := func(call ToolCall) bool {
+		return call.usageTouchCandidate && !call.usageRebuildTouch && len(call.RepositoryTouches) == 0
+	}
+	if !slices.ContainsFunc(calls, discard) {
+		return calls
+	}
+	return slices.DeleteFunc(slices.Clone(calls), discard)
+}
+
+// ResolvedToolCallIndex returns the call_index stored for call at slice
+// position index within its message. It preserves skipped call indexes (such
+// as those retained by usage-only projections or session pushes) while
+// deriving 0-based positions for callers that leave CallIndex unset.
+func ResolvedToolCallIndex(index int, call ToolCall) int {
+	if call.usageTouchCandidate || call.CallIndex > index {
+		return call.CallIndex
+	}
+	return index
+}
+
+// FindToolCallByIndex returns the tool call in calls whose resolved call_index
+// matches callIndex, or nil if none matches.
+func FindToolCallByIndex(calls []ToolCall, callIndex int) *ToolCall {
+	if callIndex < 0 {
+		return nil
+	}
+	if callIndex < len(calls) && ResolvedToolCallIndex(callIndex, calls[callIndex]) == callIndex {
+		return &calls[callIndex]
+	}
+	for i := range calls {
+		if ResolvedToolCallIndex(i, calls[i]) == callIndex {
+			return &calls[i]
+		}
 	}
 	return nil
 }
@@ -1562,10 +1645,7 @@ func (db *DB) insertMessages(ctx context.Context,
 	if err := db.requireWritable(); err != nil {
 		return err
 	}
-	msgs, _ = db.ProjectToolResultImagesWithPolicy(msgs, policy)
-	rawMessages := msgs
-	msgs = db.messagesForStorage(msgs)
-	if len(rawMessages) == 0 {
+	if len(msgs) == 0 {
 		return nil
 	}
 	t := time.Now()
@@ -1590,25 +1670,18 @@ func (db *DB) insertMessages(ctx context.Context,
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if len(msgs) > 0 {
-		for _, sessionID := range messageSessionIDs(msgs) {
-			if err := reconcileConversationMessagesTx(tx, sessionID, messagesForSession(msgs, sessionID), false, db.usageOnlyStorage()); err != nil {
-				return err
-			}
-		}
-		ids, err := insertMessagesTx(tx, msgs)
-		if err != nil {
+	for _, sessionID := range messageSessionIDs(msgs) {
+		if err := checkSessionPushReservationTx(ctx, tx, sessionID); err != nil {
 			return err
 		}
+	}
+	msgs, _ = db.ProjectToolResultImagesWithPolicy(msgs, policy)
+	rawMessages := msgs
+	msgs = db.messagesForStorage(ctx, msgs)
 
-		toolCalls := resolveToolCalls(msgs, ids)
-		if err := insertToolCallsTx(tx, toolCalls); err != nil {
-			return err
-		}
-		events := resolveToolResultEvents(msgs)
-		if err := insertToolResultEventsTx(tx, events); err != nil {
-			return err
-		}
+	msgs, err = insertProjectedMessagesTx(ctx, tx, msgs, db.usageOnlyStorage())
+	if err != nil {
+		return err
 	}
 	storedSessionIDs := messageSessionIDs(msgs)
 	for _, sessionID := range storedSessionIDs {
@@ -1616,7 +1689,7 @@ func (db *DB) insertMessages(ctx context.Context,
 			return err
 		}
 		if !db.usageOnlyStorage() {
-			if err := appendSessionPromptPRLinksTx(tx, sessionID, messagesForSession(msgs, sessionID)); err != nil {
+			if err := appendSessionPromptPRLinksTx(ctx, tx, sessionID, messagesForSession(msgs, sessionID)); err != nil {
 				return err
 			}
 		}
@@ -1651,6 +1724,41 @@ func (db *DB) insertMessages(ctx context.Context,
 	}
 	db.notifyUsageSessions(sessionIDs)
 	return nil
+}
+
+func insertProjectedMessagesTx(ctx context.Context, tx *sql.Tx, msgs []Message, usageOnly bool) ([]Message, error) {
+	if usageOnly {
+		var kept []Message
+		for _, msg := range msgs {
+			if isUsageReplyBoundary(msg) {
+				var exists bool
+				if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM messages WHERE session_id=? AND ordinal=?)`, msg.SessionID, msg.Ordinal).Scan(&exists); err != nil {
+					return nil, err
+				}
+				if exists {
+					continue
+				}
+			}
+			kept = append(kept, msg)
+		}
+		msgs = kept
+	}
+	if len(msgs) == 0 {
+		return msgs, nil
+	}
+	for _, sessionID := range messageSessionIDs(msgs) {
+		if err := reconcileConversationMessagesTx(tx, sessionID, messagesForSession(msgs, sessionID), false, usageOnly); err != nil {
+			return nil, err
+		}
+	}
+	ids, err := insertMessagesTx(tx, msgs)
+	if err != nil {
+		return nil, err
+	}
+	if err := insertToolCallsTx(tx, resolveToolCalls(msgs, ids)); err != nil {
+		return nil, err
+	}
+	return msgs, insertToolResultEventsTx(tx, resolveToolResultEvents(msgs))
 }
 
 // invalidateSessionSignalsTx zeroes quality_signal_version so the
@@ -1814,12 +1922,11 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 	msgs, _ = db.ProjectToolResultImagesWithPolicy(msgs, policy)
 
 	rawMessages := msgs
-	msgs = db.messagesForStorage(msgs)
+	msgs = db.messagesForStorage(ctx, msgs)
 	update.SubagentLinks = db.subagentLinksForStorage(update.SubagentLinks)
 	update.ToolCallResultUpdates = db.toolCallResultUpdatesForStorage(update.ToolCallResultUpdates)
 	if db.ArchiveContent().OmitsToolContent() {
 		policy = config.ToolResultImagesKeep
-		update.Checkpoint, update.CheckpointBlobs = nil, nil
 	}
 
 	t := time.Now()
@@ -1846,10 +1953,16 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 	if err := db.checkArchiveSessionProvenanceTx(ctx, tx, SessionBatchWrite{Session: Session{ID: sessionID}}); err != nil {
 		return false, err
 	}
+	if err := promoteIncrementalRepositoryTouches(contextTransaction{ctx, tx}, sessionID, rawMessages); err != nil {
+		return false, err
+	}
 
 	var replaced *messageRangeTotals
 	var pendingRecallRevocations recallEvidenceRevocationEvents
 	if from := update.ReplaceFromOrdinal; from != nil {
+		if err := carryRepositoryTouches(tx, sessionID, msgs); err != nil {
+			return false, err
+		}
 		if err := reconcileConversationRangeTx(tx, sessionID, msgs, true, db.usageOnlyStorage(), *from); err != nil {
 			return false, err
 		}
@@ -1916,7 +2029,7 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 		}
 	}
 	if transcriptChanged {
-		if err := bumpIncrementalTranscriptRevisionTx(tx, sessionID, msgs, update, db.usageOnlyStorage()); err != nil {
+		if err := bumpIncrementalTranscriptRevisionTx(ctx, tx, sessionID, msgs, update, db.usageOnlyStorage()); err != nil {
 			return false, err
 		}
 	}
@@ -1938,8 +2051,8 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 		return false, err
 	}
 	if update.Checkpoint != nil && update.CheckpointBlobs != nil {
-		if err := upsertParserCheckpointTx(
-			tx, *update.Checkpoint, *update.CheckpointBlobs,
+		if err := db.upsertParserCheckpointTx(
+			ctx, tx, *update.Checkpoint, *update.CheckpointBlobs,
 		); err != nil {
 			return false, err
 		}
@@ -2097,7 +2210,7 @@ type savedPin struct {
 func (db *DB) ReplaceSessionMessages(ctx context.Context,
 	sessionID string, msgs []Message,
 ) error {
-	return db.replaceSessionMessages(ctx, sessionID, msgs, db.ToolResultImages())
+	return db.replaceSessionMessages(ctx, sessionID, msgs, db.ToolResultImages(), nil)
 }
 
 // ReplaceSessionMessagesWithToolResultImages replaces messages with the
@@ -2105,20 +2218,21 @@ func (db *DB) ReplaceSessionMessages(ctx context.Context,
 func (db *DB) ReplaceSessionMessagesWithToolResultImages(ctx context.Context,
 	sessionID string, msgs []Message, policy config.ToolResultImages,
 ) error {
-	return db.replaceSessionMessages(ctx, sessionID, msgs, policy)
+	return db.replaceSessionMessages(ctx, sessionID, msgs, policy, nil)
+}
+
+// UpsertSessionWithMessages writes the session and its messages atomically.
+func (db *DB) UpsertSessionWithMessages(ctx context.Context, s Session, msgs []Message) error {
+	return db.replaceSessionMessages(ctx, s.ID, msgs, db.ToolResultImages(), &s)
 }
 
 func (db *DB) replaceSessionMessages(ctx context.Context,
-	sessionID string, msgs []Message, policy config.ToolResultImages,
+	sessionID string, msgs []Message, policy config.ToolResultImages, sess *Session,
 ) error {
-	msgs, _ = db.ProjectToolResultImagesWithPolicy(msgs, policy)
-	msgs = append([]Message(nil), msgs...)
-	if _, err := ValidateAndSanitizeContext(ctx, nil, msgs, nil); err != nil {
-		return err
+	if sess != nil {
+		stored := db.sessionForStorage(*sess)
+		sess = &stored
 	}
-	rawMessages := msgs
-	msgs = db.messagesForStorage(msgs)
-
 	t := time.Now()
 	var lockWait time.Duration
 	defer func() {
@@ -2135,6 +2249,25 @@ func (db *DB) replaceSessionMessages(ctx context.Context,
 	db.mu.Lock()
 	lockWait = time.Since(t)
 	defer db.mu.Unlock()
+	tx, err := db.getWriter().Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("beginning tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := checkSessionPushReservationTx(ctx, tx, sessionID); err != nil {
+		return err
+	}
+	msgs, _ = db.ProjectToolResultImagesWithPolicy(msgs, policy)
+	msgs = append([]Message(nil), msgs...)
+	if _, err := ValidateAndSanitizeContext(ctx, nil, msgs, nil); err != nil {
+		return err
+	}
+	rawMessages := msgs
+	if sess != nil && db.usageOnlyStorage() {
+		msgs = usageOnlyMessages(msgs, usageBoundaryAgent(sess.Agent), codexUsageAgent(sess.Agent))
+	} else {
+		msgs = db.messagesForStorage(ctx, msgs)
+	}
 
 	// Prefer an in-place diff (append/merge shapes from streaming
 	// syncs) so unchanged rows keep their rowids, pins, and FTS
@@ -2146,11 +2279,11 @@ func (db *DB) replaceSessionMessages(ctx context.Context,
 	transcriptChanged := !storedLoaded ||
 		!transcriptMessagesEqual(stored, msgs)
 
-	tx, err := db.getWriter().Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("beginning tx: %w", err)
+	if sess != nil {
+		if _, err := db.upsertSessionTx(ctx, tx, *sess, true); err != nil {
+			return err
+		}
 	}
-	defer func() { _ = tx.Rollback() }()
 	if useDiff {
 		needsPinRemap, err := messageDiffNeedsPinRemapTx(ctx, tx, plan)
 		if err != nil {
@@ -2168,6 +2301,9 @@ func (db *DB) replaceSessionMessages(ctx context.Context,
 	}
 	var pendingRecallRevocations recallEvidenceRevocationEvents
 
+	if err := carryRepositoryTouches(tx, sessionID, msgs); err != nil {
+		return err
+	}
 	if err := reconcileReplacedConversationTx(tx, sessionID, msgs, plan, useDiff, db.usageOnlyStorage()); err != nil {
 		return err
 	}
@@ -2188,7 +2324,7 @@ func (db *DB) replaceSessionMessages(ctx context.Context,
 		}
 	}
 	if !db.usageOnlyStorage() {
-		if err := refreshSessionPromptPRLinksTx(tx, sessionID); err != nil {
+		if err := refreshSessionPromptPRLinksTx(ctx, tx, sessionID); err != nil {
 			return err
 		}
 	}
@@ -2391,97 +2527,18 @@ func bumpTranscriptRevision(
 	return nil
 }
 
-func sessionHasFTSTableTx(tx transactionQueries, table string) (bool, error) {
-	var ftsCount int
-	if err := tx.QueryRow(
-		`SELECT count(*) FROM sqlite_master
-		 WHERE type='table' AND name=?`, table,
-	).Scan(&ftsCount); err != nil {
-		return false, fmt.Errorf("probing fts table %s: %w", table, err)
-	}
-	return ftsCount > 0, nil
-}
-
-func sessionHasCurrentCJKFTSTx(
-	tx transactionQueries,
-) (bool, error) {
-	exists, err := sessionHasFTSTableTx(tx, "messages_cjk_fts")
-	if err != nil || !exists || !simpleFTSRuntimeConfig.available() {
-		return false, err
-	}
-	var storedFingerprint string
-	err = tx.QueryRow(
-		"SELECT CAST(value AS TEXT) FROM stats WHERE key = ?",
-		cjkFTSFingerprintStatsKey,
-	).Scan(&storedFingerprint)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, fmt.Errorf(
-			"reading CJK fts fingerprint: %w", err,
-		)
-	}
-	return storedFingerprint == simpleFTSRuntimeConfig.fingerprint, nil
-}
-
 func deleteSessionMessageRowsTx(
 	tx transactionQueries, sessionID string,
 ) error {
-	searchContentDelete := func(table string) []string {
-		return []string{`INSERT INTO ` + table + `(` + table + `, rowid, rendered, content)
-			 SELECT 'delete', id, rendered, content FROM message_search_content WHERE session_id = ?`}
-	}
-	tables := []struct {
-		name       string
-		deleteName string
-		deleteDDL  string
-		bulkDelete []string
-	}{
-		{"messages_fts", "messages_ad", messagesADTriggerDDL, searchContentDelete("messages_fts")},
-		{"messages_cjk_fts", "messages_cjk_ad", messagesCJKADTriggerDDL, searchContentDelete("messages_cjk_fts")},
-		{"message_trigram_fts", "messages_trigram_ad", messagesTrigramADTriggerDDL, substringIndexBulkDeleteSQL},
-	}
-	active := tables[:0]
-	for _, table := range tables {
-		var exists bool
-		var err error
-		if table.name == "messages_cjk_fts" {
-			exists, err = sessionHasCurrentCJKFTSTx(tx)
-		} else {
-			exists, err = sessionHasFTSTableTx(tx, table.name)
-		}
-		if err != nil {
-			return err
-		}
-		if exists {
-			active = append(active, table)
-		}
-	}
-
-	for _, table := range active {
-		// Bulk-delete the FTS entries first so the later row delete
-		// does not re-tokenize large message blobs through delete triggers.
-		for _, stmt := range table.bulkDelete {
-			if _, err := tx.Exec(stmt, sessionID); err != nil {
-				return fmt.Errorf("bulk-deleting %s entries: %w", table.name, err)
-			}
-		}
-		if _, err := tx.Exec(
-			"DROP TRIGGER IF EXISTS " + table.deleteName,
-		); err != nil {
-			return fmt.Errorf("dropping %s trigger: %w", table.deleteName, err)
-		}
-	}
+	// Rely on the AFTER DELETE triggers (messages_ad, messages_cjk_ad,
+	// messages_trigram_ad) instead of dropping and recreating them per session.
+	// DDL inside a write transaction bumps PRAGMA schema_version on every
+	// session, invalidating prepared statement caches and forcing every reader
+	// and writer connection to re-parse sqlite_master.
 	if _, err := tx.Exec(
 		"DELETE FROM messages WHERE session_id = ?", sessionID,
 	); err != nil {
 		return fmt.Errorf("deleting old messages: %w", err)
-	}
-	for _, table := range active {
-		if _, err := tx.Exec(table.deleteDDL); err != nil {
-			return fmt.Errorf("restoring %s trigger: %w", table.deleteName, err)
-		}
 	}
 	return nil
 }
@@ -2585,18 +2642,22 @@ func (db *DB) replaceSessionContent(ctx context.Context,
 		}
 	}
 	rawMessages := msgs
-	msgs = db.messagesForStorage(msgs)
+	msgs = db.messagesForStorage(ctx, msgs)
 	if db.usageOnlyStorage() {
 		signals = usageOnlySignalUpdate()
 		findings = nil
 	}
 	if db.ArchiveContent().OmitsToolContent() {
 		signals.ToolObservations = []ToolObservation{}
-		cp, blobs = nil, nil
 	}
 
 	db.mu.Lock()
 	defer db.mu.Unlock()
+
+	// Apply tool observations before planning so rebuilt or newly inserted
+	// tool rows carry their classifications in one pass while retained rows
+	// are updated in place by updateToolObservationsTx only when they differ.
+	ApplyToolObservations(msgs, signals.ToolObservations)
 
 	// Same diff-vs-full decision as ReplaceSessionMessages: this is
 	// the hot path for streaming chunk-merge full-parse fallbacks.
@@ -2611,6 +2672,9 @@ func (db *DB) replaceSessionContent(ctx context.Context,
 		return fmt.Errorf("beginning tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := checkSessionPushReservationTx(ctx, tx, sessionID); err != nil {
+		return err
+	}
 	if useDiff {
 		needsPinRemap, err := messageDiffNeedsPinRemapTx(ctx, tx, plan)
 		if err != nil {
@@ -2618,6 +2682,11 @@ func (db *DB) replaceSessionContent(ctx context.Context,
 		}
 		if needsPinRemap {
 			useDiff = false
+		}
+	}
+	if signals.ToolObservations != nil {
+		if !useDiff || retainedToolObservationsMatch(stored, msgs, plan) {
+			signals.ToolObservations = nil
 		}
 	}
 	queueGenerationBefore, queueExistedBefore, err := artifactExportGenerationTx(
@@ -2628,6 +2697,9 @@ func (db *DB) replaceSessionContent(ctx context.Context,
 	}
 	var pendingRecallRevocations recallEvidenceRevocationEvents
 
+	if err := carryRepositoryTouches(tx, sessionID, msgs); err != nil {
+		return err
+	}
 	if err := reconcileReplacedConversationTx(tx, sessionID, msgs, plan, useDiff, db.usageOnlyStorage()); err != nil {
 		return err
 	}
@@ -2636,11 +2708,9 @@ func (db *DB) replaceSessionContent(ctx context.Context,
 			return err
 		}
 	} else {
-		ApplyToolObservations(msgs, signals.ToolObservations)
 		if err := replaceSessionMessagesTx(tx, sessionID, msgs); err != nil {
 			return err
 		}
-		signals.ToolObservations = nil
 	}
 	if transcriptChanged {
 		if err := bumpTranscriptRevisionTx(tx, sessionID); err != nil {
@@ -2652,7 +2722,7 @@ func (db *DB) replaceSessionContent(ctx context.Context,
 		}
 	}
 	if !db.usageOnlyStorage() {
-		if err := refreshSessionPromptPRLinksTx(tx, sessionID); err != nil {
+		if err := refreshSessionPromptPRLinksTx(ctx, tx, sessionID); err != nil {
 			return err
 		}
 	}
@@ -2712,7 +2782,7 @@ func (db *DB) replaceSessionContent(ctx context.Context,
 		// shares the same native id.
 		c.SessionID = sessionID
 		b.SessionID = sessionID
-		if err := upsertParserCheckpointTx(tx, c, b); err != nil {
+		if err := db.upsertParserCheckpointTx(ctx, tx, c, b); err != nil {
 			return err
 		}
 	}
@@ -2759,10 +2829,12 @@ func sessionAutomationStateTx(
 		firstUserMessage sql.NullString
 		userMsgCount     int
 		sessionKind      string
+		entrypoint       string
 	)
 	err = tx.QueryRow(`
 		SELECT
 			s.session_kind,
+			s.entrypoint,
 			s.first_message,
 			s.user_message_count,
 			s.is_automated,
@@ -2782,6 +2854,7 @@ func sessionAutomationStateTx(
 		sessionID,
 	).Scan(
 		&sessionKind,
+		&entrypoint,
 		&firstMessage, &userMsgCount,
 		&rowAutomated, &firstUserMessage,
 	)
@@ -2795,7 +2868,7 @@ func sessionAutomationStateTx(
 		)
 	}
 
-	want = IsAutomatedSessionMetadata(sessionKind) ||
+	want = IsAutomatedSessionMetadata(sessionKind, entrypoint) ||
 		isAutomatedFromTextCandidates(userMsgCount, firstUserMessage, firstMessage)
 	return want, rowAutomated, true, nil
 }
@@ -2803,12 +2876,28 @@ func sessionAutomationStateTx(
 func setSessionAutomationTx(
 	tx transactionQueries, sessionID string, isAutomated bool,
 ) error {
+	clearable := clearableHeadlessWorkerSQL("? = 1")
 	if _, err := tx.Exec(`
 		UPDATE sessions
 		   SET is_automated = ?,
+		       relationship_type = CASE
+		           WHEN relationship_type = 'subagent' AND `+clearable+`
+		           THEN ''
+		           WHEN COALESCE(relationship_type, '') = ''
+		            AND COALESCE(parent_session_id, '') = ''
+		            AND `+parserRelationshipSQL+` = 'subagent'
+		            AND NOT (`+clearable+`)
+		           THEN 'subagent'
+		           ELSE relationship_type
+		       END,
+		       parser_relationship_type = CASE
+		           WHEN relationship_type = 'subagent' AND `+clearable+`
+		           THEN COALESCE(parser_relationship_type, 'subagent')
+		           ELSE parser_relationship_type
+		       END,
 		       local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
 		 WHERE id = ?`,
-		isAutomated, sessionID,
+		isAutomated, isAutomated, isAutomated, isAutomated, sessionID,
 	); err != nil {
 		return fmt.Errorf(
 			"updating is_automated from messages for %s: %w",
@@ -3420,13 +3509,11 @@ func attachToolResultEventsBatch(
 		if !ok {
 			continue
 		}
-		if callIndex < 0 || callIndex >= len(msgs[idx].ToolCalls) {
+		tc := FindToolCallByIndex(msgs[idx].ToolCalls, callIndex)
+		if tc == nil {
 			continue
 		}
-		msgs[idx].ToolCalls[callIndex].ResultEvents = append(
-			msgs[idx].ToolCalls[callIndex].ResultEvents,
-			ev,
-		)
+		tc.ResultEvents = append(tc.ResultEvents, ev)
 	}
 	return rows.Err()
 }
@@ -4231,7 +4318,7 @@ func (db *DB) ToolCallFingerprint(ctx context.Context, sessionID string) (string
 
 func toolCallFingerprintWithQuerier(ctx context.Context, q messageRowsQuerier, sessionID string) (string, error) {
 	rows, err := q.QueryContext(ctx,
-		`SELECT m.ordinal, tc.tool_name, tc.category,
+		`SELECT m.ordinal, tc.call_index, tc.tool_name, tc.category,
 			COALESCE(tc.tool_use_id, ''), COALESCE(tc.input_json, ''),
 			COALESCE(tc.skill_name, ''),
 			COALESCE(tc.subagent_session_id, ''),
@@ -4241,7 +4328,7 @@ func toolCallFingerprintWithQuerier(ctx context.Context, q messageRowsQuerier, s
 		 FROM tool_calls tc
 		 JOIN messages m ON m.id = tc.message_id
 		 WHERE tc.session_id = ?
-		 ORDER BY m.ordinal ASC, tc.id ASC`,
+		 ORDER BY m.ordinal ASC, COALESCE(tc.call_index, 2147483647) ASC, tc.id ASC`,
 		sessionID,
 	)
 	if err != nil {
@@ -4253,15 +4340,21 @@ func toolCallFingerprintWithQuerier(ctx context.Context, q messageRowsQuerier, s
 	var indexer toolCallIndexer
 	for rows.Next() {
 		var r ToolCallFingerprintFields
+		var callIndex sql.NullInt64
 		if err := rows.Scan(
-			&r.MessageOrdinal, &r.ToolName, &r.Category,
+			&r.MessageOrdinal, &callIndex, &r.ToolName, &r.Category,
 			&r.ToolUseID, &r.InputValue, &r.SkillName,
 			&r.SubagentSessionID, &r.ResultContentLength,
 			&r.ResultValue, &r.FilePathValue, &r.ObservedOutcome, &r.ObservedRepeat, &r.SequenceEnding,
 		); err != nil {
 			return "", err
 		}
-		r.CallIndex = indexer.next(sessionID, r.MessageOrdinal)
+		pos := indexer.next(sessionID, r.MessageOrdinal)
+		if callIndex.Valid && int(callIndex.Int64) > pos {
+			r.CallIndex = int(callIndex.Int64)
+		} else {
+			r.CallIndex = pos
+		}
 		r.appendTo(&b)
 	}
 	return b.String(), rows.Err()
@@ -4344,9 +4437,10 @@ func (db *DB) GetMessageByOrdinal(ctx context.Context,
 }
 
 // resolveToolCalls builds ToolCall rows from messages using
-// the parallel IDs slice from insertMessagesTx. CallIndex is derived
-// from each call's position within its message, so callers (sync,
-// importer) need not prepopulate it. Panics if len(ids) != len(msgs)
+// the parallel IDs slice from insertMessagesTx. CallIndex keeps
+// explicit skipped call indexes and otherwise derives each call's
+// 0-based position within its message, so callers (sync, importer)
+// need not prepopulate it. Panics if len(ids) != len(msgs)
 // since that indicates a caller bug.
 func resolveToolCalls(
 	msgs []Message, ids []int64,
@@ -4376,8 +4470,9 @@ func resolveToolCalls(
 				),
 				SubagentSessionID: tc.SubagentSessionID,
 				FilePath:          tc.FilePath,
-				CallIndex:         callIdx,
+				CallIndex:         ResolvedToolCallIndex(callIdx, tc),
 				ObservedOutcome:   tc.ObservedOutcome, ObservedRepeat: tc.ObservedRepeat, SequenceEnding: tc.SequenceEnding,
+				RepositoryTouches: tc.RepositoryTouches, usageTouchCandidate: tc.usageTouchCandidate, usageRebuildTouch: tc.usageRebuildTouch,
 			})
 		}
 	}
@@ -4409,6 +4504,7 @@ func resolveToolResultEvents(msgs []Message) []toolResultEventRow {
 	var rows []toolResultEventRow
 	for _, m := range msgs {
 		for callIndex, tc := range m.ToolCalls {
+			resolvedCallIndex := ResolvedToolCallIndex(callIndex, tc)
 			for eventIndex, ev := range tc.ResultEvents {
 				ev.EventIndex = eventIndex
 				ev.ContentLength = ResolveResultContentLength(
@@ -4423,7 +4519,7 @@ func resolveToolResultEvents(msgs []Message) []toolResultEventRow {
 				rows = append(rows, toolResultEventRow{
 					SessionID:      m.SessionID,
 					MessageOrdinal: m.Ordinal,
-					CallIndex:      callIndex,
+					CallIndex:      resolvedCallIndex,
 					Event:          ev,
 				})
 			}

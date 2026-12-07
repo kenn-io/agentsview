@@ -15,6 +15,7 @@ import (
 )
 
 func TestCodexCacheWriteUpgradeReparsesUnchangedSource(t *testing.T) {
+	t.Parallel()
 	const id = "019f0000-0000-7000-8000-00000000c0d1"
 	const sessionID = "codex:" + id
 	// The data version before Codex cache writes were split out of input.

@@ -123,22 +123,20 @@ func TestKataStatusRouteWaitsForSlowUnavailableProbe(t *testing.T) {
 		Timeout: probeTimeout, //nolint:kennlint // deadlinetest: the asserted result is the probe timing out
 		HTTPClient: &http.Client{
 			Timeout:   probeTimeout, //nolint:kennlint // deadlinetest: the asserted result is the probe timing out
-			Transport: delayedKataTransport{next: http.DefaultTransport, delay: 500 * time.Millisecond},
+			Transport: stalledKataTransport{},
 		},
 	})
-	const writeTimeout = 50 * time.Millisecond
+	// The stalled probe ends only at its own deadline, which falls after the
+	// generic write timeout, so a 200 shows the route outlived that timeout.
 	te := setupWithServerOpts(
-		t, []server.Option{server.WithKataConn(c)}, withWriteTimeout(writeTimeout),
+		t, []server.Option{server.WithKataConn(c)}, withWriteTimeout(50*time.Millisecond),
 	)
 
-	started := time.Now()
 	w := te.get(t, "/api/v1/kata/status")
-	elapsed := time.Since(started)
 
-	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.Equal(t, http.StatusOK, w.Code,
+		"status should preserve the probe's unavailable result after the generic write timeout: %s", w.Body.String())
 	assert.Equal(t, kata.StateUnavailable, decode[kata.Status](t, w).State)
-	assert.GreaterOrEqual(t, elapsed, writeTimeout,
-		"status should preserve the probe's unavailable result after the generic write timeout")
 }
 
 func TestKataStatusRouteDefaultUsesConfig(t *testing.T) {
@@ -205,18 +203,11 @@ func TestKataVersionRouteReportsLastCheckWithoutProbing(t *testing.T) {
 	assert.Len(t, s.RequestsMatching(http.MethodGet, "/api/v1/health"), 1)
 }
 
-type delayedKataTransport struct {
-	next  http.RoundTripper
-	delay time.Duration
-}
+// stalledKataTransport answers no request; each one ends when its context
+// does.
+type stalledKataTransport struct{}
 
-func (d delayedKataTransport) RoundTrip(r *http.Request) (*http.Response, error) {
-	timer := time.NewTimer(d.delay)
-	defer timer.Stop()
-	select {
-	case <-timer.C:
-	case <-r.Context().Done():
-		return nil, r.Context().Err()
-	}
-	return d.next.RoundTrip(r)
+func (stalledKataTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	<-r.Context().Done()
+	return nil, r.Context().Err()
 }

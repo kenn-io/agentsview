@@ -3,7 +3,6 @@ import { mount, tick, unmount } from "svelte";
 import { router } from "../../stores/router.svelte.js";
 import { sessions } from "../../stores/sessions.svelte.js";
 import { usage } from "../../stores/usage.svelte.js";
-import { gettingStarted } from "../../stores/gettingStarted.svelte.js";
 import { settings } from "../../stores/settings.svelte.js";
 import { sync } from "../../stores/sync.svelte.js";
 import { events } from "../../stores/events.svelte.js";
@@ -160,10 +159,35 @@ afterEach(() => {
   sessions.projects = [];
   yokedDates.setEnabled(false);
   localStorage.clear();
-  gettingStarted.done = new Set();
 });
 
+// The toolbar status, without the hidden width samples that list every label.
+function refreshStatusText(): string {
+  return document.querySelector(".kit-refresh-control__text")?.textContent ?? "";
+}
+
 describe("UsagePage refresh behavior", () => {
+  it("labels catching-up totals and defers unsupported conclusions", async () => {
+    vi.spyOn(usage, "fetchAll").mockResolvedValue();
+    vi.spyOn(usage, "catchingUp", "get").mockReturnValue(true);
+    usage.summary = usageSummaryWithUnsupported("copilot-no-token-data");
+    component = mount(UsagePage, { target: document.body });
+    await flushEffects();
+    expect(refreshStatusText()).toContain("Catching up on recent sessions");
+    expect(document.body.textContent).not.toContain("Copilot sessions matched this range");
+  });
+
+  it("labels saved totals after an exact-refresh error", async () => {
+    vi.spyOn(usage, "fetchAll").mockResolvedValue();
+    usage.summary = usageSummaryWithUnsupported();
+    usage.errors.summary = "Refresh failed";
+    vi.spyOn(usage, "catchingUp", "get").mockReturnValue(true);
+    component = mount(UsagePage, { target: document.body });
+    await flushEffects();
+    // Nothing is loading any more, so the toolbar names the saved totals instead of claiming progress.
+    expect(refreshStatusText()).toContain("Showing saved totals");
+  });
+
   it.each(["sessions", "sync"] as const)("refreshes filter choices on %s events", async (scope) => {
     const refresh = vi.spyOn(sessions, "refreshFilterOptions").mockResolvedValue();
     const stats = vi.spyOn(sync, "loadStats").mockResolvedValue();
@@ -699,7 +723,7 @@ describe("UsagePage refresh behavior", () => {
     expect(usage.excludedProjects).toBe("");
   });
 
-  it("hydrates token mode from the URL and completes the checklist after the summary loads", async () => {
+  it("hydrates token mode from the URL", async () => {
     vi.stubGlobal(
       "ResizeObserver",
       class {
@@ -718,16 +742,10 @@ describe("UsagePage refresh behavior", () => {
     await flushEffects();
 
     expect(usage.mode).toBe("cost");
-    expect(gettingStarted.done.has("usage")).toBe(false);
-    usage.summary = null;
     router.params = { view: "tokens", project: "demo" };
     await flushEffects();
 
     expect(usage.mode).toBe("token");
-    expect(gettingStarted.done.has("usage")).toBe(false);
-    usage.summary = usageSummaryWithUnsupported();
-    await flushEffects();
-    expect(gettingStarted.done.has("usage")).toBe(true);
     expect(
       document
         .querySelector(

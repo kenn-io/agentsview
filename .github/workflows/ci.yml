@@ -71,6 +71,8 @@ jobs:
   lint:
     env:
       DOWNLOAD_RETRY: kit-retry 3 5
+      # The Makefile's default, named here so the cache restore and save use it.
+      GOLANGCI_LINT_CACHE: ${{ github.workspace }}/.golangci-cache
     needs: changes
     if: &go-lane ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'go')) }}
     runs-on: ubuntu-latest
@@ -98,9 +100,9 @@ jobs:
         with:
           group: lint-${{ matrix.linter }}
           owner: "true"
-          extra-path: ~/.cache/golangci-lint
+          extra-path: ${{ env.GOLANGCI_LINT_CACHE }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.58.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.62.0
 
       - name: Prepare SQLite header
         if: runner.os == 'Linux'
@@ -172,7 +174,7 @@ jobs:
         with:
           group: test-${{ runner.os }}-${{ runner.arch }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.58.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.62.0
 
       - name: Prepare SQLite header
         if: runner.os == 'Linux'
@@ -237,7 +239,7 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.58.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.62.0
 
       - name: Install frontend dependencies
         run: kit-retry 3 5 npm ci
@@ -274,7 +276,7 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@v10.3.3
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.58.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.62.0
 
       - name: Install documentation dependencies
         run: kit-retry 3 5 uv sync --project docs --frozen
@@ -360,7 +362,7 @@ jobs:
           group: test-${{ runner.os }}-${{ runner.arch }}
           owner: &test-cache-owner ${{ matrix.testSet != 'lint' && (runner.os != 'Linux' || matrix.testSet == 'other') }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.58.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.62.0
 
       - name: Prepare SQLite header
         if: runner.os == 'Linux'
@@ -393,9 +395,15 @@ jobs:
         shell: bash
         run: kit-retry 3 5 go run ./internal/pricing/cmd/litellm-snapshot -restore
 
+      # Linux test steps build SQLite with SQLITE_NO_SYNC, which turns its
+      # fsync calls into no-ops. The suites create thousands of SQLite files,
+      # and on a Linux disk waiting for fsync doubled the internal/db time.
+      # The flag only gives up durability after an OS crash, which no test
+      # checks. Set it on test steps only: the x86-64-v2 startup build reads
+      # the job's CGO_CFLAGS for a release-style binary.
       - name: Run Go tests (Linux, single package)
         if: runner.os == 'Linux' && matrix.package != ''
-        run: go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}.json --rerun-fails=2 --rerun-fails-report gotestsum/${{ matrix.suite }}-reruns.txt --packages "${{ matrix.package }}" -- -tags "fts5" -count=1 -timeout=20m
+        run: CGO_CFLAGS="$CGO_CFLAGS -DSQLITE_NO_SYNC" go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}.json --rerun-fails=2 --rerun-fails-report gotestsum/${{ matrix.suite }}-reruns.txt --packages "${{ matrix.package }}" -- -tags "fts5" -count=1 -timeout=20m
         env:
           CGO_ENABLED: "1"
 
@@ -471,7 +479,18 @@ jobs:
         shell: bash
         run: |
           packages="$(go list -tags fts5 ./... | grep -vE '/(cmd/perfsim|internal/sync)$')"
+          export CGO_CFLAGS="$CGO_CFLAGS -DSQLITE_NO_SYNC"
           go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}.json --rerun-fails=2 --rerun-fails-report gotestsum/${{ matrix.suite }}-reruns.txt --packages "$packages" -- -tags "fts5" -count=1 -timeout=20m
+        env:
+          CGO_ENABLED: "1"
+
+      # This shard owns the shared Linux cache, and its tests compile every cgo
+      # package with SQLITE_NO_SYNC. e2e restores the cache and builds with the
+      # default flags, so build those objects too, or the save prunes them and
+      # e2e recompiles SQLite and the packages above it.
+      - name: Warm default-flag builds for jobs that share the cache
+        if: runner.os == 'Linux' && matrix.testSet == 'other' && github.event_name == 'push' && github.ref == 'refs/heads/main' && env.GO_CACHE_HIT != 'true'
+        run: go build -tags "fts5" ./...
         env:
           CGO_ENABLED: "1"
 
@@ -766,7 +785,7 @@ jobs:
           install: mingw-w64-x86_64-gcc
           path-type: inherit
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.58.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.62.0
 
       - name: Restore pricing snapshot
         shell: bash
@@ -965,7 +984,7 @@ jobs:
           group: race-linux
           owner: &race-cache-owner ${{ matrix.testSet == 'other' }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.58.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.62.0
 
       - name: Prepare SQLite header
         if: runner.os == 'Linux'
@@ -1047,7 +1066,7 @@ jobs:
           New-Item -ItemType Directory -Force desktop/src-tauri/binaries | Out-Null
           New-Item -ItemType File -Force "desktop/src-tauri/binaries/agentsview-$hostTriple.exe" | Out-Null
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.58.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.62.0
 
       - name: Fetch Windows desktop Rust dependencies
         shell: bash
@@ -1125,7 +1144,7 @@ jobs:
         with:
           group: test-${{ runner.os }}-${{ runner.arch }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.58.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.62.0
 
       - name: Restore pricing snapshot
         run: kit-retry 3 5 go run ./internal/pricing/cmd/litellm-snapshot -restore
@@ -1296,7 +1315,7 @@ jobs:
         with:
           group: test-${{ runner.os }}-${{ runner.arch }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.58.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.62.0
 
       - name: Prepare SQLite header
         if: runner.os == 'Linux'

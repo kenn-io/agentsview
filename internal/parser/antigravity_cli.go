@@ -125,11 +125,14 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 	// stays empty for legacy .pb and sidecar-only sessions where no schema
 	// is available, so SourceVersion is never fabricated.
 	var sourceVersion string
-	brainTranscriptSteps, brainTranscriptErr := collectAntigravityBrainTranscriptSteps(
+	// The brain transcript fills steps the database left empty, and stands
+	// in for a database that yields nothing. A read error matters only in
+	// the second case, so it is held until a fallback needs the transcript.
+	brainTranscriptEntries, brainTranscriptErr := readAntigravityBrainTranscript(
 		antigravityBrainTranscriptPath(root, id),
 	)
-	if brainTranscriptErr != nil && !os.IsNotExist(brainTranscriptErr) {
-		return nil, nil, nil, status, brainTranscriptErr
+	if os.IsNotExist(brainTranscriptErr) {
+		brainTranscriptErr = nil
 	}
 	historyMsgs := collectAntigravityHistoryMessages(
 		filepath.Join(root, "history.jsonl"), id,
@@ -139,6 +142,26 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 		// SQLite decoding trims outer whitespace before normalization.
 		historyPrompts[strings.TrimSpace(msg.Content)] = struct{}{}
 	}
+
+	var dbResult antigravityStepLoadResult
+	var dbErr error
+	var dbOK bool
+	if ext == ".db" {
+		dbResult, dbErr = loadAntigravityCLIDBSteps(ctx, path)
+		// Fills patch gaps in a database that decodes; a database that
+		// yields nothing of its own is replaced by a copy below instead.
+		dbOK = dbErr == nil &&
+			hasDisplayableAntigravityCLITrajectoryMessage(dbResult.messages)
+		if dbOK && brainTranscriptErr == nil {
+			dbResult = fillAntigravityDBStepsFromBrain(dbResult, brainTranscriptEntries)
+		}
+		for i := range dbResult.messages {
+			normalizeAntigravityCLIUserMessage(&dbResult.messages[i], historyPrompts)
+		}
+	}
+	brainTranscriptSteps := renderAntigravityBrainTranscriptSteps(
+		brainTranscriptEntries,
+	)
 	brainTranscriptMsgs := make([]ParsedMessage, len(brainTranscriptSteps))
 	for i := range brainTranscriptSteps {
 		msg := &brainTranscriptSteps[i].msg
@@ -149,13 +172,7 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 		brainTranscriptMsgs,
 	)
 
-	var dbErr error
 	if ext == ".db" {
-		var dbResult antigravityStepLoadResult
-		dbResult, dbErr = loadAntigravityCLIDBSteps(ctx, path)
-		for i := range dbResult.messages {
-			normalizeAntigravityCLIUserMessage(&dbResult.messages[i], historyPrompts)
-		}
 		sourceVersion = dbResult.sourceVersion
 		hasGenMetadata = dbResult.hasGenMetadata
 		// gen_metadata token usage describes the session's actual
@@ -170,18 +187,8 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 				brainTranscriptSteps, dbResult,
 			)
 		}
-		dbOK := dbErr == nil &&
-			hasDisplayableAntigravityCLITrajectoryMessage(dbResult.messages)
 
-		// Prefer the agy-reader trajectory sidecar: it is the daemon's own
-		// decode, with structured tool calls/results and thinking, where the
-		// heuristic DB decode only recovers loose strings. Selection is
-		// content-based, not mtime-based: the sidecar wins when it covers at
-		// least as many steps as the raw DB decode, so a sidecar lagging
-		// behind a live session loses until agy-reader catches up. Coverage
-		// is required whenever the DB loaded with raw rows -- even rows the
-		// heuristic cannot decode -- so a partial sidecar is never persisted
-		// as a current transcript.
+		// If the database yields nothing, prefer a fallback that covers every step.
 		sidecarPath := strings.TrimSuffix(path, ".db") + ".trajectory.json"
 		tRes, tErr := parseAntigravityCLITrajectory(
 			sidecarPath, dbResult.executors,
@@ -199,10 +206,18 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 		brainTranscriptCovers := dbErr == nil &&
 			antigravityBrainTranscriptCoversDB(brainTranscriptSteps, dbResult.steps)
 		switch {
+		case dbOK:
+			messages = mergeAntigravityDBHistoryMessages(
+				dbResult.messages, historyMsgs,
+			)
+			hasTrajectory = true
+			transcriptFidelity = TranscriptFidelityFull
 		case sidecarOK && sidecarCovers:
 			messages = tRes.messages
 			hasTrajectory = true
 			transcriptFidelity = TranscriptFidelityFull
+		case brainTranscriptErr != nil:
+			return nil, nil, nil, status, brainTranscriptErr
 		case brainTranscriptOK && brainTranscriptCovers:
 			// Coverage checks SQLite steps only. A prompt that neither
 			// SQLite nor the brain log has written yet is still in
@@ -212,11 +227,6 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 			)
 			hasTrajectory = true
 			transcriptFidelity = TranscriptFidelityFull
-		case dbOK:
-			messages = mergeAntigravityDBHistoryMessages(
-				dbResult.messages, historyMsgs,
-			)
-			hasTrajectory = true
 		case sidecarOK:
 			// Partial sidecar and an undecodable DB: store the best
 			// available transcript but leave the row stale so the next
@@ -274,6 +284,9 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 				hasTrajectory = true
 				transcriptFidelity = TranscriptFidelityFull
 			}
+		}
+		if !hasTrajectory && brainTranscriptErr != nil {
+			return nil, nil, nil, status, brainTranscriptErr
 		}
 		if !hasTrajectory && brainTranscriptOK {
 			// .pb sessions have no step rows to prove coverage, so history
@@ -363,7 +376,7 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 	var userCount int
 	var startedAt, endedAt time.Time
 	for _, m := range messages {
-		if m.Role == RoleUser {
+		if isAntigravityUserTurn(m) {
 			userCount++
 			if firstMessage == "" && m.Content != "" {
 				firstMessage = truncate(
@@ -524,7 +537,9 @@ func antigravityBrainTranscriptCoversDB(
 ) bool {
 	displayable := make(map[int]bool, len(brainSteps))
 	for _, bs := range brainSteps {
+		// A tool output logs its text as the result of its call.
 		displayable[bs.stepIndex] = displayable[bs.stepIndex] ||
+			len(bs.msg.ToolResults) > 0 ||
 			hasDisplayableAntigravityCLITrajectoryMessage(
 				[]ParsedMessage{bs.msg},
 			)
@@ -609,7 +624,7 @@ func mergeAntigravityDBHistoryMessages(
 	userCount := 0
 	unmatchedTypedPrompt := false
 	for _, msg := range dbMessages {
-		if msg.Role == RoleUser {
+		if isAntigravityUserTurn(msg) {
 			if msg.antigravityTypedPrompt && userCount < len(history) && normalizedAntigravityPrompt(msg.Content) != normalizedAntigravityPrompt(history[userCount].Content) {
 				unmatchedTypedPrompt = true
 			}
@@ -624,7 +639,7 @@ func mergeAntigravityDBHistoryMessages(
 	}
 	historyIdx := 0
 	for i := range dbMessages {
-		if dbMessages[i].Role != RoleUser {
+		if !isAntigravityUserTurn(dbMessages[i]) {
 			continue
 		}
 		if historyIdx >= len(history) {
@@ -634,6 +649,7 @@ func mergeAntigravityDBHistoryMessages(
 		}
 		if !dbMessages[i].antigravityTypedPrompt {
 			dbMessages[i].Content = history[historyIdx].Content
+			dbMessages[i].DialogueText = antigravityDialogueText(history[historyIdx].Content)
 			dbMessages[i].ContentLength = len(history[historyIdx].Content)
 		}
 		if !history[historyIdx].Timestamp.IsZero() {
@@ -659,7 +675,7 @@ func appendMissingAntigravityHistoryMessages(
 	}
 	var existing []existingUserTurn
 	for idx, msg := range dbMessages {
-		if msg.Role == RoleUser {
+		if isAntigravityUserTurn(msg) {
 			if key := normalizedAntigravityPrompt(msg.Content); key != "" {
 				existing = append(existing, existingUserTurn{key: key, ts: msg.Timestamp, idx: idx})
 			}
@@ -718,8 +734,15 @@ func normalizeAntigravityCLIUserMessage(msg *ParsedMessage, history map[string]s
 	if _, authored := history[strings.TrimSpace(msg.Content)]; authored {
 		return
 	}
-	msg.Content = extractAntigravityCLIUserRequest(msg.Content)
+	extracted := extractAntigravityCLIUserRequest(msg.Content)
+	if extracted == msg.Content {
+		return
+	}
+	msg.Content = extracted
 	msg.ContentLength = len(msg.Content)
+	if msg.DialogueText != nil {
+		msg.DialogueText = antigravityDialogueText(msg.Content)
+	}
 }
 
 var antigravityCLIUserRequestRegex = regexp.MustCompile(
@@ -851,7 +874,7 @@ func inferAntigravityProjectFromHistoryFallback(
 	var sessionPrompt string
 	var sessionTime time.Time
 	for _, msg := range messages {
-		if msg.Role == RoleUser && msg.Content != "" {
+		if isAntigravityUserTurn(msg) && msg.Content != "" {
 			sessionPrompt = msg.Content
 			sessionTime = msg.Timestamp
 			break
@@ -963,6 +986,7 @@ func collectAntigravityHistoryMessages(
 		out = append(out, ParsedMessage{
 			Role:          RoleUser,
 			Content:       display,
+			DialogueText:  antigravityDialogueText(display),
 			ContentLength: len(display),
 			Timestamp:     time.UnixMilli(tsMS),
 		})
@@ -1008,6 +1032,7 @@ func collectAntigravityBrainMessages(dir string) []ParsedMessage {
 		out = append(out, ParsedMessage{
 			Role:          RoleAssistant,
 			Content:       content,
+			DialogueText:  antigravityDialogueText(content),
 			ContentLength: len(content),
 			Timestamp:     ts,
 		})
@@ -1066,6 +1091,9 @@ func decryptAntigravityCLITranscript(
 	if statErr == nil {
 		ts = info.ModTime()
 	}
+	// Leave DialogueText nil: wire-walked strings cannot separate visible
+	// dialogue from thinking or tool output, so visible exports record
+	// visible_text_unavailable.
 	return ParsedMessage{
 		Role:          RoleAssistant,
 		Content:       content,
@@ -1802,10 +1830,11 @@ func parseAntigravityCLITrajectory(
 		// Future maintainers: do not "clean up" this empty message behavior as it is critical
 		// for correct UI rendering.
 		msgs = append(msgs, ParsedMessage{
-			Role:        RoleUser,
-			Content:     "",
-			Timestamp:   pendingResultsTime,
-			ToolResults: pendingResults,
+			Role:         RoleUser,
+			Content:      "",
+			DialogueText: new(""),
+			Timestamp:    pendingResultsTime,
+			ToolResults:  pendingResults,
 		})
 		pendingResults = nil
 	}
@@ -1822,6 +1851,7 @@ func parseAntigravityCLITrajectory(
 			msgs = append(msgs, ParsedMessage{
 				Role:          RoleUser,
 				Content:       step.UserInput.UserResponse,
+				DialogueText:  antigravityDialogueText(step.UserInput.UserResponse),
 				ContentLength: len(step.UserInput.UserResponse),
 				Timestamp:     stepTime,
 			})
@@ -1860,6 +1890,7 @@ func parseAntigravityCLITrajectory(
 			msg := ParsedMessage{
 				Role:          RoleAssistant,
 				Content:       content,
+				DialogueText:  antigravityDialogueText(pr.Response),
 				ContentLength: len(content),
 				Timestamp:     stepTime,
 				ToolCalls:     toolCalls,
@@ -2034,9 +2065,7 @@ func extractAgyGeneratorUsage(
 		}
 
 		// Keep MODEL_PLACEHOLDER_* verbatim: it is lossless and
-		// groupable in the Usage view. isNoisyAntigravityStepString
-		// filters MODEL_PLACEHOLDER_ from message CONTENT only; the
-		// Model field is data.
+		// groupable in the Usage view. The Model field is data.
 		model := gen.ChatModel.Model
 		if model == "" {
 			model = usage.Model

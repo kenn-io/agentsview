@@ -15,7 +15,6 @@
   import { MetadataService } from "../../api/generated/index.js";
   import { LIVE_SESSION_API_VERSION, supportsLiveSessionUpdates } from "../../api/remoteVersion.js";
   import { LatestRead } from "../../utils/latest-read.js";
-  import RestartAction from "./RestartAction.svelte";
 
   let serverUrl: string = $state(getServerUrl());
   let tokenInput: string = $state(getAuthToken());
@@ -23,6 +22,7 @@
   let saving: boolean = $state(false);
   let testResults: { tone: "success" | "warning" | "error"; message: string }[] = $state([]);
   let saveMsg: string | null = $state(null);
+  let authError: string | null = $state(null);
   let remoteToggling: boolean = $state(false);
   let pendingRequireAuth: boolean = $state(settings.requireAuth);
 
@@ -97,8 +97,12 @@
     if (settings.saving || settings.readOnly) return;
     pendingRequireAuth = requireAuth;
     remoteToggling = true;
+    authError = null;
     try {
-      await settings.save({ require_auth: requireAuth });
+      const saved = await settings.save({ require_auth: requireAuth });
+      if (!saved) {
+        authError = settings.saveError ?? m.settings_save_failed();
+      }
     } finally {
       pendingRequireAuth = settings.requireAuth;
       remoteToggling = false;
@@ -130,11 +134,13 @@
         </Toggle>
       </div>
 
-      <div class="control-offset">
-        <!-- Auth applies on save, so a server that can't restart itself
-             needs no restart steps here. -->
-        <RestartAction notice={m.settings_remote_restart_note()} manual={false} />
-      </div>
+      {#if authError}
+        <p class="msg error control-offset" role="alert">{authError}</p>
+      {/if}
+
+      <p class="restart-note control-offset">
+        {m.settings_remote_restart_note()}
+      </p>
 
       {#if settings.requireAuth && settings.authToken}
         <div class="security-warning">
@@ -316,6 +322,14 @@
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
+  }
+
+  /* Upright muted text, like the other settings notes. */
+  .restart-note {
+    font-size: 11px;
+    line-height: 1.4;
+    color: var(--text-muted);
+    margin: 0;
   }
 
   .msg {

@@ -13,15 +13,17 @@ import (
 
 func TestCodexCursorStateCheckpointRoundTrip(t *testing.T) {
 	seed := codexCursorState{
-		model:                    "gpt-5.6-luna",
-		serviceTierProviderID:    "openai-priority",
-		cwd:                      "/workspace/project-a",
-		agentPath:                "codex/agents/a",
-		firstUserSeen:            true,
-		sawUserTurnAfterFirst:    true,
-		mayReplayFirstUserPrompt: false,
-		lastTokenUsageSeen:       true,
-		lastTokenUsageDigest:     [sha256.Size]byte{1, 2, 3},
+		model:                      "gpt-5.6-luna",
+		serviceTierProviderID:      "openai-priority",
+		cwd:                        "/workspace/project-a",
+		agentPath:                  "codex/agents/a",
+		firstUserSeen:              true,
+		sawUserTurnAfterFirst:      true,
+		mayReplayFirstUserPrompt:   false,
+		lastTokenUsageSeen:         true,
+		lastTokenUsageDigest:       [sha256.Size]byte{1, 2, 3},
+		lastTokenUsageRecordDigest: [sha256.Size]byte{4, 5, 6},
+		lastTokenUsageResponseID:   "response-1",
 		forkGate: codexForkGate{
 			active:          true,
 			parentSessionID: "019f0000-0000-7000-8000-000000000000",
@@ -161,8 +163,11 @@ func TestCodexParseCarriesSinglePassHashState(t *testing.T) {
 
 	fingerprint, err := provider.Fingerprint(t.Context(), source)
 	require.NoError(t, err)
+	staleFingerprint := fingerprint
+	staleHash := sha256.Sum256([]byte("earlier transcript snapshot"))
+	staleFingerprint.Hash = hex.EncodeToString(staleHash[:])
 	outcome, err := provider.Parse(t.Context(), ParseRequest{
-		Source: source, Fingerprint: fingerprint,
+		Source: source, Fingerprint: staleFingerprint,
 	})
 	require.NoError(t, err)
 	require.Len(t, outcome.Results, 1)

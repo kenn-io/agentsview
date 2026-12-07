@@ -44,6 +44,7 @@ type WorktreeReclassificationDraft struct {
 	PathPrefix      string `json:"path_prefix"`
 	Layout          string `json:"layout"`
 	Project         string `json:"project"`
+	Pattern         string `json:"pattern"`
 	OriginalProject string `json:"original_project"`
 	Enabled         bool   `json:"enabled"`
 }
@@ -99,8 +100,6 @@ func (db *DB) PreviewWorktreeReclassification(
 		ctx = context.Background()
 	}
 
-	db.mu.Lock()
-	defer db.mu.Unlock()
 	tx, err := db.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return WorktreeReclassificationPreview{}, fmt.Errorf(
@@ -109,7 +108,7 @@ func (db *DB) PreviewWorktreeReclassification(
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	preview, err := previewWorktreeReclassificationTx(ctx, tx, normalized)
+	preview, err := db.previewWorktreeReclassificationTx(ctx, tx, normalized)
 	if err != nil {
 		return WorktreeReclassificationPreview{}, err
 	}
@@ -153,11 +152,9 @@ func (db *DB) ApplyWorktreeReclassification(
 		return WorktreeProjectMapping{}, WorktreeReclassificationPreview{}, err
 	}
 	collision := exactWorktreeMapping(stored, normalized.PathPrefix)
-	effective := overlayWorktreeMapping(stored, normalized, collision)
-	evaluation, err := evaluateWorktreeMappingsTx(
-		ctx, tx, normalized.Machine, enabledWorktreeMappings(effective),
-		&normalized, "",
-	)
+	draftMappings := overlayWorktreeMapping(stored, normalized, collision)
+	effective := db.mergeConfiguredWorktreeMappings(normalized.Machine, enabledWorktreeMappings(draftMappings))
+	evaluation, err := evaluateWorktreeMappingsTx(ctx, tx, normalized.Machine, effective, &normalized, "")
 	if err != nil {
 		return WorktreeProjectMapping{}, WorktreeReclassificationPreview{}, err
 	}
@@ -217,7 +214,7 @@ func normalizeWorktreeReclassificationDraft(
 	draft WorktreeReclassificationDraft,
 ) (WorktreeProjectMapping, error) {
 	normalized, err := normalizeWorktreeMapping(
-		draft.Machine, draft.PathPrefix, draft.Layout, draft.Project,
+		draft.Machine, draft.PathPrefix, draft.Layout, draft.Project, draft.Pattern,
 	)
 	if err != nil {
 		return WorktreeProjectMapping{}, err
@@ -227,7 +224,7 @@ func normalizeWorktreeReclassificationDraft(
 	return normalized, nil
 }
 
-func previewWorktreeReclassificationTx(
+func (db *DB) previewWorktreeReclassificationTx(
 	ctx context.Context,
 	tx *sql.Tx,
 	draft WorktreeProjectMapping,
@@ -237,10 +234,9 @@ func previewWorktreeReclassificationTx(
 		return WorktreeReclassificationPreview{}, err
 	}
 	collision := exactWorktreeMapping(stored, draft.PathPrefix)
-	effective := overlayWorktreeMapping(stored, draft, collision)
-	evaluation, err := evaluateWorktreeMappingsTx(
-		ctx, tx, draft.Machine, enabledWorktreeMappings(effective), &draft, "",
-	)
+	draftMappings := overlayWorktreeMapping(stored, draft, collision)
+	effective := db.mergeConfiguredWorktreeMappings(draft.Machine, enabledWorktreeMappings(draftMappings))
+	evaluation, err := evaluateWorktreeMappingsTx(ctx, tx, draft.Machine, effective, &draft, "")
 	if err != nil {
 		return WorktreeReclassificationPreview{}, err
 	}
@@ -259,8 +255,7 @@ func loadWorktreeMappingsForMachineTx(
 	machine string,
 ) ([]WorktreeProjectMapping, error) {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT id, machine, path_prefix, layout, project, original_project,
-			enabled, created_at, updated_at
+		SELECT `+worktreeMappingColumns+`
 		FROM worktree_project_mappings
 		WHERE machine = ?
 		ORDER BY id`, machine)
@@ -489,7 +484,7 @@ func worktreeMappingSetToken(mappings []WorktreeProjectMapping) string {
 		fields := []string{
 			strconv.FormatInt(mapping.ID, 10), mapping.Machine,
 			normalizedMappingPath(mapping.PathPrefix), mapping.Layout,
-			mapping.Project, mapping.OriginalProject,
+			mapping.Project, mapping.Pattern, mapping.OriginalProject,
 			strconv.FormatBool(mapping.Enabled), mapping.UpdatedAt,
 		}
 		writeWorktreeTokenFields(hash, fields...)
@@ -511,7 +506,7 @@ func worktreeReclassificationToken(
 	writeWorktreeTokenFields(
 		hash, "reclassification-v2", worktreeMappingSetToken(stored),
 		draft.Machine, normalizedMappingPath(draft.PathPrefix), draft.Layout,
-		draft.Project, draft.OriginalProject, strconv.FormatBool(draft.Enabled),
+		draft.Project, draft.Pattern, draft.OriginalProject, strconv.FormatBool(draft.Enabled),
 		collisionID, evaluation.impactToken,
 	)
 	return hex.EncodeToString(hash.Sum(nil))
@@ -554,9 +549,9 @@ func upsertWorktreeReclassificationMappingTx(
 	if existing == nil {
 		result, err := tx.ExecContext(ctx, `
 			INSERT INTO worktree_project_mappings
-				(machine, path_prefix, layout, project, original_project, enabled)
-			VALUES (?, ?, ?, ?, ?, ?)`,
-			draft.Machine, draft.PathPrefix, draft.Layout, draft.Project,
+				(machine, path_prefix, layout, project, pattern, original_project, enabled)
+			VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			draft.Machine, draft.PathPrefix, draft.Layout, draft.Project, draft.Pattern,
 			draft.OriginalProject, enabled,
 		)
 		if err != nil {
@@ -569,13 +564,13 @@ func upsertWorktreeReclassificationMappingTx(
 		draft.ID = existing.ID
 		_, err := tx.ExecContext(ctx, `
 			UPDATE worktree_project_mappings
-			SET path_prefix = ?, layout = ?, project = ?,
+			SET path_prefix = ?, layout = ?, project = ?, pattern = ?,
 				original_project = CASE
 					WHEN original_project = '' THEN ? ELSE original_project END,
 				enabled = ?,
 				updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
 			WHERE id = ? AND machine = ?`,
-			draft.PathPrefix, draft.Layout, draft.Project,
+			draft.PathPrefix, draft.Layout, draft.Project, draft.Pattern,
 			draft.OriginalProject, enabled, draft.ID, draft.Machine,
 		)
 		if err != nil {
@@ -584,9 +579,8 @@ func upsertWorktreeReclassificationMappingTx(
 			)
 		}
 	}
-	mapping, err := scanWorktreeMappingRow(tx.QueryRowContext(ctx, `
-		SELECT id, machine, path_prefix, layout, project, original_project,
-			enabled, created_at, updated_at
+	mapping, err := scanWorktreeMapping(tx.QueryRowContext(ctx, `
+		SELECT `+worktreeMappingColumns+`
 		FROM worktree_project_mappings WHERE id = ? AND machine = ?`,
 		draft.ID, draft.Machine))
 	if err != nil {

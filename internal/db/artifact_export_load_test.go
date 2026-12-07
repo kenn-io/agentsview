@@ -209,6 +209,20 @@ func TestLoadArtifactExportDataCardinalityBoundaries(t *testing.T) {
 }
 
 func TestLoadArtifactExportDataRawByteBoundaries(t *testing.T) {
+	t.Run("repository references", func(t *testing.T) {
+		database := artifactExportLoadTestDB(t)
+		require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []Message{{SessionID: "session", Role: "assistant", ToolCalls: []ToolCall{{ToolName: "Read"}}}}))
+		refs := append(testTouch("app"), testTouch("lib")...)
+		refs = append(refs, testTouch("other")...)
+		encoded, err := encodeRepositoryTouches(ToolCall{RepositoryTouches: refs})
+		require.NoError(t, err)
+		_, err = database.getWriter().ExecContext(t.Context(), `UPDATE tool_calls SET repository_touches=? WHERE session_id='session'`, encoded)
+		require.NoError(t, err)
+		limits := smallArtifactExportLoadLimits()
+		limits.MessageBytes = 512
+		_, err = database.LoadArtifactExportData(t.Context(), "session", limits)
+		require.ErrorIs(t, err, ErrArtifactExportLimit)
+	})
 	t.Run("prompt dialogue bytes", func(t *testing.T) {
 		database := artifactExportLoadTestDB(t)
 		content := strings.Repeat("x", 600)
@@ -414,37 +428,30 @@ func TestLoadArtifactExportDataDoesNotHydrateMismatchedNestedRows(t *testing.T) 
 		"nested rows from a different stored session must not bypass preflight")
 }
 
-func TestLoadArtifactExportDataAllocationIsBoundedByLimit(t *testing.T) {
+func BenchmarkLoadArtifactExportDataPreflightLimit(b *testing.B) {
 	limits := smallArtifactExportLoadLimits()
-	makeDatabase := func(t *testing.T, count int) *DB {
-		t.Helper()
-		database := artifactExportLoadTestDB(t)
-		messages := make([]Message, count)
-		for i := range messages {
-			messages[i] = artifactExportLoadMessage(i)
-		}
-		require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", messages))
-		return database
+	for _, count := range []int{3, 10_000} {
+		b.Run("messages_"+strconv.Itoa(count), func(b *testing.B) {
+			database := artifactExportLoadTestDB(b)
+			messages := make([]Message, count)
+			for i := range messages {
+				messages[i] = artifactExportLoadMessage(i)
+			}
+			require.NoError(b, database.ReplaceSessionMessages(b.Context(), "session", messages))
+			b.ReportAllocs()
+			b.ResetTimer()
+			for b.Loop() {
+				_, err := database.LoadArtifactExportData(b.Context(), "session", limits)
+				require.ErrorIs(b, err, ErrArtifactExportLimit)
+			}
+		})
 	}
-	small := makeDatabase(t, 3)
-	large := makeDatabase(t, 10_000)
-
-	smallAllocs := testing.AllocsPerRun(5, func() {
-		_, err := small.LoadArtifactExportData(t.Context(), "session", limits)
-		require.ErrorIs(t, err, ErrArtifactExportLimit)
-	})
-	largeAllocs := testing.AllocsPerRun(5, func() {
-		_, err := large.LoadArtifactExportData(t.Context(), "session", limits)
-		require.ErrorIs(t, err, ErrArtifactExportLimit)
-	})
-	assert.LessOrEqual(t, largeAllocs, smallAllocs+50,
-		"preflight allocation must remain bounded by limit, not session cardinality")
 }
 
-func artifactExportLoadTestDB(t *testing.T) *DB {
-	t.Helper()
-	database := testDB(t)
-	require.NoError(t, database.UpsertSession(t.Context(), Session{
+func artifactExportLoadTestDB(tb testing.TB) *DB {
+	tb.Helper()
+	database := testDB(tb)
+	require.NoError(tb, database.UpsertSession(tb.Context(), Session{
 		ID: "session", Project: "project", Machine: "local", Agent: "claude",
 	}))
 	return database

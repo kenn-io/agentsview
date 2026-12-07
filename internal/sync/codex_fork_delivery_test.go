@@ -16,8 +16,10 @@ import (
 )
 
 func TestCodexForkRetainsSpawnLinkWithoutOutput(t *testing.T) {
+	t.Parallel()
 	for _, stage := range []int64{1, 1 << 30} {
 		t.Run(strconv.FormatInt(stage, 10), func(t *testing.T) {
+			t.Parallel()
 			e, d, cp, pp, meta := forkReviewEngine(t, stage, parser.AgentCodex)
 			prefix := meta + testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", forkReviewTime), testjsonl.CodexFunctionCallWithCallIDJSON("spawn_agent", "spawn", map[string]any{"message": "synthetic task"}, forkReviewTime))
 			require.NoError(t, os.WriteFile(cp, []byte(prefix+testjsonl.JoinJSONL(testjsonl.CodexFunctionCallOutputJSON("spawn", map[string]any{"agent_id": "agent-1"}, forkReviewTime))), 0o600))
@@ -40,6 +42,7 @@ func TestCodexForkRetainsSpawnLinkWithoutOutput(t *testing.T) {
 }
 
 func TestCodexForkStagedPreservesOptionalResultMetadata(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		events bool
@@ -51,6 +54,7 @@ func TestCodexForkStagedPreservesOptionalResultMetadata(t *testing.T) {
 		{"events/offload", true, config.ToolResultImagesOffload},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			e, d, cp, _, meta := forkReviewEngine(t, 1, parser.AgentCodex)
 			e.toolResultImages = tc.images
 			require.NoError(t, os.WriteFile(cp, []byte(meta+testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", forkReviewTime), testjsonl.CodexFunctionCallJSON("exec_command", "", forkReviewTime))), 0o600))
@@ -90,8 +94,10 @@ func TestCodexForkStagedPreservesOptionalResultMetadata(t *testing.T) {
 }
 
 func TestCodexForkStagedRetryKeepsPayloadsInScratch(t *testing.T) {
+	t.Parallel()
 	for _, threshold := range []int64{1, 64 << 10} {
 		t.Run(strconv.FormatInt(threshold, 10), func(t *testing.T) {
+			t.Parallel()
 			e, d, cp, _, meta := forkReviewEngine(t, threshold, parser.AgentCodex)
 			var body strings.Builder
 			body.WriteString(meta)
@@ -154,6 +160,7 @@ func TestCodexForkStagedRetryKeepsPayloadsInScratch(t *testing.T) {
 }
 
 func TestCodexForkStagedRetainedResultsApplyImagePolicy(t *testing.T) {
+	t.Parallel()
 	e, d, cp, _, meta := forkReviewEngine(t, 1, parser.AgentCodex)
 	e.toolResultImages = config.ToolResultImagesKeep
 	prefix := meta + testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", forkReviewTime), testjsonl.CodexFunctionCallJSON("exec_command", "", forkReviewTime))

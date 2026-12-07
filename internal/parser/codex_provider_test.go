@@ -2392,3 +2392,215 @@ func TestCodexChangedPathRelevance(t *testing.T) {
 		})
 	}
 }
+
+func TestCodexLabeledRunDiscoveryAndParse(t *testing.T) {
+	const id = "019eb791-cf7d-75c1-8439-9ed74c1229e1"
+	for _, tc := range []struct {
+		name, homeDir, metadata, project, kind string
+		recorded                               bool
+		roots                                  []string
+	}{
+		{"nested", "experiment/case/.codex-run-v1-abc", `{"label":`, "experiment/case", SessionKindRoborev, false, []string{"."}},
+		{"root", ".codex-run-v1-abc", `{"label":`, "project", SessionKindRoborev, false, []string{"."}},
+		{"parent root missing", "team/case/.codex-run-v1-abc", "", "project", SessionKindRoborev, false, []string{"team/case"}},
+		{"sessions root missing", "team/case/.codex-run-v1-abc", "", "project", SessionKindRoborev, false, []string{"team/case/.codex-run-v1-abc/sessions"}},
+		{"sessions root malformed", "team/case/.codex-run-v1-abc", `{"label":`, "project", SessionKindRoborev, false, []string{"team/case/.codex-run-v1-abc/sessions"}},
+		{"outer root first", "team/case/.codex-run-v1-abc", "", "team/case", SessionKindRoborev, false, []string{".", "team"}},
+		{"inner root first", "team/case/.codex-run-v1-abc", "", "team/case", SessionKindRoborev, false, []string{"team", "."}},
+		{"sessions root", "team/case/.codex-run-v1-abc", `{"label":"team/case"}`, "team/case", SessionKindRoborev, true, []string{"team/case/.codex-run-v1-abc/sessions"}},
+		{"wider root", "other/place/.codex-run-v1-abc", `{"label":"team/case"}`, "team/case", SessionKindRoborev, true, []string{"."}},
+		{"ordinary home", ".codex", `{"label":"team/case"}`, "project", SessionKindNonInteractive, false, []string{".codex/sessions"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			home := filepath.Join(root, filepath.FromSlash(tc.homeDir))
+			meta := testjsonl.CodexSessionMetaJSON(id, "/work/project", "codex_exec", tsEarly)
+			path := writeCodexProviderSessionContent(t, filepath.Join(home, "sessions"), id, testjsonl.JoinJSONL(meta, testjsonl.CodexMsgJSON("user", "hello", tsEarlyS1)))
+			if tc.metadata != "" {
+				require.NoError(t, os.WriteFile(filepath.Join(home, CodexRunMetadataFilename), []byte(tc.metadata), 0o600))
+			}
+			roots := make([]string, len(tc.roots))
+			for i, dir := range tc.roots {
+				roots[i] = filepath.Join(root, filepath.FromSlash(dir))
+			}
+			provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: roots})
+			require.True(t, ok)
+			sources, err := provider.Discover(t.Context())
+			require.NoError(t, err)
+			require.Len(t, sources, 1)
+			assert.Equal(t, path, sources[0].DisplayPath)
+			if tc.name == "root" {
+				assert.NotZero(t, CodexSourceRank(sources[0]).Class)
+			}
+			outcome, err := provider.Parse(t.Context(), ParseRequest{Source: sources[0]})
+			require.NoError(t, err)
+			require.Len(t, outcome.Results, 1)
+			assert.Equal(t, tc.project, outcome.Results[0].Result.Session.Project)
+			assert.Equal(t, tc.kind, outcome.Results[0].Result.Session.SessionKind)
+			assert.Equal(t, tc.recorded, outcome.Results[0].Result.Session.RecordedProject)
+			index := filepath.Join(home, CodexSessionIndexFilename)
+			changed, err := provider.SourcesForChangedPath(t.Context(), ChangedPathRequest{Path: index, EventKind: "write"})
+			require.NoError(t, err)
+			require.Len(t, changed, 1)
+			assert.Equal(t, path, changed[0].DisplayPath)
+		})
+	}
+}
+
+func TestCodexDirectRunRootPreferredOverOrdinaryCopy(t *testing.T) {
+	const id = "019eb791-cf7d-75c1-8439-9ed74c1229e1"
+	root := t.TempDir()
+	content := testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(id, "/work/project", "codex_exec", tsEarly), testjsonl.CodexMsgJSON("user", "hello", tsEarlyS1))
+	runRoot := filepath.Join(root, "z", ".codex-run-v1-abc", "sessions")
+	run := writeCodexProviderSessionContent(t, runRoot, id, content)
+	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(runRoot), CodexRunMetadataFilename), []byte(`{"label":"team/case"}`), 0o600))
+	ordinary := writeCodexProviderSessionContent(t, filepath.Join(root, "ordinary"), id, content)
+	now := time.Now().Add(time.Hour)
+	require.NoError(t, os.Chtimes(ordinary, now, now))
+	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{filepath.Join(root, "ordinary"), runRoot}})
+	require.True(t, ok)
+	sources, err := provider.Discover(t.Context())
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+	assert.Equal(t, run, sources[0].DisplayPath)
+	source, found, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: id})
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, run, source.DisplayPath)
+	outcome, err := provider.Parse(t.Context(), ParseRequest{Source: source})
+	require.NoError(t, err)
+	require.Len(t, outcome.Results, 1)
+	assert.Equal(t, "team/case", outcome.Results[0].Result.Session.Project)
+	assert.True(t, outcome.Results[0].Result.Session.RecordedProject)
+}
+
+func TestCodexLookupAndDiscoverySelectCopies(t *testing.T) {
+	const id = "019eb791-cf7d-75c1-8439-9ed74c1229e1"
+	root := t.TempDir()
+	content := testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(id, "/work/project", "codex_exec", tsEarly))
+	older := writeCodexProviderSessionContent(t, filepath.Join(root, "team", "older", ".codex-run-v1-abc", "sessions"), id, content)
+	ordinary := writeCodexProviderSessionContent(t, root, id, content)
+	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	newer := writeCodexProviderSessionContent(t, filepath.Join(root, "team", "newer", ".codex-run-v1-abc", "sessions"), id, content)
+	now := time.Now().Add(time.Hour)
+	require.NoError(t, os.Chtimes(ordinary, now.Add(time.Hour), now.Add(time.Hour)))
+	require.NoError(t, os.Chtimes(newer, now, now))
+	require.NoError(t, os.WriteFile(newer+".zst", zstdCompress(t, []byte(content)), 0o600))
+	check := func(want string) {
+		t.Helper()
+		found, ok, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: id})
+		require.NoError(t, err)
+		require.True(t, ok)
+		assert.Equal(t, want, found.DisplayPath)
+		sources, err := provider.Discover(t.Context())
+		require.NoError(t, err)
+		require.Len(t, sources, 1)
+		assert.Equal(t, want, sources[0].DisplayPath)
+	}
+	require.NoError(t, os.Remove(newer))
+	require.NoError(t, os.Chtimes(newer+".zst", now, now))
+	check(newer + ".zst")
+	require.NoError(t, os.WriteFile(newer, []byte(content), 0o600))
+	old := now.Add(-2 * time.Hour)
+	require.NoError(t, os.Chtimes(newer, old, old))
+	check(older)
+}
+
+func TestCodexRecordedLabelReadErrorRetries(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("file read permissions are not enforced on Windows")
+	}
+	root := t.TempDir()
+	home := filepath.Join(root, "team", ".codex-run-v1-test")
+	const id = "019eb791-cf7d-75c1-8439-9ed74c1229e2"
+	meta := testjsonl.CodexSessionMetaJSON(id, "/work/project", "codex_exec", tsEarly)
+	writeCodexProviderSessionContent(t, filepath.Join(home, "sessions"), id, testjsonl.JoinJSONL(meta, testjsonl.CodexMsgJSON("user", "hello", tsEarlyS1)))
+	metadataPath := filepath.Join(home, CodexRunMetadataFilename)
+	require.NoError(t, os.WriteFile(metadataPath, []byte(`{"label":"team/case"}`), 0o600))
+	t.Cleanup(func() { assert.NoError(t, os.Chmod(metadataPath, 0o600)) })
+	require.NoError(t, os.Chmod(metadataPath, 0o000))
+	_, err := os.ReadFile(metadataPath)
+	if err == nil {
+		t.Skip("the current user bypasses file permissions")
+	}
+	require.ErrorIs(t, err, os.ErrPermission)
+	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	sources, err := provider.Discover(t.Context())
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+	outcome, err := provider.Parse(t.Context(), ParseRequest{Source: sources[0]})
+	require.ErrorIs(t, err, os.ErrPermission)
+	var pathErr *os.PathError
+	require.ErrorAs(t, err, &pathErr)
+	assert.Equal(t, metadataPath, pathErr.Path)
+	assert.Empty(t, outcome.SourceErrors)
+	assert.Empty(t, outcome.Results)
+}
+
+func TestCodexProviderIncrementalStoredUsageTargets(t *testing.T) {
+	const uuid = "019eb791-cf7d-75c1-8439-9ed74c1229f9"
+	reasoningRow := `{"timestamp":"2024-01-01T10:01:00Z","type":"response_item","payload":{"type":"reasoning","summary":[{"type":"summary_text","text":"thinking"}]}}`
+	count := testjsonl.CodexTokenCountJSON(tsLateS5, 100_000, 250, 64_000)
+	count2 := testjsonl.CodexTokenCountJSON(tsLateS5, 110_000, 300, 64_000)
+	pending, reasoning := 1, 2
+	for _, tc := range []struct {
+		name               string
+		tail               []string
+		pending, reasoning *int
+		status             IncrementalStatus
+		ordinal            *int
+		messages           int
+	}{
+		{"reasoning newest", []string{count}, &pending, &reasoning, IncrementalApplied, &reasoning, 0},
+		{"new response", []string{testjsonl.CodexMsgJSON("assistant", "new", tsLate), count, count2}, &pending, &reasoning, IncrementalApplied, &pending, 1},
+		{"no target exact", []string{count}, nil, nil, IncrementalApplied, nil, 1},
+		// The first count consumes the pending target; the next needs a full parse.
+		{"second count", []string{count, count2}, &pending, nil, IncrementalNeedsFullParse, nil, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			rows := []string{
+				testjsonl.CodexSessionMetaJSON(uuid, "/workspace/project-a", "codex_cli_rs", tsEarly),
+				testjsonl.CodexMsgJSON("user", "question", tsEarlyS1),
+			}
+			startOrdinal := 1
+			if tc.pending != nil {
+				rows = append(rows, testjsonl.CodexMsgJSON("assistant", "answer", tsEarlyS5))
+				startOrdinal++
+			}
+			if tc.reasoning != nil {
+				rows = append(rows, reasoningRow)
+				startOrdinal++
+			}
+			path := writeCodexProviderSessionContent(t, root, uuid, testjsonl.JoinJSONL(rows...))
+			provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+			require.True(t, ok)
+			source := requireCodexProviderSource(t, provider, uuid)
+			before, err := provider.Fingerprint(t.Context(), source)
+			require.NoError(t, err)
+			appendCodexProviderContent(t, path, testjsonl.JoinJSONL(tc.tail...))
+			fingerprint, err := provider.Fingerprint(t.Context(), source)
+			require.NoError(t, err)
+			outcome, status, err := provider.ParseIncremental(t.Context(), IncrementalRequest{
+				Source: source, Fingerprint: fingerprint, SessionID: "codex:" + uuid,
+				Offset: before.Size, StartOrdinal: startOrdinal, StoredPendingUsageOrdinal: tc.pending,
+				StoredReasoningOrdinal: tc.reasoning, StoredUsageTargetsExact: true,
+			})
+			require.NoError(t, err)
+			require.Equal(t, tc.status, status)
+			if tc.status != IncrementalApplied {
+				return
+			}
+			assert.Len(t, outcome.Messages, tc.messages)
+			if tc.ordinal != nil {
+				require.Len(t, outcome.MessageTokenUsageUpdates, 1)
+				assert.Equal(t, *tc.ordinal, outcome.MessageTokenUsageUpdates[0].Ordinal)
+			} else {
+				assert.Empty(t, outcome.MessageTokenUsageUpdates)
+				assert.NotEmpty(t, outcome.Messages[0].TokenUsage)
+			}
+		})
+	}
+}

@@ -1,15 +1,36 @@
 package db
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestSetSessionExternalParentCanceledWhileWaitingForWriter(t *testing.T) {
+	d := testDB(t)
+	d.mu.Lock()
+	t.Cleanup(d.mu.Unlock)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() {
+		_, err := d.SetSessionExternalParent(ctx, "child", "parent")
+		done <- err
+	}()
+	cancel()
+	select {
+	case err := <-done:
+		require.ErrorIs(t, err, context.Canceled)
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "parent write did not stop after cancellation")
+	}
+}
 
 func TestSessionPRLinksRoundTripAndFilter(t *testing.T) {
 	d := testDB(t)
@@ -300,6 +321,7 @@ func TestSessionExternalParentApplication(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, link.SessionFound)
 	assert.False(t, link.Applied)
+	assert.False(t, link.Changed)
 	assert.Equal(t, ExternalRelationshipType, link.RelationshipType)
 
 	for range 2 {
@@ -745,6 +767,78 @@ func TestSessionExternalParentYieldsToSpawnEdge(t *testing.T) {
 	assert.True(t, link.Applied)
 }
 
+func TestSessionExternalParentIgnoresPassiveSessionPushReferences(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	managerID := "manager-fixture"
+	workerID := "worker-fixture"
+	pushedID := "pushed-fixture"
+	for _, id := range []string{managerID, workerID} {
+		require.NoError(t, d.UpsertSession(ctx, Session{
+			ID: id, Project: "proj", Machine: defaultMachine, Agent: defaultAgent,
+		}))
+	}
+
+	link, err := d.SetSessionExternalParent(ctx, workerID, managerID)
+	require.NoError(t, err)
+	assert.True(t, link.Applied)
+
+	receipt, write := sessionPushFixture(pushedID)
+	write.Session.UserMessageCount = 0
+	write.Messages[0].Role = "assistant"
+	write.Messages[0].HasToolUse = true
+	write.Messages[0].ToolCalls = []ToolCall{{
+		ToolName: "Agent", Category: "Task", SubagentSessionID: workerID,
+	}}
+	created, err := d.ApplySessionPush(ctx, receipt, write)
+	require.NoError(t, err)
+	assert.True(t, created)
+
+	assertApplied := func() {
+		link, err := d.GetSessionExternalParent(ctx, workerID)
+		require.NoError(t, err)
+		assert.True(t, link.Applied)
+		worker, err := d.GetSession(ctx, workerID)
+		require.NoError(t, err)
+		require.NotNil(t, worker)
+		require.NotNil(t, worker.ParentSessionID)
+		assert.Equal(t, managerID, *worker.ParentSessionID)
+	}
+	assertCleared := func() {
+		worker, err := d.GetSession(ctx, workerID)
+		require.NoError(t, err)
+		require.NotNil(t, worker)
+		assert.Nil(t, worker.ParentSessionID)
+		assert.Empty(t, worker.RelationshipType)
+		_, err = d.GetSessionExternalParent(ctx, workerID)
+		require.ErrorIs(t, err, sql.ErrNoRows)
+	}
+	_, err = d.LinkSubagentSessionsContext(ctx)
+	require.NoError(t, err)
+	assertApplied()
+	cleared, err := d.ClearSessionExternalParent(ctx, workerID)
+	require.NoError(t, err)
+	assert.True(t, cleared.Changed)
+	assertCleared()
+
+	children, err := d.SubagentChildSessionIDs(ctx, []string{pushedID})
+	require.NoError(t, err)
+	assert.Empty(t, children)
+	_, err = d.getWriter().ExecContext(ctx, `UPDATE sessions SET parent_session_id = 'absent', relationship_type = 'subagent' WHERE id = ?`, workerID)
+	require.NoError(t, err)
+	require.NoError(t, d.QueueSubagentParentCleanupRepairs(ctx, []string{workerID}))
+	_, err = d.RepairQueuedSubagentParentsContext(ctx, nil)
+	require.NoError(t, err)
+	worker, err := d.GetSession(ctx, workerID)
+	require.NoError(t, err)
+	require.NotNil(t, worker)
+	assert.Nil(t, worker.ParentSessionID)
+	link, err = d.SetSessionExternalParent(ctx, workerID, managerID)
+	require.NoError(t, err)
+	assert.True(t, link.Applied)
+	assertApplied()
+}
+
 func TestAnnotationTreeSkipsHiddenAncestors(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -887,10 +981,13 @@ func TestSessionExternalParentWaitsForParentArrival(t *testing.T) {
 func TestAppliedLauncherParentRestoresParserClassification(t *testing.T) {
 	for _, classification := range []struct {
 		kind, relationship, want string
-		legacy, spawned          bool
+		// exportEmpty marks a promoted headless run, which exports no
+		// relationship so the importer promotes it again.
+		exportEmpty     bool
+		legacy, spawned bool
 	}{
 		{relationship: "subagent", want: "subagent"},
-		{kind: "non-interactive", want: "subagent"},
+		{kind: "non-interactive", want: "subagent", exportEmpty: true},
 		{},
 		{spawned: true},
 		{relationship: "subagent", want: "subagent", spawned: true},
@@ -950,7 +1047,11 @@ func TestAppliedLauncherParentRestoresParserClassification(t *testing.T) {
 				exported, err := d.GetArtifactExportSession(ctx, "worker")
 				require.NoError(t, err)
 				assert.Nil(t, exported.ParentSessionID)
-				assert.Equal(t, classification.want, exported.RelationshipType)
+				wantExport := classification.want
+				if classification.exportEmpty {
+					wantExport = ""
+				}
+				assert.Equal(t, wantExport, exported.RelationshipType)
 				switch action {
 				case "clear":
 					_, err = d.ClearSessionExternalParent(ctx, "worker")

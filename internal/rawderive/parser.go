@@ -267,6 +267,7 @@ func materializedProviderMetadataDirs(
 		dir   string
 	}
 	var aliases []aliasHome
+	var homeDirs []string
 	for _, entry := range manifest.Manifest.Entries {
 		if path.Base(entry.Path) != parser.CodexSessionIndexFilename {
 			continue
@@ -274,6 +275,7 @@ func materializedProviderMetadataDirs(
 		ordinal, ok := strings.CutPrefix(path.Dir(entry.Path), "alias-homes/")
 		index, err := strconv.Atoi(ordinal)
 		if !ok || err != nil || index <= 0 || strconv.Itoa(index) != ordinal {
+			homeDirs = append(homeDirs, filepath.Join(materialized.Root(), filepath.FromSlash(path.Dir(entry.Path))))
 			continue
 		}
 		aliases = append(aliases, aliasHome{
@@ -281,12 +283,26 @@ func materializedProviderMetadataDirs(
 		})
 	}
 	slices.SortFunc(aliases, func(a, b aliasHome) int { return cmp.Compare(a.index, b.index) })
-	dirs := []string{materialized.Root()}
-	for _, alias := range aliases {
-		dirs = append(dirs, alias.dir)
+	for _, entry := range manifest.Manifest.Entries {
+		local := filepath.Join(materialized.Root(), filepath.FromSlash(entry.Path))
+		for dir := filepath.Dir(local); dir != materialized.Root() && filepath.Dir(dir) != dir; dir = filepath.Dir(dir) {
+			if filepath.Base(dir) == "sessions" || filepath.Base(dir) == "archived_sessions" {
+				if _, _, ok := parser.CodexSessionPathInfo(dir, local); ok && !slices.Contains(roots, dir) {
+					roots = append(slices.Clone(roots), dir)
+				}
+				break
+			}
+		}
 	}
 	metadata := make(map[string][]string, len(roots))
 	for _, root := range roots {
+		dirs := slices.Clone(homeDirs)
+		if len(dirs) == 0 {
+			dirs = append(dirs, materialized.Root())
+		}
+		for _, alias := range aliases {
+			dirs = append(dirs, alias.dir)
+		}
 		metadata[root] = dirs
 	}
 	return metadata
@@ -496,22 +512,39 @@ func newStablePathMap(
 		prefix:  "raw-manifest:" + manifest.ManifestID + ":",
 	}
 	sourceEntry := manifestPrimaryEntry(manifest)
+	clientRoot, separator := clientSourceRoot(manifest.Manifest.SourceKey, sourceEntry)
 	for _, entry := range manifest.Manifest.Entries {
 		local, err := materialized.EntryPath(entry.Path)
 		if err != nil {
 			continue
 		}
 		stable := paths.prefix + entry.Path
-		if entry.Path == sourceEntry {
+		if manifest.Manifest.Provider == parser.AgentHermes && clientRoot != "" {
+			// Cron grouping belongs to the client home, never a generation's
+			// temporary materialization path or manifest ID.
+			stable = joinClientSourcePath(clientRoot, separator, entry.Path)
+		} else if entry.Path == sourceEntry {
 			stable = manifest.Manifest.SourceKey
 		}
 		paths.bind(local, stable)
+		if manifest.Manifest.Provider == parser.AgentHermes {
+			// Hermes canonicalizes its physical homes during discovery.
+			// Bind that spelling too when the temp directory has an alias.
+			if canonical, err := filepath.EvalSymlinks(local); err == nil {
+				paths.bind(canonical, stable)
+			}
+		}
 	}
 	paths.bindClientAliases(manifest, sourceEntry, materialized)
 	return paths
 }
 
 func manifestPrimaryEntry(manifest rawsync.CanonicalManifest) string {
+	// File-only Hermes archives keep their absent database as a virtual
+	// primary anchor so DB appearance/removal cannot change source identity.
+	if manifest.Manifest.Provider == parser.AgentHermes && sourceKeyEndsWithEntry(manifest.Manifest.SourceKey, "state.db") {
+		return "state.db"
+	}
 	primary := ""
 	for _, entry := range manifest.Manifest.Entries {
 		if sourceKeyEndsWithEntry(manifest.Manifest.SourceKey, entry.Path) &&
@@ -557,10 +590,9 @@ func (m *stablePathMap) bindClientAliases(
 		if entry.Path == sourceEntry {
 			stable = manifest.Manifest.SourceKey
 		}
-		clientPath := strings.ReplaceAll(entry.Path, "/", separator)
 		for _, alias := range []string{
-			root + separator + clientPath,
-			root + "/" + entry.Path,
+			joinClientSourcePath(root, separator, entry.Path),
+			joinClientSourcePath(root, "/", entry.Path),
 		} {
 			if alias == stable {
 				continue
@@ -588,13 +620,24 @@ func clientSourceRoot(sourceKey, sourceEntry string) (string, string) {
 	}
 	root := strings.TrimRight(sourceKey[:len(sourceKey)-len(suffix)], "/\\")
 	if root == "" {
+		if strings.HasPrefix(sourceKey, "/") {
+			return "/", "/"
+		}
 		return "", ""
 	}
 	separator := "/"
-	if strings.Contains(sourceKey, "\\") {
+	if strings.Contains(sourceKey, "\\") && !strings.HasPrefix(sourceKey, "/") {
 		separator = "\\"
 	}
 	return root, separator
+}
+
+func joinClientSourcePath(root, separator, entryPath string) string {
+	clientPath := strings.ReplaceAll(entryPath, "/", separator)
+	if strings.HasSuffix(root, separator) {
+		return root + clientPath
+	}
+	return root + separator + clientPath
 }
 
 func (m *stablePathMap) bind(local, stable string) {
@@ -641,9 +684,14 @@ func (m *stablePathMap) resolve(stable string) (string, bool) {
 	return local, ok
 }
 
-func sourceKeyEndsWithEntry(sourceKey, entry string) bool {
+// SourceKeyEndsWithEntry checks the lexical source-key binding at a path boundary.
+func SourceKeyEndsWithEntry(sourceKey, entry string) bool {
 	key := strings.ReplaceAll(sourceKey, "\\", "/")
 	return key == entry || strings.HasSuffix(key, "/"+entry)
+}
+
+func sourceKeyEndsWithEntry(sourceKey, entry string) bool {
+	return SourceKeyEndsWithEntry(sourceKey, entry)
 }
 
 func rewriteParseOutcome(outcome *parser.ParseOutcome, paths *stablePathMap, root string) {

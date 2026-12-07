@@ -14,15 +14,19 @@ Dashboard analytics, report, and search scans, change stream reads, and other
 multi-second scans over message or usage rows, take the lane; the list and
 sidebar reads every page loads (session list, stats, project list) and reads
 scoped to one session stay outside. The lane uses `acquireBulkRead`, using at
-most `readerMaxOpenConns - 1` reader connections so quick reads always get one.
-Each holder uses one reader connection at a time. Validate input before
-acquiring a permit. Release it before waiting for another bulk reader or doing
-host git/GitHub lookups.
+most three reader connections. Each holder uses one reader connection at a time.
+Validate input before acquiring a permit. Release it before waiting for another
+bulk reader or doing host git/GitHub lookups.
+
+`DB.Search` and archive-wide content searches in FTS or hybrid mode share an
+FTS lane capped at three concurrent searches. The three FTS slots and three
+bulk-read slots leave two of the eight reader connections available for quick
+reads.
 
 The archive writer and its serving reader pool cache up to 64 prepared SQL
 statements per connection. This avoids compiling repeated import, project
 attribution, session, and transcript queries. The cache stays in memory and
-closes with its connection. The serving pool retains at most four connections.
+closes with its connection. The serving pool retains at most eight connections.
 Cold read-only opens and standalone schema probes use their existing uncached
 connections.
 
@@ -38,6 +42,13 @@ writable connection. Its read-only identity probe uses an uncached connection.
 Replay admission keeps its immediate transactions, rollback journal, and EXTRA
 synchronous setting.
 
+Package `db` turns off SQLite's memory statistics for the whole process when it
+initializes, because SQLite guards those counters with one mutex that every
+allocation on every connection takes. `sqlite3_memory_used`, `sqlite3_status`
+memory counters, and `PRAGMA soft_heap_limit` or `hard_heap_limit` therefore do
+nothing in a process that imports it. Do not open SQLite from a package `init`;
+the setting must be applied before SQLite initializes.
+
 The startup worker snapshots freshness for digest-capable providers while it
 holds the archive write lock, before the daemon opens the archive; later passes
 query live state.
@@ -49,11 +60,11 @@ even when their source files no longer exist. Schema repairs also require a full
 resync. Archive-only archives use the preservation rebuild, which does not read
 source files on the receiving host.
 
-Full parser and archive-only preservation rebuilds serve the old archive while
-writes receive a retryable HTTP 503. Scoped upgrades and schema repairs still
-block startup. A failed or unlaunchable startup rebuild keeps serving with
-writes allowed and retries on the archive audit cadence. Startup uses no
-in-process fallback.
+Full parser, schema-repair, and archive-only preservation rebuilds serve the old
+archive while writes receive a retryable HTTP 503. Scoped upgrades serve saved
+rows while the affected providers reparse. A failed or unlaunchable startup
+rebuild keeps serving with writes allowed and retries on the archive audit
+cadence. Startup uses no in-process fallback.
 
 The parsed-output digest records each provider and corpus input under
 `internal/parser/testdata/data-version-output-digests`. If output changes for a
@@ -77,22 +88,50 @@ Declare it in `dataVersionScopes` in `internal/db/data_version_scope.go`:
 - List every provider whose stored output changes, including each provider that
   shares the changed parser. A provider left out keeps stale output marked as
   current.
+- To reparse only some sessions, add a SQL condition over stored rows to
+  `dataVersionSessionScopes`. Add a regression test proving sessions outside
+  the condition cannot change.
+- Use `transcriptContains(text)` only when the text must appear in the
+  session's own transcript file. Sources the scanner cannot cover remain
+  eligible for reparse. Codex transcripts naming a parent remain eligible
+  because their output can depend on the parent file. Codex sessions also stay
+  eligible when title or run-label sidecars exist. Use a provider-wide scope
+  when a bump changes titles or labels, including labels derived from source
+  paths. The text matches raw bytes: use plain ASCII without JSON escape
+  characters, and test encoded forms the provider may write.
 - Declare only versions from 131. Released binaries treated earlier versions as
   full rebuilds, and their retry rows cannot be told apart from complete rows.
   `TestValidateDataVersionScopes` enforces these limits.
 
 When a writable open applies a declared upgrade, one transaction stamps
-unaffected sessions with the new version and deletes the affected providers'
-skip and failure cache entries. Rows of affected providers stay at their old
-version, so ordinary sync reparses them and retries failures. Rows already below
-the archive version are retry markers and also stay stale. Sessions whose
-sources are gone keep their old parser version.
+unaffected sessions with the new version. Provider-wide scopes delete their
+providers' skip and failure cache entries. A session condition deletes skip
+entries for sources holding stale sessions and retries failed sources. Skipped
+files with no stored session remain skipped; use a provider-wide scope when a
+parser change can create a session from one. Rows already below the archive
+version are retry markers and also stay stale. Matching sessions whose sources
+are gone keep their old parser version. Session conditions apply to local
+sources; attached archive targets and remote mirror imports continue to reparse
+affected providers in full.
+
+During a scoped upgrade, a full sync refreshes recent affected sources first and
+notifies open views after each committed batch.
 
 The open also sets the `scoped_upgrade_pending` key in the `stats` table. While
-that key is set, startup runs its initial sync and read-only opens report that
-the archive needs a resync. A full, authoritative sync pass deletes the key,
-even when individual sources failed to parse. Incremental passes, aborted
-passes, and passes with provider failures or deferred sources leave it in place.
+that key is set, startup runs its initial sync and direct exports and offline
+reports can read saved rows and warn that those rows may be stale. Before
+handing a scoped upgrade to a worker, the daemon initializes a cold conversation
+export index so reads can use it during the pass. A full, authoritative sync
+pass deletes the key, even when individual sources failed to parse. Incremental
+passes, aborted passes, and passes with provider failures or deferred sources
+leave it in place. Writable servers keep serving saved rows while affected
+sources reparse and mark archive-data API responses with
+`X-Agentsview-Archive-Stale: true`. This header warns that some rows may be old;
+it does not set `archive_stale` or request a full rebuild. `/sync/status`
+reports the durable marker as `upgrade_pending` and the live writer barrier
+separately as `writes_paused`. A failed pass can reopen the writer and clear
+`writes_paused` while `upgrade_pending` remains true. Writes that reach a closed
+writer receive HTTP 503 with `Retry-After: 5`.
 
 The replacement archive's writer raises `wal_autocheckpoint` to 128 MiB of pages
 for the bulk load; the live writer keeps SQLite's 1,000-page default. The
@@ -210,6 +249,9 @@ rebuilds; ordinary archives keep their parser version unchanged. Data version
 173 requires no source reparse; it keeps older binaries from writing archives
 whose image-text index they cannot maintain.
 
+Data version 208 requires no source reparse; it keeps older binaries from
+writing archives with pushed sessions they cannot preserve.
+
 ### Artifact checkpoint landings
 
 Land artifact checkpoints only through
@@ -232,12 +274,14 @@ every message.
 Message IDs are opaque archive identities, not row IDs, ordinals, timestamps, or
 text hashes. Preserve them through verified appends, unchanged complete
 reparses, and unambiguous native source IDs, including retained tombstones. A
-full-session write that applies an in-place diff reconciles only from the first
-ordinal the diff writes, so the rows below it keep their IDs. Changed no-ID
-replacements must report identity ambiguity. Rebuilds retain these IDs and
-tombstones but use the new database generation for revisions and cursors.
+message without a native ID keeps its ID while its ordinal, role, timestamp, and
+text are unchanged. Identical messages at the same position keep that ID. A
+message gaining a unique native ID keeps its ID if no stored row or tombstone
+already holds that source ID. Changed or moved rows report identity ambiguity.
+Rebuilds retain these IDs and tombstones but use the new database generation for
+revisions and cursors.
 
-Conversation tombstones that have no native source ID are pruned two ways.
+Conversation tombstones that have no native source ID are pruned three ways.
 Tombstones with a source ID stay, because they map a returning message back to
 its export ID.
 
@@ -246,15 +290,24 @@ its export ID.
   recorded. Once the mark is `ConversationTombstoneRetention` (7 days) old,
   the job prunes tombstones at or below the mark's revision and restarts the
   clock at the current head. Each tombstone survives one to two retention
-  periods, so a reader that reads at least weekly never restarts. Freed pages
-  are reused by later writes; the file shrinks only on `db compact`.
+  periods unless the session is pruned early due to churn. Freed pages are
+  reused by later writes; the file shrinks only on `db compact`.
+- The same job prunes a session early when it has live messages and at least ten
+  times as many source-less tombstones. It saves progress and any unfinished
+  session in `conversation_churn_scan`. The first run records the current
+  revision. Later runs scan up to a revision saved on an earlier run in
+  bounded pages and revisit sessions with new tombstones, including those with
+  native source IDs. Each run limits pages and delete batches; unfinished work
+  resumes next run. Each delete batch raises the reader restart floor to the
+  newest revision it removes in the same transaction.
 - `db compact` prunes every such tombstone before it vacuums. It stops the
   usage-cache backfill first, so no long read snapshot pins the WAL.
 
-Both raise `conversation_pruned_revision` in `archive_metadata` to the newest
-pruned tombstone's revision before deleting anything. The scan for that revision
-runs on a reader, and the deletes run in rowid batches, so the writer is held
-only briefly, the WAL stays small, and tombstones written meanwhile survive.
+All three raise `conversation_pruned_revision` in `archive_metadata` to the
+newest removed revision. Retention and compaction scan on a reader and raise the
+floor before deleting. The churn path raises it with each batch's delete.
+Deletes run in rowid batches, so the writer is held only briefly, the WAL stays
+small, and tombstones written meanwhile survive.
 
 Every change-stream cursor and export position records the floor it was issued
 under. A position restarts (`reset` or `ErrConversationReconciliationRequired`)
@@ -268,13 +321,14 @@ neither.
 An archive is cold until its first conversation export: sync writes no message
 projection rows, and the first `export conversations changes` builds the index
 from stored messages in one writer transaction, through the daemon when one owns
-the archive. From then on the archive is active and message writes maintain the
-index in their own transactions. A rebuild copies the source's cold or active
-state with the archive identity before any other copy, and copies between
-archives in different states fail. Session-level records (policy gaps, deletion,
-project changes) stay transactional in both states. Copied orphans and trash use
-the same stored records; absent source files do not make their archived text
-unavailable.
+the archive. Before a scoped upgrade, the daemon also initializes a cold index
+before handing the archive to the worker. From then on the archive is active,
+and message writes maintain the index in their own transactions. A rebuild
+copies the source's cold or active state with the archive identity before any
+other copy, and copies between archives in different states fail. Session-level
+records (policy gaps, deletion, project changes) stay transactional in both
+states. Copied orphans and trash use the same stored records; absent source
+files do not make their archived text unavailable.
 
 Archive refresh seeks live conversation rows by `(session_id, ordinal)` through
 `idx_conversation_messages_ordinal`, which excludes removed rows. Keep this
@@ -368,8 +422,8 @@ content still contains the thinking.
 - PostgreSQL and ClickHouse replicas keep no marker. They rewrite existing
   copies once from schema setup, guarded by the `dialogue_dedupe_v1` and
   `agentsview_dialogue_deduplicated` metadata keys. The ClickHouse mutation
-  must write `''` beneath the NULL; an UPDATE to plain NULL keeps the old string
-  under the null mask.
+  must write `''` beneath the NULL; an UPDATE to plain NULL keeps the old
+  string under the null mask.
 
 Data version 146 reparses providers with dialogue classification in place,
 including the shared Codex parser. Retained sources that cannot be reparsed keep
@@ -389,28 +443,31 @@ the archive; S3 materializations do not record temporary paths.
 
 Claude Code (and iCodeMate CLI, which shares its transcript layout and parser)
 moves a large tool output to a side file in the session's `tool-results` folder
-and leaves a placeholder in the transcript. The parser inlines the side file
-while it exists, so the first sync archives the full output. Once Claude Code
-deletes the side file after its cleanup period, a later full parse sees only the
-placeholder. The parser marks exactly the tool_result block that genuinely tried
-and failed to resolve a `persistedOutputPath`
-(`parser.ParsedToolResult.PersistedOutputUnresolved`; never derived from the
-placeholder text's own shape). `ingest.ReconcileProviderHistory`
-(`internal/ingest/history.go`) restores each flagged current event from the one
-archived event whose `tool_use_id`, source, and timestamp all match — never by
-array position, so a dedup collapse or a retry/branch reorder can never pair the
-wrong occurrence; no unique match leaves the event untouched, and a later,
-unflagged occurrence of the same `tool_use_id` is never overwritten. Restoration
-only happens when the archive held real text; that text, its length, and its raw
-digest are restored. When the archive held only a length without text (the
-`transcripts`/`usage` archive-content policies, or a blocked category), the
-event is left alone: "blank content, kept length" already means something else
-to every reader of `tool_result_events` (a deduped summary, re-derived from its
-one content-bearing event), and restoring a bare length would reproduce that
-same shape for an unrelated reason with no way to tell the two apart later.
-Accepted limit: once such an event's side file ages out, its archived length
-cannot be recovered on a later reparse; the event keeps whatever length its
-current placeholder text itself resolves to, not the archived length.
+and leaves a placeholder in the transcript. The parser reads the side file while
+it exists and stores its text as the tool result, so the first sync archives the
+full output. The text goes to the parsed result as the string the file was read
+into (`parser.ParsedToolResult.ContentText`); it is not written into the
+transcript line. Once Claude Code deletes the side file after its cleanup
+period, a later full parse sees only the placeholder. The parser marks exactly
+the tool_result block that genuinely tried and failed to resolve a
+`persistedOutputPath` (`parser.ParsedToolResult.PersistedOutputUnresolved`;
+never derived from the placeholder text's own shape).
+`ingest.ReconcileProviderHistory` (`internal/ingest/history.go`) restores each
+flagged current event from the one archived event whose `tool_use_id`, source,
+and timestamp all match — never by array position, so a dedup collapse or a
+retry/branch reorder can never pair the wrong occurrence; no unique match leaves
+the event untouched, and a later, unflagged occurrence of the same `tool_use_id`
+is never overwritten. Restoration only happens when the archive held real text;
+that text, its length, and its raw digest are restored. When the archive held
+only a length without text (the `transcripts`/`usage` archive-content policies,
+or a blocked category), the event is left alone: "blank content, kept length"
+already means something else to every reader of `tool_result_events` (a deduped
+summary, re-derived from its one content-bearing event), and restoring a bare
+length would reproduce that same shape for an unrelated reason with no way to
+tell the two apart later. Accepted limit: once such an event's side file ages
+out, its archived length cannot be recovered on a later reparse; the event keeps
+whatever length its current placeholder text itself resolves to, not the
+archived length.
 
 This is the same provider-history dispatcher every other agent's archive
 preservation already goes through, gated by `ingest.IsClaudeFormatTranscript`
@@ -561,10 +618,18 @@ command counts raw `tool_calls.result_content` and `tool_result_events.content`
 bytes separately from decoded image bytes. `db compact` reports file-size
 reclamation separately.
 
-Transcript-only and usage-only writes omit parser checkpoints because resumable
-hash state can contain raw trailing transcript bytes. They retain staged parsing
-but publish projected messages and tool metadata without staged output. Late
-result updates use the same projection as newly inserted messages.
+Transcript-only and usage-only writes keep parser checkpoints only in a form
+that holds no transcript bytes. A SHA-256 state buffers the input after the last
+64-byte block, so these archives save the state at that block boundary, and a
+resume re-reads the bytes from the boundary to the committed offset. Claude
+checkpoints have no cursor. A Codex cursor holds session metadata, digests, and
+pending tool call IDs and names; transcript-only archives keep it, and
+usage-only archives, which drop tool call names and IDs, keep no Codex
+checkpoint. Every checkpoint write goes through one database helper that aligns
+the state and deletes the session's checkpoint when the payload still does not
+meet these rules. Restricted writes retain staged parsing but publish projected
+messages and tool metadata without staged output. Late result updates use the
+same projection as newly inserted messages.
 
 ## Attached archive source state
 
@@ -714,7 +779,8 @@ their backend.
    `readbase.NewSessions`, with every `readbase.SessionsBackend` SQL method
    explicitly forwarding to shared `readbase.SessionQueries` builders or
    supplying specialized SQL. ClickHouse embeds `readbase.MirrorStubs`;
-   PostgreSQL uses `readbase.ReadOnlyStubs`. Keep typed loaders in the backend.
+   PostgreSQL uses `readbase.ReadOnlyStubs`. Keep typed loaders in the
+   backend.
 1. Add the config section and its resolvers in `internal/config` the way
    `[pg]`/`[pg.NAME]` and `[clickhouse]` work: a struct, `Resolve<Name>`,
    `Resolve<Name>Target`, and `<Name>TargetNames`. `Backend.Targets` and
@@ -767,8 +833,8 @@ two implementations; `internal/backendcontract` asserts both.
 
 What a new backend does not touch: `internal/server` HTTP handlers,
 `archive_write_backend.go`, `replica.go`, `replica_watch.go`,
-`replica_vector_search.go`, or the PostgreSQL package. `pg serve`
-extras (raw-upload ingestion) live in `cmd/agentsview/pg.go` behind the optional
+`replica_vector_search.go`, or the PostgreSQL package. `pg serve` extras
+(raw-upload ingestion) live in `cmd/agentsview/pg.go` behind the optional
 `replicaServeExtras` interface; a backend with no extras implements nothing.
 
 Known limits: `pg vectors`, the CLI direct-read transport that selects
@@ -798,9 +864,9 @@ Keep identity-only corrections in the reporting digest. The wire contract is in
 [reporting exports](../reporting-export.md#project-identity-evidence).
 
 - Keep observable behavior and query shape aligned between SQLite,
-  PostgreSQL/CockroachDB, and ClickHouse. Match queries, indexes, aggregations,
-  filters and ordering unless a documented SQL or storage layout constraint
-  requires a difference.
+  PostgreSQL/CockroachDB, and ClickHouse. Match queries, indexes,
+  aggregations, filters and ordering unless a documented SQL or storage layout
+  constraint requires a difference.
 - Do not fix correctness in only one backend unless the user limits the task to
   that backend. If implementations must differ, explain why and preserve the
   same behavior. Performance work follows
@@ -829,17 +895,17 @@ Keep identity-only corrections in the reporting digest. The wire contract is in
   remain per backend.
 - ClickHouse Activity reports select, price, and sum usage in SQL with
   `readActivityUsageSums` in `internal/clickhouse`. Go resolves each model to
-  its rates over the range as a schedule of segments; SQL picks a row's segment
-  and pricing band and does the integer cost math. The schedule and the
-  assembly of the summed groups live in `internal/readbase/activityusage.go`.
-  The SQLite and PostgreSQL reports keep the Go rules in `internal/activity`,
-  because the SQL was slower for them on a one-year archive of 30,000
-  sessions:
+  its rates over the range as a schedule of segments; SQL picks a row's
+  segment and pricing band and does the integer cost math. The schedule and
+  the assembly of the summed groups live in
+  `internal/readbase/activityusage.go`. The SQLite and PostgreSQL reports keep
+  the Go rules in `internal/activity`, because the SQL was slower for them on
+  a one-year archive of 30,000 sessions:
     - SQLite: the usage step took 6.2 s in SQL and 0.99 s in Go, 6.3x slower. One
       sort of the 600,000 usage rows already takes 1.1 s, and the rules need
       several. The runs SQL took 11.1 s against 1.9 s for the Go pairing, 5.8x
-      slower, even with an inexact stand-in for
-      `last_value(... IGNORE NULLS)`, which SQLite lacks.
+      slower, even with an inexact stand-in for `last_value(... IGNORE NULLS)`,
+      which SQLite lacks.
     - PostgreSQL: the usage selection alone took 1.86 s at best, against about 1 s
       for the whole Go usage step, at least 1.9x slower.
 
@@ -865,9 +931,8 @@ reported cost wins.
   a separate `recorded_cost_microdollars` column (ClickHouse does this).
 - Message rows select no cost in SQL. SQLite and PostgreSQL scanners fill it
   from the token JSON with `db.MessageRecordedCost`; ClickHouse extracts it in
-  SQL and stores it in
-  `usage_messages.usage_recorded_cost` and the snapshot `usage_recorded_costs`
-  array.
+  SQL and stores it in `usage_messages.usage_recorded_cost` and the snapshot
+  `usage_recorded_costs` array.
 - A cost-only row whose recorded figure loses contributes nothing: no breakdown
   entry, no computed request count.
 - `dbtest.SeedRecordedCostSessions` and `dbtest.AssertRecordedCostUsage` are the
@@ -895,8 +960,8 @@ rows, so no usage, cost, or rollup query reads it. Session usage loads it as
 ### Optimizations apply to every backend
 
 Apply every database optimization and every Go-side backend optimization to each
-backend it applies to: SQLite, PostgreSQL, CockroachDB, and ClickHouse, plus
-any code they share.
+backend it applies to: SQLite, PostgreSQL, CockroachDB, and ClickHouse, plus any
+code they share.
 
 A change that optimizes one, two, or three of these backends while the
 optimization applies to the others is incomplete. When a backend cannot take the
@@ -907,16 +972,16 @@ and pull request description.
 ### Search pages
 
 Search keeps exact pages on disk for SQLite archives and native PostgreSQL and
-ClickHouse mirrors. It reuses a page when its filters, paging, search rules,
-and searchable data match. Searchable writes invalidate old pages. PostgreSQL
-keeps each session's best match in memory and a companion file; page visits keep
-that file active for cache cleanup. The file is capped at 128 MiB within a
-shared 256 MiB cache budget. PostgreSQL refreshes changed matches when the
-journal proves the retained history. A missing, oversized, or evicted file, or
-a missing checkpoint or one 128 or more revisions old, requires a full search.
-ClickHouse merges that leave rows unchanged keep pages valid. Deleted snippets
-can remain in old cache files until the same search overwrites them or the cache
-is trimmed. Read-only SQLite and hosted or borrowed PostgreSQL views read directly.
+ClickHouse mirrors. It reuses a page when its filters, paging, search rules, and
+searchable data match. Searchable writes invalidate old pages. PostgreSQL keeps
+each session's best match in memory and a companion file; page visits keep that
+file active for cache cleanup. The file is capped at 128 MiB within a shared 256
+MiB cache budget. PostgreSQL refreshes changed matches when the journal proves
+the retained history. A missing, oversized, or evicted file, or a missing
+checkpoint or one 128 or more revisions old, requires a full search. ClickHouse
+merges that leave rows unchanged keep pages valid. Deleted snippets can remain
+in old cache files until the same search overwrites them or the cache is
+trimmed. Read-only SQLite and hosted or borrowed PostgreSQL views read directly.
 
 ### Usage cache divergence
 
@@ -1180,17 +1245,17 @@ invalidates it. Partial reports, read-only archives, and reports filtered by
 active, stale, or unclean termination status bypass this cache.
 
 SQLite and native PostgreSQL track the inputs to Tools, Velocity, and Signals
-with separate change tokens. A score-only edit refreshes Signals while Tools
-and Velocity remain reusable. SQLite and native PostgreSQL save these results
-per selection and timezone; hosted PostgreSQL reads them fresh. The entries
-share the existing 256 MiB Trends disk budget. PostgreSQL also retains finished
+with separate change tokens. A score-only edit refreshes Signals while Tools and
+Velocity remain reusable. SQLite and native PostgreSQL save these results per
+selection and timezone; hosted PostgreSQL reads them fresh. The entries share
+the existing 256 MiB Trends disk budget. PostgreSQL also retains finished
 Signals in memory. Active-since selections are not saved.
 
 SQLite invalidates Trends with its usage and analytics revisions. PostgreSQL
-uses its session journal, hosted PostgreSQL uses its tenant identity,
-selection, and corpus revisions, and ClickHouse uses session and message row
-identities. Read-only archives and reports filtered by active, stale, or
-unclean termination status bypass this cache.
+uses its session journal, hosted PostgreSQL uses its tenant identity, selection,
+and corpus revisions, and ClickHouse uses session and message row identities.
+Read-only archives and reports filtered by active, stale, or unclean termination
+status bypass this cache.
 
 PostgreSQL keeps ongoing Activity reports' per-session activity and raw usage
 inputs in memory with a 256 MiB estimated-size budget. Each session keeps its
@@ -1223,6 +1288,39 @@ missing indexes automatically. Each first build scans `sessions` and blocks
 writes until installation commits. Restricted publishers keep writing before
 owner installation, using the existing queries until the indexes are available.
 
+### PostgreSQL push batches for new sessions
+
+A push writes sessions in transactions of up to 50. Within each transaction,
+sessions PostgreSQL has no row for are written with pipelined pgx batches
+(`newSessionBatch`), so a first load costs a few round trips per 50 sessions
+instead of about 20 per session. The batch reuses the sequential writers and
+their SQL. It skips only reads that cannot find anything for a session with no
+row: the ownership check, the pin snapshot, and image text, because those tables
+reference `sessions`. The existence check, exclusions, and published commit
+links (which can outlive their session) are read once per transaction.
+
+Sessions keep their order within the transaction. Queued statements are sent
+before any session that takes the sequential path, because a session's upsert
+can read rows an earlier session wrote, such as a Codex thread's trash state.
+The batch also sends early once it holds 8 MiB, even partway through a
+transcript.
+
+The batch confirms that each session was still new when written. Its session
+upsert is insert-only (`pgSessionWriteOptions.InsertOnly`), so a row another
+push created after the existence check reports no affected rows instead of being
+overwritten without reconciling its pins, image text, and commit links. The last
+batch also checks that no exclusion applies to any of the sessions' tombstone
+IDs, as the sequential path does after its upsert.
+
+Sessions PostgreSQL already has, sessions an exclusion may apply to, and
+usage-only archives keep the sequential path. If any batched statement fails, or
+a session's upsert does not create its row, the transaction rolls back and is
+rewritten one statement at a time, which applies the usual per-session error
+handling; a session that fails this way is retried alone, batched and then
+sequentially. The batch's writers report zero affected rows for every statement,
+which is the true count only because nothing exists to delete for a new session;
+do not queue writes for sessions PostgreSQL already has.
+
 ### PostgreSQL schema step reuse
 
 A push starts with a schema step that checks every table, column, and index the
@@ -1238,8 +1336,8 @@ schema. It also still runs the data repairs (`runSchemaDataRepairsPG`), because
 pushes since the step can leave rows they fix, such as sessions awaiting the
 automation audit. A full push, a missing push marker, or a failed push forgets
 the record, so the next push runs the whole step. A step whose optional setup
-fails, such as an index the role lacks privilege to create, records nothing,
-so the next push retries it.
+fails, such as an index the role lacks privilege to create, records nothing, so
+the next push retries it.
 
 ### Raw session ID lookups
 
@@ -1311,8 +1409,10 @@ Copies made in SQL, such as the orphan copy during resync, fill them with the
 functions, which compute the same values.
 
 An archive written before these columns existed gains them on its next writable
-open, which fills them for every message in the same transaction. PostgreSQL
-stores the same counters at push.
+open. A daemon fills existing rows after listening, using a cursor in `stats`. A
+temporary reserved range in `user_version` makes older builds reject the archive
+until the fill ends. Non-daemon opens finish the fill before returning.
+PostgreSQL stores the same counters at push.
 
 ### Sidebar tree index
 
@@ -1342,12 +1442,13 @@ use that query-local edge set without changing parent identity or visibility.
 SQLite retains per-session Dashboard Tools contributions on disk and uses
 `tools_generation` to refresh sessions when tool calls change. Relevant call
 writes set the token to null once; a refresh assigns a new token before reading
-the session's calls.
-Message model, timestamp, and ordinal edits invalidate saved Tools contributions
-through `usage_generation`.
-Each filter combination has its own entry. Each file is capped at 128 MiB, and
-all `sqlite-trends` entries share a 256 MiB budget. Read-only archives and
-disabled disk storage use the direct reader.
+the session's calls. Message model, timestamp, and ordinal edits invalidate
+saved Tools contributions through `usage_generation`. Each filter combination
+has its own entry. Each file is capped at 128 MiB, and all `sqlite-trends`
+entries share a 256 MiB budget. Read-only archives and disabled disk storage use
+the direct reader. SQLite also keeps the latest timezone's dashboard parts in
+memory under an estimated 64 MiB budget, evicting least recently used sessions
+first.
 
 SQLite's summary and tool analytics can read model names and message timestamps
 through `idx_messages_analytics_metadata` on
@@ -1378,25 +1479,31 @@ indexed text. Each field gets its own table because a `detail='none'` table
 cannot filter by column; `detail='column'` measured nearly three times larger.
 
 The index only narrows candidates. A search intersects the listed IDs for the
-pattern's sequences, up to 32 of them, and the existing `LIKE` still decides
-every row. The tokenizer folds case for every script while `LIKE` folds only
-ASCII, so the index returns a superset and results stay identical to a scan.
-Patterns shorter than three characters, single-session searches, and branches
-where the index lists more than a quarter of the messages in the scope's
-sessions keep the scan. A capped count of the listed IDs makes that choice; it
-stops as soon as the share is passed. Tool input and tool result branches are
-not indexed.
+pattern's sequences, up to 32 of them. Substring search uses `LIKE` to check
+each row. Regex search intersects index lists for required literals and filters
+every source with NUL-safe `instr`; Go's regex engine decides the final match.
+The filter folds case only for case-insensitive literals. Alternation branches
+keep scanning when no literal outside them is required. The tokenizer folds case
+for every script while `LIKE` and `lower()` fold only ASCII, so the index
+returns a superset and results stay identical to a scan. Patterns shorter than
+three characters and single-session searches keep the scan. Message and thinking
+branches also scan when their index lists more than a quarter of the messages in
+the scope's sessions. A capped count of the listed IDs makes that choice; it
+stops as soon as the share is passed. Single-word substring search also indexes
+tool input, call result, and result-event text in separate contentless-delete
+trigram tables. It caps each table's global candidate count at a quarter of the
+source rows in scope, then scans if the count exceeds that share. Each field is
+judged separately. Regex search continues to scan tool text.
 
-Because the tool branches read every row of every session they cover,
-substring, word, and regex search read the scope's sessions in batches, newest
-first in the result order, and stop after the batch that fills the page and
-its next-page row. The first batch holds sessions totaling 16,384 messages and
-each later batch doubles that. Results sort by session recency, then session
-ID, then position, so a session's rows never split across batches and the
-batches together return the same rows in the same order as one query. A walk
-that reaches the last session counts every exact match, which word search
-needs to offset its ranked results. The message and thinking branches test the
-batch's session list before `LIKE`, because SQLite checks conditions in the
+Substring, word, and regex search read the scope's sessions in batches, newest
+first in the result order, and stop after the batch that fills the page and its
+next-page row. The first batch holds sessions totaling 16,384 messages and each
+later batch doubles that. Results sort by session recency, then session ID, then
+position, so a session's rows never split across batches and the batches
+together return the same rows in the same order as one query. A walk that
+reaches the last session counts every exact match, which word search needs to
+offset its ranked results. The message and thinking branches test the batch's
+session list before the body filter, because SQLite checks conditions in the
 order written and the index candidates otherwise load bodies from sessions
 outside the batch.
 
@@ -1419,13 +1526,48 @@ while it is absent. Claude.ai and ChatGPT imports drop it on the live archive,
 so a search that chose index filters before the drop gets a missing-table error;
 it reruns once and scans.
 
-The first writable open after column migrations builds the index once for an
-existing archive, before HTTP readiness, and logs that startup is waiting for
-the message scan. Tokenizing costs about 2.7 times the porter FTS index, near 30
-MB of message text per second. Read-only opens use the index when present and
-scan otherwise. Hand-built legacy schemas in tests must drop
-`message_trigram_source` and the index before rebuilding or narrowing
-`messages`, because the view and triggers name its columns.
+The first writable open builds missing message indexes for an existing archive.
+Daemon startup defers the tool index build and scans tool text until its
+separate ready marker is written. A pending scoped reparse keeps an existing
+index and its triggers, and defers building a missing index until the reparse
+finishes. After a worker completes the reparse, the daemon builds the index
+between syncs. Workers leave an incomplete tool index for the daemon to build.
+
+The build yields the writer between batches. A batch holds at most 1,024 rows, 1
+MiB of rows under 8 KiB, and 64 MiB of rows of 8 KiB and larger. SQLite indexes
+small rows directly. For large rows, Go first packs each row into a short string
+that holds each distinct trigram once, so SQLite tokenizes each trigram only
+once. A batch ends once its packed text reaches 1 MiB, so rows that barely
+shrink keep each writer hold short. Packing works only because the index uses
+`detail='none'` and serves as a candidate filter that search checks against the
+real text. Packed rows add trigrams that contain U+0001, so a query that
+contains that character can return extra candidates, which the content check
+removes. Rows shorter than three characters produce no trigrams and are skipped.
+
+When a packed row is at least 64 KiB, the build raises that FTS5 table's
+`hashsize` to 12 MiB and `automerge` to 8, so FTS5 does not flush segments in
+the middle of a row. Before it marks the index ready, it restores the defaults:
+a 1 MiB `hashsize` and an `automerge` of 4. Writes maintain each table through
+triggers. A restart resumes an incomplete tool index from its last committed
+batch. Tokenizing costs about 2.7 times the porter FTS index, near 30 MB of
+message text per second. Read-only opens use the index when present and scan
+otherwise. Hand-built legacy schemas in tests must drop `message_trigram_source`
+and the index before rebuilding or narrowing `messages`, because the view and
+triggers name its columns.
+
+### Pull request link backfill
+
+Upgrading an archive from below data version 184 copies `pr_links` into
+`structured_pr_links` inside the version transaction (touching only rows where
+the columns differ) before `PRAGMA user_version` advances, so older binaries can
+never overwrite derived links. Prompt and tool-call PR-link derivation queues a
+durable cursor in `stats` (`pr_links_backfill_state`) and runs in 256-session
+batches. Daemon opens (`OpenDaemonWithProgress`) defer the derivation until the
+HTTP server listens; non-daemon writable opens complete any pending backfill
+synchronously. Each batch refreshes the next candidate sessions under one writer
+hold, writes only changed rows, and advances or deletes the cursor in the same
+transaction. A restart resumes from the last committed cursor. Usage-only
+archives skip derived PR-link backfill.
 
 ### Transcript usage identity
 
@@ -1433,10 +1575,10 @@ Token usage, Claude message/request identities, and source UUID participate in
 transcript revision equality. Finalizing a streamed message can therefore bump
 `transcript_revision` and `local_modified_at`, invalidate secret-scan freshness,
 mark the session updated for read-progress/UI purposes, and enqueue the normal
-artifact, recall, and PostgreSQL refreshes. Full resync reconciliation
-must compare the same fields so incremental and resync paths agree. A no-op
-message replacement preserves existing secret findings; changed transcript
-content clears them for a fresh scan.
+artifact, recall, and PostgreSQL refreshes. Full resync reconciliation must
+compare the same fields so incremental and resync paths agree. A no-op message
+replacement preserves existing secret findings; changed transcript content
+clears them for a fresh scan.
 
 ### PostgreSQL usage change journal
 
@@ -1478,8 +1620,8 @@ blocked categories store exactly what the parser produced. Load tool calls
 through the message loaders, which refill the summary once events are attached;
 a query that selects the column directly must apply the same fallback, and
 PostgreSQL applies the same write rule so its tool-call fingerprints match
-SQLite. Anyone reading the archive or a replica by hand sees the empty
-column and must join the events table to recover the text.
+SQLite. Anyone reading the archive or a replica by hand sees the empty column
+and must join the events table to recover the text.
 
 ### PostgreSQL frustration marker reads
 
@@ -1488,13 +1630,23 @@ pairs the session's committed row version and UTC `updated_at` with an
 independent rules version. A saved count must match both the version selected
 for Signals and the current session version at lookup. A mismatch triggers a
 fresh count. Bump `frustrationMarkerRulesVersion` whenever the Go or PostgreSQL
-frustration classifier changes a verdict. On startup, writable PostgreSQL
-stores fill missing or stale counts after the Usage cache warms. A Signals
-request waits up to five seconds when the active fill covers all its missing
-counts, then scans any remaining misses. Requests also scan and save missing
-or stale counts, including zero counts. A save skips sessions changed before
-the write starts. A sync overlapping the save can leave a stale row; later
-reads reject that row and recount the session.
+frustration classifier changes a verdict. On startup, writable PostgreSQL stores
+fill missing or stale counts after the Usage cache warms. A scan of two or more
+uncounted sessions uses up to four concurrent pool reads. Concurrent scans share
+a budget that reserves one connection for other reads in finite pools with at
+least two connections. A scan then rescans in one statement if any session
+version changed after its read, so every count comes from one committed state.
+Borrowed transactions scan once. A cacheable Signals load scans misses once and
+shares its report with matching requests. Other reads wait briefly for matching
+startup fill chunks before scanning misses. Requests send scanned counts,
+including zero counts, to one background writer without delaying the response.
+At most one save waits behind the active save; when both slots are occupied,
+later saves are dropped. A later startup fill can recompute counts missing from
+PostgreSQL. PostgreSQL skips rows held by another writer, including concurrent
+inserts of the same missing count, while CockroachDB uses its plain upsert. The
+startup fill retries stale counts for a few passes. A sync overlapping a save
+can leave a stale row; later reads reject that row and recount the session.
+Closing the store cancels pending saves.
 
 A read-only role reuses rows it can read and scans misses without saving them.
 The table is optional for push. A missing table falls back to scanning. Hosted
@@ -1511,10 +1663,10 @@ text. Go judges the rest with `signals.IsFrustrationMarker`:
 
 - prompts with any other rune;
 - every prompt when the server encoding is not UTF8. The store reads the
-  encoding first and then runs `pgFrustrationGoPromptsSQL`, which binds only
-  the session IDs: PostgreSQL converts parameters to the server encoding
-  before the query runs, and the alphabet pattern holds runes LATIN1 and
-  similar encodings lack;
+  encoding on open and runs `pgFrustrationGoPromptsSQL`, which binds only the
+  session IDs: PostgreSQL converts parameters to the server encoding before
+  the query runs, and the alphabet pattern holds runes LATIN1 and similar
+  encodings lack;
 - plain prompts longer than 16 KiB after code fences are stripped, when a cheap
   bound cannot rule out the all-capitals rule.
 
@@ -1577,9 +1729,10 @@ own metadata, which is why the docs below call the database a mirror.
   collapse them, and deleting them writes patch rows. A push that appends to a
   session that only grew keeps the rows of its stored messages, or of all but
   the last when only the last changed, and limits that delete, in the tables
-  listed in `messageOrdinalColumn`, to ordinals after the last kept one. A change to how a push renders a row in those tables must
-  change `messageRowsFingerprints` with it, or appends will keep stale rows.
-  A push also takes a kept message's usage from the mirror's snapshot
+  listed in `messageOrdinalColumn`, to ordinals after the last kept one. A
+  change to how a push renders a row in those tables must change
+  `messageRowsFingerprints` with it, or appends will keep stale rows. A push
+  also takes a kept message's usage from the mirror's snapshot
   (`insertCarriedSnapshots`), so every field of the snapshot's usage message
   tuple must be a field of `messageRow`. See
   [appends](../internal/clickhouse-mirror.md#pushes-rewrite-only-what-differs).
@@ -1597,9 +1750,9 @@ own metadata, which is why the docs below call the database a mirror.
   Add every new table a session push rewrites to that list. Compaction
   failures are logged and never fail the push. See
   [Compaction after a large rewrite](../internal/clickhouse-mirror.md#compaction-after-a-large-rewrite).
-- ClickHouse cannot change `index_granularity` or other read-only table
-  settings on an existing table. Changing one means rebuilding the table
-  without losing rows, as `rebuildUsageSnapshots` does; see
+- ClickHouse cannot change `index_granularity` or other read-only table settings
+  on an existing table. Changing one means rebuilding the table without losing
+  rows, as `rebuildUsageSnapshots` does; see
   [Snapshot table granularity](../internal/clickhouse-mirror.md#snapshot-table-granularity).
 - Every mirrored table is `ReplacingMergeTree(push_version)`. Every connection
   sets `final = 1` and, unless the URL sets it, `max_threads = 8`. Do not
@@ -1623,13 +1776,13 @@ own metadata, which is why the docs below call the database a mirror.
   exactly. Any read that pairs a session with its dependent rows compares them
   with `content_version`, never `push_version`, and a check that rejects
   unpublished rows bounds them by `sessions.rows_version`, the newest version
-  the session row published. A materialized view runs
-  inside the insert and reads joined tables in full, so filter a joined table
-  to the inserted block's sessions. Create and update long-lived views through
-  `ensureView`, which replaces the query of a view an older release created.
-  Views never see deletes; `deleteMirrorSessions` clears the derived tables.
-  Startup backfills record completion in `sync_metadata` only after finishing,
-  never modify source tables, and must stay safe to repeat. See the
+  the session row published. A materialized view runs inside the insert and
+  reads joined tables in full, so filter a joined table to the inserted
+  block's sessions. Create and update long-lived views through `ensureView`,
+  which replaces the query of a view an older release created. Views never see
+  deletes; `deleteMirrorSessions` clears the derived tables. Startup backfills
+  record completion in `sync_metadata` only after finishing, never modify
+  source tables, and must stay safe to repeat. See the
   [Activity report reads](../internal/clickhouse-mirror.md#activity-report-reads)
   design section.
 - Usage reads add priced sums from `usage_rollup`, built from `prepared_usage`
@@ -1647,8 +1800,7 @@ own metadata, which is why the docs below call the database a mirror.
   exactly what the scan it replaces counts; change a definition only with a
   version bump, which makes each archive's next push a full push that
   republishes the session rows below that version. SQLite and PostgreSQL still
-  scan. See
-  [Dashboard facts](../internal/clickhouse-mirror.md#dashboard-facts).
+  scan. See [Dashboard facts](../internal/clickhouse-mirror.md#dashboard-facts).
 - Activity report queries receive the selected session IDs as the
   `activity_candidate_ids` external table on the request context. Do not
   rebuild candidate discovery inside later queries, and never materialize a
@@ -1684,11 +1836,10 @@ carries a `test-service.lease` label, and the tests hold an exclusive lock on
 `~/.local/state/test-service-leases/<id>` until the last descendant exits. The
 test command then removes its Compose project. A scheduled cleaner can remove
 projects left by killed runs after their lock is released. Manual services have
-no lease label. Use
-`make clickhouse-up` and `make clickhouse-down` to manage a separate standing
-service. When running tagged Go tests directly, set `TEST_CLICKHOUSE_URL` to
-reuse a dedicated test server.
-These tests use the `chtest` build tag. Never point them at a live mirror.
+no lease label. Use `make clickhouse-up` and `make clickhouse-down` to manage a
+separate standing service. When running tagged Go tests directly, set
+`TEST_CLICKHOUSE_URL` to reuse a dedicated test server. These tests use the
+`chtest` build tag. Never point them at a live mirror.
 
 - For reads against the standard populated mirror, use `newClonedReadStore(t)`.
   The first caller pushes the fixture once. Each caller gets its own database
@@ -1704,10 +1855,10 @@ These tests use the `chtest` build tag. Never point them at a live mirror.
 
 ## PostgreSQL Integration Tests
 
-Run PostgreSQL integration tests only against a dedicated test server. Each
-top-level test in `internal/postgres` creates its own database on the
-`TEST_PG_URL` server, named `agentsview_test_<hex>`, and drops it when the test
-ends.
+Run PostgreSQL integration tests only against a dedicated test server. Each test
+in `internal/postgres` that asks for a database creates one on the `TEST_PG_URL`
+server, named `agentsview_test_<hex>`. A subtest reuses an ancestor's database
+if one exists. The database is dropped when the last test using it ends.
 
 The `TEST_PG_URL` server must run PostgreSQL 15 or later, because the tests
 create their databases with `STRATEGY FILE_COPY`.
@@ -1735,8 +1886,9 @@ Because each test owns a database, the tests run in parallel:
 
 - Start a new `pgtest` test with `t.Parallel()` and get its database from
   `testPGURL(t)`, or `PGTestURL(t)` in the external `postgres_test` package.
-  Subtests share their top-level test's database. `isolatedPGDatabase(t)`
-  returns another, separate database.
+  Subtests inherit an ancestor test's database when one already exists;
+  sibling subtests whose parent did not create a database each get their own.
+  `isolatedPGDatabase(t)` returns another, separate database.
 - A test that only needs a schema to exist before it starts gets its database
   from `testPGSchemaURL(t, schema)`. On PostgreSQL that database is a copy of
   a template in which `EnsureSchema` already created `schema`. Copying and the
@@ -1764,10 +1916,11 @@ Because each test owns a database, the tests run in parallel:
 - Roles are server-wide. Give each role a name no other test uses.
 - Concurrent tests share the server's connections and lock table. Hosted schema
   creation and cleanup can exhaust lock memory (SQLSTATE 53200) with 12
-  concurrent tests on a default 100-connection server. Each top-level test
-  holds a slot while its databases exist. PostgreSQL permits the smaller of
+  concurrent tests on a default 100-connection server. Each database-owning
+  test holds a slot while its databases exist, and subtests inherit an
+  ancestor's held slot. PostgreSQL permits the smaller of
   `max_connections / 8` and `max_connections * max_locks_per_transaction / 2048`
-  tests, with at least one slot. The default settings permit three tests, so
+  slots, with at least one slot. The default settings permit three slots, so
   the CI service and `docker-compose.test.yml` set
   `max_locks_per_transaction=256`, which permits 12. Slot files in the system
   temporary directory, keyed by server address, share this limit across test
@@ -1776,13 +1929,12 @@ Because each test owns a database, the tests run in parallel:
   (`start-single-node --store=type=mem,size=4GiB`). Schema setup takes about
   10 s per test there, against 86 s on a disk store.
 
-Use `make test-postgres` to start a disposable container and run the suite.
-The same lease applies to PostgreSQL.
-Use `make postgres-up` and `make postgres-down` to manage a separate standing
-test container.
-The leased PostgreSQL, ClickHouse, and usage benchmark targets use Unix file
-locks and process groups. On native Windows, run them from WSL with the checkout
-in WSL's Linux filesystem.
+Use `make test-postgres` to start a disposable container and run the suite. The
+same lease applies to PostgreSQL. Use `make postgres-up` and
+`make postgres-down` to manage a separate standing test container. The leased
+PostgreSQL, ClickHouse, and usage benchmark targets use Unix file locks and
+process groups. On native Windows, run them from WSL with the checkout in WSL's
+Linux filesystem.
 
 To use an existing dedicated instance, run:
 
@@ -1808,10 +1960,10 @@ cached text during the next pass. Disabling image text and restarting removes
 cached text and mirror matches; re-enabling extracts it again. Usage-only
 archives do not store image text.
 
-Successful text is published to PostgreSQL and ClickHouse as
-session-owned `image_text` rows keyed by the tool call or result event, image
-index, and processor, with the image hash, provider, model, and revision. A new
-extraction advances the session's `sync_marker`, so the next incremental push
-sends it without changing the transcript revision. Global keyword search and
-substring and regex `tool_result` searches match this text in every backend,
-anchored to the message holding the tool call.
+Successful text is published to PostgreSQL and ClickHouse as session-owned
+`image_text` rows keyed by the tool call or result event, image index, and
+processor, with the image hash, provider, model, and revision. A new extraction
+advances the session's `sync_marker`, so the next incremental push sends it
+without changing the transcript revision. Global keyword search and substring
+and regex `tool_result` searches match this text in every backend, anchored to
+the message holding the tool call.

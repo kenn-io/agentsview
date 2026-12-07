@@ -22,6 +22,7 @@ import (
 )
 
 func TestReconcileWatchRootsWindsurf300MembersUsesOneExactBoundedScan(t *testing.T) {
+	t.Parallel()
 	const members = 300
 	root := filepath.Join(t.TempDir(), "Windsurf", "User")
 	workspaceDir := filepath.Join(root, "workspaceStorage", "workspace-hash")
@@ -95,6 +96,7 @@ func TestReconcileWatchRootsWindsurf300MembersUsesOneExactBoundedScan(t *testing
 }
 
 func TestReconcileWatchRootsWindsurfTombstonesDeletedVirtualMember(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "Windsurf", "User")
 	workspaceDir := filepath.Join(root, "workspaceStorage", "workspace-hash")
 	require.NoError(t, os.MkdirAll(workspaceDir, 0o755))
@@ -129,6 +131,7 @@ func TestReconcileWatchRootsWindsurfTombstonesDeletedVirtualMember(t *testing.T)
 }
 
 func TestSyncPathsWindsurfTombstonesRemovedVirtualMember(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "Windsurf", "User")
 	workspaceDir := filepath.Join(root, "workspaceStorage", "workspace-hash")
 	require.NoError(t, os.MkdirAll(workspaceDir, 0o755))
@@ -264,6 +267,7 @@ func atomicMaxInt64(value *atomic.Int64, candidate int64) {
 }
 
 func TestReconcileWatchRootsWindsurfDiskIndexFailuresStayIncomplete(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		inject func(context.Context, error) context.Context
@@ -272,6 +276,7 @@ func TestReconcileWatchRootsWindsurfDiskIndexFailuresStayIncomplete(t *testing.T
 		{name: "cleanup", inject: parser.WithDiscoveryDiskMapCleanupError},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			root := filepath.Join(t.TempDir(), "Windsurf", "User")
 			workspaceDir := filepath.Join(root, "workspaceStorage", "workspace-hash")
 			require.NoError(t, os.MkdirAll(workspaceDir, 0o755))
@@ -297,6 +302,7 @@ func TestReconcileWatchRootsWindsurfDiskIndexFailuresStayIncomplete(t *testing.T
 }
 
 func TestSourceMtimeWindsurfUsesProviderFingerprint(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "Windsurf", "User")
 	workspaceDir := filepath.Join(root, "workspaceStorage", "workspace-hash")
 	manifestPath := filepath.Join(workspaceDir, "workspace.json")
@@ -337,6 +343,7 @@ func TestSourceMtimeWindsurfUsesProviderFingerprint(t *testing.T) {
 }
 
 func TestProcessFileWindsurfSameMtimeHashChangeReparses(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name      string
 		seedCache bool
@@ -346,6 +353,7 @@ func TestProcessFileWindsurfSameMtimeHashChangeReparses(t *testing.T) {
 		{name: "db freshness", freshSync: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			root := filepath.Join(t.TempDir(), "Windsurf", "User")
 			workspaceDir := filepath.Join(root, "workspaceStorage", "workspace-hash")
 			manifestPath := filepath.Join(workspaceDir, "workspace.json")
@@ -414,20 +422,20 @@ func TestProcessFileWindsurfSameMtimeHashChangeReparses(t *testing.T) {
 	}
 }
 
-func writeSyncWindsurfStateDB(t *testing.T, dbPath, payload string) {
-	t.Helper()
+func writeSyncWindsurfStateDB(tb testing.TB, dbPath, payload string) {
+	tb.Helper()
 
 	conn, err := sql.Open("sqlite3", dbPath)
-	require.NoError(t, err)
+	require.NoError(tb, err)
 	defer conn.Close()
-	_, err = conn.ExecContext(t.Context(), `CREATE TABLE ItemTable (key TEXT PRIMARY KEY, value TEXT)`)
-	require.NoError(t, err)
-	_, err = conn.ExecContext(t.Context(),
+	_, err = conn.ExecContext(tb.Context(), `CREATE TABLE ItemTable (key TEXT PRIMARY KEY, value TEXT)`)
+	require.NoError(tb, err)
+	_, err = conn.ExecContext(tb.Context(),
 		`INSERT INTO ItemTable (key, value) VALUES (?, ?)`,
 		"workbench.panel.aichat.view.aichat.chatdata",
 		payload,
 	)
-	require.NoError(t, err)
+	require.NoError(tb, err)
 }
 
 func updateSyncWindsurfStateDB(t *testing.T, dbPath, payload string) {

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vite-plus/test";
 import { messages } from "./messages.svelte.js";
+import { modelAliases } from "./modelAliases.svelte.js";
 import { readProgress } from "./read-progress.svelte.js";
 import { parseContent } from "../utils/content-parser.js";
 import type { Session } from "../api/types.js";
@@ -167,6 +168,41 @@ describe("MessagesStore", () => {
 
     expect(messages.messages.map((m) => m.ordinal)).toEqual([0, 1]);
     expect(messages.loadError).toBeNull();
+  });
+
+  it("keeps loadError stable during background transient reload and lets retryLoad preempt it", async () => {
+    vi.mocked(api.getSession).mockResolvedValue(makeSession("s1", 2));
+    let bgSignal: AbortSignal | undefined;
+    let bgStarted!: () => void;
+    const bgInFlight = new Promise<void>((resolve) => {
+      bgStarted = resolve;
+    });
+    vi.mocked(api.getMessages)
+      .mockRejectedValueOnce(new ApiError(500, "injected read failure"))
+      .mockImplementationOnce(
+        (_id: string, _params: unknown, opts?: { signal?: AbortSignal }) =>
+          new Promise((_resolve, reject) => {
+            bgSignal = opts?.signal;
+            bgStarted();
+            opts?.signal?.addEventListener("abort", () => {
+              reject(new DOMException("aborted", "AbortError"));
+            });
+          }),
+      )
+      .mockResolvedValueOnce(makeMessagesResponse([makeMessage(0), makeMessage(1)]));
+
+    await messages.loadSession("s1");
+    await bgInFlight;
+
+    expect(messages.loadError).toBe("injected read failure");
+    expect(messages.loading).toBe(false);
+
+    await messages.retryLoad();
+
+    expect(bgSignal?.aborted).toBe(true);
+    expect(messages.messages.map((m) => m.ordinal)).toEqual([0, 1]);
+    expect(messages.loadError).toBeNull();
+    expect(messages.loading).toBe(false);
   });
 
   it("reports a failed older page and retries that page", async () => {
@@ -677,6 +713,67 @@ describe("MessagesStore", () => {
     await p;
 
     expect(messages.mainModel).toBe("claude-3-opus");
+  });
+
+  it("groups the displayed main model but resumes with the reported one", async () => {
+    modelAliases.set({ "m-00000000a1": "vendor/group" });
+    try {
+      await setupSession("s1", 2, [makeMessage(0), { ...makeMessage(1), model: "m-00000000a1" }]);
+
+      expect(messages.displayMainModel).toBe("vendor/group");
+      expect(messages.mainModel).toBe("m-00000000a1");
+      expect(messages.resumeModelFor("s1")).toBe("m-00000000a1");
+    } finally {
+      modelAliases.set(undefined);
+    }
+  });
+
+  it("keeps the grouped main model while a reload is in flight", async () => {
+    try {
+      // Two keys with two messages each form a group of four, which beats
+      // the three messages of "solo". The raw winner alone is "solo".
+      const models = [
+        "m-00000000a1",
+        "m-00000000a1",
+        "m-00000000a2",
+        "m-00000000a2",
+        "solo",
+        "solo",
+        "solo",
+      ];
+      const msgs = models.map((model, i) => ({
+        ...makeMessage(i),
+        role: "assistant",
+        model,
+        reasoning_effort: model === "solo" ? "low" : "high",
+      }));
+      await setupSession("s1", msgs.length, msgs);
+      // The session page usually gets the alias map from the usage response,
+      // after the transcript has loaded.
+      modelAliases.set({ "m-00000000a1": "vendor/group", "m-00000000a2": "vendor/group" });
+      expect(messages.mainModel).toBe("solo");
+      expect(messages.displayMainModelInfo).toEqual({
+        model: "vendor/group",
+        reasoningEffort: "high",
+      });
+
+      vi.mocked(api.getSession).mockResolvedValueOnce(makeSession("s1", 2));
+      const { promise: hang, resolve: resolveHang } = createDeferred<MessagesResponse>();
+      vi.mocked(api.getMessages).mockReturnValueOnce(hang);
+      const p = messages.reload();
+      await vi.waitFor(() => expect(messages.loading).toBe(true));
+
+      expect(messages.displayMainModelInfo).toEqual({
+        model: "vendor/group",
+        reasoningEffort: "high",
+      });
+      expect(messages.mainModel).toBe("solo");
+
+      resolveHang(makeMessagesResponse(msgs.slice(0, 2)));
+      await p;
+    } finally {
+      modelAliases.set(undefined);
+    }
   });
 
   it("gates resume models through an in-flight, failed, and recovered reload", async () => {

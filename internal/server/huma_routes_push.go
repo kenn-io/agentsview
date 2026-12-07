@@ -461,6 +461,9 @@ type pushSyncScope struct {
 // after that report need not ask for --full again. Before the work it
 // waits for any running sync and flushes deferred signal recomputes, so the
 // push copies settled sessions.
+// connect, when set, runs once the push has its turn and before its sync, so
+// an unreachable replica fails before discovery and the file scan, and a push
+// waiting for its turn holds no replica connection.
 // An error from before work runs is a storage.PushNotStartedError.
 //
 // Full and stale-archive pushes are archive-scale: with the worker-backed
@@ -476,6 +479,7 @@ func (s *Server) syncThenRunForPush(
 	engine *syncpkg.Engine,
 	local *db.DB,
 	scope pushSyncScope,
+	connect func(context.Context) error,
 	onPhase func(phase string),
 	work func(forceFull bool) error,
 ) error {
@@ -487,6 +491,11 @@ func (s *Server) syncThenRunForPush(
 		return storage.PushNotStartedError{Err: err}
 	}
 	defer endTurn()
+	if connect != nil {
+		if err := connect(ctx); err != nil {
+			return storage.PushNotStartedError{Err: err}
+		}
+	}
 	startDatabaseID, err := local.GetDatabaseID(ctx)
 	if err != nil {
 		return storage.PushNotStartedError{Err: err}
@@ -719,10 +728,11 @@ func (s *Server) humaReplicaPush(
 			}
 			defer session.Close()
 			var result storage.PushResult
+			// The push reuses the connection session.Open makes.
 			err := s.syncThenRunForPush(pushCtx, engine, local, pushSyncScope{
 				full: body.Full, noSourceSync: body.NoSourceSync,
 				batch: body.WatchBatch, recovery: body.WatchRecovery,
-			}, reportPhase, func(forceFull bool) error {
+			}, session.Open, reportPhase, func(forceFull bool) error {
 				var err error
 				result, err = session.Push(pushCtx, storage.PushOptions{
 					Full:             forceFull,

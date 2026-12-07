@@ -95,7 +95,7 @@ class SessionsStore {
   // without the id changing.
   activeSessionLoadVersion: number = $state(0);
   activeSessionUsageVersion: number = $state(0);
-  childSessions: Map<string, Session> = $state(new Map());
+  childSessions: Map<string, Session> = $state(new Map<string, Session>());
   nextCursor: string | null = $state(null);
   total: number = $state(0);
   archiveEmpty: boolean = $state(false);
@@ -463,7 +463,9 @@ class SessionsStore {
   // this.sessions outside this set were appended out of position
   // (see loadSidebarPage / loadMore).
   private sidebarIndexIds: Set<string> = new Set();
-  hydratedSessionsByVersion: Map<number, Map<string, Session>> = $state(new Map());
+  hydratedSessionsByVersion: Map<number, Map<string, Session>> = $state(
+    new Map<number, Map<string, Session>>(),
+  );
 
   private pruneSidebarHydrationVersions(retainVersion: number) {
     for (const version of this.hydratedSessionsByVersion.keys()) {
@@ -945,7 +947,7 @@ class SessionsStore {
 
   async refreshActiveSession() {
     const id = this.activeSessionId;
-    if (!id) return;
+    if (!id) return false;
     const version = ++this.refreshVersion;
     const signal = this.refreshRead.begin();
     try {
@@ -955,18 +957,20 @@ class SessionsStore {
         this.activeSessionId !== id ||
         !this.refreshRead.isCurrent(signal)
       ) {
-        return;
+        return false;
       }
       if (this.byId.has(id)) {
         this.details.set(id, { ...this.details.get(id), ...session });
         this.updateActiveIndex(session);
       }
       this.markActiveSessionFound(id);
+      return this.byId.has(id);
     } catch (err) {
       // Session may have been deleted
       if (this.refreshVersion === version && this.refreshRead.isCurrent(signal)) {
         this.markActiveSessionMissing(id, err);
       }
+      return false;
     } finally {
       this.refreshRead.finish(signal);
     }
@@ -985,18 +989,20 @@ class SessionsStore {
         this.activeSessionId !== parentId ||
         !this.childSessionsRead.isCurrent(signal)
       ) {
-        return;
+        return false;
       }
       const map = new Map<string, Session>();
       for (const child of children) {
         map.set(child.id, child);
       }
       this.childSessions = map;
+      return true;
     } catch {
       if (this.childSessionsVersion !== version || this.activeSessionId !== parentId) {
-        return;
+        return false;
       }
       this.childSessions = new Map();
+      return false;
     } finally {
       this.childSessionsRead.finish(signal);
     }

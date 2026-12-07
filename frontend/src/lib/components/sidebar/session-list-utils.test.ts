@@ -4,7 +4,6 @@ import { buildSessionGroups, type SessionGroup } from "../../stores/sessionGroup
 import {
   ITEM_HEIGHT,
   HEADER_HEIGHT,
-  STORAGE_KEY,
   adjacentVisibleSessionId,
   buildGroupSections,
   buildDisplayItems,
@@ -544,29 +543,10 @@ describe("findStart", () => {
 });
 
 // ---------------------------------------------------------------------------
-// STORAGE_KEY constant
-// ---------------------------------------------------------------------------
-
-describe("STORAGE_KEY", () => {
-  it("has the expected value for localStorage persistence", () => {
-    expect(STORAGE_KEY).toBe("agentsview-group-by-agent");
-  });
-});
-
-// ---------------------------------------------------------------------------
 // Unique id stability
 // ---------------------------------------------------------------------------
 
 describe("DisplayItem id stability", () => {
-  it("produces identical ids for the same input", () => {
-    const groups = [makeGroup("claude", 1, "c1"), makeGroup("gpt", 1, "g1")];
-    const sections = buildGroupSections(groups, "agent");
-    const items1 = buildDisplayItems(groups, sections, "agent", new Set(), new Set());
-    const items2 = buildDisplayItems(groups, sections, "agent", new Set(), new Set());
-
-    expect(items1.map((i) => i.id)).toEqual(items2.map((i) => i.id));
-  });
-
   it("ungrouped ids are deterministic from primarySessionId", () => {
     const groups = [makeGroup("claude", 1, "x"), makeGroup("gpt", 1, "y")];
     const items = buildDisplayItems(groups, [], "none", new Set(), new Set());
@@ -903,5 +883,96 @@ describe("selectPrimaryId", () => {
       ended_at: undefined,
     });
     expect(selectPrimaryId([a, b], "key")).toBe("b");
+  });
+});
+
+describe("nested subagent rows", () => {
+  // A launches B and D; B launches C. D is the most recent sibling.
+  function launchedTree(): Session[] {
+    const sub = (id: string, parent: string, ended: string) =>
+      makeSession({
+        id,
+        parent_session_id: parent,
+        relationship_type: "subagent",
+        ended_at: ended,
+      });
+    return [
+      makeSession({ id: "a" }),
+      sub("b", "a", "2025-01-02T00:00:00Z"),
+      sub("c", "b", "2025-01-02T01:00:00Z"),
+      sub("d", "a", "2025-01-03T00:00:00Z"),
+    ];
+  }
+
+  function rows(group: SessionGroup) {
+    const expanded = new Set(["a", "subagent:a"]);
+    return buildDisplayItems([group], [], "none", new Set(), expanded)
+      .filter((item) => item.isChild)
+      .map((item) => [item.session!.id, item.depth, item.isLastChild]);
+  }
+
+  it.each([
+    {
+      name: "each run under its launcher at its depth",
+      run: () => {
+        const [group] = buildSessionGroups(launchedTree());
+        return rows(group!);
+      },
+      expected: [
+        ["d", 2, false],
+        ["b", 2, true],
+        ["c", 3, true],
+      ],
+    },
+    {
+      name: "a shared run under the launcher each group shows",
+      run: () => {
+        const sub = (id: string, parents: string[]) =>
+          makeSession({ id, parent_session_ids: parents, relationship_type: "subagent" });
+        const groups = buildSessionGroups([
+          makeSession({ id: "a1" }),
+          makeSession({ id: "a2" }),
+          sub("b1", ["a1"]),
+          sub("b3", ["a1"]),
+          sub("b2", ["a2"]),
+          sub("c", ["b1", "b3", "b2"]),
+        ]);
+        return ["a1", "a2"].map((key) => {
+          const group = groups.find((g) => g.key === key)!;
+          const expanded = new Set([key, `subagent:${key}`]);
+          return buildDisplayItems([group], [], "none", new Set(), expanded)
+            .filter((item) => item.isChild)
+            .map((item) => [item.session!.id, item.depth]);
+        });
+      },
+      expected: [
+        [
+          ["b1", 2],
+          ["b3", 2],
+          ["c", 3],
+        ],
+        [
+          ["b2", 2],
+          ["c", 3],
+        ],
+      ],
+    },
+    {
+      name: "a run at the root when a filter hides its launcher",
+      run: () => {
+        const [full] = buildSessionGroups(launchedTree());
+        return rows({
+          ...full!,
+          sessions: full!.sessions.filter((s) => s.id !== "b"),
+          allSessions: full!.sessions,
+        });
+      },
+      expected: [
+        ["d", 2, false],
+        ["c", 2, true],
+      ],
+    },
+  ])("renders $name", ({ run, expected }) => {
+    expect(run()).toEqual(expected);
   });
 });

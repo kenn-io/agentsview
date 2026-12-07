@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -37,12 +38,22 @@ func (s *Server) registerSyncRoutes() {
 }
 
 func syncEventDescription(op *huma.Operation) {
-	op.Description = "Streams progress and done events. An error event preserves the error text and may include code sync_running when a sync is already running. Other errors omit code."
+	op.Description = "Streams progress and done events. An error event preserves the error text and may include code sync_running when a sync is already running, or archive_busy when another connection holds a read transaction on the archive. Other errors omit code."
+}
+
+type remoteHostStatus struct {
+	Host      string `json:"host"`
+	LastSync  string `json:"last_sync"`
+	LastError string `json:"last_error"`
 }
 
 type syncStatusResponse struct {
+	RemoteHosts    []remoteHostStatus `json:"remote_hosts"`
+	CollectionOff  bool               `json:"collection_off" doc:"Local session collection is off"`
 	SyncPending    bool               `json:"sync_pending" doc:"Local ingestion is catching up after an idle period"`
 	ArchiveStale   bool               `json:"archive_stale" doc:"Results may reflect the archive before a required parser rebuild"`
+	UpgradePending bool               `json:"upgrade_pending" doc:"Some session results may be out of date after a scoped parser upgrade"`
+	WritesPaused   bool               `json:"writes_paused" doc:"Archive changes are paused during a maintenance pass"`
 	StartupPending bool               `json:"startup_pending" doc:"Startup ingestion has not completed successfully"`
 	LastSync       string             `json:"last_sync"`
 	Stats          *syncpkg.SyncStats `json:"stats"`
@@ -73,10 +84,17 @@ type remoteSyncRequest struct {
 	Hosts            []config.RemoteHost `json:"hosts"`
 }
 
+// archiveBusyCode marks a sync error caused by another connection holding a
+// read transaction on the archive, so the WAL checkpoint could not finish.
+const archiveBusyCode = "archive_busy"
+
 func syncErrorPayload(err error) map[string]string {
 	payload := map[string]string{"error": err.Error()}
-	if errors.Is(err, syncpkg.ErrSyncInProgress) {
+	switch {
+	case errors.Is(err, syncpkg.ErrSyncInProgress):
 		payload["code"] = "sync_running"
+	case errors.Is(err, db.ErrWALCheckpointBusy):
+		payload["code"] = archiveBusyCode
 	}
 	return payload
 }
@@ -190,12 +208,37 @@ func (l *preparedHTTPRebuildLease) Commit() error {
 }
 
 func (s *Server) humaSyncStatus(
-	_ context.Context,
+	ctx context.Context,
 	_ *emptyInput,
 ) (*jsonOutput[syncStatusResponse], error) {
+	remoteHosts := make([]remoteHostStatus, 0, len(s.cfg.RemoteHosts))
+	if local, ok := s.db.(*db.DB); ok && len(s.cfg.RemoteHosts) > 0 {
+		statuses, err := local.RemoteSyncStatuses(ctx)
+		if err != nil {
+			return nil, internalError("reading remote sync status", err)
+		}
+		seen := make(map[string]bool, len(s.cfg.RemoteHosts))
+		for _, host := range s.cfg.RemoteHosts {
+			if host.Host == "" || seen[host.Host] {
+				continue
+			}
+			seen[host.Host] = true
+			status := statuses[host.Host]
+			remoteHosts = append(remoteHosts, remoteHostStatus{Host: host.Host, LastSync: status.LastSync, LastError: status.LastError})
+		}
+	}
 	engine := s.syncStatusEngine()
+	upgradePending := s.scopedUpgradePending(ctx)
+	writesPaused := s.archiveWritesPaused()
 	if engine == nil {
-		return &jsonOutput[syncStatusResponse]{Body: syncStatusResponse{ArchiveStale: s.archiveStale(), SyncPending: s.syncPending()}}, nil
+		return &jsonOutput[syncStatusResponse]{Body: syncStatusResponse{
+			RemoteHosts:    remoteHosts,
+			CollectionOff:  s.collectionOff(),
+			ArchiveStale:   s.archiveStale(),
+			SyncPending:    s.syncPending(),
+			UpgradePending: upgradePending,
+			WritesPaused:   writesPaused,
+		}}, nil
 	}
 	startupPending := s.engine != nil && !s.engine.StartupReconciled()
 	lastSync := engine.LastSync()
@@ -210,8 +253,12 @@ func (s *Server) humaSyncStatus(
 	}
 	return &jsonOutput[syncStatusResponse]{
 		Body: syncStatusResponse{
+			RemoteHosts:    remoteHosts,
+			CollectionOff:  s.collectionOff(),
 			ArchiveStale:   s.archiveStale(),
 			SyncPending:    s.syncPending(),
+			UpgradePending: upgradePending,
+			WritesPaused:   writesPaused,
 			StartupPending: startupPending,
 			LastSync:       lastSyncStr,
 			Stats:          &stats,
@@ -232,6 +279,9 @@ func (s *Server) syncStatusEngine() *syncpkg.Engine {
 // requireSourceSync also covers --no-sync daemons, which otherwise create an
 // on-demand engine for a manual request. Archive custody has no such override.
 func (s *Server) requireSourceSync(ctx context.Context) error {
+	if s.cfg.HostedRawMode() {
+		return apiError(http.StatusForbidden, config.ErrHostedRawMode.Error())
+	}
 	if local, ok := s.db.(*db.DB); ok {
 		if err := local.RequireSourceSync(ctx); err != nil {
 			if errors.Is(err, context.Canceled) {
@@ -264,12 +314,13 @@ func (s *Server) syncEngineForLocal(ctx context.Context, local *db.DB) *syncpkg.
 	if s.engine != nil {
 		return s.engine
 	}
-	cfg := s.ingestionConfig()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.onDemandEngine != nil {
 		return s.onDemandEngine
 	}
+	cfg := s.cfg
+	cfg.DisabledAgents = slices.Clone(s.activeDisabledAgents)
 	var emitter syncpkg.Emitter
 	if s.broadcaster != nil {
 		emitter = s.broadcaster
@@ -285,11 +336,12 @@ func (s *Server) syncEngineForLocal(ctx context.Context, local *db.DB) *syncpkg.
 		},
 		AgentDirs:               cfg.AgentDirs,
 		SourceMachines:          cfg.SourceMachines,
+		SourceIdentities:        cfg.SourceIdentities,
 		ProviderMetadata:        cfg.ProviderMetadata,
 		DisabledAgents:          cfg.DisabledAgents,
 		IncludeCwdPrefixes:      cfg.SyncIncludeCwdPrefixes,
 		ScanProtectedPaths:      cfg.ScanProtectedPaths,
-		Machine:                 cfg.InstallationID,
+		Machine:                 cfg.LocalSessionMachine(),
 		BlockedResultCategories: cfg.ResultContentBlockedCategories,
 		ArchiveContent:          cfg.ArchiveContent,
 		FrictionEnabled:         cfg.Friction.Enabled,
@@ -402,6 +454,24 @@ func (s *Server) syncPending() bool {
 func (s *Server) archiveStale() bool {
 	local, ok := s.db.(*db.DB)
 	return ok && local.NeedsResync()
+}
+
+func (s *Server) scopedUpgradePending(ctx context.Context) bool {
+	local, ok := s.db.(*db.DB)
+	if !ok {
+		return false
+	}
+	pending, err := local.ScopedUpgradePending(ctx)
+	if err != nil {
+		log.Printf("checking pending scoped upgrade: %v", err)
+		return true
+	}
+	return pending
+}
+
+func (s *Server) archiveWritesPaused() bool {
+	local, ok := s.db.(*db.DB)
+	return ok && local.WriterClosed()
 }
 
 // rejectStaleArchiveForSync fails a worker-backed /sync when the archive's data

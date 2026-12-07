@@ -29,6 +29,7 @@ describe("ParallelGroup", () => {
       [
         "a",
         {
+          call_index: 0,
           tool_use_id: "a",
           tool_name: "Read",
           category: "Read",
@@ -40,6 +41,7 @@ describe("ParallelGroup", () => {
       [
         "b",
         {
+          call_index: 1,
           tool_use_id: "b",
           tool_name: "Task",
           category: "Task",

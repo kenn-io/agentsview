@@ -13,6 +13,7 @@ import (
 // This preserves the reported provider-relative path and documented envelope
 // shape, then proves the existing Kiro provider emits the session.
 func TestKiroIssue1499CurrentLayoutReproduction(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	transcript := filepath.Join(root, "workspace", "sess_0123456789abcdef", "messages.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(transcript), 0o755))

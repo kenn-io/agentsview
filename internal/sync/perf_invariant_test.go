@@ -215,6 +215,7 @@ func TestSourceHashSkipMutationWorkIsArchiveCardinalityIndependent(t *testing.T)
 // distinct from the generic check the Vibe test covers; both have
 // regressed independently in the past.
 func TestWarmFullSyncDoesNoBulkWriteWork(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}

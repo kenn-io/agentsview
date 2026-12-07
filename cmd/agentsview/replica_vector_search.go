@@ -104,7 +104,7 @@ func wireReplicaVectorSearch(
 		return fmt.Errorf("building query encoder: %w", err)
 	}
 	encodeQuery := func(ctx context.Context, text string) ([]float32, error) {
-		return kitvec.EncodeOne(ctx, enc, text)
+		return kitvec.EncodeOne(ctx, enc.Encode, text)
 	}
 	info := storage.VectorGenerationInfo{Fingerprint: gen.Fingerprint(), Model: gen.Model}
 	searcher, unavailable, err := provider.OpenVectorSearcher(
@@ -145,11 +145,23 @@ var wireReplicaReadVectorSearchFn = wireReplicaReadVectorSearch
 // as a warning and the command continues with semantic search returning
 // db.ErrSemanticUnavailable. Stores that are not replica stores (test fakes
 // injected through the store opener) are left untouched.
+// blockHostedReplicaRead keeps the hosted switch, which retires workstation
+// derivation, from giving a direct read an encoder. Replica servers own their
+// own encoding and never pass through here.
+func blockHostedReplicaRead(cfg config.Config, store storage.ReplicaStore) bool {
+	vectorStore, ok := store.(storage.VectorSearchStore)
+	if !ok || !cfg.HostedRawMode() {
+		return false
+	}
+	vectorStore.SetSemanticUnavailableReason(config.ErrHostedRawMode.Error())
+	return true
+}
+
 func wireReplicaReadVectorSearch(
 	ctx context.Context, cfg config.Config, backend storage.Replica, store db.Store,
 ) {
 	replicaStore, ok := store.(storage.ReplicaStore)
-	if !ok {
+	if !ok || blockHostedReplicaRead(cfg, replicaStore) {
 		return
 	}
 	if err := wireReplicaVectorSearch(

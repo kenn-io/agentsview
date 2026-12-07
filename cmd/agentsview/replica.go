@@ -585,13 +585,14 @@ func loadReplicaServeConfig(cmd *cobra.Command) (config.Config, string, error) {
 }
 
 type replicaServeStartup struct {
-	cfg         config.Config
-	ctx         context.Context
-	rtOpts      serveRuntimeOptions
-	srv         *server.Server
-	cleanup     func()
-	startWorker func()
-	joinWorker  func() error
+	cfg                  config.Config
+	ctx                  context.Context
+	rtOpts               serveRuntimeOptions
+	srv                  *server.Server
+	cleanup              func()
+	startStoreBackground func()
+	startWorker          func()
+	joinWorker           func() error
 }
 
 var prepareReplicaServe = prepareReplicaServeImpl
@@ -644,10 +645,11 @@ func prepareReplicaServeImpl(
 	if len(appCfg.CustomModelPricing) > 0 {
 		store.SetCustomPricing(appCfg.CustomModelPricing)
 	}
-	// A store that prepares reads in the background starts only now, so
-	// that work uses every serve-time setting installed above.
+	// Defer store background work (schema maintenance, concurrent index
+	// builds, and usage warm-up) until after HTTP binds and passes readiness.
+	var startStoreBackground func()
 	if starter, ok := store.(interface{ StartBackground(context.Context) }); ok {
-		starter.StartBackground(ctx)
+		startStoreBackground = func() { starter.StartBackground(ctx) }
 	}
 
 	var closeExtras func() error
@@ -712,6 +714,7 @@ func prepareReplicaServeImpl(
 	startup := replicaServeStartup{
 		cfg: appCfg, ctx: ctx, rtOpts: rtOpts,
 		srv: server.New(appCfg, store, nil, opts...), cleanup: cleanup,
+		startStoreBackground: startStoreBackground,
 	}
 	if watch != nil {
 		if err := attachReplicaServeWatch(&startup, stop, backend, store, watch); err != nil {
@@ -769,6 +772,9 @@ func runPreparedReplicaServe(name string, startup replicaServeStartup) error {
 		return fmt.Errorf("%s serve: %w", name, err)
 	}
 
+	if startup.startStoreBackground != nil {
+		startup.startStoreBackground()
+	}
 	if startup.startWorker != nil {
 		startup.startWorker()
 	}

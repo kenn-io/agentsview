@@ -78,7 +78,7 @@ type PreparedDeltaImport struct {
 	save                func(*db.DB, *syncpkg.Engine, remotePathMap) error
 	apply               func(context.Context, string, []string, map[string]int64) error
 
-	antigravityTitleStates map[string]parser.SQLiteContainerState
+	antigravityTitleStates map[string]parser.AntigravityTitleState
 }
 
 func (im Importer) PreparePending(
@@ -127,6 +127,7 @@ func (im Importer) PreparePending(
 	}
 	config.ArchiveContent = im.DB.ArchiveContent()
 	config.CompleteSourceMirror = im.completeSourceMirror
+	config.OriginMetadata = im.OriginMetadata
 
 	physicalPaths := make([]string, 0, len(request.Journal.Entries))
 	for _, entry := range request.Journal.Entries {
@@ -161,7 +162,12 @@ func (im Importer) PreparePending(
 	)
 
 	full := request.Journal.FullImport || request.FullReason != "" || im.Full
-	ensureVisualStudioCopilotRemoteSkipMigration(ctx, im.DB, im.Host)
+	if err := serialize(ctx, func() error {
+		ensureVisualStudioCopilotRemoteSkipMigration(ctx, im.DB, im.Host)
+		return nil
+	}); err != nil {
+		return nil, err
+	}
 	remoteCache, err := loadPlannedRemoteSkipCache(
 		ctx, im.DB, im.Host, layout, plan, request.Journal, full,
 	)
@@ -202,12 +208,12 @@ func (im Importer) PreparePending(
 	deleted := removedRemoteSkipCacheKeys(remoteCache, pruned)
 	var persistErr error
 	if len(deleted) > 0 {
-		if request.Journal.InvalidateAll ||
-			request.ResetAttemptCache && request.ScopedProviders == nil {
-			persistErr = replace(ctx, im.Host, pruned)
-		} else {
-			persistErr = apply(ctx, im.Host, deleted, nil)
-		}
+		persistErr = serialize(ctx, func() error {
+			if request.Journal.InvalidateAll || request.ResetAttemptCache && request.ScopedProviders == nil {
+				return replace(ctx, im.Host, pruned)
+			}
+			return apply(ctx, im.Host, deleted, nil)
+		})
 	}
 	if persistErr != nil {
 		return nil, fmt.Errorf("persist pruned remote skip cache: %w", persistErr)
@@ -311,7 +317,7 @@ func (pending *PreparedDeltaImport) Execute(
 	stats.incomplete = !engineStats.ProcessingComplete()
 
 	cachePersistStart := time.Now()
-	if err := pending.persistSkipCache(ctx, pending.database, engine); err != nil {
+	if err := serialize(ctx, func() error { return pending.persistSkipCache(ctx, pending.database, engine) }); err != nil {
 		stats.CachePersistDuration += time.Since(cachePersistStart)
 		stats.JournalOutcome = JournalCachePersistFailed
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
@@ -330,10 +336,7 @@ func (pending *PreparedDeltaImport) Execute(
 	case deltaImportOutcome(engineStats) != JournalRetired:
 		stats.JournalOutcome = deltaImportOutcome(engineStats)
 		if processErr == nil {
-			processErr = fmt.Errorf(
-				"remote import processing incomplete: aborted=%t failed=%d deferred=%d",
-				engineStats.Aborted, engineStats.Failed, engineStats.Deferred,
-			)
+			processErr = requireCompleteProcessing(engineStats)
 		}
 	default:
 		if err := ctx.Err(); err != nil {
@@ -342,9 +345,9 @@ func (pending *PreparedDeltaImport) Execute(
 			break
 		}
 		versionPersistStart := time.Now()
-		if err := pending.persistImportDataVersion(
-			context.WithoutCancel(ctx), pending.database,
-		); err != nil {
+		if err := serialize(ctx, func() error {
+			return pending.persistImportDataVersion(context.WithoutCancel(ctx), pending.database)
+		}); err != nil {
 			stats.CachePersistDuration += time.Since(versionPersistStart)
 			stats.JournalOutcome = JournalCachePersistFailed
 			pending.Stats = stats

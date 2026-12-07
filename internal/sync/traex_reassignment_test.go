@@ -97,6 +97,7 @@ func seedSharedPathProjectRepairConflict(
 }
 
 func TestTraeXRepeatSyncSkipsUnchangedRollout(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -120,6 +121,7 @@ func TestTraeXRepeatSyncSkipsUnchangedRollout(t *testing.T) {
 }
 
 func TestTraeXCachedSkipDoesNotBorrowCodexRepairState(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -152,6 +154,7 @@ func TestTraeXCachedSkipDoesNotBorrowCodexRepairState(t *testing.T) {
 }
 
 func TestTraeXIncrementalDoesNotBorrowCodexRepairState(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -184,6 +187,7 @@ func TestTraeXIncrementalDoesNotBorrowCodexRepairState(t *testing.T) {
 }
 
 func TestTraeXIncrementalSyncStoresTranscriptMtime(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -249,6 +253,7 @@ func TestTraeXIncrementalSyncStoresTranscriptMtime(t *testing.T) {
 // pass must create the TraeX session without adding relabeled messages to the
 // Codex row returned by the path-based incremental lookup.
 func TestTraeXReassignsCodexPathWithoutCrossAgentFreshness(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}

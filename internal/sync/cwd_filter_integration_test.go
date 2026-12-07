@@ -80,6 +80,7 @@ func setupClaudeEnvWithCwdPrefixes(
 }
 
 func TestSyncEngineCwdPrefixFilter(t *testing.T) {
+	t.Parallel()
 	env := setupClaudeEnvWithCwdPrefixes(
 		t, []string{"/Users/alice/work"},
 	)
@@ -122,6 +123,7 @@ func TestSyncEngineCwdPrefixFilter(t *testing.T) {
 }
 
 func TestSyncEngineCursorCwdPrefixFilterAndProjectIdentity(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -174,6 +176,7 @@ func TestSyncEngineCursorCwdPrefixFilterAndProjectIdentity(t *testing.T) {
 }
 
 func TestSyncEngineCursorIssue1418ShapeRetainsMatchingSession(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -226,6 +229,7 @@ func TestSyncEngineCursorIssue1418ShapeRetainsMatchingSession(t *testing.T) {
 }
 
 func TestSyncEngineCursorCwdNegativeSpaceLeavesClaudeUnchanged(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -272,6 +276,7 @@ func TestSyncEngineCursorCwdNegativeSpaceLeavesClaudeUnchanged(t *testing.T) {
 func TestSyncEngineCursorCwdEmptyFilterKeepsLowConfidenceSession(
 	t *testing.T,
 ) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -407,6 +412,7 @@ func TestSyncEngineCursorCwdConsumerPaths(t *testing.T) {
 }
 
 func TestSyncEngineCursorCwdDataVersionRefresh(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -483,6 +489,7 @@ func TestSyncEngineCursorCwdDataVersionRefresh(t *testing.T) {
 // keep receiving appended messages through the incremental JSONL path,
 // which bypasses the prepareSessionWrite veto.
 func TestSyncEngineCwdPrefixFilterBlocksIncrementalAppend(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -533,6 +540,7 @@ func TestSyncEngineCwdPrefixFilterBlocksIncrementalAppend(t *testing.T) {
 }
 
 func TestReconcileWatchRootsCwdFilteredSourceRevokesDeletionProof(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -613,6 +621,7 @@ func TestReconcileWatchRootsCwdFilteredSourceRevokesDeletionProof(t *testing.T) 
 }
 
 func TestSyncAllCwdFilterChangeRevokesSkippedSourceDeletionProof(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -668,12 +677,14 @@ func TestSyncAllCwdFilterChangeRevokesSkippedSourceDeletionProof(t *testing.T) {
 func TestCwdFilterBaselinesOnlyAdmittedStaleClaudeForkAfterZeroResultParse(
 	t *testing.T,
 ) {
+	t.Parallel()
 	for _, reconcile := range []bool{false, true} {
 		name := "full sync"
 		if reconcile {
 			name = "watch reconciliation"
 		}
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			env := setupClaudeEnvWithCwdPrefixes(
 				t, []string{"/workspace/work"},
 			)
@@ -781,6 +792,7 @@ func TestCwdFilterBaselinesOnlyAdmittedStaleClaudeForkAfterZeroResultParse(
 }
 
 func TestSyncSingleSessionBaselinesOnlyAdmittedStaleClaudeFork(t *testing.T) {
+	t.Parallel()
 	env := setupClaudeEnvWithCwdPrefixes(
 		t, []string{"/workspace/work"},
 	)
@@ -840,6 +852,7 @@ func TestSyncSingleSessionBaselinesOnlyAdmittedStaleClaudeFork(t *testing.T) {
 func TestSyncSingleSessionEmitsSessionsForStaleClaudeForkTombstone(
 	t *testing.T,
 ) {
+	t.Parallel()
 	emitter := &fakeEmitter{}
 	env := &testEnv{db: dbtest.OpenTestDB(t), claudeDir: t.TempDir()}
 	env.engine = sync.NewEngine(t.Context(), env.db, sync.EngineConfig{
@@ -890,6 +903,7 @@ func TestSyncSingleSessionEmitsSessionsForStaleClaudeForkTombstone(
 func TestSyncSingleSessionFreshnessSkipReconcilesNarrowedCwdBaselines(
 	t *testing.T,
 ) {
+	t.Parallel()
 	env := setupClaudeEnvWithCwdPrefixes(t, nil)
 	content := testjsonl.NewSessionBuilder().
 		AddClaudeUser(tsEarly, "hello", "/workspace/work/project").
@@ -945,6 +959,7 @@ func TestSyncSingleSessionFreshnessSkipReconcilesNarrowedCwdBaselines(
 func TestSyncAllCwdRejectedStaleClaudeForkReturnsToFreshnessSkip(
 	t *testing.T,
 ) {
+	t.Parallel()
 	env := setupClaudeEnvWithCwdPrefixes(
 		t, []string{"/workspace/work"},
 	)
@@ -1011,6 +1026,7 @@ func TestSyncAllCwdRejectedStaleClaudeForkReturnsToFreshnessSkip(
 func TestSyncAllParsesPrimaryBeforeTrustingPreservedClaudeForkFreshness(
 	t *testing.T,
 ) {
+	t.Parallel()
 	env := setupClaudeEnvWithCwdPrefixes(
 		t, []string{"/workspace/work"},
 	)
@@ -1059,6 +1075,7 @@ func TestSyncAllParsesPrimaryBeforeTrustingPreservedClaudeForkFreshness(
 func TestReconcileWatchRootsReportsSourceMissingClaudeForkTombstone(
 	t *testing.T,
 ) {
+	t.Parallel()
 	emitter := &fakeEmitter{}
 	env := &testEnv{db: dbtest.OpenTestDB(t), claudeDir: t.TempDir()}
 	env.engine = sync.NewEngine(t.Context(), env.db, sync.EngineConfig{
@@ -1125,6 +1142,7 @@ func TestReconcileWatchRootsReportsSourceMissingClaudeForkTombstone(
 func TestWatchReconcilePreservesCwdRejectedForkAfterMixedSourceDeleted(
 	t *testing.T,
 ) {
+	t.Parallel()
 	env := setupClaudeEnvWithCwdPrefixes(
 		t, []string{"/workspace/work"},
 	)
@@ -1180,6 +1198,7 @@ func TestWatchReconcilePreservesCwdRejectedForkAfterMixedSourceDeleted(
 // counter the abort guard reads such a run as an unsafe empty
 // rebuild and leaves NeedsResync true forever.
 func TestResyncAllProceedsWhenAllSessionsCwdFiltered(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1239,6 +1258,7 @@ func TestResyncAllProceedsWhenAllSessionsCwdFiltered(t *testing.T) {
 func TestSyncAllSourceMissingPrimaryWithRejectedForkReturnsToFreshnessSkip(
 	t *testing.T,
 ) {
+	t.Parallel()
 	env := setupClaudeEnvWithCwdPrefixes(
 		t, []string{"/workspace/work"},
 	)
@@ -1300,6 +1320,7 @@ func TestSyncAllSourceMissingPrimaryWithRejectedForkReturnsToFreshnessSkip(
 }
 
 func TestSyncEngineCursorCwdFilterRelaxationRefreshesStaleRows(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}

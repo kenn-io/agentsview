@@ -99,6 +99,7 @@ func TestSessionUsageRawResolverErrors(t *testing.T) {
 		status, calls       int
 	}{
 		{"query", nil, errors.New("unavailable"), 500, 1},
+		{"trashed", nil, db.ErrSessionTrashed, 404, 1},
 		{"canceled", nil, fmt.Errorf("resolver: %w", context.Canceled), 500, 1},
 		{"deadline", nil, fmt.Errorf("resolver: %w", context.DeadlineExceeded), 504, 1},
 		{"exact query", errors.New("unavailable"), nil, 500, 0},
@@ -197,4 +198,16 @@ func TestSessionUsageExactAmbiguityBoundsCandidates(t *testing.T) {
 	assert.Equal(t, 409, usageErr.Status)
 	assert.Equal(t, "ambiguous_session_id", usageErr.Body.Code)
 	assert.Equal(t, []string{"a~native", "b~native", "c~native", "d~native", "e~native"}, usageErr.Body.Candidates)
+}
+
+func TestSessionUsageReturnsRetryable503WhileDataPreparing(t *testing.T) {
+	store := canonicalUsageStore{t: t, id: "codex:preparing", exactErr: fmt.Errorf("%w: usage data is preparing", db.ErrDataPreparing)}
+	srv := &Server{db: store, sessions: service.NewReadOnlyBackend(store)}
+	_, err := srv.humaSessionUsage(t.Context(), &sessionUsageInput{ID: "codex:preparing"})
+	var status huma.StatusError
+	require.ErrorAs(t, err, &status)
+	assert.Equal(t, 503, status.GetStatus())
+	var hdrErr huma.HeadersError
+	require.ErrorAs(t, err, &hdrErr)
+	assert.NotEmpty(t, hdrErr.GetHeaders().Get("Retry-After"))
 }

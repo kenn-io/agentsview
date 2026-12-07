@@ -120,6 +120,7 @@ func TestOpenCodeWatcherPassDefersChildOnlyEditToFullDiscovery(t *testing.T) {
 }
 
 func TestOpenCodeHiddenChildChangesAreDetected(t *testing.T) {
+	t.Parallel()
 	deleteAssistant := func(t *testing.T, oc *openCodeTestDB) {
 		t.Helper()
 
@@ -241,6 +242,7 @@ func TestOpenCodeHiddenChildChangesAreDetected(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
 			oc := createOpenCodeDB(t, env.opencodeDir)
 			if tc.seed != nil {

@@ -28,8 +28,10 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/pricing"
 	agentsync "go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/testjsonl"
 	"go.kenn.io/kit/daemon"
 )
 
@@ -190,6 +192,13 @@ func TestExportSessionsAllJSONEmitsOneDocument(t *testing.T) {
 	assert.Empty(t, doc.Cursor.Next)
 	assert.Empty(t, strings.TrimSpace(decoderRemainder(t, stdout)),
 		"--all must not concatenate JSON documents")
+}
+
+func TestExportSessionsAllVersion8(t *testing.T) {
+	stdout, stderr, err := executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--all", "--schema-version", "8")
+	require.ErrorContains(t, err, "--all cannot be combined with --schema-version 8")
+	assert.Empty(t, stdout)
+	assert.Empty(t, stderr)
 }
 
 func TestExportSessionsAllJSONMergesPricingAcrossPages(t *testing.T) {
@@ -548,14 +557,21 @@ func TestExportSessionsCursorResetMainHelperProcess(t *testing.T) {
 
 func TestExportSessionsExitCode4ReservedForCursorReset(t *testing.T) {
 	seedExportSessionsArchive(t)
-
-	stdout, stderr, err := executeExportSessionsCommand(
-		newRootCommand(), "export", "sessions", "--format", "xml",
-	)
-	require.Error(t, err, "invalid format")
-	assert.NotEqual(t, 4, exitCodeFromError(err))
-	assert.Empty(t, stdout)
-	assert.Empty(t, stderr)
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"format", []string{"--format", "xml"}},
+		{"version", []string{"--schema-version", "9"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stdout, stderr, err := executeExportSessionsCommand(newRootCommand(), append([]string{"export", "sessions"}, tc.args...)...)
+			require.Error(t, err)
+			assert.NotEqual(t, 4, exitCodeFromError(err))
+			assert.Empty(t, stdout)
+			assert.Empty(t, stderr)
+		})
+	}
 }
 
 func TestExportSessionsRunsWhileWriteOwnerLockHeld(t *testing.T) {
@@ -900,7 +916,7 @@ func stubExportDaemon(t *testing.T, dir string) func() {
 		ticker := time.NewTicker(50 * time.Millisecond)
 		defer ticker.Stop()
 		for {
-			if rt := FindWritableDaemonRuntime(cfg.DataDir, cfg.AuthToken); rt != nil {
+			if rt := FindWritableDaemonRuntime(t.Context(), cfg.DataDir, cfg.AuthToken); rt != nil {
 				return rt, nil
 			}
 			select {
@@ -1147,7 +1163,7 @@ func TestExportWaitCursorResetSuppressesStubStartupProgress(t *testing.T) {
 		fmt.Fprintln(daemonProgressWriter(ctx), "starting test daemon")
 		writeDaemonRuntimeForTest(t, dir, host, port, "test", false)
 		close(polled)
-		return FindWritableDaemonRuntime(cfg.DataDir, cfg.AuthToken), nil
+		return FindWritableDaemonRuntime(t.Context(), cfg.DataDir, cfg.AuthToken), nil
 	})
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
@@ -1291,34 +1307,38 @@ func TestExportSessionsCursorConflictingFilterIsUsageError(t *testing.T) {
 	seedExportSessionsArchive(t)
 	cursor := firstExportSessionsCursor(t)
 
-	stdout, stderr, err := executeExportSessionsCommand(
-		newRootCommand(), "export", "sessions",
-		"--cursor", cursor,
-		"--project", "alpha",
-	)
-	require.Error(t, err, "cursor with filter should fail as usage error")
-	assert.NotEqual(t, 4, exitCodeFromError(err))
-	assert.Empty(t, stdout)
-	assert.Empty(t, stderr)
-	assert.Contains(t, err.Error(), "--cursor cannot be combined with --project")
+	for _, tc := range []struct{ flag, value string }{{"project", "alpha"}, {"schema-version", "8"}} {
+		t.Run(tc.flag, func(t *testing.T) {
+			stdout, stderr, err := executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--cursor", cursor, "--"+tc.flag, tc.value)
+			require.Error(t, err)
+			assert.NotEqual(t, 4, exitCodeFromError(err))
+			assert.Empty(t, stdout)
+			assert.Empty(t, stderr)
+			assert.Contains(t, err.Error(), "--cursor cannot be combined with --"+tc.flag)
+		})
+	}
 }
 
 func TestExportSessionsCursorAllowsFormatAndLimit(t *testing.T) {
 	seedExportSessionsArchive(t)
 	cursor := firstExportSessionsCursor(t)
-
-	stdout, stderr, err := executeExportSessionsCommand(
-		newRootCommand(), "export", "sessions",
-		"--cursor", cursor,
-		"--format", "json",
-		"--limit", "1",
-	)
+	stdout, stderr, err := executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--cursor", cursor, "--format", "json", "--limit", "1")
 	require.NoError(t, err, "cursor with format and limit")
 	assert.Empty(t, stderr)
-
 	doc := decodeExportSessionsDocument(t, stdout)
 	require.Len(t, doc.Sessions, 1)
 	assert.Equal(t, "alpha-old", doc.Sessions[0].ID)
+
+	stdout, stderr, err = executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--limit", "1", "--schema-version", "8")
+	require.NoError(t, err)
+	require.Empty(t, stderr)
+	first := decodeExportSessionsDocument(t, stdout)
+	assert.Equal(t, 8, first.SchemaVersion)
+	require.NotEmpty(t, first.Cursor.Next)
+	stdout, stderr, err = executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--cursor", first.Cursor.Next)
+	require.NoError(t, err)
+	assert.Empty(t, stderr)
+	assert.Equal(t, 8, decodeExportSessionsDocument(t, stdout).SchemaVersion)
 }
 
 func TestExportSessionsCursorResumesFilteredExport(t *testing.T) {
@@ -1570,4 +1590,118 @@ func nonEmptyLines(s string) []string {
 		}
 	}
 	return lines
+}
+
+func TestExportDayDuringLockedSchemaUpgradeSaysToWait(t *testing.T) {
+	dir := testDataDir(t)
+	path := filepath.Join(dir, "sessions.db")
+	require.NoError(t, seedExportSessionsArchiveAt(t, path).Close())
+	raw, err := sql.Open("sqlite3", path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, raw.Close()) })
+	_, err = raw.ExecContext(t.Context(), "ALTER TABLE session_project_identity_snapshots DROP COLUMN recorded_git_remote; PRAGMA user_version=129")
+	require.NoError(t, err)
+	tx, err := raw.BeginTx(t.Context(), nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = tx.Rollback() })
+	_, err = tx.ExecContext(t.Context(), "UPDATE archive_metadata SET value=value")
+	require.NoError(t, err)
+	holdExternalDaemonStartLock(t, dir)
+	stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "day", "2026-06-01")
+	require.Error(t, err)
+	assert.Empty(t, stdout)
+	assert.Contains(t, err.Error(), "database is locked")
+	assert.Contains(t, err.Error(), "AgentsView is starting and upgrading this archive")
+	assert.NotContains(t, err.Error(), "daemon restart")
+}
+
+func TestExportSessionsSyncedStartFolders(t *testing.T) {
+	isolateServeTestHome(t)
+	cfg := testConfigWithClaudeFixture(t)
+	t.Setenv("AGENTSVIEW_DATA_DIR", cfg.DataDir)
+	require.NoError(t, os.WriteFile(filepath.Join(cfg.DataDir, "telemetry-install-id"), []byte(cfg.InstallationID), 0o600))
+	folders := map[string]string{"folder-a": "/work/a/Desktop", "folder-b": "/work/b/Desktop"}
+	for id, folder := range folders {
+		content := testjsonl.NewSessionBuilder().
+			AddClaudeUser("2026-01-02T00:00:00Z", "hello", folder).
+			AddClaudeAssistant("2026-01-02T00:00:01Z", "reply").
+			AddClaudeUser("2026-01-02T00:00:02Z", "follow up").String()
+		path := filepath.Join(cfg.AgentDirs[parser.AgentClaude][0], "-home-proj0", id+".jsonl")
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
+	}
+	var out bytes.Buffer
+	require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, &out))
+	stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--start-folders", "--all")
+	require.NoError(t, err)
+	var got []string
+	for _, row := range decodeExportSessionsDocument(t, stdout).Sessions {
+		if row.StartFolder != "" {
+			got = append(got, row.StartFolder)
+		}
+	}
+	assert.ElementsMatch(t, []string{folders["folder-a"], folders["folder-b"]}, got)
+}
+
+func TestExportSessionsStartFolders(t *testing.T) {
+	database := seedExportSessionsArchive(t)
+	const host = "0123456789abcdef0123456789abcdef"
+	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(database.Path()), "telemetry-install-id"), []byte(host), 0o600))
+	require.NoError(t, database.SetSyncState(t.Context(), "artifact_local_installation_id", host))
+	insertExportSessionsTestSession(t, database, db.Session{ID: "start-folder", Project: "alpha", Machine: host, Agent: "claude", StartCwd: "/work/start", StartedAt: dbtest.Ptr("2026-06-01T09:30:00Z"), MessageCount: 2, UserMessageCount: 2})
+	stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--limit", "1", "--start-folders")
+	require.NoError(t, err)
+	cursor := decodeExportSessionsDocument(t, stdout).Cursor.Next
+	require.NotEmpty(t, cursor)
+	stdout, _, err = executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--cursor", cursor)
+	require.NoError(t, err)
+	assert.NotContains(t, stdout, `"start_folder"`)
+	stdout, _, err = executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--cursor", cursor, "--start-folders")
+	require.NoError(t, err)
+	assert.Contains(t, stdout, `"start_folder":"/work/start"`)
+}
+
+func TestExportSessionsStartFoldersRestoredArchive(t *testing.T) {
+	const installation = "00112233445566778899aabbccddeeff"
+	const override = "ffeeddccbbaa99887766554433221100"
+	for _, tc := range []struct{ name, reporting, want, other string }{
+		{"installation", "", "/current-host", "/override-host"},
+		{"override", override, "/override-host", "/current-host"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dataDir := testDataDir(t)
+			require.NoError(t, os.WriteFile(filepath.Join(dataDir, "telemetry-install-id"), []byte(installation), 0o600))
+			if tc.reporting != "" {
+				require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"), []byte("reporting_machine_id = \""+tc.reporting+"\"\n"), 0o600))
+			}
+			database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
+			require.NoError(t, database.SetDatabaseIDForTest(t.Context(), "export-db"))
+			for _, session := range []db.Session{
+				{ID: "host", Project: "project", Machine: installation, Agent: "codex", StartCwd: "/current-host", MessageCount: 2, UserMessageCount: 2},
+				{ID: "override", Project: "project", Machine: override, Agent: "claude", StartCwd: "/override-host", MessageCount: 2, UserMessageCount: 2},
+			} {
+				insertExportSessionsTestSession(t, database, session)
+			}
+			require.NoError(t, database.Close())
+			stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--start-folders", "--all")
+			require.NoError(t, err)
+			assert.Contains(t, stdout, tc.want)
+			assert.NotContains(t, stdout, tc.other)
+		})
+	}
+}
+
+func TestExportLocalityCLI(t *testing.T) {
+	const host = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const remote = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	database := seedExportSessionsArchive(t)
+	ctx := t.Context()
+	require.NoError(t, database.SetSyncState(ctx, "artifact_local_installation_id", host))
+	dataDir := os.Getenv("AGENTSVIEW_DATA_DIR")
+	require.NoError(t, database.InsertMessages(ctx, []db.Message{{SessionID: "alpha-new", Role: "user", Content: "hello", SourceUUID: "ask"}}))
+	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"), []byte("reporting_machine_id = \""+remote+"\"\n"), 0o600))
+	for _, args := range [][]string{{"export", "sessions", "--include-locality"}, {"export", "conversations", "changes", "--include-locality"}, {"export", "conversations", "session", "alpha-new", "--include-locality"}} {
+		stdout, _, err := executeExportSessionsCommand(newRootCommand(), args...)
+		require.NoError(t, err)
+		assert.Contains(t, stdout, `"locality":"foreign"`)
+	}
 }

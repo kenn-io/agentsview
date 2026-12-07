@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -265,6 +266,8 @@ func TestDataStripImagesRejectsNonLocalhost(t *testing.T) {
 	}{
 		{"/api/v1/data/strip-images/preview", `{}`},
 		{"/api/v1/data/strip-images", `{"confirmed":true}`},
+		{"/api/v1/data/migrate-images/preview", `{}`},
+		{"/api/v1/data/migrate-images", `{"confirmed":true}`},
 	} {
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, tc.path, strings.NewReader(tc.body))
 		req.Header.Set("Content-Type", "application/json")
@@ -293,6 +296,8 @@ func TestDataStripImagesRejectsForwardedLoopback(t *testing.T) {
 	}{
 		{"/api/v1/data/strip-images/preview", `{}`},
 		{"/api/v1/data/strip-images", `{"confirmed":true}`},
+		{"/api/v1/data/migrate-images/preview", `{}`},
+		{"/api/v1/data/migrate-images", `{"confirmed":true}`},
 	} {
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, tc.path, strings.NewReader(tc.body))
 		req.Header.Set("Content-Type", "application/json")
@@ -657,9 +662,11 @@ func TestDataStripImagesReturnsBusyWhileEngineHeld(t *testing.T) {
 		<-done
 	}()
 
-	w := te.post(t, "/api/v1/data/strip-images", `{"confirmed":true}`)
-	assertStatus(t, w, http.StatusConflict)
-	assert.Zero(t, notified, "cleanup rejected before writing must not notify")
+	for _, path := range []string{"/api/v1/data/strip-images", "/api/v1/data/migrate-images"} {
+		w := te.post(t, path, `{"confirmed":true}`)
+		assertStatus(t, w, http.StatusConflict)
+		assert.Zero(t, notified, "cleanup rejected before writing must not notify")
+	}
 }
 
 func TestDataStripImagesReadOnlyArchive(t *testing.T) {
@@ -687,36 +694,45 @@ func TestDataStripImagesReadOnlyArchive(t *testing.T) {
 		return w
 	}
 
-	// Preview must still succeed (the read path is legal on a read-only archive).
-	wPrev := postTo("/api/v1/data/strip-images/preview", `{}`)
-	assertStatus(t, wPrev, http.StatusOK)
-
-	// Apply must fail with 501 (ErrReadOnly → handleHumaReadOnly).
-	wApply := postTo("/api/v1/data/strip-images", `{"confirmed":true}`)
-	assertStatus(t, wApply, http.StatusNotImplemented)
+	for _, action := range []string{"strip-images", "migrate-images"} {
+		assertStatus(t, postTo("/api/v1/data/"+action+"/preview", `{}`), http.StatusOK)
+		assertStatus(t, postTo("/api/v1/data/"+action, `{"confirmed":true}`), http.StatusNotImplemented)
+	}
 
 	// The row in the original DB must be byte-identical.
 	assert.Equal(t, originalContent, readToolCallContent(t, te, sid), "row must be unchanged after read-only rejection")
 }
 
 func TestDataCompactEndpointUsesDaemonRunner(t *testing.T) {
-	called := false
-	te := setupWithServerOpts(t, []server.Option{
-		server.WithLocalCompactRunner(func(
-			_ context.Context, options db.CompactOptions,
-		) (db.CompactResult, error) {
-			called = true
-			assert.Empty(t, options.StagingDir,
-				"the daemon must not accept a client-controlled staging path")
-			return db.CompactResult{ReclaimedBytes: 42}, nil
-		}),
-	})
-	w := te.post(t, "/api/v1/data/compact", `{}`)
-	assertStatus(t, w, http.StatusOK)
-	assert.True(t, called)
-	var result db.CompactResult
-	decodeInto(t, w, &result)
-	assert.Equal(t, int64(42), result.ReclaimedBytes)
+	for _, accept := range []string{"application/json", "text/event-stream"} {
+		t.Run(accept, func(t *testing.T) {
+			called := false
+			te := setupWithServerOpts(t, []server.Option{server.WithLocalCompactRunner(func(_ context.Context, options db.CompactOptions) (db.CompactResult, error) {
+				called = true
+				assert.Empty(t, options.StagingDir)
+				if options.Progress != nil {
+					options.Progress(db.CompactProgress{Phase: "building", Bytes: 42, TotalBytes: 100})
+				}
+				return db.CompactResult{ReclaimedBytes: 42}, nil
+			})})
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/data/compact", strings.NewReader(`{}`))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Accept", accept)
+			w := httptest.NewRecorder()
+			te.handler.ServeHTTP(w, req)
+			assertStatus(t, w, http.StatusOK)
+			assert.True(t, called)
+			if accept == "text/event-stream" {
+				assert.Contains(t, w.Body.String(), `"phase":"building","bytes":42,"total_bytes":100`)
+				assert.Contains(t, w.Body.String(), "event: done")
+				assert.Contains(t, w.Body.String(), `"reclaimed_bytes":42`)
+			} else {
+				var result db.CompactResult
+				decodeInto(t, w, &result)
+				assert.Equal(t, int64(42), result.ReclaimedBytes)
+			}
+		})
+	}
 }
 
 func TestDataCompactEndpointRejectsClientStagingDir(t *testing.T) {
@@ -732,22 +748,54 @@ func TestDataCompactEndpointRejectsClientStagingDir(t *testing.T) {
 	assertStatus(t, w, http.StatusBadRequest)
 }
 
-func TestDataCompactEndpointMapsBusyBarrierToConflict(t *testing.T) {
-	for name, busy := range map[string]error{
-		"sync in progress":    syncpkg.ErrSyncInProgress,
-		"compact in progress": db.ErrCompactInProgress,
+func TestDataCompactEndpointMapsErrors(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		failure  error
+		status   int
+		retry    string
+		message  string
+		progress bool
+		accepts  []string
+	}{
+		{name: "compact", failure: db.ErrCompactInProgress, status: http.StatusConflict, accepts: []string{"application/json"}},
+		{name: "sync", failure: syncpkg.ErrSyncInProgress, status: http.StatusConflict, accepts: []string{"application/json"}},
+		{name: "canceled", failure: context.Canceled, status: http.StatusInternalServerError, accepts: []string{"application/json"}},
+		{name: "writer closed before progress", failure: db.ErrWriterClosed, status: http.StatusServiceUnavailable, retry: "5", accepts: []string{"application/json", "text/event-stream"}},
+		{name: "writer closed after progress", failure: db.ErrWriterClosed, status: http.StatusServiceUnavailable, retry: "5", progress: true, accepts: []string{"text/event-stream"}},
+		{name: "recovery required after progress", failure: fmt.Errorf("%w: manifest kept", db.ErrCompactRecoveryRequired), status: http.StatusServiceUnavailable, retry: "5", message: "restart agentsview", progress: true, accepts: []string{"text/event-stream"}},
 	} {
-		t.Run(name, func(t *testing.T) {
-			te := setupWithServerOpts(t, []server.Option{
-				server.WithLocalCompactRunner(func(
-					context.Context, db.CompactOptions,
-				) (db.CompactResult, error) {
-					return db.CompactResult{}, busy
-				}),
+		for _, accept := range tt.accepts {
+			t.Run(tt.name+"/"+accept, func(t *testing.T) {
+				te := setupWithServerOpts(t, []server.Option{server.WithLocalCompactRunner(func(_ context.Context, options db.CompactOptions) (db.CompactResult, error) {
+					if tt.progress && options.Progress != nil {
+						options.Progress(db.CompactProgress{Phase: "pruning"})
+					}
+					return db.CompactResult{}, tt.failure
+				})})
+				req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/data/compact", strings.NewReader(`{}`))
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set("Accept", accept)
+				w := httptest.NewRecorder()
+				te.handler.ServeHTTP(w, req)
+				if tt.message != "" {
+					assert.Contains(t, w.Body.String(), tt.message)
+				}
+				if accept == "text/event-stream" && tt.progress {
+					assertStatus(t, w, http.StatusOK)
+					assert.Contains(t, w.Body.String(), "event: error")
+					assert.Contains(t, w.Body.String(), fmt.Sprintf(`"status":%d`, tt.status))
+					if tt.retry != "" {
+						assert.Contains(t, w.Body.String(), `"Retry-After":["`+tt.retry+`"]`)
+					}
+				} else {
+					assertStatus(t, w, tt.status)
+					if tt.retry != "" {
+						assert.Equal(t, tt.retry, w.Header().Get("Retry-After"))
+					}
+				}
 			})
-			w := te.post(t, "/api/v1/data/compact", `{}`)
-			assertStatus(t, w, http.StatusConflict)
-		})
+		}
 	}
 }
 
@@ -767,4 +815,74 @@ func TestDataCompactEndpointRejectsNonLocalhost(t *testing.T) {
 	w := httptest.NewRecorder()
 	te.srv.Handler().ServeHTTP(w, req)
 	assertStatus(t, w, http.StatusForbidden)
+}
+
+func TestDataCompactStreamWithoutFlusherDoesNotRun(t *testing.T) {
+	called := false
+	te := setupWithServerOpts(t, []server.Option{server.WithLocalCompactRunner(func(context.Context, db.CompactOptions) (db.CompactResult, error) {
+		called = true
+		return db.CompactResult{}, nil
+	})})
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/data/compact", strings.NewReader(`{}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "text/event-stream")
+	w := httptest.NewRecorder()
+	te.handler.ServeHTTP(&noFlushWriter{w}, req)
+	assertStatus(t, w, http.StatusInternalServerError)
+	assert.False(t, called)
+}
+
+func TestDataMigrateImages(t *testing.T) {
+	te := setup(t)
+	seedSessionWithImage(t, te, "img-a", "project")
+	original := readToolCallContent(t, te, "img-a")
+	assetsDir := filepath.Join(te.dataDir, "assets")
+	w := te.post(t, "/api/v1/data/migrate-images/preview", `{}`)
+	assertStatus(t, w, http.StatusOK)
+	var preview db.StripImagesReport
+	decodeInto(t, w, &preview)
+	assert.Equal(t, 1, preview.Sessions)
+	assert.Equal(t, original, readToolCallContent(t, te, "img-a"))
+	_, err := os.Stat(assetsDir)
+	assert.True(t, os.IsNotExist(err))
+	for _, body := range []string{`{}`, `{"confirmed":false}`} {
+		assertStatus(t, te.post(t, "/api/v1/data/migrate-images", body), http.StatusBadRequest)
+	}
+	w = te.post(t, "/api/v1/data/migrate-images", `{"confirmed":true}`)
+	assertStatus(t, w, http.StatusOK)
+	var report db.StripImagesReport
+	decodeInto(t, w, &report)
+	assert.Equal(t, 1, report.Changed)
+	assert.Contains(t, readToolCallContent(t, te, "img-a"), "asset://")
+	entries, err := os.ReadDir(assetsDir)
+	require.NoError(t, err)
+	assert.Len(t, entries, 1)
+	seedSessionWithImageEndedAt(t, te, "old-alpha", "alpha", "2025-01-05T11:00:00Z")
+	seedSessionWithImage(t, te, "new-alpha", "alpha")
+	seedSessionWithImageEndedAt(t, te, "old-beta", "beta", "2025-01-05T11:00:00Z")
+	w = te.post(t, "/api/v1/data/migrate-images", `{"confirmed":true,"project":"alpha","before":"2025-01-10"}`)
+	assertStatus(t, w, http.StatusOK)
+	decodeInto(t, w, &report)
+	assert.Equal(t, 1, report.Changed)
+	assert.Contains(t, readToolCallContent(t, te, "old-alpha"), "asset://")
+	assert.Equal(t, testImgPayload, readToolCallContent(t, te, "new-alpha"))
+	assert.Equal(t, testImgPayload, readToolCallContent(t, te, "old-beta"))
+}
+
+type remoteDataStore struct{ db.Store }
+
+func TestDataMigrateImagesRemoteBackend(t *testing.T) {
+	te := setup(t)
+	cfg := config.Config{Host: "127.0.0.1", Port: 0}
+	handler := wrapTestHandler(cfg, server.New(cfg, remoteDataStore{te.db}, nil).Handler())
+	for _, tc := range []struct{ path, body string }{
+		{"/api/v1/data/migrate-images/preview", `{}`},
+		{"/api/v1/data/migrate-images", `{"confirmed":true}`},
+	} {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, tc.path, strings.NewReader(tc.body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		assertStatus(t, w, http.StatusNotImplemented)
+	}
 }

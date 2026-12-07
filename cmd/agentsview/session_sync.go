@@ -82,11 +82,12 @@ func syncService(ctx context.Context,
 	engine := sync.NewEngine(ctx, d, sync.EngineConfig{
 		AgentDirs:          cfg.AgentDirs,
 		SourceMachines:     cfg.SourceMachines,
+		SourceIdentities:   cfg.SourceIdentities,
 		ProviderMetadata:   cfg.ProviderMetadata,
 		DisabledAgents:     cfg.DisabledAgents,
 		IncludeCwdPrefixes: cfg.SyncIncludeCwdPrefixes,
 		ScanProtectedPaths: cfg.ScanProtectedPaths,
-		Machine:            cfg.InstallationID,
+		Machine:            cfg.LocalSessionMachine(),
 		ArchiveContent:     cfg.ArchiveContent,
 	})
 	// Close the engine before the DB so pending debounced signal

@@ -15,8 +15,10 @@ import (
 // Both collecting and scratch-streaming Codex writes must pass the archive's
 // identity/deletion policy before writing normalized content.
 func TestArchivePolicySuppressesCodexPublication(t *testing.T) {
+	t.Parallel()
 	for _, threshold := range []int64{0, 1} {
 		t.Run(map[int64]string{0: "collecting", 1: "staged"}[threshold], func(t *testing.T) {
+			t.Parallel()
 			const id = "019eb791-cf7d-75c1-8439-9ed74c122b13"
 			root := writeCodexParityRoot(t, id)
 			database := openTestDB(t)
@@ -47,8 +49,10 @@ func TestArchivePolicySuppressesCodexPublication(t *testing.T) {
 }
 
 func TestArchiveProvenanceCodexPublication(t *testing.T) {
+	t.Parallel()
 	for _, threshold := range []int64{0, 1} {
 		t.Run(map[int64]string{0: "collecting", 1: "staged"}[threshold], func(t *testing.T) {
+			t.Parallel()
 			const id = "019eb791-cf7d-75c1-8439-9ed74c122b13"
 			const device = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 			root := writeCodexParityRoot(t, id)
@@ -94,6 +98,7 @@ func TestArchiveProvenanceCodexPublication(t *testing.T) {
 }
 
 func TestAttachedSourceCleanupFailureStaysPending(t *testing.T) {
+	t.Parallel()
 	const id = "019eb791-cf7d-75c1-8439-9ed74c122b13"
 	const device = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	root := writeCodexParityRoot(t, id)
@@ -140,6 +145,7 @@ func TestAttachedSourceCleanupFailureStaysPending(t *testing.T) {
 }
 
 func TestAttachedSourceRestoreDuringParseStaysPending(t *testing.T) {
+	t.Parallel()
 	const id = "019eb791-cf7d-75c1-8439-9ed74c122b13"
 	const device = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	root := writeCodexParityRoot(t, id)

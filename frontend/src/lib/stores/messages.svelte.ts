@@ -4,6 +4,7 @@ import { ApiError, isAbortError, isTransient } from "../api/runtime.js";
 import { clearContentCaches } from "../utils/content-parser.js";
 import { failureMessage } from "../utils/failure.js";
 import { computeMainModelInfo, type ModelEffort } from "../utils/model.js";
+import { modelAliases } from "./modelAliases.svelte.js";
 import { buildReadProgressToken, readProgress } from "./read-progress.svelte.js";
 import { sessions } from "./sessions.svelte.js";
 
@@ -63,14 +64,23 @@ export class MessagesStore {
    */
   loadedRevision: string | null = $state(null);
   private reloading: boolean = $state(false);
-  private _stableMainModelInfo: ModelEffort = $state({
-    model: "",
-    reasoningEffort: "",
-  });
-  mainModelInfo: ModelEffort = $derived(
-    this.loading ? this._stableMainModelInfo : computeMainModelInfo(this.messages),
-  );
+  // The last fully loaded transcript. While a load replaces messages, the
+  // header models come from here so they do not flicker. Keeping messages,
+  // not a computed winner, lets the grouped model follow an alias map that
+  // arrives after the transcript.
+  private _stableMessages: Message[] = $state.raw([]);
+  private modelSource: Message[] = $derived(this.loading ? this._stableMessages : this.messages);
+  mainModelInfo: ModelEffort = $derived(computeMainModelInfo(this.modelSource));
   mainModel: string = $derived(this.mainModelInfo.model);
+  /**
+   * The main model grouped through [model_aliases], for display. Resume uses
+   * mainModel instead, because a group name may not be a model the agent's
+   * CLI accepts.
+   */
+  displayMainModelInfo: ModelEffort = $derived(
+    computeMainModelInfo(this.modelSource, modelAliases.map),
+  );
+  displayMainModel: string = $derived(this.displayMainModelInfo.model);
   private abortController: AbortController | null = null;
   private cancelledSessionId: string | null = null;
   // The session id alone cannot tell a stale load's late 404 apart
@@ -78,8 +88,8 @@ export class MessagesStore {
   // this before reporting a missing session.
   private loadGeneration: number = 0;
   private watchGate: number | null = null;
-  private loadSessionPromise: Promise<void> | null = null;
-  private reloadPromise: Promise<void> | null = null;
+  private loadSessionPromise: Promise<boolean> | null = null;
+  private reloadPromise: Promise<boolean> | null = null;
   private reloadSessionId: string | null = null;
   private pendingReload: boolean = false;
   // Failed passes since the last outside reload request, bounded for busy or unavailable sessions.
@@ -111,7 +121,7 @@ export class MessagesStore {
       !resumesCancelledLoad &&
       (this.messages.length > 0 || this.loading)
     ) {
-      return;
+      return false;
     }
     const promise = this.doLoadSession(id, resumesCancelledLoad, ready).finally(() => {
       if (this.loadSessionPromise === promise) this.loadSessionPromise = null;
@@ -148,7 +158,7 @@ export class MessagesStore {
         countHint = sess.message_count ?? 0;
         pendingToken = buildReadProgressToken(sess);
       } catch (err) {
-        if (isAbortError(err)) return;
+        if (isAbortError(err)) return false;
         // This probe is the only detail fetch a plain click on an
         // already-hydrated sidebar row makes, so it is what detects
         // a session deleted behind a cached row.
@@ -176,8 +186,15 @@ export class MessagesStore {
           readMarker !== null && readMarker.token !== token,
         );
       }
+      return (
+        landed &&
+        countHint !== null &&
+        this.sessionId === id &&
+        this.loadGeneration === generation &&
+        !ac.signal.aborted
+      );
     } catch (err) {
-      if (isAbortError(err)) return;
+      if (isAbortError(err)) return false;
       if (this.sessionId === id) this.historyComplete = false;
       if (this.loadGeneration === generation) {
         sessions.markActiveSessionMissing(id, err);
@@ -187,17 +204,19 @@ export class MessagesStore {
       if (this.sessionId === id && this.loadGeneration === generation) {
         this.failLoad(err, "load");
       }
+      return false;
     } finally {
       if (this.sessionId === id && this.loadingOwner === owner) {
         this.loading = false;
-        this.updateStableMainModelInfo();
+        this.updateStableMessages();
       }
     }
   }
 
-  reload(): Promise<void> {
-    if (this.watchGate === this.loadGeneration) return this.loadSessionPromise ?? Promise.resolve();
-    if (!this.sessionId) return Promise.resolve();
+  reload(): Promise<boolean> {
+    if (this.watchGate === this.loadGeneration)
+      return this.loadSessionPromise ?? Promise.resolve(false);
+    if (!this.sessionId) return Promise.resolve(false);
     this.reloadFailures = 0;
     if (this.loadSessionPromise) {
       const id = this.sessionId;
@@ -206,14 +225,15 @@ export class MessagesStore {
         if (this.sessionId === id && this.loadGeneration === generation) {
           return this.queueReload();
         }
+        return false;
       });
     }
     return this.queueReload();
   }
 
   /** Reload, or queue one more pass behind a reload already running for this session. */
-  private queueReload(): Promise<void> {
-    if (!this.sessionId) return Promise.resolve();
+  private queueReload(): Promise<boolean> {
+    if (!this.sessionId) return Promise.resolve(false);
 
     if (this.reloadPromise && this.reloadSessionId === this.sessionId) {
       this.pendingReload = true;
@@ -224,7 +244,8 @@ export class MessagesStore {
     this.reloadSessionId = id;
     this.reloading = true;
 
-    const promise = this.reloadNow(id).finally(async () => {
+    const generation = this.loadGeneration;
+    const promise = this.reloadNow(id).then(async (success) => {
       if (this.reloadPromise === promise) {
         this.reloadPromise = null;
         this.reloadSessionId = null;
@@ -232,10 +253,11 @@ export class MessagesStore {
       const shouldReload = this.pendingReload && this.sessionId === id;
       if (shouldReload) {
         this.pendingReload = false;
-        await this.queueReload();
+        return this.queueReload();
       } else if (this.sessionId === id) {
         this.reloading = false;
       }
+      return success && this.loadGeneration === generation && this.sessionId === id;
     });
     this.reloadPromise = promise;
     return promise;
@@ -256,14 +278,19 @@ export class MessagesStore {
   }
 
   /** Repeat the read behind loadError. */
-  retryLoad(): Promise<void> {
+  retryLoad(): Promise<void | boolean> {
     const id = this.sessionId;
     if (!id || this.loadError === null) return Promise.resolve();
     const kind = this.loadErrorKind;
     this.loadError = null;
     if (kind === "older") return this.loadOlder();
     if (kind === "history") return this.ensureHistoryLoaded();
-    return this.messages.length === 0 ? this.loadSession(id) : this.reload();
+    if (this.messages.length === 0) {
+      this.cancelInFlight();
+      this.cancelledSessionId = null;
+      return this.loadSession(id);
+    }
+    return this.reload();
   }
 
   clear() {
@@ -273,7 +300,7 @@ export class MessagesStore {
     this.sessionId = null;
     this.cancelledSessionId = null;
     this.loading = false;
-    this._stableMainModelInfo = { model: "", reasoningEffort: "" };
+    this._stableMessages = [];
     this.messageCount = 0;
     this.activeSessionToken = null;
     this.activeSessionUnreadOrdinal = null;
@@ -353,7 +380,7 @@ export class MessagesStore {
       this.messages = [...this.messages.map((m) => updates.get(m.ordinal) ?? m), ...appended];
     }
     this.loadedRevision = page.revision;
-    this.updateStableMainModelInfo();
+    this.updateStableMessages();
     return true;
   }
 
@@ -828,14 +855,14 @@ export class MessagesStore {
 
   private async reloadNow(id: string) {
     const signal = this.abortController?.signal;
-    if (!signal || signal.aborted) return;
+    if (!signal || signal.aborted) return false;
 
     const previousToken = this.activeSessionToken;
     const previousMessages = this.messages;
 
     try {
       const sess = await SessionsService.getApiV1SessionsById({ id }, { signal });
-      if (this.sessionId !== id) return;
+      if (this.sessionId !== id) return false;
 
       const pendingToken = buildReadProgressToken(sess);
       const newCount = sess.message_count ?? 0;
@@ -843,7 +870,7 @@ export class MessagesStore {
       let landed = true;
       if (newCount === oldCount) {
         const refreshed = await this.refreshLoadedWindow(id, signal);
-        if (this.sessionId !== id) return;
+        if (this.sessionId !== id) return false;
         if (refreshed === "superseded") {
           landed = false;
         } else if (refreshed === "empty") {
@@ -860,7 +887,7 @@ export class MessagesStore {
       } else if (newCount > oldCount && this.messages.length > 0) {
         const oldestOrdinal = this.messages[0]!.ordinal;
         const refreshed = await this.loadFrom(id, oldestOrdinal, signal);
-        if (this.sessionId !== id) return;
+        if (this.sessionId !== id) return false;
 
         const newest = this.messages[this.messages.length - 1];
         if (refreshed === "superseded") {
@@ -884,21 +911,23 @@ export class MessagesStore {
           token !== previousToken ? earliestChangedOrdinal(previousMessages, this.messages) : null;
         this.publishOrDeferSessionToken(token, unreadOrdinal);
       }
+      return landed && this.sessionId === id && !signal.aborted;
     } catch (err) {
-      if (isAbortError(err)) return;
+      if (isAbortError(err)) return false;
       const transient = isTransient(err);
       if (this.sessionId === id && (isRevisionChange(err) || transient)) {
         if (++this.reloadFailures < MAX_LOAD_ATTEMPTS) {
           if (transient) await new Promise((resolve) => setTimeout(resolve, 300));
           if (this.sessionId === id && !signal.aborted) this.pendingReload = true;
-          return;
+          return false;
         }
-        if (isRevisionChange(err)) return;
+        if (isRevisionChange(err)) return false;
       }
       if (this.sessionId === id) {
         this.historyComplete = false;
         this.failLoad(err, "load");
       }
+      return false;
     }
   }
 
@@ -961,22 +990,27 @@ export class MessagesStore {
     messageCountHint?: number,
   ): Promise<boolean> {
     clearContentCaches();
-    this.loading = true;
-    const owner = ++this.loadingOwner;
+    // Keep a visible failure alert (and its Retry button) mounted while a
+    // background transient reload runs instead of swapping it for a spinner.
+    const showLoading = this.loadError === null;
+    const owner = showLoading ? ++this.loadingOwner : 0;
+    if (showLoading) this.loading = true;
     try {
       return messageCountHint !== undefined && messageCountHint > FULL_SESSION_MESSAGE_THRESHOLD
         ? await this.loadProgressively(id, signal)
         : await this.loadAllMessages(id, signal, messageCountHint);
     } finally {
-      if (this.sessionId === id && this.loadingOwner === owner) {
-        this.loading = false;
-        this.updateStableMainModelInfo();
+      if (this.sessionId === id) {
+        if (showLoading && this.loadingOwner === owner) {
+          this.loading = false;
+        }
+        this.updateStableMessages();
       }
     }
   }
 
-  private updateStableMainModelInfo() {
-    this._stableMainModelInfo = computeMainModelInfo(this.messages);
+  private updateStableMessages() {
+    this._stableMessages = this.messages;
   }
 }
 

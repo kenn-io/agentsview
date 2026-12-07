@@ -95,6 +95,11 @@ partial results, without writing the job's success receipt. Retry with the same
 sealed inputs and a new directory. Interrupting a worker removes its active
 container.
 
+While a job runs, it writes progress to standard error: a `==>` line when each
+step starts, then that step's container output, such as build output and one
+line per finished capture case. The same container output is kept in the job's
+`.log` files.
+
 Each of the two runs:
 
 1. Builds the frontend and Go binary from retained dependencies with networking

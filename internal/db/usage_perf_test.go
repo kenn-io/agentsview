@@ -16,96 +16,90 @@ import (
 	"go.kenn.io/agentsview/internal/money"
 )
 
-// TestRealDBUsagePayload measures the JSON payload the dashboard must
+// BenchmarkRealDBUsagePayload measures the JSON payload the dashboard must
 // serialize, transfer, parse, and render — the cost query timing hides.
 //
 //	REAL_DB=/path/to/protected/sessions.db \
-//	  CGO_ENABLED=1 go test -tags fts5 -run TestRealDBUsagePayload \
-//	  -v -timeout 600s ./internal/db/
-func TestRealDBUsagePayload(t *testing.T) {
+//	  CGO_ENABLED=1 go test -tags fts5 -run '^$' -bench '^BenchmarkRealDBUsagePayload$' \
+//	  -benchtime=1x -v -timeout 600s ./internal/db/
+func BenchmarkRealDBUsagePayload(b *testing.B) {
 	path := os.Getenv("REAL_DB")
 	if path == "" {
-		t.Skip("set REAL_DB to the sessions.db path to run")
+		b.Skip("set REAL_DB to the sessions.db path to run")
 	}
 	reader, err := sql.Open(sqliteUsageDriverName, makeDSN(path, true))
-	if err != nil {
-		require.NoError(t, err, "open reader")
-	}
+	require.NoError(b, err, "open reader")
 	reader.SetMaxOpenConns(4)
 	defer reader.Close()
 	d := &DB{path: path}
 	d.reader.Store(reader)
-	d.usageCache = newUsageCacheManager(filepath.Join(t.TempDir(), "sessions.db"))
+	d.usageCache = newUsageCacheManager(filepath.Join(b.TempDir(), "sessions.db"))
 	d.usageCache.attachArchive(d)
 	defer d.usageCache.Close()
-	ctx := t.Context()
+	ctx := b.Context()
 	tz := "America/New_York"
 
-	f := UsageFilter{From: "2000-01-01", To: "2035-01-01", Timezone: tz, Breakdowns: true}
-	r, err := d.GetDailyUsage(ctx, f)
-	if err != nil {
-		require.NoError(t, err, "GetDailyUsage")
-	}
-	var proj, agent, model int
-	for _, day := range r.Daily {
-		proj += len(day.ProjectBreakdowns)
-		agent += len(day.AgentBreakdowns)
-		model += len(day.ModelBreakdowns)
-	}
-	start := time.Now()
-	blob, _ := json.Marshal(r.Daily)
-	t.Logf("summary .Daily: %d days, breakdown entries: %d project + %d agent + %d model",
-		len(r.Daily), proj, agent, model)
-	t.Logf("summary .Daily JSON: %.2f MB, marshal=%s",
-		float64(len(blob))/1e6, round(time.Since(start)))
-
-	ix, err := d.GetSidebarSessionIndex(ctx, SessionFilter{})
-	if err != nil {
-		require.NoError(t, err, "sidebar")
-	}
-	start = time.Now()
-	sb, _ := json.Marshal(ix)
-	t.Logf("sidebar-index: %d rows, JSON %.2f MB, marshal=%s",
-		len(ix.Sessions), float64(len(sb))/1e6, round(time.Since(start)))
-	if out := os.Getenv("DUMP_SIDEBAR"); out != "" {
-		if err := dumpSidebarJSON(out, path, sb); err != nil {
-			require.NoError(t, err, "dump sidebar")
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		f := UsageFilter{From: "2000-01-01", To: "2035-01-01", Timezone: tz, Breakdowns: true}
+		r, err := d.GetDailyUsage(ctx, f)
+		require.NoError(b, err, "GetDailyUsage")
+		var proj, agent, model int
+		for _, day := range r.Daily {
+			proj += len(day.ProjectBreakdowns)
+			agent += len(day.AgentBreakdowns)
+			model += len(day.ModelBreakdowns)
 		}
-		t.Logf("wrote sidebar JSON to %s", out)
+		start := time.Now()
+		blob, _ := json.Marshal(r.Daily)
+		b.Logf("summary .Daily: %d days, breakdown entries: %d project + %d agent + %d model",
+			len(r.Daily), proj, agent, model)
+		b.Logf("summary .Daily JSON: %.2f MB, marshal=%s",
+			float64(len(blob))/1e6, round(time.Since(start)))
+
+		ix, err := d.GetSidebarSessionIndex(ctx, SessionFilter{})
+		require.NoError(b, err, "sidebar")
+		start = time.Now()
+		sb, _ := json.Marshal(ix)
+		b.Logf("sidebar-index: %d rows, JSON %.2f MB, marshal=%s",
+			len(ix.Sessions), float64(len(sb))/1e6, round(time.Since(start)))
+		if out := os.Getenv("DUMP_SIDEBAR"); out != "" {
+			require.NoError(b, dumpSidebarJSON(out, path, sb), "dump sidebar")
+			b.Logf("wrote sidebar JSON to %s", out)
+		}
 	}
 }
 
-// TestRealDBUsagePerf times every query the usage dashboard triggers,
-// against a real prod DB. Gated behind REAL_DB so it never runs in CI.
+// BenchmarkRealDBUsagePerf times every query the usage dashboard triggers,
+// against a real prod DB. Gated behind REAL_DB so it skips in CI.
 //
 //	REAL_DB=/path/to/protected/sessions.db \
-//	  CGO_ENABLED=1 go test -tags fts5 -run TestRealDBUsagePerf \
-//	  -v -timeout 1200s ./internal/db/
-func TestRealDBUsagePerf(t *testing.T) {
+//	  CGO_ENABLED=1 go test -tags fts5 -run '^$' -bench '^BenchmarkRealDBUsagePerf$' \
+//	  -benchtime=1x -v -timeout 1200s ./internal/db/
+func BenchmarkRealDBUsagePerf(b *testing.B) {
 	path := os.Getenv("REAL_DB")
 	if path == "" {
-		t.Skip("set REAL_DB to the sessions.db path to run")
+		b.Skip("set REAL_DB to the sessions.db path to run")
 	}
 
 	// makeDSN(path, true) sets mode=ro: this connection cannot write.
 	// No Open(), so no migrations / drops touch the archive.
 	reader, err := sql.Open(sqliteUsageDriverName, makeDSN(path, true))
-	if err != nil {
-		require.NoError(t, err, "open reader")
-	}
+	require.NoError(b, err, "open reader")
 	reader.SetMaxOpenConns(4) // matches production reader pool
 	defer reader.Close()
 
 	d := &DB{path: path}
 	d.reader.Store(reader)
-	d.usageCache = newUsageCacheManager(filepath.Join(t.TempDir(), "sessions.db"))
+	d.usageCache = newUsageCacheManager(filepath.Join(b.TempDir(), "sessions.db"))
 	d.usageCache.attachArchive(d)
 	defer d.usageCache.Close()
-	ctx := t.Context()
+	ctx := b.Context()
 	tz := "America/New_York"
 
 	walActive := fileExists(path + "-wal")
-	t.Logf("DB=protected-clone  reader_pool=4  wal_active=%v", walActive)
+	b.Logf("DB=protected-clone  reader_pool=4  wal_active=%v", walActive)
 
 	allHist := UsageFilter{From: "2000-01-01", To: "2035-01-01", Timezone: tz}
 	win30 := UsageFilter{
@@ -173,82 +167,84 @@ func TestRealDBUsagePerf(t *testing.T) {
 		}},
 	}
 
-	t.Logf("%-52s  %10s  %10s  %s", "QUERY (isolated)", "cold", "warm", "result")
-	for _, p := range probes {
-		var cold, warm time.Duration
-		var info string
-		for run := range 2 {
-			start := time.Now()
-			res, err := p.fn()
-			d := time.Since(start)
-			if err != nil {
-				require.NoErrorf(t, err, "%s", p.name)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		b.Logf("%-52s  %10s  %10s  %s", "QUERY (isolated)", "cold", "warm", "result")
+		for _, p := range probes {
+			var cold, warm time.Duration
+			var info string
+			for run := range 2 {
+				start := time.Now()
+				res, err := p.fn()
+				dur := time.Since(start)
+				require.NoErrorf(b, err, "%s", p.name)
+				if run == 0 {
+					cold, info = dur, res
+				} else {
+					warm = dur
+				}
 			}
-			if run == 0 {
-				cold, info = d, res
-			} else {
-				warm = d
-			}
+			b.Logf("%-52s  %10s  %10s  %s",
+				p.name, round(cold), round(warm), info)
 		}
-		t.Logf("%-52s  %10s  %10s  %s",
-			p.name, round(cold), round(warm), info)
+
+		// Concurrent pattern 1: usage.fetchAll() = summary + comparison +
+		// top-sessions firing at once (3 live dashboard endpoints, 4-conn pool).
+		b.Logf("")
+		timeConcurrent(b, "CONCURRENT fetchAll (summary+comparison+top, allHist)", []func() error{
+			func() error { f := allHist; f.Breakdowns = true; _, e := d.GetDailyUsage(ctx, f); return e },
+			func() error {
+				f := UsageFilter{From: "1900-01-01", To: "1999-12-31", Timezone: tz}
+				_, e := d.GetDailyUsage(ctx, f)
+				return e
+			},
+			func() error { _, e := d.GetTopSessionsByCost(ctx, allHist, 20); return e },
+		})
+
+		// Concurrent pattern 2: the full page-open fan-out (everything the
+		// browser fires when you click the Usage tab), through one pool.
+		timeConcurrent(b, "CONCURRENT full page-open fan-out (8 endpoints, allHist)", []func() error{
+			func() error { _, e := d.GetStats(ctx, true, true); return e },
+			func() error { _, e := d.GetProjects(ctx, false, false); return e },
+			func() error { _, e := d.GetAgents(ctx, false, false); return e },
+			func() error { _, e := d.GetMachines(ctx, false, false); return e },
+			func() error { _, e := d.GetSidebarSessionIndex(ctx, SessionFilter{}); return e },
+			func() error { f := allHist; f.Breakdowns = true; _, e := d.GetDailyUsage(ctx, f); return e },
+			func() error {
+				f := UsageFilter{From: "1900-01-01", To: "1999-12-31", Timezone: tz}
+				_, e := d.GetDailyUsage(ctx, f)
+				return e
+			},
+			func() error { _, e := d.GetTopSessionsByCost(ctx, allHist, 20); return e },
+		})
 	}
-
-	// Concurrent pattern 1: usage.fetchAll() = summary + comparison +
-	// top-sessions firing at once (3 live dashboard endpoints, 4-conn pool).
-	t.Logf("")
-	timeConcurrent(t, "CONCURRENT fetchAll (summary+comparison+top, allHist)", []func() error{
-		func() error { f := allHist; f.Breakdowns = true; _, e := d.GetDailyUsage(ctx, f); return e },
-		func() error {
-			f := UsageFilter{From: "1900-01-01", To: "1999-12-31", Timezone: tz}
-			_, e := d.GetDailyUsage(ctx, f)
-			return e
-		},
-		func() error { _, e := d.GetTopSessionsByCost(ctx, allHist, 20); return e },
-	})
-
-	// Concurrent pattern 2: the full page-open fan-out (everything the
-	// browser fires when you click the Usage tab), through one pool.
-	timeConcurrent(t, "CONCURRENT full page-open fan-out (8 endpoints, allHist)", []func() error{
-		func() error { _, e := d.GetStats(ctx, true, true); return e },
-		func() error { _, e := d.GetProjects(ctx, false, false); return e },
-		func() error { _, e := d.GetAgents(ctx, false, false); return e },
-		func() error { _, e := d.GetMachines(ctx, false, false); return e },
-		func() error { _, e := d.GetSidebarSessionIndex(ctx, SessionFilter{}); return e },
-		func() error { f := allHist; f.Breakdowns = true; _, e := d.GetDailyUsage(ctx, f); return e },
-		func() error {
-			f := UsageFilter{From: "1900-01-01", To: "1999-12-31", Timezone: tz}
-			_, e := d.GetDailyUsage(ctx, f)
-			return e
-		},
-		func() error { _, e := d.GetTopSessionsByCost(ctx, allHist, 20); return e },
-	})
 }
 
-// TestRealDBUsageRollupOracle compares the rollup path with the legacy wide-row
-// implementation on a protected archive clone. It never opens the archive for
-// writing, and its cache generation always lives in the test's temporary
+// BenchmarkRealDBUsageRollupOracle compares the rollup path with the legacy
+// wide-row implementation on a protected archive clone. It never opens the
+// archive for writing, and its cache generation always lives in the temporary
 // directory.
 //
 //	REAL_DB=/path/to/protected/sessions.db \
-//	  CGO_ENABLED=1 go test -tags fts5 -run TestRealDBUsageRollupOracle \
-//	  -v -timeout 1200s ./internal/db/
-func TestRealDBUsageRollupOracle(t *testing.T) {
+//	  CGO_ENABLED=1 go test -tags fts5 -run '^$' -bench '^BenchmarkRealDBUsageRollupOracle$' \
+//	  -benchtime=1x -v -timeout 1200s ./internal/db/
+func BenchmarkRealDBUsageRollupOracle(b *testing.B) {
 	path := os.Getenv("REAL_DB")
 	if path == "" {
-		t.Skip("set REAL_DB to a protected sessions.db clone")
+		b.Skip("set REAL_DB to a protected sessions.db clone")
 	}
 	reader, err := sql.Open(sqliteUsageDriverName, makeDSN(path, true))
-	require.NoError(t, err, "open protected reader")
+	require.NoError(b, err, "open protected reader")
 	reader.SetMaxOpenConns(4)
-	t.Cleanup(func() { require.NoError(t, reader.Close()) })
+	b.Cleanup(func() { require.NoError(b, reader.Close()) })
 
 	database := &DB{path: path}
 	database.reader.Store(reader)
 	database.usageCache = newUsageCacheManager(
-		filepath.Join(t.TempDir(), "sessions.db"))
+		filepath.Join(b.TempDir(), "sessions.db"))
 	database.usageCache.attachArchive(database)
-	t.Cleanup(func() { require.NoError(t, database.usageCache.Close()) })
+	b.Cleanup(func() { require.NoError(b, database.usageCache.Close()) })
 
 	now := time.Now()
 	filters := []struct {
@@ -271,56 +267,59 @@ func TestRealDBUsageRollupOracle(t *testing.T) {
 		},
 		{"all", UsageFilter{Timezone: "America/New_York", Breakdowns: true}},
 	}
-	ctx := t.Context()
-	for _, test := range filters {
-		t.Run(test.name, func(t *testing.T) {
-			discoveryStart := time.Now()
-			snapshot, captureErr := database.captureUsageQuery(
-				ctx, test.filter, usageQueryKindToken)
-			require.NoError(t, captureErr, "candidate discovery")
-			discoveryElapsed := time.Since(discoveryStart)
+	ctx := b.Context()
+	for _, tc := range filters {
+		b.Run(tc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				discoveryStart := time.Now()
+				snapshot, captureErr := database.captureUsageQuery(
+					ctx, tc.filter, usageQueryKindToken)
+				require.NoError(b, captureErr, "candidate discovery")
+				discoveryElapsed := time.Since(discoveryStart)
 
-			legacyStart := time.Now()
-			legacy, legacyErr := database.getDailyUsageLegacy(ctx, test.filter)
-			require.NoError(t, legacyErr, "legacy usage")
-			legacyElapsed := time.Since(legacyStart)
+				legacyStart := time.Now()
+				legacy, legacyErr := database.getDailyUsageLegacy(ctx, tc.filter)
+				require.NoError(b, legacyErr, "legacy usage")
+				legacyElapsed := time.Since(legacyStart)
 
-			cache, cacheErr := database.usageCache.Generation(
-				ctx, snapshot.DatabaseID)
-			require.NoError(t, cacheErr, "open usage cache")
-			clearUsageFactsBenchmarkCache(t, cache)
-			var before, after runtime.MemStats
-			runtime.ReadMemStats(&before)
-			coldStart := time.Now()
-			rollup, rollupErr := database.GetDailyUsage(ctx, test.filter)
-			require.NoError(t, rollupErr, "rollup usage")
-			coldElapsed := time.Since(coldStart)
-			runtime.ReadMemStats(&after)
+				cache, cacheErr := database.usageCache.Generation(
+					ctx, snapshot.DatabaseID)
+				require.NoError(b, cacheErr, "open usage cache")
+				clearUsageFactsBenchmarkCache(b, cache)
+				var before, after runtime.MemStats
+				runtime.ReadMemStats(&before)
+				coldStart := time.Now()
+				rollup, rollupErr := database.getDailyUsageUncached(ctx, tc.filter)
+				require.NoError(b, rollupErr, "rollup usage")
+				coldElapsed := time.Since(coldStart)
+				runtime.ReadMemStats(&after)
 
-			legacyJSON, marshalErr := json.Marshal(legacy)
-			require.NoError(t, marshalErr, "marshal legacy result")
-			rollupJSON, marshalErr := json.Marshal(rollup)
-			require.NoError(t, marshalErr, "marshal rollup result")
-			require.Equal(t, legacyJSON, rollupJSON,
-				"rollup and legacy results must be byte-equivalent")
+				legacyJSON, marshalErr := json.Marshal(legacy)
+				require.NoError(b, marshalErr, "marshal legacy result")
+				rollupJSON, marshalErr := json.Marshal(rollup)
+				require.NoError(b, marshalErr, "marshal rollup result")
+				require.Equal(b, legacyJSON, rollupJSON,
+					"rollup and legacy results must be byte-equivalent")
 
-			warmStart := time.Now()
-			warm, warmErr := database.GetDailyUsage(ctx, test.filter)
-			require.NoError(t, warmErr, "warm rollup usage")
-			warmElapsed := time.Since(warmStart)
-			warmJSON, marshalErr := json.Marshal(warm)
-			require.NoError(t, marshalErr, "marshal warm facts result")
-			require.Equal(t, rollupJSON, warmJSON,
-				"cold and warm rollup results must be byte-equivalent")
+				warmStart := time.Now()
+				warm, warmErr := database.getDailyUsageUncached(ctx, tc.filter)
+				require.NoError(b, warmErr, "warm rollup usage")
+				warmElapsed := time.Since(warmStart)
+				warmJSON, marshalErr := json.Marshal(warm)
+				require.NoError(b, marshalErr, "marshal warm facts result")
+				require.Equal(b, rollupJSON, warmJSON,
+					"cold and warm rollup results must be byte-equivalent")
 
-			t.Logf(
-				"%s: candidates=%d discovery=%s legacy=%s cold=%s warm=%s cache=%.1fMB alloc=%.1fMB heap-inuse-delta=%.1fMB",
-				test.name, len(snapshot.Sessions), round(discoveryElapsed),
-				round(legacyElapsed), round(coldElapsed), round(warmElapsed),
-				float64(usageCacheDiskBytes(cache.path))/(1<<20),
-				float64(after.TotalAlloc-before.TotalAlloc)/(1<<20),
-				float64(signedUint64Delta(after.HeapInuse, before.HeapInuse))/(1<<20),
-			)
+				b.Logf(
+					"%s: candidates=%d discovery=%s legacy=%s cold=%s warm=%s cache=%.1fMB alloc=%.1fMB heap-inuse-delta=%.1fMB",
+					tc.name, len(snapshot.Sessions), round(discoveryElapsed),
+					round(legacyElapsed), round(coldElapsed), round(warmElapsed),
+					float64(usageCacheDiskBytes(cache.path))/(1<<20),
+					float64(after.TotalAlloc-before.TotalAlloc)/(1<<20),
+					float64(signedUint64Delta(after.HeapInuse, before.HeapInuse))/(1<<20),
+				)
+			}
 		})
 	}
 }
@@ -422,8 +421,8 @@ func cleanAbsPath(path string) (string, error) {
 	return filepath.Clean(abs), nil
 }
 
-func timeConcurrent(t *testing.T, label string, fns []func() error) {
-	t.Helper()
+func timeConcurrent(tb testing.TB, label string, fns []func() error) {
+	tb.Helper()
 	start := time.Now()
 	var wg sync.WaitGroup
 	errs := make([]error, len(fns))
@@ -436,11 +435,9 @@ func timeConcurrent(t *testing.T, label string, fns []func() error) {
 	}
 	wg.Wait()
 	for _, e := range errs {
-		if e != nil {
-			require.NoErrorf(t, e, "%s", label)
-		}
+		require.NoErrorf(tb, e, "%s", label)
 	}
-	t.Logf("%-52s  wall=%s", label, round(time.Since(start)))
+	tb.Logf("%-52s  wall=%s", label, round(time.Since(start)))
 }
 
 func round(d time.Duration) string {

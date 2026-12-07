@@ -16,6 +16,7 @@ import (
 )
 
 func TestSyncKimiConfigUpdateCwdPrefix(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -53,6 +54,7 @@ func TestSyncKimiConfigUpdateCwdPrefix(t *testing.T) {
 // wire.jsonl alone. The stored freshness must match that, or every sync
 // reparses the session.
 func TestSyncKimiTitledSessionSkipsWhenUnchanged(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -101,6 +103,7 @@ func TestSyncKimiTitledSessionSkipsWhenUnchanged(t *testing.T) {
 //   - SyncSingleSession must re-derive the project from the workdir
 //     directory, not the literal "agents" segment two levels up.
 func TestSyncPathsAndSingleSession_KimiNewLayout(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}

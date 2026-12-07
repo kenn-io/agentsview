@@ -1568,12 +1568,13 @@ func TestUsageCacheFillTokenCoverageRepairIsByteEquivalent(t *testing.T) {
 	assert.Equal(t, before, dumpCachedFacts(t, cache, "repair"))
 }
 
-func TestUsageCursorFactsResumeAtRequestedHighWater(t *testing.T) {
+func TestUsageCursorFactsResumeAndReplaceClaimedConversation(t *testing.T) {
 	database := usageCandidateFixture(t)
-	require.NoError(t, database.InsertCursorUsageEvents(t.Context(), []CursorUsageEvent{{
+	event := CursorUsageEvent{
 		OccurredAt: "2026-08-11T00:00:00Z", Model: "cursor-2",
 		InputTokens: 4, DedupKey: "cursor-2",
-	}}))
+	}
+	require.NoError(t, database.InsertCursorUsageEvents(t.Context(), []CursorUsageEvent{event}))
 	snapshot, err := database.captureUsageQuery(
 		t.Context(), UsageFilter{}, usageQueryKindToken,
 	)
@@ -1584,6 +1585,13 @@ func TestUsageCursorFactsResumeAtRequestedHighWater(t *testing.T) {
 	_, err = cache.fill.Ensure(t.Context(), nil, 1)
 	require.NoError(t, err)
 	assert.Equal(t, 1, usageCacheCount(t, cache, "cursor_usage_facts"))
+	event.ConversationID = "conversation-a"
+	require.NoError(t, database.InsertCursorUsageEvents(t.Context(), []CursorUsageEvent{event}))
+	_, err = cache.fill.Ensure(t.Context(), nil, snapshot.CursorHighWater)
+	require.NoError(t, err)
+	assert.Equal(t, 2, usageCacheCount(t, cache, "cursor_usage_facts"))
+	snapshot, err = database.captureUsageQuery(t.Context(), UsageFilter{}, usageQueryKindToken)
+	require.NoError(t, err)
 	_, err = cache.fill.Ensure(t.Context(), nil, snapshot.CursorHighWater)
 	require.NoError(t, err)
 	assert.Equal(t, 2, usageCacheCount(t, cache, "cursor_usage_facts"))

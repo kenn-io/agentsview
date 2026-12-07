@@ -12,6 +12,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"go.kenn.io/kit/consolewindow"
 )
 
 // maxCapturedStderr bounds stderr kept for error messages. The tail is
@@ -57,7 +59,7 @@ func (r Runner) command(ctx context.Context, script string) (*exec.Cmd, error) {
 		return nil, err
 	}
 	args := append(r.sshCommand(), "--", r.Destination, "sh -c '"+script+"'")
-	cmd := exec.CommandContext(ctx, args[0], args[1:]...)
+	cmd := consolewindow.CommandContext(ctx, args[0], args[1:]...)
 	// Untranslated system error text keeps offline classification reliable.
 	cmd.Env = append(os.Environ(), "LC_ALL=C")
 	// Bound how long Wait blocks on pipes after ctx kills ssh.

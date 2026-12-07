@@ -87,6 +87,7 @@ func activityHintCursorRetainsText(
 }
 
 func TestReadActivityHintsBootstrapIsRecentAndBounded(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1_800_000_000, 0).UTC()
 	path := filepath.Join(t.TempDir(), "history.jsonl")
 	padding := strings.Repeat("x", activityHintBootstrapBytes) + "\n"
@@ -110,6 +111,7 @@ func TestReadActivityHintsBootstrapIsRecentAndBounded(t *testing.T) {
 }
 
 func TestReadActivityHintsRetainsPartialAndDeduplicates(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1_800_000_000, 0).UTC()
 	path := filepath.Join(t.TempDir(), "history.jsonl")
 	require.NoError(t, os.WriteFile(path, []byte(hintRecord("first", now)), 0o644))
@@ -150,6 +152,7 @@ func TestReadActivityHintsRetainsPartialAndDeduplicates(t *testing.T) {
 }
 
 func TestReadActivityHintsDoesNotRetainHistoryContent(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1_800_000_000, 0).UTC()
 	path := filepath.Join(t.TempDir(), "history.jsonl")
 	const prompt = "private-prompt-sentinel"
@@ -182,6 +185,7 @@ func TestReadActivityHintsDoesNotRetainHistoryContent(t *testing.T) {
 }
 
 func TestReadActivityHintsDropsOversizeLine(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1_800_000_000, 0).UTC()
 	path := filepath.Join(t.TempDir(), "history.jsonl")
 	content := strings.Repeat("private-prompt-sentinel", activityHintMaxLineBytes/8) +
@@ -199,6 +203,7 @@ func TestReadActivityHintsDropsOversizeLine(t *testing.T) {
 }
 
 func TestReadActivityHintsIncrementalOverflowKeepsNewestTail(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1_800_000_000, 0).UTC()
 	path := filepath.Join(t.TempDir(), "history.jsonl")
 	require.NoError(t, os.WriteFile(path, []byte(hintRecord("seed", now)), 0o644))
@@ -227,6 +232,7 @@ func TestReadActivityHintsIncrementalOverflowKeepsNewestTail(t *testing.T) {
 }
 
 func TestReadActivityHintsResetsAfterReplacementAndTruncation(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1_800_000_000, 0).UTC()
 	path := filepath.Join(t.TempDir(), "history.jsonl")
 	require.NoError(t, os.WriteFile(path, []byte(hintRecord("first", now)), 0o644))
@@ -256,6 +262,7 @@ func TestReadActivityHintsResetsAfterReplacementAndTruncation(t *testing.T) {
 }
 
 func TestReadActivityHintsMissingThenCreatedAndCancellation(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1_800_000_000, 0).UTC()
 	path := filepath.Join(t.TempDir(), "history.jsonl")
 	cursor := &activityHintCursor{}
@@ -285,6 +292,7 @@ func TestReadActivityHintsMissingThenCreatedAndCancellation(t *testing.T) {
 }
 
 func TestReadActivityHintsErrorNamesPathWithoutRecordContent(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1_800_000_000, 0).UTC()
 	path := filepath.Join(t.TempDir(), "history.jsonl")
 	require.NoError(t, os.Mkdir(path, 0o755))
@@ -299,10 +307,12 @@ func TestReadActivityHintsErrorNamesPathWithoutRecordContent(t *testing.T) {
 }
 
 func TestReadActivityHintsCapsDecodingAndKeepsNewestRecords(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1_800_000_000, 0).UTC()
 	path := filepath.Join(t.TempDir(), "history.jsonl")
+	const maxIDs = 4
 	var records strings.Builder
-	for i := range activityHintMaxIDsPerPoll + 1 {
+	for i := range maxIDs + 1 {
 		records.WriteString(hintRecord(fmt.Sprintf("id-%05d", i), now))
 	}
 	require.NoError(t, os.WriteFile(path, []byte(records.String()), 0o644))
@@ -312,19 +322,20 @@ func TestReadActivityHintsCapsDecodingAndKeepsNewestRecords(t *testing.T) {
 	got, err := readActivityHints(
 		t.Context(), parser.ActivityHintSource{Path: path},
 		decoder, cursor, now,
-		activityHintMaxReadBytes, activityHintMaxIDsPerPoll,
+		activityHintMaxReadBytes, maxIDs,
 	)
 
 	require.NoError(t, err)
 	assert.True(t, got.Overflow)
-	assert.Equal(t, activityHintMaxIDsPerPoll, got.RecordsDecoded)
-	assert.Equal(t, activityHintMaxIDsPerPoll, decoder.decoded)
-	assert.Len(t, got.Hints, activityHintMaxIDsPerPoll)
-	assert.Equal(t, "id-08192", got.Hints[0].RawSessionID)
+	assert.Equal(t, maxIDs, got.RecordsDecoded)
+	assert.Equal(t, maxIDs, decoder.decoded)
+	assert.Len(t, got.Hints, maxIDs)
+	assert.Equal(t, "id-00004", got.Hints[0].RawSessionID)
 	assert.Equal(t, int64(records.Len()), cursor.offset)
 }
 
 func TestReadActivityHintsDetectsSameInodeTruncateAndRegrow(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1_800_000_000, 0).UTC()
 	path := filepath.Join(t.TempDir(), "history.jsonl")
 	initial := hintRecord("initial", now) + strings.Repeat("x", 256)
@@ -362,6 +373,7 @@ func TestReadActivityHintsDetectsSameInodeTruncateAndRegrow(t *testing.T) {
 }
 
 func TestReadActivityHintsDetectsSameInodeEqualSizeRewrite(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1_800_000_000, 0).UTC()
 	path := filepath.Join(t.TempDir(), "history.jsonl")
 	initial := hintRecord("initial", now) + strings.Repeat("x", 256)

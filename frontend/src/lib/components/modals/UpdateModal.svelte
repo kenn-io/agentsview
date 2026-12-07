@@ -18,7 +18,7 @@
       {m.update_current({ version: sync.serverVersion?.version ?? m.update_unknown() })}
     </p>
     <p class="update-instructions">
-      {m.update_instructions({ cmd: "agentsview update" })}
+      {m.update_instructions()}
     </p>
   {:else}
     <p class="update-text">
@@ -54,13 +54,5 @@
     color: var(--text-secondary);
     line-height: 1.5;
     margin-top: 8px;
-  }
-
-  .update-instructions :global(code) {
-    font-family: var(--font-mono);
-    background: var(--bg-inset);
-    padding: 1px 4px;
-    border-radius: 3px;
-    font-size: 11px;
   }
 </style>

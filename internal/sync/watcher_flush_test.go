@@ -12,6 +12,7 @@ import (
 )
 
 func TestWatcherFlushPendingWaitsForLocalSnapshot(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		calls := make(chan WatchBatch, 4)
 		releases := make(chan struct{})
@@ -54,6 +55,7 @@ func TestWatcherFlushPendingWaitsForLocalSnapshot(t *testing.T) {
 }
 
 func TestWatcherFlushPendingIncludesReadyBackendDelivery(t *testing.T) {
+	t.Parallel()
 	for _, capacity := range []int{0, 4} {
 		// Both the backend delivery and flush request can be ready at the
 		// select. Exercise either selection order, including an unbuffered
@@ -96,6 +98,7 @@ func TestWatcherFlushPendingIncludesReadyBackendDelivery(t *testing.T) {
 }
 
 func TestWatcherFlushPendingKeepsRetryBackoff(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		failed := errors.New("source unavailable")
 		calls := make(chan WatchBatch, 4)
@@ -126,6 +129,7 @@ func TestWatcherFlushPendingKeepsRetryBackoff(t *testing.T) {
 // A manual sync must not report success while failed work waits out its
 // backoff, so its flush takes the retained retry along with fresh work.
 func TestWatcherFlushPendingAndRetrySyncsRetainedWork(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		failed := errors.New("source unavailable")
 		calls := make(chan WatchBatch, 4)
@@ -157,6 +161,7 @@ func TestWatcherFlushPendingAndRetrySyncsRetainedWork(t *testing.T) {
 }
 
 func TestWatcherFlushPendingStopAndCancellation(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		started := make(chan struct{})
 		w, err := newWatcherWithBackend(time.Hour, time.Hour, func(ctx context.Context, _ WatchBatch) error {
@@ -190,6 +195,7 @@ func TestWatcherFlushPendingStopAndCancellation(t *testing.T) {
 }
 
 func TestWatcherPauseDispatchHoldsChangesUntilReopened(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		calls := make(chan WatchBatch, 4)
 		backend := newFakeWatchBackend()

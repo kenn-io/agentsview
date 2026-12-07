@@ -18,6 +18,16 @@ import (
 	"go.kenn.io/agentsview/internal/storage"
 )
 
+// mirrorClock reads the server's clock so mirrorQueriesSince compares
+// query_start_time_microseconds against the same clock that stamps it,
+// avoiding host-to-container clock skew.
+func mirrorClock(t *testing.T, conn *sql.DB) time.Time {
+	t.Helper()
+	var now time.Time
+	require.NoError(t, conn.QueryRowContext(t.Context(), "SELECT now64(6)").Scan(&now))
+	return now
+}
+
 // mirrorQueriesSince counts the finished queries clients sent to conn's
 // database since start that match condition, a predicate over
 // system.query_log. Queries the server runs itself, such as a view
@@ -54,7 +64,7 @@ func TestChangeTriggeredPushWritesNothingWhenArchiveUnchanged(t *testing.T) {
 			require.NoError(t, err)
 			conn := chtest.Open(t, target.URL, target.Database)
 
-			start := time.Now()
+			start := mirrorClock(t, conn)
 			res, err := s.PushWithOptions(ctx, changeTriggered, nil)
 			require.NoError(t, err)
 			assert.Zero(t, res.SessionsPushed)
@@ -166,7 +176,7 @@ func TestEnsureSchemaReusesSchemaThisProcessPrepared(t *testing.T) {
 	newTestSync(t, local, target, storage.PusherOptions{})
 	conn := chtest.Open(t, target.URL, target.Database)
 
-	start := time.Now()
+	start := mirrorClock(t, conn)
 	newTestSync(t, local, target, storage.PusherOptions{})
 	assert.Zero(t, mirrorQueriesSince(t, conn, start, "query_kind IN ('Create', 'Alter', 'Insert', 'Drop')"),
 		"an unchanged schema runs no DDL and records nothing")

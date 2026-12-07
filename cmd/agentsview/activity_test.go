@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json/v2"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -13,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/activity"
+	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -548,23 +550,31 @@ func TestActivityReportJSONMatchesHTTPExportMetadata(t *testing.T) {
 }
 
 func TestRunActivityReportOfflineUsesReadOnlyDBWhenWriteLockHeld(t *testing.T) {
-	dataDir := setupGoldenStatsDataDir(t)
-
-	lock, err := acquireWriteOwnerLock(t.Context(), dataDir)
-	require.NoError(t, err)
-	defer func() { require.NoError(t, lock.Close()) }()
-
-	out := captureStdout(t, func() {
-		runActivityReport(t.Context(), ActivityReportConfig{
-			Preset:   "day",
-			Date:     "2026-04-04",
-			Timezone: "UTC",
-			Offline:  true,
+	for _, pending := range []bool{false, true} {
+		t.Run(fmt.Sprintf("pending=%v", pending), func(t *testing.T) {
+			dataDir := setupGoldenStatsDataDir(t)
+			if pending {
+				promoteScopedUpgradeForTest(t, sessionsDBPath(dataDir))
+			} else {
+				lock, err := acquireWriteOwnerLock(t.Context(), dataDir)
+				require.NoError(t, err)
+				defer func() { require.NoError(t, lock.Close()) }()
+			}
+			var out string
+			stderr := captureStderr(t, func() {
+				out = captureStdout(t, func() {
+					runActivityReport(t.Context(), ActivityReportConfig{Preset: "day", Date: "2026-04-04", Timezone: "UTC", Offline: true})
+				})
+			})
+			assert.Contains(t, out, "Activity 2026-04-04 to 2026-04-05")
+			assert.Contains(t, out, "Sessions")
+			if pending {
+				assert.Contains(t, stderr, apiclient.ArchiveStaleWarning)
+			} else {
+				assert.NotContains(t, stderr, apiclient.ArchiveStaleWarning)
+			}
 		})
-	})
-
-	assert.Contains(t, out, "Activity 2026-04-04 to 2026-04-05")
-	assert.Contains(t, out, "Sessions")
+	}
 }
 
 func TestActivityReportGolden(t *testing.T) {
@@ -591,7 +601,7 @@ func TestActivityReportGolden(t *testing.T) {
 	})
 	require.NoError(t, err, "activity report json golden command")
 
-	assertCatalogGolden(t, "activity_report_v8.json", []byte(stdout))
+	assertCatalogGolden(t, "activity_report_v9.json", []byte(stdout))
 }
 
 func TestActivityPageClearsPreviousContinuationCursor(t *testing.T) {

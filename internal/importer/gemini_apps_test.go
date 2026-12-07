@@ -408,11 +408,54 @@ func geminiAppsSinglePromptHTML() string {
 	return fixture
 }
 
+func TestImportGeminiAppsFailedMessageWrite(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "activity.html")
+	require.NoError(t, os.WriteFile(path, []byte(geminiAppsSinglePromptHTML()), 0o644))
+	d := testDB(t)
+	ctx := t.Context()
+	_, err := ImportGeminiApps(ctx, d, root, nil)
+	require.NoError(t, err)
+	before, err := d.ListSessions(ctx, db.SessionFilter{Agent: "gemini-apps"})
+	require.NoError(t, err)
+	require.Len(t, before.Sessions, 1)
+	id := before.Sessions[0].ID
+	session, err := d.GetSessionFull(ctx, id)
+	require.NoError(t, err)
+	messages, err := d.GetAllMessages(ctx, id)
+	require.NoError(t, err)
+	require.NotEmpty(t, messages)
+	_, err = d.PinMessage(ctx, id, messages[0].ID, nil)
+	require.NoError(t, err)
+	pins, err := d.GetPinnedMessageIDs(ctx, id)
+	require.NoError(t, err)
+	failMessageWrites(t, d)
+	input := strings.ReplaceAll(sanitizedGeminiAppsImportHTML, "first answer", "updated answer")
+	require.NoError(t, os.WriteFile(path, []byte(input), 0o644))
+	stats, err := ImportGeminiApps(ctx, d, root, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 2, stats.Errors)
+	assert.Len(t, stats.Refusals, 2)
+	for _, refusal := range stats.Refusals {
+		assert.Equal(t, RefusalTransient, refusal.Reason)
+	}
+	after, err := d.ListSessions(ctx, db.SessionFilter{Agent: "gemini-apps"})
+	require.NoError(t, err)
+	assert.Len(t, after.Sessions, 1)
+	stored, err := d.GetSessionFull(ctx, id)
+	require.NoError(t, err)
+	assert.Equal(t, session, stored)
+	storedMessages, err := d.GetAllMessages(ctx, id)
+	require.NoError(t, err)
+	assert.Equal(t, messages, storedMessages)
+	storedPins, err := d.GetPinnedMessageIDs(ctx, id)
+	require.NoError(t, err)
+	assert.Equal(t, pins, storedPins)
+}
+
 func TestImportGeminiAppsReportsTrashedSession(t *testing.T) {
 	root := t.TempDir()
-	require.NoError(t, os.WriteFile(
-		filepath.Join(root, "activity.html"), []byte(geminiAppsSinglePromptHTML()), 0o644,
-	))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "activity.html"), []byte(geminiAppsSinglePromptHTML()), 0o644))
 	d := testDB(t)
 	_, err := ImportGeminiApps(t.Context(), d, root, nil)
 	require.NoError(t, err)
@@ -421,7 +464,6 @@ func TestImportGeminiAppsReportsTrashedSession(t *testing.T) {
 	require.Len(t, page.Sessions, 1)
 	id := page.Sessions[0].ID
 	require.NoError(t, d.SoftDeleteSession(t.Context(), id))
-
 	stats, err := ImportGeminiApps(t.Context(), d, root, nil)
 	require.NoError(t, err)
 	assert.Equal(t, 1, stats.Errors)

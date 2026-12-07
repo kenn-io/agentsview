@@ -16,6 +16,7 @@ import (
 )
 
 func TestSyncPathsCommandCode(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -58,6 +59,7 @@ func TestSyncPathsCommandCode(t *testing.T) {
 }
 
 func TestSyncPathsCommandCodeMetaArrivalTriggersResync(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -102,6 +104,7 @@ func TestSyncPathsCommandCodeMetaArrivalTriggersResync(t *testing.T) {
 }
 
 func TestSyncAllSinceCommandCodeMetaArrivalTriggersResync(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -147,6 +150,7 @@ func TestSyncAllSinceCommandCodeMetaArrivalTriggersResync(t *testing.T) {
 }
 
 func TestSourceMtimeCommandCodeIncludesMetaMtime(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}

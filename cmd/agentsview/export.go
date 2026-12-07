@@ -55,10 +55,13 @@ type exportSessionsConfig struct {
 	MinToolFailures    int
 	HasSecret          bool
 	Cursor             string
+	SchemaVersion      int
 	Limit              int
 	Format             exportSessionsFormat
 	JSON               bool
 	All                bool
+	StartFolders       bool
+	Locality           bool
 	Wait               bool
 	MinToolFailuresSet bool
 }
@@ -161,20 +164,20 @@ func newExportStatusCommand() *cobra.Command {
 }
 
 func openExportReadOnlyDB(ctx context.Context, appCfg config.Config) (*db.DB, error) {
-	database, err := openReadOnlyDB(ctx, appCfg)
+	database, err := openReadOnlyDBAllowScoped(ctx, appCfg)
 	if err == nil {
 		return database, nil
 	}
-	if !db.IsSchemaUpgradeRequired(err) {
+	if appCfg.HostedRawMode() || !db.IsSchemaUpgradeRequired(err) {
 		return nil, fmt.Errorf("open local archive: %w", err)
 	}
 	if upgradeErr := db.UpgradeExportSchemaInPlace(ctx,
 		appCfg.DBPath, err,
 	); upgradeErr != nil {
 		return nil, fmt.Errorf(
-			"upgrade local archive schema for export: %w", upgradeErr)
+			"upgrade local archive schema for export: %w\n\n%w", upgradeErr, err)
 	}
-	database, err = openReadOnlyDB(ctx, appCfg)
+	database, err = openReadOnlyDBAllowScoped(ctx, appCfg)
 	if err != nil {
 		return nil, fmt.Errorf("reopen upgraded local archive: %w", err)
 	}
@@ -190,6 +193,7 @@ func newExportSessionsCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:          "sessions",
 		Short:        "Export session summaries from the local archive",
+		Long:         "Export session summaries from the local archive. If the reporting identity changes, discard the cursor and restart from the beginning to refresh locality.",
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -245,6 +249,7 @@ func newExportSessionsCommand() *cobra.Command {
 		"Minimum tool-failure signal count (0 is a valid filter)")
 	flags.BoolVar(&cfg.HasSecret, "has-secret", false,
 		"Only sessions with detected secret leaks")
+	flags.IntVar(&cfg.SchemaVersion, "schema-version", export.SessionSummarySchemaVersion, "Session export schema version")
 	flags.StringVar(&cfg.Cursor, "cursor", "",
 		"Pagination cursor from a previous response")
 	flags.IntVar(&cfg.Limit, "limit", db.MaxSessionLimit,
@@ -256,13 +261,16 @@ func newExportSessionsCommand() *cobra.Command {
 	flags.BoolVar(&cfg.JSON, "json", false,
 		"Emit JSON output (alias for --format json)")
 	flags.BoolVar(&cfg.Wait, "wait", false, "Wait for project identification")
+	flags.BoolVar(&cfg.StartFolders, "start-folders", false,
+		"Include local Claude Code and Codex starting folders")
+	flags.BoolVar(&cfg.Locality, "include-locality", false, "Include each session's locality")
 	flags.BoolVar(&cfg.All, "all", false,
 		"Export every page as one output stream")
 	return cmd
 }
 
-func exportDaemonCompatibilityError(cfg *config.Config, cause error) error {
-	rt, _ := findIncompatibleWritableDaemonRuntime(cfg.DataDir, cfg.AuthToken)
+func exportDaemonCompatibilityError(ctx context.Context, cfg *config.Config, cause error) error {
+	rt, _ := findIncompatibleWritableDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken)
 	if rt == nil || daemonRuntimeAhead(rt) {
 		return errors.New(staleClientUpgradeHint())
 	}
@@ -273,7 +281,7 @@ func startExportDaemon(ctx context.Context, cfg *config.Config) (*DaemonRuntime,
 	tr, err := ensureTransportContext(ctx, cfg, transportIntentLongLived, startupWaitTimeout)
 	if err != nil {
 		if incompatible, ok := errors.AsType[*longLivedCompatibilityError](err); ok {
-			return nil, exportDaemonCompatibilityError(cfg, incompatible.cause)
+			return nil, exportDaemonCompatibilityError(ctx, cfg, incompatible.cause)
 		}
 		return nil, err
 	}
@@ -290,6 +298,9 @@ func startExportDaemon(ctx context.Context, cfg *config.Config) (*DaemonRuntime,
 }
 
 func runExportSessions(cmd *cobra.Command, cfg exportSessionsConfig) error {
+	if cfg.All && cfg.SchemaVersion == export.SessionSummaryIDOrderSchemaVersion {
+		return errors.New("--all cannot be combined with --schema-version 8")
+	}
 	if cfg.Cursor != "" {
 		if err := validateExportSessionsCursorFlags(cmd.Flags()); err != nil {
 			return err
@@ -347,6 +358,7 @@ func runExportSessions(cmd *cobra.Command, cfg exportSessionsConfig) error {
 		}
 		database = reopened
 	}
+	database.SetReportingMachine(appCfg.LocalSessionMachine())
 	if err := ensureExportSessionsPricing(ctx, database, appCfg); err != nil {
 		return err
 	}
@@ -406,7 +418,7 @@ func exportBackfillFailure(status db.BackgroundMigrationStatus) error {
 
 func exportStatusWithLiveFailure(ctx context.Context, cfg *config.Config, status db.BackgroundMigrationStatus) db.BackgroundMigrationStatus {
 	if status.State != "completed" && status.State != "not_needed" && cfg.ApplyDeploymentAuth() == nil {
-		if rt := FindWritableDaemonRuntime(cfg.DataDir, cfg.AuthToken); rt != nil {
+		if rt := FindWritableDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken); rt != nil {
 			status = exportStatusWithDaemon(status, rt)
 		}
 	}
@@ -476,7 +488,7 @@ func waitForExportBackfill(ctx context.Context, progress io.Writer, cfg *config.
 		default:
 			return unknownExportBackfillState(status.State)
 		}
-		rt := FindWritableDaemonRuntime(cfg.DataDir, cfg.AuthToken)
+		rt := FindWritableDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken)
 		if rt == nil {
 			if unavailableSince.IsZero() {
 				unavailableSince = time.Now()
@@ -544,6 +556,7 @@ func validateExportSessionsCursorFlags(flags *pflag.FlagSet) error {
 		"min-tool-failures",
 		"has-secret",
 		"all",
+		"schema-version",
 	} {
 		if flags.Changed(name) {
 			return fmt.Errorf(
@@ -557,7 +570,10 @@ func collectExportSessionPages(
 	ctx context.Context, database *db.DB, cfg exportSessionsConfig,
 ) ([]db.SessionExportResult, error) {
 	opts := db.SessionExportOptions{
+		SchemaVersion:   cfg.SchemaVersion,
 		Filter:          exportSessionsFilter(cfg),
+		StartFolders:    cfg.StartFolders,
+		Locality:        cfg.Locality,
 		Cursor:          cfg.Cursor,
 		UseCursorFilter: cfg.Cursor != "",
 		Limit:           cfg.Limit,

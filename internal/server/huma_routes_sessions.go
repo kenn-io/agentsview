@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -28,6 +27,7 @@ import (
 	"go.kenn.io/agentsview/internal/signals"
 	"go.kenn.io/agentsview/internal/stringutil"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/kit/consolewindow"
 )
 
 func (s *Server) registerSessionRoutes() {
@@ -186,8 +186,11 @@ type resolveSessionIDsInput struct {
 }
 
 type resolveSessionIDsResponse struct {
-	IDs       []string `json:"ids"`
-	RawSuffix bool     `json:"raw_suffix,omitempty"`
+	IDs []string `json:"ids"`
+	// RawSuffix acknowledges a completed suffix lookup.
+	RawSuffix bool `json:"raw_suffix,omitempty"`
+	// Trashed distinguishes an exact trashed ID from an ordinary miss.
+	Trashed *bool `json:"trashed,omitempty"`
 }
 
 func (in *sessionFilterInput) listFilter() (service.ListFilter, error) {
@@ -356,7 +359,8 @@ func (s *Server) humaResolveSessionIDs(
 	} else {
 		ids, err = s.sessions.FindSessionIDsByPartial(ctx, in.Partial, in.Limit)
 	}
-	if err != nil {
+	trashed := in.RawSuffix && errors.Is(err, db.ErrSessionTrashed)
+	if err != nil && !trashed {
 		if handled := handleHumaContextError(err); handled != nil {
 			return nil, handled
 		}
@@ -365,9 +369,11 @@ func (s *Server) humaResolveSessionIDs(
 		}
 		return nil, serverError(err)
 	}
-	return &jsonOutput[resolveSessionIDsResponse]{
-		Body: resolveSessionIDsResponse{IDs: ids, RawSuffix: in.RawSuffix},
-	}, nil
+	response := resolveSessionIDsResponse{IDs: ids, RawSuffix: in.RawSuffix}
+	if in.RawSuffix {
+		response.Trashed = new(trashed)
+	}
+	return &jsonOutput[resolveSessionIDsResponse]{Body: response}, nil
 }
 
 func (s *Server) humaGetSession(
@@ -402,6 +408,9 @@ func (s *Server) humaGetMessages(
 	ctx context.Context,
 	in *messageListInput,
 ) (*jsonOutput[*service.MessageList], error) {
+	if s.ingestionFreshness != nil {
+		s.ingestionFreshness.RefreshSessionDuringStartupCatchup(ctx, in.ID)
+	}
 	limit := clampLimit(in.Limit, db.DefaultMessageLimit, db.MaxMessageLimit)
 	filter := service.MessageFilter{
 		Limit:            limit,
@@ -673,6 +682,11 @@ type sessionUsageResponse struct {
 	BreakdownCount int                             `json:"breakdown_count"`
 	SubagentCount  int                             `json:"subagent_count,omitzero"`
 	Breakdown      []sessionUsageBreakdownResponse `json:"breakdown"`
+	// ModelAliases maps a reported model to the group [model_aliases] names
+	// for it. Models and breakdown rows keep the reported names, so callers
+	// such as the CLI and MCP see what the source recorded; the web UI
+	// applies this map to the names it displays.
+	ModelAliases map[string]string `json:"model_aliases,omitempty"`
 	// RecordedCost compares cost with the cost the agent recorded; present
 	// only with breakdown=true and when a row carries a recorded cost.
 	RecordedCost *db.SessionRecordedCost `json:"recorded_cost,omitempty"`
@@ -805,7 +819,7 @@ func (s *Server) humaSessionUsage(
 		return nil, err
 	}
 	candidates, resolveErr := s.sessions.FindSessionIDsByRawSuffix(ctx, in.ID, 5)
-	if resolveErr != nil {
+	if resolveErr != nil && !errors.Is(resolveErr, db.ErrSessionTrashed) {
 		return nil, sessionUsageQueryError(resolveErr)
 	}
 	switch len(candidates) {
@@ -827,6 +841,17 @@ func (s *Server) humaSessionUsage(
 func sessionUsageQueryError(err error) error {
 	if handled := handleHumaContextError(err); handled != nil {
 		return handled
+	}
+	if errors.Is(err, db.ErrDataPreparing) {
+		headers := http.Header{}
+		headers.Add("Retry-After", writerClosedRetryAfterSeconds)
+		return huma.ErrorWithHeaders(&sessionUsageError{
+			Status: http.StatusServiceUnavailable,
+			Body: sessionUsageErrorBody{
+				Code:    "data_preparing",
+				Message: "Usage data is still being prepared. Retry shortly.",
+			},
+		}, headers)
 	}
 	if identity, ok := errors.AsType[*db.SessionIdentityError](err); ok && identity.State == "ambiguous" {
 		return &sessionUsageError{Status: http.StatusConflict, Body: sessionUsageErrorBody{
@@ -863,6 +888,7 @@ func (s *Server) exactSessionUsage(
 		}
 		body.HasRollupCost = &rollup.HasCost
 		body.RollupSubagentCount = &rollup.SubagentCount
+		body.ModelAliases = s.modelGroups.Aliases()
 		return &jsonOutput[sessionUsageResponse]{Body: body}, nil
 	}
 	// `subagents` is additive: it changes the totals, models and breakdown
@@ -894,9 +920,9 @@ func (s *Server) exactSessionUsage(
 			},
 		}
 	}
-	return &jsonOutput[sessionUsageResponse]{
-		Body: newSessionUsageHumaResponse(usage),
-	}, nil
+	body := newSessionUsageHumaResponse(usage)
+	body.ModelAliases = s.modelGroups.Aliases()
+	return &jsonOutput[sessionUsageResponse]{Body: body}, nil
 }
 
 func (s *Server) humaSearchSession(
@@ -979,17 +1005,72 @@ func (s *Server) humaGetSessionDir(
 	if session == nil || session.DeletedAt != nil {
 		return nil, apiError(http.StatusNotFound, "session not found")
 	}
+	return s.sessionDirectoryOutput(ctx, session)
+}
+
+// sessionDirectoryOutput hides reassigned paths in copied archives.
+func (s *Server) sessionDirectoryOutput(
+	ctx context.Context, session *db.Session,
+) (*jsonOutput[sessionDirectoryResponse], error) {
+	detached, err := s.hostPathsDetached(ctx)
+	if err != nil || detached {
+		return &jsonOutput[sessionDirectoryResponse]{}, err
+	}
 	return &jsonOutput[sessionDirectoryResponse]{
 		Body: sessionDirectoryResponse{Path: resolveSessionPath(session, filepath.IsAbs)},
 	}, nil
+}
+
+// requireLocalHostActions rejects host actions in remote and copied archives.
+func (s *Server) requireLocalHostActions(ctx context.Context) error {
+	if s.db.ReadOnly() {
+		return apiError(http.StatusNotImplemented, "not available in remote mode")
+	}
+	return s.requireAttachedHostPaths(ctx)
+}
+
+// requireAttachedHostPaths rejects host actions in copied archives.
+func (s *Server) requireAttachedHostPaths(ctx context.Context) error {
+	detached, err := s.hostPathsDetached(ctx)
+	if err != nil {
+		return err
+	}
+	if detached {
+		return apiError(http.StatusConflict, "session actions are unavailable in a copied archive")
+	}
+	return nil
+}
+
+func (s *Server) hostPathsDetached(ctx context.Context) (bool, error) {
+	database, ok := s.db.(*db.DB)
+	if !ok {
+		return false, nil
+	}
+	detached, err := database.HostPathsDetached(ctx)
+	if err != nil {
+		return false, serverError(err)
+	}
+	return detached, nil
+}
+
+// resumeSession returns the live session after rejecting copied archives.
+func (s *Server) resumeSession(ctx context.Context, id string) (*db.Session, error) {
+	session, err := s.db.GetSessionFull(ctx, id)
+	if err != nil {
+		return nil, internalError("resume: session lookup failed", err)
+	}
+	if session == nil || session.DeletedAt != nil {
+		return nil, apiError(http.StatusNotFound, "session not found")
+	}
+	return session, s.requireAttachedHostPaths(ctx)
 }
 
 func (s *Server) humaOpenSession(
 	ctx context.Context,
 	in *openSessionInput,
 ) (*jsonOutput[openSessionResponse], error) {
-	if s.db.ReadOnly() {
-		return nil, apiError(http.StatusNotImplemented, "not available in remote mode")
+	if err := s.requireLocalHostActions(ctx); err != nil {
+		return nil, err
 	}
 	session, err := s.db.GetSessionFull(ctx, in.ID)
 	if err != nil {
@@ -1401,7 +1482,7 @@ func (s *Server) humaWatchSession(
 			sessionwatch.PollInterval * sessionwatch.HeartbeatTicks,
 		)
 		defer heartbeat.Stop()
-		s.sendSessionFrame(streamCtx, stream, in.ID, false)
+		s.sendSessionFrame(streamCtx, stream, in.ID, false, false)
 		for {
 			select {
 			case <-streamCtx.Done():
@@ -1410,7 +1491,7 @@ func (s *Server) humaWatchSession(
 				if !ok {
 					return
 				}
-				if !s.sendSessionFrame(streamCtx, stream, in.ID, true) {
+				if !s.sendSessionFrame(streamCtx, stream, in.ID, true, false) {
 					return
 				}
 			case <-heartbeat.C:
@@ -1420,19 +1501,30 @@ func (s *Server) humaWatchSession(
 	}}, nil
 }
 
-func (s *Server) sendSessionFrame(ctx context.Context, stream *SSEStream, id string, update bool) bool {
+func (s *Server) sendSessionFrame(ctx context.Context, stream *SSEStream, id string, update, versioned bool) bool {
 	if update {
+		identityFailed := false
 		if identity, ok := s.db.(db.SessionWatchStateStore); ok {
 			state, err := identity.GetSessionWatchState(id)
 			if err != nil {
+				if !versioned {
+					return false
+				}
+				identityFailed = true
+			} else if !stream.SendJSON("session.identity", state) {
 				return false
-			}
-			stream.SendJSON("session.identity", state)
-			if state.State != db.SessionWatchResolved {
-				return false
+			} else if state.State != db.SessionWatchResolved {
+				return true
 			}
 		}
-		if !stream.Send("session_updated", id) {
+		marker := ""
+		if versioned && !identityFailed {
+			marker = s.sessionMarker(ctx, id)
+		}
+		if versioned && !stream.SendWithID(marker, "session_updated", id) {
+			return false
+		}
+		if !versioned && !stream.Send("session_updated", id) {
 			return false
 		}
 	}
@@ -1442,6 +1534,14 @@ func (s *Server) sendSessionFrame(ctx context.Context, stream *SSEStream, id str
 		stream.SendJSON("session.timing", t)
 	}
 	return true
+}
+
+func (s *Server) sessionMarker(ctx context.Context, id string) string {
+	marker, err := s.db.GetSessionTreeMarker(ctx, id)
+	if err != nil {
+		return ""
+	}
+	return marker.Marker
 }
 
 type eventsInput struct {
@@ -1512,7 +1612,7 @@ func (s *Server) humaEvents(ctx context.Context, in *eventsInput) (*huma.StreamR
 			}
 		}
 		for _, id := range found {
-			updates := s.sessionMonitor(ctx, id)
+			updates := s.sessionTreeMonitor(ctx, id)
 			go func() {
 				for {
 					select {
@@ -1530,10 +1630,10 @@ func (s *Server) humaEvents(ctx context.Context, in *eventsInput) (*huma.StreamR
 					}
 				}
 			}()
-			if !stream.Send("session_ready", id) {
+			if !stream.SendWithID(s.sessionMarker(ctx, id), "session_ready", id) {
 				return
 			}
-			s.sendSessionFrame(ctx, stream, id, false)
+			s.sendSessionFrame(ctx, stream, id, false, true)
 		}
 		if !stream.SendJSON("events_ready", struct{}{}) {
 			return
@@ -1552,7 +1652,13 @@ func (s *Server) humaEvents(ctx context.Context, in *eventsInput) (*huma.StreamR
 				}
 				stream.SendJSON("data_changed", map[string]string{"scope": ev.Scope})
 			case t := <-ticks:
-				if t.closed || !s.sendSessionFrame(ctx, stream, t.id, true) {
+				if t.closed {
+					if !stream.Send("session_missing", t.id) {
+						return
+					}
+					continue
+				}
+				if !s.sendSessionFrame(ctx, stream, t.id, true, true) {
 					return
 				}
 			case <-heartbeat.C:
@@ -1699,12 +1805,9 @@ func (s *Server) humaResumeSession(
 	ctx context.Context,
 	in *resumeSessionInput,
 ) (*jsonOutput[resumeResponse], error) {
-	session, err := s.db.GetSessionFull(ctx, in.ID)
+	session, err := s.resumeSession(ctx, in.ID)
 	if err != nil {
-		return nil, internalError("resume: session lookup failed", err)
-	}
-	if session == nil || session.DeletedAt != nil {
-		return nil, apiError(http.StatusNotFound, "session not found")
+		return nil, err
 	}
 	req := in.Body
 	host, rawID := parser.StripHostPrefix(in.ID)
@@ -1809,7 +1912,7 @@ func (s *Server) humaResumeSession(
 			return nil, err
 		}
 		// A resumed terminal belongs to the user and outlives this request.
-		proc := exec.CommandContext(context.WithoutCancel(ctx), termBin, termArgs...)
+		proc := consolewindow.CommandContext(context.WithoutCancel(ctx), termBin, termArgs...)
 		proc.Stdout = nil
 		proc.Stderr = nil
 		proc.Stdin = nil
@@ -1938,7 +2041,7 @@ func (s *Server) humaResumeSession(
 		return nil, err
 	}
 	// A resumed terminal belongs to the user and outlives this request.
-	proc := exec.CommandContext(context.WithoutCancel(ctx), termBin, termArgs...)
+	proc := consolewindow.CommandContext(context.WithoutCancel(ctx), termBin, termArgs...)
 	proc.Stdout = nil
 	proc.Stderr = nil
 	proc.Stdin = nil

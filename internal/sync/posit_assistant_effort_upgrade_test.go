@@ -13,6 +13,7 @@ import (
 )
 
 func TestPositAssistantEffortUpgradeReparsesInPlaceAndLeavesOtherAgents(t *testing.T) {
+	t.Parallel()
 	const (
 		convID          = "22222222-2222-4222-8222-222222222222"
 		sessionID       = "posit-assistant:" + convID

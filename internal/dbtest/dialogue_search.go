@@ -136,6 +136,37 @@ func AssertDialogueSearchParity(t *testing.T, archive, mirror db.Store, modes ..
 			require.NoError(t, err)
 			assert.Empty(t, got.Matches)
 
+			// Every store marks a match on an archived system row with the
+			// row's persisted is_system flag, and leaves ordinary rows unmarked.
+			for _, store := range []struct {
+				name string
+				db.Store
+			}{{"archive", archive}, {"mirror", mirror}} {
+				for _, tc := range []struct {
+					pattern string
+					ordinal int
+					system  bool
+				}{
+					{"systemneedle", 4, true},
+					{"answerneedle", 1, false},
+				} {
+					for _, excludeSystem := range []bool{false, true} {
+						got, err := store.SearchContent(t.Context(), db.ContentSearchFilter{
+							Pattern: tc.pattern, Mode: mode, Project: "dialogue-search",
+							Sources: []string{"messages"}, ExcludeSystem: excludeSystem,
+						})
+						require.NoError(t, err)
+						if tc.system && excludeSystem {
+							assert.Empty(t, got.Matches, "%s: %s excluded", store.name, tc.pattern)
+							continue
+						}
+						require.Len(t, got.Matches, 1, "%s: %s", store.name, tc.pattern)
+						assert.Equal(t, tc.ordinal, got.Matches[0].Ordinal, "%s: %s", store.name, tc.pattern)
+						assert.Equal(t, tc.system, got.Matches[0].System, "%s: %s is_system", store.name, tc.pattern)
+					}
+				}
+			}
+
 			if !lexical {
 				return
 			}
@@ -162,6 +193,7 @@ func AssertDialogueSearchParity(t *testing.T, archive, mirror db.Store, modes ..
 						snippet string
 					}{
 						{word + `.*needle`, 1, word + "needle"},
+						{`\b` + word + `needle`, 1, word + "needle"},
 						{`(?i)` + upper + `NEEDLE`, 1, word + "needle"},
 						{mixed + `needle`, -1, ""},
 						{`prefix_%\\path\s+tail`, 5, `prefix_%\path tail`},
@@ -177,12 +209,12 @@ func AssertDialogueSearchParity(t *testing.T, archive, mirror db.Store, modes ..
 						assert.Equal(t, want, project(got.Matches), "%s: %s", source, tc.pattern)
 					}
 				}
-				// Tool sources apply the same literal-prefix filter, including
+				// Tool sources apply the same required-text filter, including
 				// both scoped branches of tool results.
 				for _, tc := range []struct{ source, pattern, location, snippet string }{
-					{"tool_input", `prefix_%\\\\path\s+input`, "tool_input", `{"command":"prefix_%\\path input"}`},
-					{"tool_result", `prefix_%\\path\s+result`, "tool_result", `prefix_%\path result`},
-					{"tool_result", `prefix_%\\path\s+event`, "tool_result", `prefix_%\path event`},
+					{"tool_input", `\bprefix_%\\\\path input`, "tool_input", `{"command":"prefix_%\\path input"}`},
+					{"tool_result", `\bprefix_%\\path result`, "tool_result", `prefix_%\path result`},
+					{"tool_result", `\bprefix_%\\path event`, "tool_result", `prefix_%\path event`},
 				} {
 					got, err := mirror.SearchContent(t.Context(), db.ContentSearchFilter{
 						Pattern: tc.pattern, Mode: mode, Sources: []string{tc.source}, Project: "dialogue-search",

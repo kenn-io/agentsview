@@ -85,6 +85,7 @@ func requireGroupedChildParent(
 // and the grouped call must run that epilogue exactly once after every group,
 // so per-poll database work does not multiply with provider-group count.
 func TestReconcileProviderRootsGroupedRunsSharedEpilogueOnce(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	rootA := filepath.Join(t.TempDir(), "claude-a")
 	rootB := filepath.Join(t.TempDir(), "claude-b")
@@ -144,6 +145,7 @@ func TestReconcileProviderRootsGroupedRunsSharedEpilogueOnce(t *testing.T) {
 // eligible group must skip the archive-sized epilogue instead of blocking
 // shutdown on it, and must report the cancellation rather than succeed.
 func TestReconcileProviderRootsGroupedSkipsEpilogueOnCancellation(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	rootA := filepath.Join(t.TempDir(), "claude-a")
 	rootB := filepath.Join(t.TempDir(), "claude-b")
@@ -370,6 +372,7 @@ func (s *tombstoneFailingSpool) ContainsSourceIdentity(
 // epilogue — otherwise a persistent tombstone failure would leave synced
 // subagents unlinked indefinitely.
 func TestReconcileProviderRootsGroupedRunsEpilogueDespiteTombstoneFailure(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	rootA := filepath.Join(t.TempDir(), "claude-a")
 	writeGroupedClaudeFixture(t, rootA, "grouped-a")
@@ -437,6 +440,7 @@ func TestReconcileProviderRootsGroupedRunsEpilogueDespiteTombstoneFailure(t *tes
 // reconciling, the shared epilogue still runs for the groups that committed,
 // and the failure is reported with the provider it belongs to.
 func TestReconcileProviderRootsGroupedAttemptsEveryGroupAfterFailure(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	rootA := filepath.Join(t.TempDir(), "claude-a")
 	rootB := filepath.Join(t.TempDir(), "claude-b")

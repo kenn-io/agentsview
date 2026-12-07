@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"regexp/syntax"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -23,6 +25,63 @@ const (
 	MaxContentSearchLimit     = 500
 	ContentSnippetRadius      = 60 // chars of context on each side of a match
 )
+
+// contentScanTimeout stops a keyword search so it frees its reader connection.
+var contentScanTimeout = 2 * time.Minute
+
+const ContentScanDeadlineHeader = "X-AgentsView-Content-Scan-Deadline"
+
+type contentScanBudgetKey struct{}
+
+type contentScanBudget struct {
+	mu       sync.Mutex
+	deadline time.Time
+}
+
+// WithContentScanBudget shares the first keyword deadline across searches.
+func WithContentScanBudget(ctx context.Context) context.Context {
+	if _, ok := ctx.Value(contentScanBudgetKey{}).(*contentScanBudget); ok {
+		return ctx
+	}
+	return context.WithValue(ctx, contentScanBudgetKey{}, &contentScanBudget{})
+}
+
+// ContentScanDeadline reports the keyword deadline once a scan has started.
+func ContentScanDeadline(ctx context.Context) time.Time {
+	budget, _ := ctx.Value(contentScanBudgetKey{}).(*contentScanBudget)
+	if budget == nil {
+		return time.Time{}
+	}
+	budget.mu.Lock()
+	defer budget.mu.Unlock()
+	return budget.deadline
+}
+
+// SetContentScanDeadline records a deadline received from the local daemon.
+func SetContentScanDeadline(ctx context.Context, deadline time.Time) {
+	budget, _ := ctx.Value(contentScanBudgetKey{}).(*contentScanBudget)
+	if budget == nil || deadline.IsZero() {
+		return
+	}
+	budget.mu.Lock()
+	defer budget.mu.Unlock()
+	if budget.deadline.IsZero() || deadline.Before(budget.deadline) {
+		budget.deadline = deadline
+	}
+}
+
+// WithContentScanDeadline bounds a local keyword search and its follow-ups.
+func WithContentScanDeadline(ctx context.Context) (context.Context, context.CancelFunc) {
+	deadline := ContentScanDeadline(ctx)
+	if deadline.IsZero() {
+		deadline = time.Now().Add(contentScanTimeout)
+		SetContentScanDeadline(ctx, deadline)
+		if shared := ContentScanDeadline(ctx); !shared.IsZero() {
+			deadline = shared
+		}
+	}
+	return context.WithDeadline(ctx, deadline)
+}
 
 // ContentSearchFilter parameterises SearchContent. Session-scoping fields
 // mirror SessionFilter; they are mapped through buildSessionFilter so the
@@ -119,6 +178,10 @@ type ContentMatch struct {
 	Relationship    string `json:"relationship,omitempty"`
 	ParentSessionID string `json:"parent_session_id,omitempty"`
 	Sidechain       bool   `json:"is_sidechain,omitzero"`
+	// System is the anchor message's persisted is_system flag: archived
+	// system content such as hook output rather than conversation. It is
+	// populated in every mode from the same lookups as Sidechain.
+	System bool `json:"is_system,omitzero"`
 	// ContextBefore and ContextAfter hold the N messages immediately before
 	// and after this match's ordinal when the caller requested inline
 	// context (ContentSearchRequest.Context > 0). Populated by
@@ -186,6 +249,13 @@ func ContentSessionFilter(f ContentSearchFilter) SessionFilter {
 		ExcludeAutomated:   !f.IncludeAutomated,
 		IncludeChildren:    f.IncludeChildren,
 	}
+}
+
+// ContentSearchHasSessionScope reports whether session filters differ from the default scope.
+func ContentSearchHasSessionScope(f ContentSearchFilter, dialect QueryDialect) bool {
+	where, args := BuildContentScopeSQL(f, dialect)
+	baseline, _ := BuildContentScopeSQL(ContentSearchFilter{Mode: f.Mode, Scope: f.Scope}, dialect)
+	return where != baseline || len(args) > 0
 }
 
 // BuildContentScopeSQL returns the sessions-table WHERE clause that scopes a
@@ -291,9 +361,13 @@ func SemanticContentSessionFilter(f ContentSearchFilter) SessionFilter {
 // the same universe the vector leg does — every other predicate (project,
 // agent, dates, automated, one-shot for top-level sessions) still applies
 // to each session's own row.
-func semanticSessionScopeSubquery(f ContentSearchFilter) (string, []any) {
+func semanticContentScopeWhere(f ContentSearchFilter) (string, []any) {
 	where, args := buildSessionBaseFilter(SemanticContentSessionFilter(f))
-	where, args = AppendExcludeSessionIDs(where, args, "id", f.ExcludeSessionIDs)
+	return AppendExcludeSessionIDs(where, args, "id", f.ExcludeSessionIDs)
+}
+
+func semanticSessionScopeSubquery(f ContentSearchFilter) (string, []any) {
+	where, args := semanticContentScopeWhere(f)
 	return "session_id IN (SELECT id FROM sessions WHERE " + where + ")", args
 }
 
@@ -306,6 +380,11 @@ func (db *DB) SearchContent(
 	}
 	if f.Pattern == "" {
 		return ContentSearchPage{}, nil
+	}
+	if f.Mode != "semantic" && f.Mode != "fts" && (f.Mode != "hybrid" || f.KeywordOnly) {
+		var cancel context.CancelFunc
+		ctx, cancel = WithContentScanDeadline(ctx)
+		defer cancel()
 	}
 
 	// Semantic and hybrid validate and default Sources themselves (messages
@@ -388,7 +467,7 @@ func (db *DB) searchContentWordsOrSubstring(ctx context.Context, f ContentSearch
 }
 
 func (db *DB) searchContentLiteral(ctx context.Context, f ContentSearchFilter) (ContentSearchPage, error) {
-	return searchWithSubstringCandidates(ctx, db, f, f.Pattern,
+	return searchWithSubstringCandidates(ctx, db, f, []string{f.Pattern},
 		func(candidates substringCandidateFilters) (ContentSearchPage, error) {
 			return db.substringSearchPage(ctx, f, candidates)
 		})
@@ -416,6 +495,7 @@ func (db *DB) substringSearchPage(
 }
 
 // substringOrder sorts substring matches by session recency, then position.
+// Snippet breaks ties only for image text; other rows are unique by src and row_id.
 const substringOrder = "julianday(sort_ts) DESC, session_id ASC, ordinal ASC, src ASC, row_id ASC, snippet ASC"
 
 // substringUnion selects matches from every chosen source in the sessions
@@ -431,68 +511,67 @@ func substringUnion(
 	var branches []string
 	var args []any
 
-	// The snippet column carries the full source field; the snippet is built in
-	// Go (substringSnippet) so secret redaction sees whole secrets, not a window
-	// pre-truncated in SQL that could split a secret and leak a fragment. Only
-	// the Limit+1 returned rows ship a full body.
-	snippetExpr := func(col string) string { return col }
+	// Non-image branches emit empty snippets. substringBatchRows fetches full
+	// bodies for page rows so Go redaction sees whole secrets. Image text stays
+	// for per-call ordering.
 
 	sysPred := "1=1"
 	if f.ExcludeSystem {
 		sysPred = "m.is_system = 0 AND " +
 			SystemPrefixSQL("m.content", "m.role")
 	}
-	if hasSource(f, "messages") {
+	if hasSource(f, "messages") && !candidates.message.empty {
 		branches = append(branches, fmt.Sprintf(`
 			SELECT m.session_id, s.project, s.agent,
 				s.transcript_revision AS transcript_revision,
 				'message' AS location,
 				m.role AS role, '' AS tool_name, m.ordinal,
-				COALESCE(m.timestamp,'') AS ts, %s AS snippet,
+				COALESCE(m.timestamp,'') AS ts, '' AS snippet,
 				COALESCE(s.ended_at, s.started_at, '') AS sort_ts,
 				0 AS src, m.id AS row_id
 			FROM messages m
 			JOIN sessions s ON s.id = m.session_id
 			WHERE m.%s AND %s LIKE ? ESCAPE '\'%s AND %s`,
-			snippetExpr("COALESCE(m.dialogue_text, m.content)"), scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect()),
+			scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect()),
 			"COALESCE(m.dialogue_text, m.content)", candidates.message.sql, sysPred))
 		args = append(args, scopeArgs...)
 		args = append(args, like)
 		args = append(args, candidates.message.args...)
 	}
-	if hasSource(f, "thinking") {
+	if hasSource(f, "thinking") && !candidates.thinking.empty {
 		branches = append(branches, fmt.Sprintf(`
 			SELECT m.session_id, s.project, s.agent,
 				s.transcript_revision AS transcript_revision,
 				'thinking' AS location,
 				m.role AS role, '' AS tool_name, m.ordinal,
-				COALESCE(m.timestamp,'') AS ts, %s AS snippet,
+				COALESCE(m.timestamp,'') AS ts, '' AS snippet,
 				COALESCE(s.ended_at, s.started_at, '') AS sort_ts,
 				4 AS src, m.id AS row_id
 			FROM messages m JOIN sessions s ON s.id = m.session_id
 			WHERE m.%s AND (%t OR m.dialogue_text IS NOT NULL OR m.content NOT LIKE ? ESCAPE '\') AND m.thinking_text LIKE ? ESCAPE '\'%s AND %s`,
-			snippetExpr("m.thinking_text"), scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect()),
+			scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect()),
 			!hasSource(f, "messages"), candidates.thinking.sql, sysPred))
 		args = append(args, scopeArgs...)
 		args = append(args, like, like)
 		args = append(args, candidates.thinking.args...)
 	}
-	if hasSource(f, "tool_input") {
+	if hasSource(f, "tool_input") && !candidates.toolInput.empty {
 		branches = append(branches, fmt.Sprintf(`
 			SELECT tc.session_id, s.project, s.agent,
 				s.transcript_revision AS transcript_revision,
 				'tool_input' AS location,
 				'assistant' AS role, tc.tool_name, mm.ordinal,
-				COALESCE(mm.timestamp,'') AS ts, %s AS snippet,
+				COALESCE(mm.timestamp,'') AS ts, '' AS snippet,
 				COALESCE(s.ended_at, s.started_at, '') AS sort_ts,
 				1 AS src, tc.id AS row_id
 			FROM tool_calls tc
 			JOIN messages mm ON mm.id = tc.message_id
 			JOIN sessions s ON s.id = tc.session_id
-			WHERE tc.input_json LIKE ? ESCAPE '\' AND tc.%s`,
-			snippetExpr("tc.input_json"), scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", SQLiteQueryDialect())))
-		args = append(args, like)
+			WHERE tc.%s%s AND tc.input_json LIKE ? ESCAPE '\'`,
+			scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", SQLiteQueryDialect()), candidates.toolInput.sql))
 		args = append(args, scopeArgs...)
+		args = append(args, candidates.toolInput.args...)
+		args = append(args, like)
 	}
 	if hasSource(f, "tool_result") {
 		// Canonical output: result_content only when the call has no result
@@ -504,42 +583,47 @@ func substringUnion(
 		// -- they may surface in both branches (a harmless duplicate) but are
 		// never missed. A precise per-call key would need a call_index on
 		// tool_calls, which SQLite does not store.
-		branches = append(branches, fmt.Sprintf(`
+		if !candidates.toolResult.empty {
+			branches = append(branches, fmt.Sprintf(`
 			SELECT tc.session_id, s.project, s.agent,
 				s.transcript_revision AS transcript_revision,
 				'tool_result' AS location,
 				'assistant' AS role, tc.tool_name, mm.ordinal,
-				COALESCE(mm.timestamp,'') AS ts, %s AS snippet,
+				COALESCE(mm.timestamp,'') AS ts, '' AS snippet,
 				COALESCE(s.ended_at, s.started_at, '') AS sort_ts,
 				2 AS src, tc.id AS row_id
 			FROM tool_calls tc
 			JOIN messages mm ON mm.id = tc.message_id
 			JOIN sessions s ON s.id = tc.session_id
-			WHERE tc.result_content LIKE ? ESCAPE '\'
+			WHERE tc.%s%s AND tc.result_content LIKE ? ESCAPE '\'
 			  AND NOT EXISTS (SELECT 1 FROM tool_result_events tre
 			    WHERE tre.session_id = tc.session_id
 			      AND tre.tool_use_id = tc.tool_use_id
-			      AND tc.tool_use_id <> '')
-			  AND tc.%s`,
-			snippetExpr("tc.result_content"), scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", SQLiteQueryDialect())))
-		args = append(args, like)
-		args = append(args, scopeArgs...)
-		branches = append(branches, fmt.Sprintf(`
+			      AND tc.tool_use_id <> '')`,
+				scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", SQLiteQueryDialect()), candidates.toolResult.sql))
+			args = append(args, scopeArgs...)
+			args = append(args, candidates.toolResult.args...)
+			args = append(args, like)
+		}
+		if !candidates.toolEvent.empty {
+			branches = append(branches, fmt.Sprintf(`
 			SELECT tre.session_id, s.project, s.agent,
 				s.transcript_revision AS transcript_revision,
 				'tool_result' AS location,
 				'assistant' AS role, '' AS tool_name,
 				tre.tool_call_message_ordinal AS ordinal,
-				COALESCE(tre.timestamp,'') AS ts, %s AS snippet,
+				COALESCE(tre.timestamp,'') AS ts, '' AS snippet,
 				COALESCE(s.ended_at, s.started_at, '') AS sort_ts,
 				3 AS src, tre.id AS row_id
 			FROM tool_result_events tre
 			JOIN sessions s ON s.id = tre.session_id
 			`+eventAnchorJoin+`
-			WHERE tre.content LIKE ? ESCAPE '\' AND tre.%s`,
-			snippetExpr("tre.content"), scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect())))
-		args = append(args, like)
-		args = append(args, scopeArgs...)
+			WHERE tre.%s%s AND tre.content LIKE ? ESCAPE '\'`,
+				scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect()), candidates.toolEvent.sql))
+			args = append(args, scopeArgs...)
+			args = append(args, candidates.toolEvent.args...)
+			args = append(args, like)
+		}
 	}
 	if hasSource(f, "tool_result") {
 		branches = append(branches, imageTextSearchBranches(f, scope, eventAnchorJoin, "c.text LIKE ? ESCAPE '\\'", false)...)
@@ -552,13 +636,12 @@ func substringUnion(
 }
 
 // scanContentMatches runs query and assembles a ContentSearchPage, treating
-// the (Limit+1)-th row as the cursor sentinel. The body column is the full
-// source field; makeSnippet derives the (windowed, redacted) snippet from it
-// so redaction sees whole secrets rather than a pre-truncated window. A final
-// text column passes FTS per-term hits to makeSnippet; other queries select an
-// empty string for it. The last column is the matched word count. The
-// returned page then gets its derived unit ranges and lineage assigned by the
-// shared deriveLexicalUnits pass (post-truncation, O(page)).
+// the (Limit+1)-th row as the cursor sentinel. Its FTS caller supplies the
+// full message body directly so makeSnippet can redact whole secrets before
+// windowing. Substring search fetches full bodies for page rows in
+// substringBatchRows. A text column passes FTS per-term hits to makeSnippet. The last column is
+// the matched word count. After truncation, deriveLexicalUnits assigns unit
+// ranges and lineage to the page in O(page).
 func (db *DB) scanContentMatches(
 	ctx context.Context, query string, args []any, limit, cursor int,
 	makeSnippet func(body, termHits string) string,
@@ -570,8 +653,10 @@ func (db *DB) scanContentMatches(
 	return db.contentMatchPage(ctx, out, limit, cursor)
 }
 
-// scanContentRows reads the columns scanContentMatches describes. Columns
-// after them scan into extra, which holds the last row's values.
+// scanContentRows reads the standard match columns, including the body and
+// term hits supplied by the query. A count-only sentinel may have an empty
+// body. Columns after the standard ones scan into extra, which holds the last
+// row's values.
 func scanContentRows(
 	ctx context.Context, reader messageRowsQuerier, query string, args []any,
 	makeSnippet func(body, termHits string) string, extra ...any,
@@ -709,8 +794,8 @@ func (d *LegacyThinkingDedupe) Suppress(m ContentMatch, legacyThinking bool) boo
 }
 
 // searchContentRegex compiles the pattern, narrows candidate rows with a
-// LIKE prefilter on any required literal substring (full scan when none),
-// streams candidates, and keeps RE2 matches. Snippets are built in Go.
+// substring index and an instr prefilter for required literals, then keeps
+// RE2 matches. Patterns without usable literals scan candidate bodies.
 func (db *DB) searchContentRegex(
 	ctx context.Context, f ContentSearchFilter,
 ) (ContentSearchPage, error) {
@@ -726,10 +811,10 @@ func (db *DB) searchContentRegex(
 		defer release()
 	}
 
-	lit := LiteralPrefix(f.Pattern)
-	out, err := searchWithSubstringCandidates(ctx, db, f, lit,
+	literals := regexBodyLiterals(re, requiredLiterals(f.Pattern))
+	out, err := searchWithSubstringCandidates(ctx, db, f, regexLiteralTexts(literals),
 		func(candidates substringCandidateFilters) ([]ContentMatch, error) {
-			return db.regexSearchRows(ctx, f, re, lit, candidates)
+			return db.regexSearchRows(ctx, f, re, literals, candidates)
 		})
 	if err != nil {
 		return ContentSearchPage{}, err
@@ -745,7 +830,7 @@ func (db *DB) searchContentRegex(
 // newest first, and keeps the RE2 matches for the page at f.Cursor, plus one
 // more for cursor detection. It stops after the batch that fills the page.
 func (db *DB) regexSearchRows(
-	ctx context.Context, f ContentSearchFilter, re *regexp.Regexp, lit string,
+	ctx context.Context, f ContentSearchFilter, re *regexp.Regexp, literals []RegexText,
 	candidates substringCandidateFilters,
 ) ([]ContentMatch, error) {
 	// One snapshot keeps the session batches consistent with each other.
@@ -756,7 +841,7 @@ func (db *DB) regexSearchRows(
 	defer func() { _ = snapshot.Close() }()
 	page := regexPage{f: f, re: re, out: make([]ContentMatch, 0)}
 	err = walkContentSessions(ctx, snapshot.tx, f, func(scope string, scopeArgs []any) (bool, error) {
-		rows, err := regexCandidateRows(ctx, snapshot.tx, f, lit, scope, scopeArgs, candidates)
+		rows, err := regexCandidateRows(ctx, snapshot.tx, f, literals, scope, scopeArgs, candidates)
 		if err != nil {
 			return false, err
 		}
@@ -834,28 +919,40 @@ func (p *regexPage) read(rows *sql.Rows) error {
 }
 
 // regexCandidateRows returns full-body rows for the selected sources in the
-// sessions scope selects, LIKE-prefiltered by lit when non-empty, ordered for
+// sessions scope selects, prefiltered by required literals, ordered for
 // stable paging. Each branch selects: session_id, project, agent,
 // transcript_revision, location, role, tool_name, ordinal, ts AS ts, body,
 // sort_ts, src, row_id, legacy_thinking. The message and thinking branches
 // keep only the rows candidates lists.
 func regexCandidateRows(
-	ctx context.Context, q messageRowsQuerier, f ContentSearchFilter, lit string,
+	ctx context.Context, q messageRowsQuerier, f ContentSearchFilter, literals []RegexText,
 	scope string, scopeArgs []any, candidates substringCandidateFilters,
 ) (*sql.Rows, error) {
+	literals = capRegexLiterals(literals)
 	eventAnchorJoin := LexicalEventAnchorJoinSQL(f.Scope)
 
 	var branches []string
 	var args []any
 
-	addLike := func() { args = append(args, "%"+escapeLike(lit)+"%") }
-
+	addLiterals := func() {
+		for _, literal := range literals {
+			args = append(args, literal.Text)
+		}
+	}
 	prefilterClause := func(col string) string {
-		if lit == "" {
+		if len(literals) == 0 {
 			return col + " IS NOT NULL"
 		}
-		addLike()
-		return col + " LIKE ? ESCAPE '\\'"
+		conditions := make([]string, 0, len(literals))
+		for _, literal := range literals {
+			column := col
+			if literal.Fold {
+				column = "lower(" + col + ")"
+			}
+			conditions = append(conditions, "instr("+column+", ?) > 0")
+		}
+		addLiterals()
+		return strings.Join(conditions, " AND ")
 	}
 
 	sysPred := "1=1"
@@ -955,9 +1052,7 @@ func regexCandidateRows(
 	if hasSource(f, "tool_result") {
 		branches = append(branches, imageTextSearchBranches(f, scope, eventAnchorJoin, prefilterClause("c.text"), true)...)
 		args = append(args, scopeArgs...)
-		if lit != "" {
-			addLike()
-		}
+		addLiterals()
 		args = append(args, scopeArgs...)
 	}
 	if len(branches) == 0 {
@@ -1090,15 +1185,115 @@ func foldPrefixEnd(s string, i int, sub string) (int, bool) {
 	return i, true
 }
 
-// LiteralPrefix extracts a required literal prefix from a regex for use
-// as a cheap SQL LIKE prefilter. Returns "" when no literal prefix exists.
-func LiteralPrefix(pattern string) string {
-	re, err := regexp.Compile(pattern)
-	if err != nil {
-		return ""
+const maxRegexSQLLiterals = 8
+
+func capRegexLiterals(literals []RegexText) []RegexText {
+	if len(literals) > maxRegexSQLLiterals {
+		return literals[:maxRegexSQLLiterals]
 	}
+	return literals
+}
+
+// regexBodyLiterals puts the compiled prefix first, whole, because captures
+// can split it into runs too short for the trigram index, and drops runs it
+// already contains.
+func regexBodyLiterals(re *regexp.Regexp, literals []RegexText) []RegexText {
 	prefix, _ := re.LiteralPrefix()
-	return prefix
+	var out []RegexText
+	seen := make(map[RegexText]struct{})
+	if strings.ContainsRune(prefix, utf8.RuneError) {
+		prefix = ""
+	}
+	if prefix != "" {
+		out = append(out, RegexText{Text: prefix})
+		seen[out[0]] = struct{}{}
+	}
+	for _, literal := range literals {
+		if _, ok := seen[literal]; ok || (prefix != "" && !literal.Fold && strings.Contains(prefix, literal.Text)) {
+			continue
+		}
+		seen[literal] = struct{}{}
+		out = append(out, literal)
+	}
+	return out
+}
+
+// regexLiteralTexts passes the same required text to the substring planner.
+func regexLiteralTexts(literals []RegexText) []string {
+	texts := make([]string, len(literals))
+	for i, literal := range literals {
+		texts[i] = literal.Text
+	}
+	return texts
+}
+
+// RegexText is text required by every match and whether it folds case.
+type RegexText struct {
+	Text string
+	Fold bool
+}
+
+// requiredLiterals returns safe fixed runs in pattern order. SQLite lower folds
+// ASCII only, while Go also folds K and S to non-ASCII.
+func requiredLiterals(pattern string) []RegexText {
+	// regexp.Compile has already validated the pattern.
+	re, _ := syntax.Parse(pattern, syntax.Perl)
+	var literals []RegexText
+	var visit func(*syntax.Regexp)
+	visit = func(re *syntax.Regexp) {
+		switch re.Op {
+		case syntax.OpLiteral:
+			var run []rune
+			fold := re.Flags&syntax.FoldCase != 0
+			flush := func() {
+				if len(run) > 0 {
+					text := string(run)
+					if fold {
+						text = strings.ToLower(text)
+					}
+					literals = append(literals, RegexText{Text: text, Fold: fold})
+				}
+				run = nil
+			}
+			for _, r := range re.Rune {
+				if r == 0 || r == utf8.RuneError || (fold && (r > 127 || r == 'K' || r == 'k' || r == 'S' || r == 's')) {
+					flush()
+				} else {
+					run = append(run, r)
+				}
+			}
+			flush()
+		case syntax.OpCapture, syntax.OpPlus:
+			visit(re.Sub[0])
+		case syntax.OpRepeat:
+			if re.Min > 0 {
+				visit(re.Sub[0])
+			}
+		case syntax.OpConcat:
+			for _, sub := range re.Sub {
+				visit(sub)
+			}
+		default:
+		}
+	}
+	visit(re)
+	return literals
+}
+
+// RegexRequiredText returns a usable prefix or sole required run for replica filters.
+func RegexRequiredText(re *regexp.Regexp) []RegexText {
+	literals := requiredLiterals(re.String())
+	prefix, _ := re.LiteralPrefix()
+	if !strings.ContainsRune(prefix, 0) {
+		literals = regexBodyLiterals(re, literals)
+	}
+	if len(literals) <= 1 {
+		return literals
+	}
+	if prefix != "" && !strings.ContainsRune(prefix, 0) && !strings.ContainsRune(prefix, utf8.RuneError) {
+		return literals[:1]
+	}
+	return nil
 }
 
 // errFTSUnavailable is returned by the "fts" and "hybrid" content-search
@@ -1117,7 +1312,17 @@ func (db *DB) searchContentFTS(
 	// as invalid user input (400). With FTS present, the only SQLITE_ERROR the
 	// MATCH query can raise comes from a malformed pattern.
 	if !db.HasFTS(ctx) {
+		if err := ctx.Err(); err != nil {
+			return ContentSearchPage{}, err
+		}
 		return ContentSearchPage{}, errFTSUnavailable
+	}
+	if f.SessionID == "" {
+		release, err := db.acquireFTSLane(ctx)
+		if err != nil {
+			return ContentSearchPage{}, err
+		}
+		defer release()
 	}
 	if _, q, words := routeContentWords(f); words {
 		return db.searchContentWords(ctx, f, q, false)
@@ -1538,6 +1743,9 @@ func (db *DB) searchContentSemantic(
 	}
 	searcher := db.getVectorSearcher()
 	if searcher == nil {
+		if err := db.vectorUnavailableError(); err != nil {
+			return ContentSearchPage{}, err
+		}
 		return ContentSearchPage{}, ErrSemanticUnavailable
 	}
 
@@ -1578,6 +1786,7 @@ func (db *DB) searchContentSemantic(
 			Relationship:       info.relationshipType,
 			ParentSessionID:    info.parentSessionID,
 			Sidechain:          info.isSidechain,
+			System:             info.isSystem,
 			Timestamp:          info.timestamp,
 			Snippet:            f.SemanticSnippet(info.content, h.Snippet),
 			Score:              &score,
@@ -1730,13 +1939,12 @@ func (db *DB) searchContentHybrid(
 	var searcher VectorSearcher
 	if !f.KeywordOnly {
 		if searcher = db.getVectorSearcher(); searcher == nil {
+			if err := db.vectorUnavailableError(); err != nil {
+				return ContentSearchPage{}, err
+			}
 			return ContentSearchPage{}, ErrSemanticUnavailable
 		}
 	}
-	if !db.HasFTS(ctx) {
-		return ContentSearchPage{}, errFTSUnavailable
-	}
-
 	k := max(f.Limit*4, SemanticOverfetchMin)
 	var vecLeg hybridLeg
 	var err error
@@ -1745,6 +1953,24 @@ func (db *DB) searchContentHybrid(
 		if err != nil {
 			return ContentSearchPage{}, err
 		}
+	}
+	if searcher != nil {
+		var cancel context.CancelFunc
+		ctx, cancel = WithContentScanDeadline(ctx)
+		defer cancel()
+	}
+	if !db.HasFTS(ctx) {
+		if err := ctx.Err(); err != nil {
+			return ContentSearchPage{}, err
+		}
+		return ContentSearchPage{}, errFTSUnavailable
+	}
+	if f.SessionID == "" {
+		release, err := db.acquireFTSLane(ctx)
+		if err != nil {
+			return ContentSearchPage{}, err
+		}
+		defer release()
 	}
 	ftsLeg, err := db.hybridFTSLeg(ctx, f, searcher, k)
 	if err != nil {
@@ -1768,7 +1994,7 @@ func (db *DB) hybridVectorLeg(
 	ctx context.Context, f ContentSearchFilter, searcher VectorSearcher, k int,
 ) (hybridLeg, error) {
 	leg := hybridLeg{display: make(map[string]hybridDisplay)}
-	hits, err := SelectSurvivingVectorHits(ctx, f, searcher, k, db.semanticAllowedSessionIDs)
+	hits, err := SelectSurvivingVectorHits(ctx, f, searcher, k, db.hybridAllowedSessionIDs)
 	if err != nil {
 		return hybridLeg{}, err
 	}
@@ -1785,6 +2011,17 @@ func (db *DB) hybridVectorLeg(
 		}
 	}
 	return leg, nil
+}
+
+func (db *DB) hybridAllowedSessionIDs(ctx context.Context, f ContentSearchFilter, ids []string) (map[string]bool, error) {
+	if f.SessionID == "" && len(ids) > 0 {
+		release, err := db.acquireFTSLane(ctx)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
+	}
+	return db.semanticAllowedSessionIDs(ctx, f, ids)
 }
 
 // maxHybridFTSBatches caps how many k-row FTS batches hybridFTSLeg fetches.
@@ -1858,9 +2095,9 @@ func (db *DB) hybridWordHits(
 		return nil, err
 	}
 	defer func() { _ = snapshot.Close() }()
-	scope, args := semanticSessionScopeSubquery(f)
+	sessionsWhere, sessionsArgs := semanticContentScopeWhere(f)
 	filter := contentWordFilter{
-		scope: scope, scopeArgs: args,
+		sessionsWhere: sessionsWhere, sessionsArgs: sessionsArgs,
 		where: "m.role IN ('user','assistant') AND m.is_system = 0 AND " + SystemPrefixSQL("m.content", "m.role"),
 	}
 	// Keep the fragment unredacted until enrichment locates it in the full
@@ -2046,6 +2283,7 @@ func (db *DB) enrichHybridMatches(
 			Relationship:       info.relationshipType,
 			ParentSessionID:    info.parentSessionID,
 			Sidechain:          info.isSidechain,
+			System:             info.isSystem,
 			Timestamp:          info.timestamp,
 			Snippet:            f.SemanticSnippet(content, d.snippet),
 			MatchedWords:       d.matchedWords,
@@ -2154,7 +2392,7 @@ type semanticHitInfo struct {
 	displayName                              *string
 	transcriptRevision                       string
 	relationshipType, parentSessionID        string
-	isSidechain                              bool
+	isSidechain, isSystem                    bool
 }
 
 // enrichHitsChunk is the max hits enrichSemanticHits binds per VALUES CTE
@@ -2189,7 +2427,7 @@ func (db *DB) enrichSemanticHits(
 				"COALESCE(m.timestamp, ''), m.content, COALESCE(m.dialogue_text, m.content), " +
 				"s.transcript_revision, " +
 				"s.relationship_type, " +
-				"COALESCE(s.parent_session_id, ''), m.is_sidechain " +
+				"COALESCE(s.parent_session_id, ''), m.is_sidechain, m.is_system " +
 				"FROM hits h " +
 				"JOIN messages m ON m.session_id = h.session_id AND m.ordinal = h.ordinal " +
 				"JOIN sessions s ON s.id = m.session_id"
@@ -2206,7 +2444,7 @@ func (db *DB) enrichSemanticHits(
 					&info.role, &key.ordinal, &info.timestamp, &info.content, &info.dialogueContent,
 					&info.transcriptRevision,
 					&info.relationshipType, &info.parentSessionID,
-					&info.isSidechain); err != nil {
+					&info.isSidechain, &info.isSystem); err != nil {
 					rows.Close()
 					return fmt.Errorf("scan semantic hit: %w", err)
 				}
@@ -2285,7 +2523,7 @@ func imageTextSearchBranches(f ContentSearchFilter, scope, eventAnchorJoin, pred
 	}
 	cache := `JOIN image_text_occurrences o ON o.session_id=s.id
  JOIN image_text_cache c ON c.image_hash=o.image_hash AND c.succeeded=1`
-	call := fmt.Sprintf(`SELECT DISTINCT tc.session_id,s.project,s.agent,s.transcript_revision,'tool_result','assistant',tc.tool_name,mm.ordinal,COALESCE(mm.timestamp,''),c.text,COALESCE(s.ended_at,s.started_at,''),5 AS src,tc.id AS row_id%s
+	call := fmt.Sprintf(`SELECT DISTINCT tc.session_id AS session_id,s.project AS project,s.agent AS agent,s.transcript_revision AS transcript_revision,'tool_result' AS location,'assistant' AS role,tc.tool_name AS tool_name,mm.ordinal AS ordinal,COALESCE(mm.timestamp,'') AS ts,c.text AS snippet,COALESCE(s.ended_at,s.started_at,'') AS sort_ts,5 AS src,tc.id AS row_id%s
  FROM tool_calls tc JOIN messages mm ON mm.id=tc.message_id JOIN sessions s ON s.id=tc.session_id %s
  WHERE o.call_id=tc.id AND %s AND NOT EXISTS (SELECT 1 FROM tool_result_events tre WHERE tre.session_id=tc.session_id AND tre.tool_use_id=tc.tool_use_id AND tc.tool_use_id<>'') AND tc.%s`, legacy, cache, predicate, scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", SQLiteQueryDialect()))
 	event := fmt.Sprintf(`SELECT DISTINCT tre.session_id,s.project,s.agent,s.transcript_revision,'tool_result','assistant','',tre.tool_call_message_ordinal,COALESCE(tre.timestamp,''),c.text,COALESCE(s.ended_at,s.started_at,''),6 AS src,tre.id AS row_id%s

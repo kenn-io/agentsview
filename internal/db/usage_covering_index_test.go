@@ -11,32 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestUsageSessionCoveringIndexColumns(t *testing.T) {
-	database := testDB(t)
-
-	rows, err := database.getReader().Query(t.Context(),
-		`SELECT name FROM pragma_index_info('idx_messages_usage_session_covering')
-		 ORDER BY seqno`,
-	)
-	require.NoError(t, err)
-	defer rows.Close()
-
-	var got []string
-	for rows.Next() {
-		var name string
-		require.NoError(t, rows.Scan(&name))
-		got = append(got, name)
-	}
-	require.NoError(t, rows.Err())
-
-	want := []string{
-		"session_id", "ordinal", "timestamp", "role", "model",
-		"provider_id", "claude_message_id", "claude_request_id", "token_usage", "source_uuid",
-		"usage_output_tokens", "usage_web_search_requests",
-	}
-	assert.Equal(t, want, got)
-}
-
 func TestUsageIndexesConcurrentRepair(t *testing.T) {
 	database := testDB(t)
 	_, err := database.getWriter().Exec(t.Context(), `

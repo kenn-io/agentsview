@@ -46,6 +46,7 @@ func writeRooCodeSyncFixture(
 // an append-only write the second sync would only add new ordinals
 // and the stored tool call would stay pending forever.
 func TestSyncRooCodeLateCommandResultUpdatesStoredToolCall(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -114,6 +115,7 @@ func TestSyncRooCodeLateCommandResultUpdatesStoredToolCall(t *testing.T) {
 // task survives the cutoff, and the downstream stat gate counts it as
 // skipped instead of it never being considered at all.
 func TestSyncAllSinceRooCodeCutoffIsStatOnly(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -175,6 +177,7 @@ func TestSyncAllSinceRooCodeCutoffIsStatOnly(t *testing.T) {
 // the archived transcript instead of replacing it with nothing, while
 // a genuinely new metadata-only task still syncs normally.
 func TestSyncRooCodeMissingTranscriptPreservesArchive(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}

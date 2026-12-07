@@ -201,22 +201,32 @@ func (s *Server) humaListAgents(
 	return &jsonOutput[agentsResponse]{Body: agentsResponse{Agents: agents}}, nil
 }
 
+func setArchiveState(ctx context.Context, database *db.DB, version *VersionInfo) (err error) {
+	if version.ArchiveOnly, err = database.IsArchiveOnly(ctx); err != nil {
+		return err
+	}
+	version.HostPathsDetached, err = database.HostPathsDetached(ctx)
+	return err
+}
+
 func (s *Server) humaGetVersion(
 	ctx context.Context,
 	_ *emptyInput,
 ) (*jsonOutput[VersionInfo], error) {
 	version := s.version
+	if s.db != nil && s.db.ReadOnly() {
+		version.ReadOnly = true
+	}
 	version.DocbankEnabled = s.cfg.Integrations.Docbank.Enabled()
 	if database, ok := s.db.(*db.DB); ok {
-		var err error
-		version.ArchiveOnly, err = database.IsArchiveOnly(ctx)
-		if err != nil {
+		if err := setArchiveState(ctx, database, &version); err != nil {
 			return nil, serverError(err)
 		}
 	}
 	version.InsightGenerationAvailable = supportsInsightGeneration(s.db)
 	_, version.SessionStatsAvailable = s.db.(*db.DB)
 	version.FrictionAvailable = s.frictionRunner != nil
+	version.FrictionCanEnable = !version.FrictionAvailable && s.frictionCanEnable()
 	_, version.FrictionReadable = s.db.(db.FrictionReader)
 	version.FrictionBuildAllowed = version.FrictionAvailable && s.frictionRunAllowed(ctx)
 	if restrictedIngress(ctx) {
@@ -225,6 +235,7 @@ func (s *Server) humaGetVersion(
 		version.InsightGenerationAvailable = false
 		version.SessionStatsAvailable = false
 		version.FrictionAvailable = false
+		version.FrictionCanEnable = false
 		version.FrictionReadable = false
 		version.FrictionBuildAllowed = false
 	} else {

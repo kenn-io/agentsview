@@ -4,13 +4,17 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 
 	"go.kenn.io/agentsview/internal/activity"
+	"go.kenn.io/agentsview/internal/secrets"
 )
+
+const conversationVisibleBackfillPendingKey = "conversation_visible_backfill_pending"
 
 // Upgrade the derived export index from archived dialogue without reparsing
 // source files or changing opaque message identities.
-func ensureConversationVisibleSchema(ctx context.Context, tx *sql.Tx) error {
+func ensureConversationVisibleSchema(ctx context.Context, tx *sql.Tx, deferBackfills, usageOnly bool) error {
 	var present bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pragma_table_info('conversation_messages') WHERE name='visible_digest')`).Scan(&present); err != nil {
 		return err
@@ -32,13 +36,44 @@ func ensureConversationVisibleSchema(ctx context.Context, tx *sql.Tx) error {
 			return err
 		}
 		if active {
-			if err := refreshConversationMessagesFromArchiveTx(ctx, tx, "1=1"); err != nil {
+			if deferBackfills {
+				_, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO archive_metadata(key, value) VALUES (?, '1')`, conversationVisibleBackfillPendingKey)
+				return err
+			}
+			if err := refreshConversationMessagesFromArchiveTx(ctx, tx, conversationArchiveFilter(usageOnly)); err != nil {
 				return err
 			}
 			return applyConversationPolicyGapsTx(ctx, tx, "1=1")
 		}
 	}
+	if !deferBackfills {
+		return drainPendingConversationVisibleBackfillTx(ctx, tx, usageOnly)
+	}
 	return nil
+}
+
+func conversationVisiblePending(ctx context.Context, q interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+},
+) (bool, error) {
+	var pending bool
+	err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM archive_metadata WHERE key=?)`, conversationVisibleBackfillPendingKey).Scan(&pending)
+	return pending, err
+}
+
+func drainPendingConversationVisibleBackfillTx(ctx context.Context, tx *sql.Tx, usageOnly bool) error {
+	pending, err := conversationVisiblePending(ctx, tx)
+	if err != nil || !pending {
+		return err
+	}
+	if err := refreshConversationMessagesFromArchiveTx(ctx, tx, conversationArchiveFilter(usageOnly)); err != nil {
+		return err
+	}
+	if err := applyConversationPolicyGapsTx(ctx, tx, "1=1"); err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `DELETE FROM archive_metadata WHERE key=?`, conversationVisibleBackfillPendingKey)
+	return err
 }
 
 const conversationVisibleCopyColumns = `,visible_digest,visible_text_bytes,visible_gap`
@@ -121,9 +156,49 @@ BEGIN
  INSERT INTO conversation_session_changes(session_id,revision,deleted)
  SELECT NEW.id,CAST(value AS INTEGER),(NEW.deleted_at IS NOT NULL) FROM archive_metadata WHERE key='conversation_publication_revision'
  ON CONFLICT(session_id) DO UPDATE SET revision=excluded.revision,deleted=excluded.deleted;
+END;
+CREATE TRIGGER IF NOT EXISTS conversation_session_details
+AFTER UPDATE OF machine,display_name,session_name ON sessions
+WHEN (OLD.machine IS NOT NEW.machine OR OLD.display_name IS NOT NEW.display_name OR OLD.session_name IS NOT NEW.session_name)
+ AND OLD.agent IS NEW.agent AND OLD.is_automated IS NEW.is_automated AND OLD.relationship_type IS NEW.relationship_type
+ AND (EXISTS(SELECT 1 FROM conversation_messages WHERE session_id=NEW.id AND removed=0) OR EXISTS(SELECT 1 FROM conversation_session_changes WHERE session_id=NEW.id))
+BEGIN
+ INSERT INTO archive_metadata(key,value) VALUES ('conversation_publication_revision','1')
+ ON CONFLICT(key) DO UPDATE SET value=CAST(value AS INTEGER)+1;
+ INSERT INTO conversation_session_changes(session_id,revision,deleted)
+ SELECT NEW.id,CAST(value AS INTEGER),(NEW.deleted_at IS NOT NULL) FROM archive_metadata WHERE key='conversation_publication_revision'
+ ON CONFLICT(session_id) DO UPDATE SET revision=excluded.revision,deleted=excluded.deleted;
 END;`
 
-func attachConversationSessions(ctx context.Context, tx *sql.Tx, changes []ConversationChange) error {
+// conversationSessionFields selects the optional fields of a visible
+// export's session context. machines is nil unless machine IDs were requested.
+type conversationSessionFields struct {
+	machines     *machineIdentities
+	displayNames bool
+}
+
+// conversationSessionFieldsTx validates a request for optional session fields
+// and loads what they need. Only visible exports carry session context.
+func conversationSessionFieldsTx(ctx context.Context, tx *sql.Tx, mode string, machines, displayNames bool) (conversationSessionFields, error) {
+	fields := conversationSessionFields{displayNames: displayNames}
+	if (machines || displayNames) && mode != "visible" {
+		return fields, errors.New("machine IDs and display names require visible text mode")
+	}
+	if !machines {
+		return fields, nil
+	}
+	ids, err := loadMachineIdentities(ctx, tx)
+	if err != nil {
+		return fields, fmt.Errorf("reading machine identities: %w", err)
+	}
+	if ids.local == "" {
+		return fields, errors.New("machine IDs require recorded installation identity; run agentsview source sync first")
+	}
+	fields.machines = &ids
+	return fields, nil
+}
+
+func attachConversationSessions(ctx context.Context, tx *sql.Tx, archiveID string, changes []ConversationChange, fields conversationSessionFields) error {
 	sessions := make(map[string]*ConversationSession)
 	for i := range changes {
 		change := &changes[i]
@@ -133,10 +208,17 @@ func attachConversationSessions(ctx context.Context, tx *sql.Tx, changes []Conve
 		session, ok := sessions[change.SessionID]
 		if !ok {
 			var meta activity.SessionMeta
-			if err := tx.QueryRowContext(ctx, `SELECT agent,is_automated,relationship_type='subagent' FROM sessions WHERE id=?`, change.SessionID).Scan(&meta.Agent, &meta.IsAutomated, &meta.IsSubagent); err != nil {
+			var machine, name string
+			if err := tx.QueryRowContext(ctx, `SELECT agent,is_automated,relationship_type='subagent',machine,COALESCE(display_name,session_name,'') FROM sessions WHERE id=?`, change.SessionID).Scan(&meta.Agent, &meta.IsAutomated, &meta.IsSubagent, &machine, &name); err != nil {
 				return err
 			}
 			session = &ConversationSession{Agent: meta.Agent, Automation: meta.ActivityCategory()}
+			if fields.machines != nil {
+				session.MachineID = fields.machines.origin(machine, archiveID)
+			}
+			if fields.displayNames {
+				session.DisplayName = secrets.Redact(SanitizeUTF8(name))
+			}
 			sessions[change.SessionID] = session
 		}
 		change.Session = session

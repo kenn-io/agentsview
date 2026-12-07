@@ -4,7 +4,10 @@ import { flushSync, mount, unmount } from "svelte";
 // @ts-ignore
 import EmbeddingsSettings from "./EmbeddingsSettings.svelte";
 import { EmbeddingsService } from "../../api/generated/index";
-import type { VectorBuildStatus } from "../../api/generated/index";
+import type {
+  GetApiV1EmbeddingsGenerationsParams,
+  VectorBuildStatus,
+} from "../../api/generated/index";
 import { ApiError } from "../../api/runtime.js";
 import { setLocale } from "../../i18n/index.js";
 
@@ -94,6 +97,25 @@ describe("EmbeddingsSettings", () => {
     flushSync();
   }
 
+  it("loads generation coverage without discovering the search endpoint", async () => {
+    let discoveries = 0;
+    embeddingsService.getApiV1EmbeddingsStatus.mockResolvedValue(runningStatus(10));
+    embeddingsService.getApiV1EmbeddingsGenerations.mockImplementation(
+      async (params: GetApiV1EmbeddingsGenerationsParams = {}) => {
+        if (!params.omit_search_endpoint) discoveries++;
+        return { generations: [BUILDING_GENERATION] };
+      },
+    );
+    const component = mount(EmbeddingsSettings, { target: document.body });
+    try {
+      await settle();
+      expect(document.body.textContent).toContain("test-embed-model");
+      expect(discoveries).toBe(0);
+    } finally {
+      unmount(component);
+    }
+  });
+
   it("approves only the disclosed download when retrying after Ollama stops", async () => {
     const setup = {
       enabled: false,
@@ -138,6 +160,32 @@ describe("EmbeddingsSettings", () => {
       expect(embeddingsService.postApiV1EmbeddingsSetup).toHaveBeenNthCalledWith(2, {
         approved_bytes: 295000000,
       });
+    } finally {
+      unmount(component);
+    }
+  });
+
+  it("names the shared server in the on row", async () => {
+    embeddingsService.getApiV1EmbeddingsStatus.mockResolvedValue({
+      running: false,
+      setup: {
+        enabled: true,
+        action: "",
+        provider: "configured",
+        server: "embed.example.test:4600",
+        missing_bytes: 0,
+        busy: false,
+        installing: false,
+        downloaded_bytes: 0,
+        total_bytes: 0,
+      },
+    });
+    const component = mount(EmbeddingsSettings, { target: document.body });
+    try {
+      await settle();
+      const row = document.body.querySelector(".kit-search-by-meaning")!;
+      expect(row.textContent).toContain("On · embed.example.test:4600");
+      expect(row.textContent).not.toContain("Ollama");
     } finally {
       unmount(component);
     }
@@ -470,5 +518,54 @@ describe("EmbeddingsSettings", () => {
     const afterUnmount = embeddingsService.getApiV1EmbeddingsStatus.mock.calls.length;
     await settle(10 * 60_000);
     expect(embeddingsService.getApiV1EmbeddingsStatus.mock.calls.length).toBe(afterUnmount);
+  });
+
+  it("skips generation fetches and keeps polling while setup is busy at startup", async () => {
+    let current: VectorBuildStatus = {
+      running: false,
+      done: 0,
+      total: 0,
+      eta_milliseconds: 0,
+      setup: {
+        enabled: true,
+        action: "",
+        provider: "built-in",
+        busy: true,
+        installing: false,
+        missing_bytes: 0,
+        downloaded_bytes: 0,
+        total_bytes: 0,
+      },
+    };
+    embeddingsService.getApiV1EmbeddingsStatus.mockImplementation(() => Promise.resolve(current));
+    embeddingsService.getApiV1EmbeddingsGenerations.mockRejectedValueOnce(
+      new ApiError(501, "search by meaning is still starting; try again in a few seconds"),
+    );
+
+    const component = mount(EmbeddingsSettings, { target: document.body });
+    try {
+      await settle();
+      expect(embeddingsService.getApiV1EmbeddingsGenerations).not.toHaveBeenCalled();
+
+      // Finish startup: busy clears, and the next poll loads generations cleanly.
+      embeddingsService.getApiV1EmbeddingsGenerations.mockReset();
+      embeddingsService.getApiV1EmbeddingsGenerations.mockResolvedValue({
+        generations: [{ ...BUILDING_GENERATION, state: "active", embedded: 100, missing: 0 }],
+      });
+      current = {
+        ...current,
+        setup: {
+          ...current.setup!,
+          busy: false,
+        },
+        model: "test-embed-model",
+        dimension: 256,
+      };
+      await settle(2000);
+      expect(embeddingsService.getApiV1EmbeddingsGenerations).toHaveBeenCalledTimes(1);
+      expect(document.body.textContent).toContain("100 embedded");
+    } finally {
+      unmount(component);
+    }
   });
 });

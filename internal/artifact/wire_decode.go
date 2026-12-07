@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"unicode/utf8"
 
@@ -183,28 +184,69 @@ func decodePreflightedSegment(preflight segmentPreflight) ([]db.Message, error) 
 		if err := json.Unmarshal(line, &record); err != nil {
 			return nil, fmt.Errorf("decoding message segment: %w", err)
 		}
-		if len(record.DialogueRanges) > 0 {
-			if record.Version < messageSegmentFormatVersion || len(record.DialogueRanges) > maxDialogueRanges || record.DialogueText != nil || record.DialogueIsContent {
-				return nil, errors.New("invalid dialogue ranges")
-			}
-			var text strings.Builder
-			end := 0
-			for _, bounds := range record.DialogueRanges {
-				if bounds[0] < end || bounds[1] < bounds[0] || bounds[1] > len(record.Content) {
-					return nil, errors.New("invalid dialogue range bounds")
-				}
-				text.WriteString(record.Content[bounds[0]:bounds[1]])
-				end = bounds[1]
-			}
-			dialogue := text.String()
-			if !utf8.ValidString(dialogue) {
-				return nil, errors.New("invalid dialogue range text")
-			}
-			record.DialogueText = &dialogue
+		if err := validateSegmentToolCallIndexes(record.ToolCalls, true); err != nil {
+			return nil, fmt.Errorf("decoding message segment: %w", err)
+		}
+		if err := resolveDialogueRanges(&record); err != nil {
+			return nil, err
 		}
 		msgs = append(msgs, record.dbMessage())
 	}
 	return msgs, nil
+}
+
+// validateSegmentToolCallIndexes ensures stored call_index values are
+// strictly increasing, never fall below their list position, and fit in a
+// 32-bit signed integer (matching PostgreSQL's INT column). When allowAllZero
+// is true, legacy segments that left every call_index at 0 are accepted and
+// numbered by position.
+func validateSegmentToolCallIndexes(calls []segmentToolCall, allowAllZero bool) error {
+	if allowAllZero {
+		allZero := true
+		for _, call := range calls {
+			if call.CallIndex != 0 {
+				allZero = false
+				break
+			}
+		}
+		if allZero {
+			return nil
+		}
+	}
+	previous := -1
+	for position, call := range calls {
+		if call.CallIndex < position || call.CallIndex <= previous || call.CallIndex > math.MaxInt32 {
+			return errors.New("invalid tool call coordinate")
+		}
+		previous = call.CallIndex
+	}
+	return nil
+}
+
+// resolveDialogueRanges rebuilds dialogue text from content positions, so every
+// segment decoder stores the same dialogue the sender recorded.
+func resolveDialogueRanges(m *segmentMessage) error {
+	if len(m.DialogueRanges) == 0 {
+		return nil
+	}
+	if m.Version < messageSegmentDialogueVersion || len(m.DialogueRanges) > maxDialogueRanges || m.DialogueText != nil || m.DialogueIsContent {
+		return errors.New("invalid dialogue ranges")
+	}
+	var text strings.Builder
+	end := 0
+	for _, bounds := range m.DialogueRanges {
+		if bounds[0] < end || bounds[1] < bounds[0] || bounds[1] > len(m.Content) {
+			return errors.New("invalid dialogue range bounds")
+		}
+		text.WriteString(m.Content[bounds[0]:bounds[1]])
+		end = bounds[1]
+	}
+	dialogue := text.String()
+	if !utf8.ValidString(dialogue) {
+		return errors.New("invalid dialogue range text")
+	}
+	m.DialogueText = &dialogue
+	return nil
 }
 
 func preflightSegmentData(data []byte, limits artifactLimits) (segmentPreflight, error) {
@@ -405,6 +447,8 @@ func (m segmentMessage) dbMessage() db.Message {
 		msg.ToolCalls = make([]db.ToolCall, len(m.ToolCalls))
 		for i, call := range m.ToolCalls {
 			msg.ToolCalls[i] = db.ToolCall{
+				CallIndex:           call.CallIndex,
+				RepositoryTouches:   call.RepositoryTouches,
 				ToolName:            call.ToolName,
 				Category:            call.Category,
 				ToolUseID:           call.ToolUseID,

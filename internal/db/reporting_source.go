@@ -1,13 +1,17 @@
 package db
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 type reportingSourceLoadStats struct {
@@ -15,22 +19,31 @@ type reportingSourceLoadStats struct {
 	ActivityHistoryRows int
 	UsageSessions       int
 	PaddedUsageRows     int
+	ReplySessions       int
 }
 
 type reportingExportSource struct {
+	replies             reportingReplies
 	localMachineID      string
+	reportingMachineID  string
 	machineAliases      map[string]string
+	codexCloudAccounts  map[string]string
+	codexCloudRepeats   reportingCodexCloudRepeats
 	activitySessions    []reportingSourceSession
 	activityEvents      []activity.ActivityEvent
 	usageSessions       []activity.SessionMeta
 	usageCandidates     []activityReportUsageCandidate
+	reportedUsage       map[time.Time][]activity.UsageRow
 	standaloneUsage     []activity.UsageRow
 	accountUsage        []reportingAccountRow
+	cursorEvents        []reportingCursorEventRow
+	cursorPolls         []reportingCursorPollRow
 	pricing             []export.EffectivePricingRow
 	createdAt           map[string]time.Time
 	projectObservations []export.ProjectIdentityObservation
 	archiveScope        export.IdentityScope
 	references          map[string]export.ProjectReference
+	localProjectKeys    map[string]string
 
 	loadStats reportingSourceLoadStats
 }
@@ -43,20 +56,43 @@ type reportingSourceSession struct {
 }
 
 type reportingDaySource struct {
-	localMachineID   string
-	machineAliases   map[string]string
-	archiveID        string
-	activitySessions []activity.SessionMeta
-	activityIDs      []string
-	activityEvents   []activity.ActivityEvent
-	usageSessions    []activity.SessionMeta
-	usageCandidates  []activityReportUsageCandidate
-	standaloneUsage  []activity.UsageRow
-	accountUsage     []reportingAccountRow
-	pricing          []export.EffectivePricingRow
-	createdAt        map[string]time.Time
-	projects         map[string]export.ProjectMapEntry
-	references       map[string]export.ProjectReference
+	replies            reportingReplies
+	archiveScope       export.IdentityScope
+	localMachineID     string
+	reportingMachineID string
+	machineAliases     map[string]string
+	archiveID          string
+	activitySessions   []activity.SessionMeta
+	activityIDs        []string
+	activityEvents     []activity.ActivityEvent
+	usageSessions      []activity.SessionMeta
+	usageCandidates    []activityReportUsageCandidate
+	reportedUsage      []activity.UsageRow
+	standaloneUsage    []activity.UsageRow
+	accountUsage       []reportingAccountRow
+	cursorEvents       []reportingCursorEventRow
+	cursorPolls        []reportingCursorPollRow
+	pricing            []export.EffectivePricingRow
+	createdAt          map[string]time.Time
+	projects           map[string]export.ProjectMapEntry
+	references         map[string]export.ProjectReference
+	localProjectKeys   map[string]string
+
+	// codexCloudAccounts maps each Codex cloud session ID to the account
+	// key it was fetched for, in schemas that report those sessions by
+	// account. codexCloudRepeats holds the copies of chats the archive
+	// holds more than once that no origin reports.
+	codexCloudAccounts map[string]string
+	codexCloudRepeats  reportingCodexCloudRepeats
+}
+
+// reportingCodexCloudRepeats records how a Codex cloud chat that the
+// archive holds more than once is reported. activity holds the copies whose
+// activity no origin reports. usageOwner maps every copy of such a chat to
+// the copy its usage reports under, or to empty when its usage is dropped.
+type reportingCodexCloudRepeats struct {
+	activity   map[string]bool
+	usageOwner map[string]string
 }
 
 func (db *DB) loadReportingExportSource(
@@ -64,6 +100,7 @@ func (db *DB) loadReportingExportSource(
 	tx *sql.Tx,
 	start, end time.Time,
 	schemaVersion int,
+	projectKeys []string,
 ) (reportingExportSource, error) {
 	source := reportingExportSource{
 		activityEvents:  []activity.ActivityEvent{},
@@ -105,6 +142,9 @@ func (db *DB) loadReportingExportSource(
 	if err != nil {
 		return source, err
 	}
+	if schemaVersion != export.ReportingTouchSchemaVersion {
+		events = slices.DeleteFunc(events, func(event activity.ActivityEvent) bool { return event.UsageBoundary })
+	}
 	createdAtRaw, createdAt, err := reportingCreatedAtFrom(ctx, tx, activityIDs)
 	if err != nil {
 		return source, err
@@ -130,8 +170,93 @@ func (db *DB) loadReportingExportSource(
 	if err != nil {
 		return source, err
 	}
+	// A reported cost belongs to the whole session, even when its carrier
+	// falls outside the padded range used for ordinary usage.
+	inRange := make(map[string]bool)
+	for _, candidate := range usageCandidates {
+		if candidate.validTS && !candidate.ts.Before(start) && candidate.ts.Before(end) {
+			inRange[candidate.scan.sessionID] = true
+		}
+	}
+	reportedIDs := make(map[string]bool)
+	if err := queryChunked(SortedKeys(inRange), func(chunk []string) error {
+		placeholders, args := InPlaceholders(chunk)
+		args = append([]any{CopilotReportedCostSource}, args...)
+		rows, err := tx.QueryContext(ctx, `SELECT DISTINCT session_id FROM usage_events WHERE cost_source = ? AND cost_microdollars IS NOT NULL AND session_id IN `+placeholders, args...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var sessionID string
+			if err := rows.Scan(&sessionID); err != nil {
+				return err
+			}
+			reportedIDs[sessionID] = true
+		}
+		return rows.Err()
+	}); err != nil {
+		return source, fmt.Errorf("querying reported session costs: %w", err)
+	}
+	var complete []activityReportUsageCandidate
+	if len(reportedIDs) > 0 {
+		complete, err = db.queryActivityReportUsageCandidatesFrom(ctx, tx, SortedKeys(reportedIDs), "", "9999", true)
+		if err != nil {
+			return source, err
+		}
+		spans := make(map[string][2]time.Time)
+		for _, candidate := range complete {
+			if !candidate.validTS {
+				continue
+			}
+			day := candidate.ts.UTC().Truncate(24 * time.Hour)
+			span := spans[candidate.scan.sessionID]
+			if span[0].IsZero() || day.Before(span[0]) {
+				span[0] = day
+			}
+			if day.After(span[1]) {
+				span[1] = day
+			}
+			spans[candidate.scan.sessionID] = span
+		}
+		usageCandidates = slices.DeleteFunc(usageCandidates, func(row activityReportUsageCandidate) bool {
+			return reportedIDs[row.scan.sessionID]
+		})
+		rows, _, err := materializeActivityReportUsageCandidates(complete, nil, nil, nil, export.NewPricingResolver(pricing))
+		if err != nil {
+			return source, err
+		}
+		source.reportedUsage = make(map[time.Time][]activity.UsageRow)
+		bySession := make(map[string][]activity.UsageRow)
+		for _, row := range rows {
+			bySession[row.SessionID] = append(bySession[row.SessionID], row)
+		}
+		for _, id := range SortedKeys(reportedIDs) {
+			span, ok := spans[id]
+			if !ok {
+				continue
+			}
+			end := span[1].Add(24 * time.Hour)
+			selected, err := finalizeReportingUsage(activity.Query{RangeStart: span[0], RangeEnd: end, EffectiveEnd: end}, bySession[id], nil)
+			if err != nil {
+				return source, err
+			}
+			selected, err = allocateReportingUsageCosts(selected)
+			if err != nil {
+				return source, err
+			}
+			for _, row := range selected {
+				at, err := parseTimestamp(row.Timestamp)
+				if err != nil {
+					return source, fmt.Errorf("parsing selected reported usage timestamp: %w", err)
+				}
+				day := at.UTC().Truncate(24 * time.Hour)
+				source.reportedUsage[day] = append(source.reportedUsage[day], row)
+			}
+		}
+	}
 	standaloneUsage, err := db.reportingStandaloneUsageCandidatesFrom(
-		ctx, tx, query, schemaVersion,
+		ctx, tx, query, schemaVersion, &source,
 	)
 	if err != nil {
 		return source, err
@@ -165,6 +290,12 @@ func (db *DB) loadReportingExportSource(
 	}
 
 	allSessions := mergeReportingSessions(sessions, usageSessions)
+	if export.IsCursorReportingSchema(schemaVersion) {
+		source.codexCloudAccounts, source.codexCloudRepeats, err = reportingCodexCloudAccountsFrom(ctx, tx, allSessions)
+		if err != nil {
+			return source, err
+		}
+	}
 	labels := activity.ProjectLabels(allSessions)
 	observations := []export.ProjectIdentityObservation{}
 	archiveScope := export.IdentityScope{}
@@ -177,7 +308,13 @@ func (db *DB) loadReportingExportSource(
 			ArchiveID:   archiveID,
 			ArchiveSalt: archiveSalt,
 		}
-		if len(labels) > 0 {
+		if schemaVersion == export.ReportingTouchSchemaVersion {
+			observations, err = db.listProjectIdentityObservationsFrom(ctx, tx, nil)
+			if err != nil {
+				return source, err
+			}
+			source.localProjectKeys = reportingLocalProjectKeys(observations, archiveScope)
+		} else if len(labels) > 0 {
 			observations, err = db.listProjectIdentityObservationsFrom(
 				ctx, tx, labels,
 			)
@@ -189,6 +326,16 @@ func (db *DB) loadReportingExportSource(
 	var references map[string]export.ProjectReference
 	if export.IsJointReportingSchema(schemaVersion) {
 		references, err = db.reportingSessionReferences(ctx, tx, allSessions)
+		if err != nil {
+			return source, err
+		}
+	}
+	if schemaVersion == export.ReportingTouchSchemaVersion {
+		candidates, err := reportingReplyCandidates(ctx, tx, allSessions, references, observations, archiveScope, source.localProjectKeys, projectKeys, usageCandidates)
+		if err != nil {
+			return source, err
+		}
+		source.replies, err = loadReportingReplies(ctx, tx, candidates)
 		if err != nil {
 			return source, err
 		}
@@ -209,6 +356,7 @@ func (db *DB) loadReportingExportSource(
 		ActivityHistoryRows: len(events),
 		UsageSessions:       len(usageSessions),
 		PaddedUsageRows:     len(usageCandidates) + len(standaloneUsage),
+		ReplySessions:       len(source.replies),
 	}
 	return source, nil
 }
@@ -240,11 +388,15 @@ func (src reportingExportSource) forDate(
 	usageCandidates := filterReportingRows(src.usageCandidates, func(candidate *activityReportUsageCandidate) bool {
 		return candidate.scan.ts >= lowerBound && candidate.scan.ts <= upperBound
 	})
+	reportedUsage := src.reportedUsage[date]
 	usageIDs := make(map[string]struct{}, len(usageCandidates))
 	for i := range usageCandidates {
 		if id := usageCandidates[i].scan.sessionID; id != "" {
 			usageIDs[id] = struct{}{}
 		}
+	}
+	for _, row := range reportedUsage {
+		usageIDs[row.SessionID] = struct{}{}
 	}
 	usageSessions := filterReportingRows(src.usageSessions, func(session *activity.SessionMeta) bool {
 		_, ok := usageIDs[session.SessionID]
@@ -286,20 +438,30 @@ func (src reportingExportSource) forDate(
 		}
 	}
 	return reportingDaySource{
-		localMachineID:   src.localMachineID,
-		machineAliases:   src.machineAliases,
-		archiveID:        src.archiveScope.ArchiveID,
-		activitySessions: activitySessions,
-		activityIDs:      activityIDs,
-		activityEvents:   activityEvents,
-		usageSessions:    usageSessions,
-		usageCandidates:  usageCandidates,
-		standaloneUsage:  standaloneUsage,
-		accountUsage:     accountUsage,
-		pricing:          src.pricing,
-		createdAt:        createdAt,
-		projects:         projects,
-		references:       references,
+		replies:            src.replies.forSessions(allSessions),
+		archiveScope:       src.archiveScope,
+		localMachineID:     src.localMachineID,
+		reportingMachineID: src.reportingMachineID,
+		machineAliases:     src.machineAliases,
+		archiveID:          src.archiveScope.ArchiveID,
+		activitySessions:   activitySessions,
+		activityIDs:        activityIDs,
+		activityEvents:     activityEvents,
+		usageSessions:      usageSessions,
+		usageCandidates:    usageCandidates,
+		reportedUsage:      reportedUsage,
+		standaloneUsage:    standaloneUsage,
+		accountUsage:       accountUsage,
+		cursorEvents:       filterReportingRows(src.cursorEvents, func(row *reportingCursorEventRow) bool { return !row.at.Before(date) && row.at.Before(end) }),
+		cursorPolls:        filterReportingRows(src.cursorPolls, func(row *reportingCursorPollRow) bool { return !row.at.Before(date) && row.at.Before(end) }),
+		pricing:            src.pricing,
+		createdAt:          createdAt,
+		projects:           projects,
+		references:         references,
+		localProjectKeys:   src.localProjectKeys,
+
+		codexCloudAccounts: src.codexCloudAccounts,
+		codexCloudRepeats:  src.codexCloudRepeats,
 	}
 }
 
@@ -379,6 +541,131 @@ func reportingCreatedAtFrom(
 		return nil, nil, err
 	}
 	return rawValues, parsedValues, nil
+}
+
+// reportingCodexCloudAccountsFrom maps each Codex cloud session to its
+// account key: the directory of its mirror file, or for a chat imported
+// from another computer's artifacts, the key import recorded. A session
+// with neither is left out and stays under its machine.
+//
+// An archive that fetched a chat and also imported another computer's copy
+// holds it under several session IDs. Every copy in the archive is a
+// candidate, whatever range the export covers, so a daily export and a
+// multi-day digest choose the same copies. The account reports the
+// activity of the copy with the newest message, or the local copy when
+// they tie. Only the computer that watched a chat run captures its token
+// usage, and each copy's usage events add up to the running total that
+// computer saw. The account therefore reports the usage of the copy with
+// the most tokens, with the same tie-breaks, under the activity copy's ID.
+func reportingCodexCloudAccountsFrom(
+	ctx context.Context,
+	q sessionExportQuerier,
+	sessions []activity.SessionMeta,
+) (map[string]string, reportingCodexCloudRepeats, error) {
+	// Imported IDs are the origin, "~", and the fetching computer's ID.
+	native := func(id string) string { return id[strings.LastIndex(id, "~")+1:] }
+	inRange := make(map[string]bool)
+	for _, session := range sessions {
+		if session.Agent == string(parser.AgentCodexCloud) {
+			inRange[native(session.SessionID)] = true
+		}
+	}
+	accounts := make(map[string]string)
+	copies := make(map[[2]string][]string)
+	if len(inRange) == 0 {
+		return accounts, reportingCodexCloudRepeats{}, nil
+	}
+	rows, err := q.QueryContext(ctx,
+		`SELECT s.id, COALESCE(s.file_path, ''), COALESCE(a.account_key, '')
+		FROM sessions s LEFT JOIN codex_cloud_accounts a ON a.session_id = s.id
+		WHERE s.agent = ? AND s.deleted_at IS NULL`,
+		string(parser.AgentCodexCloud),
+	)
+	if err != nil {
+		return nil, reportingCodexCloudRepeats{}, fmt.Errorf("querying reporting Codex cloud accounts: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, path, imported string
+		if err := rows.Scan(&id, &path, &imported); err != nil {
+			return nil, reportingCodexCloudRepeats{}, fmt.Errorf("scanning reporting Codex cloud account: %w", err)
+		}
+		account := cmp.Or(parser.CodexCloudAccountFromPath(path), imported)
+		if account == "" || !inRange[native(id)] {
+			continue
+		}
+		accounts[id] = account
+		chat := [2]string{account, native(id)}
+		copies[chat] = append(copies[chat], id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, reportingCodexCloudRepeats{}, fmt.Errorf("iterating reporting Codex cloud accounts: %w", err)
+	}
+	var repeated []string
+	for _, ids := range copies {
+		if len(ids) > 1 {
+			repeated = append(repeated, ids...)
+		}
+	}
+	newest := make(map[string]time.Time, len(repeated))
+	tokens := make(map[string]int64, len(repeated))
+	err = queryChunked(repeated, func(chunk []string) error {
+		placeholders, args := InPlaceholders(chunk)
+		rows, err := q.QueryContext(ctx,
+			`SELECT s.id,
+				COALESCE((SELECT MAX(m.timestamp) FROM messages m WHERE m.session_id = s.id), ''),
+				(SELECT COALESCE(SUM(ue.input_tokens + ue.output_tokens +
+					ue.cache_creation_input_tokens + ue.cache_read_input_tokens), 0)
+					FROM usage_events ue WHERE ue.session_id = s.id)
+			FROM sessions s WHERE s.id IN `+placeholders,
+			args...,
+		)
+		if err != nil {
+			return fmt.Errorf("querying reporting Codex cloud copies: %w", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id, last string
+			var total int64
+			if err := rows.Scan(&id, &last, &total); err != nil {
+				return fmt.Errorf("scanning reporting Codex cloud copy: %w", err)
+			}
+			newest[id], _ = time.Parse(time.RFC3339Nano, last)
+			tokens[id] = total
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, reportingCodexCloudRepeats{}, err
+	}
+	// Each rank is positive when copy a should be reported over copy b.
+	activityRank := func(a, b string) int {
+		return cmp.Or(
+			newest[a].Compare(newest[b]),
+			cmp.Compare(strings.Count(b, "~"), strings.Count(a, "~")),
+			strings.Compare(b, a),
+		)
+	}
+	usageRank := func(a, b string) int {
+		return cmp.Or(cmp.Compare(tokens[a], tokens[b]), activityRank(a, b))
+	}
+	repeats := reportingCodexCloudRepeats{
+		activity:   make(map[string]bool),
+		usageOwner: make(map[string]string),
+	}
+	for _, ids := range copies {
+		if len(ids) < 2 {
+			continue
+		}
+		activityCopy := slices.MaxFunc(ids, activityRank)
+		usageCopy := slices.MaxFunc(ids, usageRank)
+		for _, id := range ids {
+			repeats.activity[id] = id != activityCopy
+			repeats.usageOwner[id] = ""
+		}
+		repeats.usageOwner[usageCopy] = activityCopy
+	}
+	return accounts, repeats, nil
 }
 
 func reportingTerminalTimestampsFrom(

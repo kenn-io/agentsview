@@ -273,3 +273,72 @@ func BenchmarkSearchContentWordsInScope(b *testing.B) {
 		})
 	}
 }
+
+// BenchmarkSearchContentWordsRareAndCommon models issue #3394: two common
+// words ("ask" in ~25% of messages, "opus" in ~15%) combined with one rare
+// word ("fable" in 3 messages) across 2,000 sessions of 50 messages spanning
+// a year, searched with a 30-day window and across the full archive.
+func BenchmarkSearchContentWordsRareAndCommon(b *testing.B) {
+	d := testDB(b)
+	if !d.HasFTS(b.Context()) {
+		b.Skip("fts5 not available")
+	}
+	for _, stmt := range []string{
+		`WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i + 1 FROM n WHERE i < 1999)
+		INSERT INTO sessions(id, project, agent, started_at, ended_at, created_at,
+			message_count, user_message_count)
+		SELECT printf('rc-%04d', i), 'project-' || (i % 20), 'claude',
+			strftime('%Y-%m-%dT%H:%M:%SZ', '2025-12-01T00:00:00Z', printf('+%d minutes', i * 260)),
+			strftime('%Y-%m-%dT%H:%M:%SZ', '2025-12-01T00:30:00Z', printf('+%d minutes', i * 260)),
+			strftime('%Y-%m-%dT%H:%M:%SZ', '2025-12-01T00:00:00Z', printf('+%d minutes', i * 260)),
+			50, 25
+		FROM n`,
+		`WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i + 1 FROM n WHERE i < 49)
+		INSERT INTO messages(session_id, ordinal, role, content, content_length, timestamp)
+		SELECT s.id, n.i,
+			CASE WHEN n.i % 2 = 0 THEN 'user' ELSE 'assistant' END,
+			CASE
+				WHEN s.id = 'rc-1850' AND n.i = 10 THEN 'please ask opus and fable about this issue'
+				WHEN s.id IN ('rc-1900', 'rc-1950') AND n.i = 5 THEN 'remember the fable from earlier'
+				WHEN (CAST(substr(s.id, 4) AS INTEGER) + n.i) % 20 = 0 THEN 'let us ask opus to check the build'
+				WHEN (CAST(substr(s.id, 4) AS INTEGER) + n.i) % 4 = 0 THEN 'can you ask about the test output'
+				WHEN (CAST(substr(s.id, 4) AS INTEGER) + n.i) % 7 = 0 THEN 'running opus on the repository changes'
+				ELSE 'regular transcript turn with filler words'
+			END || printf(' %.*c', 400, 'x'),
+			450,
+			strftime('%Y-%m-%dT%H:%M:%SZ', s.started_at, printf('+%d seconds', n.i * 30))
+		FROM sessions s CROSS JOIN n`,
+		`ANALYZE`,
+	} {
+		_, err := d.getWriter().Exec(b.Context(), stmt)
+		require.NoError(b, err)
+	}
+	for _, tc := range []struct {
+		name     string
+		mode     string
+		dateFrom string
+		sources  []string
+	}{
+		{"30d-substring", "substring", "2026-10-30", nil},
+		{"all-substring", "substring", "", nil},
+		{"30d-fts", "fts", "2026-10-30", []string{"messages"}},
+		{"30d-hybrid", "hybrid", "2026-10-30", nil},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			f := ContentSearchFilter{
+				Pattern:     "ask opus and fable",
+				Mode:        tc.mode,
+				DateFrom:    tc.dateFrom,
+				Sources:     tc.sources,
+				Limit:       20,
+				KeywordOnly: tc.mode == "hybrid",
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				page, err := d.SearchContent(b.Context(), f)
+				require.NoError(b, err)
+				require.Len(b, page.Matches, 20)
+			}
+		})
+	}
+}

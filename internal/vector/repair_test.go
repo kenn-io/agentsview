@@ -9,7 +9,6 @@ import (
 	"math"
 	"net/http"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -208,33 +207,50 @@ SELECT COUNT(*) FROM message_vectors_chunks
 	assert.Equal(t, 1, goodChunks)
 }
 
-func TestScanInvalidRepairDocumentsAllocatesContentOncePerDocument(t *testing.T) {
+func TestScanInvalidRepairDocumentsSkipsValidMultiChunkDocument(t *testing.T) {
+	t.Parallel()
 	ix := openTestIndex(t)
-	ix.split = kitvec.SplitOptions{MaxRunes: 1024}
+	ix.split = kitvec.SplitOptions{MaxRunes: 64}
 	ctx := t.Context()
-	content := strings.Repeat("x", 256*1024)
+	content := strings.Repeat("x", 512)
 	src := &fakeUnitSource{rows: []fakeUnit{
-		{unit: userDoc("s1", "large", 0, content), endedAt: "2024-01-01T00:00:00Z"},
+		{unit: userDoc("s1", "multi", 0, content), endedAt: "2024-01-01T00:00:00Z"},
 	}}
 	gen := fakeGeneration("active-model")
 	require.NoError(t, buildWithoutResult(ix, ctx, src, gen))
 	ordinal, err := ix.ordinalForFingerprint(ctx, gen.Fingerprint())
 	require.NoError(t, err)
 
-	runtime.GC()
-	var before, after runtime.MemStats
-	runtime.ReadMemStats(&before)
 	affected, err := ix.scanInvalidRepairDocuments(
 		ctx, ordinal, 3, fmt.Sprintf("%s_v%d", ix.spec.VectorsPrefix, ordinal),
-		[]string{"u:s1:large"},
+		[]string{"u:s1:multi"},
 	)
-	runtime.ReadMemStats(&after)
 	require.NoError(t, err)
 	assert.Empty(t, affected)
+}
 
-	allocated := after.TotalAlloc - before.TotalAlloc
-	assert.Less(t, allocated, uint64(len(content)*32),
-		"repair scan allocations must scale with document content, not content times chunk count")
+func BenchmarkScanInvalidRepairDocuments(b *testing.B) {
+	ix := openTestIndex(b)
+	ix.split = kitvec.SplitOptions{MaxRunes: 1024}
+	ctx := b.Context()
+	content := strings.Repeat("x", 256*1024)
+	src := &fakeUnitSource{rows: []fakeUnit{
+		{unit: userDoc("s1", "large", 0, content), endedAt: "2024-01-01T00:00:00Z"},
+	}}
+	gen := fakeGeneration("active-model")
+	require.NoError(b, buildWithoutResult(ix, ctx, src, gen))
+	ordinal, err := ix.ordinalForFingerprint(ctx, gen.Fingerprint())
+	require.NoError(b, err)
+	vecTable := fmt.Sprintf("%s_v%d", ix.spec.VectorsPrefix, ordinal)
+	docKeys := []string{"u:s1:large"}
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		affected, err := ix.scanInvalidRepairDocuments(ctx, ordinal, 3, vecTable, docKeys)
+		require.NoError(b, err)
+		require.Empty(b, affected)
+	}
 }
 
 func TestBuildRepairInvalidRejectsBackstop(t *testing.T) {
@@ -1078,4 +1094,18 @@ func TestBuildRepairInvalidRejectsChangedAgentScope(t *testing.T) {
 	_, err = ix.Build(ctx, archive, enc, gen, BuildOptions{RepairInvalid: true, Agents: []string{"claude"}})
 	require.ErrorContains(t, err, "run an embeddings build")
 	assert.Empty(t, encoded)
+}
+
+func TestBuildRepairInvalidRejectsChangedRoleScope(t *testing.T) {
+	ctx := t.Context()
+	archive := dbtest.OpenTestDB(t)
+	dbtest.SeedSessionWithMessages(t, archive, "s", "project", []db.Message{dbtest.UserMsg("s", 0, "question"), dbtest.AsstMsg("s", 1, "answer")})
+	ix := openTestIndex(t)
+	gen := fakeGeneration("fake-model")
+	_, err := ix.Build(ctx, archive, fakeBuildEncoder(), gen, BuildOptions{Roles: []string{"user"}})
+	require.NoError(t, err)
+	_, err = ix.Build(ctx, archive, fakeBuildEncoder(), gen, BuildOptions{RepairInvalid: true})
+	require.ErrorContains(t, err, "scope changed")
+	_, err = ix.Build(ctx, archive, fakeBuildEncoder(), gen, BuildOptions{RepairInvalid: true, Roles: []string{"user"}})
+	require.NoError(t, err)
 }

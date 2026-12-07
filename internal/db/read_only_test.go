@@ -310,6 +310,7 @@ func TestReadOnlySchemaCompatibilityRejectsMissingReadColumn(t *testing.T) {
 		{"session local modified", "sessions", "local_modified_at"},
 		{"message", "messages", "source_subtype"},
 		{"tool call", "tool_calls", "result_content"},
+		{"repository touches", "tool_calls", "repository_touches"},
 		{"tool result event", "tool_result_events", "content"},
 		{"insight", "insights", "template_id"},
 		{"pinned message", "pinned_messages", "note"},
@@ -364,6 +365,7 @@ func TestOpenReadOnlyRejectsMissingReadTable(t *testing.T) {
 		{"recall_query_exposures", "query_id"},
 		{"recall_extract_generations", "fingerprint"},
 		{"recall_extract_progress", "session_id"},
+		{"session_push_receipts", "session_id"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.table, func(t *testing.T) {

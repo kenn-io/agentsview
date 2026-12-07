@@ -312,6 +312,9 @@ func resolveArchiveWriteBackend(
 	appCfg config.Config,
 	intent transportIntent,
 ) (archiveWriteBackend, func(), error) {
+	if appCfg.HostedRawMode() {
+		return nil, nil, config.ErrHostedRawMode
+	}
 	tr, err := ensureTransportContext(
 		ctx, &appCfg, intent, 0,
 	)
@@ -651,19 +654,6 @@ func (b *localArchiveWriteBackend) ReplicaPush(
 			return storage.PushResult{}, err
 		}
 	}
-	didResync, err := runLocalSyncAuthoritative(
-		ctx, b.appCfg, b.database, cfg.Full,
-	)
-	if err != nil {
-		return storage.PushResult{}, err
-	}
-	if storage.StoresFriction(backend) {
-		backfillFrictionBeforePush(ctx, b.appCfg, b.database)
-	}
-	if err := ctx.Err(); err != nil {
-		return storage.PushResult{}, err
-	}
-
 	var vectorSource storage.VectorPushSource
 	if embedder != nil {
 		vectorSource = embedder
@@ -683,6 +673,24 @@ func (b *localArchiveWriteBackend) ReplicaPush(
 		OnStage:       printReplicaPushStage(backend.DisplayName()),
 	}
 	defer session.Close()
+	// Connect before the local sync so an unreachable replica fails before
+	// discovery and the file scan. The push reuses this connection.
+	if err := session.Open(ctx); err != nil {
+		return storage.PushResult{}, storage.PushNotStartedError{Err: err}
+	}
+
+	didResync, err := runLocalSyncAuthoritative(
+		ctx, b.appCfg, b.database, cfg.Full,
+	)
+	if err != nil {
+		return storage.PushResult{}, err
+	}
+	if storage.StoresFriction(backend) {
+		backfillFrictionBeforePush(ctx, b.appCfg, b.database)
+	}
+	if err := ctx.Err(); err != nil {
+		return storage.PushResult{}, err
+	}
 	result, err := session.Push(ctx, storage.PushOptions{
 		Full:                           cfg.Full || didResync,
 		RewriteUnchanged:               cfg.Full,

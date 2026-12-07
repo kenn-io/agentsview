@@ -50,6 +50,10 @@ Keep the explicit architecture labels for Linux ARM64 and macOS desktop builds.
 The exceptions are the seconds-long `CI gate`, `changes`, and
 `Sibling pins on main` jobs. They run on the Namespace profile
 `namespace-profile-linux-1cpu` so they do not wait in the GitHub-hosted queue.
+That profile uses Namespace's
+[Restricted access level](https://namespace.so/docs/solutions/github-actions/runner-controls/access-levels),
+which disables workload access to Namespace features and APIs; GitHub fork
+approvals, token permissions, and secrets remain separate controls.
 
 Use the local `go-cache-restore` and `go-cache-save` actions for Go caches and
 disable the built-in cache in `actions/setup-go`. Use npm caching in
@@ -86,12 +90,23 @@ ancestor permissions satisfy their checks.
   that needs a newer CPU at startup fails CI. Check a new cgo or prebuilt
   native library against that baseline before adding it.
 - Keep the Makefile's release-only link settings out of test and e2e builds.
-- `DISTRIBUTION` identifies who ships the binary.
-  Official direct downloads use `kenn` and keep self-updating, like builds
-  with no value. Any other value names a package manager: those builds refuse
-  `agentsview update` installs and point users at the package manager.
-  `make homebrew` is the release build with `DISTRIBUTION=homebrew`, written
-  to `$(BINDIR)/agentsview`.
+- The Linux test steps in `ci.yml` add `-DSQLITE_NO_SYNC` to `CGO_CFLAGS`, which
+  turns SQLite's fsync calls into no-ops. Add it only where every build is a
+  test build, never where a job or step builds a binary someone runs, such as
+  the x86-64-v2 startup check. It does not speed up macOS, where `fsync`
+  returns without flushing the disk cache.
+- Keep the flag out of the race detector job. Slow checkpoints make other
+  connections hit busy retries and cancellation while SQLite holds its lock,
+  and the race detector can only check code paths that run.
+- The flag changes the cache key of every cgo package and the packages that
+  import them. A cache owner whose tests use the flag must also build with the
+  default flags before saving, as the Other packages shard does, or jobs that
+  restore its cache rebuild SQLite.
+- `DISTRIBUTION` identifies who ships the binary. Official direct downloads use
+  `kenn` and keep self-updating, like builds with no value. Any other value
+  names a package manager: those builds refuse `agentsview update` installs
+  and point users at the package manager. `make homebrew` is the release build
+  with `DISTRIBUTION=homebrew`, written to `$(BINDIR)/agentsview`.
 
 ## Kit checkers
 
@@ -109,6 +124,34 @@ version in `tools/go.mod`. That config must match the kit golangci plugin in
 `.custom-gcl.yml`. Bump both together with
 `go -C tools get -tool go.kenn.io/kit/cmd/kennlint@<version>` and
 `go -C tools mod tidy`. Renovate skips `tools/go.mod` for this reason.
+
+## NilAway
+
+`make nilaway` runs [NilAway](https://github.com/uber-go/nilaway), which finds
+code paths that can dereference nil. It runs as a golangci-lint module plugin
+built into `./custom-gcl`, the same binary that carries the kit analyzers.
+
+- `.custom-gcl.yml` pins the NilAway and kit plugin versions.
+  `make nilaway-golangci-build` rebuilds `./custom-gcl` when that file is
+  newer than the binary.
+- The kit plugin also requires a NilAway version, and Go builds the newer of the
+  two. Check the version in use with
+  `go version -m custom-gcl | grep nilaway`.
+- `.golangci.nilaway.yml` enables only NilAway, skips test files, and limits
+  reports to packages under `go.kenn.io/agentsview`.
+- The target is one `./custom-gcl run --config .golangci.nilaway.yml ./...` over
+  the whole module.
+
+golangci-lint stores each package's NilAway facts and results in
+`GOLANGCI_LINT_CACHE`. The Makefile sets it to `.golangci-cache` in the
+checkout, so sibling worktrees do not share stale results. With a warm cache, a
+run reanalyzes only the packages that changed and the packages that import them.
+
+The Linux `lint` CI job sets `GOLANGCI_LINT_CACHE` to the same `.golangci-cache`
+directory in its job environment and passes it to `go-cache-restore` as
+`extra-path`. Pushes to `main` save it with the Go caches and pull requests
+restore it. If the job and the cache action name different directories, every
+run starts cold.
 
 ## Frontend
 

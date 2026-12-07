@@ -239,6 +239,27 @@ func TestOpenLegacySchemasPreservesArchiveAndRequestsResync(t *testing.T) {
 			require.True(t, reopened.NeedsResync())
 		})
 	}
+	for _, tc := range []struct {
+		version     int
+		archiveOnly bool
+	}{
+		{usageCounterFillVersionBase + dataVersion, false},
+		{usageCounterFillVersionBase + archiveOnlyVersionBase + dataVersion, true},
+	} {
+		decoded, archiveOnly := DecodeUserVersion(tc.version)
+		assert.Equal(t, dataVersion, decoded)
+		assert.Equal(t, tc.archiveOnly, archiveOnly)
+	}
+	d := testDB(t)
+	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
+		if err := setUsageCounterFillVersion(t.Context(), tx, true); err != nil {
+			return err
+		}
+		return writeUserVersion(t.Context(), tx, 168)
+	}))
+	var version int
+	require.NoError(t, d.Reader().QueryRow(t.Context(), `PRAGMA user_version`).Scan(&version))
+	assert.Equal(t, usageCounterFillVersionBase+168, version)
 }
 
 func TestParserParentSessionIDMigrationBackfillsCurrentParent(t *testing.T) {

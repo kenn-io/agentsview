@@ -76,13 +76,14 @@ type SessionService interface {
 	FindSessionIDsByPartial(ctx context.Context, partial string, limit int) ([]string, error)
 	// FindSessionIDsByRawSuffix matches an exact stored ID or a literal
 	// colon/tilde-delimited suffix before applying limit.
-	// An exact ID that names a trashed session matches nothing.
+	// An exact ID that names a trashed session returns db.ErrSessionTrashed.
+	// Older remote servers can return ErrRawLookupAmbiguousEmpty for an empty result.
 	FindSessionIDsByRawSuffix(ctx context.Context, raw string, limit int) ([]string, error)
 	List(ctx context.Context, f ListFilter) (*SessionList, error)
 	Messages(ctx context.Context, id string, f MessageFilter) (*MessageList, error)
 	ToolCalls(ctx context.Context, id string) (*ToolCallList, error)
 	SessionCommits(ctx context.Context, id string) (*db.SessionCommitList, error)
-	CommitSessions(ctx context.Context, shas []string) (*db.CommitSessionList, error)
+	CommitSessions(ctx context.Context, shas []string, origin string) (*db.CommitSessionList, error)
 	// ChildSessions lists the sub-agent and fork sessions whose parent is id.
 	ChildSessions(ctx context.Context, id string) ([]db.Session, error)
 	// RecentEdits pages edited files, newest edit first, with the sessions
@@ -439,6 +440,9 @@ type SessionList struct {
 // and pull request filters; older daemons ignore them.
 const SessionAnnotationsAPIVersion = 11
 
+// LauncherStartAPIVersion is the first daemon API that respects launcher start times.
+const LauncherStartAPIVersion = 46
+
 // RecallTimeBoundsAPIVersion is the first daemon API that filters Recall
 // lists by updated_since and created_since; older daemons ignore them.
 const RecallTimeBoundsAPIVersion = 21
@@ -446,6 +450,10 @@ const RecallTimeBoundsAPIVersion = 21
 // RawSessionLookupAPIVersion is the first daemon API that protects trashed
 // exact IDs during raw-suffix lookup.
 const RawSessionLookupAPIVersion = 29
+
+// CommitOriginAPIVersion is the first daemon API that filters commit lookups by
+// repository origin; older daemons ignore the origin field.
+const CommitOriginAPIVersion = 35
 
 // ListFilter mirrors the HTTP query parameters in handleListSessions.
 // Field names map to HTTP query param names via json tags.

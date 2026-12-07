@@ -14,8 +14,10 @@ import (
 )
 
 func TestSourceFreshnessSnapshotPassParity(t *testing.T) {
+	t.Parallel()
 	for _, scenario := range []string{"unchanged", "stale", "project"} {
 		t.Run(scenario, func(t *testing.T) {
+			t.Parallel()
 			var fixture []byte
 			var want *db.Session
 			var wantMessages []db.Message
@@ -110,9 +112,7 @@ func TestSourceFreshnessSnapshotPassParity(t *testing.T) {
 				row.DeletedAt = nil
 				messages, err := fx.db.GetAllMessages(t.Context(), "warm")
 				require.NoError(t, err)
-				for i := range messages {
-					messages[i].ID = 0
-				}
+				clearGeneratedMessageIDs(messages)
 				if !enabled {
 					want = row
 					wantMessages = messages
@@ -128,6 +128,7 @@ func TestSourceFreshnessSnapshotPassParity(t *testing.T) {
 }
 
 func TestSourceFreshnessSnapshotProviderSelection(t *testing.T) {
+	t.Parallel()
 	fx := newEngineFixture(t)
 	t.Cleanup(fx.engine.Close)
 	ctx := t.Context()

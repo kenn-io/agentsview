@@ -168,8 +168,9 @@ SELECT
 	'' AS group_key, '' AS session_name,
 	CAST(NULL AS Nullable(DateTime64(6, 'UTC'))) AS started_at,
 	cu.occurred_at AS activity_at
-FROM cursor_usage_events cu
-WHERE %s`
+FROM %s cu
+WHERE %s AND %s
+`
 
 // chUsageMessageSourceEligibility is the condition a message meets when its
 // usage counts, before the join to its session.
@@ -396,7 +397,10 @@ func chCursorUsageRowsSQLForBounds(
 	if !ok {
 		return "", nil, false
 	}
-	return fmt.Sprintf(chDailyCursorUsageRowsSQLTemplate, where), args, true
+	legacyBounds, legacyArgs := appendChUsageColumnBounds("", "occurred_at", b, append([]any(nil), args...))
+	legacy := fmt.Sprintf(chDailyCursorUsageRowsSQLTemplate, "cursor_usage_events", where, db.CursorUsageMirrorPredicate(legacyBounds))
+	conversations := fmt.Sprintf(chDailyCursorUsageRowsSQLTemplate, "cursor_usage_conversations", where, "1=1")
+	return legacy + " UNION ALL " + conversations, append(legacyArgs, args...), true
 }
 
 // cursorUsageRowsInBounds reports whether a daily read under f selects any
@@ -1846,6 +1850,9 @@ var errUsagePriceContextChanged = errors.New("usage price context changed during
 func (s *Store) GetDailyUsage(
 	ctx context.Context, f db.UsageFilter,
 ) (db.DailyUsageResult, error) {
+	if err := s.checkUsageBackfillReady(); err != nil {
+		return db.DailyUsageResult{}, err
+	}
 	// One parts snapshot names the prepared state and the kept read alike,
 	// so a push that lands during the read makes the next request miss.
 	ctx, err := s.withPartsSnapshot(ctx)
@@ -2384,6 +2391,9 @@ func (s *Store) sessionUsageRows(
 func (s *Store) GetTopSessionsByCost(
 	ctx context.Context, f db.UsageFilter, limit int,
 ) ([]db.TopSessionEntry, error) {
+	if err := s.checkUsageBackfillReady(); err != nil {
+		return nil, err
+	}
 	// One parts snapshot names the prepared state and the kept read alike,
 	// so a push that lands during the read makes the next request miss.
 	ctx, err := s.withPartsSnapshot(ctx)
@@ -2572,6 +2582,9 @@ func (s *Store) topSessionsForCatalog(
 func (s *Store) GetUsageSessionCounts(
 	ctx context.Context, f db.UsageFilter,
 ) (db.UsageSessionCounts, error) {
+	if err := s.checkUsageBackfillReady(); err != nil {
+		return db.UsageSessionCounts{}, err
+	}
 	// One parts snapshot names the prepared state and the kept read alike,
 	// so a push that lands during the read makes the next request miss.
 	ctx, err := s.withPartsSnapshot(ctx)
@@ -2648,7 +2661,7 @@ func (s *Store) usageRowMemoKey(
 // chUsageReadTables name the rows a prepared usage read depends on besides
 // prepared_usage itself, whose rows the state's stamp identifies.
 var chUsageReadTables = []string{
-	"sessions", "usage_session_snapshots", "cursor_usage_events", "usage_event_prices",
+	"sessions", "usage_session_snapshots", "cursor_usage_events", "cursor_usage_conversations", "usage_event_prices",
 	"usage_price_contexts", "model_pricing", "model_pricing_bands", "genai_pricing", "sync_metadata",
 }
 
@@ -3240,6 +3253,9 @@ func (s *Store) sessionMayHaveUsageRows(ctx context.Context, sess *db.Session) (
 func (s *Store) GetSessionUsage(
 	ctx context.Context, sessionID string, includeBreakdown bool,
 ) (*db.SessionUsage, error) {
+	if err := s.checkUsageBackfillReady(); err != nil {
+		return nil, err
+	}
 	sess, err := s.GetSession(ctx, sessionID)
 	if err != nil || sess == nil {
 		return nil, err

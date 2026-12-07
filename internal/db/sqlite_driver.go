@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/mattn/go-sqlite3"
+
+	corerecall "go.kenn.io/agentsview/internal/recall"
 )
 
 const (
@@ -36,6 +38,62 @@ func init() {
 	archiveSQLiteDriver = drv
 }
 
+type archiveWriterConnector struct {
+	dsn string
+}
+
+func (c *archiveWriterConnector) Driver() driver.Driver { return archiveSQLiteDriver }
+
+func (c *archiveWriterConnector) Connect(context.Context) (driver.Conn, error) {
+	conn, err := archiveSQLiteDriver.Open(c.dsn)
+	if err != nil {
+		return nil, err
+	}
+	sqlite := conn.(*sqlite3.SQLiteConn)
+	if err := configureArchiveWriterConnection(sqlite); err != nil {
+		_ = sqlite.Close()
+		return nil, err
+	}
+	return sqlite, nil
+}
+
+func configureArchiveWriterConnection(conn *sqlite3.SQLiteConn) error {
+	if _, err := conn.Exec(fmt.Sprintf("PRAGMA journal_size_limit = %d", walJournalSizeLimitBytes), nil); err != nil {
+		return fmt.Errorf("setting journal_size_limit: %w", err)
+	}
+	if !simpleFTSRuntimeConfig.available() {
+		return nil
+	}
+	// A new archive has no schema yet. Initialization installs the triggers
+	// after creating the index; replacements restore them when it exists.
+	rows, err := conn.Query("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name IN ('messages_cjk_fts', 'messages', 'image_text_cache', 'sessions', 'messages_cjk_fts_pending_sessions', 'stats')", nil)
+	if err != nil {
+		return fmt.Errorf("checking CJK FTS schema: %w", err)
+	}
+	values := make([]driver.Value, 1)
+	err = rows.Next(values)
+	_ = rows.Close()
+	if err != nil {
+		return fmt.Errorf("checking CJK FTS schema: %w", err)
+	}
+	if values[0].(int64) == 6 {
+		if _, err := conn.Exec(schemaCJKFTSTriggers, nil); err != nil {
+			return fmt.Errorf("installing CJK FTS triggers: %w", err)
+		}
+	}
+	return nil
+}
+
+func openArchiveWriter(path string) *sql.DB {
+	return openArchiveWriterDSN(makeDSN(path, false))
+}
+
+func openArchiveWriterDSN(dsn string) *sql.DB {
+	writer := sql.OpenDB(&archiveWriterConnector{dsn: dsn})
+	writer.SetMaxOpenConns(1)
+	return writer
+}
+
 // Each pool uses the configured archive driver and the DB's shared registry,
 // so reads from retired pools remain visible after Reopen.
 type archiveReaderConnector struct {
@@ -55,13 +113,19 @@ func (c *archiveReaderConnector) Connect(context.Context) (driver.Conn, error) {
 
 func (db *DB) openReader(path string) *sql.DB {
 	// Serving readers repeatedly execute the same session and transcript SQL.
-	dsn := makeDSN(path, true) + "&_stmt_cache_size=64"
+	return db.openReaderDSN(makeDSN(path, true) + "&_stmt_cache_size=64")
+}
+
+func (db *DB) openReaderDSN(dsn string) *sql.DB {
 	reader := sql.OpenDB(&archiveReaderConnector{dsn: dsn, reads: &db.reads})
 	configureReaderPool(reader)
 	return reader
 }
 
 func configureSQLiteConnection(conn *sqlite3.SQLiteConn) error {
+	if err := conn.RegisterFunc("agentsview_transcript_may_contain", transcriptMayContain, false); err != nil {
+		return err
+	}
 	if err := conn.RegisterFunc("agentsview_local_date", func(message, session, zone string) string {
 		_, date, _ := (AnalyticsFilter{Timezone: zone}).ResolveSkillRowTime(message, session)
 		return date
@@ -100,6 +164,9 @@ func configureSQLiteConnection(conn *sqlite3.SQLiteConn) error {
 		return err
 	}
 	if err := conn.RegisterFunc("agentsview_phrase_match", phraseMatch, true); err != nil {
+		return err
+	}
+	if err := conn.RegisterFunc("agentsview_recall_has_token", corerecall.HasToken, true); err != nil {
 		return err
 	}
 	if err := conn.RegisterFunc("agentsview_top_session_started_order", func(raw string) string {

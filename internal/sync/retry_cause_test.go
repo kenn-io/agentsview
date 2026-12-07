@@ -60,6 +60,7 @@ func TestSyncLogsBoundedRetryCauses(t *testing.T) {
 // An attached archive source whose fork lacks its parent still stops the
 // rebuild. The abort must name the contributor and the fork.
 func TestRebuildAbortNamesContributorForkWithoutParent(t *testing.T) {
+	t.Parallel()
 	const parent = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 	const child = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 	localRoot := t.TempDir()

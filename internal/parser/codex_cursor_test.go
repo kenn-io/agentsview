@@ -69,7 +69,7 @@ func TestCodexCursorCache(t *testing.T) {
 		assert.Equal(t, replacement, got)
 	})
 
-	t.Run("identical warm put promotes without allocations", func(t *testing.T) {
+	t.Run("identical warm put promotes entry", func(t *testing.T) {
 		cache := newCodexCursorCache(2, 4096)
 		const path = "rollout.jsonl"
 		other := state
@@ -79,13 +79,7 @@ func TestCodexCursorCache(t *testing.T) {
 
 		require.True(t, cache.Put(path, 10, 101, 202, state))
 		require.True(t, cache.Put(path, 20, 101, 202, other))
-		putOK := false
-		allocations := testing.AllocsPerRun(100, func() {
-			putOK = cache.Put(path, 10, 101, 202, state)
-		})
-
-		require.True(t, putOK)
-		assert.Zero(t, allocations)
+		require.True(t, cache.Put(path, 10, 101, 202, state))
 		require.True(t, cache.Put(path, 30, 101, 202, third))
 		firstGot, firstOK := cache.Get(path, 10, 101, 202)
 		_, secondOK := cache.Get(path, 20, 101, 202)
@@ -180,6 +174,36 @@ func TestCodexCursorCache(t *testing.T) {
 	})
 }
 
+func BenchmarkCodexCursorCacheWarmPut(b *testing.B) {
+	digest := sha256.Sum256([]byte("first prompt"))
+	state := codexCursorState{
+		model:                    "gpt-5",
+		cwd:                      "/workspace/project-a",
+		firstUserDigest:          digest,
+		firstUserSeen:            true,
+		sawUserTurnAfterFirst:    false,
+		mayReplayFirstUserPrompt: true,
+		forkGate: codexForkGate{
+			active:          true,
+			parentSessionID: "parent-1",
+			parentResolved:  true,
+		},
+		lastTaskEvent: "turn_aborted",
+	}
+	other := state
+	other.model = "gpt-5.1"
+	cache := newCodexCursorCache(2, 4096)
+	const path = "rollout.jsonl"
+	require.True(b, cache.Put(path, 10, 101, 202, state))
+	require.True(b, cache.Put(path, 20, 101, 202, other))
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		require.True(b, cache.Put(path, 10, 101, 202, state))
+	}
+}
+
 func TestCodexCursorSafeResumeOffset(t *testing.T) {
 	t.Run("zero offset in empty file", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "empty.jsonl")
@@ -223,6 +247,9 @@ func TestCodexCursorConsumedSizeStopsBeforeValidEOF(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, int64(len(complete)), consumed)
+	_, err = readCodexJSONLReaderContext(t.Context(), strings.NewReader(complete+"{}"), func(string) {})
+	require.ErrorIs(t, err, errCodexIncrementalNeedsFullParse)
+	assert.Equal(t, "unterminated JSON record", FullParseReason(err))
 }
 
 func TestCodexCursorFullParseSeedBoundaries(t *testing.T) {

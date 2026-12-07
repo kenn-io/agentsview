@@ -8,9 +8,10 @@ import (
 )
 
 // Generic protobuf wire-format walker used by both Antigravity
-// agents. We do not have the official .proto schema, so the
-// walker extracts a permissive field tree and exposes helpers
-// for pulling out strings and Timestamp-like (seconds, nanos)
+// agents. Callers read fields by the numbers in the producer's
+// descriptors (see the gemini_coder.Step constants in
+// antigravity.go); the walker extracts a permissive field tree and
+// exposes helpers for strings and Timestamp-like (seconds, nanos)
 // values by field number.
 
 const (

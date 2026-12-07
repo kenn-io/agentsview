@@ -15,11 +15,18 @@ const ImageTextDataVersion = 173
 
 // MirrorDataVersion marks mirror rows carrying image text for older binaries.
 func MirrorDataVersion(version int, hasImageText bool) int {
+	// Version 207 changes archive exports only; mirror sessions retain version 206.
+	if version == 207 {
+		version = 206
+	}
 	if hasImageText {
 		return max(version, ImageTextDataVersion)
 	}
 	return version
 }
+
+// CurrentMirrorDataVersion is the version mirror sessions written now carry.
+func CurrentMirrorDataVersion() int { return MirrorDataVersion(dataVersion, false) }
 
 type ImageTextOccurrence struct {
 	CallID, EventID int64
@@ -127,29 +134,45 @@ func markImageTextSessionsModifiedTx(ctx context.Context, tx *sql.Tx) error {
 	return err
 }
 
+// HasImageTextData reports whether any image-text cache, occurrence, or
+// backfill marker rows are stored. Uses a read connection so disabled-feature
+// startup checks stay lock-free.
+func (db *DB) HasImageTextData(ctx context.Context) (bool, error) {
+	var has bool
+	err := db.getReader().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM image_text_cache)
+		OR EXISTS(SELECT 1 FROM image_text_occurrences)
+		OR EXISTS(SELECT 1 FROM stats WHERE key=?)`, imageTextBackfillKey).Scan(&has)
+	return has, err
+}
+
 // ClearImageText removes the active index and published matches. Cached text
-// is removed when image text is disabled.
+// is removed when image text is disabled. Retries across a writer handoff so
+// deferred post-listen cleanup runs immediately once a startup rebuild reopens
+// the writer instead of waiting on task backoff.
 func (db *DB) ClearImageText(ctx context.Context) error {
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	tx, err := db.getWriter().BeginTx(ctx, nil)
+	has, err := db.HasImageTextData(ctx)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = tx.Rollback() }()
-	if err = markImageTextSessionsModifiedTx(ctx, tx); err != nil {
-		return err
+	if !has {
+		return nil
 	}
-	if _, err = tx.ExecContext(ctx, `DELETE FROM image_text_occurrences`); err != nil {
-		return err
-	}
-	if _, err = tx.ExecContext(ctx, `DELETE FROM stats WHERE key=?`, imageTextBackfillKey); err != nil {
-		return err
-	}
-	if _, err = tx.ExecContext(ctx, `DELETE FROM image_text_cache`); err != nil {
-		return err
-	}
-	return tx.Commit()
+	_, err = RetryAcrossHandoff(ctx, db, func() (struct{}, error) {
+		return struct{}{}, db.Update(ctx, func(tx *sql.Tx) error {
+			if err := markImageTextSessionsModifiedTx(ctx, tx); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `DELETE FROM image_text_occurrences`); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `DELETE FROM stats WHERE key=?`, imageTextBackfillKey); err != nil {
+				return err
+			}
+			_, err := tx.ExecContext(ctx, `DELETE FROM image_text_cache`)
+			return err
+		})
+	})
+	return err
 }
 
 func (db *DB) CopyImageTextFrom(ctx context.Context, sourcePath string) (bool, error) {

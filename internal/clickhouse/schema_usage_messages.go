@@ -72,16 +72,17 @@ var usageMessageLowCardinality = []columnSpec{
 	col("model", tLowString), col("provider_id", tLowString),
 }
 
-// ensureUsageMessages creates usage_messages and its view. current holds
-// the table's column types before this call, nil when it is new.
-func ensureUsageMessages(ctx context.Context, conn *sql.DB, current map[string]string) error {
+// usageMessagesSchema returns the CREATE TABLE DDL, SELECT field list, and
+// INSERT target column list for usage_messages so both push and serve share
+// one definition.
+func usageMessagesSchema() (createSQL, selection string, targets []string) {
 	columns := []string{
 		"session_id String", "ordinal Int64", "timestamp Nullable(DateTime64(6, 'UTC'))",
 		"model " + tLowString, "provider_id " + tLowString, "claude_message_id String",
 		"claude_request_id String", "source_uuid String", "push_version UInt64",
 	}
 	fields := []string{usageMessageFields}
-	targets := []string{usageMessageFields}
+	targets = []string{usageMessageFields}
 	for _, column := range usageColumns {
 		columns = append(columns, column.name+" "+column.typ)
 		fields = append(fields, column.expression+" AS "+column.name)
@@ -90,13 +91,21 @@ func ensureUsageMessages(ctx context.Context, conn *sql.DB, current map[string]s
 	columns = append(columns, usageRecordedCostColumn+" Nullable(Int64)")
 	fields = append(fields, chRecordedCostSQL("token_usage")+" AS "+usageRecordedCostColumn)
 	targets = append(targets, usageRecordedCostColumn, "revision")
-	selection := strings.Join(fields, ", ")
+	selection = strings.Join(fields, ", ")
 	// The low bit makes a live insert beat a concurrent, older backfill of
 	// the same push version. UInt128 preserves every possible UInt64 version.
 	columns = append(columns, "revision UInt128")
-	if _, err := conn.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS usage_messages ("+strings.Join(columns, ", ")+`)
-		 ENGINE = ReplacingMergeTree(revision) ORDER BY (`+strings.Join(usageMessagesOrderBy, ", ")+`)
-		 SETTINGS index_granularity = 64`); err != nil {
+	createSQL = "CREATE TABLE IF NOT EXISTS usage_messages (" + strings.Join(columns, ", ") + `)
+		 ENGINE = ReplacingMergeTree(revision) ORDER BY (` + strings.Join(usageMessagesOrderBy, ", ") + `)
+		 SETTINGS index_granularity = 64`
+	return createSQL, selection, targets
+}
+
+// ensureUsageMessages creates usage_messages and its view. current holds
+// the table's column types before this call, nil when it is new.
+func ensureUsageMessages(ctx context.Context, conn *sql.DB, current map[string]string) error {
+	createSQL, selection, targets := usageMessagesSchema()
+	if _, err := conn.ExecContext(ctx, createSQL); err != nil {
 		return fmt.Errorf("creating stored usage messages: %w", err)
 	}
 	if err := convertToLowCardinality(ctx, conn, "usage_messages", current, usageMessageLowCardinality); err != nil {
@@ -128,7 +137,7 @@ func ensureUsageMessages(ctx context.Context, conn *sql.DB, current map[string]s
 	if metadata[marker] == "1" {
 		return nil
 	}
-	log.Print("ClickHouse: filling usage messages before serving; source messages remain unchanged")
+	log.Print("ClickHouse: filling usage messages; source messages remain unchanged")
 	// Name the target columns: an upgraded table has the recorded cost after
 	// revision, a new one before it.
 	if _, err := conn.ExecContext(ctx, "INSERT INTO usage_messages ("+strings.Join(targets, ", ")+
@@ -168,11 +177,7 @@ func usageSessionSnapshotSpec() (tableSpec, error) {
 	}, nil
 }
 
-func ensureUsageSessionSnapshots(ctx context.Context, conn *sql.DB) error {
-	spec, err := usageSessionSnapshotSpec()
-	if err != nil {
-		return err
-	}
+func usageSessionSnapshotsCreateSQL(spec tableSpec) string {
 	var columns []string
 	for _, column := range spec.columns {
 		columns = append(columns, column.ddl())
@@ -199,9 +204,16 @@ func ensureUsageSessionSnapshots(ctx context.Context, conn *sql.DB) error {
 	columns = append(columns, "usage_facts Array(Tuple("+strings.Join(factTypes, ",")+
 		")) MATERIALIZED arrayMap(m -> tuple("+strings.Join(factValues, ",")+"),usage_messages)",
 		chSnapshotPreparesUsageColumn)
-	_, err = conn.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS "+spec.name+" ("+
-		strings.Join(columns, ",")+") ENGINE=ReplacingMergeTree(revision) ORDER BY id")
+	return "CREATE TABLE IF NOT EXISTS " + spec.name + " (" +
+		strings.Join(columns, ",") + ") ENGINE=ReplacingMergeTree(revision) ORDER BY id"
+}
+
+func ensureUsageSessionSnapshots(ctx context.Context, conn *sql.DB) error {
+	spec, err := usageSessionSnapshotSpec()
 	if err != nil {
+		return err
+	}
+	if _, err := conn.ExecContext(ctx, usageSessionSnapshotsCreateSQL(spec)); err != nil {
 		return fmt.Errorf("creating complete usage snapshots: %w", err)
 	}
 	// Snapshots copy the sessions columns, so a sessions column added later must reach a snapshot table created before it.

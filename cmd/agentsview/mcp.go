@@ -46,9 +46,10 @@ search_content, get_usage_summary, get_tool_calls, get_recent_edits,
 get_child_sessions, compare_usage, get_activity_report, get_tool_usage,
 get_quality_signals, and search_docs, plus query_recall for distilled session
 knowledge and get_friction_digest/list_friction_patterns for the Friction Log.
-Use --profile memory to advertise only get_memory_status, search_content,
-get_messages, and get_compaction_summaries for focused conversation-memory
-clients. The full profile is the default.
+The agentsview_skills tool lists and reads the bundled history guide.
+Use --profile memory to advertise agentsview_skills, get_memory_status,
+search_content, get_messages, and get_compaction_summaries for focused
+conversation-memory clients. The full profile is the default.
 
 The server talks to the local agentsview daemon, starting it when needed, and
 reuses the connection until the daemon restarts or a call fails. A failed call
@@ -134,7 +135,7 @@ Add to your MCP client config (e.g. Claude Desktop):
 				opts.DiscoveryDirectory = filepath.Join(cfg.DataDir, "mcp")
 				opts.BackendURL, _ = cmd.Flags().GetString("server")
 				if opts.BackendURL == "" && !pgReadRequested(cmd) {
-					if runtime := FindDaemonRuntime(cfg.DataDir, cfg.AuthToken); runtime != nil {
+					if runtime := FindDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken); runtime != nil {
 						opts.BackendURL = urlFromDaemonRuntime(runtime)
 					}
 				}
@@ -290,7 +291,7 @@ func (s *mcpDaemonService) SupportsFileReferences() bool {
 // servingDocbankEnabled answers from the daemon that serves MCP calls. Without
 // one, the daemon MCP will start reads the same config.
 func servingDocbankEnabled(cfg config.Config) bool {
-	runtime := FindDaemonRuntime(cfg.DataDir, cfg.AuthToken)
+	runtime := FindDaemonRuntime(context.Background(), cfg.DataDir, cfg.AuthToken)
 	if runtime == nil {
 		return cfg.Integrations.Docbank.Enabled()
 	}
@@ -303,7 +304,7 @@ func (s *mcpDaemonService) SupportsRecallQueries() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	runtime := FindDaemonRuntime(s.cfg.DataDir, s.cfg.AuthToken)
+	runtime := FindDaemonRuntime(context.Background(), s.cfg.DataDir, s.cfg.AuthToken)
 	return runtime == nil || !runtime.ReadOnly
 }
 
@@ -314,7 +315,7 @@ func (s *mcpDaemonService) SupportsFriction() bool {
 	s.mu.Lock()
 	cfg := s.cfg
 	s.mu.Unlock()
-	runtime := FindDaemonRuntime(cfg.DataDir, cfg.AuthToken)
+	runtime := FindDaemonRuntime(context.Background(), cfg.DataDir, cfg.AuthToken)
 	if runtime == nil || !runtime.ReadOnly {
 		return true
 	}
@@ -757,8 +758,10 @@ func (s *mcpDaemonService) SessionCommits(ctx context.Context, id string) (*db.S
 	return mcpDaemonCall(ctx, s, func(svc service.SessionService) (*db.SessionCommitList, error) { return svc.SessionCommits(ctx, id) })
 }
 
-func (s *mcpDaemonService) CommitSessions(ctx context.Context, shas []string) (*db.CommitSessionList, error) {
-	return mcpDaemonCall(ctx, s, func(svc service.SessionService) (*db.CommitSessionList, error) { return svc.CommitSessions(ctx, shas) })
+func (s *mcpDaemonService) CommitSessions(ctx context.Context, shas []string, origin string) (*db.CommitSessionList, error) {
+	return mcpDaemonCall(ctx, s, func(svc service.SessionService) (*db.CommitSessionList, error) {
+		return svc.CommitSessions(ctx, shas, origin)
+	})
 }
 
 func (s *mcpDaemonService) FileReferences(ctx context.Context, id string) (service.FileReferencesResult, error) {

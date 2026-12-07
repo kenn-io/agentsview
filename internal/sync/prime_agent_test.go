@@ -13,6 +13,7 @@ import (
 )
 
 func TestEngineSyncPrimeAgentLateAttributionForceReplacesUsage(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	engine := NewEngine(t.Context(), database, EngineConfig{
@@ -85,6 +86,7 @@ func TestEngineSyncPrimeAgentLateAttributionForceReplacesUsage(t *testing.T) {
 }
 
 func TestEngineSyncPrimeAgentStoresForkRelationship(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	engine := NewEngine(t.Context(), database, EngineConfig{
@@ -117,6 +119,7 @@ func TestEngineSyncPrimeAgentStoresForkRelationship(t *testing.T) {
 }
 
 func TestEngineSyncPrimeAgentSingleSessionResyncsResolvedPath(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	engine := NewEngine(t.Context(), database, EngineConfig{

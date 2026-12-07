@@ -20,7 +20,7 @@
   import { scoreToGrade } from "../../utils/grade.js";
   import { agentLabel } from "../../utils/agents.js";
   import type { AutomatedScope } from "../../api/types.js";
-  import { Card, EmptyState, Typeahead } from "@kenn-io/kit-ui";
+  import { Card, EmptyState, overlayScrollbars, Typeahead } from "@kenn-io/kit-ui";
   import LoadError from "../shared/LoadError.svelte";
   import StatCard from "../analytics/StatCard.svelte";
   import ProjectTypeahead from "../layout/ProjectTypeahead.svelte";
@@ -446,7 +446,12 @@
     />
   </header>
 
-  <main class="content" class:querying aria-busy={querying}>
+  <main
+    class="content"
+    class:querying
+    aria-busy={querying}
+    {@attach overlayScrollbars({ axis: "y" })}
+  >
     {#if querying}
       <div class="query-progress" aria-hidden="true"></div>
     {/if}
@@ -524,7 +529,9 @@
         </p>
       </div>
 
-      {#if loading && !signals}
+      {#if error && !signals}
+        <LoadError message={error} onRetry={fetchQualitySignals} telemetry="analytics" />
+      {:else if loading && !signals}
         <div class="summary-grid" aria-live="polite">
           {#each Array(4) as _}
             <div class="skeleton-card"></div>
@@ -535,8 +542,6 @@
             <Card level="default" padding="none" class="skeleton-pattern"></Card>
           {/each}
         </div>
-      {:else if error && !signals}
-        <LoadError message={error} onRetry={fetchQualitySignals} telemetry="analytics" />
       {:else if !hasData && error}
         <!-- The last good read was empty; say the refresh failed rather
              than repeat that empty result. -->
@@ -885,33 +890,35 @@
   }
 
   /* QualityPatternCard's severity chip takes its color from the card's
-     severity class. */
-  .pattern-grid :global(.severity-critical .severity) {
-    color: var(--accent-red);
+     severity class. The pill's text mixes its tone toward the primary ink,
+     as kit-ui's tone chips do, so the 11px label clears 4.5:1 on its tinted
+     fill in both themes; the dot keeps the same ink. */
+  .pattern-grid :global(.severity-critical .severity),
+  .pattern-grid :global(.severity-warning .severity),
+  .pattern-grid :global(.severity-watch .severity),
+  .pattern-grid :global(.severity-clear .severity) {
+    color: color-mix(in srgb, var(--severity-tone) 65%, var(--text-primary));
     background: color-mix(
       in srgb,
-      var(--accent-red) 9%,
+      var(--severity-tone) var(--severity-fill),
       transparent
     );
+  }
+
+  .pattern-grid :global(.severity-critical .severity) {
+    --severity-tone: var(--accent-red);
+    --severity-fill: 9%;
   }
 
   .pattern-grid :global(.severity-warning .severity),
   .pattern-grid :global(.severity-watch .severity) {
-    color: var(--accent-amber);
-    background: color-mix(
-      in srgb,
-      var(--accent-amber) 11%,
-      transparent
-    );
+    --severity-tone: var(--accent-amber);
+    --severity-fill: 11%;
   }
 
   .pattern-grid :global(.severity-clear .severity) {
-    color: var(--accent-green);
-    background: color-mix(
-      in srgb,
-      var(--accent-green) 10%,
-      transparent
-    );
+    --severity-tone: var(--accent-green);
+    --severity-fill: 10%;
   }
 
   .pattern-grid :global(.severity-unavailable .severity) {

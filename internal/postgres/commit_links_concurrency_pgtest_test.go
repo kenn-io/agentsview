@@ -36,9 +36,10 @@ func TestPGRetainedCommitLinkPublicationRace(t *testing.T) {
 			a, localA, pg, _ := newSessionProvenancePushSync(t, "agentsview")
 			localB := testDB(t)
 			dbtest.SeedCommitLinks(t, localA)
-			dbtest.SeedCommitLinks(t, localB)
-			if !withPrompt {
-				require.NoError(t, localB.ReplaceSessionMessages(ctx, "commit-live", nil))
+			if withPrompt {
+				dbtest.SeedCommitLinks(t, localB)
+			} else {
+				dbtest.SeedSession(t, localB, "commit-live", "commit-project")
 			}
 			b := &Sync{pg: pg, local: localB, machine: "workstation", schema: a.schema, schemaDone: true}
 			require.NoError(t, localA.DeleteSession(ctx, "commit-live"))
@@ -74,7 +75,7 @@ func TestPGRetainedCommitLinkPublicationRace(t *testing.T) {
 			for range 2 {
 				links, err := store.SessionCommitLinks(ctx, "commit-live")
 				require.NoError(t, err)
-				matches, err := store.CommitSessionLinks(ctx, []string{"abc1234567890123456789012345678901234567"})
+				matches, err := store.CommitSessionLinks(ctx, []string{"abc1234567890123456789012345678901234567"}, "")
 				require.NoError(t, err)
 				got := links.Commits
 				for _, link := range matches.Commits[0].Links {

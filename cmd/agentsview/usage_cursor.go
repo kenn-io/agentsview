@@ -16,7 +16,10 @@ import (
 	"go.kenn.io/agentsview/internal/timeutil"
 )
 
-var newCursorUsageClient = cursorusage.NewClient
+var (
+	newCursorUsageClient = cursorusage.NewClient
+	cursorUsageNow       = time.Now
+)
 
 type UsageCursorConfig struct {
 	Since         string
@@ -99,6 +102,29 @@ func runUsageCursor(ctx context.Context, cfg UsageCursorConfig) error {
 		return err
 	}
 
+	pendingKey := ""
+	var pendingCutoff time.Time
+	if email == "" && userID == "" {
+		selection := "since=" + strings.TrimSpace(cfg.Since) + ",until=" + strings.TrimSpace(cfg.Until)
+		if cfg.All {
+			selection = "all"
+		}
+		pendingKey = db.CursorAttributionPendingPrefix + selection
+		pending, err := database.GetSyncState(ctx, pendingKey)
+		if err != nil {
+			return err
+		}
+		parts := strings.Split(pending, ",")
+		if len(parts) == 3 {
+			pendingStart, startErr := time.Parse(time.RFC3339Nano, parts[0])
+			pendingEnd, endErr := time.Parse(time.RFC3339Nano, parts[1])
+			cutoff, cutoffErr := time.Parse(time.RFC3339Nano, parts[2])
+			if startErr == nil && endErr == nil && cutoffErr == nil {
+				start, end, pendingCutoff = pendingStart, pendingEnd, cutoff
+			}
+		}
+	}
+
 	pageSize := cfg.PageSize
 	if pageSize <= 0 {
 		pageSize = 100
@@ -109,7 +135,7 @@ func runUsageCursor(ctx context.Context, cfg UsageCursorConfig) error {
 		fmt.Fprintf(os.Stderr, "Cursor usage page %d: %v; retrying in %s\n",
 			page, err, wait.Round(time.Second))
 	}
-	closedThrough := time.Now().UTC().Truncate(time.Hour)
+	closedThrough := cursorUsageNow().UTC().Truncate(time.Hour)
 	events, err := client.FetchAllUsageEvents(ctx, cursorusage.Query{
 		StartDate: start,
 		EndDate:   end,
@@ -123,25 +149,55 @@ func runUsageCursor(ctx context.Context, cfg UsageCursorConfig) error {
 
 	polledAt := time.Now().UTC()
 	rows := make([]db.CursorUsageEvent, 0, len(events))
-	fetched := make(map[string]bool, len(events))
+	fetched := make(map[string]map[string]bool, len(events))
 	for _, ev := range events {
 		row := cursorUsageRow(ev)
 		rows = append(rows, row)
-		fetched[db.CursorUsageEventDedupKey(row)] = true
+		key := db.CursorUsageEventDedupKey(row)
+		if fetched[key] == nil {
+			fetched[key] = make(map[string]bool)
+		}
+		fetched[key][row.ConversationID] = true
 	}
 	if err := database.InsertCursorUsageEvents(ctx, rows); err != nil {
 		return err
 	}
+	var attributionErr error
 	if email == "" && userID == "" {
 		if database.NeedsResync() {
 			fmt.Fprintf(os.Stdout, "Imported %d events; skipped account reporting until the archive rebuild finishes. Rerun this sync then.\n", len(rows))
 			return nil
+		}
+		if pendingCutoff.After(closedThrough) {
+			attributionErr = errors.New("saved the events, but Cursor account attribution is waiting for the clock to reach the last sync time")
+			goto imported
 		}
 		windowEnd := end.Add(time.Millisecond)
 		if windowEnd.After(closedThrough) {
 			windowEnd = closedThrough
 		}
 		if start.Before(windowEnd) {
+			storedCounts := make(map[string]int, len(fetched))
+			for key, conversations := range fetched {
+				stored, err := database.CursorUsageConversations(ctx, key)
+				if err != nil {
+					return err
+				}
+				storedCounts[key] = len(stored)
+				if conversations[""] && len(conversations) == 1 {
+					delete(conversations, "")
+					if len(stored) == 1 {
+						conversations[stored[0]] = true
+					}
+				}
+			}
+			if windowEnd.After(pendingCutoff) {
+				pendingCutoff = windowEnd
+			}
+			pending := start.UTC().Format(time.RFC3339Nano) + "," + end.UTC().Format(time.RFC3339Nano) + "," + pendingCutoff.UTC().Format(time.RFC3339Nano)
+			if err := database.SetSyncState(ctx, pendingKey, pending); err != nil {
+				return err
+			}
 			const rosterWindow = 30 * 24 * time.Hour
 			windows := map[int64]bool{}
 			priorHours, err := database.CursorAccountHours(ctx, start, windowEnd)
@@ -173,7 +229,7 @@ func runUsageCursor(ctx context.Context, cfg UsageCursorConfig) error {
 						if ctx.Err() != nil {
 							return ctx.Err()
 						}
-						fmt.Fprintln(os.Stderr, "Cursor account reporting could not be refreshed; rerun the sync.")
+						attributionErr = fmt.Errorf("saved the events, but Cursor account attribution for %s to %s failed requesting the team roster: %v", start.In(loc).Format("2006-01-02"), end.In(loc).Format("2006-01-02"), err) //nolint:errorlint // Keep the attribution context in CLI diagnostics.
 						goto imported
 					}
 					membersByWindow[index] = map[string]bool{}
@@ -201,7 +257,7 @@ func runUsageCursor(ctx context.Context, cfg UsageCursorConfig) error {
 						if ctx.Err() != nil {
 							return ctx.Err()
 						}
-						fmt.Fprintln(os.Stderr, "Cursor account reporting could not be refreshed; rerun the sync.")
+						attributionErr = fmt.Errorf("saved the events, but Cursor account attribution for %s to %s failed requesting usage for member %s: %v", start.In(loc).Format("2006-01-02"), end.In(loc).Format("2006-01-02"), id, err) //nolint:errorlint // Keep the attribution context in CLI diagnostics.
 						goto imported
 					}
 					for _, ev := range memberEvents {
@@ -211,18 +267,31 @@ func runUsageCursor(ctx context.Context, cfg UsageCursorConfig) error {
 							continue
 						}
 						key := db.CursorUsageEventDedupKey(row)
-						if !fetched[key] {
+						if cursorAccountUnresolved(id, hour, row.ConversationID, storedCounts[key], fetched[key], ambiguous) {
 							continue
 						}
-						keyHours[key] = hour
-						if previous, ok := owners[key]; ok && previous != id {
-							if previous != "" {
-								ambiguous[db.CursorAccountHour{UserID: previous, Start: hour}] = true
+						for conversation := range fetched[key] {
+							// Insertion claims the unnamed row for a named conversation.
+							if conversation == "" && len(fetched[key]) > 1 {
+								continue
 							}
-							ambiguous[db.CursorAccountHour{UserID: id, Start: hour}] = true
-							owners[key] = ""
-						} else if !ok {
-							owners[key] = id
+							matchKey := key
+							if conversation != "" {
+								matchKey += ":" + conversation
+							}
+							if !cursorUsageMemberMatches(fetched[key], conversation, row.ConversationID) {
+								continue
+							}
+							keyHours[matchKey] = hour
+							if previous, ok := owners[matchKey]; ok && previous != id {
+								if previous != "" {
+									ambiguous[db.CursorAccountHour{UserID: previous, Start: hour}] = true
+								}
+								ambiguous[db.CursorAccountHour{UserID: id, Start: hour}] = true
+								owners[matchKey] = ""
+							} else if !ok {
+								owners[matchKey] = id
+							}
 						}
 					}
 				}
@@ -252,6 +321,9 @@ func runUsageCursor(ctx context.Context, cfg UsageCursorConfig) error {
 			if err := database.RecordCursorAccountPoll(ctx, byUser, polledAt, covered); err != nil {
 				return err
 			}
+			if err := database.DeleteSyncState(ctx, pendingKey); err != nil {
+				return err
+			}
 		}
 	}
 
@@ -260,11 +332,24 @@ imported:
 		"Fetched %d Cursor usage events into the archive\n",
 		len(rows),
 	)
-	return nil
+	return withCLIHint(attributionErr, "rerun the same command to finish account attribution")
+}
+
+func cursorAccountUnresolved(id string, hour time.Time, memberConversation string, storedCount int, fetched map[string]bool, ambiguous map[db.CursorAccountHour]bool) bool {
+	if storedCount > 1 && (memberConversation == "" || len(fetched) == 0) || memberConversation == "" && len(fetched) > 1 {
+		ambiguous[db.CursorAccountHour{UserID: id, Start: hour, Preserve: true}] = true
+		return memberConversation == "" && storedCount > 1 && len(fetched) <= 1
+	}
+	return false
+}
+
+func cursorUsageMemberMatches(conversations map[string]bool, conversation, memberConversation string) bool {
+	return memberConversation != "" && memberConversation == conversation || len(conversations) == 1 && (memberConversation == "" || conversation == "")
 }
 
 func cursorUsageRow(ev cursorusage.UsageEvent) db.CursorUsageEvent {
 	return db.CursorUsageEvent{
+		ConversationID:   ev.ConversationID,
 		OccurredAt:       ev.Timestamp.UTC().Format(time.RFC3339Nano),
 		Model:            ev.Model,
 		Kind:             ev.Kind,
@@ -283,7 +368,7 @@ func cursorUsageRow(ev cursorusage.UsageEvent) db.CursorUsageEvent {
 func resolveCursorUsageWindow(
 	cfg UsageCursorConfig, loc *time.Location,
 ) (time.Time, time.Time, error) {
-	now := time.Now().In(loc)
+	now := cursorUsageNow().In(loc)
 	if cfg.All {
 		return time.Unix(0, 0).UTC(), now.UTC(), nil
 	}

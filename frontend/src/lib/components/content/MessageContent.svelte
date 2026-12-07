@@ -10,11 +10,13 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
   import { formatMessageForCopy } from "../../utils/copy-message.js";
   import { sessionAncestryMatches } from "../../utils/session-ancestry.js";
   import { messages as messagesStore } from "../../stores/messages.svelte.js";
+  import { modelAliases } from "../../stores/modelAliases.svelte.js";
   import { sessionTiming } from "../../stores/sessionTiming.svelte.js";
   import { liveTick } from "../../stores/liveTick.svelte.js";
   import { generatedErrorMessage, isRemoteConnection } from "../../api/runtime.js";
   import { SessionsService, type ResumeRequest, type ResumeResponse } from "../../api/generated/index";
   import ThinkingBlock from "./ThinkingBlock.svelte";
+  import MessageLinkButton from "./MessageLinkButton.svelte";
   import DocbankMatches from "./DocbankMatches.svelte";
   import ToolBlock from "./ToolBlock.svelte";
   import ParallelGroup from "./ParallelGroup.svelte";
@@ -22,7 +24,7 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
   import MermaidBlock from "./MermaidBlock.svelte";
   import SkillBlock from "./SkillBlock.svelte";
   import { Button, CopyButton } from "@kenn-io/kit-ui";
-  import { ui } from "../../stores/ui.svelte.js";
+  import { ui, type BlockType } from "../../stores/ui.svelte.js";
   import { pins } from "../../stores/pins.svelte.js";
   import { sessions } from "../../stores/sessions.svelte.js";
   import { sync } from "../../stores/sync.svelte.js";
@@ -44,8 +46,9 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
     searchOrdinal?: number;
     compact?: boolean;
     allowMutations?: boolean;
+    revealed?: boolean;
   }
-  let { message, skillMessage, session, isSubagentContext = false, searchOrdinal, compact = false, allowMutations = true }: Props = $props();
+  let { message, skillMessage, session, isSubagentContext = false, searchOrdinal, compact = false, allowMutations = true, revealed = false }: Props = $props();
   /** A skill row holds one opaque body, so read it from the outer envelope. */
   function skillSegments(msg: Message) {
     if (!isSkillInvocationMessage(msg)) return null;
@@ -63,10 +66,13 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
   let hasSearchQuery = $derived(activeSearchOrdinal !== undefined && inSessionSearch.isActive);
   let isUser = $derived(message.role === "user");
   let mainModel = $derived(!isSubagentContext && messagesStore.sessionId === message.session_id
-    ? messagesStore.mainModel : "");
+    ? messagesStore.displayMainModel : "");
+  // Compare and show group names, so two gateway keys for one model do not
+  // mark each other's messages as from another model.
   let offMainModel = $derived.by((): string => {
     if (isUser || !message.model || !mainModel) return "";
-    return message.model !== mainModel ? message.model : "";
+    const model = modelAliases.name(message.model);
+    return model !== mainModel ? model : "";
   });
   let hasContextTokens = $derived(message.has_context_tokens ?? message.context_tokens > 0);
   let hasOutputTokens = $derived(message.has_output_tokens ?? message.output_tokens > 0);
@@ -127,7 +133,8 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
       : m.message_content_code_collapsed();
   }
 
-  let showText = $derived(ui.isBlockVisible(isSkillInvocation ? "system" : isUser ? "user" : "assistant"));
+  function blockVisible(type: BlockType): boolean { return revealed || ui.isBlockVisible(type); }
+  let showText = $derived(blockVisible(isSkillInvocation ? "system" : isUser ? "user" : "assistant"));
   let accentColor = $derived(isSkillInvocation ? "var(--accent-teal)" : isUser ? "var(--role-user-accent)" : "var(--role-assistant-accent)");
   let accentForeground = $derived(isSkillInvocation ? "var(--accent-teal-foreground)" : isUser ? "var(--role-user-accent-foreground)" : "var(--role-assistant-accent-foreground)");
   let roleInk = $derived(isSkillInvocation ? "var(--accent-teal-ink)" : isUser ? "var(--role-user-ink)" : "var(--role-assistant-ink)");
@@ -196,7 +203,8 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
       pinFeedback = generatedErrorMessage(error);
     }
   }
-  let canForkFromMessage = $derived(allowMutations && owningSession?.agent === "claude" &&
+  let canForkFromMessage = $derived(allowMutations && sync.hostSessionActionsAvailable &&
+    owningSession?.agent === "claude" &&
     !(owningSession?.id ?? "").includes("~") && !(sync.readOnly && isRemoteConnection()));
   async function handleForkFromHere() {
     if (!canForkFromMessage) return;
@@ -239,6 +247,7 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
       <PinIcon size="14" strokeWidth="1.8" aria-hidden="true" />
     </button>
     {/if}
+    <MessageLinkButton sessionId={message.session_id} ordinal={message.ordinal} />
     {#if canForkFromMessage}
       <button type="button" class="pin-btn fork-btn" title={m.session_breadcrumb_resume_session()}
         aria-label={m.session_breadcrumb_resume_session()} onclick={handleForkFromHere}>
@@ -255,7 +264,7 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
     </div>
   </div>
   <div class="message-body">
-    {#if attachedSkill && ui.isBlockVisible("system")}
+    {#if attachedSkill && blockVisible("system")}
       <div class="markdown attached-skill">
         <SkillBlock content={attachedSkill.content} name={attachedSkill.label} />
       </div>
@@ -264,7 +273,7 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
       {@const searchKey = activeSearchOrdinal === undefined || segment.type === "tool"
         ? undefined : blockKey(activeSearchOrdinal, segment.type, segmentIndex)}
       {#if segment.type === "thinking"}
-        {#if ui.isBlockVisible("thinking")}
+        {#if blockVisible("thinking")}
           <ThinkingBlock content={segment.content} {searchKey} />
         {/if}
       {:else if segment.type === "tool"}
@@ -272,7 +281,7 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
       {:else if segment.type === "code"}
         {@const codeLabel = segment.label?.trim().toLowerCase()}
         {@const language = segment.label?.trim() ?? ""}
-        {#if ui.isBlockVisible("code")}
+        {#if blockVisible("code")}
           {#if codeLabel === "mermaid" && !hasSearchQuery}
             <MermaidBlock content={segment.content} />
           {:else}
@@ -329,7 +338,7 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
       {/if}
     {/each}
     <DocbankMatches sessionId={message.session_id} ordinal={message.ordinal} />
-    {#if ui.isBlockVisible("tool")}
+    {#if blockVisible("tool")}
       {@const turn = sessionTiming.index.turnByMessage.get(message.id)}
       {@const structuredCalls = message.tool_calls ?? []}
       {#if structuredCalls.length === 1}

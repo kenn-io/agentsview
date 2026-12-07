@@ -60,6 +60,76 @@ func keptActivityBuild(t *testing.T, d *DB, f AnalyticsFilter, q activity.Query,
 
 func clearKeptActivity(d *DB) { d.activityKept.DeleteSlots(func(string) bool { return true }) }
 
+func TestActivityKeptSpawnEdgeChangesLauncher(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	keptActivitySession(t, d, "parent", "project-a", "2026-06-13")
+	keptActivitySession(t, d, "child", "project-b", "2026-06-14")
+	_, err := d.SetSessionExternalParent(ctx, "child", "parent")
+	require.NoError(t, err)
+	q := dayQuery(t, "2026-06-14", "UTC")
+	f := AnalyticsFilter{Timezone: "UTC", Project: "project-a"}
+	assert.Equal(t, 1, keptActivityBuild(t, d, f, q, true).Report.InteractivePeak.Agents)
+	keptActivityBuild(t, d, f, q, false)
+	_, err = d.getWriter().ExecContext(ctx, `UPDATE sessions SET sync_marker = '2020-01-01T00:00:00.000Z' WHERE id = 'child'`)
+	require.NoError(t, err)
+	result, err := d.getWriter().ExecContext(ctx, `INSERT INTO tool_calls (message_id, session_id, tool_name, category, subagent_session_id)
+		SELECT id, 'parent', 'Task', 'Task', 'child' FROM messages WHERE session_id = 'parent' AND ordinal = 0`)
+	require.NoError(t, err)
+	callID, err := result.LastInsertId()
+	require.NoError(t, err)
+	var marker string
+	require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT sync_marker FROM sessions WHERE id = 'child'`).Scan(&marker))
+	assert.Greater(t, marker, "2020-01-01T00:00:00.000Z")
+	assert.Zero(t, keptActivityBuild(t, d, f, q, true).Report.InteractivePeak.Agents)
+	_, err = d.getWriter().ExecContext(ctx, `DELETE FROM tool_calls WHERE id = ?`, callID)
+	require.NoError(t, err)
+	assert.Equal(t, 1, keptActivityBuild(t, d, f, q, true).Report.InteractivePeak.Agents)
+}
+
+func TestActivityKeptHiddenRunEligibility(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	keptActivitySession(t, d, "visible", "project-a", "2026-06-13")
+	q := dayQuery(t, "2026-06-14", "UTC")
+	f := AnalyticsFilter{Timezone: "UTC", Project: "project-a"}
+	revision, err := d.UsageChangeRevision(ctx)
+	require.NoError(t, err)
+	keptActivitySession(t, d, "hidden", "project-b", "2026-06-14")
+	_, err = d.getWriter().ExecContext(ctx, `UPDATE sessions SET relationship_type='subagent' WHERE id='hidden'`)
+	require.NoError(t, err)
+	valid, err := d.keptActivityChangesValid(ctx, revision, []string{"visible"}, []string{"visible"}, f, q)
+	require.NoError(t, err)
+	assert.True(t, valid, "a native subagent is not hidden launcher evidence")
+	_, err = d.SetSessionExternalParent(ctx, "hidden", "visible")
+	require.NoError(t, err)
+	valid, err = d.keptActivityChangesValid(ctx, revision, []string{"visible"}, []string{"visible"}, f, q)
+	require.NoError(t, err)
+	assert.False(t, valid)
+	q.Partial = true
+	valid, err = d.keptActivityChangesValid(ctx, revision, []string{"visible"}, []string{"visible"}, f, q)
+	require.NoError(t, err)
+	assert.True(t, valid)
+	q.Partial = false
+	assert.Equal(t, 1, keptActivityBuild(t, d, f, q, true).Report.InteractivePeak.Agents)
+	keptActivityBuild(t, d, f, q, false)
+	_, err = d.getWriter().ExecContext(ctx, `UPDATE sessions SET parser_parent_session_id='visible' WHERE id='hidden'`)
+	require.NoError(t, err)
+	changed := keptActivityBuild(t, d, f, q, true)
+	assert.Zero(t, changed.Report.InteractivePeak.Agents)
+	clearKeptActivity(d)
+	assert.Equal(t, changed, keptActivityBuild(t, d, f, q, true))
+	_, err = d.getWriter().ExecContext(ctx, `UPDATE sessions SET parser_parent_session_id=NULL WHERE id='hidden'`)
+	require.NoError(t, err)
+	assert.Equal(t, 1, keptActivityBuild(t, d, f, q, true).Report.InteractivePeak.Agents)
+	keptActivityBuild(t, d, f, q, false)
+	require.NoError(t, d.SoftDeleteSession(ctx, "visible"))
+	deleted := keptActivityBuild(t, d, f, q, true)
+	assert.Zero(t, deleted.Report.InteractivePeak.Agents)
+	clearKeptActivity(d)
+	assert.Equal(t, deleted, keptActivityBuild(t, d, f, q, true))
+}
+
 func TestActivityReportKeptReuse(t *testing.T) {
 	d := testDB(t)
 	keptActivitySessionWithClaudePair(t, d, "past", "project-a", "2026-06-14", "past-message", "past-request")
@@ -654,4 +724,104 @@ func TestActivityOngoingUsageLateTerminal(t *testing.T) {
 	require.Equal(t, 1200, got.Report.Totals.OutputTokens)
 	clearKeptActivity(d)
 	require.Equal(t, got, keptActivityBuild(t, d, f, q, true))
+}
+
+func TestActivityKeptInvalidatesOnExternalParentRenameAndRestore(t *testing.T) {
+	ctx := t.Context()
+	d := testDB(t)
+	insertSession(t, d, "parent", "project-a", func(s *Session) {
+		s.Agent = "claude"
+		s.SessionName = new("Initial parent")
+		s.StartedAt = new("2026-06-12T09:00:00Z")
+		s.EndedAt = new("2026-06-12T10:00:00Z")
+	})
+	insertSession(t, d, "child", "project-a", func(s *Session) {
+		s.Agent = "claude"
+		s.RelationshipType = "subagent"
+		s.ParentSessionID = new("parent")
+		s.StartedAt = new("2026-06-14T10:00:00Z")
+		s.EndedAt = new("2026-06-14T10:05:00Z")
+	})
+	seedMessage(t, d, "child", 1, "user", "2026-06-14T10:00:00Z", "")
+	seedMessage(t, d, "child", 2, "assistant", "2026-06-14T10:05:00Z", "opus")
+
+	q := dayQuery(t, "2026-06-14", "UTC")
+	f := AnalyticsFilter{Timezone: "UTC", IncludeSubagents: true, IncludeForks: true}
+
+	first := keptActivityBuild(t, d, f, q, true)
+	require.Len(t, first.Sessions, 1)
+	assert.Equal(t, "Initial parent", first.Sessions[0].Title)
+	keptActivityBuild(t, d, f, q, false)
+
+	require.NoError(t, d.RenameSession(ctx, "parent", new("Updated parent")))
+	renamed := keptActivityBuild(t, d, f, q, true)
+	require.Len(t, renamed.Sessions, 1)
+	assert.Equal(t, "Updated parent", renamed.Sessions[0].Title)
+	keptActivityBuild(t, d, f, q, false)
+
+	require.NoError(t, d.SoftDeleteSession(ctx, "parent"))
+	deleted := keptActivityBuild(t, d, f, q, true)
+	require.Len(t, deleted.Sessions, 1)
+	assert.Equal(t, "project-a", deleted.Sessions[0].Title)
+	keptActivityBuild(t, d, f, q, false)
+
+	_, err := d.RestoreSession(ctx, "parent")
+	require.NoError(t, err)
+	restored := keptActivityBuild(t, d, f, q, true)
+	require.Len(t, restored.Sessions, 1)
+	assert.Equal(t, "Updated parent", restored.Sessions[0].Title)
+	keptActivityBuild(t, d, f, q, false)
+}
+
+func TestActivityKeptInvalidatesThroughSoftDeletedIntermediateSubagent(t *testing.T) {
+	ctx := t.Context()
+	d := testDB(t)
+	insertSession(t, d, "root", "project-a", func(s *Session) {
+		s.Agent = "claude"
+		s.SessionName = new("Root title")
+		s.StartedAt = new("2026-06-11T09:00:00Z")
+		s.EndedAt = new("2026-06-11T10:00:00Z")
+	})
+	insertSession(t, d, "mid", "project-a", func(s *Session) {
+		s.Agent = "claude"
+		s.RelationshipType = "subagent"
+		s.ParentSessionID = new("root")
+		s.SessionName = new("Mid title")
+		s.StartedAt = new("2026-06-12T09:00:00Z")
+		s.EndedAt = new("2026-06-12T10:00:00Z")
+	})
+	require.NoError(t, d.SoftDeleteSession(ctx, "mid"))
+	insertSession(t, d, "leaf", "project-a", func(s *Session) {
+		s.Agent = "claude"
+		s.RelationshipType = "subagent"
+		s.ParentSessionID = new("mid")
+		s.StartedAt = new("2026-06-14T10:00:00Z")
+		s.EndedAt = new("2026-06-14T10:05:00Z")
+	})
+	seedMessage(t, d, "leaf", 1, "user", "2026-06-14T10:00:00Z", "")
+	seedMessage(t, d, "leaf", 2, "assistant", "2026-06-14T10:05:00Z", "opus")
+
+	q := dayQuery(t, "2026-06-14", "UTC")
+	f := AnalyticsFilter{Timezone: "UTC", IncludeSubagents: true, IncludeForks: true}
+
+	first := keptActivityBuild(t, d, f, q, true)
+	require.Len(t, first.Sessions, 1)
+	assert.Equal(t, "Root title", first.Sessions[0].Title)
+	keptActivityBuild(t, d, f, q, false)
+
+	// Renaming the grandparent must invalidate the kept report.
+	require.NoError(t, d.RenameSession(ctx, "root", new("Root renamed")))
+	renamed := keptActivityBuild(t, d, f, q, true)
+	require.Len(t, renamed.Sessions, 1)
+	assert.Equal(t, "Root renamed", renamed.Sessions[0].Title)
+	keptActivityBuild(t, d, f, q, false)
+
+	// Restoring the soft-deleted intermediate must invalidate the kept report
+	// and switch the leaf's inherited title to the restored intermediate.
+	_, err := d.RestoreSession(ctx, "mid")
+	require.NoError(t, err)
+	restored := keptActivityBuild(t, d, f, q, true)
+	require.Len(t, restored.Sessions, 1)
+	assert.Equal(t, "Mid title", restored.Sessions[0].Title)
+	keptActivityBuild(t, d, f, q, false)
 }

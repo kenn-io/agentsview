@@ -24,11 +24,15 @@ func TestVersionReportsArchiveOnly(t *testing.T) {
 	f := newSyncRouteFixture(t)
 	before := serveJSON(t, f.handler, http.MethodGet, "/api/v1/version", nil)
 	require.Equal(t, http.StatusOK, before.Code)
-	assert.False(t, decodeRecorder[VersionInfo](t, before).ArchiveOnly)
+	version := decodeRecorder[VersionInfo](t, before)
+	assert.False(t, version.ArchiveOnly)
+	assert.False(t, version.HostPathsDetached)
+	require.NoError(t, f.db.ClearHostSources(t.Context()))
 	require.NoError(t, f.db.EnableArchiveOnly(t.Context()))
 	after := serveJSON(t, f.handler, http.MethodGet, "/api/v1/version", nil)
 	require.Equal(t, http.StatusOK, after.Code)
 	assert.True(t, decodeRecorder[VersionInfo](t, after).ArchiveOnly)
+	assert.True(t, decodeRecorder[VersionInfo](t, after).HostPathsDetached)
 }
 
 func TestArchiveOnlyRejectsManualSync(t *testing.T) {
@@ -54,7 +58,7 @@ func TestArchiveOnlyRejectsManualSync(t *testing.T) {
 	}))
 	// Source-transfer requests must fail before resolving roots or touching a target.
 	handler := transferServer.Handler()
-	for _, path := range []string{"/api/v1/remote-sync/manifest", "/api/v1/remote-sync/archive", "/api/v1/artifacts/exchange"} {
+	for _, path := range []string{"/api/v1/remote-sync/manifest", "/api/v1/remote-sync/origin-metadata", "/api/v1/remote-sync/archive", "/api/v1/artifacts/exchange"} {
 		response := serveJSON(t, handler, http.MethodPost, path, map[string]any{}, func(r *http.Request) {
 			r.Header.Set("Authorization", "Bearer test-token")
 			remotesync.SetProtocolHeader(r.Header)

@@ -7043,7 +7043,19 @@ agentsview running at http://127.0.0.1:18082
             "agentsview-login-shell-timeout-{stamp}-{}.sh",
             std::process::id()
         ));
-        fs::write(&script_path, "#!/bin/sh\n(sleep 2) &\nsleep 10\n").expect("write shell script");
+        let marker_path = std::env::temp_dir().join(format!(
+            "agentsview-login-shell-timeout-marker-{stamp}-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_file(&marker_path);
+        fs::write(
+            &script_path,
+            format!(
+                "#!/bin/sh\n(sleep 2; touch '{}') &\nsleep 10\n",
+                marker_path.display()
+            ),
+        )
+        .expect("write shell script");
         let mut perms = fs::metadata(&script_path)
             .expect("read shell script metadata")
             .permissions();
@@ -7055,34 +7067,34 @@ agentsview running at http://127.0.0.1:18082
         // for the script we just wrote. Retry a few times on that
         // race so cargo test -j N doesn't flake.
         let mut attempts_left = 5;
-        let (result, elapsed) = loop {
-            let started = Instant::now();
+        let result = loop {
             let result = try_run_login_shell_env(
                 script_path.to_str().expect("script path utf-8"),
                 Duration::from_millis(120),
             );
-            let elapsed = started.elapsed();
             match &result {
                 Err(LoginShellEnvError::Spawn(e)) if e.raw_os_error() == Some(26) => {
                     attempts_left -= 1;
                     if attempts_left == 0 {
-                        break (result, elapsed);
+                        break result;
                     }
                     thread::sleep(Duration::from_millis(50));
                     continue;
                 }
-                _ => break (result, elapsed),
+                _ => break result,
             }
         };
+        let marker_existed = marker_path.exists();
         let _ = fs::remove_file(&script_path);
+        let _ = fs::remove_file(&marker_path);
 
         match result {
             Err(LoginShellEnvError::Timeout { .. }) => {}
             other => panic!("expected Timeout error; got {other:?}"),
         }
         assert!(
-            elapsed < Duration::from_secs(1),
-            "timeout path took too long: {elapsed:?}"
+            !marker_existed,
+            "timeout path waited for backgrounded child instead of returning promptly"
         );
     }
 

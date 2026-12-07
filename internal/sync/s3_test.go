@@ -88,6 +88,7 @@ func TestProcessS3CodexNamespacesIDsBySourceMachine(t *testing.T) {
 		SourceSize:  int64(len(content)),
 		SourceMtime: time.Date(2026, 6, 24, 12, 0, 0, 0, time.UTC).UnixNano(),
 	})
+	t.Cleanup(res.releaseStaged)
 	require.NoError(t, res.err)
 	require.Len(t, res.results, 1)
 
@@ -106,6 +107,43 @@ func TestProcessS3CodexNamespacesIDsBySourceMachine(t *testing.T) {
 	raw, err := database.GetSessionFull(t.Context(), "codex:abc")
 	require.NoError(t, err)
 	assert.Nil(t, raw)
+}
+
+func TestProcessS3UnknownOriginOmitsStartFolder(t *testing.T) {
+	const folder = "/work/project"
+	tests := []struct {
+		name    string
+		agent   parser.AgentType
+		path    string
+		content string
+		machine string
+	}{
+		{"claude", parser.AgentClaude, "s3://bucket/raw/claude/project/remote.jsonl", testjsonl.NewSessionBuilder().AddClaudeUser("2024-01-01T00:00:00Z", "Hello", folder).String(), ""},
+		{"scoped claude", parser.AgentClaude, "s3://bucket/raw/claude/project/remote.jsonl", testjsonl.NewSessionBuilder().AddClaudeUser("2024-01-01T00:00:00Z", "Hello", folder).String(), "central"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			database := openTestDB(t)
+			oldFetch := fetchS3Object
+			t.Cleanup(func() { fetchS3Object = oldFetch })
+			fetchS3Object = func(got string) (io.ReadCloser, error) {
+				if got != tt.path {
+					return nil, missingS3ObjectError()
+				}
+				return io.NopCloser(strings.NewReader(tt.content)), nil
+			}
+			e := &Engine{db: database, machine: "central"}
+			res := e.processFile(t.Context(), parser.DiscoveredFile{Agent: tt.agent, Path: tt.path, Project: "project", Machine: tt.machine, SourceSize: int64(len(tt.content)), SourceMtime: time.Now().UnixNano()})
+			t.Cleanup(res.releaseStaged)
+			require.NoError(t, res.err)
+			require.Len(t, res.results, 1)
+			if tt.machine == "" {
+				assert.Empty(t, res.results[0].Session.StartCwd)
+			} else {
+				assert.Equal(t, folder, res.results[0].Session.StartCwd)
+			}
+		})
+	}
 }
 
 func TestProcessS3CursorNamespacesIDsBySourceMachine(t *testing.T) {
@@ -213,6 +251,7 @@ func TestProcessS3CursorForceParseBypassesUnchangedSourceShortcut(t *testing.T) 
 }
 
 func TestProcessFileS3UnsupportedAgent(t *testing.T) {
+	t.Parallel()
 	e := &Engine{db: openTestDB(t), machine: "central"}
 	res := e.processFile(t.Context(), parser.DiscoveredFile{
 		Agent:       parser.AgentGrok,
@@ -304,6 +343,7 @@ func TestProcessS3CodexForkRetriesUntilParentAvailable(t *testing.T) {
 		SourceSize: int64(len(child)), SourceMtime: mtime,
 	}
 	first := e.processFile(t.Context(), file)
+	t.Cleanup(first.releaseStaged)
 	require.NoError(t, first.err)
 	require.Len(t, first.results, 1)
 	assert.Equal(t, 1, first.deferredCount,
@@ -323,6 +363,7 @@ func TestProcessS3CodexForkRetriesUntilParentAvailable(t *testing.T) {
 	parentAvailable = true
 	fetched = nil
 	second := e.processFile(t.Context(), file)
+	t.Cleanup(second.releaseStaged)
 	require.NoError(t, second.err)
 	require.Len(t, second.results, 1)
 	assert.Zero(t, second.deferredCount)
@@ -413,6 +454,7 @@ func TestProcessS3CodexForkOfRevertedThreadSkipsReplayedPageTurns(t *testing.T) 
 				Agent: parser.AgentCodex, Path: childPath, Machine: "laptop",
 				SourceSize: int64(len(objects[childPath])), SourceMtime: 1,
 			})
+			t.Cleanup(res.releaseStaged)
 			require.NoError(t, res.err)
 			require.Len(t, res.results, 1)
 			assert.Equal(t, tt.wantDeferred, res.deferredCount,
@@ -464,6 +506,7 @@ func TestProcessS3CodexUsesSessionIndex(t *testing.T) {
 		SourceSize:  int64(len(content) + len(index)),
 		SourceMtime: time.Date(2026, 6, 24, 12, 0, 0, 0, time.UTC).UnixNano(),
 	})
+	t.Cleanup(res.releaseStaged)
 
 	require.NoError(t, res.err)
 	require.Len(t, res.results, 1)
@@ -528,6 +571,7 @@ func TestProcessS3CodexChangedSessionIndexTitleBypassesStoredSkip(t *testing.T) 
 		}
 	}
 
+	logs := captureCompressedRolloutLog(t)
 	e := &Engine{db: database, machine: "central"}
 	res := e.processFile(t.Context(), parser.DiscoveredFile{
 		Agent:             parser.AgentCodex,
@@ -537,12 +581,14 @@ func TestProcessS3CodexChangedSessionIndexTitleBypassesStoredSkip(t *testing.T) 
 		SourceMtime:       mtime,
 		SourceFingerprint: "s3:fingerprint:rollout",
 	})
+	t.Cleanup(res.releaseStaged)
 
 	require.NoError(t, res.err)
 	require.False(t, res.skip)
 	require.True(t, fetchedRollout)
 	require.Len(t, res.results, 1)
 	assert.Equal(t, "New title", res.results[0].Session.SessionName)
+	assert.Contains(t, logs.String(), "full parse codex "+path+": session index title changed")
 }
 
 func TestProcessS3CodexStoredSkipCachesSessionIndex(t *testing.T) {
@@ -711,6 +757,7 @@ func TestProcessS3CodexClearedSessionIndexTitleBypassesStoredSkip(t *testing.T) 
 		SourceMtime:       mtime,
 		SourceFingerprint: "s3:fingerprint:rollout",
 	})
+	t.Cleanup(res.releaseStaged)
 
 	require.NoError(t, res.err)
 	require.False(t, res.skip)
@@ -805,7 +852,11 @@ func TestProcessS3ClaudeSubagentPreservesParentLayout(t *testing.T) {
 
 	oldFetch := fetchS3Object
 	t.Cleanup(func() { fetchS3Object = oldFetch })
+	metaPath := strings.TrimSuffix(path, ".jsonl") + ".meta.json"
 	fetchS3Object = func(got string) (io.ReadCloser, error) {
+		if got == metaPath {
+			return nil, missingS3ObjectError()
+		}
 		require.Equal(t, path, got)
 		return io.NopCloser(strings.NewReader(content)), nil
 	}
@@ -1011,7 +1062,11 @@ func TestSyncClaudeS3SubagentTranscriptsEmitsSessionsForForkTombstone(
 		fetchS3Object = oldFetch
 		statClaudeS3Session = oldStat
 	})
+	childMetaPath := strings.TrimSuffix(childPath, ".jsonl") + ".meta.json"
 	fetchS3Object = func(got string) (io.ReadCloser, error) {
+		if got == childMetaPath {
+			return nil, missingS3ObjectError()
+		}
 		require.Equal(t, childPath, got)
 		return io.NopCloser(strings.NewReader(content)), nil
 	}
@@ -1090,7 +1145,11 @@ func TestSyncClaudeS3SubagentTranscriptsContextUsesPrefixedChildProject(
 		fetchS3Object = oldFetch
 		statClaudeS3Session = oldStat
 	})
+	childMetaPath := strings.TrimSuffix(childPath, ".jsonl") + ".meta.json"
 	fetchS3Object = func(got string) (io.ReadCloser, error) {
+		if got == childMetaPath {
+			return nil, missingS3ObjectError()
+		}
 		require.Equal(t, childPath, got)
 		return io.NopCloser(strings.NewReader(content)), nil
 	}
@@ -1169,6 +1228,7 @@ func TestProcessS3CodexRevertPageIsItsOwnSession(t *testing.T) {
 			Agent: parser.AgentCodex, Path: uri, Machine: "laptop",
 			SourceSize: int64(len(objects[uri])), SourceMtime: time.Now().UnixNano(),
 		})
+		t.Cleanup(res.releaseStaged)
 		require.NoError(t, res.err)
 		require.Len(t, res.results, 1)
 		written, _, failed, _ := e.writeBatch([]pendingWrite{{
@@ -1257,6 +1317,7 @@ func TestProcessS3CodexRevertPageUsesThreadIndexTitle(t *testing.T) {
 		SourceMtime:       mtime,
 		SourceFingerprint: "s3:fingerprint:page",
 	})
+	t.Cleanup(res.releaseStaged)
 
 	require.NoError(t, res.err)
 	require.False(t, res.skip, "the thread's renamed title bypasses the stored skip")

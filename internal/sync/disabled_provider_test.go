@@ -15,6 +15,7 @@ import (
 )
 
 func TestDisabledProviderPreservesArchivedSession(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 	root := filepath.Join(t.TempDir(), "gemini")
 	source := filepath.Join(root, "tmp", "chat", "session-existing.json")
@@ -63,6 +64,7 @@ func TestDisabledProviderPreservesArchivedSession(t *testing.T) {
 }
 
 func TestDisabledProviderPreservesArchivedSessionAcrossRebuild(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 	base := t.TempDir()
 	geminiRoot := filepath.Join(base, "gemini")
@@ -107,6 +109,7 @@ func TestDisabledProviderPreservesArchivedSessionAcrossRebuild(t *testing.T) {
 }
 
 func TestDisabledCodebuffPreservesArchivedFreebuffAcrossRebuild(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name            string
 		withContributor bool
@@ -117,6 +120,7 @@ func TestDisabledCodebuffPreservesArchivedFreebuffAcrossRebuild(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			database := dbtest.OpenTestDB(t)
 			codebuffRoot := filepath.Join(t.TempDir(), "manicode")
 			freebuffSource := filepath.Join(

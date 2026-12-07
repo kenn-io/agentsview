@@ -159,7 +159,7 @@ func (e *Engine) PollProviderRootsGrouped(
 			}
 			previous := state.snapshots[key]
 			budget := maxRows - state.rows - staged + len(previous)
-			result, err := scanPollRoots(ctx, state.seed, plan, previous, budget)
+			result, err := scanPollRoots(ctx, state.seed, plan, previous, budget, pollScanMaxChangedPaths)
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return ctxErr
 			}
@@ -277,7 +277,7 @@ func (e *Engine) syncPollScanPaths(ctx context.Context, paths []string) error {
 		if err := ctx.Err(); err != nil {
 			return errors.Join(append(errs, err)...)
 		}
-		if err := e.SyncPathsContext(ctx, page); err != nil {
+		if err := e.syncPathsWithLockContext(ctx, page, false, false, e.lockSync); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -329,11 +329,11 @@ type pollScanResult struct {
 
 // scanPollRoots lists every file the plan covers and compares it with
 // previous. Any entry the scan cannot read, a symbolic link, a platform
-// without change times, more than maxRows files, or more than
-// pollScanMaxChangedPaths changes makes the root ineligible.
+// without change times, more than maxRows files, or more than maxChanged
+// changes makes the root ineligible.
 func scanPollRoots(
 	ctx context.Context, seed maphash.Seed, plan []parser.WatchRoot,
-	previous []pollScanRow, maxRows int,
+	previous []pollScanRow, maxRows, maxChanged int,
 ) (pollScanResult, error) {
 	var result pollScanResult
 	var visit func(dir string, watch parser.WatchRoot) error
@@ -388,8 +388,8 @@ func scanPollRoots(
 			}
 			if i, found := findPollScanRow(previous, row.path); !found ||
 				previous[i].signature != row.signature {
-				if len(result.changed) == pollScanMaxChangedPaths {
-					return fmt.Errorf("%w: more than %d changed files", errPollScanIneligible, pollScanMaxChangedPaths)
+				if len(result.changed) == maxChanged {
+					return fmt.Errorf("%w: more than %d changed files", errPollScanIneligible, maxChanged)
 				}
 				result.changed = append(result.changed, path)
 			}

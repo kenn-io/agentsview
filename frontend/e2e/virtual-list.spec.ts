@@ -24,7 +24,7 @@ const sessions = createMockSessions(TOTAL_SESSIONS, "session", (i) =>
 
 const deepSessions = createMockSessions(DEEP_SESSIONS, "deep-session", () => "deep");
 
-const tinySessions = [sessions[0]];
+const tinySessions = sessions.slice(0, 1);
 
 test.describe("Virtual list behavior", () => {
   let sp: SessionsPage;
@@ -108,7 +108,7 @@ test.describe("Virtual list behavior", () => {
     await scrollListTo(sp.sessionListScroll, "middle");
 
     await expect(
-      sp.page.getByRole("button", {
+      sp.page.getByRole("link", {
         name: new RegExp(`Hello from deep-session ${MIDDLE_INDEX}`, "i"),
       }),
     ).toBeVisible({ timeout: 10_000 });
@@ -123,7 +123,7 @@ test.describe("Virtual list behavior", () => {
     await scrollListTo(sp.sessionListScroll, "bottom");
 
     await expect(
-      sp.page.getByRole("button", {
+      sp.page.getByRole("link", {
         name: new RegExp(`Hello from deep-session ${LAST_INDEX}`, "i"),
       }),
     ).toBeVisible({ timeout: 10_000 });

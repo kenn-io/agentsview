@@ -77,7 +77,7 @@
       unavailableReason = null;
       loadError = null;
       updateElapsed(next);
-      if (next.setup?.enabled !== false && next.setup?.action !== "turn-on" && (withGenerations || (wasRunning && !next.running))) {
+      if (next.setup?.enabled !== false && !next.setup?.busy && next.setup?.action !== "turn-on" && (withGenerations || (wasRunning && !next.running))) {
         activePollsSinceGenerations = 0;
         await refreshGenerations();
       }
@@ -107,7 +107,7 @@
   async function refreshGenerations(): Promise<void> {
     const signal = generationsRead.begin();
     try {
-      const res = await EmbeddingsService.getApiV1EmbeddingsGenerations({}, { signal });
+      const res = await EmbeddingsService.getApiV1EmbeddingsGenerations({ omit_search_endpoint: true }, { signal });
       if (disposed || !generationsRead.isCurrent(signal)) return;
       generations = res.generations ?? [];
     } finally {

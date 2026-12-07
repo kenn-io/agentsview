@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/kept"
 	"go.kenn.io/agentsview/internal/readbase"
+	"golang.org/x/sync/semaphore"
 )
 
 // Store wraps a PostgreSQL connection for read-only session
@@ -43,11 +44,15 @@ type Store struct {
 // storeRuntime is shared by the owning store and its borrowed read views.
 // Views never copy locks or start detached work with their transaction.
 type storeRuntime struct {
-	searchKept         kept.Memo[pgSearchEntry]
-	activityKept       kept.Memo[pgActivityKept]
-	activityInputs     kept.Memo[pgActivityInputs]
-	frustrationMarkers db.FrustrationMarkerMemo
-	frustrationFill    frustrationFillState
+	searchKept           kept.Memo[pgSearchEntry]
+	activityKept         kept.Memo[pgActivityKept]
+	activityInputs       kept.Memo[pgActivityInputs]
+	frustrationMarkers   db.FrustrationMarkerMemo
+	frustrationFill      frustrationFillState
+	frustrationSaves     frustrationSaveQueue
+	serveMaintenance     serveMaintenanceState
+	frustrationScansOnce sync.Once
+	frustrationScans     *semaphore.Weighted
 
 	cursorMu     sync.RWMutex
 	cursorSecret []byte
@@ -90,6 +95,16 @@ type storeRuntime struct {
 	vectorMu                  sync.RWMutex
 	vectorSearcher            db.VectorSearcher
 	semanticUnavailableReason string
+}
+
+type frustrationSaveQueue struct {
+	mu      sync.Mutex
+	ctx     context.Context
+	cancel  context.CancelFunc
+	closed  bool
+	running bool
+	jobs    chan frustrationCountSave
+	wg      sync.WaitGroup
 }
 
 // pgSessionBaseCols is the column list for PG session queries that do not
@@ -173,6 +188,13 @@ func scanPGSession(
 func scanPGSessionWithSource(
 	rs interface{ Scan(...any) error }, includeSource bool,
 ) (db.Session, error) {
+	s, _, err := scanPGSessionWithExtras(rs, includeSource)
+	return s, err
+}
+
+func scanPGSessionWithExtras(
+	rs interface{ Scan(...any) error }, includeSource bool, extraDest ...any,
+) (db.Session, string, error) {
 	var s db.Session
 	var createdAt *time.Time
 	var startedAt, endedAt, deletedAt *time.Time
@@ -212,9 +234,10 @@ func scanPGSessionWithSource(
 	if includeSource {
 		targets = append(targets, &s.FilePath)
 	}
+	targets = append(targets, extraDest...)
 	err := rs.Scan(targets...)
 	if err != nil {
-		return s, err
+		return s, "", err
 	}
 	s.PRLinks = db.DecodePRLinks(prLinks)
 	if createdAt != nil {
@@ -232,7 +255,7 @@ func scanPGSessionWithSource(
 		str := FormatISO8601(*deletedAt)
 		s.DeletedAt = &str
 	}
-	return s, nil
+	return s, prLinks, nil
 }
 
 func (s *Store) FindSessionIDsByPartial(
@@ -482,6 +505,7 @@ func (s *Store) GetSidebarSessionIndex(
 ) (db.SidebarSessionIndex, error) {
 	f.IncludeChildren = true
 	f.IncludeOrphans = true
+	f.SidebarTree = true
 
 	if f.Limit > 0 || f.Cursor != "" || f.Starred {
 		return s.getSidebarSessionIndexPage(ctx, f)
@@ -1227,4 +1251,35 @@ func (s *Store) GetBranches(
 
 func (s *Store) GetMatchingMachineIDs(ctx context.Context, candidates []string) ([]string, error) {
 	return db.MatchingMachineIDs(ctx, s.pg, db.PostgresQueryDialect(), candidates)
+}
+
+// GetSessionTreeMarker reads the parent and direct children in one query.
+func (s *Store) GetSessionTreeMarker(ctx context.Context, id string) (db.SessionTreeSnapshot, error) {
+	rows, err := s.pg.QueryContext(ctx, "SELECT id, "+sessionVersionColumns+" FROM sessions WHERE id = $1 OR (parent_session_id = $1 AND deleted_at IS NULL)", id)
+	if err != nil {
+		return db.SessionTreeSnapshot{}, err
+	}
+	defer rows.Close()
+	var parent *db.SessionTreeEntry
+	var children []db.SessionTreeEntry
+	for rows.Next() {
+		var e db.SessionTreeEntry
+		var v sessionVersionRow
+		if err := rows.Scan(append([]any{&e.ID}, v.fields()...)...); err != nil {
+			return db.SessionTreeSnapshot{}, err
+		}
+		e.Count, e.Version = v.count, v.version()
+		if e.ID == id {
+			parent = &e
+		} else {
+			children = append(children, e)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return db.SessionTreeSnapshot{}, err
+	}
+	if parent == nil {
+		return db.SessionTreeSnapshot{}, errors.New("session not found")
+	}
+	return db.NewSessionTreeSnapshot(append([]db.SessionTreeEntry{*parent}, children...))
 }

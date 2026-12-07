@@ -84,6 +84,10 @@ BEGIN
 END;`
 
 func ensureConversationSchemaLocked(ctx context.Context, w *writerHandle) error {
+	return ensureConversationSchemaOptionsLocked(ctx, w, false, false)
+}
+
+func ensureConversationSchemaOptionsLocked(ctx context.Context, w *writerHandle, deferBackfills, usageOnly bool) error {
 	tx, err := w.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -92,14 +96,41 @@ func ensureConversationSchemaLocked(ctx context.Context, w *writerHandle) error 
 	if _, err := tx.ExecContext(ctx, conversationSchemaSQL); err != nil {
 		return fmt.Errorf("creating conversation export state: %w", err)
 	}
-	if err := ensureConversationVisibleSchema(ctx, tx); err != nil {
+	if err := ensureConversationVisibleSchema(ctx, tx, deferBackfills, usageOnly); err != nil {
 		return err
 	}
-	if err := ensureConversationUsageSchema(ctx, tx); err != nil {
+	if err := ensureConversationUsageSchema(ctx, tx, deferBackfills); err != nil {
 		return err
 	}
-	if err := ensureConversationToolSchema(ctx, tx); err != nil {
+	if err := ensureConversationToolSchema(ctx, tx, deferBackfills); err != nil {
 		return err
+	}
+	return tx.Commit()
+}
+
+func runDeferredConversationBackfillsLocked(ctx context.Context, w *writerHandle, usageOnly bool) error {
+	tx, err := w.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := drainPendingConversationVisibleBackfillTx(ctx, tx, usageOnly); err != nil {
+		return err
+	}
+	if err := drainPendingConversationUsageKeyBackfillTx(ctx, tx); err != nil {
+		return err
+	}
+	if err := backfillUsageSessionChangesTx(ctx, tx); err != nil {
+		return err
+	}
+	active, err := conversationExportActiveTx(contextTransaction{ctx: ctx, tx: tx})
+	if err != nil {
+		return err
+	}
+	if active {
+		if err := journalConversationToolSessionsTx(ctx, tx); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }
@@ -122,13 +153,34 @@ func (db *DB) ConversationExportActive(ctx context.Context) (bool, error) {
 	return active, err
 }
 
+// SetConversationBuildStartedForTest observes a cold build inside its transaction.
+// Call before starting builds.
+func (db *DB) SetConversationBuildStartedForTest(started func()) {
+	db.conversationTestHook = started
+}
+
 // EnsureConversationExportInitialized builds the message projection from the
 // stored archive the first time an export needs it, and reports whether this
 // call did so. Later writes maintain the projection in their own transactions.
 func (db *DB) EnsureConversationExportInitialized(ctx context.Context) (bool, error) {
+	// ready reports a built index with no visible backfill pending.
+	ready := func() (bool, error) {
+		active, err := db.ConversationExportActive(ctx)
+		if err != nil || !active {
+			return false, err
+		}
+		pending, err := conversationVisiblePending(ctx, db.getReader())
+		return !pending, err
+	}
+	if ok, err := ready(); err != nil || ok {
+		return false, err
+	}
 	db.mu.Lock()
 	defer db.mu.Unlock()
 	if db.writerClosed.Load() {
+		if ok, err := ready(); err != nil || ok {
+			return false, err
+		}
 		return false, ErrWriterClosed
 	}
 	tx, err := db.getWriter().BeginTx(ctx, nil)
@@ -136,8 +188,16 @@ func (db *DB) EnsureConversationExportInitialized(ctx context.Context) (bool, er
 		return false, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if active, err := conversationExportActiveTx(contextTransaction{ctx: ctx, tx: tx}); err != nil || active {
+	if active, err := conversationExportActiveTx(contextTransaction{ctx: ctx, tx: tx}); err != nil {
 		return false, err
+	} else if active {
+		if err := drainPendingConversationVisibleBackfillTx(ctx, tx, db.usageOnlyStorage()); err != nil {
+			return false, err
+		}
+		return false, tx.Commit()
+	}
+	if db.conversationTestHook != nil {
+		db.conversationTestHook()
 	}
 	if err := initializeConversationExportTx(ctx, tx, db.usageOnlyStorage()); err != nil {
 		return false, err
@@ -148,7 +208,7 @@ func (db *DB) EnsureConversationExportInitialized(ctx context.Context) (bool, er
 // initializeConversationExportTx projects every stored message once and marks
 // the archive active, so later writes maintain the projection themselves.
 func initializeConversationExportTx(ctx context.Context, tx *sql.Tx, usageOnly bool) error {
-	if err := refreshConversationMessagesFromArchiveTx(ctx, tx, "1=1"); err != nil {
+	if err := refreshConversationMessagesFromArchiveTx(ctx, tx, conversationArchiveFilter(usageOnly)); err != nil {
 		return err
 	}
 	if err := applyConversationPolicyGapsTx(ctx, tx, "1=1"); err != nil {
@@ -178,6 +238,13 @@ func initializeConversationExportTx(ctx context.Context, tx *sql.Tx, usageOnly b
 	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO archive_metadata(key,value) VALUES (?,'1')`, conversationExportInitializedKey)
 	return err
+}
+
+func conversationArchiveFilter(usageOnly bool) string {
+	if usageOnly {
+		return `NOT (role='user' AND content='' AND source_uuid='' AND COALESCE(model,'')='' AND (source_type='usage_reply_boundary' OR COALESCE(timestamp,'')=''))`
+	}
+	return "1=1"
 }
 
 // A session written under usage policy keeps its gap until a full rewrite,

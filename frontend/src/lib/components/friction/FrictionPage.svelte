@@ -1,11 +1,14 @@
 <script lang="ts">
   import { onDestroy, onMount, untrack } from "svelte";
-  import { Button, Card, EmptyState, IconButton, Typeahead } from "@kenn-io/kit-ui";
+  import { Button, Card, EmptyState, IconButton, overlayScrollbars, Typeahead } from "@kenn-io/kit-ui";
   import { formatDateTime, m } from "../../i18n/index.js";
   import { ChevronLeftIcon, ChevronRightIcon, CircleCheckIcon, LogsIcon } from "../../icons.js";
   import { friction } from "../../stores/friction.svelte.js";
   import { router } from "../../stores/router.svelte.js";
+  import { settings } from "../../stores/settings.svelte.js";
   import { sync } from "../../stores/sync.svelte.js";
+  import { getServerUrl, SERVER_URL_CHANGE_EVENT, SERVER_URL_KEY } from "../../api/runtime.js";
+  import RestartAction from "../settings/RestartAction.svelte";
   import RefreshControl from "../shared/RefreshControl.svelte";
   import FrictionHeadline from "./FrictionHeadline.svelte";
   import FrictionMarkdownPanel from "./FrictionMarkdownPanel.svelte";
@@ -39,6 +42,30 @@
   const canFile = $derived(buildAllowed && friction.kataReady);
   // A pause only matters where the server files patterns automatically.
   const autoFile = $derived(sync.serverVersion?.friction_auto_file === true);
+  // The server can save friction_enabled and restart itself into it.
+  const canEnable = $derived(sync.serverVersion?.friction_can_enable === true);
+  let selectedServer = $state(getServerUrl());
+  const turningOn = $derived(settings.frictionEnableServer === selectedServer);
+  let turnOnError = $state<string | null>(null);
+  const turnOnBusy = $derived(turningOn && (settings.saving || settings.restarting));
+  // A refused or lost restart, or a server that turned out unable to
+  // restart, hands over to the shared restart controls.
+  const turnOnStalled = $derived(
+    turningOn && !settings.saving && !settings.restarting && (settings.restartFailed || !settings.restartSupported),
+  );
+
+  // A successful restart reloads the page, which then shows the empty list.
+  async function turnOn() {
+    const server = getServerUrl();
+    settings.frictionEnableServer = server;
+    turnOnError = null;
+    if (await settings.save({ friction_enabled: true })) {
+      await settings.restartDaemon(server);
+    } else {
+      settings.frictionEnableServer = null;
+      turnOnError = settings.saveError;
+    }
+  }
   let kataChecked = false;
   $effect(() => {
     if (buildAllowed && !kataChecked) {
@@ -53,9 +80,9 @@
   // one EmptyState, centered across the page like Pinned's instead
   // of inside the left-aligned digest column.
   const listMissing = $derived(
-    friction.errors.dates
+    turningOn || (friction.errors.dates
       ? frictionUnreadable
-      : !friction.loading.dates && friction.dates.length === 0,
+      : !friction.loading.dates && friction.dates.length === 0),
   );
   // Backend reasons arrive lowercase; set them as a sentence.
   const datesErrorSentence = $derived(
@@ -111,6 +138,14 @@
 
   onMount(() => {
     void friction.load(initialDate);
+    const updateServer = () => (selectedServer = getServerUrl());
+    window.addEventListener(SERVER_URL_CHANGE_EVENT, updateServer);
+    const onStorage = (e: StorageEvent) => { if (e.key === SERVER_URL_KEY) updateServer(); };
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener(SERVER_URL_CHANGE_EVENT, updateServer);
+      window.removeEventListener("storage", onStorage);
+    };
   });
 
   onDestroy(() => {
@@ -170,7 +205,12 @@
     />
   </header>
 
-  <main class="content" class:content--missing={listMissing} aria-busy={busy}>
+  <main
+    class="content"
+    class:content--missing={listMissing}
+    aria-busy={busy}
+    {@attach overlayScrollbars({ axis: "y" })}
+  >
     {#if friction.lastBuildWritten !== null}
       <div class="build-status" role="status">
         {friction.lastBuildWritten > 0
@@ -184,7 +224,7 @@
       </div>
     {/if}
 
-    {#if friction.errors.dates && frictionUnreadable}
+    {#if !turningOn && friction.errors.dates && frictionUnreadable}
       <EmptyState
         align="top"
         role="status"
@@ -196,7 +236,7 @@
         {/snippet}
         <Button size="sm" label={m.friction_retry()} onclick={refresh} />
       </EmptyState>
-    {:else if friction.errors.dates}
+    {:else if !turningOn && friction.errors.dates}
       <Card level="default" padding="none" class="state-panel">
         <div class="state-panel-alert" role="alert">
           <strong>{m.friction_load_error()}</strong>
@@ -204,8 +244,8 @@
           <Button size="sm" label={m.friction_retry()} onclick={refresh} />
         </div>
       </Card>
-    {:else if !friction.loading.dates && friction.dates.length === 0}
-      {#if frictionAvailable}
+    {:else if turningOn || (!friction.loading.dates && friction.dates.length === 0)}
+      {#if frictionAvailable && !turningOn}
         <EmptyState
           align="top"
           title={m.friction_empty_title()}
@@ -219,11 +259,30 @@
         <EmptyState
           align="top"
           title={m.friction_disabled_title()}
-          description={m.friction_disabled_hint()}
+          description={canEnable || turningOn
+            ? m.friction_enable_hint()
+            : sync.serverVersion
+              ? m.friction_disabled_hint()
+              : undefined}
         >
           {#snippet icon()}
             <LogsIcon size="24" strokeWidth="1.75" />
           {/snippet}
+          {#if canEnable || turningOn}
+            {#if turnOnStalled}
+              <RestartAction notice="" recoverySteps={false} />
+            {:else}
+              <Button
+                size="sm"
+                label={turnOnBusy ? m.settings_restart_restarting() : m.friction_turn_on()}
+                disabled={turnOnBusy || settings.saving}
+                onclick={() => void turnOn()}
+              />
+            {/if}
+            {#if turnOnError}
+              <p class="build-status error" role="alert">{turnOnError}</p>
+            {/if}
+          {/if}
         </EmptyState>
       {/if}
     {:else if friction.errors.digest}

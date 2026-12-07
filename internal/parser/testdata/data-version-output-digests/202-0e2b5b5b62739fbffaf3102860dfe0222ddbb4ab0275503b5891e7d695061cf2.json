@@ -1,0 +1,10 @@
+{
+  "version": 202,
+  "digest": "0e2b5b5b62739fbffaf3102860dfe0222ddbb4ab0275503b5891e7d695061cf2",
+  "providers": {
+    "codex": {
+      "2025/01/01/rollout-2025-01-01T00-00-00-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.jsonl": "fb9f69308c445f70d8ce1edb3bfb4a02c2a51d5c23ae830a8f1354b35fcf9fce",
+      "experiment/case/.codex-run-v1-fixture/sessions/2026/01/01/rollout-2026-01-01T10-00-00-77777777-7777-4777-8777-777777777777.jsonl": "275b260de063c554d8e1ded9d548b4a091e3e2689f11085c8647a259f42a3ddc"
+    }
+  }
+}

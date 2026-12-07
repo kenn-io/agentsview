@@ -64,7 +64,15 @@ func (e *Engine) RunFirstImport(ctx context.Context, onProgress ProgressFunc) (S
 func (e *Engine) emitFirstImportRefreshes(ctx context.Context, refresh <-chan struct{}, done chan<- struct{}) {
 	defer close(done)
 	var lastRefresh time.Time
-	for range refresh {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case _, ok := <-refresh:
+			if !ok {
+				return
+			}
+		}
 		if delay := time.Until(lastRefresh.Add(time.Second)); delay > 0 {
 			timer := time.NewTimer(delay)
 			select {
@@ -73,6 +81,9 @@ func (e *Engine) emitFirstImportRefreshes(ctx context.Context, refresh <-chan st
 				return
 			case <-timer.C:
 			}
+		}
+		if ctx.Err() != nil {
+			return
 		}
 		e.emit("sessions")
 		lastRefresh = time.Now()
@@ -97,7 +108,7 @@ func (e *Engine) firstImportSelect(ctx context.Context, files []parser.Discovere
 	}
 	err := e.forEachFirstImportDBFile(ctx, scope, func(file parser.DiscoveredFile) {
 		candidates = append(candidates, firstImportCandidate{firstImportSource{file.Agent, file.Path}, max(file.ProviderSource.DiscoveryMTimeNS, 0)})
-	})
+	}, nil)
 	if err != nil {
 		return err
 	}
@@ -124,7 +135,7 @@ func (e *Engine) firstImportSelect(ctx context.Context, files []parser.Discovere
 	return nil
 }
 
-func (e *Engine) forEachFirstImportDBFile(ctx context.Context, scope *rootSyncScope, visit func(parser.DiscoveredFile)) error {
+func (e *Engine) forEachFirstImportDBFile(ctx context.Context, scope *rootSyncScope, visit func(parser.DiscoveredFile), done func(parser.AgentType, error)) error {
 	for _, agent := range []parser.AgentType{parser.AgentWarp, parser.AgentForge, parser.AgentPiebald, parser.AgentZCode, parser.AgentGoose, parser.AgentCrush} {
 		var roots []string
 		for _, root := range e.sources().agentDirs[agent] {
@@ -141,10 +152,14 @@ func (e *Engine) forEachFirstImportDBFile(ctx context.Context, scope *rootSyncSc
 		if !ok || provider.Capabilities().Source.StreamingDiscovery != parser.CapabilitySupported {
 			continue
 		}
-		if err := discoverer.DiscoverEach(ctx, func(source parser.SourceRef) error {
+		err := discoverer.DiscoverEach(ctx, func(source parser.SourceRef) error {
 			visit(parser.DiscoveredFile{Agent: agent, Path: providerDiscoveredPath(source), ProviderSource: &source, ProviderProcess: true})
 			return ctx.Err()
-		}); err != nil {
+		})
+		if done != nil {
+			done(agent, err)
+		}
+		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}

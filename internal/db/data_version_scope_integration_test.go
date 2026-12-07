@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"encoding/json/jsontext"
 	"fmt"
+	"image/color"
 	"os"
 	"path/filepath"
 	"testing"
@@ -60,7 +61,7 @@ func TestImageTextCompatibilityUpgradeKeepsStrippedImagesRemoved(t *testing.T) {
 	}))
 	path := database.Path()
 	require.NoError(t, database.Close())
-	_, full, err := db.ArchiveResyncState(ctx, path)
+	_, full, _, err := db.ArchiveResyncState(ctx, path)
 	require.NoError(t, err)
 	require.False(t, full)
 	database, err = db.OpenIsolated(ctx, path)
@@ -142,7 +143,7 @@ func TestSimulatedScopedUpgradeReparsesUnchangedFreebuffSource(t *testing.T) {
 	require.NoError(t, database.Close())
 	database, err = db.OpenIsolated(t.Context(), path)
 	require.NoError(t, err)
-	needsSync, _, err := db.ArchiveResyncState(t.Context(), path)
+	needsSync, _, _, err := db.ArchiveResyncState(t.Context(), path)
 	require.NoError(t, err)
 	require.True(t, needsSync)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
@@ -154,7 +155,7 @@ func TestSimulatedScopedUpgradeReparsesUnchangedFreebuffSource(t *testing.T) {
 	assert.Equal(t, 1, stats.Synced)
 	assert.Equal(t, 1, stats.Skipped)
 	assert.Equal(t, 1, stats.Failed)
-	needsSync, _, err = db.ArchiveResyncState(t.Context(), path)
+	needsSync, _, _, err = db.ArchiveResyncState(t.Context(), path)
 	require.NoError(t, err)
 	assert.False(t, needsSync)
 	assert.Equal(t, source, database.GetSessionFilePath(t.Context(), id))
@@ -378,7 +379,103 @@ func TestGrokUpgradePreservesParserRelationship(t *testing.T) {
 	assert.Equal(t, "subagent", relationship)
 }
 
+func TestClaudeRecordedForkUpgradeLinksParentInPlace(t *testing.T) {
+	assert.Equal(t, []parser.AgentType{parser.AgentClaude}, db.ScopedDataVersionProviders(193, 194))
+	version := db.CurrentDataVersion()
+	t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: db.ScopedDataVersionProviders(193, 194)}))
+	database := dbtest.OpenTestDB(t)
+	root := t.TempDir()
+	const origID = "c0000000-0000-4000-8000-000000000193"
+	const forkID = "c0000000-0000-4000-8000-000000001193"
+	line := func(kind, uuid, parent, text string) string {
+		return testjsonl.ClaudeEntryJSON(kind, text, "2026-11-27T12:00:00Z", uuid, parent, "/work")
+	}
+	// The fork replays the original's post-compaction chain from c1,
+	// which is not the original's root.
+	orig := line("user", "u1", "", "first") + "\n" +
+		line("assistant", "a1", "u1", "first answer") + "\n" +
+		line("user", "c1", "", "summary") + "\n" +
+		line("assistant", "a2", "c1", "summary answer") + "\n"
+	fork := `{"type":"derived-from","v":1,"sessionId":"` + forkID + `","sessions":[{"type":"claude_code_session","id":"` + origID + `","via":"fork"}]}` + "\n" +
+		line("user", "c1", "", "summary") + "\n" +
+		line("assistant", "a2", "c1", "summary answer") + "\n" +
+		line("user", "f1", "a2", "fork question") + "\n" +
+		line("assistant", "f2", "f1", "fork answer") + "\n"
+	forkSource := filepath.Join(root, "project", forkID+".jsonl")
+	dbtest.WriteTestFile(t, filepath.Join(root, "project", origID+".jsonl"), []byte(orig))
+	dbtest.WriteTestFile(t, forkSource, []byte(fork))
+	cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}}
+	engine := sync.NewEngine(t.Context(), database, cfg)
+	require.Equal(t, 2, engine.SyncAll(t.Context(), nil).Synced)
+	engine.Close()
+	// Model the archive the previous parser wrote: the fork unlinked.
+	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(t.Context(), "UPDATE sessions SET parent_session_id=NULL, relationship_type='' WHERE id=?", forkID); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(t.Context(), fmt.Sprintf("UPDATE sessions SET data_version=%d; PRAGMA user_version=%d", version-1, version-1))
+		return err
+	}))
+	path := database.Path()
+	require.NoError(t, database.Close())
+	database, err := db.OpenIsolated(t.Context(), path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	assert.False(t, database.NeedsResync(), "Claude upgrade must reparse in place")
+	engine = sync.NewEngine(t.Context(), database, cfg)
+	t.Cleanup(engine.Close)
+	require.Equal(t, 2, engine.SyncAll(t.Context(), nil).Synced)
+	session, err := database.GetSessionFull(t.Context(), forkID)
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	require.NotNil(t, session.ParentSessionID)
+	assert.Equal(t, origID, *session.ParentSessionID)
+	assert.Equal(t, "continuation", session.RelationshipType)
+	assert.Equal(t, forkSource, database.GetSessionFilePath(t.Context(), forkID))
+	var count int
+	require.NoError(t, database.Reader().QueryRow(t.Context(), "SELECT count(*) FROM sessions").Scan(&count))
+	assert.Equal(t, 2, count)
+}
+
 func TestScopedUpgradeWaitsForAuthoritativeFullPass(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		version, marker int
+		wantResync      bool
+		emptyCurrent    bool
+	}{
+		{"full rebuild with marker", 133, 133, true, false},
+		{"unpromoted version 188", 188, 0, true, false}, // Version 189 reparses Claude sessions.
+		{"unpromoted version 204", 204, 0, true, false},
+		{"unpromoted version 208", db.CurrentDataVersion() - 1, 0, true, false}, // Version 209 reparses Codex-family sessions with token_usage_record.
+		{"unpromoted empty scope", db.CurrentDataVersion() - 1, 0, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.emptyCurrent {
+				t.Cleanup(db.InstallDataVersionScopesForTest(
+					map[int][]parser.AgentType{db.CurrentDataVersion(): {}},
+				))
+			}
+			database := dbtest.OpenTestDB(t)
+			path := database.Path()
+			require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+				if _, err := tx.ExecContext(t.Context(), fmt.Sprintf("PRAGMA user_version = %d", tc.version)); err != nil {
+					return err
+				}
+				if tc.marker > 0 {
+					_, err := tx.ExecContext(t.Context(), "INSERT INTO stats(key, value) VALUES ('scoped_upgrade_pending', ?)", tc.marker)
+					return err
+				}
+				return nil
+			}))
+			require.NoError(t, database.Close())
+			reader, err := db.OpenReadOnly(t.Context(), path)
+			require.NoError(t, err)
+			defer reader.Close()
+			assert.Equal(t, tc.wantResync, reader.NeedsResync())
+			assert.False(t, reader.ScopedUpgradeReadable())
+		})
+	}
 	version := db.CurrentDataVersion()
 	t.Cleanup(db.InstallDataVersionScopesForTest(
 		map[int][]parser.AgentType{version: {parser.AgentCodebuff}},
@@ -397,11 +494,12 @@ func TestScopedUpgradeWaitsForAuthoritativeFullPass(t *testing.T) {
 
 	waiting := func() (startup, coldRead bool) {
 		t.Helper()
-		startup, _, err := db.ArchiveResyncState(t.Context(), path)
+		startup, _, _, err := db.ArchiveResyncState(t.Context(), path)
 		require.NoError(t, err)
 		reader, err := db.OpenReadOnly(t.Context(), path)
 		require.NoError(t, err)
 		defer func() { require.NoError(t, reader.Close()) }()
+		assert.Equal(t, startup, reader.ScopedUpgradeReadable())
 		return startup, reader.NeedsResync()
 	}
 	startup, coldRead := waiting()
@@ -497,7 +595,7 @@ func TestCodexGitBranchUpgradeReparsesCodexInPlace(t *testing.T) {
 	database, err := db.OpenIsolated(ctx, path)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
-	needsSync, fullRebuild, err := db.ArchiveResyncState(ctx, path)
+	needsSync, fullRebuild, _, err := db.ArchiveResyncState(ctx, path)
 	require.NoError(t, err)
 	assert.True(t, needsSync)
 	assert.False(t, fullRebuild, "the Codex branch upgrade must not rebuild the archive")
@@ -507,7 +605,7 @@ func TestCodexGitBranchUpgradeReparsesCodexInPlace(t *testing.T) {
 	engine = sync.NewEngine(ctx, database, cfg)
 	t.Cleanup(engine.Close)
 	assert.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
-	needsSync, _, err = db.ArchiveResyncState(ctx, path)
+	needsSync, _, _, err = db.ArchiveResyncState(ctx, path)
 	require.NoError(t, err)
 	assert.False(t, needsSync)
 	codex, err := database.GetSessionFull(ctx, "codex:"+codexID)
@@ -587,7 +685,7 @@ func TestCodexParentInventoryUpgradeRepairsUnchangedForks(t *testing.T) {
 			database, err = db.OpenIsolated(ctx, path)
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, database.Close()) })
-			needsSync, fullRebuild, err := db.ArchiveResyncState(ctx, path)
+			needsSync, fullRebuild, _, err := db.ArchiveResyncState(ctx, path)
 			require.NoError(t, err)
 			require.True(t, needsSync)
 			require.False(t, fullRebuild)
@@ -618,7 +716,7 @@ func TestCodexParentInventoryUpgradeRepairsUnchangedForks(t *testing.T) {
 			assert.Equal(t, messages[0].ID, pins[0].MessageID)
 			assert.Equal(t, &note, pins[0].Note)
 			assert.Equal(t, &messages[0].Content, pins[0].Content)
-			needsSync, _, err = db.ArchiveResyncState(ctx, path)
+			needsSync, _, _, err = db.ArchiveResyncState(ctx, path)
 			require.NoError(t, err)
 			assert.False(t, needsSync)
 		})
@@ -665,7 +763,7 @@ func TestCodexServiceTierUpgradeReparsesCodexInPlace(t *testing.T) {
 	database, err = db.OpenIsolated(ctx, path)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
-	needsSync, fullRebuild, err := db.ArchiveResyncState(ctx, path)
+	needsSync, fullRebuild, _, err := db.ArchiveResyncState(ctx, path)
 	require.NoError(t, err)
 	assert.True(t, needsSync)
 	assert.False(t, fullRebuild)
@@ -681,7 +779,7 @@ func TestCodexServiceTierUpgradeReparsesCodexInPlace(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, messages, 1)
 	assert.Equal(t, pricing.OpenAIPriorityProviderID, messages[0].ProviderID)
-	needsSync, _, err = db.ArchiveResyncState(ctx, path)
+	needsSync, _, _, err = db.ArchiveResyncState(ctx, path)
 	require.NoError(t, err)
 	assert.False(t, needsSync)
 }
@@ -979,7 +1077,7 @@ func TestCodexRepositoryUpgradeRepairsExistingIdentity(t *testing.T) {
 			database, err = db.OpenIsolated(ctx, path)
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, database.Close()) })
-			needsSync, fullRebuild, err := db.ArchiveResyncState(ctx, path)
+			needsSync, fullRebuild, _, err := db.ArchiveResyncState(ctx, path)
 			require.NoError(t, err)
 			assert.True(t, needsSync)
 			assert.Equal(t, tc.fullRebuild, fullRebuild)
@@ -1094,7 +1192,7 @@ func TestCodexCloudToolTextUpgradeReparsesInPlace(t *testing.T) {
 	database, err = db.OpenIsolated(ctx, path)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
-	_, fullRebuild, err := db.ArchiveResyncState(ctx, path)
+	_, fullRebuild, _, err := db.ArchiveResyncState(ctx, path)
 	require.NoError(t, err)
 	assert.False(t, fullRebuild, "the Codex cloud upgrade must reparse in place")
 
@@ -1149,7 +1247,7 @@ func TestPiSubagentRelationshipUpgradeReparsesInPlace(t *testing.T) {
 	database, err = db.OpenIsolated(ctx, path)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
-	_, fullRebuild, err := db.ArchiveResyncState(ctx, path)
+	_, fullRebuild, _, err := db.ArchiveResyncState(ctx, path)
 	require.NoError(t, err)
 	assert.False(t, fullRebuild, "the Pi subagent upgrade must reparse in place")
 
@@ -1227,7 +1325,7 @@ review the auth module`
 	database, err = db.OpenIsolated(ctx, path)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
-	needsSync, fullRebuild, err := db.ArchiveResyncState(ctx, path)
+	needsSync, fullRebuild, _, err := db.ArchiveResyncState(ctx, path)
 	require.NoError(t, err)
 	assert.True(t, needsSync)
 	assert.False(t, fullRebuild, "the Pi skill expansion upgrade must reparse in place")
@@ -1380,7 +1478,7 @@ func TestOMPParentLinkUpgradePreservesSessionIdentityAndCuration(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	require.False(t, database.NeedsResync(), "the OMP repair must upgrade in place")
-	needsSync, fullRebuild, err := db.ArchiveResyncState(ctx, path)
+	needsSync, fullRebuild, _, err := db.ArchiveResyncState(ctx, path)
 	require.NoError(t, err)
 	assert.True(t, needsSync)
 	assert.False(t, fullRebuild)
@@ -1578,7 +1676,7 @@ func TestClaudePeerRewindUpgradePreservesBranchOwnership(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	require.False(t, database.NeedsResync(), "the scoped upgrade must preserve the archive")
-	needsSync, fullRebuild, err := db.ArchiveResyncState(ctx, path)
+	needsSync, fullRebuild, _, err := db.ArchiveResyncState(ctx, path)
 	require.NoError(t, err)
 	assert.True(t, needsSync)
 	assert.False(t, fullRebuild)
@@ -1683,7 +1781,7 @@ func TestRecordedCostUpgradeReparsesInPlace(t *testing.T) {
 	database, err = db.OpenIsolated(ctx, path)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
-	_, fullRebuild, err := db.ArchiveResyncState(ctx, path)
+	_, fullRebuild, _, err := db.ArchiveResyncState(ctx, path)
 	require.NoError(t, err)
 	assert.False(t, fullRebuild, "the recorded-cost upgrade must reparse in place")
 
@@ -1813,7 +1911,7 @@ func TestGrokCompactionUpgradeReparsesInPlace(t *testing.T) {
 	database, err := db.OpenIsolated(ctx, path)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
-	_, fullRebuild, err := db.ArchiveResyncState(ctx, path)
+	_, fullRebuild, _, err := db.ArchiveResyncState(ctx, path)
 	require.NoError(t, err)
 	assert.False(t, fullRebuild, "the Grok compaction upgrade must reparse in place")
 
@@ -1867,7 +1965,7 @@ func TestEvenerCompactionUpgradeReparsesStoredLabels(t *testing.T) {
 	database, err = db.OpenIsolated(ctx, path)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
-	_, fullRebuild, err := db.ArchiveResyncState(ctx, path)
+	_, fullRebuild, _, err := db.ArchiveResyncState(ctx, path)
 	require.NoError(t, err)
 	assert.False(t, fullRebuild)
 	engine = sync.NewEngine(ctx, database, cfg)
@@ -1879,4 +1977,1114 @@ func TestEvenerCompactionUpgradeReparsesStoredLabels(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, messages, 2)
 	assert.Equal(t, parser.EvenerLiteralCompactionSourceType, messages[1].SourceType)
+}
+
+func TestMusePersonalRunCategoryUpgradeReparsesInPlace(t *testing.T) {
+	scope := db.ScopedDataVersionProviders(192, 193)
+	assert.ElementsMatch(t, []parser.AgentType{parser.AgentMusePersonal}, scope)
+	version := db.CurrentDataVersion()
+	t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
+	for _, tc := range []struct {
+		fixture          string
+		wantKind         string
+		wantAutomated    bool
+		wantRelationship string
+		wantParent       string
+		wantUsers        int
+	}{
+		// The cron sample has an injected approval, so it has two user
+		// messages and still counts as automated.
+		{"scheduler-cron", parser.SessionKindMuseBackground, true, "", "", 2},
+		// Delegated browser work becomes a parentless Subagent worker.
+		{"runtime-browser-input", parser.SessionKindNonInteractive, false, string(parser.RelSubagent), "", 1},
+		// A subagent run links to the session named by its requester.
+		{"runtime-subagent", parser.SessionKindNonInteractive, false, string(parser.RelSubagent), "muse-personal:77777777-8888-4999-8aaa-bbbbbbbbbbbb", 1},
+	} {
+		t.Run(tc.fixture, func(t *testing.T) {
+			ctx := t.Context()
+			database := dbtest.OpenTestDB(t)
+			root := t.TempDir()
+			data, err := os.ReadFile(filepath.Join("..", "parser", "testdata", "muse_personal", "sources", tc.fixture+".jsonl"))
+			require.NoError(t, err)
+			dbtest.WriteTestFile(t, filepath.Join(root, "agent-66666666-7777-4888-8999-000000000000", "sessions", "11111111-2222-4333-8444-555555555555.jsonl"), data)
+			cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentMusePersonal: {root}}, DisableFilesystemProjectDiscovery: true}
+			engine := sync.NewEngine(ctx, database, cfg)
+			stats := engine.SyncAll(ctx, nil)
+			require.Zero(t, stats.Failed)
+			require.Equal(t, 1, stats.Synced)
+			engine.Close()
+			const id = "muse-personal:11111111-2222-4333-8444-555555555555"
+
+			// Reproduce the version-192 archive: the parser left every Muse
+			// Personal session unclassified and without a relationship.
+			require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(ctx, `UPDATE sessions SET session_kind = '', is_automated = 0, relationship_type = '', parser_relationship_type = NULL, parent_session_id = NULL, parser_parent_session_id = NULL WHERE id = ?`, id)
+				return err
+			}))
+			require.NoError(t, database.SetSessionDataVersion(ctx, id, version-1))
+			require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version=%d", version-1))
+				return err
+			}))
+			path := database.Path()
+			require.NoError(t, database.Close())
+			database, err = db.OpenIsolated(ctx, path)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, database.Close()) })
+			_, fullRebuild, _, err := db.ArchiveResyncState(ctx, path)
+			require.NoError(t, err)
+			assert.False(t, fullRebuild)
+			engine = sync.NewEngine(ctx, database, cfg)
+			t.Cleanup(engine.Close)
+			stats = engine.SyncAll(ctx, nil)
+			require.Zero(t, stats.Failed)
+			require.Equal(t, 1, stats.Synced)
+			sess, err := database.GetSession(ctx, id)
+			require.NoError(t, err)
+			require.NotNil(t, sess)
+			assert.Equal(t, tc.wantKind, sess.SessionKind)
+			assert.Equal(t, tc.wantAutomated, sess.IsAutomated)
+			assert.Equal(t, tc.wantRelationship, sess.RelationshipType)
+			if tc.wantParent == "" {
+				assert.Nil(t, sess.ParentSessionID)
+			} else if assert.NotNil(t, sess.ParentSessionID) {
+				assert.Equal(t, tc.wantParent, *sess.ParentSessionID)
+			}
+			assert.Equal(t, tc.wantUsers, sess.UserMessageCount)
+			var sessions int
+			require.NoError(t, database.Reader().QueryRow(ctx, "SELECT count(*) FROM sessions").Scan(&sessions))
+			assert.Equal(t, 1, sessions, "the reparse keeps the session identity")
+		})
+	}
+}
+
+func TestClaudeToolResultImageUpgradeReparsesAndIndexes(t *testing.T) {
+	scope := db.ScopedDataVersionProviders(188, 189)
+	assert.Contains(t, scope, parser.AgentClaude)
+	version := db.CurrentDataVersion()
+	t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
+
+	ctx := t.Context()
+	database := dbtest.OpenTestDB(t)
+	root := t.TempDir()
+	claudeProject := filepath.Join(root, "proj")
+	require.NoError(t, os.MkdirAll(claudeProject, 0o755))
+
+	const sessionID = "c0000000-0000-4000-8000-000000000188"
+	pngB64 := testjsonl.SolidPNGBase64(1, 1, color.RGBA{R: 99, G: 11, B: 22, A: 255})
+	body := testjsonl.JoinJSONL(
+		`{"type":"user","uuid":"u0","parentUuid":null,"sessionId":"`+sessionID+`","timestamp":"2026-11-24T01:00:00Z","message":{"role":"user","content":"Check screenshot"}}`,
+		`{"type":"assistant","uuid":"a1","parentUuid":"u0","sessionId":"`+sessionID+`","timestamp":"2026-11-24T01:00:01Z","message":{"role":"assistant","model":"claude-sonnet-4-6","content":[{"type":"tool_use","id":"toolu_upgrade_1","name":"Bash","input":{"command":"shot"}}]}}`,
+		`{"type":"user","uuid":"u1","parentUuid":"a1","sessionId":"`+sessionID+`","timestamp":"2026-11-24T01:00:02Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_upgrade_1","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"`+pngB64+`"}}]}]}}`,
+	)
+	dbtest.WriteTestFile(t, filepath.Join(claudeProject, sessionID+".jsonl"), []byte(body))
+
+	cfg := sync.EngineConfig{
+		Machine:          "local",
+		AgentDirs:        map[parser.AgentType][]string{parser.AgentClaude: {root}},
+		ToolResultImages: config.ToolResultImagesKeep,
+	}
+	engine := sync.NewEngine(ctx, database, cfg)
+	stats := engine.SyncAll(ctx, nil)
+	require.Zero(t, stats.Failed)
+	require.Equal(t, 1, stats.Synced)
+	engine.Close()
+
+	var id string
+	require.NoError(t, database.Reader().QueryRow(ctx, "SELECT id FROM sessions WHERE agent='claude'").Scan(&id))
+
+	// Simulate the pre-fix v0.48.0 database state where tool_result images
+	// were decoded to empty strings and produced zero occurrences.
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE tool_calls SET result_content = '' WHERE session_id = ?`, id); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE tool_result_events SET content = '' WHERE session_id = ?`, id); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM image_text_occurrences WHERE session_id = ?`, id); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, fmt.Sprintf("UPDATE sessions SET data_version=%d; PRAGMA user_version=%d", version-1, version-1))
+		return err
+	}))
+
+	path := database.Path()
+	require.NoError(t, database.Close())
+	database, err := db.OpenIsolated(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+
+	needsSync, fullRebuild, _, err := db.ArchiveResyncState(ctx, path)
+	require.NoError(t, err)
+	assert.True(t, needsSync)
+	assert.False(t, fullRebuild)
+
+	engine = sync.NewEngine(ctx, database, cfg)
+	t.Cleanup(engine.Close)
+	stats = engine.SyncAll(ctx, nil)
+	require.Zero(t, stats.Failed)
+	require.Equal(t, 1, stats.Synced)
+	require.NoError(t, database.BackfillImageTextOccurrences(ctx))
+
+	var eventContent string
+	var resultContentLen int
+	require.NoError(t, database.Reader().QueryRow(ctx,
+		`SELECT content FROM tool_result_events WHERE session_id = ? AND tool_use_id = ?`, id, "toolu_upgrade_1",
+	).Scan(&eventContent))
+	require.NoError(t, database.Reader().QueryRow(ctx,
+		`SELECT COALESCE(result_content_length, 0) FROM tool_calls WHERE session_id = ? AND tool_use_id = ?`, id, "toolu_upgrade_1",
+	).Scan(&resultContentLen))
+	retained := db.RetainedToolResultImages(eventContent)
+	require.Len(t, retained, 1)
+	assert.Equal(t, len(eventContent), resultContentLen)
+
+	messages, err := database.GetAllMessages(ctx, id)
+	require.NoError(t, err)
+	require.Len(t, messages, 2)
+	require.Len(t, messages[1].ToolCalls, 1)
+	assert.Len(t, db.RetainedToolResultImages(messages[1].ToolCalls[0].ResultContent), 1)
+
+	var occCount int
+	require.NoError(t, database.Reader().QueryRow(ctx,
+		`SELECT count(*) FROM image_text_occurrences WHERE session_id = ? AND image_hash = ?`, id, retained[0].SHA256,
+	).Scan(&occCount))
+	assert.Positive(t, occCount)
+}
+
+func TestZCodeToolResultImageUpgradeReparsesAndIndexes(t *testing.T) {
+	scope := db.ScopedDataVersionProviders(188, 189)
+	assert.Contains(t, scope, parser.AgentZCode)
+	version := db.CurrentDataVersion()
+	t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
+
+	ctx := t.Context()
+	database := dbtest.OpenTestDB(t)
+	root := t.TempDir()
+	cliRoot := filepath.Join(root, ".zcode", "cli")
+	dbDir := filepath.Join(cliRoot, "db")
+	require.NoError(t, os.MkdirAll(dbDir, 0o755))
+	zcodeDBPath := filepath.Join(dbDir, "db.sqlite")
+
+	srcDB, err := sql.Open("sqlite3", zcodeDBPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = srcDB.Close() })
+	_, err = srcDB.ExecContext(ctx, `
+		CREATE TABLE session (
+			id TEXT PRIMARY KEY NOT NULL,
+			project_id TEXT,
+			workspace_id TEXT,
+			directory TEXT,
+			title TEXT,
+			time_created INTEGER,
+			time_updated INTEGER
+		);
+		CREATE TABLE model_usage (
+			session_id TEXT NOT NULL,
+			turn_id TEXT,
+			provider_id TEXT,
+			model_id TEXT,
+			status TEXT,
+			input_tokens INTEGER,
+			output_tokens INTEGER,
+			reasoning_tokens INTEGER,
+			cache_creation_input_tokens INTEGER,
+			cache_read_input_tokens INTEGER,
+			computed_total_tokens INTEGER,
+			started_at INTEGER,
+			completed_at INTEGER,
+			duration_ms INTEGER,
+			tool_call_count INTEGER
+		);
+		CREATE TABLE message (
+			id TEXT PRIMARY KEY NOT NULL,
+			session_id TEXT NOT NULL,
+			time_created TEXT,
+			data TEXT
+		);
+		CREATE TABLE part (
+			id TEXT PRIMARY KEY NOT NULL,
+			message_id TEXT NOT NULL,
+			session_id TEXT NOT NULL,
+			time_created TEXT,
+			data TEXT
+		);
+	`)
+	require.NoError(t, err)
+
+	pngB64 := testjsonl.SolidPNGBase64(1, 1, color.RGBA{R: 44, G: 88, B: 12, A: 255})
+	_, err = srcDB.ExecContext(ctx, `
+		INSERT INTO session (id, directory, title, time_created, time_updated)
+		VALUES ('zcode-upgrade-img', '/workspace/acme', 'Screenshot check', '2026-11-24T01:00:00Z', '2026-11-24T01:00:02Z');
+		INSERT INTO message (id, session_id, time_created, data)
+		VALUES
+			('m0', 'zcode-upgrade-img', '2026-11-24T01:00:00Z', '{"role":"user"}'),
+			('m1', 'zcode-upgrade-img', '2026-11-24T01:00:01Z', '{"role":"assistant","modelID":"claude-sonnet-4-6"}'),
+			('m2', 'zcode-upgrade-img', '2026-11-24T01:00:02Z', '{"role":"user"}');
+		INSERT INTO part (id, message_id, session_id, time_created, data)
+		VALUES
+			('p0', 'm0', 'zcode-upgrade-img', '2026-11-24T01:00:00Z', '{"type":"text","text":"Check screenshot"}'),
+			('p1', 'm1', 'zcode-upgrade-img', '2026-11-24T01:00:01Z', '{"type":"tool_use","id":"zcode_upgrade_1","name":"Bash","input":{"command":"shot"}}'),
+			('p2', 'm2', 'zcode-upgrade-img', '2026-11-24T01:00:02Z', ?);
+	`, `{"type":"tool_result","tool_use_id":"zcode_upgrade_1","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"`+pngB64+`"}}]}`)
+	require.NoError(t, err)
+	require.NoError(t, srcDB.Close())
+
+	cfg := sync.EngineConfig{
+		Machine:                           "local",
+		AgentDirs:                         map[parser.AgentType][]string{parser.AgentZCode: {cliRoot}},
+		ToolResultImages:                  config.ToolResultImagesKeep,
+		DisableFilesystemProjectDiscovery: true,
+	}
+	engine := sync.NewEngine(ctx, database, cfg)
+	stats := engine.SyncAll(ctx, nil)
+	require.Zero(t, stats.Failed)
+	require.Equal(t, 1, stats.Synced)
+	engine.Close()
+
+	var id string
+	require.NoError(t, database.Reader().QueryRow(ctx, "SELECT id FROM sessions WHERE agent='zcode'").Scan(&id))
+
+	// Simulate pre-fix database state while leaving the Z Code source DB untouched.
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE tool_calls SET result_content = '', result_content_length = 0 WHERE session_id = ?`, id); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM image_text_occurrences WHERE session_id = ?`, id); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, fmt.Sprintf("UPDATE sessions SET data_version=%d; PRAGMA user_version=%d", version-1, version-1))
+		return err
+	}))
+
+	path := database.Path()
+	require.NoError(t, database.Close())
+	database, err = db.OpenIsolated(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+
+	needsSync, fullRebuild, _, err := db.ArchiveResyncState(ctx, path)
+	require.NoError(t, err)
+	assert.True(t, needsSync)
+	assert.False(t, fullRebuild)
+
+	engine = sync.NewEngine(ctx, database, cfg)
+	t.Cleanup(engine.Close)
+	stats = engine.SyncAll(ctx, nil)
+	require.Zero(t, stats.Failed)
+	require.Equal(t, 1, stats.Synced)
+	require.NoError(t, database.BackfillImageTextOccurrences(ctx))
+
+	var resultContent string
+	var resultContentLen int
+	require.NoError(t, database.Reader().QueryRow(ctx,
+		`SELECT result_content, COALESCE(result_content_length, 0) FROM tool_calls WHERE session_id = ? AND tool_use_id = ?`, id, "zcode_upgrade_1",
+	).Scan(&resultContent, &resultContentLen))
+	retained := db.RetainedToolResultImages(resultContent)
+	require.Len(t, retained, 1)
+	assert.Equal(t, len(resultContent), resultContentLen)
+
+	messages, err := database.GetAllMessages(ctx, id)
+	require.NoError(t, err)
+	require.Len(t, messages, 2)
+	require.Len(t, messages[1].ToolCalls, 1)
+	assert.Len(t, db.RetainedToolResultImages(messages[1].ToolCalls[0].ResultContent), 1)
+
+	var occCount int
+	require.NoError(t, database.Reader().QueryRow(ctx,
+		`SELECT count(*) FROM image_text_occurrences WHERE session_id = ? AND image_hash = ?`, id, retained[0].SHA256,
+	).Scan(&occCount))
+	assert.Positive(t, occCount)
+}
+
+func TestRepositoryTouchUpgradeReparsesInPlace(t *testing.T) {
+	for _, tc := range []struct {
+		agent       parser.AgentType
+		unavailable string
+	}{
+		{parser.AgentClaude, ""},
+		{parser.AgentCodex, ""},
+		{parser.AgentCodex, "source"},
+		{parser.AgentCodex, "checkout"},
+	} {
+		t.Run(fmt.Sprintf("%s/%s", tc.agent, tc.unavailable), func(t *testing.T) {
+			ctx := t.Context()
+			database := dbtest.OpenTestDB(t)
+			require.NoError(t, database.ConfigureArtifactLocalMachine(ctx, "0123456789abcdef0123456789abcdef"))
+			root := t.TempDir()
+			checkout := filepath.Join(root, "app")
+			require.NoError(t, os.MkdirAll(filepath.Join(checkout, ".git"), 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(checkout, ".git", "config"), []byte("[remote \"origin\"]\nurl = https://example.com/app.git\n"), 0o644))
+			sourceRoot := filepath.Join(root, "sources")
+			const id = "019eb791-cf7d-75c1-8439-9ed74c1229e1"
+			const start = "2026-07-28T12:00:00Z"
+			const end = "2026-07-28T12:01:00Z"
+			var source, body string
+			if tc.agent == parser.AgentClaude {
+				source = filepath.Join(sourceRoot, "project", id+".jsonl")
+				body = testjsonl.JoinJSONL(testjsonl.ClaudeUserJSON("work", start, root), testjsonl.ClaudeAssistantJSON([]map[string]any{{"type": "tool_use", "id": "call", "name": "Read", "input": map[string]any{"file_path": filepath.Join(checkout, "file")}}}, end))
+			} else {
+				source = filepath.Join(sourceRoot, "2026", "07", "28", "rollout-2026-07-28T12-00-00-"+id+".jsonl")
+				body = testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(id, root, "codex_cli_rs", start), testjsonl.CodexMsgJSON("user", "work", start), testjsonl.CodexFunctionCallWithCallIDJSON("read_file", "call", fmt.Sprintf(`{"file_path":%q}`, filepath.Join(checkout, "file")), end))
+			}
+			dbtest.WriteTestFile(t, source, []byte(body))
+			cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{tc.agent: {sourceRoot}}}
+			engine := sync.NewEngine(ctx, database, cfg)
+			require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+			engine.Close()
+			var session string
+			require.NoError(t, database.Reader().QueryRowContext(ctx, `SELECT id FROM sessions WHERE agent=?`, string(tc.agent)).Scan(&session))
+			before, err := database.GetAllMessages(ctx, session)
+			require.NoError(t, err)
+			require.NoError(t, database.UpsertSession(ctx, db.Session{ID: "unaffected", Agent: "gemini", Project: "notes"}))
+			require.NoError(t, database.InsertMessages(ctx, []db.Message{{SessionID: "unaffected", Ordinal: 0, Role: "user", Content: "unaffected content"}}))
+			unaffected, err := database.GetAllMessages(ctx, "unaffected")
+			require.NoError(t, err)
+			require.Len(t, unaffected, 1)
+			require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(ctx, `UPDATE tool_calls SET repository_touches=NULL; UPDATE sessions SET data_version=196; PRAGMA user_version=196`)
+				return err
+			}))
+			switch tc.unavailable {
+			case "source":
+				require.NoError(t, os.Remove(source))
+			case "checkout":
+				require.NoError(t, os.Remove(filepath.Join(checkout, ".git", "config")))
+				require.NoError(t, os.Remove(filepath.Join(checkout, ".git")))
+			}
+			path := database.Path()
+			require.NoError(t, database.Close())
+			database, err = db.OpenIsolated(ctx, path)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, database.Close()) })
+			engine = sync.NewEngine(ctx, database, cfg)
+			t.Cleanup(engine.Close)
+			stats := engine.SyncAll(ctx, nil)
+			assert.Zero(t, stats.Failed)
+			if tc.unavailable != "source" {
+				assert.Equal(t, 1, stats.Synced)
+			}
+			after, err := database.GetAllMessages(ctx, session)
+			require.NoError(t, err)
+			require.Len(t, after, len(before))
+			for i := range before {
+				assert.Equal(t, before[i].ID, after[i].ID)
+			}
+			var raw sql.NullString
+			require.NoError(t, database.Reader().QueryRowContext(ctx, `SELECT repository_touches FROM tool_calls WHERE session_id=? AND tool_use_id='call'`, session).Scan(&raw))
+			switch tc.unavailable {
+			case "":
+				require.True(t, raw.Valid)
+				assert.Contains(t, raw.String, "example.com/app")
+				stale, _, _, err := db.ArchiveResyncState(ctx, path)
+				require.NoError(t, err)
+				assert.False(t, stale)
+			case "checkout":
+				assert.False(t, raw.Valid)
+			}
+			assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(ctx, "unaffected"))
+			unaffectedAfter, err := database.GetAllMessages(ctx, "unaffected")
+			require.NoError(t, err)
+			require.Len(t, unaffectedAfter, 1)
+			assert.Equal(t, unaffected[0].ID, unaffectedAfter[0].ID)
+			assert.Equal(t, "unaffected content", unaffectedAfter[0].Content)
+			pending, err := database.ScopedUpgradePending(ctx)
+			require.NoError(t, err)
+			assert.False(t, pending)
+		})
+	}
+}
+
+func TestClaudeSubagentMetaTitleLateArrivalAndScopedUpgrade(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	projectDir := filepath.Join(root, "-workspace-demo")
+	parentPath := filepath.Join(projectDir, "parent-1.jsonl")
+	subPath := filepath.Join(projectDir, "parent-1", "subagents", "agent-a1.jsonl")
+	metaPath := filepath.Join(projectDir, "parent-1", "subagents", "agent-a1.meta.json")
+
+	parentBody := testjsonl.JoinJSONL(
+		`{"type":"user","timestamp":"2026-11-29T10:00:00Z","uuid":"u1","sessionId":"parent-1","cwd":"/workspace/demo","message":{"role":"user","content":"start"}}`,
+		`{"type":"assistant","timestamp":"2026-11-29T10:00:05Z","uuid":"a1","parentUuid":"u1","sessionId":"parent-1","cwd":"/workspace/demo","message":{"id":"m1","role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":10,"output_tokens":5}}}`,
+	)
+	subBody := testjsonl.JoinJSONL(
+		`{"parentUuid":null,"isSidechain":true,"agentId":"a1","type":"user","timestamp":"2026-11-29T10:01:00Z","uuid":"su1","sessionId":"parent-1","cwd":"/workspace/demo","message":{"role":"user","content":"implement task 4"}}`,
+		`{"parentUuid":"su1","isSidechain":true,"agentId":"a1","type":"assistant","timestamp":"2026-11-29T10:01:05Z","uuid":"sa1","sessionId":"parent-1","cwd":"/workspace/demo","message":{"id":"sm1","role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"done"}],"usage":{"input_tokens":10,"output_tokens":5}}}`,
+	)
+	dbtest.WriteTestFile(t, parentPath, []byte(parentBody))
+	dbtest.WriteTestFile(t, subPath, []byte(subBody))
+	// Backdate the transcript before the initial and unchanged syncs so it
+	// stays untouched through companion-file creation and the cutoff sync.
+	oldTime := time.Now().Add(-2 * time.Hour)
+	require.NoError(t, os.Chtimes(subPath, oldTime, oldTime))
+
+	database := dbtest.OpenTestDB(t)
+	cfg := sync.EngineConfig{
+		Machine:                           "local",
+		AgentDirs:                         map[parser.AgentType][]string{parser.AgentClaude: {root}},
+		DisableFilesystemProjectDiscovery: true,
+	}
+	engine := sync.NewEngine(ctx, database, cfg)
+	t.Cleanup(engine.Close)
+
+	stats := engine.SyncAll(ctx, nil)
+	require.Zero(t, stats.Failed)
+	require.Equal(t, 2, stats.Synced)
+
+	before, err := database.GetSession(ctx, "agent-a1")
+	require.NoError(t, err)
+	require.NotNil(t, before)
+	assert.Nil(t, before.DisplayName)
+
+	// Run an unchanged SyncAll first so the subagent is promoted into the
+	// in-memory verified-source gate before the companion file appears.
+	stats = engine.SyncAll(ctx, nil)
+	require.Zero(t, stats.Failed)
+	assert.Zero(t, stats.Synced)
+
+	// Write a late-arriving .meta.json while leaving the backdated transcript
+	// untouched so both the cutoff filter and verified-source gate must notice
+	// the new sidecar.
+	cutoff := time.Now().Add(-1 * time.Hour)
+	dbtest.WriteTestFile(t, metaPath, []byte(`{"agentType":"general-purpose","description":"Audit auth handler: token checks","finished":true}`))
+
+	stats = engine.SyncAllSince(ctx, cutoff, nil)
+	require.Zero(t, stats.Failed)
+	require.Equal(t, 1, stats.Synced)
+
+	afterLate, err := database.GetSession(ctx, "agent-a1")
+	require.NoError(t, err)
+	require.NotNil(t, afterLate)
+	require.NotNil(t, afterLate.DisplayName)
+	assert.Equal(t, "Audit auth handler: token checks", *afterLate.DisplayName)
+
+	// Repeat sync with no further changes must not reparse.
+	stats = engine.SyncAll(ctx, nil)
+	require.Zero(t, stats.Failed)
+	assert.Zero(t, stats.Synced)
+
+	// Editing the sidecar description must refresh the applied title once.
+	dbtest.WriteTestFile(t, metaPath, []byte(`{"agentType":"general-purpose","description":"Audit auth handler: updated title","finished":true}`))
+	stats = engine.SyncAll(ctx, nil)
+	require.Zero(t, stats.Failed)
+	require.Equal(t, 1, stats.Synced)
+	afterEdit, err := database.GetSession(ctx, "agent-a1")
+	require.NoError(t, err)
+	require.NotNil(t, afterEdit.DisplayName)
+	assert.Equal(t, "Audit auth handler: updated title", *afterEdit.DisplayName)
+
+	// Appending an ai-title record must supersede the sidecar-derived title.
+	subWithAI := subBody + "\n" + `{"type":"ai-title","aiTitle":"Generated subagent title"}` + "\n"
+	dbtest.WriteTestFile(t, subPath, []byte(subWithAI))
+	stats = engine.SyncAll(ctx, nil)
+	require.Zero(t, stats.Failed)
+	require.Equal(t, 1, stats.Synced)
+	afterAI, err := database.GetSession(ctx, "agent-a1")
+	require.NoError(t, err)
+	require.NotNil(t, afterAI.DisplayName)
+	assert.Equal(t, "Generated subagent title", *afterAI.DisplayName)
+
+	// Deleting the sidecar on a sidecar-named subagent must clear the title.
+	subPlainPath := filepath.Join(projectDir, "parent-1", "subagents", "agent-a2.jsonl")
+	metaPlainPath := filepath.Join(projectDir, "parent-1", "subagents", "agent-a2.meta.json")
+	subPlainBody := testjsonl.JoinJSONL(
+		`{"parentUuid":null,"isSidechain":true,"agentId":"a2","type":"user","timestamp":"2026-11-29T10:02:00Z","uuid":"s2u1","sessionId":"parent-1","cwd":"/workspace/demo","message":{"role":"user","content":"check logs"}}`,
+		`{"parentUuid":"s2u1","isSidechain":true,"agentId":"a2","type":"assistant","timestamp":"2026-11-29T10:02:05Z","uuid":"s2a1","sessionId":"parent-1","cwd":"/workspace/demo","message":{"id":"s2m1","role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":10,"output_tokens":5}}}`,
+	)
+	dbtest.WriteTestFile(t, subPlainPath, []byte(subPlainBody))
+	dbtest.WriteTestFile(t, metaPlainPath, []byte(`{"description":"Temporary sidecar title"}`))
+	stats = engine.SyncAll(ctx, nil)
+	require.Zero(t, stats.Failed)
+	require.Equal(t, 1, stats.Synced)
+	plainBeforeRemove, err := database.GetSession(ctx, "agent-a2")
+	require.NoError(t, err)
+	require.NotNil(t, plainBeforeRemove.DisplayName)
+	assert.Equal(t, "Temporary sidecar title", *plainBeforeRemove.DisplayName)
+
+	require.NoError(t, os.Remove(metaPlainPath))
+	stats = engine.SyncAll(ctx, nil)
+	require.Zero(t, stats.Failed)
+	require.Equal(t, 1, stats.Synced)
+	plainAfterRemove, err := database.GetSession(ctx, "agent-a2")
+	require.NoError(t, err)
+	assert.Nil(t, plainAfterRemove.DisplayName)
+
+	// Clearing a subagent title via /rename while a sidecar exists must keep
+	// the title cleared and stay on the incremental path for later appends.
+	subClearPath := filepath.Join(projectDir, "parent-1", "subagents", "agent-a3.jsonl")
+	metaClearPath := filepath.Join(projectDir, "parent-1", "subagents", "agent-a3.meta.json")
+	subClearInitial := testjsonl.JoinJSONL(
+		`{"parentUuid":null,"isSidechain":true,"agentId":"a3","type":"user","timestamp":"2026-11-29T10:03:00Z","uuid":"s3u1","sessionId":"parent-1","cwd":"/workspace/demo","message":{"role":"user","content":"start"}}`,
+		`{"parentUuid":"s3u1","isSidechain":true,"agentId":"a3","type":"assistant","timestamp":"2026-11-29T10:03:05Z","uuid":"s3a1","sessionId":"parent-1","cwd":"/workspace/demo","message":{"id":"s3m1","role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":10,"output_tokens":5}}}`,
+		`{"type":"system","subtype":"local_command","timestamp":"2026-11-29T10:03:06Z","uuid":"s3r1","sessionId":"parent-1","content":"<command-name>/rename</command-name><command-args></command-args>"}`,
+	)
+	dbtest.WriteTestFile(t, subClearPath, []byte(subClearInitial))
+	dbtest.WriteTestFile(t, metaClearPath, []byte(`{"description":"Sidecar title ignored after clear"}`))
+	stats = engine.SyncAll(ctx, nil)
+	require.Zero(t, stats.Failed)
+	require.Equal(t, 1, stats.Synced)
+	clearedBefore, err := database.GetSession(ctx, "agent-a3")
+	require.NoError(t, err)
+	assert.Nil(t, clearedBefore.DisplayName)
+
+	// Append a new user/assistant turn without touching meta.json; the append
+	// must take the incremental write path and keep DisplayName nil.
+	subClearAppended := subClearInitial + "\n" + testjsonl.JoinJSONL(
+		`{"parentUuid":"s3a1","isSidechain":true,"agentId":"a3","type":"user","timestamp":"2026-11-29T10:03:10Z","uuid":"s3u2","sessionId":"parent-1","cwd":"/workspace/demo","message":{"role":"user","content":"follow up"}}`,
+		`{"parentUuid":"s3u2","isSidechain":true,"agentId":"a3","type":"assistant","timestamp":"2026-11-29T10:03:15Z","uuid":"s3a2","sessionId":"parent-1","cwd":"/workspace/demo","message":{"id":"s3m2","role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"done"}],"usage":{"input_tokens":10,"output_tokens":5}}}`,
+	)
+	dbtest.WriteTestFile(t, subClearPath, []byte(subClearAppended))
+	stats = engine.SyncAll(ctx, nil)
+	require.Zero(t, stats.Failed)
+	require.Equal(t, 1, stats.Synced)
+	clearedAfter, err := database.GetSessionFull(ctx, "agent-a3")
+	require.NoError(t, err)
+	require.NotNil(t, clearedAfter)
+	assert.True(t, clearedAfter.LastWriteIncremental, "appending after /rename clear must take the incremental write path")
+	assert.Nil(t, clearedAfter.DisplayName)
+	assert.Equal(t, 4, clearedAfter.MessageCount)
+
+	// Simulate an archive upgrading from data version 195 with a pre-fix
+	// unnamed subagent row; reopening must schedule a scoped Claude
+	// reparse that keeps session identity and fills session_name.
+	dbtest.WriteTestFile(t, subPath, []byte(subBody))
+	dbtest.WriteTestFile(t, metaPath, []byte(`{"agentType":"general-purpose","description":"Audit auth handler: token checks","finished":true}`))
+	stats = engine.SyncAll(ctx, nil)
+	require.Zero(t, stats.Failed)
+
+	engine.Close()
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET session_name = NULL, data_version = 195`); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `PRAGMA user_version = 195`)
+		return err
+	}))
+	dbPath := database.Path()
+	require.NoError(t, database.Close())
+
+	needsSync, fullRebuild, _, err := db.ArchiveResyncState(ctx, dbPath)
+	require.NoError(t, err)
+	assert.True(t, needsSync)
+	assert.False(t, fullRebuild)
+
+	reopened, err := db.OpenIsolated(ctx, dbPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
+	engine = sync.NewEngine(ctx, reopened, cfg)
+	t.Cleanup(engine.Close)
+
+	stats = engine.SyncAll(ctx, nil)
+	require.Zero(t, stats.Failed)
+	require.Equal(t, 4, stats.Synced)
+
+	upgraded, err := reopened.GetSessionFull(ctx, "agent-a1")
+	require.NoError(t, err)
+	require.NotNil(t, upgraded)
+	require.NotNil(t, upgraded.DisplayName)
+	assert.Equal(t, "Audit auth handler: token checks", *upgraded.DisplayName)
+	require.NotNil(t, upgraded.FilePath)
+	assert.Equal(t, subPath, *upgraded.FilePath)
+}
+
+func TestClaudeSubagentMetaRemoteImportEditAndRemoval(t *testing.T) {
+	ctx := t.Context()
+	database := dbtest.OpenTestDB(t)
+	subBody := testjsonl.JoinJSONL(
+		`{"parentUuid":null,"isSidechain":true,"agentId":"r1","type":"user","timestamp":"2026-11-29T10:00:00Z","uuid":"ru1","sessionId":"parent-1","cwd":"/srv/demo","message":{"role":"user","content":"audit service"}}`,
+		`{"parentUuid":"ru1","isSidechain":true,"agentId":"r1","type":"assistant","timestamp":"2026-11-29T10:00:05Z","uuid":"ra1","sessionId":"parent-1","cwd":"/srv/demo","message":{"id":"rm1","role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"done"}],"usage":{"input_tokens":10,"output_tokens":5}}}`,
+	)
+	fixedMtime := time.Date(2026, 11, 29, 10, 0, 5, 0, time.UTC)
+
+	runMirror := func(metaContent *string) sync.SyncStats {
+		t.Helper()
+		mirrorRoot := t.TempDir()
+		subPath := filepath.Join(mirrorRoot, "-srv-demo", "parent-1", "subagents", "agent-r1.jsonl")
+		metaPath := filepath.Join(mirrorRoot, "-srv-demo", "parent-1", "subagents", "agent-r1.meta.json")
+		dbtest.WriteTestFile(t, subPath, []byte(subBody))
+		require.NoError(t, os.Chtimes(subPath, fixedMtime, fixedMtime))
+		if metaContent != nil {
+			dbtest.WriteTestFile(t, metaPath, []byte(*metaContent))
+		}
+		rewrite := func(p string) string {
+			rel, err := filepath.Rel(mirrorRoot, p)
+			if err != nil {
+				return "remote-box:" + p
+			}
+			return "remote-box:/remote/.claude/projects/" + filepath.ToSlash(rel)
+		}
+		engine := sync.NewEngine(ctx, database, sync.EngineConfig{
+			Machine:                           "remote-box",
+			IDPrefix:                          "remote-box~",
+			AgentDirs:                         map[parser.AgentType][]string{parser.AgentClaude: {mirrorRoot}},
+			PathRewriter:                      rewrite,
+			Ephemeral:                         true,
+			DisableFilesystemProjectDiscovery: true,
+		})
+		defer engine.Close()
+		stats := engine.SyncAll(ctx, nil)
+		require.Zero(t, stats.Failed)
+		return stats
+	}
+
+	// Initial remote import populates session_name and leaves temp-file
+	// transcript stat tracking disabled.
+	initial := `{"description":"Remote initial title"}`
+	stats := runMirror(&initial)
+	require.Equal(t, 1, stats.Synced)
+	got, err := database.GetSession(ctx, "remote-box~agent-r1")
+	require.NoError(t, err)
+	require.NotNil(t, got.DisplayName)
+	assert.Equal(t, "Remote initial title", *got.DisplayName)
+
+	_, hasTranscriptStat, err := database.GetProviderStatHash(
+		ctx, parser.AgentClaude, "remote-box:/remote/.claude/projects/-srv-demo/parent-1/subagents/agent-r1.jsonl",
+	)
+	require.NoError(t, err)
+	assert.False(t, hasTranscriptStat, "remote import must keep temp-file transcript stat tracking disabled")
+
+	// Re-importing into a fresh temp directory with identical transcript and
+	// companion content must skip without reparsing.
+	stats = runMirror(&initial)
+	assert.Zero(t, stats.Synced)
+
+	// Editing only the companion file on an unchanged transcript refreshes the
+	// stored title once.
+	updated := `{"description":"Remote updated title"}`
+	stats = runMirror(&updated)
+	require.Equal(t, 1, stats.Synced)
+	got, err = database.GetSession(ctx, "remote-box~agent-r1")
+	require.NoError(t, err)
+	require.NotNil(t, got.DisplayName)
+	assert.Equal(t, "Remote updated title", *got.DisplayName)
+
+	// Removing the companion file on an unchanged transcript clears the title.
+	stats = runMirror(nil)
+	require.Equal(t, 1, stats.Synced)
+	got, err = database.GetSession(ctx, "remote-box~agent-r1")
+	require.NoError(t, err)
+	assert.Nil(t, got.DisplayName)
+
+	// Repeating the import with the companion still absent must skip.
+	stats = runMirror(nil)
+	assert.Zero(t, stats.Synced)
+
+	// Pre-existing remote sessions imported before companion tracking have no
+	// stored companion digest in provider_freshness; editing or deleting their
+	// companion on an unchanged transcript must still trigger one authoritative
+	// parse and persist the new digest.
+	seed := `{"description":"Pre-upgrade remote title"}`
+	require.Equal(t, 1, runMirror(&seed).Synced)
+	const metaFreshnessKey = "remote-box:/remote/.claude/projects/-srv-demo/parent-1/subagents/agent-r1.meta.json"
+	require.NoError(t, database.DeleteProviderStatHash(ctx, parser.AgentClaude, metaFreshnessKey))
+	postUpgradeEdit := `{"description":"Post-upgrade remote title"}`
+	stats = runMirror(&postUpgradeEdit)
+	require.Equal(t, 1, stats.Synced)
+	got, err = database.GetSession(ctx, "remote-box~agent-r1")
+	require.NoError(t, err)
+	require.NotNil(t, got.DisplayName)
+	assert.Equal(t, "Post-upgrade remote title", *got.DisplayName)
+	assert.Zero(t, runMirror(&postUpgradeEdit).Synced)
+
+	require.NoError(t, database.DeleteProviderStatHash(ctx, parser.AgentClaude, metaFreshnessKey))
+	stats = runMirror(nil)
+	require.Equal(t, 1, stats.Synced)
+	got, err = database.GetSession(ctx, "remote-box~agent-r1")
+	require.NoError(t, err)
+	assert.Nil(t, got.DisplayName)
+	assert.Zero(t, runMirror(nil).Synced)
+}
+
+func TestClaudeSubagentContinuationSiblingMetaRefresh(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	projectDir := filepath.Join(root, "-workspace-cont")
+	firstPath := filepath.Join(projectDir, "parent-1", "subagents", "agent-c1.jsonl")
+	secondPath := filepath.Join(projectDir, "parent-2", "subagents", "agent-c1.jsonl")
+	secondMetaPath := filepath.Join(projectDir, "parent-2", "subagents", "agent-c1.meta.json")
+
+	// Make parent-1 larger so discovery selects parent-1 as the primary file
+	// while parent-2 is joined as its continuation.
+	firstBody := testjsonl.JoinJSONL(
+		`{"parentUuid":null,"isSidechain":true,"agentId":"c1","type":"user","timestamp":"2026-11-29T09:00:00Z","uuid":"cu1","sessionId":"parent-1","cwd":"/workspace/cont","message":{"role":"user","content":"first continuation step with enough detail to be larger than the second file"}}`,
+		`{"parentUuid":"cu1","isSidechain":true,"agentId":"c1","type":"assistant","timestamp":"2026-11-29T09:00:05Z","uuid":"ca1","sessionId":"parent-1","cwd":"/workspace/cont","message":{"id":"cm1","role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"completed first part with detailed output"}],"usage":{"input_tokens":10,"output_tokens":5}}}`,
+	)
+	secondBody := testjsonl.JoinJSONL(
+		`{"parentUuid":null,"isSidechain":true,"agentId":"c1","type":"user","timestamp":"2026-11-29T09:05:00Z","uuid":"cu2","sessionId":"parent-2","cwd":"/workspace/cont","message":{"role":"user","content":"part 2"}}`,
+		`{"parentUuid":"cu2","isSidechain":true,"agentId":"c1","type":"assistant","timestamp":"2026-11-29T09:05:05Z","uuid":"ca2","sessionId":"parent-2","cwd":"/workspace/cont","message":{"id":"cm2","role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"done"}],"usage":{"input_tokens":10,"output_tokens":5}}}`,
+	)
+	dbtest.WriteTestFile(t, firstPath, []byte(firstBody))
+	dbtest.WriteTestFile(t, secondPath, []byte(secondBody))
+	oldTime := time.Now().Add(-2 * time.Hour)
+	require.NoError(t, os.Chtimes(firstPath, oldTime, oldTime))
+	require.NoError(t, os.Chtimes(secondPath, oldTime, oldTime))
+
+	database := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(ctx, database, sync.EngineConfig{
+		Machine:                           "local",
+		AgentDirs:                         map[parser.AgentType][]string{parser.AgentClaude: {root}},
+		DisableFilesystemProjectDiscovery: true,
+	})
+	t.Cleanup(engine.Close)
+
+	stats := engine.SyncAll(ctx, nil)
+	require.Zero(t, stats.Failed)
+	require.Equal(t, 1, stats.Synced)
+
+	// Promote the joined session into the in-memory verified-source gate.
+	stats = engine.SyncAll(ctx, nil)
+	require.Zero(t, stats.Failed)
+	assert.Zero(t, stats.Synced)
+
+	// Writing a sidecar only next to the non-selected continuation transcript
+	// must pass SyncAllSince and invalidate verified-source trust.
+	cutoff := time.Now().Add(-1 * time.Hour)
+	dbtest.WriteTestFile(t, secondMetaPath, []byte(`{"description":"Continuation sibling title"}`))
+	stats = engine.SyncAllSince(ctx, cutoff, nil)
+	require.Zero(t, stats.Failed)
+	require.Equal(t, 1, stats.Synced)
+	got, err := database.GetSession(ctx, "agent-c1")
+	require.NoError(t, err)
+	require.NotNil(t, got.DisplayName)
+	assert.Equal(t, "Continuation sibling title", *got.DisplayName)
+
+	// Editing the continuation sibling's sidecar refreshes the joined title.
+	dbtest.WriteTestFile(t, secondMetaPath, []byte(`{"description":"Continuation updated title"}`))
+	stats = engine.SyncAll(ctx, nil)
+	require.Zero(t, stats.Failed)
+	require.Equal(t, 1, stats.Synced)
+	got, err = database.GetSession(ctx, "agent-c1")
+	require.NoError(t, err)
+	require.NotNil(t, got.DisplayName)
+	assert.Equal(t, "Continuation updated title", *got.DisplayName)
+
+	// Deleting the continuation sibling's sidecar clears the joined title.
+	require.NoError(t, os.Remove(secondMetaPath))
+	stats = engine.SyncAll(ctx, nil)
+	require.Zero(t, stats.Failed)
+	require.Equal(t, 1, stats.Synced)
+	got, err = database.GetSession(ctx, "agent-c1")
+	require.NoError(t, err)
+	assert.Nil(t, got.DisplayName)
+}
+
+func TestSkillNameUpgradeReparsesInPlace(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	const id = "77777777-7777-4777-8777-777777777777"
+	sessionID := "codex:" + id
+	sourcePath := filepath.Join(root, "2026", "09", "01", "rollout-2026-09-01T10-00-00-"+id+".jsonl")
+	dbtest.WriteTestFile(t, sourcePath, []byte(testjsonl.JoinJSONL(
+		testjsonl.CodexSessionMetaJSON(id, root, "codex_cli_rs", "2026-09-01T10:00:00Z"),
+		testjsonl.CodexMsgJSON("user", "inspect skills", "2026-09-01T10:00:01Z"),
+		testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "call-1", `{"cmd":"for s in a b; do cat $P/$s/SKILL.md; done"}`, "2026-09-01T10:00:02Z"),
+		testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "call-2", `{"cmd":"cat /nix/store/zvn44cry56jxg9lqb6b9jb6cdwkbk9-hm_sqlopt/SKILL.md"}`, "2026-09-01T10:00:03Z"),
+	)))
+
+	database := dbtest.OpenTestDB(t)
+	cfg := sync.EngineConfig{
+		Machine:                           "local",
+		AgentDirs:                         map[parser.AgentType][]string{parser.AgentCodex: {root}},
+		DisableFilesystemProjectDiscovery: true,
+	}
+	engine := sync.NewEngine(ctx, database, cfg)
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+	engine.Close()
+
+	// Put the archive back in the state the version 199 parser left.
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE tool_calls SET skill_name = '$s' WHERE session_id = ?`, sessionID); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET data_version = 199 WHERE id = ?`, sessionID); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `PRAGMA user_version = 199`)
+		return err
+	}))
+	dbPath := database.Path()
+	require.NoError(t, database.Close())
+
+	needsSync, fullRebuild, _, err := db.ArchiveResyncState(ctx, dbPath)
+	require.NoError(t, err)
+	assert.True(t, needsSync)
+	assert.False(t, fullRebuild)
+
+	database, err = db.OpenIsolated(ctx, dbPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	engine = sync.NewEngine(ctx, database, cfg)
+	t.Cleanup(engine.Close)
+	stats := engine.SyncAll(ctx, nil)
+	require.Zero(t, stats.Failed)
+	require.Equal(t, 1, stats.Synced)
+
+	assert.Equal(t, sourcePath, database.GetSessionFilePath(ctx, sessionID))
+	assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(ctx, sessionID))
+	messages, err := database.GetAllMessages(ctx, sessionID)
+	require.NoError(t, err)
+	var skills []string
+	for _, msg := range messages {
+		for _, tc := range msg.ToolCalls {
+			skills = append(skills, tc.SkillName)
+		}
+	}
+	assert.Equal(t, []string{"", "hm_sqlopt"}, skills)
+}
+
+func TestSkillScopedUpgradeRereadsOnlyMatchingSources(t *testing.T) {
+	for _, agent := range []parser.AgentType{parser.AgentCodex, parser.AgentCursorIDE} {
+		t.Run(string(agent), func(t *testing.T) {
+			ctx := t.Context()
+			version := db.CurrentDataVersion()
+			// Seed cache keys at the previous agent version before the condition exists.
+			restoreScopes := db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version - 1: {agent}, version: {}})
+			t.Cleanup(restoreScopes)
+			var roots, ids []string
+			var selected string
+			wantInitial, wantSkipped := 3, 2
+			if agent == parser.AgentCodex {
+				root := t.TempDir()
+				roots = []string{root}
+				for i, id := range []string{"11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222", "33333333-3333-4333-8333-333333333333"} {
+					lines := []string{testjsonl.CodexSessionMetaJSON(id, root, "codex_cli_rs", "2026-09-01T10:00:00Z"), testjsonl.CodexMsgJSON("user", "inspect", "2026-09-01T10:00:01Z")}
+					if i == 0 {
+						lines = append(lines, testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "call-1", `{"cmd":"cat /skills/example/SKILL.md"}`, "2026-09-01T10:00:02Z"))
+						selected = "codex:" + id
+					}
+					dbtest.WriteTestFile(t, filepath.Join(root, "rollout-2026-09-01T10-00-00-"+id+".jsonl"), []byte(testjsonl.JoinJSONL(lines...)))
+					ids = append(ids, "codex:"+id)
+				}
+			} else {
+				roots = []string{t.TempDir(), t.TempDir()}
+				wantInitial, wantSkipped = 6, 1
+				selected = "cursor-ide:affected"
+				for i, members := range [][]string{{"affected", "first-other", "second-other"}, {"unaffected", "third-other", "fourth-other"}} {
+					container, err := sql.Open("sqlite3", filepath.Join(roots[i], "state.vscdb"))
+					require.NoError(t, err)
+					_, err = container.ExecContext(ctx, `CREATE TABLE cursorDiskKV (key TEXT PRIMARY KEY, value BLOB)`)
+					require.NoError(t, err)
+					for _, id := range members {
+						bubble := `{"type":1,"text":"hello","createdAt":"2026-06-21T07:27:29.606Z"}`
+						bubbleType := 1
+						if id == "affected" {
+							bubbleType = 2
+							bubble = `{"type":2,"text":"inspect","toolFormerData":{"toolCallId":"call","name":"sample_tool","rawArgs":"{}","result":"done"}}`
+						}
+						composer := fmt.Sprintf(`{"name":"Original","createdAt":1782026756842,"lastUpdatedAt":1782026791522,"fullConversationHeadersOnly":[{"bubbleId":"b1","type":%d}]}`, bubbleType)
+						_, err = container.ExecContext(ctx, `INSERT INTO cursorDiskKV VALUES (?, ?), (?, ?)`, "composerData:"+id, composer, "bubbleId:"+id+":b1", bubble)
+						require.NoError(t, err)
+						ids = append(ids, "cursor-ide:"+id)
+					}
+					require.NoError(t, container.Close())
+				}
+			}
+			database := dbtest.OpenTestDB(t)
+			cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{agent: roots}, DisableFilesystemProjectDiscovery: true}
+			engine := sync.NewEngine(ctx, database, cfg)
+			require.Equal(t, wantInitial, engine.SyncAll(ctx, nil).Synced)
+			engine.Close()
+			restoreScopes()
+			t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version - 1: {agent}, version: {agent}}))
+			t.Cleanup(db.InstallDataVersionSessionScopesForTest(map[int]string{version: "id IN (SELECT session_id FROM tool_calls WHERE skill_name IS NOT NULL)"}))
+			require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+				if _, err := tx.ExecContext(ctx, "UPDATE tool_calls SET skill_name = 'obsolete' WHERE session_id = ?", selected); err != nil {
+					return err
+				}
+				_, err := tx.ExecContext(ctx, fmt.Sprintf("UPDATE sessions SET data_version=%d; PRAGMA user_version=%d", version-1, version-1))
+				return err
+			}))
+			path := database.Path()
+			require.NoError(t, database.Close())
+			database, err := db.OpenIsolated(ctx, path)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, database.Close()) })
+			engine = sync.NewEngine(ctx, database, cfg)
+			t.Cleanup(engine.Close)
+			stats := engine.SyncAll(ctx, nil)
+			require.Zero(t, stats.Failed)
+			assert.Equal(t, 1, stats.Synced)
+			assert.Equal(t, wantSkipped, stats.Skipped)
+			fresh := dbtest.OpenTestDB(t)
+			freshEngine := sync.NewEngine(ctx, fresh, cfg)
+			require.Equal(t, wantInitial, freshEngine.SyncAll(ctx, nil).Synced)
+			freshEngine.Close()
+			for _, id := range ids {
+				assertParsedSessionEqual(t, database, fresh, id)
+			}
+		})
+	}
+}
+
+func TestTranscriptScopedUpgrade(t *testing.T) {
+	ctx := t.Context()
+	version := db.CurrentDataVersion()
+	restore := db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version - 1: {parser.AgentCodex}, version: {}})
+	t.Cleanup(restore)
+	root := t.TempDir()
+	var ids []string
+	for i := range 5 {
+		id := fmt.Sprintf("%08d-1111-4111-8111-111111111111", i+1)
+		message := "ordinary message"
+		if i < 2 {
+			message = "marker's message"
+		}
+		path := filepath.Join(root, "rollout-2026-09-01T10-00-00-"+id+".jsonl")
+		dbtest.WriteTestFile(t, path, []byte(testjsonl.JoinJSONL(
+			testjsonl.CodexSessionMetaJSON(id, root, "codex_cli_rs", "2026-09-01T10:00:00Z"),
+			testjsonl.CodexMsgJSON("user", message, "2026-09-01T10:00:01Z"),
+		)))
+		ids = append(ids, "codex:"+id)
+	}
+	database := dbtest.OpenTestDB(t)
+	cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, DisableFilesystemProjectDiscovery: true}
+	engine := sync.NewEngine(ctx, database, cfg)
+	require.Equal(t, 5, engine.SyncAll(ctx, nil).Synced)
+	engine.Close()
+	restore()
+	t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version - 1: {parser.AgentCodex}, version: {parser.AgentCodex}}))
+	t.Cleanup(db.InstallDataVersionSessionScopesForTest(map[int]string{version: db.TranscriptContainsForTest("marker's")}))
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, "UPDATE messages SET content = 'obsolete' WHERE session_id IN (?, ?)", ids[0], ids[1]); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, fmt.Sprintf("UPDATE sessions SET data_version=%d; PRAGMA user_version=%d", version-1, version-1))
+		return err
+	}))
+	path := database.Path()
+	require.NoError(t, database.Close())
+	database, err := db.OpenIsolated(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	engine = sync.NewEngine(ctx, database, cfg)
+	t.Cleanup(engine.Close)
+	stats := engine.SyncAll(ctx, nil)
+	require.Zero(t, stats.Failed)
+	assert.Equal(t, 2, stats.Synced)
+	assert.Equal(t, 3, stats.Skipped)
+	fresh := dbtest.OpenTestDB(t)
+	freshEngine := sync.NewEngine(ctx, fresh, cfg)
+	require.Equal(t, 5, freshEngine.SyncAll(ctx, nil).Synced)
+	freshEngine.Close()
+	for _, id := range ids {
+		assertParsedSessionEqual(t, database, fresh, id)
+	}
+}
+
+func assertParsedSessionEqual(t *testing.T, actual, fresh *db.DB, id string) {
+	t.Helper()
+	ctx := t.Context()
+	got, err := actual.GetSessionFull(ctx, id)
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	want, err := fresh.GetSessionFull(ctx, id)
+	require.NoError(t, err)
+	require.NotNil(t, want)
+	got.CreatedAt, want.CreatedAt = "", ""
+	got.LocalModifiedAt, want.LocalModifiedAt = nil, nil
+	got.TranscriptRevision, want.TranscriptRevision = nil, nil
+	assert.Equal(t, want, got)
+	messages, err := actual.GetAllMessages(ctx, id)
+	require.NoError(t, err)
+	freshMessages, err := fresh.GetAllMessages(ctx, id)
+	require.NoError(t, err)
+	for _, set := range [][]db.Message{messages, freshMessages} {
+		for i := range set {
+			set[i].ID = 0
+			for j := range set[i].ToolCalls {
+				set[i].ToolCalls[j].MessageID = 0
+			}
+		}
+	}
+	assert.Equal(t, freshMessages, messages)
+	usage, err := actual.GetUsageEvents(ctx, id)
+	require.NoError(t, err)
+	freshUsage, err := fresh.GetUsageEvents(ctx, id)
+	require.NoError(t, err)
+	assert.Equal(t, freshUsage, usage)
+}
+
+func TestCodexPostCompactionUpgradeReparsesOnlyRecordSessions(t *testing.T) {
+	ctx := t.Context()
+	assert.ElementsMatch(t,
+		[]parser.AgentType{parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter},
+		db.ScopedDataVersionProviders(208, 209),
+	)
+
+	root := t.TempDir()
+	const (
+		compactedID = "0198c0de-0000-7000-8000-00000000c0de"
+		plainID     = "0198c0de-0000-7000-8000-00000000c0df"
+	)
+	corpusPath := filepath.Join("..", "parser", "testdata", "data-version-corpus", "codex", "2026", "12", "01", "rollout-2026-12-01T10-00-00-"+compactedID+".jsonl")
+	corpusBytes, err := os.ReadFile(corpusPath)
+	require.NoError(t, err)
+	dayDir := filepath.Join(root, "2026", "12", "01")
+	dbtest.WriteTestFile(t, filepath.Join(dayDir, "rollout-2026-12-01T10-00-00-"+compactedID+".jsonl"), corpusBytes)
+	dbtest.WriteTestFile(t, filepath.Join(dayDir, "rollout-2026-12-01T10-00-00-"+plainID+".jsonl"), []byte(testjsonl.JoinJSONL(
+		testjsonl.CodexSessionMetaJSON(plainID, "/work/project", "codex_cli_rs", "2026-12-01T15:00:00Z"),
+		testjsonl.CodexTurnContextJSON("gpt-5.4", "2026-12-01T15:00:01Z"),
+		testjsonl.CodexMsgJSON("user", "No usage records here.", "2026-12-01T15:00:02Z"),
+		testjsonl.CodexMsgJSON("assistant", "Plain reply.", "2026-12-01T15:00:03Z"),
+		`{"timestamp":"2026-12-01T15:00:04.000Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":500,"cached_input_tokens":100,"cache_write_input_tokens":0,"output_tokens":40,"reasoning_output_tokens":0,"total_tokens":540},"last_token_usage":{"input_tokens":500,"cached_input_tokens":100,"cache_write_input_tokens":0,"output_tokens":40,"reasoning_output_tokens":0,"total_tokens":540},"model_context_window":272000}}}`,
+	)))
+
+	database := dbtest.OpenTestDB(t)
+	cfg := sync.EngineConfig{
+		Machine:                           "local",
+		AgentDirs:                         map[parser.AgentType][]string{parser.AgentCodex: {root}},
+		DisableFilesystemProjectDiscovery: true,
+	}
+	engine := sync.NewEngine(ctx, database, cfg)
+	require.Equal(t, 2, engine.SyncAll(ctx, nil).Synced)
+	engine.Close()
+
+	compactedSessionID := "codex:" + compactedID
+	plainSessionID := "codex:" + plainID
+	// Simulate pre-209 archive state where the post-compaction session carried
+	// an extra empty assistant row with duplicate output tokens.
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO messages (session_id, ordinal, role, content, timestamp, has_thinking, has_tool_use, content_length, is_system, model, token_usage, context_tokens, output_tokens, has_context_tokens, has_output_tokens) VALUES (?, 5, 'assistant', '', '2026-12-01T15:00:12Z', 0, 0, 0, 1, 'gpt-5.4', '{"cache_read_input_tokens":500,"input_tokens":100,"output_tokens":50}', 600, 50, 1, 1)`, compactedSessionID); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET data_version = 208`); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `PRAGMA user_version = 208`)
+		return err
+	}))
+	dbPath := database.Path()
+	require.NoError(t, database.Close())
+
+	reopened, err := db.OpenIsolated(ctx, dbPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
+	// The plain session without token_usage_record is promoted without reparse;
+	// the compacted session with token_usage_record stays stale for reparse.
+	assert.Equal(t, db.CurrentDataVersion(), reopened.GetSessionDataVersion(ctx, plainSessionID))
+	assert.Equal(t, 208, reopened.GetSessionDataVersion(ctx, compactedSessionID))
+
+	reopenedEngine := sync.NewEngine(ctx, reopened, cfg)
+	t.Cleanup(reopenedEngine.Close)
+	stats := reopenedEngine.SyncAll(ctx, nil)
+	require.Zero(t, stats.Failed)
+	assert.Equal(t, 1, stats.Synced)
+	assert.Equal(t, 1, stats.Skipped)
+
+	fresh := dbtest.OpenTestDB(t)
+	freshEngine := sync.NewEngine(ctx, fresh, cfg)
+	require.Equal(t, 2, freshEngine.SyncAll(ctx, nil).Synced)
+	freshEngine.Close()
+
+	for _, id := range []string{compactedSessionID, plainSessionID} {
+		assertParsedSessionEqual(t, reopened, fresh, id)
+	}
+	msgs, err := reopened.GetAllMessages(ctx, compactedSessionID)
+	require.NoError(t, err)
+	require.Len(t, msgs, 5)
+	var totalOutput int
+	for _, m := range msgs {
+		totalOutput += m.OutputTokens
+	}
+	assert.Equal(t, 450, totalOutput)
 }

@@ -1,1 +1,4 @@
-*¤Æ¥ÐŠI will read the file for youB1	view_file"$aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee
+ *
+¤Æ¥Ð¢w
+I will read the file for you:W
+$aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee	view_file${"AbsolutePath":"/tmp/proj/main.go"}

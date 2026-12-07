@@ -87,7 +87,7 @@ func (e *RebuildContributorError) Unwrap() error { return e.Err }
 type rebuildOperations struct {
 	rebuildFTS                        func(context.Context, *db.DB) error
 	rebuildUsageIndexes               func(context.Context, *db.DB) error
-	reopen                            func(*db.DB) error
+	reopen                            func(func() error) error
 	listActiveWorktreeMappingMachines func(context.Context, *db.DB) ([]string, error)
 	applyWorktreeMappings             func(context.Context, *db.DB, string) (db.ApplyWorktreeProjectMappingsResult, error)
 }
@@ -97,7 +97,7 @@ var productionRebuildOperations = rebuildOperations{
 	rebuildUsageIndexes: func(ctx context.Context, database *db.DB) error {
 		return database.RebuildBulkImportIndexes(ctx)
 	},
-	reopen: func(database *db.DB) error { return database.Reopen() },
+	reopen: func(reopen func() error) error { return reopen() },
 	listActiveWorktreeMappingMachines: func(
 		ctx context.Context, database *db.DB,
 	) ([]string, error) {
@@ -161,6 +161,10 @@ func mergeSyncStats(dst *SyncStats, src SyncStats) {
 	dst.nonContainerDiscovered += src.nonContainerDiscovered
 	dst.messagesIndexed += src.messagesIndexed
 	dst.parserExcludedFiles += src.parserExcludedFiles
+	dst.sessionPushReservedFiles += src.sessionPushReservedFiles
+	dst.deferredPreservedFiles += src.deferredPreservedFiles
+	dst.preservedRetryFailures += src.preservedRetryFailures
+	dst.deferredPreservedIDs = append(dst.deferredPreservedIDs, src.deferredPreservedIDs...)
 	dst.parserExcludedIDs = append(dst.parserExcludedIDs, src.parserExcludedIDs...)
 	dst.sourceMissingArchiveMembers = append(
 		dst.sourceMissingArchiveMembers, src.sourceMissingArchiveMembers...,

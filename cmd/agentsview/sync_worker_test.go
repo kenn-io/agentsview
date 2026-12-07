@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testjsonl"
@@ -98,6 +99,43 @@ func TestSyncWorkerStartupModeSyncsAndEmitsTerminalResult(t *testing.T) {
 		"the terminal result must carry the full SyncStats payload")
 	assert.Equal(t, 3, results[0].Stats.TotalSessions,
 		"public SyncStats fields must survive the NDJSON protocol")
+}
+
+func TestPrepareScopedConversationExport(t *testing.T) {
+	for _, pending := range []bool{false, true} {
+		t.Run(fmt.Sprintf("pending=%v", pending), func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "sessions.db")
+			database := dbtest.OpenTestDBAt(t, path)
+			require.NoError(t, database.Close())
+			if pending {
+				promoteScopedUpgradeForTest(t, path)
+			}
+			database, err := db.Open(t.Context(), path)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, database.Close()) })
+			require.NoError(t, prepareScopedConversationExport(t.Context(), database))
+			active, err := database.ConversationExportActive(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, pending, active)
+		})
+	}
+	t.Run("full rebuild", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "sessions.db")
+		database := dbtest.OpenTestDBAt(t, path)
+		require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(t.Context(), "PRAGMA user_version = 133; INSERT INTO stats(key, value) VALUES ('scoped_upgrade_pending', 133)")
+			return err
+		}))
+		require.NoError(t, database.Close())
+		database, err := db.OpenIsolated(t.Context(), path)
+		require.NoError(t, err)
+		defer database.Close()
+		require.True(t, database.NeedsResync())
+		require.NoError(t, prepareScopedConversationExport(t.Context(), database))
+		active, err := database.ConversationExportActive(t.Context())
+		require.NoError(t, err)
+		assert.False(t, active)
+	})
 }
 
 func TestSyncWorkerRepairsMessageFTSExceptAtStartup(t *testing.T) {
@@ -818,5 +856,130 @@ func TestWorkerParentLinkHandoff(t *testing.T) {
 				"the unchanged poll must finish links left by a failed worker")
 			assert.False(t, engine.PendingSubagentLinks(), "a successful retry must clear pending work")
 		})
+	}
+}
+
+func TestCollectorOnlyUpgradeResyncClearsNeedsResyncAndPreservesRemoteSessions(t *testing.T) {
+	dataDir := t.TempDir()
+	cfg := config.Config{
+		DataDir:        dataDir,
+		DBPath:         filepath.Join(dataDir, "sessions.db"),
+		InstallationID: "0123456789abcdef0123456789abcdef",
+		RemoteHosts: []config.RemoteHost{
+			{
+				Host:      "remote-box",
+				Transport: config.RemoteTransportHTTP,
+				URL:       "https://remote-box.example.test",
+				Token:     "remote-token",
+			},
+		},
+	}
+	database, err := db.Open(t.Context(), cfg.DBPath)
+	require.NoError(t, err)
+	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
+		ID:           "remote-box~session-1",
+		Project:      "proj",
+		Machine:      "remote-box",
+		Agent:        "claude",
+		FilePath:     new("remote-box:/home/user/.claude/projects/p/s.jsonl"),
+		MessageCount: 1,
+	}))
+	require.NoError(t, database.InsertMessages(t.Context(), []db.Message{{
+		SessionID:     "remote-box~session-1",
+		Ordinal:       0,
+		Role:          "user",
+		Content:       "remote collector session",
+		ContentLength: 24,
+	}}))
+	require.NoError(t, database.Close())
+	markArchiveStale(t, cfg.DBPath)
+
+	var out bytes.Buffer
+	require.NoError(t, runSyncWorkerContext(
+		t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, &out,
+	))
+	result := decodeSingleResult(t, &out)
+	assert.Equal(t, "ok", result.Status)
+	assert.True(t, result.DiscoveryComplete)
+	require.NotNil(t, result.Stats)
+	assert.False(t, result.Stats.Aborted)
+	assert.Equal(t, 1, result.Stats.OrphanedCopied)
+
+	reopened, err := db.OpenReadOnly(t.Context(), cfg.DBPath)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, reopened.Close()) }()
+	assert.False(t, reopened.NeedsResync(),
+		"collector-only upgrade resync must clear NeedsResync()")
+
+	preserved, err := reopened.GetSession(t.Context(), "remote-box~session-1")
+	require.NoError(t, err)
+	require.NotNil(t, preserved, "remote session must survive collector resync")
+	msgs, err := reopened.GetAllMessages(t.Context(), "remote-box~session-1")
+	require.NoError(t, err)
+	require.Len(t, msgs, 1)
+	assert.Equal(t, "remote collector session", msgs[0].Content)
+}
+
+func TestSyncWorkerStreamsSessionRefresh(t *testing.T) {
+	cfg := testConfigWithClaudeFixture(t)
+	var out bytes.Buffer
+	require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "sync"}, &out))
+	var refresh, result bool
+	scanner := bufio.NewScanner(&out)
+	for scanner.Scan() {
+		var line workerLine
+		require.NoError(t, json.Unmarshal(scanner.Bytes(), &line))
+		if line.SessionsChanged {
+			refresh = true
+		}
+		if line.Result != nil {
+			assert.True(t, refresh, "refresh must precede the result")
+			result = true
+		}
+	}
+	require.NoError(t, scanner.Err())
+	assert.True(t, refresh)
+	assert.True(t, result)
+}
+
+func TestWorkerOpenDefersIncompleteToolIndex(t *testing.T) {
+	ctx := t.Context()
+	cfg := testConfigWithClaudeFixture(t)
+	database := dbtest.OpenTestDBAt(t, cfg.DBPath)
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, "DELETE FROM stats WHERE key='tool_substring_index_ready'")
+		return err
+	}))
+	require.NoError(t, database.Close())
+	database, lock, err := openWorkerWriteDB(ctx, cfg, false, nil)
+	require.NoError(t, err)
+	defer closeWriteDB(database, lock)
+	require.True(t, database.SearchRepairPending())
+	var state string
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		return tx.QueryRowContext(ctx, "SELECT value FROM stats WHERE key='tool_substring_index_ready'").Scan(&state)
+	}))
+	assert.NotEqual(t, "1:ready", state)
+}
+
+// A restored archive keeps the installation ID of the computer it came from.
+// Sessions this host syncs from a root with no configured machine must be
+// stored under reporting_machine_id, or per-machine reports credit this host's
+// work to the computer the archive came from.
+func TestLocalSyncStoresSessionsUnderReportingMachine(t *testing.T) {
+	const host = "00112233445566778899aabbccddeeff"
+	cfg := testConfigWithClaudeFixture(t)
+	cfg.ReportingMachineID = host
+	database := dbtest.OpenTestDBAt(t, cfg.DBPath)
+	engine := sync.NewEngine(t.Context(), database, localSyncEngineConfig(cfg))
+	t.Cleanup(engine.Close)
+
+	engine.SyncAll(t.Context(), nil)
+
+	for i := range 3 {
+		session, err := database.GetSession(t.Context(), fmt.Sprintf("session%d", i))
+		require.NoError(t, err)
+		require.NotNil(t, session)
+		assert.Equal(t, host, session.Machine)
 	}
 }

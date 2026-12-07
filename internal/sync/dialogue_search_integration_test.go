@@ -10,6 +10,7 @@ import (
 )
 
 func TestPiDialogueSearch(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 	const content = `{"type":"session","version":3,"id":"dialogue","timestamp":"2026-01-01T10:00:00Z","cwd":"/tmp/project"}
 {"type":"message","id":"u","timestamp":"2026-01-01T10:00:01Z","message":{"role":"user","content":"Please inspect this."}}

@@ -55,9 +55,11 @@ type VersionInfo struct {
 	BuildDate                  string `json:"build_date"`
 	ReadOnly                   bool   `json:"read_only,omitempty"`
 	ArchiveOnly                bool   `json:"archive_only,omitempty"`
+	HostPathsDetached          bool   `json:"host_paths_detached,omitempty"`
 	InsightGenerationAvailable bool   `json:"insight_generation_available"`
 	SessionStatsAvailable      bool   `json:"session_stats_available"`
 	FrictionAvailable          bool   `json:"friction_available"`
+	FrictionCanEnable          bool   `json:"friction_can_enable,omitempty"`
 	// FrictionReadable reports that this store serves the Friction Log
 	// read routes; mirrors without friction tables omit it.
 	FrictionReadable bool `json:"friction_readable,omitempty"`
@@ -76,7 +78,7 @@ type VersionInfo struct {
 // Bump it when a client-visible contract cannot be decoded safely by an older
 // CLI or daemon.
 const (
-	APIVersion = 30
+	APIVersion = 54
 	// SyncPendingAPIVersion reports catch-up in sync status.
 	SyncPendingAPIVersion = 15
 	// UsageWaitAPIVersion supports bounded usage waits and safe refresh retries.
@@ -109,7 +111,7 @@ const (
 		service.SemanticSearchIntentHeader + ", " + rawSyncDeviceIDHeader +
 		", " + rawSyncUploadOffsetHeader
 	corsExposedResponseHeaders = rawSyncUploadOffsetHeader + ", " +
-		rawSyncUploadLengthHeader + ", " + rawSyncUploadCompleteHeader + ", Location, " + apiclient.ArchiveStaleHeader
+		rawSyncUploadLengthHeader + ", " + rawSyncUploadCompleteHeader + ", Location, Retry-After, " + apiclient.ArchiveStaleHeader + ", " + apiclient.NotCollectingHeader
 )
 
 // Server is the HTTP server that serves the SPA and REST API.
@@ -123,6 +125,7 @@ type Server struct {
 	// daemon; settingsApplyMu keeps saves and their reloads in order.
 	ingestionReloader IngestionReloader
 	settingsApplyMu   gosync.Mutex
+	scanFolderCheck   func(context.Context, string) error
 	// onDemandReconfigureMu serializes source updates to onDemandEngine.
 	onDemandReconfigureMu gosync.Mutex
 	// pushTurn lets one archive push run at a time.
@@ -241,6 +244,7 @@ type Server struct {
 	telemetryCapture http.Handler
 
 	artifactExchangeRunner ArtifactExchangeRunner
+	sessionPushMu          gosync.Mutex
 	rawSyncTenant          string
 	frictionRunner         *review.Runner
 	// The friction job runs its automatic filing passes sequentially.
@@ -413,10 +417,8 @@ func (s *Server) ingestionConfig() config.Config {
 // Option configures a Server.
 type Option func(*Server)
 
-// IngestionReloader reloads the saved session provider settings and applies
-// them to the running daemon's sync engine, watchers, and polling. It returns
-// the reloaded configuration once accepted; applying it to the engine may
-// finish in the background.
+// IngestionReloader loads saved session settings and applies them to the
+// daemon's sync engine, watchers, and polling in the background.
 type IngestionReloader func(ctx context.Context) (config.Config, error)
 
 // WithIngestionReloader applies provider settings changes without a daemon
@@ -674,6 +676,7 @@ func WithInsightLogDrainTimeouts(drain, stopWait time.Duration) Option {
 // IngestionFreshness tracks the local archive catch-up obligation.
 type IngestionFreshness interface {
 	EnsureFresh(context.Context) bool
+	RefreshSessionDuringStartupCatchup(context.Context, string)
 	Pending() bool
 	// FlushChanges syncs what the file watchers collected. It reports false
 	// when only a full discovery pass can bring the archive up to date.
@@ -821,7 +824,7 @@ func (s *Server) humaConfig() huma.Config {
 		"application/json": jsonFormat,
 		"json":             jsonFormat,
 	}
-	cfg.Info.Description = "HTTP API for browsing, searching, syncing, and managing local agent sessions. Responses carry X-Agentsview-Archive-Stale: true while a required archive rebuild is incomplete, or when a catch-up of changes held back by the background sync interval or an idle pause did not finish within the read's wait. A read within two minutes of another read starts no catch-up, because the watcher keeps syncing at sync_interval; it shares the remaining wait of a catch-up already running and is otherwise not marked. GET /api/v1/sync/status reports its state."
+	cfg.Info.Description = "HTTP API for browsing, searching, syncing, and managing local agent sessions. Responses carry X-Agentsview-Archive-Stale: true while a required archive rebuild is incomplete, or when a catch-up of changes held back by the background sync interval or an idle pause did not finish within the read's wait. A read within two minutes of another read starts no catch-up, because the watcher keeps syncing at sync_interval; it shares the remaining wait of a catch-up already running and is otherwise not marked. Responses carry X-Agentsview-Not-Collecting: true when local collection is off. GET /api/v1/sync/status reports its state."
 	cfg.OpenAPIPath = "/api/openapi"
 	cfg.DocsPath = ""
 	cfg.SchemasPath = ""
@@ -1062,18 +1065,47 @@ func archiveFreshnessExempt(r *http.Request) bool {
 			(path == "/api/v1/sync" && archiveWriteRequest(r)))
 }
 
+func archiveSessionRead(r *http.Request) bool {
+	if r.Method == http.MethodPost && r.URL.Path == "/api/v1/commits/sessions" {
+		return true
+	}
+	return r.Method == http.MethodGet && (r.URL.Path == "/api/v1/recent-edits" || r.URL.Path == "/api/v1/session-ids/resolve" || r.URL.Path == "/api/v1/session-stats" || r.URL.Path == "/api/v1/sessions" || strings.HasPrefix(r.URL.Path, "/api/v1/sessions/") || r.URL.Path == "/api/v1/search" || strings.HasPrefix(r.URL.Path, "/api/v1/search/"))
+}
+
+// CollectionOff reports whether a writable local archive has no collector.
+func CollectionOff(noSync, readOnly bool) bool {
+	return noSync && !readOnly
+}
+
+func (s *Server) collectionOff() bool {
+	return s.db != nil && CollectionOff(s.cfg.NoSync, s.db.ReadOnly())
+}
+
 func (s *Server) archiveStaleMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// A session push reads no local sources and returns no archive rows;
+		// its handler reports pending rebuilds in its own error contract.
+		if r.URL.Path == sessionPushPath {
+			next.ServeHTTP(w, r)
+			return
+		}
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			probe := archiveFreshnessProbe(r.URL.Path)
+			if archiveSessionRead(r) && s.collectionOff() {
+				w.Header().Set(apiclient.NotCollectingHeader, "true")
+			}
 			pending := false
-			if !probe && s.ingestionFreshness != nil && !archiveFreshnessExempt(r) {
+			scopedPending := false
+			if !probe {
+				scopedPending = s.scopedUpgradePending(r.Context())
+			}
+			if !probe && (!scopedPending || s.archiveStale() || !s.archiveWritesPaused()) && s.ingestionFreshness != nil && !archiveFreshnessExempt(r) {
 				pending = !s.ingestionFreshness.EnsureFresh(r.Context())
 			}
-			if !probe && (s.archiveStale() || pending) {
+			if !probe && (s.archiveStale() || pending || scopedPending) {
 				w.Header().Set(apiclient.ArchiveStaleHeader, "true")
 				// Session sync returns its stale-archive conflict through the route.
-				if s.archiveStale() && archiveWriteRequest(r) && r.URL.Path != "/api/v1/sessions/sync" {
+				if archiveWriteRequest(r) && (s.archiveStale() && r.URL.Path != "/api/v1/sessions/sync" || scopedPending && !s.archiveStale()) {
 					if local, ok := s.db.(*db.DB); ok && local.WriterClosed() {
 						response := writerClosedResponse(w.Header().Add, true)
 						writeError(w, response.Status, response.Message)

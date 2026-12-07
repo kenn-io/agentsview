@@ -86,6 +86,9 @@ type codexStagingSink struct {
 	stageErr        error
 	validationStats db.ValidationStats
 	forkSummaries   map[string]bool
+	// afterStageEvent is a test seam called after each result event row is
+	// stored; nil in production.
+	afterStageEvent func()
 }
 
 // fail records the sticky staging failure. Later events and the publish
@@ -349,26 +352,17 @@ func (s *codexStagingSink) Path() string {
 // shared between the two paths.
 func stagedCodexParseOutcome(
 	ctx context.Context,
-	cfg parser.ProviderConfig,
+	provider parser.Provider,
+	machine string,
 	source parser.SourceRef,
-	fingerprint parser.SourceFingerprint,
 	sink *codexStagingSink,
 ) (parser.ParseOutcome, error) {
-	sess, msgs, cursor, hashState, anchorDigest, retryReason, err := parser.ParseCodexSessionStreaming(ctx, cfg, source, sink)
+	sess, msgs, cursor, hashState, anchorDigest, retryReason, err := parser.ParseCodexSessionStreaming(ctx, provider, machine, source, sink)
 	if err != nil {
 		return parser.ParseOutcome{}, err
 	}
 	if stageErr := sink.Err(); stageErr != nil {
 		return parser.ParseOutcome{}, stageErr
-	}
-	// The collecting provider copies the fingerprint hash onto the parsed
-	// session; the streaming entry point has no fingerprint parameter, so
-	// mirror that here. A staged full parse with a precomputed fingerprint
-	// must persist the same file_hash the collecting path would, or the
-	// checkpoint's hash and the stored file_hash disagree and every later
-	// validation forces another full parse.
-	if fingerprint.Hash != "" {
-		sess.File.Hash = fingerprint.Hash
 	}
 	// Return the parse phase's transient arenas before the publish builds
 	// its own transient working set, so the process RSS high-water mark
@@ -589,6 +583,9 @@ func (s *codexStagingSink) AppendToolResultEvent(ctx context.Context,
 	); err != nil {
 		s.fail(err)
 		return
+	}
+	if s.afterStageEvent != nil {
+		s.afterStageEvent()
 	}
 
 	// Definite findings from the stored (blanked) content — the same

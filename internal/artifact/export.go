@@ -2,6 +2,7 @@ package artifact
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -18,15 +19,23 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 type artifactPublicationStreamer interface {
 	StreamArtifactPublications(context.Context, string, func(db.ArtifactPublication) error) (int64, error)
 }
 
+// artifactCreator also lets an explicit single-session transfer capture only
+// its immutable dependencies, without running publication or checkpoint work.
+type artifactCreator interface {
+	Create(context.Context, Ref, Identity, string, io.Reader) (CreateResult, error)
+}
+
 type artifactExportStore interface {
 	artifactPublicationStreamer
 	ListOwnedSessionIDsForExport(context.Context) ([]string, error)
+	SessionPushReservations(context.Context, []string) (map[string]bool, error)
 	CountPendingArtifactExports(context.Context) (int, error)
 	PendingArtifactExports(context.Context, int) ([]db.ArtifactExportQueueItem, error)
 	ArtifactExportClaims(context.Context, []string) ([]db.ArtifactExportQueueItem, error)
@@ -135,6 +144,10 @@ func exportToStoreWithLimits(
 	if err != nil {
 		return ExportResult{}, err
 	}
+	reserved, err := database.SessionPushReservations(ctx, selected)
+	if err != nil {
+		return ExportResult{}, fmt.Errorf("checking pushed session reservations: %w", err)
+	}
 	changes := make([]db.ArtifactPublicationChange, 0, len(claims))
 	outcomes := make([]db.ArtifactExportOutcome, 0, len(claims))
 	result := ExportResult{}
@@ -147,7 +160,7 @@ func exportToStoreWithLimits(
 		if err != nil {
 			return result, fmt.Errorf("loading artifact export session %s: %w", sessionID, err)
 		}
-		if sess == nil || !slices.Contains(localMachines, sess.Machine) || sess.DeletedAt != nil {
+		if reserved[sessionID] || sess == nil || !slices.Contains(localMachines, sess.Machine) || sess.DeletedAt != nil {
 			if claimed {
 				changes = append(changes, db.ArtifactPublicationChange{
 					SessionID: sessionID, Generation: claim.Generation, Delete: true,
@@ -508,15 +521,17 @@ func selectArtifactExportSessionIDs(
 
 func exportLoadedSessionToStore(
 	ctx context.Context,
-	store ArtifactStore,
+	store artifactCreator,
 	origin string,
 	sess *db.Session,
 	messages []db.Message,
 	usageEvents []db.UsageEvent,
 	planUsage *db.SessionPlanUsage,
+	storedCodexCloudAccount string,
 	limits artifactLimits,
+	allowQualifiedID bool,
 ) (string, bool, error) {
-	if sess.ID == "" || strings.Contains(sess.ID, "~") {
+	if sess.ID == "" || (!allowQualifiedID && strings.Contains(sess.ID, "~")) {
 		return "", false, rejectArtifactExportf(
 			"native session ID %q is invalid: must be non-empty and exclude '~'",
 			sess.ID,
@@ -552,6 +567,13 @@ func exportLoadedSessionToStore(
 		return "", false, err
 	}
 
+	var codexCloudAccount string
+	if sess.Agent == string(parser.AgentCodexCloud) {
+		if sess.FilePath != nil {
+			codexCloudAccount = parser.CodexCloudAccountFromPath(*sess.FilePath)
+		}
+		codexCloudAccount = cmp.Or(codexCloudAccount, storedCodexCloudAccount)
+	}
 	wireSession := manifestSessionFromDB(*sess)
 	wireSession.Machine = origin
 	normalizeManifestSessionLocalState(&wireSession)
@@ -560,6 +582,9 @@ func exportLoadedSessionToStore(
 		version = manifestPRLinksVersion
 	}
 	if wirePlanUsage != nil || wireCoverage != nil {
+		version = manifestPlanUsageVersion
+	}
+	if codexCloudAccount != "" {
 		version = manifestFormatVersion
 	}
 	m := manifest{
@@ -572,6 +597,7 @@ func exportLoadedSessionToStore(
 		SessionQualitySignals: manifestQualitySignalsFromDB(sess.StoredQualitySignals()),
 		PlanUsage:             wirePlanUsage,
 		CaptureCoverage:       wireCoverage,
+		CodexCloudAccount:     codexCloudAccount,
 	}
 	data, err := canonicalJSON(m)
 	if err != nil {
@@ -622,7 +648,7 @@ func exportClaimedSessionToStore(
 	}
 	return exportLoadedSessionToStore(
 		ctx, store, origin, sess, data.Messages, data.UsageEvents,
-		data.PlanUsage, limits,
+		data.PlanUsage, "", limits, false,
 	)
 }
 
@@ -634,7 +660,7 @@ var preDialogueVersionSuffix = []byte(
 
 func exportMessageSegmentsToStore(
 	ctx context.Context,
-	store ArtifactStore,
+	store artifactCreator,
 	origin string,
 	sessionID string,
 	messages []db.Message,
@@ -647,9 +673,9 @@ func exportMessageSegmentsToStore(
 	var hasher hash.Hash
 	var segmentBytes int64
 	// versionOffsets locates each record's version digit in the spool so a
-	// segment can move from v4 to v5 once a record carries dialogue_text.
+	// segment can move to the version required by any record in it.
 	var versionOffsets []int64
-	segmentHasDialogue := false
+	segmentVersion := messageSegmentPreDialogueVersion
 	segmentMessages := 0
 	segmentNested := nestedCollectionCounts{}
 	defer func() {
@@ -670,7 +696,7 @@ func exportMessageSegmentsToStore(
 		hasher = sha256.New()
 		segmentBytes = 0
 		versionOffsets = versionOffsets[:0]
-		segmentHasDialogue = false
+		segmentVersion = messageSegmentPreDialogueVersion
 		segmentMessages = 0
 		segmentNested = nestedCollectionCounts{}
 		return nil
@@ -681,8 +707,8 @@ func exportMessageSegmentsToStore(
 				"manifest segment reference limit exceeded for %s: limit %d",
 				sessionID, limits.manifestSegments)
 		}
-		if segmentHasDialogue {
-			version := []byte(strconv.Itoa(messageSegmentFormatVersion))
+		if segmentVersion > messageSegmentPreDialogueVersion {
+			version := []byte(strconv.Itoa(segmentVersion))
 			for _, offset := range versionOffsets {
 				if _, err := spool.WriteAt(version, offset); err != nil {
 					return fmt.Errorf("setting artifact segment version: %w", err)
@@ -781,7 +807,12 @@ func exportMessageSegmentsToStore(
 			)
 		}
 		versionOffsets = append(versionOffsets, segmentBytes+int64(len(data)-len("}\n")-1))
-		segmentHasDialogue = segmentHasDialogue || message.DialogueText != nil
+		if message.DialogueText != nil {
+			segmentVersion = max(segmentVersion, messageSegmentDialogueVersion)
+		}
+		if messageHasRepositoryTouch(message) {
+			segmentVersion = messageSegmentFormatVersion
+		}
 		if _, err := io.MultiWriter(spool, hasher).Write(data); err != nil {
 			return nil, fmt.Errorf("writing artifact segment spool: %w", err)
 		}

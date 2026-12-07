@@ -52,6 +52,7 @@ filter:
       - post-api-v1-data-compact
       - post-api-v1-embeddings-setup
       - post-api-v1-embeddings-build
+      - post-api-v1-embeddings-switch-drain
       - get-api-v1-embeddings-status
       - get-api-v1-embeddings-generations
       - post-api-v1-embeddings-generations-id-activate
@@ -67,9 +68,11 @@ filter:
       - post-api-v1-push-pg
       - post-api-v1-push-clickhouse
       - post-api-v1-remote-sync-manifest
+      - post-api-v1-remote-sync-origin-metadata
       - post-api-v1-remote-sync-archive
       - get-api-v1-remote-sync-targets
       - post-api-v1-artifacts-exchange
+      - post-api-v1-sessions-ingest
       - post-api-v1-export-conversations-initialize
       - post-api-v1-raw-sync-tokens
       - get-api-v1-raw-sync-status

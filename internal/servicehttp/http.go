@@ -303,10 +303,20 @@ func (b *httpBackend) FindSessionIDsByRawSuffix(
 		return nil, err
 	}
 	if err := serviceResponseError(response.HTTPResponse, response.Body, err); err != nil {
+		if errors.Is(err, errHTTPNotFound) {
+			return nil, fmt.Errorf("%w: %w", service.ErrRawLookupUnsupported, err)
+		}
 		return nil, err
 	}
 	if response.JSON200.RawSuffix == nil || !*response.JSON200.RawSuffix {
 		return nil, service.ErrRawLookupUnsupported
+	}
+	// Older servers omit trashed, so an empty result can hide a live prefixed ID.
+	if response.JSON200.Trashed == nil && len(response.JSON200.Ids) == 0 {
+		return nil, service.ErrRawLookupAmbiguousEmpty
+	}
+	if response.JSON200.Trashed != nil && *response.JSON200.Trashed {
+		return nil, db.ErrSessionTrashed
 	}
 	return response.JSON200.Ids, nil
 }
@@ -348,10 +358,10 @@ func (e *apiVersionError) Error() string {
 	return fmt.Sprintf("server API version %d does not support %s; restart or upgrade the server", e.version, e.feature)
 }
 
-// Only a confirmed old version means raw lookup is unsupported; a failed probe stays an ordinary error.
+// An old version or missing version route means raw lookup is unsupported.
 func (b *httpBackend) requireRawLookup(ctx context.Context) error {
 	err := b.requireAPIVersion(ctx, service.RawSessionLookupAPIVersion, "raw session ID lookup")
-	if _, ok := errors.AsType[*apiVersionError](err); ok {
+	if _, ok := errors.AsType[*apiVersionError](err); ok || errors.Is(err, errHTTPNotFound) {
 		return fmt.Errorf("%w: %w", service.ErrRawLookupUnsupported, err)
 	}
 	return err
@@ -994,6 +1004,11 @@ func (b *httpBackend) SearchContent(
 	response, err := api.GetAPIV1SearchContentWithResponse(ctx, &apiclient.GetAPIV1SearchContentRequestOptions{Query: q}, editors...)
 	if response == nil {
 		return nil, err
+	}
+	if response.HTTPResponse != nil {
+		if deadline, parseErr := time.Parse(time.RFC3339Nano, response.HTTPResponse.Header.Get(db.ContentScanDeadlineHeader)); parseErr == nil {
+			db.SetContentScanDeadline(ctx, deadline)
+		}
 	}
 	out := response.JSON200
 	err = serviceResponseError(response.HTTPResponse, response.Body, err)
@@ -1865,12 +1880,21 @@ func (b *httpBackend) SessionCommits(ctx context.Context, id string) (*db.Sessio
 	return response.JSON200, nil
 }
 
-func (b *httpBackend) CommitSessions(ctx context.Context, shas []string) (*db.CommitSessionList, error) {
+func (b *httpBackend) CommitSessions(ctx context.Context, shas []string, origin string) (*db.CommitSessionList, error) {
+	if strings.TrimSpace(origin) != "" {
+		if err := b.requireAPIVersion(ctx, service.CommitOriginAPIVersion, "commit origin filtering"); err != nil {
+			return nil, err
+		}
+	}
 	api, err := b.apiClient(b.client)
 	if err != nil {
 		return nil, err
 	}
-	response, err := api.PostAPIV1CommitsSessionsWithResponse(ctx, &apiclient.PostAPIV1CommitsSessionsRequestOptions{Body: &apiclient.PostAPIV1CommitsSessionsBody{Shas: shas}})
+	body := &apiclient.PostAPIV1CommitsSessionsBody{Shas: shas}
+	if origin != "" {
+		body.Origin = &origin
+	}
+	response, err := api.PostAPIV1CommitsSessionsWithResponse(ctx, &apiclient.PostAPIV1CommitsSessionsRequestOptions{Body: body})
 	if response == nil {
 		return nil, err
 	}

@@ -3,6 +3,7 @@ package server
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/requestsign"
 	"go.kenn.io/agentsview/internal/testutil"
@@ -28,6 +30,7 @@ func TestRestrictedIngressGrantsRequireNativeAuth(t *testing.T) {
 	fixture := newSyncRouteFixture(t, withStaleDB())
 	require.True(t, fixture.db.NeedsResync())
 	srv := fixture.srv
+	srv.restartDaemon = func(context.Context, config.Config) error { return nil }
 	srv.cfg.AuthToken = "test-bearer"
 	// Main stays unsigned; the machine listener must independently require auth.
 	srv.cfg.RequireAuth = false
@@ -111,6 +114,7 @@ func TestRestrictedIngressGrantsRequireNativeAuth(t *testing.T) {
 			assert.Equal(t, tc.status, resp.StatusCode, string(body))
 			if tc.path == "/api/v1/version" && tc.status == 200 {
 				assert.Contains(t, string(body), `"read_only":true`)
+				assert.Contains(t, string(body), `"friction_can_enable":false`)
 				assert.NotContains(t, string(body), `"friction_readable":true`,
 					"the restricted allowlist serves no friction routes")
 				assert.Empty(t, resp.Header.Get("X-Agentsview-Archive-Stale"))
@@ -120,6 +124,22 @@ func TestRestrictedIngressGrantsRequireNativeAuth(t *testing.T) {
 			}
 		})
 	}
+	srv.cfg.AcceptSessionPush, srv.cfg.RequireAuth = true, true
+	mainRequest := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/sessions/ingest", strings.NewReader("{}"))
+	mainRequest.Header.Set("Authorization", "Bearer test-bearer")
+	mainRequest.Header.Set("Content-Type", "application/json")
+	mainResponse := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(mainResponse, mainRequest)
+	require.Equal(t, http.StatusBadRequest, mainResponse.Code)
+	signedRequest, err := http.NewRequestWithContext(t.Context(), http.MethodPost, ts.URL+externalPrefix+"/api/v1/sessions/ingest", strings.NewReader("{}"))
+	require.NoError(t, err)
+	signedRequest.Header.Set("Authorization", "Bearer test-bearer")
+	signedRequest.Header.Set("Content-Type", "application/json")
+	denied, err := client.Do(signedRequest)
+	require.NoError(t, err)
+	require.NoError(t, denied.Body.Close())
+	assert.Equal(t, http.StatusForbidden, denied.StatusCode)
+	srv.cfg.AcceptSessionPush, srv.cfg.RequireAuth = false, false
 	var eventCount int
 	require.NoError(t, srv.db.(*db.DB).Reader().QueryRow(t.Context(), "SELECT count(*) FROM recall_query_events").Scan(&eventCount))
 	assert.Zero(t, eventCount, "restricted recall requests must never write the query ledger")
@@ -183,7 +203,7 @@ func TestRestrictedIngressGrantsRequireNativeAuth(t *testing.T) {
 	require.NoError(t, unsigned.Body.Close())
 	assert.Equal(t, http.StatusUnauthorized, unsigned.StatusCode)
 	assert.Empty(t, requestLog.String())
-	signedRequest, err := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL+externalPrefix+"/api/v1/version", nil)
+	signedRequest, err = http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL+externalPrefix+"/api/v1/version", nil)
 	require.NoError(t, err)
 	signedRequest.Header.Set("Authorization", "Bearer rotated-bearer")
 	signed, err := client.Do(signedRequest)

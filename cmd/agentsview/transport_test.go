@@ -366,7 +366,7 @@ func TestDetectTransport_LocalDaemonUnreachableDoesNotSetDirectIncompatible(t *t
 // The startup-wait hook reports no daemon, then discovery falls back to direct.
 func TestDetectTransport_DaemonStarting_FallsBackToDirect(t *testing.T) {
 	dir := daemonRuntimeDir(t)
-	MarkDaemonStarting(dir)
+	MarkDaemonStarting(t.Context(), dir)
 	t.Cleanup(func() { UnmarkDaemonStarting(dir) })
 	waited := false
 	stubWaitForDaemonStartupForTransport(t, func(
@@ -399,7 +399,7 @@ func TestDetectTransportRoutesStartupProgress(t *testing.T) {
 	}
 	t.Run("detect", func(t *testing.T) {
 		dir, ctx, progress := setup(t)
-		MarkDaemonStarting(dir)
+		MarkDaemonStarting(t.Context(), dir)
 		t.Cleanup(func() { UnmarkDaemonStarting(dir) })
 		stubWaitForDaemonStartupForTransport(t, func(context.Context, string, time.Duration, ...string) bool { return false })
 		_, err := detectTransportContext(ctx, dir, "", time.Second)
@@ -416,7 +416,7 @@ func TestDetectTransportRoutesStartupProgress(t *testing.T) {
 	})
 	t.Run("startup wait", func(t *testing.T) {
 		dir, ctx, progress := setup(t)
-		MarkDaemonStarting(dir)
+		MarkDaemonStarting(t.Context(), dir)
 		t.Cleanup(func() { UnmarkDaemonStarting(dir) })
 		newStartupStateWriter(dir, time.Now).SetPhase("Opening archive")
 		WaitForDaemonStartupContext(ctx, dir, 50*time.Millisecond) //nolint:kennlint // deadlinetest: the held startup ends at the deadline
@@ -481,6 +481,33 @@ func TestEnsureTransport_ReadIntentNoDaemonEnvRefusesDirectRead(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "direct SQLite reads are not supported")
 	assert.Contains(t, err.Error(), "agentsview daemon start")
+}
+
+func TestEnsureTransportStalledDaemonRespectsCallerDeadline(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("AGENTSVIEW_NO_DAEMON", "")
+	cfg := config.Config{DataDir: dir}
+	// The stall also ends with the test, so a failed hang guard does not
+	// leave server.Close waiting on the hour-long ping.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-t.Context().Done():
+		}
+	}))
+	t.Cleanup(server.Close)
+	host, port := splitTestServerURL(t, server.URL)
+	writeDaemonRuntimeForTest(t, dir, host, port, version, false)
+	// Pings and startup waits last an hour, so the call returns within the
+	// hang guard only if it stops at the caller's deadline.
+	lengthenRuntimeProbeForTest(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond) //nolint:kennlint // deadlinetest: a stalled daemon must obey the caller's deadline.
+	defer cancel()
+	var err error
+	requireReturns(t, "transport detection", func() {
+		_, err = ensureTransportContext(ctx, &cfg, transportIntentRead, time.Hour)
+	})
+	require.ErrorIs(t, err, context.DeadlineExceeded)
 }
 
 func TestEnsureTransport_ReadIntentUnreachableDaemonRefusesDirectRead(t *testing.T) {
@@ -551,7 +578,7 @@ func TestEnsureTransport_ReplacesDifferentDaemonVersion(t *testing.T) {
 					_ context.Context, gotCfg *config.Config, _ time.Duration, _ bool,
 				) (*DaemonRuntime, error) {
 					started = true
-					assert.True(t, gotCfg.NoSync)
+					assert.False(t, gotCfg.NoSync)
 					return &DaemonRuntime{Host: "127.0.0.1", Port: 23456}, nil
 				})
 				cfg := config.Config{DataDir: dir}
@@ -689,10 +716,9 @@ func TestEnsureTransport_ArchiveWriteRestartsDifferentDaemonAPI(t *testing.T) {
 			setTestVersion(t, "v1.1.0-3-gabcdef")
 			var started bool
 			stubStartBackgroundServeForTransport(t, func(
-				_ context.Context, gotCfg *config.Config, _ time.Duration, _ bool,
+				_ context.Context, _ *config.Config, _ time.Duration, _ bool,
 			) (*DaemonRuntime, error) {
 				started = true
-				assert.True(t, gotCfg.NoSync)
 				return &DaemonRuntime{Host: "127.0.0.1", Port: 23456}, nil
 			})
 			cfg := config.Config{DataDir: dir}
@@ -744,10 +770,9 @@ func TestEnsureTransport_ReadIntentRestartsIncompatibleOlderDaemon(t *testing.T)
 
 	var started bool
 	stubStartBackgroundServeForTransport(t, func(
-		_ context.Context, gotCfg *config.Config, _ time.Duration, _ bool,
+		_ context.Context, _ *config.Config, _ time.Duration, _ bool,
 	) (*DaemonRuntime, error) {
 		started = true
-		assert.True(t, gotCfg.NoSync)
 		return &DaemonRuntime{
 			Host: "127.0.0.1",
 			Port: 23456,
@@ -782,7 +807,7 @@ func TestEnsureTransport_ArchiveWriteRestartsIncompatibleDaemonAfterExternalStar
 	) (*DaemonRuntime, error) {
 		started = true
 		assert.Equal(t, dir, gotCfg.DataDir)
-		assert.True(t, gotCfg.NoSync)
+		assert.False(t, gotCfg.NoSync)
 		return &DaemonRuntime{
 			Host: "127.0.0.1",
 			Port: 23456,
@@ -960,7 +985,7 @@ func TestEnsureTransport_ArchiveWriteUsesAutoStartWaitForStartingDaemon(
 	t *testing.T,
 ) {
 	dir := daemonRuntimeDir(t)
-	MarkDaemonStarting(dir)
+	MarkDaemonStarting(t.Context(), dir)
 	t.Cleanup(func() { UnmarkDaemonStarting(dir) })
 
 	var gotWait time.Duration
@@ -1059,7 +1084,7 @@ func TestBackgroundLaunchWaitReportsProgressAndExtendsWhileWorking(t *testing.T)
 		launchLock, ok := acquireBackgroundLaunchLock(dir)
 		require.True(t, ok)
 		t.Cleanup(func() { _ = launchLock.Unlock() })
-		MarkDaemonStarting(dir)
+		MarkDaemonStarting(t.Context(), dir)
 		t.Cleanup(func() { UnmarkDaemonStarting(dir) })
 		state := newStartupStateWriter(dir, time.Now)
 		state.SetPhase("Opening archive")
@@ -1194,7 +1219,7 @@ func TestWaitForBackgroundLaunchBeforeArchiveWriteRejectsFileDataDir(
 
 func TestEnsureTransportContextCancelDuringStartupWait(t *testing.T) {
 	dir := daemonRuntimeDir(t)
-	MarkDaemonStarting(dir)
+	MarkDaemonStarting(t.Context(), dir)
 	t.Cleanup(func() { UnmarkDaemonStarting(dir) })
 
 	ctx, cancel := context.WithCancel(t.Context())
@@ -1492,4 +1517,44 @@ func TestNewServiceDocbankConfigured(t *testing.T) {
 			assert.Equal(t, 1, requests)
 		})
 	}
+}
+
+func TestShouldReplaceForLookup(t *testing.T) {
+	setTestVersion(t, "1.1.0")
+	idle := time.Minute
+	for _, tc := range []struct {
+		name, daemonVersion                                string
+		collect, noSync, persistent, known, readOnly, want bool
+	}{
+		{name: "temporary", daemonVersion: "1.1.0", collect: true, noSync: true, known: true, want: true},
+		{name: "persistent", daemonVersion: "1.1.0", collect: true, noSync: true, persistent: true, known: true},
+		{name: "unknown lifetime", daemonVersion: "1.1.0", collect: true, noSync: true},
+		{name: "collecting", daemonVersion: "1.1.0", collect: true, known: true},
+		{name: "no lookup intent", daemonVersion: "1.1.0", noSync: true, known: true},
+		{name: "read only", daemonVersion: "1.1.0", collect: true, noSync: true, known: true, readOnly: true},
+		{name: "newer daemon", daemonVersion: "1.2.0", collect: true, noSync: true, known: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rt := &DaemonRuntime{Record: daemon.RuntimeRecord{Version: tc.daemonVersion}, NoSync: tc.noSync, Persistent: tc.persistent, ReadOnly: tc.readOnly}
+			if tc.known {
+				idleTimeout := idle
+				if tc.persistent {
+					idleTimeout = 0
+				}
+				rt.IdleTimeout = &idleTimeout
+			}
+			assert.Equal(t, tc.want, shouldReplaceForLookup(t.Context(), &config.Config{CollectOnNoSync: tc.collect, DBPath: filepath.Join(t.TempDir(), "sessions.db")}, rt))
+		})
+	}
+	archivePath := filepath.Join(t.TempDir(), "sessions.db")
+	database, err := db.Open(t.Context(), archivePath)
+	require.NoError(t, err)
+	require.NoError(t, database.EnableArchiveOnly(t.Context()))
+	require.NoError(t, database.Close())
+	rt := &DaemonRuntime{Record: daemon.RuntimeRecord{Version: "1.1.0"}, NoSync: true, IdleTimeout: &idle}
+	cfg := &config.Config{CollectOnNoSync: true, DBPath: archivePath}
+	assert.False(t, shouldReplaceForLookup(t.Context(), cfg, rt))
+	cfg.DBPath = filepath.Join(t.TempDir(), "broken.db")
+	require.NoError(t, os.WriteFile(cfg.DBPath, []byte("not a database"), 0o600))
+	assert.False(t, shouldReplaceForLookup(t.Context(), cfg, rt))
 }

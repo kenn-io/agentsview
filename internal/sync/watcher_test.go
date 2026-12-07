@@ -49,6 +49,7 @@ func (g *recordingLifecycleGate) acknowledgeLifecycle(generation uint64) {
 }
 
 func TestWatcherAcknowledgesLifecycleOnlyAfterSuccessfulReconciliation(t *testing.T) {
+	t.Parallel()
 	backend := newFakeWatchBackend()
 	gate := &recordingLifecycleGate{acknowledged: make(chan uint64, 1)}
 	calls := make(chan WatchBatch, 2)
@@ -92,6 +93,7 @@ func TestWatcherAcknowledgesLifecycleOnlyAfterSuccessfulReconciliation(t *testin
 }
 
 func TestWatcherLifecycleCollectsBeforeDispatchOpens(t *testing.T) {
+	t.Parallel()
 	backend := newFakeWatchBackend()
 	calls := make(chan WatchBatch, 1)
 	w, err := newWatcherWithBackend(
@@ -130,6 +132,7 @@ func TestWatcherLifecycleCollectsBeforeDispatchOpens(t *testing.T) {
 // fires, carrying its reconcile roots into the normal callback (and thus
 // retry) machinery, and a full-sync batch queues the authoritative marker.
 func TestWatcherQueueRetryBatchDispatchesQueuedRoots(t *testing.T) {
+	t.Parallel()
 	backend := newFakeWatchBackend()
 	calls := make(chan WatchBatch, 1)
 	w, err := newWatcherWithBackend(
@@ -170,6 +173,7 @@ func TestWatcherQueueRetryBatchDispatchesQueuedRoots(t *testing.T) {
 }
 
 func TestWatcherLifecycleDispatchingDeliversNewEvents(t *testing.T) {
+	t.Parallel()
 	backend := newFakeWatchBackend()
 	calls := make(chan WatchBatch, 1)
 	w, err := newWatcherWithBackend(
@@ -191,6 +195,7 @@ func TestWatcherLifecycleDispatchingDeliversNewEvents(t *testing.T) {
 }
 
 func TestWatcherLifecycleStoppedRejectsCollectionAndDispatch(t *testing.T) {
+	t.Parallel()
 	backend := newFakeWatchBackend()
 	calls := make(chan WatchBatch, 1)
 	w, err := newWatcherWithBackend(
@@ -276,6 +281,7 @@ func (b *fakeWatchBackend) shouldEnumerateCreatedSubtree(_, _ string) bool {
 }
 
 func TestWatcherRegisterRootsPreservesCompleteLogicalPlanBeforeStart(t *testing.T) {
+	t.Parallel()
 	backend := newFakeWatchBackend()
 	w, err := newWatcherWithBackend(
 		0, 0, func(context.Context, WatchBatch) error { return nil },
@@ -338,6 +344,10 @@ func (b *fakeWatchBackend) sendError(t *testing.T, err error) {
 		stacktest.Dump(t)
 		require.FailNowf(t, "test failed", "scheduler did not drain backend error %q", err)
 	}
+}
+
+func newLiveWatcherWithBackend(batchDelay, minInterval time.Duration, onChange WatchCallback, backend watchBackend, maxEntries, maxPathBytes int) (*Watcher, error) {
+	return newWatcherWithBackendOptions(batchDelay, minInterval, onChange, backend, maxEntries, maxPathBytes, WatcherOptions{LivePathHandoffs: true})
 }
 
 func startFakeWatcherWithLimits(
@@ -496,6 +506,7 @@ func startTestWatcher(
 }
 
 func TestPendingWatchBatchOverflowsByEntryCount(t *testing.T) {
+	t.Parallel()
 	pending := newPendingWatchBatch(2, 1_000)
 
 	pending.Add("/sessions/a.jsonl")
@@ -509,6 +520,7 @@ func TestPendingWatchBatchOverflowsByEntryCount(t *testing.T) {
 }
 
 func TestWatchBatchAccumulatorMergesAndSortsPublicWork(t *testing.T) {
+	t.Parallel()
 	accumulator := NewWatchBatchAccumulator(nil)
 	rename := WatchRename{
 		Path: "/sessions/c.jsonl", Root: "/sessions", Agent: "codex", ItemType: ItemIsFile,
@@ -538,6 +550,7 @@ func TestWatchBatchAccumulatorMergesAndSortsPublicWork(t *testing.T) {
 }
 
 func TestWatchBatchAccumulatorReportsEntryAndBytePromotion(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name       string
 		add        func(*WatchBatchAccumulator)
@@ -566,6 +579,7 @@ func TestWatchBatchAccumulatorReportsEntryAndBytePromotion(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			var reasons []WatchBatchPromotionReason
 			accumulator := NewWatchBatchAccumulator(func(reason WatchBatchPromotionReason) {
 				reasons = append(reasons, reason)
@@ -588,6 +602,7 @@ func TestWatchBatchAccumulatorReportsEntryAndBytePromotion(t *testing.T) {
 }
 
 func TestPendingWatchBatchOverflowsByPathBytes(t *testing.T) {
+	t.Parallel()
 	pending := newPendingWatchBatch(10, len("/sessions/a.jsonl"))
 
 	pending.Add("/sessions/a.jsonl")
@@ -600,6 +615,7 @@ func TestPendingWatchBatchOverflowsByPathBytes(t *testing.T) {
 }
 
 func TestPendingWatchBatchCountsDuplicateOnce(t *testing.T) {
+	t.Parallel()
 	path := "/sessions/a.jsonl"
 	pending := newPendingWatchBatch(1, len(path))
 
@@ -613,6 +629,7 @@ func TestPendingWatchBatchCountsDuplicateOnce(t *testing.T) {
 }
 
 func TestPendingWatchBatchTakeResetsBounds(t *testing.T) {
+	t.Parallel()
 	pending := newPendingWatchBatch(1, 1_000)
 	pending.Add("/sessions/a.jsonl")
 
@@ -630,6 +647,7 @@ func TestPendingWatchBatchTakeResetsBounds(t *testing.T) {
 }
 
 func TestPendingWatchBatchBoundsAllRetainedMetadata(t *testing.T) {
+	t.Parallel()
 	path := "/sessions/a.jsonl"
 	root := "/sessions"
 	pending := newPendingWatchBatch(3, 10_000)
@@ -649,6 +667,7 @@ func TestPendingWatchBatchBoundsAllRetainedMetadata(t *testing.T) {
 }
 
 func TestPendingWatchBatchBoundsMixedMetadataBytesIndependently(t *testing.T) {
+	t.Parallel()
 	path := "/sessions/a.jsonl"
 	renamePath := "/sessions/b.jsonl"
 	root := "/sessions"
@@ -671,6 +690,7 @@ func TestPendingWatchBatchBoundsMixedMetadataBytesIndependently(t *testing.T) {
 }
 
 func TestPendingWatchBatchDeduplicatesRenameAndRootMetadata(t *testing.T) {
+	t.Parallel()
 	rename := WatchRename{
 		Path:     "/sessions/a.jsonl",
 		Root:     "/sessions",
@@ -691,6 +711,7 @@ func TestPendingWatchBatchDeduplicatesRenameAndRootMetadata(t *testing.T) {
 }
 
 func TestPendingWatchBatchMetadataByteOverflowClearsStrings(t *testing.T) {
+	t.Parallel()
 	rename := WatchRename{
 		Path:     "/sessions/用户.jsonl",
 		Root:     "/sessions",
@@ -706,6 +727,7 @@ func TestPendingWatchBatchMetadataByteOverflowClearsStrings(t *testing.T) {
 }
 
 func TestPendingWatchBatchRootCountOverflowEmitsOnlyFullSync(t *testing.T) {
+	t.Parallel()
 	pending := newPendingWatchBatch(1, 1_000)
 
 	pending.AddReconcileRoot("/sessions-a")
@@ -717,6 +739,7 @@ func TestPendingWatchBatchRootCountOverflowEmitsOnlyFullSync(t *testing.T) {
 }
 
 func TestWatchEventSinkCountsOnlyCapacityOverflowAsOverflow(t *testing.T) {
+	t.Parallel()
 	sink := newWatchEventSink(1, 1024)
 	sink.Add(backendEvent{Op: backendOpFullSync})
 	assert.Zero(t, sink.overflows.Load(), "authoritative reconciliation is not overflow")
@@ -729,6 +752,7 @@ func TestWatchEventSinkCountsOnlyCapacityOverflowAsOverflow(t *testing.T) {
 }
 
 func TestPendingWatchBatchFullSyncPreservesLifecycleMarkers(t *testing.T) {
+	t.Parallel()
 	gate := &recordingLifecycleGate{acknowledged: make(chan uint64, 1)}
 	token := backendLifecycleToken{gate: gate, generation: 9}
 	pending := newPendingWatchBatch(2, 1024)
@@ -746,6 +770,7 @@ func TestPendingWatchBatchFullSyncPreservesLifecycleMarkers(t *testing.T) {
 }
 
 func TestPendingWatchBatchFullSyncRetainsLaterLifecycleMarkers(t *testing.T) {
+	t.Parallel()
 	gate := &recordingLifecycleGate{acknowledged: make(chan uint64, 1)}
 	token := backendLifecycleToken{gate: gate, generation: 10}
 	pending := newPendingWatchBatch(2, 1024)
@@ -763,6 +788,7 @@ func TestPendingWatchBatchFullSyncRetainsLaterLifecycleMarkers(t *testing.T) {
 }
 
 func TestWatchEventSinkRetainsConcurrentAuthoritativeLifecycleMarkers(t *testing.T) {
+	t.Parallel()
 	firstGate := &recordingLifecycleGate{acknowledged: make(chan uint64, 1)}
 	secondGate := &recordingLifecycleGate{acknowledged: make(chan uint64, 1)}
 	first := backendLifecycleToken{gate: firstGate, generation: 11}
@@ -780,6 +806,7 @@ func TestWatchEventSinkRetainsConcurrentAuthoritativeLifecycleMarkers(t *testing
 }
 
 func TestWatchEventSinkFullSyncRetryKeepsFreshPathsQueued(t *testing.T) {
+	t.Parallel()
 	sink := newWatchEventSink(8, 1024)
 	sink.RetainRetry(WatchBatch{FullSync: true})
 	sink.Add(backendEvent{Path: "/outer/fresh.jsonl", Op: backendOpWrite})
@@ -793,6 +820,7 @@ func TestWatchEventSinkFullSyncRetryKeepsFreshPathsQueued(t *testing.T) {
 }
 
 func TestWatchEventSinkDispatchConsumesImmediateWake(t *testing.T) {
+	t.Parallel()
 	sink := newWatchEventSink(8, 1024)
 	sink.RetainRetryImmediate(WatchBatch{Paths: []string{"/retry"}})
 
@@ -804,6 +832,7 @@ func TestWatchEventSinkDispatchConsumesImmediateWake(t *testing.T) {
 }
 
 func TestWatchEventSinkEmptyImmediateWakeDoesNotLeak(t *testing.T) {
+	t.Parallel()
 	sink := newWatchEventSink(8, 1024)
 	sink.MarkImmediate()
 	sink.Add(backendEvent{Path: "/ordinary", Op: backendOpWrite})
@@ -845,6 +874,7 @@ func TestWatcherBatchesPathsAndEnforcesDispatchFloor(t *testing.T) {
 }
 
 func TestWatcherSchedulerSustainedEventsProgress(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name                                       string
 		batchDelay, interval, eventEvery, duration time.Duration
@@ -855,6 +885,7 @@ func TestWatcherSchedulerSustainedEventsProgress(t *testing.T) {
 		{"five seconds", 500 * time.Millisecond, 5 * time.Second, time.Second, 3 * time.Minute, 36},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				backend := newFakeWatchBackend()
 				var calls []watcherCall
@@ -963,6 +994,7 @@ func TestWatcherSustainedWritesProgress(t *testing.T) {
 }
 
 func TestWatcherSchedulerContinuesIntakeWithOnePendingAccumulator(t *testing.T) {
+	t.Parallel()
 	started := make(chan struct{})
 	release := make(chan struct{})
 	var releaseOnce sync.Once
@@ -1012,6 +1044,7 @@ func TestWatcherSchedulerContinuesIntakeWithOnePendingAccumulator(t *testing.T) 
 }
 
 func TestWatcherDeferredPathRetryPreservesConcurrentReconcileRoot(t *testing.T) {
+	t.Parallel()
 	started := make(chan struct{})
 	release := make(chan struct{})
 	calls := make(chan WatchBatch, 3)
@@ -1070,6 +1103,7 @@ func TestWatcherDeferredPathRetryPreservesConcurrentReconcileRoot(t *testing.T) 
 }
 
 func TestWatcherOverflowCollapsesPathAndByteLimitsToOneFullSync(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name         string
 		maxEntries   int
@@ -1092,6 +1126,7 @@ func TestWatcherOverflowCollapsesPathAndByteLimitsToOneFullSync(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			firstRelease := make(chan struct{})
 			var releaseOnce sync.Once
 			release := func() { releaseOnce.Do(func() { close(firstRelease) }) }
@@ -1131,6 +1166,7 @@ func TestWatcherOverflowCollapsesPathAndByteLimitsToOneFullSync(t *testing.T) {
 }
 
 func TestWatcherCarriesRenameAndRootMetadata(t *testing.T) {
+	t.Parallel()
 	backend := newFakeWatchBackend()
 	calls := make(chan WatchBatch, 2)
 	w, err := newWatcherWithBackend(
@@ -1178,6 +1214,7 @@ func TestWatcherCarriesRenameAndRootMetadata(t *testing.T) {
 }
 
 func TestWatcherDiscoversPrepopulatedCreatedDirectory(t *testing.T) {
+	t.Parallel()
 	backend := newFakeWatchBackend()
 	calls := make(chan WatchBatch, 1)
 	root := t.TempDir()
@@ -1211,6 +1248,7 @@ func TestWatcherDiscoversPrepopulatedCreatedDirectory(t *testing.T) {
 }
 
 func TestWatcherCreatedDirectoryDiscoveryHonorsBackendExclusions(t *testing.T) {
+	t.Parallel()
 	backend := newFakeWatchBackend()
 	backend.includeSubtree = func(root, path string) bool {
 		return !shouldExcludeForRoot([]string{"node_modules"}, path, root)
@@ -1247,6 +1285,7 @@ func TestWatcherCreatedDirectoryDiscoveryHonorsBackendExclusions(t *testing.T) {
 }
 
 func TestWatchExcludePatternMatchesFactoryLockStagingFiles(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	for _, name := range []string{
 		"session.jsonl.events.lock",
@@ -1266,6 +1305,7 @@ func TestWatchExcludePatternMatchesFactoryLockStagingFiles(t *testing.T) {
 }
 
 func TestWatcherCreatedDirectoryDiscoveryOverflowReconcilesOwningRoot(t *testing.T) {
+	t.Parallel()
 	backend := newFakeWatchBackend()
 	calls := make(chan WatchBatch, 1)
 	root := t.TempDir()
@@ -1300,6 +1340,7 @@ func TestWatcherCreatedDirectoryDiscoveryOverflowReconcilesOwningRoot(t *testing
 }
 
 func TestWatcherCreatedDirectoryVisitOverflowReconcilesOwningRoot(t *testing.T) {
+	t.Parallel()
 	backend := newFakeWatchBackend()
 	calls := make(chan WatchBatch, 1)
 	root := t.TempDir()
@@ -1335,6 +1376,7 @@ func TestWatcherCreatedDirectoryVisitOverflowReconcilesOwningRoot(t *testing.T) 
 }
 
 func TestWatcherStopInterruptsCreatedDirectoryTraversal(t *testing.T) {
+	t.Parallel()
 	backend := newFakeWatchBackend()
 	root := t.TempDir()
 	created := filepath.Join(root, "imported")
@@ -1406,6 +1448,7 @@ func TestWatcherStopInterruptsCreatedDirectoryTraversal(t *testing.T) {
 }
 
 func TestWatcherRetriesFailedReconciliationMarker(t *testing.T) {
+	t.Parallel()
 	backend := newFakeWatchBackend()
 	calls := make(chan WatchBatch, 2)
 	var attempts atomic.Int32
@@ -1434,6 +1477,7 @@ func TestWatcherRetriesFailedReconciliationMarker(t *testing.T) {
 }
 
 func TestRetriedFullSyncPreservesChangesArrivingDuringCallback(t *testing.T) {
+	t.Parallel()
 	pending := newPendingWatchBatch(8, 1_000)
 	pending.Add("/sessions/new.jsonl")
 
@@ -1447,6 +1491,7 @@ func TestRetriedFullSyncPreservesChangesArrivingDuringCallback(t *testing.T) {
 }
 
 func TestRetriedLostEventReconciliationPreservesRecoveryMode(t *testing.T) {
+	t.Parallel()
 	pending := newPendingWatchBatch(8, 1_000)
 
 	retainWatchRetry(pending, WatchBatch{
@@ -1465,6 +1510,7 @@ func TestRetriedLostEventReconciliationPreservesRecoveryMode(t *testing.T) {
 }
 
 func TestWatcherRetryDelayUsesBoundedExponentialBackoff(t *testing.T) {
+	t.Parallel()
 	assert.Equal(t, 5*time.Second, watcherRetryDelay(5*time.Second, 1))
 	assert.Equal(t, 10*time.Second, watcherRetryDelay(5*time.Second, 2))
 	assert.Equal(t, watcherRetryMaxDelay, watcherRetryDelay(5*time.Second, 20))
@@ -1473,6 +1519,7 @@ func TestWatcherRetryDelayUsesBoundedExponentialBackoff(t *testing.T) {
 }
 
 func TestWatcherRetryFloorStartsWhenFailedCallbackCompletes(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		backend := newFakeWatchBackend()
 		const retryFloor = 40 * time.Millisecond
@@ -1516,7 +1563,9 @@ func TestWatcherRetryFloorStartsWhenFailedCallbackCompletes(t *testing.T) {
 }
 
 func TestWatcherNativeEventsDoNotWaitForFailedRetryBackoff(t *testing.T) {
+	t.Parallel()
 	t.Run("events during callback", func(t *testing.T) {
+		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
 			root := t.TempDir()
 			retainedPath := filepath.Join(root, "failed.jsonl")
@@ -1588,6 +1637,7 @@ func TestWatcherNativeEventsDoNotWaitForFailedRetryBackoff(t *testing.T) {
 		})
 	})
 	t.Run("new project during capped discovery retry", func(t *testing.T) {
+		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
 			backend := newFakeWatchBackend()
 			root := t.TempDir()
@@ -1628,6 +1678,7 @@ func TestWatcherNativeEventsDoNotWaitForFailedRetryBackoff(t *testing.T) {
 }
 
 func TestWatcherRecurringFreshFailuresDoNotPostponeOlderRetry(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		root := t.TempDir()
 		olderPath := filepath.Join(root, "older.jsonl")
@@ -1682,8 +1733,10 @@ func TestWatcherRecurringFreshFailuresDoNotPostponeOlderRetry(t *testing.T) {
 }
 
 func TestWatcherFailedRetryBackoffIsIndependentOfBatchPathCount(t *testing.T) {
+	t.Parallel()
 	for _, pathCount := range []int{8, 800} {
 		t.Run(fmt.Sprintf("paths-%d", pathCount), func(t *testing.T) {
+			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				root := t.TempDir()
 				paths := make([]string, pathCount)
@@ -1717,6 +1770,7 @@ func TestWatcherFailedRetryBackoffIsIndependentOfBatchPathCount(t *testing.T) {
 }
 
 func TestWatcherOrdinaryWakeDoesNotClearRetainedRetryBackoff(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		backend := newFakeWatchBackend()
 		starts := make(chan time.Time, 6)
@@ -1759,6 +1813,7 @@ func TestWatcherOrdinaryWakeDoesNotClearRetainedRetryBackoff(t *testing.T) {
 }
 
 func TestWatcherImmediateWakeDuringFailedCallbackBypassesBackoff(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		backend := newFakeWatchBackend()
 		started := make(chan struct{})
@@ -1805,6 +1860,7 @@ func TestWatcherImmediateWakeDuringFailedCallbackBypassesBackoff(t *testing.T) {
 }
 
 func TestWatcherSuccessfulCallbackWithConcurrentEventsKeepsBatchDelay(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		err  error
@@ -1813,6 +1869,7 @@ func TestWatcherSuccessfulCallbackWithConcurrentEventsKeepsBatchDelay(t *testing
 		{name: "unretained failure", err: errors.New("ordinary sync error")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				root := t.TempDir()
 				backend := newFakeWatchBackend()
@@ -1852,6 +1909,7 @@ func TestWatcherSuccessfulCallbackWithConcurrentEventsKeepsBatchDelay(t *testing
 }
 
 func TestWatcherDoesNotReplayOrdinaryBatchOnCallbackError(t *testing.T) {
+	t.Parallel()
 	backend := newFakeWatchBackend()
 	var attempts atomic.Int32
 	w, err := newWatcherWithBackend(
@@ -1874,6 +1932,7 @@ func TestWatcherDoesNotReplayOrdinaryBatchOnCallbackError(t *testing.T) {
 }
 
 func TestWatcherDoesNotReplayKnownFileRenameOnCallbackError(t *testing.T) {
+	t.Parallel()
 	backend := newFakeWatchBackend()
 	var attempts atomic.Int32
 	w, err := newWatcherWithBackend(
@@ -1900,6 +1959,7 @@ func TestWatcherDoesNotReplayKnownFileRenameOnCallbackError(t *testing.T) {
 }
 
 func TestWatcherMixedFileRenameErrorRetriesOnlyRootMarker(t *testing.T) {
+	t.Parallel()
 	backend := newFakeWatchBackend()
 	calls := make(chan WatchBatch, 2)
 	var attempts atomic.Int32
@@ -1936,6 +1996,7 @@ func TestWatcherMixedFileRenameErrorRetriesOnlyRootMarker(t *testing.T) {
 }
 
 func TestWatcherDirectoryRenameErrorRetriesFullSync(t *testing.T) {
+	t.Parallel()
 	backend := newFakeWatchBackend()
 	calls := make(chan WatchBatch, 2)
 	var attempts atomic.Int32
@@ -1975,6 +2036,7 @@ func (e retryScopedWatchError) Error() string { return "authoritative reconcilia
 func (e retryScopedWatchError) WatchRetryBatch() WatchBatch { return e.retry }
 
 func TestWatcherPreservesLostEventsWhenFullRetryNarrowsToRoots(t *testing.T) {
+	t.Parallel()
 	backend := newFakeWatchBackend()
 	calls := make(chan WatchBatch, 2)
 	var attempts atomic.Int32
@@ -2008,6 +2070,7 @@ func TestWatcherPreservesLostEventsWhenFullRetryNarrowsToRoots(t *testing.T) {
 }
 
 func TestWatcherPreservesLostEventsWhenAmbiguousRenameRetryPromotesToFullSync(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		backend := newFakeWatchBackend()
 		calls := make(chan WatchBatch, 3)
@@ -2059,6 +2122,7 @@ func TestWatcherPreservesLostEventsWhenAmbiguousRenameRetryPromotesToFullSync(t 
 }
 
 func TestWatcherUsesCallbackReconciliationScopeForRetry(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		retry WatchBatch
@@ -2073,6 +2137,7 @@ func TestWatcherUsesCallbackReconciliationScopeForRetry(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			backend := newFakeWatchBackend()
 			calls := make(chan WatchBatch, 2)
 			var attempts atomic.Int32
@@ -2114,6 +2179,7 @@ func TestWatcherUsesCallbackReconciliationScopeForRetry(t *testing.T) {
 }
 
 func TestWatcherUsesCallbackChangedPathsForRetry(t *testing.T) {
+	t.Parallel()
 	backend := newFakeWatchBackend()
 	calls := make(chan WatchBatch, 2)
 	var attempts atomic.Int32
@@ -2146,6 +2212,7 @@ func TestWatcherUsesCallbackChangedPathsForRetry(t *testing.T) {
 }
 
 func TestRetainWatchRetryPathOverflowPromotesFullSync(t *testing.T) {
+	t.Parallel()
 	pending := newPendingWatchBatch(1, 1_000)
 
 	retainWatchRetry(pending, WatchBatch{Paths: []string{
@@ -2160,6 +2227,7 @@ func TestRetainWatchRetryPathOverflowPromotesFullSync(t *testing.T) {
 }
 
 func TestWatcherStopCancelsPendingCallback(t *testing.T) {
+	t.Parallel()
 	backend := newFakeWatchBackend()
 	calls := make(chan WatchBatch, 1)
 	w, err := newWatcherWithBackend(
@@ -2187,6 +2255,7 @@ func TestWatcherStopCancelsPendingCallback(t *testing.T) {
 }
 
 func TestWatcherStopWaitsForRunningCallbackAndDiscardsPending(t *testing.T) {
+	t.Parallel()
 	started := make(chan struct{})
 	release := make(chan struct{})
 	var releaseOnce sync.Once
@@ -2250,7 +2319,8 @@ func TestWatcherSchedulerBackendErrorsRemainDrainable(t *testing.T) {
 	}, 8, 1_000)
 	t.Cleanup(w.Stop)
 
-	for i := range 1_000 {
+	// More errors than the event sink holds entries.
+	for i := range 16 {
 		backend.sendError(t, fmt.Errorf("backend error %d", i))
 	}
 
@@ -2281,6 +2351,7 @@ func TestWatcherCallsOnChange(t *testing.T) {
 }
 
 func TestWatcherLifecycleStopBeforeStartReturns(t *testing.T) {
+	t.Parallel()
 	backend := newFakeWatchBackend()
 	w, err := newWatcherWithBackend(
 		0, 0, func(context.Context, WatchBatch) error { return nil }, backend, 8, 1_000,
@@ -2305,6 +2376,7 @@ func TestWatcherLifecycleStopBeforeStartReturns(t *testing.T) {
 }
 
 func TestWatcherLifecycleStartFailureReturnsErrorAndDegradesRegisteredScopes(t *testing.T) {
+	t.Parallel()
 	backend := newFakeWatchBackend()
 	startErr := errors.New("start failed")
 	backend.startErr = startErr
@@ -2340,6 +2412,7 @@ func TestWatcherLifecycleStartFailureReturnsErrorAndDegradesRegisteredScopes(t *
 }
 
 func TestWatcherLifecycleRepeatedStartStartsOnce(t *testing.T) {
+	t.Parallel()
 	backend := newFakeWatchBackend()
 	w, err := newWatcherWithBackend(
 		0, 0, func(context.Context, WatchBatch) error { return nil }, backend, 8, 1_000,
@@ -2354,6 +2427,7 @@ func TestWatcherLifecycleRepeatedStartStartsOnce(t *testing.T) {
 }
 
 func TestWatcherLifecycleStartStopRace(t *testing.T) {
+	t.Parallel()
 	for range 100 {
 		backend := newFakeWatchBackend()
 		w, err := newWatcherWithBackend(
@@ -2616,4 +2690,172 @@ func TestNewWatcher_NilOnChange(t *testing.T) {
 
 	expectedMsg := "onChange callback is nil"
 	assert.Equal(t, expectedMsg+": "+os.ErrInvalid.Error(), err.Error())
+}
+
+func TestWatcherLiveHandoffsStopAfterPrimary(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		backend := newFakeWatchBackend()
+		calls := make(chan WatchBatch, 8)
+		primary, live := make(chan struct{}), make(chan struct{})
+		releasePrimary := sync.OnceFunc(func() { close(primary) })
+		releaseLive := sync.OnceFunc(func() { close(live) })
+		w, err := newLiveWatcherWithBackend(0, 0, func(_ context.Context, batch WatchBatch) error {
+			calls <- batch
+			if slices.Contains(batch.Paths, "/primary") {
+				<-primary
+			}
+			if slices.Contains(batch.Paths, "/live") {
+				<-live
+			}
+			return nil
+		}, backend, 32, 4096)
+		require.NoError(t, err)
+		w.Start()
+		t.Cleanup(func() { releasePrimary(); releaseLive(); w.Stop() })
+		backend.sendEvent(t, "/primary")
+		receiveWatchBatch(t, calls)
+		backend.sendEvent(t, "/live")
+		receiveWatchBatch(t, calls)
+		releasePrimary()
+		synctest.Wait()
+		backend.sendBackendEvent(t, backendEvent{Path: "/ordered", Op: backendOpRename})
+		backend.sendEvent(t, "/fresh")
+		synctest.Wait()
+		select {
+		case batch := <-calls:
+			assert.Fail(t, "callback started before live work drained", "%+v", batch)
+		default:
+		}
+		releaseLive()
+		batch := receiveWatchBatch(t, calls)
+		assert.Equal(t, []string{"/fresh"}, batch.Paths)
+		assert.Equal(t, []WatchRename{{Path: "/ordered"}}, batch.Renames)
+	})
+}
+
+func TestWatcherLivePathHandoffSerializesExtraCallback(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		backend := newFakeWatchBackend()
+		calls := make(chan WatchBatch, 4)
+		primary, secondary := make(chan struct{}), make(chan struct{})
+		releasePrimary := sync.OnceFunc(func() { close(primary) })
+		releaseSecondary := sync.OnceFunc(func() { close(secondary) })
+		w, err := newLiveWatcherWithBackend(0, 0, func(_ context.Context, batch WatchBatch) error {
+			calls <- batch
+			if slices.Contains(batch.Paths, "/primary") {
+				<-primary
+			}
+			if slices.Contains(batch.Paths, "/secondary") {
+				<-secondary
+			}
+			return nil
+		}, backend, 32, 4096)
+		require.NoError(t, err)
+		w.Start()
+		t.Cleanup(func() { releasePrimary(); releaseSecondary(); w.Stop() })
+		backend.sendEvent(t, "/primary")
+		receiveWatchBatch(t, calls)
+		backend.sendEvent(t, "/secondary")
+		receiveWatchBatch(t, calls)
+		backend.sendEvent(t, "/third")
+		synctest.Wait()
+		select {
+		case batch := <-calls:
+			require.FailNowf(t, "unexpected concurrent callback", "%+v", batch)
+		default:
+		}
+		releaseSecondary()
+		assert.Equal(t, []string{"/third"}, receiveWatchBatch(t, calls).Paths)
+	})
+}
+
+func TestWatcherLiveHandoffRequiresPathsOnlyAndOption(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		enabled bool
+		event   backendEvent
+	}{
+		{"disabled", false, backendEvent{Path: "/next", Op: backendOpWrite}},
+		{"rename", true, backendEvent{Path: "/next", Op: backendOpRename}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				backend := newFakeWatchBackend()
+				calls := make(chan WatchBatch, 2)
+				release := make(chan struct{})
+				releaseOnce := sync.OnceFunc(func() { close(release) })
+				callback := func(_ context.Context, batch WatchBatch) error {
+					calls <- batch
+					if slices.Contains(batch.Paths, "/primary") {
+						<-release
+					}
+					return nil
+				}
+				var w *Watcher
+				var err error
+				if tc.enabled {
+					w, err = newLiveWatcherWithBackend(0, 0, callback, backend, 32, 4096)
+				} else {
+					w, err = newWatcherWithBackend(0, 0, callback, backend, 32, 4096)
+				}
+				require.NoError(t, err)
+				w.Start()
+				t.Cleanup(func() { releaseOnce(); w.Stop() })
+				backend.sendEvent(t, "/primary")
+				receiveWatchBatch(t, calls)
+				backend.sendBackendEvent(t, tc.event)
+				synctest.Wait()
+				select {
+				case batch := <-calls:
+					require.FailNowf(t, "unexpected callback", "%+v", batch)
+				default:
+				}
+				releaseOnce()
+				receiveWatchBatch(t, calls)
+			})
+		})
+	}
+}
+
+func TestFlushPendingUsesFreedLiveCallback(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		backend := newFakeWatchBackend()
+		calls := make(chan WatchBatch, 4)
+		primary, secondary := make(chan struct{}), make(chan struct{})
+		releasePrimary := sync.OnceFunc(func() { close(primary) })
+		releaseSecondary := sync.OnceFunc(func() { close(secondary) })
+		w, err := newLiveWatcherWithBackend(0, 0, func(_ context.Context, batch WatchBatch) error {
+			calls <- batch
+			if slices.Contains(batch.Paths, "/primary") {
+				<-primary
+			}
+			if slices.Contains(batch.Paths, "/secondary") {
+				<-secondary
+			}
+			return nil
+		}, backend, 32, 4096)
+		require.NoError(t, err)
+		w.Start()
+		t.Cleanup(func() { releasePrimary(); releaseSecondary(); w.Stop() })
+		backend.sendEvent(t, "/primary")
+		receiveWatchBatch(t, calls)
+		backend.sendEvent(t, "/secondary")
+		receiveWatchBatch(t, calls)
+		w.eventSink.Add(backendEvent{Path: "/flushed", Op: backendOpWrite})
+		flushed := make(chan error, 1)
+		go func() { flushed <- w.FlushPending(t.Context()) }()
+		synctest.Wait()
+		releaseSecondary()
+		assert.Equal(t, []string{"/flushed"}, receiveWatchBatch(t, calls).Paths)
+		releasePrimary()
+		require.NoError(t, requireReceiveWithin(t, flushed, watcherTestTimeout))
+	})
+}
+
+func TestFlushPathsKeepOrderedScopesSerial(t *testing.T) {
+	batch := WatchBatch{Paths: []string{"/project/changed", "/elsewhere/file"}, ReconcileRoots: []string{"/project"}}
+	live := splitFlushPaths(&batch)
+	assert.Equal(t, []string{"/elsewhere/file"}, live.Paths)
+	assert.Equal(t, []string{"/project/changed"}, batch.Paths)
+	assert.Equal(t, []string{"/project"}, batch.ReconcileRoots)
 }

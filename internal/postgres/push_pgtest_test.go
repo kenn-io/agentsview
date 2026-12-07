@@ -25,9 +25,9 @@ import (
 	"go.kenn.io/agentsview/internal/testutil"
 )
 
-// pgPushTestSchema is the schema push tests write to. Each top-level test has
-// its own database, so tests share this name and start from one template copy
-// in which EnsureSchema already created it.
+// pgPushTestSchema is the schema push tests write to. Each test that asks for
+// a database gets its own or an ancestor's, so tests share this name and start
+// from one template copy in which EnsureSchema already created it.
 const pgPushTestSchema = "agentsview_push_test"
 
 func TestPushPreservesLegacyOffsetTimestamps(t *testing.T) {
@@ -1471,7 +1471,7 @@ func TestPushPurgesRowsForPGExcludedSessions(t *testing.T) {
 	_, err = sync.Push(ctx, false, nil)
 	require.NoError(t, err, "initial Push")
 
-	_, err = pg.ExecContext(ctx, `INSERT INTO commit_links (session_id,sha,branch,subject,repository,message_ordinal,call_index,tool_use_id,committed_at,turn_ordinal,turn_text,project,retained) VALUES ($1,'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','','','',0,0,'','',0,'prompt','',false),($1,'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb','','','',0,0,'','',NULL,'','',true)`, sessionID)
+	_, err = pg.ExecContext(ctx, `INSERT INTO commit_links (session_id,sha,branch,subject,repository,message_ordinal,call_index,tool_use_id,committed_at,turn_ordinal,turn_text,project,retained) VALUES ($1,'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','','','',0,-1,'','',0,'prompt','',false),($1,'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb','','','',-1,-1,'','',NULL,'','',true)`, sessionID)
 	require.NoError(t, err)
 	_, err = pg.ExecContext(t.Context(),
 		`INSERT INTO excluded_sessions (id) VALUES ($1)`,
@@ -3749,4 +3749,31 @@ func TestFilteredPushReconcilesProjectMoveCommittedDuringPush(t *testing.T) {
 		`SELECT COUNT(*) FROM sessions WHERE id = $1`, sessionID,
 	).Scan(&count))
 	assert.Zero(t, count, "a session moved out of scope during the push must leave the remote")
+}
+
+func TestPushKeepsExternalParentFromPreparation(t *testing.T) {
+	t.Parallel()
+	local, syncer, _ := newUsageJournalFixture(t)
+	ctx := t.Context()
+	pgKeptSession(t, local, "launcher", "project-a", "2026-06-14")
+	pgKeptSession(t, local, "run", "project-a", "2026-06-14")
+	_, err := local.SetSessionExternalParent(ctx, "run", "launcher")
+	require.NoError(t, err)
+	changed := false
+	_, err = syncer.Push(ctx, true, func(progress storage.PushProgress) {
+		if !changed && progress.Phase == "preparing" && progress.SessionsTotal > 0 && progress.SessionsDone == progress.SessionsTotal {
+			changed = true
+			_, err := local.ClearSessionExternalParent(ctx, "run")
+			require.NoError(t, err)
+		}
+	})
+	require.NoError(t, err)
+	require.True(t, changed)
+	var parent string
+	require.NoError(t, syncer.pg.QueryRowContext(ctx, `SELECT COALESCE(external_parent_session_id, '') FROM sessions WHERE id='run'`).Scan(&parent))
+	assert.Equal(t, "launcher", parent)
+	_, err = syncer.Push(ctx, false, nil)
+	require.NoError(t, err)
+	require.NoError(t, syncer.pg.QueryRowContext(ctx, `SELECT COALESCE(external_parent_session_id, '') FROM sessions WHERE id='run'`).Scan(&parent))
+	assert.Empty(t, parent)
 }

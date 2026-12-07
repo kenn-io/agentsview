@@ -9,8 +9,10 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 // SearchContent implements content search for the PostgreSQL read-only store.
@@ -296,12 +298,38 @@ func pgContentSearchPredicate(
 	return pgFTSExpression(f.Pattern, column, pb)
 }
 
+func pgToolInputScoped(f db.ContentSearchFilter) bool {
+	return db.ContentSearchHasSessionScope(f, db.PostgresQueryDialect()) || len(db.NormalizeExcludeSessionIDs(f.ExcludeSessionIDs)) > 0 || (f.Scope != "" && f.Scope != "all")
+}
+
+// pgTrigramText reports whether a substring has a trigram pg_trgm can extract.
+func pgTrigramText(text string) bool {
+	run := 0
+	for _, r := range text {
+		if unicode.IsLetter(r) || unicode.IsNumber(r) {
+			run++
+			if run == 3 {
+				return true
+			}
+		} else {
+			run = 0
+		}
+	}
+	return false
+}
+
 // pgToolInputBranch builds the tool_input source branch SQL.
 func pgToolInputBranch(
 	f db.ContentSearchFilter, escapedPat string, pb *paramBuilder,
 ) string {
 	ilikePat := "%" + escapedPat + "%"
 	ilikeParam := pb.add(ilikePat)
+	from := "tool_calls tc"
+	where := fmt.Sprintf(`tc.input_json ILIKE '%%'||%s||'%%' ESCAPE E'\\'`, ilikeParam)
+	if !pgToolInputScoped(f) && pgTrigramText(f.Pattern) {
+		from = "(SELECT * FROM tool_calls tc WHERE " + where + " OFFSET 0) tc"
+		where = "TRUE"
+	}
 
 	return fmt.Sprintf(`
 		SELECT tc.session_id, s.project, s.agent,
@@ -311,13 +339,12 @@ func pgToolInputBranch(
 			m.timestamp AS ts,
 			tc.input_json AS snippet, 1 AS src, tc.id AS row_id,
 			COALESCE(s.ended_at, s.started_at, s.created_at) AS sort_ts
-		FROM tool_calls tc
+		FROM %s
 		JOIN sessions s ON s.id = tc.session_id
 		JOIN scoped sc ON sc.id = tc.session_id
 		JOIN messages m ON m.session_id = tc.session_id
 			AND m.ordinal = tc.message_ordinal
-		WHERE tc.input_json ILIKE '%%'||%s||'%%' ESCAPE E'\\'`,
-		ilikeParam) + " AND " + db.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect())
+		WHERE %s AND %s`, from, where, db.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect()))
 }
 
 // pgToolResultContentBranch matches result_content when the call has no result
@@ -432,7 +459,7 @@ func (s *Store) scanPGContentMatches(
 	return page, nil
 }
 
-// searchContentRegexPG: ILIKE prefilter on literal prefix then Go RE2 match.
+// searchContentRegexPG filters on required text, then matches with Go RE2.
 func (s *Store) searchContentRegexPG(
 	ctx context.Context, f db.ContentSearchFilter,
 ) (db.ContentSearchPage, error) {
@@ -441,7 +468,7 @@ func (s *Store) searchContentRegexPG(
 		return db.ContentSearchPage{},
 			&db.SearchInputError{Msg: fmt.Sprintf("search: invalid regex: %v", err)}
 	}
-	lit := db.LiteralPrefix(f.Pattern)
+	lit := s.pgEncodableRegexText(db.RegexRequiredText(re))
 
 	rows, err := s.pgRegexCandidateRows(ctx, f, lit)
 	if err != nil {
@@ -502,9 +529,27 @@ func (s *Store) searchContentRegexPG(
 	return page, nil
 }
 
+// pgEncodableRegexText keeps predicates PostgreSQL can receive in its server encoding.
+func (s *Store) pgEncodableRegexText(literals []db.RegexText) []db.RegexText {
+	if s.cockroach || s.serverEncoding == "UTF8" {
+		return literals
+	}
+	maxRune := rune(127)
+	if s.serverEncoding == "LATIN1" {
+		maxRune = 255
+	}
+	filtered := literals[:0]
+	for _, literal := range literals {
+		if strings.IndexFunc(literal.Text, func(r rune) bool { return r > maxRune }) < 0 {
+			filtered = append(filtered, literal)
+		}
+	}
+	return filtered
+}
+
 // pgRegexCandidateRows fetches full-body rows for regex pre-filtering.
 func (s *Store) pgRegexCandidateRows(
-	ctx context.Context, f db.ContentSearchFilter, lit string,
+	ctx context.Context, f db.ContentSearchFilter, lit []db.RegexText,
 ) (*sql.Rows, error) {
 	scopeWhere, scopeArgs := db.BuildContentScopeSQL(f, s.sessionDialect())
 	scopeWhere, scopeArgs = appendExcludeSessionIDsPG(
@@ -549,20 +594,46 @@ func (s *Store) pgRegexCandidateRows(
 	return s.pg.QueryContext(ctx, query, pb.args...)
 }
 
-// pgPrefilterClause returns an ILIKE clause for lit, or IS NOT NULL when lit
-// is empty (full scan needed for zero-literal regexes).
-func pgPrefilterClause(col, lit string, pb *paramBuilder) string {
-	if lit == "" {
+// pgPrefilterClause filters candidates by text required by the regex.
+func pgPrefilterClause(col string, lit []db.RegexText, pb *paramBuilder) string {
+	if len(lit) == 0 {
 		return col + " IS NOT NULL"
 	}
-	escaped := escapeLike(lit)
-	p := pb.add("%" + escaped + "%")
-	return fmt.Sprintf("%s ILIKE '%%'||%s||'%%' ESCAPE E'\\\\'", col, p)
+	clauses := make([]string, 0, len(lit))
+	for _, text := range lit {
+		if text.Fold {
+			t := stringutil.SafeTruncate(text.Text, pgFoldedMaxBytes)
+			clauses = append(clauses, col+" ~ "+pb.add(pgFoldedPattern(t)))
+		} else {
+			p := pb.add(escapeLike(text.Text))
+			clauses = append(clauses, fmt.Sprintf("%s ILIKE '%%'||%s||'%%' ESCAPE E'\\\\'", col, p))
+		}
+	}
+	return strings.Join(clauses, " AND ")
+}
+
+// Folded letters expand to character classes in PostgreSQL regex predicates.
+const pgFoldedMaxBytes = 64
+
+// pgFoldedPattern matches ASCII case without relying on the database locale.
+func pgFoldedPattern(text string) string {
+	var pattern strings.Builder
+	for _, r := range text {
+		if r >= 'a' && r <= 'z' {
+			fmt.Fprintf(&pattern, "[%c%c]", r, r-'a'+'A')
+		} else if strings.ContainsRune(`\.+*?()|[]{}^$`, r) {
+			pattern.WriteByte('\\')
+			pattern.WriteRune(r)
+		} else {
+			pattern.WriteRune(r)
+		}
+	}
+	return pattern.String()
 }
 
 // pgMessagesCandidateBranch: candidate rows for regex from messages.
 func pgMessagesCandidateBranch(
-	f db.ContentSearchFilter, lit string, pb *paramBuilder,
+	f db.ContentSearchFilter, lit []db.RegexText, pb *paramBuilder,
 ) string {
 	prefilter := pgPrefilterClause("COALESCE(m.dialogue_text, m.content)", lit, pb)
 
@@ -590,17 +661,33 @@ func pgMessagesCandidateBranch(
 
 // pgToolInputCandidateBranch: candidate rows for regex from tool_input.
 func pgToolInputCandidateBranch(
-	f db.ContentSearchFilter, lit string, pb *paramBuilder,
+	f db.ContentSearchFilter, lit []db.RegexText, pb *paramBuilder,
 ) string {
+	selective := false
+	for _, text := range lit {
+		literal := text.Text
+		if text.Fold {
+			literal = stringutil.SafeTruncate(literal, pgFoldedMaxBytes)
+		}
+		if pgTrigramText(literal) {
+			selective = true
+			break
+		}
+	}
 	prefilter := pgPrefilterClause("tc.input_json", lit, pb)
-	prefilter += " AND " + db.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect())
+	from := "tool_calls tc"
+	where := prefilter + " AND " + db.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect())
+	if selective && !pgToolInputScoped(f) {
+		from = "(SELECT * FROM tool_calls tc WHERE " + prefilter + " OFFSET 0) tc"
+		where = db.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect())
+	}
 
-	return "\n\t\tSELECT tc.session_id, s.project, s.agent,\n\t\t\ts.transcript_revision,\n\t\t\t'tool_input' AS location, 'assistant' AS role, tc.tool_name,\n\t\t\ttc.message_ordinal AS ordinal, m.timestamp AS ts,\n\t\t\ttc.input_json AS body, 1 AS src, tc.id AS row_id, FALSE AS legacy_thinking,\n\t\t\tCOALESCE(s.ended_at, s.started_at, s.created_at) AS sort_ts\n\t\tFROM tool_calls tc\n\t\tJOIN sessions s ON s.id = tc.session_id\n\t\tJOIN scoped sc ON sc.id = tc.session_id\n\t\tJOIN messages m ON m.session_id = tc.session_id\n\t\t\tAND m.ordinal = tc.message_ordinal\n\t\tWHERE " + prefilter
+	return "\n\t\tSELECT tc.session_id, s.project, s.agent,\n\t\t\ts.transcript_revision,\n\t\t\t'tool_input' AS location, 'assistant' AS role, tc.tool_name,\n\t\t\ttc.message_ordinal AS ordinal, m.timestamp AS ts,\n\t\t\ttc.input_json AS body, 1 AS src, tc.id AS row_id, FALSE AS legacy_thinking,\n\t\t\tCOALESCE(s.ended_at, s.started_at, s.created_at) AS sort_ts\n\t\tFROM " + from + "\n\t\tJOIN sessions s ON s.id = tc.session_id\n\t\tJOIN scoped sc ON sc.id = tc.session_id\n\t\tJOIN messages m ON m.session_id = tc.session_id\n\t\t\tAND m.ordinal = tc.message_ordinal\n\t\tWHERE " + where
 }
 
 // pgToolResultContentCandidateBranch: candidate result_content rows (no events).
 func pgToolResultContentCandidateBranch(
-	f db.ContentSearchFilter, lit string, pb *paramBuilder,
+	f db.ContentSearchFilter, lit []db.RegexText, pb *paramBuilder,
 ) string {
 	prefilter := pgPrefilterClause("tc.result_content", lit, pb)
 	prefilter += " AND " + db.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect())
@@ -630,7 +717,7 @@ func pgToolResultContentCandidateBranch(
 
 // pgToolResultEventsCandidateBranch: candidate tool_result_events.content rows.
 func pgToolResultEventsCandidateBranch(
-	f db.ContentSearchFilter, lit string, pb *paramBuilder,
+	f db.ContentSearchFilter, lit []db.RegexText, pb *paramBuilder,
 ) string {
 	eventAnchorJoin := db.LexicalEventAnchorJoinSQL(f.Scope)
 	prefilter := pgPrefilterClause("tre.content", lit, pb)
@@ -731,7 +818,7 @@ func pgThinkingBranch(f db.ContentSearchFilter, escapedPat string, pb *paramBuil
         WHERE %s AND %s`, predicate, sysPred), nil
 }
 
-func pgThinkingCandidateBranch(f db.ContentSearchFilter, lit string, pb *paramBuilder) string {
+func pgThinkingCandidateBranch(f db.ContentSearchFilter, lit []db.RegexText, pb *paramBuilder) string {
 	predicate := pgPrefilterClause("m.thinking_text", lit, pb)
 	sysPred := "TRUE"
 	if f.ExcludeSystem {

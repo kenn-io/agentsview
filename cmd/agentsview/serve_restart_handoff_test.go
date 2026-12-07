@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,10 +21,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/testjsonl"
+	"go.kenn.io/kit/daemon"
 )
 
 func TestServeRestartArgsPreserveLaunchOptions(t *testing.T) {
@@ -45,6 +48,7 @@ func isolateServeTestHome(t *testing.T) (string, string) {
 	t.Setenv("XDG_STATE_HOME", filepath.Join(dir, "state"))
 	t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
 	t.Setenv("AGENTSVIEW_TEST_REAL_CLI", "1")
+	t.Setenv("AGENTSVIEW_TEST_FIXED_PRICING", "1")
 	// Without a token, every settings response runs the host's `gh auth
 	// token`, which can take longer than the tests' one-second client timeout
 	// on a busy Windows runner.
@@ -117,7 +121,7 @@ func waitForBackgroundLaunchLock(t *testing.T, dataDir string) {
 func waitForRestartRuntime(t *testing.T, dataDir string, token ...string) *DaemonRuntime {
 	t.Helper()
 	var rt *DaemonRuntime
-	require.Eventually(t, func() bool { rt = FindDaemonRuntime(dataDir, token...); return rt != nil }, 30*time.Second, 100*time.Millisecond)
+	require.Eventually(t, func() bool { rt = FindDaemonRuntime(t.Context(), dataDir, token...); return rt != nil }, 30*time.Second, 100*time.Millisecond)
 	return rt
 }
 
@@ -174,7 +178,7 @@ func restartAndWait(t *testing.T, dataDir, base, token string) *DaemonRuntime {
 	var runtime *DaemonRuntime
 	require.Eventually(t, func() bool {
 		replacement := restartTestInstance(t, base, token)
-		runtime = FindDaemonRuntime(dataDir, token)
+		runtime = FindDaemonRuntime(t.Context(), dataDir, token)
 		return replacement != "" && replacement != previous && runtime != nil && runtime.Record.StartedAt.After(oldRuntime.Record.StartedAt)
 	}, 30*time.Second, 100*time.Millisecond)
 	return runtime
@@ -188,7 +192,7 @@ func TestServeRestartPreservesSkipInitialSyncAfterArchiveUpgrade(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, database.Close())
 	markArchiveStale(t, dbPath)
-	needsResync, _, err := db.ArchiveResyncState(t.Context(), dbPath)
+	needsResync, _, _, err := db.ArchiveResyncState(t.Context(), dbPath)
 	require.NoError(t, err)
 	require.True(t, needsResync)
 
@@ -231,7 +235,7 @@ func TestServeRestartPreservesSkipInitialSyncAfterArchiveUpgrade(t *testing.T) {
 		}
 		return resp.StatusCode == http.StatusOK && json.UnmarshalRead(resp.Body, &status) == nil && !status.ArchiveStale && !status.StartupPending
 	}, 30*time.Second, 100*time.Millisecond)
-	needsResync, _, err = db.ArchiveResyncState(t.Context(), dbPath)
+	needsResync, _, _, err = db.ArchiveResyncState(t.Context(), dbPath)
 	require.NoError(t, err)
 	require.False(t, needsResync, "archive upgrade must finish before restart")
 	restartAndWait(t, dataDir, base, "")
@@ -241,6 +245,23 @@ func TestServeRestartPreservesSkipInitialSyncAfterArchiveUpgrade(t *testing.T) {
 }
 
 func TestServeRestartHandoffAppliesImagePolicy(t *testing.T) {
+	// Hold any escaped catalog fetch open to reproduce the sync-lock
+	// contention without depending on a slow upstream service.
+	requests := make(chan struct{}, 1)
+	release := make(chan struct{})
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		select {
+		case requests <- struct{}{}:
+		default:
+		}
+		<-release
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	t.Cleanup(proxy.Close)
+	t.Cleanup(func() { close(release) })
+	t.Cleanup(func() { assert.Empty(t, requests, "restart fixtures must use fixed pricing catalogs") })
+	t.Setenv("HTTPS_PROXY", proxy.URL)
+
 	for _, mode := range []string{"foreground", "background"} {
 		t.Run(mode, func(t *testing.T) {
 			dir, dataDir := isolateServeTestHome(t)
@@ -356,7 +377,7 @@ func TestServeRestartRefusesInvalidConfig(t *testing.T) {
 	require.True(t, acquired, "refused restart must release launch ownership")
 	require.NoError(t, lock.Unlock())
 	require.NoError(t, os.WriteFile(path, saved, 0o600))
-	current := FindDaemonRuntime(dataDir)
+	current := FindDaemonRuntime(t.Context(), dataDir)
 	require.NotNil(t, current)
 	assert.Equal(t, rt.Record.PID, current.Record.PID)
 }
@@ -397,7 +418,7 @@ func TestServeRestartRefusesBusyExplicitPortOnNewHost(t *testing.T) {
 	lock, acquired := acquireBackgroundLaunchLock(dataDir)
 	require.True(t, acquired, "refused restart must release launch ownership")
 	require.NoError(t, lock.Unlock())
-	current := FindDaemonRuntime(dataDir)
+	current := FindDaemonRuntime(t.Context(), dataDir)
 	require.NotNil(t, current)
 	assert.Equal(t, rt.Record.PID, current.Record.PID)
 
@@ -408,13 +429,55 @@ func TestServeRestartRefusesBusyExplicitPortOnNewHost(t *testing.T) {
 	assert.Equal(t, port, replacement.Port)
 }
 
-func TestRestartKeepsAdoptedNoSync(t *testing.T) {
+func TestForegroundServeTakesOverZeroIdleTimeoutDaemon(t *testing.T) {
 	_, dataDir := isolateServeTestHome(t)
+	cfg, err := config.Load(nil)
+	require.NoError(t, err)
+	require.NoError(t, cfg.SaveSettings(map[string]any{"daemon_idle_timeout": "0s"}))
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 30*time.Second)
+		defer cancel()
+		_, err := stopWritableDaemonsForUpdate(ctx, config.Config{DataDir: dataDir})
+		assert.NoError(t, err)
+	})
+	output, err := exec.CommandContext(t.Context(), os.Args[0], "session", "list", "--json").CombinedOutput()
+	require.NoError(t, err, "%s", output)
+	old := waitForRestartRuntime(t, dataDir)
+	require.False(t, old.Persistent)
+	require.NotNil(t, old.IdleTimeout)
+	require.Zero(t, *old.IdleTimeout)
+	waitForBackgroundLaunchLock(t, dataDir)
+	process, done := startRestartFixture(t, dataDir, "foreground")
+	var current *DaemonRuntime
+	var processErr error
+	var processExited bool
+	require.Eventually(t, func() bool {
+		select {
+		case processErr = <-done:
+			processExited = true
+			return true
+		default:
+		}
+		current = FindDaemonRuntime(t.Context(), dataDir)
+		return current != nil && current.Record.PID == process.Pid
+	}, 30*time.Second, 100*time.Millisecond)
+	require.False(t, processExited, "foreground exited before publishing its runtime: %v", processErr)
+	assert.False(t, daemon.RuntimeProcessAlive(old.Record))
+	assert.NotEmpty(t, restartTestInstance(t, fmt.Sprintf("http://127.0.0.1:%d", current.Port), ""))
+}
+
+func TestReplacementServeCollectsAfterNoSyncDaemon(t *testing.T) {
+	_, dataDir := isolateServeTestHome(t)
+	cfg, err := config.Load(nil)
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Join(cfg.AgentDirs[parser.AgentClaude][0], "-home-proj0"), 0o755))
 	startRestartFixture(t, dataDir, "background", "--no-sync")
 	old := waitForRestartRuntime(t, dataDir)
+	require.True(t, old.temporary())
+
 	ctx, cancel := context.WithCancel(context.WithoutCancel(t.Context()))
 	t.Cleanup(cancel)
-	cmd := exec.CommandContext(ctx, os.Args[0], "serve", "--replace", "--host=127.0.0.1", "--port=0", "--no-browser", "--no-update-check")
+	cmd := exec.CommandContext(ctx, os.Args[0], "serve", "--host=127.0.0.1", "--port=0", "--no-browser", "--no-update-check")
 	var output bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &output, &output
 	require.NoError(t, cmd.Start())
@@ -443,15 +506,24 @@ func TestRestartKeepsAdoptedNoSync(t *testing.T) {
 			return true
 		default:
 		}
-		current = FindDaemonRuntime(dataDir)
+		current = FindDaemonRuntime(t.Context(), dataDir)
 		return current != nil && current.Record.PID != old.Record.PID
 	}, 30*time.Second, 100*time.Millisecond)
 	if processExited {
 		require.FailNow(t, "replacement exited before publishing its runtime", "%v: %s", processErr, output.String())
 	}
-	require.True(t, current.NoSync)
-	current = restartAndWait(t, dataDir, fmt.Sprintf("http://127.0.0.1:%d", current.Port), "")
-	assert.True(t, current.NoSync)
+	assert.False(t, daemon.RuntimeProcessAlive(old.Record))
+	writeRestartSession(t, cfg, "replacement-session")
+	base := fmt.Sprintf("http://127.0.0.1:%d", current.Port)
+	require.Eventually(t, func() bool {
+		resp, err := restartTestRequest(t, http.MethodGet, base+"/api/v1/sessions", "", "")
+		if err != nil {
+			return false
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		return err == nil && resp.StatusCode == http.StatusOK && strings.Contains(string(body), "replacement-session")
+	}, 30*time.Second, 100*time.Millisecond)
 }
 
 func stallRestartSettingsRequest(t *testing.T, port int, basePath string) (net.Conn, *bufio.Reader) {
@@ -543,7 +615,7 @@ func TestRestartReplacementReadsSettingsSavedDuringDrain(t *testing.T) {
 	// Cleanup needs that new record to find and stop the replacement.
 	require.Eventually(t, func() bool {
 		current := restartTestInstance(t, base, "")
-		replacement := FindDaemonRuntime(dataDir)
+		replacement := FindDaemonRuntime(t.Context(), dataDir)
 		return current != "" && current != previous && replacement != nil && replacement.Record.StartedAt.After(rt.Record.StartedAt)
 	}, 30*time.Second, 100*time.Millisecond)
 	resp, err := restartTestRequest(t, http.MethodGet, base+"/api/v1/settings", "", "")
@@ -684,7 +756,7 @@ func checkServeRestartUsesEditedAuthConfig(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			cfg, dataDir, token := startRestartAuthFixture(t, mode)
 			var rt *DaemonRuntime
-			require.Eventually(t, func() bool { rt = FindDaemonRuntime(dataDir); return rt != nil }, 30*time.Second, 100*time.Millisecond)
+			require.Eventually(t, func() bool { rt = FindDaemonRuntime(t.Context(), dataDir); return rt != nil }, 30*time.Second, 100*time.Millisecond)
 			base := fmt.Sprintf("http://127.0.0.1:%d", rt.Port)
 			require.NoError(t, cfg.SaveSettings(map[string]any{"require_auth": true}))
 			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, base+"/api/v1/daemon/restart", nil)
@@ -703,7 +775,7 @@ func checkServeRestartUsesEditedAuthConfig(t *testing.T) {
 				defer resp.Body.Close()
 				return resp.StatusCode == http.StatusUnauthorized
 			}, 30*time.Second, 100*time.Millisecond)
-			require.Eventually(t, func() bool { return FindDaemonRuntime(dataDir, token) != nil }, 30*time.Second, 100*time.Millisecond)
+			require.Eventually(t, func() bool { return FindDaemonRuntime(t.Context(), dataDir, token) != nil }, 30*time.Second, 100*time.Millisecond)
 			req, err = http.NewRequestWithContext(t.Context(), http.MethodGet, base+"/api/ping", nil)
 			require.NoError(t, err)
 			req.Header.Set("Authorization", "Bearer "+token)
@@ -732,7 +804,7 @@ func TestServeRestartUsesEditedAuthAfterSettingsSave(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			cfg, dataDir, token := startRestartAuthFixture(t, mode, "--require-auth=true")
 			var rt *DaemonRuntime
-			require.Eventually(t, func() bool { rt = FindDaemonRuntime(dataDir, token); return rt != nil }, 30*time.Second, 100*time.Millisecond)
+			require.Eventually(t, func() bool { rt = FindDaemonRuntime(t.Context(), dataDir, token); return rt != nil }, 30*time.Second, 100*time.Millisecond)
 			base := fmt.Sprintf("http://127.0.0.1:%d", rt.Port)
 			client := &http.Client{Timeout: time.Second}
 			save, err := http.NewRequestWithContext(t.Context(), http.MethodPut, base+"/api/v1/settings", strings.NewReader(`{"require_auth":false}`))
@@ -852,7 +924,7 @@ func TestServeRestartUsesEditedAuthAfterSettingsSave(t *testing.T) {
 				return resp.StatusCode == http.StatusUnauthorized
 			}, 30*time.Second, 100*time.Millisecond)
 			require.Eventually(t, func() bool {
-				rt := FindDaemonRuntime(dataDir, token)
+				rt := FindDaemonRuntime(t.Context(), dataDir, token)
 				return rt != nil && rt.RequireAuth
 			}, 30*time.Second, 100*time.Millisecond)
 		})
@@ -952,4 +1024,67 @@ func restartTestPing(t *testing.T, client *http.Client, base string) (*http.Resp
 
 func TestServeHandoffPortArgsWithoutKnownPort(t *testing.T) {
 	assert.Empty(t, serveHandoffPortArgs(0, nil))
+}
+
+func TestSessionExportCollectionOff(t *testing.T) {
+	for _, tc := range []struct {
+		name                                  string
+		fallback, noSync, newer, missingToken bool
+	}{
+		{"runtime collecting", false, false, false, false},
+		{"runtime collection off", false, true, false, false},
+		{"runtime newer collection off", false, true, true, false},
+		{"fallback collecting", true, false, false, false},
+		{"fallback collection off", true, true, false, false},
+		{"fallback newer collection off", true, true, true, false},
+		{"fallback missing token", true, true, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, dataDir := isolateServeTestHome(t)
+			source := filepath.Join(t.TempDir(), "session.jsonl")
+			require.NoError(t, os.WriteFile(source, []byte("example\n"), 0o600))
+			seedSessionArchiveRows(t, dataDir, sessionSeed{id: "codex:example", project: "project", mut: func(s *db.Session) { s.FilePath = &source }})
+			pinged := make(chan struct{}, 1)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				pinged <- struct{}{}
+				http.Error(w, "unexpected probe", http.StatusInternalServerError)
+			}))
+			defer server.Close()
+			ep := serverEndpoint(t, server)
+			api := daemonAPIVersion
+			if tc.newer {
+				api++
+			}
+			if tc.fallback {
+				createTime, ok := processCreateTimeMillis(os.Getpid())
+				require.True(t, ok)
+				writeStartupFallbackFixture(t, dataDir, ep.Host, ep.Port, os.Getpid(), strconv.FormatInt(createTime, 10))
+				state := readStartupState(dataDir)
+				require.NotNil(t, state)
+				state.NoSync, state.NoSyncKnown, state.APIVersion = tc.noSync, true, api
+				data, err := json.Marshal(state)
+				require.NoError(t, err)
+				require.NoError(t, os.WriteFile(startupStatePath(dataDir), data, 0o600))
+			} else {
+				writeRuntimeRecordFixture(t, dataDir, daemonRuntimeRecord(ep.Host, ep.Port, withRuntimeNoSync(tc.noSync), withRuntimeAPIVersion(api)))
+			}
+			if tc.missingToken {
+				t.Setenv("AGENTSVIEW_MODE", "serve")
+				t.Setenv("AGENTSVIEW_AUTH_TOKEN_FILE", filepath.Join(t.TempDir(), "missing-token"))
+			}
+			var stdout, stderr bytes.Buffer
+			require.NoError(t, executeCLIWithLegacyFlagCompat([]string{"session", "export", "codex:example"}, &stdout, &stderr))
+			assert.Contains(t, stdout.String(), "example")
+			if tc.noSync && !tc.newer {
+				assert.Equal(t, "Warning: "+apiclient.NotCollectingWarning+"\n", stderr.String())
+			} else {
+				assert.Empty(t, stderr.String())
+			}
+			select {
+			case <-pinged:
+				assert.Fail(t, "export probed the daemon")
+			default:
+			}
+		})
+	}
 }

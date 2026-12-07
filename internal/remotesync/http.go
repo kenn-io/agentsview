@@ -60,6 +60,7 @@ func (hs RemoteSync) forceFullParseAfterCacheRequested() bool {
 type PreparedCleanupError struct {
 	mu       sync.Mutex
 	cause    error
+	primary  error
 	prepared *PreparedRemote
 }
 
@@ -85,6 +86,7 @@ func (e *PreparedCleanupError) RetryCleanup() error {
 }
 
 func (hs RemoteSync) Run(ctx context.Context) (stats SyncStats, err error) {
+	defer func() { hs.recordOutcome(ctx, err) }()
 	prepare := hs.Prepare
 	if hs.runPrepare != nil {
 		prepare = hs.runPrepare
@@ -99,21 +101,39 @@ func (hs RemoteSync) Run(ctx context.Context) (stats SyncStats, err error) {
 			return SyncStats{}, prepareErr
 		}
 		return SyncStats{}, &PreparedCleanupError{
-			cause: errors.Join(prepareErr, cleanupErr), prepared: prepared,
+			cause: errors.Join(prepareErr, cleanupErr), primary: prepareErr, prepared: prepared,
 		}
 	}
 	defer func() {
 		if cleanupErr := prepared.Close(); cleanupErr != nil {
 			err = &PreparedCleanupError{
-				cause: errors.Join(err, cleanupErr), prepared: prepared,
+				cause: errors.Join(err, cleanupErr), primary: err, prepared: prepared,
 			}
 		}
 	}()
 	return prepared.ImportActive(ctx)
 }
 
+func (hs RemoteSync) recordOutcome(ctx context.Context, err error) {
+	if hs.DB == nil || hs.DB.ReadOnly() || ((errors.Is(ctx.Err(), context.Canceled) || errors.Is(err, context.Canceled)) && len(cleanupRetriers(err)) == 0) {
+		return
+	}
+	summary := ""
+	if err != nil {
+		summary = FailureSummary(err)
+	}
+	// The write turn bounds the lock wait after the pass ends.
+	if recordErr := serialize(context.WithoutCancel(ctx), func() error {
+		writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		return hs.DB.RecordRemoteSyncOutcome(writeCtx, hs.Host, time.Now(), summary)
+	}); recordErr != nil {
+		log.Printf("remote sync status for %s: %v", hs.Host, recordErr)
+	}
+}
+
 func (hs RemoteSync) importRoot(
-	ctx context.Context, targets TargetSet, root string,
+	ctx context.Context, targets TargetSet, root string, originMetadata syncpkg.OriginMetadataProvider,
 ) (SyncStats, error) {
 	stats, err := Importer{
 		Host:                    hs.Host,
@@ -123,6 +143,7 @@ func (hs RemoteSync) importRoot(
 		DB:                      hs.DB,
 		BlockedResultCategories: hs.BlockedResultCategories,
 		Progress:                hs.Progress,
+		OriginMetadata:          originMetadata,
 	}.ImportExtracted(ctx, targets, root)
 	stats.FullReason = hs.FullReason
 	if stats.FullReason == "" {

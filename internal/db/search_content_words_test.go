@@ -1,6 +1,8 @@
 package db
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -286,5 +288,239 @@ func TestSearchContentWordPagesSkipFilteredMessages(t *testing.T) {
 		})
 		require.NoError(t, err)
 		assert.Equal(t, []wordHit{{"two", "message", 2}, {"one", "message", 1}}, wordHits(page), mode)
+	}
+}
+
+// TestSearchContentWordsRareCommonAndBatchBoundaries shrinks the probe,
+// batch, and scoped-index thresholds so a compact fixture exercises every
+// word-ranking path (all-rare, 1-common+rare, 2-common+rare with both rare and
+// common intersections, 3-common multi-batch with lower-tier spillover, common
+// quoted phrases, ExcludeSystem across batches, and scoped vs unscoped BM25).
+func TestSearchContentWordsRareCommonAndBatchBoundaries(t *testing.T) {
+	prevProbe := wordRareProbeLimit
+	prevBatch := wordWalkFirstBatch
+	prevScoped := wordScopedIndexMaxMessages
+	t.Cleanup(func() {
+		wordRareProbeLimit = prevProbe
+		wordWalkFirstBatch = prevBatch
+		wordScopedIndexMaxMessages = prevScoped
+	})
+	wordRareProbeLimit = 3
+	wordWalkFirstBatch = 4
+	wordScopedIndexMaxMessages = 10
+
+	d := testDB(t)
+	requireFTS(t, d)
+	ctx := t.Context()
+
+	type seedRow struct {
+		id, project, content string
+		isSystem             bool
+	}
+	// Ordered newest first (s00 newest .. s23 oldest).
+	rows := []seedRow{
+		{"s00", "chosen", "ask opus common phrase here", false},
+		{"s01", "chosen", "ask opus common phrase system", true},
+		{"s02", "chosen", "ask only common phrase", false},
+		{"s03", "chosen", "opus only common phrase", false},
+		{"s04", "chosen", "build only common phrase", false},
+		{"s05", "chosen", "ask build pair in batch two", false},
+		{"s06", "chosen", "opus build pair in batch two", false},
+		{"s07", "chosen", "ask opus pair in batch two", false},
+		{"s08", "chosen", "ask fable pair in batch three", false},
+		{"s09", "chosen", "fable opus ask all three", false},
+		{"s10", "chosen", "quartz fable rare pair", false},
+		{"s11", "chosen", "ask build opus all three common", false},
+		{"s12", "other", "ask opus common phrase out of project", false},
+		{"s13", "other", "ask opus common phrase out of project", false},
+		{"s14", "other", "ask opus build common phrase out of project", false},
+		{"s15", "other", "ask opus build common phrase out of project", false},
+		{"s16", "other", "ask build out of project", false},
+		{"s17", "other", "opus build out of project", false},
+		{"s18", "other", "ask out of project", false},
+		{"s19", "other", "opus out of project", false},
+		{"s20", "other", "build out of project", false},
+		{"s21", "other", "quartz only out of project", false},
+		{"s22", "other", "fable only out of project", false},
+		{"s23", "other", "xylophone rare out of project", false},
+	}
+	for i, r := range rows {
+		ended := fmt.Sprintf("2026-05-20T12:00:%02dZ", 59-i)
+		insertSession(t, d, r.id, r.project, func(s *Session) {
+			s.Agent = "claude"
+			s.UserMessageCount = 2
+			s.EndedAt = &ended
+		})
+		require.NoError(t, d.ReplaceSessionMessages(ctx, r.id, []Message{{
+			SessionID: r.id, Role: "assistant", Content: r.content, Timestamp: ended, IsSystem: r.isSystem,
+		}}))
+	}
+
+	t.Run("2 common + 1 rare substring order and paging", func(t *testing.T) {
+		f := ContentSearchFilter{Pattern: "ask opus and fable", Project: "chosen", Limit: 2}
+		var paged []wordHit
+		for range 10 {
+			page, err := d.SearchContent(ctx, f)
+			require.NoError(t, err)
+			paged = append(paged, wordHits(page)...)
+			if page.NextCursor == 0 {
+				break
+			}
+			f.Cursor = page.NextCursor
+		}
+		want := []wordHit{
+			{"s09", "message", 3},
+			{"s00", "message", 2},
+			{"s01", "message", 2},
+			{"s07", "message", 2},
+			{"s08", "message", 2},
+			{"s11", "message", 2},
+			{"s02", "message", 1},
+			{"s03", "message", 1},
+			{"s05", "message", 1},
+			{"s06", "message", 1},
+			{"s10", "message", 1},
+		}
+		assert.Equal(t, want, paged)
+	})
+
+	t.Run("1 common + 2 rare pigeonhole bound", func(t *testing.T) {
+		page, err := d.SearchContent(ctx, ContentSearchFilter{
+			Pattern: "ask quartz and fable", Project: "chosen", Limit: 5,
+		})
+		require.NoError(t, err)
+		assert.Equal(t, []wordHit{
+			{"s08", "message", 2},
+			{"s09", "message", 2},
+			{"s10", "message", 2},
+			{"s00", "message", 1},
+			{"s01", "message", 1},
+		}, wordHits(page))
+	})
+
+	t.Run("all rare terms", func(t *testing.T) {
+		page, err := d.SearchContent(ctx, ContentSearchFilter{
+			Pattern: "xylophone quartz fable", Limit: 10,
+		})
+		require.NoError(t, err)
+		assert.Equal(t, []wordHit{
+			{"s10", "message", 2},
+			{"s08", "message", 1},
+			{"s09", "message", 1},
+			{"s21", "message", 1},
+			{"s22", "message", 1},
+			{"s23", "message", 1},
+		}, wordHits(page))
+	})
+
+	t.Run("3 common terms keep batch-two tier-2 matches ahead of batch-one tier-1", func(t *testing.T) {
+		// Batch 1 (s00..s03) has 2 tier-2 matches (s00, s01) and 2 tier-1 matches (s02, s03).
+		// With Limit=4, batch 2's tier-2 matches (s05, s06, s07) and tier-3 match (s11)
+		// must still rank ahead of batch 1's tier-1 matches.
+		page, err := d.SearchContent(ctx, ContentSearchFilter{
+			Pattern: "ask opus build", Project: "chosen", Limit: 4,
+		})
+		require.NoError(t, err)
+		assert.Equal(t, []wordHit{
+			{"s11", "message", 3},
+			{"s00", "message", 2},
+			{"s01", "message", 2},
+			{"s05", "message", 2},
+		}, wordHits(page))
+	})
+
+	t.Run("exclude system advances across batches", func(t *testing.T) {
+		page, err := d.SearchContent(ctx, ContentSearchFilter{
+			Pattern: "ask opus and fable", Project: "chosen", ExcludeSystem: true, Limit: 3,
+		})
+		require.NoError(t, err)
+		assert.Equal(t, []wordHit{
+			{"s09", "message", 3},
+			{"s00", "message", 2},
+			{"s07", "message", 2},
+		}, wordHits(page))
+	})
+
+	t.Run("common quoted phrase across substring fts and hybrid", func(t *testing.T) {
+		// "common phrase" matches 9 rows (> wordRareProbeLimit=3), exercising
+		// the non-rare phrase path in both recency and ranked modes.
+		for _, tc := range []struct {
+			name, mode, project string
+			wantSessions        []string
+		}{
+			{"substring scoped", "substring", "chosen", []string{"s00", "s01", "s02", "s03", "s04"}},
+			{"fts scoped", "fts", "chosen", []string{"s00", "s01", "s02", "s03", "s04"}},
+			{"fts unscoped", "fts", "", []string{"s00", "s01", "s12", "s13", "s14", "s15", "s02", "s03", "s04"}},
+			{"hybrid unscoped", "hybrid", "", []string{"s00", "s12", "s13", "s14", "s15", "s02", "s03", "s04"}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				page, err := d.SearchContent(ctx, ContentSearchFilter{
+					Pattern:     `"common phrase" ask opus`,
+					Mode:        tc.mode,
+					Project:     tc.project,
+					Sources:     []string{"messages"},
+					Limit:       20,
+					KeywordOnly: tc.mode == "hybrid",
+				})
+				require.NoError(t, err)
+				got := make([]string, len(page.Matches))
+				for i, m := range page.Matches {
+					got[i] = m.SessionID
+				}
+				assert.ElementsMatch(t, tc.wantSessions, got)
+				// Verify tiers are strictly non-increasing.
+				for i := 1; i < len(page.Matches); i++ {
+					assert.GreaterOrEqual(t, page.Matches[i-1].MatchedWords, page.Matches[i].MatchedWords)
+				}
+			})
+		}
+	})
+
+	t.Run("fts and hybrid unscoped and scoped parity", func(t *testing.T) {
+		for _, mode := range []string{"fts", "hybrid"} {
+			for _, project := range []string{"chosen", ""} {
+				page, err := d.SearchContent(ctx, ContentSearchFilter{
+					Pattern:     "ask opus and fable",
+					Mode:        mode,
+					Project:     project,
+					Sources:     []string{"messages"},
+					Limit:       5,
+					KeywordOnly: mode == "hybrid",
+				})
+				require.NoError(t, err)
+				require.Len(t, page.Matches, 5, "%s project=%q", mode, project)
+				assert.Equal(t, "s09", page.Matches[0].SessionID, "%s project=%q", mode, project)
+				assert.Equal(t, 3, page.Matches[0].MatchedWords)
+				for i := 1; i < len(page.Matches); i++ {
+					assert.Equal(t, 2, page.Matches[i].MatchedWords, "%s project=%q idx=%d", mode, project, i)
+				}
+			}
+		}
+	})
+}
+
+func TestSearchContentWordsSnippetFallbackForStemmedAndDiacriticMatch(t *testing.T) {
+	d := testDB(t)
+	requireFTS(t, d)
+	ctx := t.Context()
+
+	filler := strings.Repeat("padding ", 60)
+	seedWordSearch(t, d, "proj",
+		[3]string{"diacritic", filler + "café espresso " + filler, ""},
+		[3]string{"stemmed", filler + "organizing schedules " + filler, ""},
+	)
+	for _, tc := range []struct {
+		pattern, wantSession, wantSub string
+	}{
+		{"cafe absentword", "diacritic", "café"},
+		{"organization absentword", "stemmed", "organizing"},
+	} {
+		page, err := d.SearchContent(ctx, ContentSearchFilter{
+			Pattern: tc.pattern, Mode: "substring", Project: "proj", Limit: 10,
+		})
+		require.NoError(t, err)
+		require.Len(t, page.Matches, 1, tc.pattern)
+		assert.Equal(t, tc.wantSession, page.Matches[0].SessionID)
+		assert.Contains(t, page.Matches[0].Snippet, tc.wantSub)
 	}
 }

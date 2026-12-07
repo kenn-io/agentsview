@@ -842,6 +842,7 @@ func TestPGUsageAccountUpgradeWaitsForOldWriter(t *testing.T) {
 	_, err = store.pg.ExecContext(ctx, fmt.Sprintf(`
 DROP FUNCTION mark_dashboard_messages() CASCADE;
 DROP FUNCTION mark_dashboard_tool_calls() CASCADE;
+DROP FUNCTION mark_activity_spawn() CASCADE;
 DELETE FROM sync_metadata WHERE key IN ('dashboard_common','dashboard_tools','dashboard_velocity','dashboard_signals','dashboard_scope');
 UPDATE sync_metadata SET value='2' WHERE key='usage_change_journal_version';
 DELETE FROM sync_metadata WHERE key='usage_account_revision';
@@ -1681,7 +1682,7 @@ func TestPGUsageCacheKeepsAccountFactsAfterIdentityWrite(t *testing.T) {
 	require.Equal(t, want, got)
 }
 
-func TestPGUsageAccountRevisionTracksCommittedChanges(t *testing.T) {
+func TestPGUsageAccountsStreamConversationsAndTrackCommittedChanges(t *testing.T) {
 	t.Parallel()
 	_, syncer, store, _ := keptUsageFixture(t)
 	ctx := t.Context()
@@ -1700,6 +1701,26 @@ func TestPGUsageAccountRevisionTracksCommittedChanges(t *testing.T) {
 	require.Greater(t, after, before)
 	require.Len(t, rows, 1)
 	assert.Equal(t, int64(200), rows[0].ChargedMicrodollars)
+	fingerprint := db.CursorUsageEventDedupKey(db.CursorUsageEvent{OccurredAt: "2026-01-01T00:00:00Z", Model: "paid-a"})
+	_, err = syncer.pg.ExecContext(ctx, `INSERT INTO cursor_usage_events(id, agent, occurred_at, model, dedup_key) VALUES(2, 'cursor', '2026-01-01', 'paid-a', $1)`, fingerprint)
+	require.NoError(t, err)
+	_, legacyRevision, err := source.StreamUsageAccounts(ctx, func(db.UsageSourceAccount) error { return nil })
+	require.NoError(t, err)
+	_, err = syncer.pg.ExecContext(ctx, `INSERT INTO cursor_usage_conversations(id, occurred_at, model, dedup_key, fingerprint) VALUES(1, '2026-01-01', 'paid-a', $1, $2)`, fingerprint+":conversation-one", fingerprint)
+	require.NoError(t, err)
+	ids := map[int64]bool{}
+	keys := map[string]bool{}
+	_, conversationRevision, err := source.StreamUsageAccounts(ctx, func(account db.UsageSourceAccount) error {
+		assert.False(t, ids[account.ID])
+		ids[account.ID] = true
+		keys[account.DedupKey] = true
+		return nil
+	})
+	require.NoError(t, err)
+	assert.Greater(t, conversationRevision, legacyRevision)
+	assert.Len(t, ids, 2)
+	assert.Equal(t, map[string]bool{"one": true, fingerprint + ":conversation-one": true}, keys)
+	after = conversationRevision
 	_, err = syncer.pg.ExecContext(ctx, `UPDATE cursor_usage_events SET charged_microdollars=charged_microdollars WHERE id=1`)
 	require.NoError(t, err)
 	_, unchanged, err := source.StreamUsageAccounts(ctx, func(db.UsageSourceAccount) error { return nil })
@@ -1719,7 +1740,7 @@ func TestPGUsageAccountRevisionTracksCommittedChanges(t *testing.T) {
 	_, rolledBack, err := source.StreamUsageAccounts(ctx, collect)
 	require.NoError(t, err)
 	assert.Equal(t, after, rolledBack)
-	require.Len(t, rows, 1)
+	require.Len(t, rows, 2)
 	_, err = syncer.pg.ExecContext(ctx, `DELETE FROM cursor_usage_events WHERE id=1`)
 	require.NoError(t, err)
 	_, deleted, err := source.StreamUsageAccounts(ctx, func(db.UsageSourceAccount) error { return nil })

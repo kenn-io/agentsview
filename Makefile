@@ -69,7 +69,7 @@ override GOFLAGS += -trimpath
 endif
 export GOFLAGS
 
-.PHONY: build build-release homebrew install install-cjk-fts simple-fts frontend frontend-dev dev check-air air-install desktop-dev desktop-build desktop-macos-app desktop-macos-dmg desktop-windows-installer desktop-linux-appimage desktop-app docs-install docs-build docs-serve docs-check docs-screenshots docs-assets-branch docs-generated-assets-branch docs-deploy-staging docs-deploy test test-short test-api-version test-evalingest bench-backends bench-gate bench-gate-config bench-pg-usage test-postgres test-postgres-ci test-postgres-raw-sync-ci test-postgres-core-ci test-postgres-core-fast-ci test-postgres-core-heavy-ci test-s3 postgres-up postgres-down test-clickhouse test-clickhouse-ci clickhouse-up clickhouse-down e2e memory-e2e vet lint lint-ci lint-golangci lint-golangci-ci nilaway nilaway-golangci-build lint-tools tidy clean release release-darwin-arm64 release-darwin-amd64 release-linux-amd64 install-hooks ensure-embed-dir pricing-snapshot sqlite-vec-header dev-snapshot help
+.PHONY: build build-release homebrew install install-cjk-fts simple-fts frontend frontend-dev dev check-air air-install desktop-dev desktop-build desktop-macos-app desktop-macos-dmg desktop-windows-installer desktop-linux-appimage desktop-app docs-install docs-build docs-serve docs-check docs-screenshots docs-assets-branch docs-generated-assets-branch docs-vercel-link docs-deploy-staging docs-deploy test test-short test-api-version test-evalingest bench-backends bench-gate bench-gate-config bench-pg-usage test-postgres-tool-search test-postgres test-postgres-ci test-postgres-raw-sync-ci test-postgres-core-ci test-postgres-core-fast-ci test-postgres-core-heavy-ci test-s3 postgres-up postgres-down test-clickhouse test-clickhouse-ci clickhouse-up clickhouse-down e2e memory-e2e vet lint lint-ci lint-golangci lint-golangci-ci nilaway nilaway-golangci-build lint-tools tidy clean release release-darwin-arm64 release-darwin-amd64 release-linux-amd64 install-hooks ensure-embed-dir pricing-snapshot sqlite-vec-header dev-snapshot help
 
 # Ensure go:embed has at least one file (no-op if frontend is built)
 ensure-embed-dir:
@@ -353,11 +353,39 @@ desktop-app: desktop-macos-app
 GO_TEST_P ?= 4
 GO_TEST_P_FLAG := $(if $(GO_TEST_P),-p $(GO_TEST_P),)
 
+.PHONY: test-frontend
+test-frontend:
+	cd frontend && npm test -- $(TEST_ARGS)
+
 # Run the cacheable unit/integration suite. The external-service lanes below
 # intentionally retain `-count=1` because they require fresh state.
+TEST_PACKAGES ?= ./...
 test: pricing-snapshot ensure-embed-dir
-	go test $(GO_TEST_P_FLAG) -tags "fts5" ./... -skip '^TestActiveAppendGrowth$$' -v
+ifeq ($(origin TEST_PACKAGES):$(origin TEST_ARGS),file:undefined)
+	go test $(GO_TEST_P_FLAG) -tags "fts5" $(TEST_PACKAGES) -skip '^TestActiveAppendGrowth$$' -v
 	go test -tags "fts5" ./cmd/perfsim -run '^TestActiveAppendGrowth$$' -v
+else
+	go test $(GO_TEST_P_FLAG) -tags "fts5" $(TEST_PACKAGES) $(TEST_ARGS) -v
+endif
+
+.PHONY: test-message-usage-counters
+test-message-usage-counters: pricing-snapshot ensure-embed-dir
+	go test $(GO_TEST_P_FLAG) -tags "fts5" ./internal/db -run 'UsageCounter|^TestOpenLegacySchemasPreservesArchiveAndRequestsResync$$' -count=1
+
+# Keep this focused target separate: `make test` also runs perfsim's
+# unrelated TestActiveAppendGrowth case.
+.PHONY: test-scoped-upgrade-startup
+test-scoped-upgrade-startup: pricing-snapshot ensure-embed-dir
+	go test $(GO_TEST_P_FLAG) -tags "fts5" ./internal/db ./internal/server ./cmd/agentsview ./internal/sync ./internal/parser -run '^(TestScopedUpgradePrioritizesChangedCurrentDatabaseSource|TestScopedUpgradeSkipsUnchangedZCode|TestScopedUpgradeFlushesWithinScanWindow|TestScopedUpgradeRefreshesRecentFilesFirst|TestScopedUpgradeDoesNotRetryFailedDatabaseSource|TestSortDiscoveredFilesByMtime|TestDiscoveredFileWatermarkCutoffRequiresLiveCapture|TestFirstImportRefreshesWhileOlderSessionsAreWritten|TestFirstImportNewestWaveSurvivesListingFailure|TestSyncPiebaldSingleBulkAndIncremental|TestSyncPiebaldLegacySchema|TestOpenCodeSQLiteDiscoveryMtime|TestOpenCodeProviderSQLiteFingerprintUsesDiscoveryMeta|TestZCodeFingerprintTracksDBMtimeForUsageOnlyChanges|TestSyncWorkerStreamsSessionRefresh|TestWorkerSyncRelaysSessionRefreshBeforeCompletion|TestArchiveResyncState|TestScopedUpgradePending|TestScopedUpgradeWaitsForAuthoritativeFullPass|TestScopedUpgradePendingAllowsReadCatchup|TestScopedUpgradeDiagnosticRejectsWriterHandoff|TestScopedUpgradeSessionSyncRejectsWriterHandoff|TestScopedUpgradeFreshnessStatusAndHeader|TestScopedUpgradeQueryErrorKeepsFreshnessWarning|TestLocalDailyUsageWarnsForScopedUpgrade|TestLocalSessionUsageRefreshesSubagentTranscripts|TestLocalSessionUsageStaleArchiveReturnsStoredUsage|TestServeLegacyImageTextAfterRestart|TestServeRestartServesSessionsBeforeStartupSync|TestServeSkipInitialSyncStillReparsesStaleArchive|TestSessionUsageResolvesMissingIDsBySyncStatus|TestSessionUsageWaitPendingFallback)$$' -count=1
+
+.PHONY: test-tool-substring-upgrade
+test-tool-substring-upgrade: pricing-snapshot ensure-embed-dir
+	go test $(GO_TEST_P_FLAG) -tags "fts5" ./internal/db -run '^(TestToolSubstringScopedUpgrade|TestToolSubstringUpgradeRetry|TestCompleteScopedUpgradeWithoutPending)$$' -count=1
+
+.PHONY: test-scoped-upgrade-frontend
+test-scoped-upgrade-frontend:
+	cd frontend && npm run check
+	cd frontend && npm run test -- src/lib/components/layout/StatusBar.test.ts src/lib/stores/sync.test.ts
 
 .PHONY: test-cursor-account-reporting
 test-cursor-account-reporting: pricing-snapshot ensure-embed-dir
@@ -454,7 +482,7 @@ postgres-up:
 
 # Run opt-in PostgreSQL usage benchmarks against the pinned PG16 service.
 # Indirection keeps make -n from executing the service wrapper.
-.PHONY: bench-pg-usage-run test-postgres-run test-clickhouse-run
+.PHONY: bench-pg-usage-run test-postgres-tool-search-run test-postgres-run test-clickhouse-run
 TEST_SERVICE_MAKE = $(MAKE)
 bench-pg-usage: pricing-snapshot
 	./scripts/test-lease.sh ./scripts/test-service-compose.sh postgres 5432 $(TEST_SERVICE_MAKE) bench-pg-usage-run
@@ -462,6 +490,13 @@ bench-pg-usage: pricing-snapshot
 bench-pg-usage-run:
 	CGO_ENABLED=1 go test -tags "fts5,pgtest" ./internal/postgres \
 		-run '^$$' -bench 'BenchmarkPGUsage(Read|Refresh)' -benchmem -count=5
+
+test-postgres-tool-search: pricing-snapshot
+	./scripts/test-lease.sh ./scripts/test-service-compose.sh postgres 5432 $(TEST_SERVICE_MAKE) test-postgres-tool-search-run
+
+test-postgres-tool-search-run: ensure-embed-dir
+	CGO_ENABLED=1 go test -tags "fts5,pgtest" ./internal/postgres -run '^($(POSTGRES_TOOL_SEARCH_TESTS))$$' -count=1 -timeout=10m
+	CGO_ENABLED=1 go test -tags "fts5,pgtest" ./cmd/agentsview -run '^TestPGToolSearchIndexCommand$$' -count=1 -timeout=10m
 
 # Stop test PostgreSQL container
 postgres-down:
@@ -473,18 +508,19 @@ test-postgres: pricing-snapshot
 
 test-postgres-run: ensure-embed-dir
 	CGO_ENABLED=1 go test -tags "fts5,pgtest" -v ./cmd/agentsview \
-		-run 'TestRawSync.*CleanUploads|TestPGServeKataHubConnection|TestRawSyncBackfill|TestRawProjectionDialogueRolloutRequeuesCompletedProductionVersion|TestHostedRuntimeHealthRequiresStatusToken|TestReplicaRecipeQueryWithoutConfig|TestReplicaServeWatchPublication' -count=1
+		-run 'TestHostedRuntimePreparation|TestHostedPricing|TestRawSync.*CleanUploads|TestPGServeKataHubConnection|TestRawSyncBackfill|TestRawProjectionDialogueRolloutRequeuesCompletedProductionVersion|TestHostedRuntimeHealthRequiresStatusToken|TestReplicaRecipeQueryWithoutConfig|TestReplicaServeWatchPublication|TestPGToolSearchIndexCommand|TestPGRawParityCommand' -count=1
 	CGO_ENABLED=1 go test -p 1 -tags "fts5,pgtest" -v ./internal/postgres/... ./internal/activity/... -count=1 -timeout=20m
 	CGO_ENABLED=1 go test -tags "fts5,pgtest" -v ./internal/service -run '^TestPlanUsageCountsParity$$' -count=1
 
 # PostgreSQL integration tests for CI (postgres already running as service)
+POSTGRES_TOOL_SEARCH_TESTS := TestPGToolSearch.*|TestPGSearchContentSubstringToolInput|TestPGSearchContentSubstringToolResult|TestPGSearchContentToolResultEvents|TestPGSearchContentToolResultDedup|TestPGSearchContentEmptyToolUseIDNotSuppressed|TestPGSearchContentSourcesSelector|TestPGContentSearchTrigramIndex|TestPGContentSearchTrigramIndexUpgrade|TestHostedReprovisionRestoresMigratedColumnsAndIndexes|TestHostedProvisioningKeepsTrigramInPublic
 POSTGRES_CORE_HEAVY_TEST := TestRawProjectionProofLookupsStayBounded
 test-postgres-ci:
 	$(MAKE) -j1 test-postgres-raw-sync-ci test-postgres-core-ci
 
 test-postgres-raw-sync-ci: pricing-snapshot ensure-embed-dir
 	CGO_ENABLED=1 $(call gotestsum,postgres-raw-sync,./cmd/agentsview) -tags "fts5,pgtest" \
-		-run 'TestRawSync.*CleanUploads|TestPGServeKataHubConnection|TestRawSyncBackfill|TestRawProjectionDialogueRolloutRequeuesCompletedProductionVersion|TestHostedRuntimeHealthRequiresStatusToken|TestReplicaRecipeQueryWithoutConfig|TestReplicaServeWatchPublication' -count=1
+		-run 'TestHostedRuntimePreparation|TestHostedPricing|TestRawSync.*CleanUploads|TestPGServeKataHubConnection|TestRawSyncBackfill|TestRawProjectionDialogueRolloutRequeuesCompletedProductionVersion|TestHostedRuntimeHealthRequiresStatusToken|TestReplicaRecipeQueryWithoutConfig|TestReplicaServeWatchPublication|TestPGToolSearchIndexCommand|TestPGRawParityCommand' -count=1
 
 test-postgres-core-ci:
 	$(MAKE) -j1 test-postgres-core-fast-ci test-postgres-core-heavy-ci
@@ -551,7 +587,7 @@ PROJECT_MAPPING_WORKSPACE_E2E_ENABLED ?= $(if $(E2E_PREBUILT_SERVER),,true)
 e2e:
 	cd frontend && \
 		PROJECT_MAPPING_WORKSPACE_E2E_ENABLED="$(PROJECT_MAPPING_WORKSPACE_E2E_ENABLED)" \
-		npx playwright test
+		npx playwright test $(E2E_ARGS)
 
 # Run the opt-in native-client conversation-memory release gate. This uses the
 # caller's authenticated Claude Code and Codex installations and writes traces
@@ -618,78 +654,12 @@ nilaway-golangci-build:
 	env $$unset_args GOFLAGS=-buildvcs=false \
 		golangci-lint custom --version "$(GOLANGCI_LINT_VERSION)" --name custom-gcl
 
-# Run NilAway through the custom golangci-lint module plugin.
-#
-# NilAway is run once per package instead of once over ./... because a single
-# whole-module run blows up memory. Each invocation therefore keeps its own
-# tight caps (GOMAXPROCS=1, GOGC=10, GOMEMLIMIT=512MiB). Those caps are
-# per-process, so the ~45 invocations can safely overlap: NILAWAY_JOBS of them
-# run at a time, bounding peak usage at roughly NILAWAY_JOBS x GOMEMLIMIT.
-# Concurrent invocations share one GOLANGCI_LINT_CACHE, so they need
-# --allow-parallel-runners; without it golangci-lint's start-up file lock makes
-# every overlapping run fail with "parallel golangci-lint is running".
-#
-# Each invocation writes its output to its own scratch file, which the parent
-# prints in package order once the run finishes. Writing straight to stdout
-# would interleave one package's findings with another's as soon as a report
-# exceeded the pipe's atomic-write size. NILAWAY_JOBS must be a positive
-# integer: `xargs -P 0` means "unlimited" and would remove the memory bound
-# this whole arrangement depends on.
-#
-# The case pattern inside the package-list $(...) keeps its leading "(":
-# macOS /bin/sh is bash 3.2, which otherwise reads the pattern's ")" as the
-# end of the command substitution and fails with a syntax error.
-NILAWAY_JOBS ?= 4
-
-# Compile exports once before the workers apply their CPU and memory limits.
+# Run NilAway through the custom golangci-lint module plugin, once over the
+# whole module. golangci-lint caches each package's NilAway facts and results
+# in GOLANGCI_LINT_CACHE, so a warm run reanalyzes only changed packages and
+# the packages that import them. CI saves that directory between runs.
 nilaway: pricing-snapshot ensure-embed-dir nilaway-golangci-build
-	@set -e; \
-	case "$(NILAWAY_JOBS)" in \
-		''|*[!0-9]*) \
-			echo "nilaway: NILAWAY_JOBS must be a positive integer (got '$(NILAWAY_JOBS)')" >&2; \
-			exit 1;; \
-	esac; \
-	njobs=$$(( $(NILAWAY_JOBS) + 0 )); \
-	if [ "$$njobs" -lt 1 ]; then \
-		echo "nilaway: NILAWAY_JOBS must be at least 1 (got '$(NILAWAY_JOBS)')" >&2; \
-		exit 1; \
-	fi; \
-	root=$$(pwd); \
-	dirs=$$(go list -export -f '{{.Dir}}' ./...); \
-	pkgs=$$(for dir in $$dirs; do \
-		case "$${dir#$$root/}" in \
-			(node_modules/*|*/node_modules/*) continue ;; \
-		esac; \
-		if [ "$$dir" = "$$root" ]; then \
-			printf '%s\n' "."; \
-		else \
-			printf '%s\n' "./$${dir#$$root/}"; \
-		fi; \
-	done); \
-	if [ -z "$$pkgs" ]; then echo "nilaway: no packages to lint" >&2; exit 1; fi; \
-	NILAWAY_OUT_DIR=$$(mktemp -d); \
-	export NILAWAY_OUT_DIR; \
-	trap 'rm -f "$$NILAWAY_OUT_DIR"/*; rmdir "$$NILAWAY_OUT_DIR"' EXIT HUP INT TERM; \
-	set +e; \
-	printf '%s\n' "$$pkgs" | awk '{ printf "%d:%s\n", NR, $$0 }' | tr '\n' '\0' \
-		| xargs -0 -n 1 -P "$$njobs" sh -c ' \
-		n=$${1%%:*}; \
-		pkg=$${1#*:}; \
-		cmd="$(CUSTOM_GCL) run --allow-parallel-runners --config .golangci.nilaway.yml $$pkg"; \
-		out=$$(GOMAXPROCS=$${GOMAXPROCS:-1} GOGC=$${GOGC:-10} GOMEMLIMIT=$${GOMEMLIMIT:-512MiB} \
-			$(CUSTOM_GCL) run --allow-parallel-runners \
-				--config .golangci.nilaway.yml "$$pkg" 2>&1); \
-		status=$$?; \
-		{ printf "%s\n" "$$cmd"; \
-		  if [ -n "$$out" ]; then printf "%s\n" "$$out"; fi; \
-		} > "$$NILAWAY_OUT_DIR/$$n"; \
-		exit $$status' sh; \
-	rc=$$?; \
-	set -e; \
-	ls "$$NILAWAY_OUT_DIR" | sort -n | while IFS= read -r n; do \
-		cat "$$NILAWAY_OUT_DIR/$$n"; \
-	done; \
-	exit $$rc
+	$(CUSTOM_GCL) run --config .golangci.nilaway.yml ./...
 
 # Install pinned local lint tools.
 lint-tools:
@@ -739,11 +709,17 @@ docs-assets-branch:
 docs-generated-assets-branch:
 	bash docs/screenshots/update-generated-assets-branch.sh --source "$(CAPTURE_ASSETS)"
 
-docs-deploy-staging:
-	vercel deploy docs
+# The agentsview.io project's root is docs/, so deploy from there. Without the
+# link, the Vercel CLI offers to create a new project instead.
+docs-vercel-link:
+	@grep -Eq '"projectName"[[:space:]]*:[[:space:]]*"agentsview\.io"' docs/.vercel/project.json 2>/dev/null || \
+		{ echo 'Link docs/ first: (cd docs && vercel link --project agentsview.io)' >&2; exit 1; }
 
-docs-deploy:
-	vercel deploy docs --prod
+docs-deploy-staging: docs-vercel-link
+	cd docs && vercel deploy
+
+docs-deploy: docs-vercel-link
+	cd docs && vercel deploy --prod
 
 # Build release binary for current platform (CGO required for sqlite3)
 release: pricing-snapshot frontend
@@ -809,6 +785,7 @@ help:
 	@echo "  bench-backends - Benchmark SQLite and PostgreSQL stores"
 	@echo "  bench-pg-usage - Run opt-in PostgreSQL usage benchmarks against PG16"
 	@echo "  bench-gate     - Run hot-path benchmarks for local comparison"
+	@echo "  test-postgres-tool-search - Run PostgreSQL tool search tests"
 	@echo "  test-postgres  - Run PostgreSQL integration tests"
 	@echo "  test-clickhouse - Run ClickHouse integration tests"
 	@echo "  test-s3        - Run S3 discovery integration tests (Docker)"

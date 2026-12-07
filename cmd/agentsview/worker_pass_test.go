@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log"
@@ -19,6 +20,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/sync"
 )
 
@@ -153,6 +155,42 @@ func TestRunWorkerWritePassYieldsWriteOwnership(t *testing.T) {
 	assert.Equal(t, "ok", result.Status)
 	assertWriteOwnerLockHeld(t, cfg.DataDir, "flock reacquired after the worker")
 	assert.NoError(t, writeOneSession(t.Context(), database), "writer reopened")
+}
+
+func TestFirstConversationExportDuringScopedWorkerHandoff(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		t.Run(fmt.Sprintf("initializationFails=%v", fail), func(t *testing.T) {
+			cfg := testConfigWithClaudeFixture(t)
+			cfg.DataDir = testDataDir(t)
+			cfg.DBPath = filepath.Join(cfg.DataDir, "sessions.db")
+			seed := dbtest.OpenTestDBAt(t, cfg.DBPath)
+			require.NoError(t, seed.UpsertSession(t.Context(), db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
+			require.NoError(t, seed.InsertMessages(t.Context(), []db.Message{{SessionID: "chat", Role: "user", Content: "saved message", SourceUUID: "message-a"}}))
+			require.NoError(t, seed.Close())
+			promoteScopedUpgradeForTest(t, cfg.DBPath)
+			database, lock := openTestWriteDB(t, cfg)
+			if fail {
+				require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+					_, err := tx.ExecContext(t.Context(), `CREATE TRIGGER fail_conversation_initialization BEFORE INSERT ON archive_metadata WHEN NEW.key = 'conversation_export_initialized' BEGIN SELECT RAISE(ABORT, 'index initialization failed'); END`)
+					return err
+				}))
+			}
+			engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{})
+			defer engine.Close()
+			called := false
+			restore := stubLaunchSyncWorker(t, func(ctx context.Context, _ config.Config, _ syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
+				called = true
+				active, err := database.ConversationExportActive(ctx)
+				require.NoError(t, err)
+				assert.Equal(t, !fail, active)
+				return workerResult{Status: "ok", DiscoveryComplete: true}, nil
+			})
+			defer restore()
+			_, err := runWorkerWritePass(t.Context(), t.Context(), cfg, engine, database, lock, "startup", nil)
+			require.NoError(t, err)
+			assert.True(t, called)
+		})
+	}
 }
 
 // TestRunWorkerWritePassReloadsSkipCacheBeforeReleasingLock checks the durable
@@ -1378,4 +1416,190 @@ func TestWorkerResyncNotifiesInstalledRepairAfterCancellation(t *testing.T) {
 	require.Equal(t, new("archived-parent"), after.ParentSessionID)
 	require.Len(t, em.scopes, 1)
 	require.Equal(t, "sync", <-em.scopes)
+}
+
+func TestWorkerSyncRelaysSessionRefreshBeforeCompletion(t *testing.T) {
+	cfg := testConfigWithClaudeFixture(t)
+	database, lock := openTestWriteDB(t, cfg)
+	broadcaster := server.NewBroadcaster(0)
+	events, unsubscribe := broadcaster.Subscribe()
+	defer unsubscribe()
+	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{Emitter: broadcaster})
+	defer engine.Close()
+	restore := stubLaunchSyncWorker(t, func(_ context.Context, _ config.Config, _ syncWorkerRequest, onLine func(workerLine)) (workerResult, error) {
+		onLine(workerLine{SessionsChanged: true})
+		select {
+		case event := <-events:
+			assert.Equal(t, "sessions", event.Scope)
+		default:
+			assert.Fail(t, "open subscriber did not receive the committed batch refresh")
+		}
+		return workerResult{Status: "ok", DiscoveryComplete: true}, nil
+	})
+	defer restore()
+	_, ran, err := runWorkerSyncPass(t.Context(), t.Context(), cfg, engine, database, lock, false, nil)
+	require.NoError(t, err)
+	assert.True(t, ran)
+}
+
+func TestScopedWorkerDefersToolIndexAndAllowsWrites(t *testing.T) {
+	t.Cleanup(db.SetToolSubstringBatchRowsForTest(4))
+	ctx := t.Context()
+	cfg := testConfigWithClaudeFixture(t)
+	seed := dbtest.OpenTestDBAt(t, cfg.DBPath)
+	require.NoError(t, seed.UpsertSession(ctx, db.Session{ID: "saved", Project: "sample", Machine: "local", Agent: "claude", MessageCount: 1, UserMessageCount: 2}))
+	require.NoError(t, seed.InsertMessages(ctx, []db.Message{{SessionID: "saved", Role: "assistant", Content: "message", SourceUUID: "message"}}))
+	require.NoError(t, seed.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `INSERT INTO tool_calls(message_id,session_id,tool_name,category,input_json,result_content) SELECT id,session_id,'Read','Read','needle input','needle result' FROM messages WHERE session_id='saved'`)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index) VALUES('saved',0,'','stdout','success','needle event',12,0)`)
+		if err != nil {
+			return err
+		}
+		// Seed 4 padding rows (+1 existing = 5) to exceed the 4-row batch
+		// set below so RepairMessageFTS commits a batch and pauses before
+		// finishing.
+		_, err = tx.ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<4)
+			INSERT INTO tool_calls(message_id,session_id,tool_name,category,input_json)
+			SELECT m.id,m.session_id,'Read','Read','pad' FROM messages m,n WHERE m.session_id='saved'`)
+		return err
+	}))
+	// An archive can reach a scoped upgrade without a completed tool index.
+	require.NoError(t, seed.Update(ctx, func(tx *sql.Tx) error {
+		for _, table := range []string{"tool_input_trigram_fts", "tool_result_trigram_fts", "tool_event_trigram_fts"} {
+			for _, suffix := range []string{"_ai", "_ad", "_au"} {
+				if _, err := tx.ExecContext(ctx, "DROP TRIGGER IF EXISTS "+table+suffix); err != nil {
+					return err
+				}
+			}
+			if _, err := tx.ExecContext(ctx, "DROP TABLE IF EXISTS "+table); err != nil {
+				return err
+			}
+		}
+		_, err := tx.ExecContext(ctx, "DELETE FROM stats WHERE key='tool_substring_index_ready'")
+		return err
+	}))
+	require.NoError(t, seed.Close())
+	promoteScopedUpgradeForTest(t, cfg.DBPath)
+	database, lock, err := openWriteDBWith(ctx, cfg, func(ctx context.Context, cfg config.Config) (*db.DB, error) {
+		return openDBWithOpener(ctx, cfg, db.OpenDaemonWithProgress, nil)
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { closeWriteDB(database, lock) })
+	engine := sync.NewEngine(ctx, database, workerEngineConfig(cfg))
+	defer engine.Close()
+	restore := stubLaunchSyncWorker(t, func(ctx context.Context, cfg config.Config, request syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
+		var wire bytes.Buffer
+		err := runSyncWorkerContext(ctx, cfg, request, &wire)
+		result, readErr := readWorkerResult(&wire, nil)
+		require.NoError(t, readErr)
+		return result, err
+	})
+	defer restore()
+	_, err = runWorkerWritePass(ctx, ctx, cfg, engine, database, lock, "startup", nil)
+	require.NoError(t, err)
+	reader, err := sql.Open("sqlite3", cfg.DBPath)
+	require.NoError(t, err)
+	defer reader.Close()
+	var state string
+	require.NoError(t, reader.QueryRowContext(ctx, "SELECT value FROM stats WHERE key='tool_substring_index_ready'").Scan(&state))
+	require.NotEqual(t, "1:ready", state)
+	require.True(t, database.SearchRepairPending())
+	batchCommitted := make(chan struct{})
+	hookErr := make(chan error, 1)
+	resumeRepair := make(chan struct{})
+	paused := false
+	repairCtx, cancelRepair := context.WithCancel(ctx)
+	database.SetRepairBatchHookForTest(func() {
+		if paused {
+			return
+		}
+		var progress string
+		if err := reader.QueryRowContext(ctx, "SELECT value FROM stats WHERE key='tool_substring_index_ready'").Scan(&progress); err != nil {
+			if !errors.Is(err, sql.ErrNoRows) {
+				select {
+				case hookErr <- err:
+				default:
+				}
+			}
+			return
+		}
+		if !strings.HasPrefix(progress, "1:0:") || progress == "1:0:0" {
+			return
+		}
+		paused = true
+		close(batchCommitted)
+		select {
+		case <-resumeRepair:
+		case <-repairCtx.Done():
+		}
+	})
+	repairDone := make(chan error, 1)
+	go func() { repairDone <- database.RepairMessageFTS(repairCtx) }()
+	defer func() {
+		cancelRepair()
+		<-repairDone
+		database.SetRepairBatchHookForTest(nil)
+	}()
+	select {
+	case <-batchCommitted:
+	case err := <-hookErr:
+		require.NoError(t, err, "reading repair progress in batch hook")
+	case err := <-repairDone:
+		repairDone <- err
+		require.FailNowf(t, "repair exited before committing a batch", "err=%v", err)
+	case <-time.After(30 * time.Second):
+		require.FailNow(t, "repair did not commit a batch")
+	}
+	writeDone := make(chan error, 1)
+	go func() { writeDone <- writeOneSession(ctx, database) }()
+	select {
+	case err := <-writeDone:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		cancelRepair()
+		<-writeDone
+		require.FailNow(t, "writeOneSession blocked while repair was paused between batches")
+	}
+	written, err := database.GetSession(ctx, "worker-pass-write")
+	require.NoError(t, err)
+	require.NotNil(t, written)
+	require.True(t, database.SearchRepairPending(), "the session must be readable before repair finishes")
+	require.NoError(t, database.SetSessionDataVersion(ctx, "saved", db.CurrentDataVersion()))
+	close(resumeRepair)
+	select {
+	case err := <-repairDone:
+		repairDone <- err
+		require.NoError(t, err)
+	case <-time.After(30 * time.Second):
+		require.FailNow(t, "search repair did not finish")
+	}
+	assert.False(t, database.SearchRepairPending())
+	filters := []db.ContentSearchFilter{
+		{Pattern: "needle input", Sources: []string{"tool_input"}, IncludeOneShot: true, Limit: 10},
+		{Pattern: "needle result", Sources: []string{"tool_result"}, IncludeOneShot: true, Limit: 10},
+		{Pattern: "needle event", Sources: []string{"tool_result"}, IncludeOneShot: true, Limit: 10},
+	}
+	indexed := make([]any, 0, len(filters))
+	for _, filter := range filters {
+		result, err := database.SearchContent(ctx, filter)
+		require.NoError(t, err)
+		require.NotEmpty(t, result.Matches, filter.Pattern)
+		indexed = append(indexed, result)
+	}
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `DROP TABLE tool_input_trigram_fts;
+			DROP TABLE tool_result_trigram_fts;
+			DROP TABLE tool_event_trigram_fts;
+			DELETE FROM stats WHERE key='tool_substring_index_ready'`)
+		return err
+	}))
+	require.NoError(t, database.RebuildFTS(ctx))
+	for i, filter := range filters {
+		rebuilt, err := database.SearchContent(ctx, filter)
+		require.NoError(t, err)
+		assert.Equal(t, rebuilt, indexed[i])
+	}
 }

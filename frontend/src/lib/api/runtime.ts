@@ -1,3 +1,5 @@
+import { isRecord } from "../utils/is-record.js";
+
 export const SERVER_URL_KEY = "agentsview-server-url";
 /** Dispatched on window when this tab changes the selected server. */
 export const SERVER_URL_CHANGE_EVENT = "agentsview:server-url-change";
@@ -52,11 +54,39 @@ export function isRemoteConnection(): boolean {
   return getServerUrl() !== "";
 }
 
+function isIPv4LoopbackLiteral(hostname: string): boolean {
+  const parts = hostname.split(".");
+  if (parts.length !== 4 || parts[0] !== "127") return false;
+  return parts.every((part) => {
+    if (!/^\d+$/.test(part)) return false;
+    const value = Number(part);
+    return value >= 0 && value <= 255;
+  });
+}
+
+/**
+ * Reports whether a URL hostname refers to this computer (loopback or the
+ * Windows Tauri webview origin). Non-loopback hostnames such as LAN IPs or
+ * reverse-proxied domains return false.
+ */
+export function isLoopbackHostname(hostname: string): boolean {
+  const normalized = hostname.trim().toLowerCase().replace(/\.+$/, "");
+  const unbracketed =
+    normalized.startsWith("[") && normalized.endsWith("]") ? normalized.slice(1, -1) : normalized;
+  return (
+    unbracketed === "localhost" ||
+    unbracketed === "tauri.localhost" ||
+    isIPv4LoopbackLiteral(unbracketed) ||
+    unbracketed === "::1"
+  );
+}
+
 export class ApiError extends Error {
   constructor(
     public readonly status: number,
     message: string,
     public readonly code?: string,
+    public readonly retryAfterMs?: number,
   ) {
     super(message);
     this.name = "ApiError";
@@ -89,34 +119,63 @@ export function generatedErrorMessage(err: unknown): string {
   if (typeof err === "string") {
     return err.trim() || "API error";
   }
-  if (
-    err !== null &&
-    typeof err === "object" &&
-    "error" in err &&
-    typeof err.error === "string" &&
-    err.error
-  ) {
-    return err.error;
+  if (isRecord(err) && "error" in err) {
+    if (typeof err.error === "string" && err.error) {
+      return err.error;
+    }
+    if (isRecord(err.error) && typeof err.error.message === "string" && err.error.message) {
+      return err.error.message;
+    }
   }
   return err instanceof Error ? err.message : "API error";
 }
 
 function generatedErrorCode(err: unknown): string | undefined {
-  if (
-    err !== null &&
-    typeof err === "object" &&
-    "code" in err &&
-    typeof err.code === "string" &&
-    err.code
-  ) {
+  if (!isRecord(err)) return undefined;
+  if (typeof err.code === "string" && err.code) {
     return err.code;
   }
+  if (isRecord(err.error) && typeof err.error.code === "string" && err.error.code) {
+    return err.error.code;
+  }
   return undefined;
+}
+
+/** Returns a string field of a decoded JSON object, or undefined. */
+export function stringField(value: unknown, key: string): string | undefined {
+  const field = isRecord(value) ? value[key] : undefined;
+  return typeof field === "string" ? field : undefined;
+}
+
+/**
+ * Parses a JSON body that the daemon wrote for a response or stream event
+ * whose shape the OpenAPI contract declares. The generated types come from
+ * that contract, so this is the one place the client takes the daemon's
+ * word for a payload's shape instead of checking it.
+ */
+export function parseContractJson<T>(text: string): T {
+  return JSON.parse(text) as T;
 }
 
 export type ApiRequestOptions = RequestInit & {
   baseUrl?: string;
 };
+
+function parseRetryAfterMs(header: string | null): number | undefined {
+  if (!header) return undefined;
+  const trimmed = header.trim();
+  if (/^\d+$/.test(trimmed)) {
+    const seconds = Number(trimmed);
+    if (Number.isFinite(seconds)) {
+      return Math.max(0, seconds * 1000);
+    }
+  }
+  const timestamp = Date.parse(trimmed);
+  if (!Number.isNaN(timestamp)) {
+    return Math.max(0, timestamp - Date.now());
+  }
+  return undefined;
+}
 
 export async function orvalRequest<T extends Response = Response>(
   url: string,
@@ -142,6 +201,7 @@ export async function orvalRequest<T extends Response = Response>(
     response.status,
     body.trim() ? generatedErrorMessage(error) : `API ${response.status}`,
     generatedErrorCode(error),
+    parseRetryAfterMs(response.headers?.get("Retry-After") ?? null),
   );
 }
 
@@ -178,7 +238,7 @@ export async function orvalFetch<T>(url: string, options: ApiRequestOptions): Pr
   const bodyAt = performance.now();
   if (!body) return undefined as T;
   if (response.headers.get("Content-Type")?.includes("json")) {
-    const data: T = JSON.parse(body);
+    const data = parseContractJson<T>(body);
     attachResponseTiming(data, { sentAt, headersAt, bodyAt });
     return data;
   }

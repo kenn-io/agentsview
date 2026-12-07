@@ -30,17 +30,32 @@ func TestCodeBuddyDefaultAndOverride(t *testing.T) {
 		t.Run(appData, func(t *testing.T) {
 			t.Setenv("LOCALAPPDATA", appData)
 			t.Setenv("CODEBUDDY_DIR", "")
+			t.Setenv("CODEBUDDY_CONFIG_DIR", "")
 			cfg, err := Default()
 			require.NoError(t, err)
 			dirs := cfg.ResolveDirs(parser.AgentCodeBuddy)
-			require.Len(t, dirs, 3)
+			require.Len(t, dirs, 5)
 			expected := filepath.Join(home, "AppData", "Local", "CodeBuddyExtension", "Data")
 			if runtime.GOOS == "windows" && filepath.IsAbs(appData) {
 				expected = filepath.Join(appData, "CodeBuddyExtension", "Data")
 			}
 			assert.Equal(t, expected, dirs[0])
 			assert.Equal(t, filepath.Join(home, "Library", "Application Support", "CodeBuddyExtension", "Data"), dirs[1])
-			assert.Equal(t, filepath.Join(home, ".config", "CodeBuddyExtension", "Data"), dirs[2])
+			assert.Equal(t, filepath.Join(home, ".local", "share", "CodeBuddyExtension", "Data"), dirs[2])
+			assert.Equal(t, filepath.Join(home, ".config", "CodeBuddyExtension", "Data"), dirs[3])
+			assert.Equal(t, filepath.Join(home, ".codebuddy", "projects"), dirs[4])
+
+			customHome := canonicalTempDir(t)
+			t.Setenv("CODEBUDDY_CONFIG_DIR", customHome)
+			cfg, err = Default()
+			require.NoError(t, err)
+			assert.Equal(t, filepath.Join(customHome, "projects"), cfg.ResolveDirs(parser.AgentCodeBuddy)[4])
+
+			t.Setenv("CODEBUDDY_CONFIG_DIR", "relative-home")
+			cfg, err = Default()
+			require.NoError(t, err)
+			assert.Equal(t, filepath.Join(home, ".codebuddy", "projects"), cfg.ResolveDirs(parser.AgentCodeBuddy)[4])
+
 			custom := canonicalTempDir(t)
 			t.Setenv("CODEBUDDY_DIR", custom)
 			cfg.loadEnv()
@@ -1276,6 +1291,47 @@ func TestLoadFileSessionSourceDefaultsMachineToInstallationID(t *testing.T) {
 	assert.Equal(t, cfg.InstallationID, cfg.SessionSources[0].Machine)
 }
 
+// An archive restored from another computer keeps that computer's
+// installation ID. With reporting_machine_id set, this host's unlabeled roots,
+// whether discovered or listed, store their sessions under that machine instead.
+func TestLocalRootsUseReportingMachineID(t *testing.T) {
+	const host = "00112233445566778899aabbccddeeff"
+	const peer = "ffeeddccbbaa99887766554433221100"
+	tests := []struct {
+		name      string
+		reporting string
+		want      func(cfg Config) string
+	}{
+		{name: "reporting machine set", reporting: host, want: func(Config) string { return host }},
+		{name: "reporting machine unset", want: func(cfg Config) string { return cfg.InstallationID }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			discovered := absoluteTestPath(t, "/env/claude")
+			t.Setenv("CLAUDE_PROJECTS_DIR", discovered)
+			data := map[string]any{
+				"session_sources": []map[string]any{
+					{"agent": "copilot", "dir": "/sessions/local"},
+					{"agent": "copilot", "dir": "/sessions/peer", "machine": peer},
+				},
+			}
+			if tt.reporting != "" {
+				data["reporting_machine_id"] = tt.reporting
+			}
+			cfg := loadMinimalWithConfig(t, data)
+
+			want := tt.want(cfg)
+			require.NotEmpty(t, want)
+			assert.Equal(t, want, cfg.LocalSessionMachine())
+			assert.Equal(t, want, cfg.SourceMachines[parser.AgentClaude][discovered])
+			assert.Equal(t, want,
+				cfg.SourceMachines[parser.AgentCopilot][absoluteTestPath(t, "/sessions/local")])
+			assert.Equal(t, peer,
+				cfg.SourceMachines[parser.AgentCopilot][absoluteTestPath(t, "/sessions/peer")])
+		})
+	}
+}
+
 func TestLoadFileSessionSourceValidation(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -1347,6 +1403,61 @@ dir = "s3://session-archive/copilot"
 machine = "buildbox"
 `,
 			wantErr: "session_sources supports filesystem roots only",
+		},
+		{
+			name: "identities without machine",
+			config: `
+[[session_sources]]
+agent = "claude"
+dir = "/sessions/archive"
+identities = "~/sessions/identities.json"
+`,
+			wantErr: "entry 1 (claude): identities requires machine",
+		},
+		{
+			name: "relative identities",
+			config: `
+[[session_sources]]
+agent = "claude"
+dir = "/sessions/archive"
+machine = "buildbox"
+identities = "identities.json"
+`,
+			wantErr: `entry 1 (claude): identities "identities.json" must be an absolute path`,
+		},
+		{
+			name: "two identities files for one machine",
+			config: `
+[[session_sources]]
+agent = "claude"
+dir = "/sessions/claude"
+machine = "buildbox"
+identities = "~/sessions/one.json"
+
+[[session_sources]]
+agent = "codex"
+dir = "/sessions/codex"
+machine = "buildbox"
+identities = "~/sessions/two.json"
+`,
+			wantErr: `machine "buildbox" names two identities files`,
+		},
+		{
+			name: "one identities file for two machines",
+			config: `
+[[session_sources]]
+agent = "claude"
+dir = "/sessions/build"
+machine = "buildbox"
+identities = "~/sessions/identities.json"
+
+[[session_sources]]
+agent = "claude"
+dir = "/sessions/laptop"
+machine = "laptop"
+identities = "~/sessions/identities.json"
+`,
+			wantErr: "a file describes one machine",
 		},
 	}
 
@@ -2298,6 +2409,32 @@ func TestLoadRejectsInvalidLocalMachineName(t *testing.T) {
 	}
 }
 
+func TestLoadReportingMachineID(t *testing.T) {
+	tests := []struct {
+		name    string
+		value   string
+		want    string
+		wantErr bool
+	}{
+		{name: "installation identity", value: "00112233445566778899aabbccddeeff", want: "00112233445566778899aabbccddeeff"},
+		{name: "host name", value: "host-a.example", wantErr: true},
+		{name: "short identity", value: "00112233", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := setupTestEnv(t)
+			writeConfig(t, dir, map[string]any{"reporting_machine_id": tt.value})
+			cfg, err := LoadMinimal()
+			if tt.wantErr {
+				require.ErrorContains(t, err, "reporting_machine_id")
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, cfg.ReportingMachineID)
+		})
+	}
+}
+
 func TestSavedMachineNamePreservesSymlinkedCodexMetadata(t *testing.T) {
 	skipIfNotUnix(t)
 	dir := setupTestEnv(t)
@@ -2969,6 +3106,36 @@ machine = "archivebox"
 	assert.NotContains(t, cfg.ResolveDirs(parser.AgentCopilot), "~/sessions/archive")
 }
 
+func TestLoadFileSessionSourceIdentitiesMapMachineToFile(t *testing.T) {
+	f := newConfigFixture(t)
+	f.WriteConfigText(t, `
+[[session_sources]]
+agent = "claude"
+dir = "/sessions/laptop/claude"
+machine = "laptop"
+identities = "~/sessions/laptop/identities.json"
+
+[[session_sources]]
+agent = "codex"
+dir = "/sessions/laptop/codex"
+machine = "laptop"
+identities = "~/sessions/laptop/identities.json"
+
+[[session_sources]]
+agent = "codex"
+dir = "/sessions/buildbox/codex"
+machine = "buildbox"
+`)
+
+	cfg := f.LoadMinimal(t)
+
+	home, err := os.UserHomeDir()
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{
+		"laptop": filepath.Join(home, "sessions", "laptop", "identities.json"),
+	}, cfg.SourceIdentities)
+}
+
 func TestLoadFileSessionSourceHomeRelativeDirDeduplicatesExpandedLegacyRoot(t *testing.T) {
 	home, err := os.UserHomeDir()
 	require.NoError(t, err)
@@ -3284,6 +3451,47 @@ func TestMusePersonalRootResolution(t *testing.T) {
 			}
 			assert.Equal(t, []string{want}, cfg.ResolveDirs(parser.AgentMusePersonal))
 			assert.Equal(t, mode != "default", cfg.IsUserConfigured(parser.AgentMusePersonal))
+		})
+	}
+}
+
+func TestResolvePushLinksConfig(t *testing.T) {
+	var cfg Config
+	require.NoError(t, cfg.applyConfigTOML("resolve_push_links = true"))
+	assert.True(t, cfg.ResolvePushLinks)
+}
+
+func TestCursorMaxTranscriptMBSetsParserCap(t *testing.T) {
+	t.Cleanup(func() { parser.SetCursorMaxTranscriptMB(0) })
+	tests := []struct {
+		name    string
+		value   any
+		want    int64
+		wantErr string
+	}{
+		{name: "omitted keeps default", want: parser.DefaultCursorMaxTranscriptMB << 20},
+		{name: "raised", value: 64, want: 64 << 20},
+		{name: "upper bound", value: 4096, want: 4096 << 20},
+		{name: "negative", value: -1, wantErr: "cursor_max_transcript_mb must be between 1 and 4096, got -1"},
+		{name: "too large", value: 4097, wantErr: "cursor_max_transcript_mb must be between 1 and 4096, got 4097"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			parser.SetCursorMaxTranscriptMB(1)
+			dir := setupTestEnv(t)
+			data := map[string]any{}
+			if tt.value != nil {
+				data["cursor_max_transcript_mb"] = tt.value
+			}
+			writeConfig(t, dir, data)
+			_, err := loadConfigFromFlags(t)
+			if tt.wantErr != "" {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, parser.CursorMaxTranscriptBytes())
 		})
 	}
 }

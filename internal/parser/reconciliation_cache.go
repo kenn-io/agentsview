@@ -31,6 +31,21 @@ func WithReconciliationCache(
 	return context.WithValue(ctx, reconciliationCacheContextKey{}, cache), index.close, nil
 }
 
+// ResetReconciliationCache discards discovery data after live work changes it.
+// Call only after the reconciliation workers have drained.
+func ResetReconciliationCache(ctx context.Context) {
+	cache, _ := ctx.Value(reconciliationCacheContextKey{}).(*reconciliationCache)
+	if cache == nil {
+		return
+	}
+	_, err := cache.index.db.ExecContext(ctx, `DELETE FROM entries`)
+	if err != nil {
+		// Do not serve stale entries if clearing the index fails.
+		cache.index.queryError = err
+	}
+	cache.onces.Clear()
+}
+
 func reconciliationCachePut(ctx context.Context, key, value string) error {
 	cache, _ := ctx.Value(reconciliationCacheContextKey{}).(*reconciliationCache)
 	if cache == nil {

@@ -56,6 +56,9 @@ func newClassifierRebuildCommand() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("loading config: %w", err)
 			}
+			if cfg.HostedRawMode() {
+				return config.ErrHostedRawMode
+			}
 			applyClassifierConfig(cfg)
 			tr, err := detectClientTransportContext(cmd.Context(), &cfg, 0)
 			if err != nil {
@@ -116,7 +119,7 @@ func runClassifierRebuild(
 		fmt.Fprintf(out, "  - %s\n", p)
 	}
 
-	if err := rejectLiveWritableDaemonBeforeDirectWrite(cfg); err != nil {
+	if err := rejectLiveWritableDaemonBeforeDirectWrite(ctx, cfg); err != nil {
 		return fmt.Errorf("checking SQLite write ownership: %w", err)
 	}
 

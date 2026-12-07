@@ -10,6 +10,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -18,6 +19,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/service"
+	"go.kenn.io/agentsview/internal/servicehttp"
 )
 
 // toolset holds the dependencies shared by every tool handler. now is
@@ -95,6 +97,9 @@ func (t *toolset) resolveSession(
 		return detail, err
 	}
 	ids, err := t.svc.FindSessionIDsByRawSuffix(ctx, id, 5)
+	if errors.Is(err, db.ErrSessionTrashed) || errors.Is(err, service.ErrRawLookupAmbiguousEmpty) {
+		return nil, fmt.Errorf("%w: %s", service.ErrSessionNotFound, id)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -765,7 +770,7 @@ func (t *toolset) fitMessagePage(ctx context.Context, out *getMessagesOut, scann
 	out.TranscriptRevision = bindMessageRevision(in.SessionID, revision)
 	items, baseNext, filtered := out.Messages, out.NextFrom, out.Filtered
 	attachBodyCursors(out, source, in.SessionID, revision, in.Roles)
-	if fitsResponse(out) {
+	if fitsResponse(ctx, out) {
 		return nil
 	}
 	detail, err := t.svc.Get(ctx, in.SessionID)
@@ -799,16 +804,16 @@ func (t *toolset) fitMessagePage(ctx context.Context, out *getMessagesOut, scann
 	n := fitPrefix(len(items), func(k int) bool {
 		cut(k)
 		attachBodyCursors(out, source, in.SessionID, revision, in.Roles)
-		return fitsResponse(out)
+		return fitsResponse(ctx, out)
 	})
 	if i := anchorBeyond(items, in.Around, n); i >= 0 {
 		first := items[0].Ordinal
 		out.Omitted, out.Filtered = len(items)-1, 0
-		return fitSingle(out, items[i:i+1], &first, source, revision, in)
+		return fitSingle(ctx, out, items[i:i+1], &first, source, revision, in)
 	}
 	if n == 0 {
 		cut(1)
-		return fitSingle(out, items[:1], out.NextFrom, source, revision, in)
+		return fitSingle(ctx, out, items[:1], out.NextFrom, source, revision, in)
 	}
 	return nil
 }
@@ -828,10 +833,10 @@ func anchorBeyond(items []messageOut, around *int, n int) int {
 
 // fitSingle returns msgs[0] alone, truncating its body if needed, and
 // continues from next.
-func fitSingle(out *getMessagesOut, msgs []messageOut, next *int, source, revision string, in getMessagesIn) error {
+func fitSingle(ctx context.Context, out *getMessagesOut, msgs []messageOut, next *int, source, revision string, in getMessagesIn) error {
 	out.Messages, out.NextFrom = msgs, next
 	attachBodyCursors(out, source, in.SessionID, revision, in.Roles)
-	if fitsResponse(out) {
+	if fitsResponse(ctx, out) {
 		return nil
 	}
 	roles := in.Roles
@@ -839,16 +844,16 @@ func fitSingle(out *getMessagesOut, msgs []messageOut, next *int, source, revisi
 		roles = []string{msgs[0].Role}
 	}
 	out.Messages, out.NextFrom = msgs[:0], next
-	progress := fitOneMessage(out, &msgs[0], messageBodyCursor{EvidenceSource: source, SessionID: in.SessionID, Revision: revision, Ordinal: msgs[0].Ordinal, NextFrom: next, Roles: roles})
+	progress := fitOneMessage(ctx, out, &msgs[0], messageBodyCursor{EvidenceSource: source, SessionID: in.SessionID, Revision: revision, Ordinal: msgs[0].Ordinal, NextFrom: next, Roles: roles})
 	out.Messages = msgs
 	attachBodyCursors(out, source, in.SessionID, revision, in.Roles)
-	if !progress || !fitsResponse(out) {
+	if !progress || !fitsResponse(ctx, out) {
 		return errors.New("message metadata exceeds response budget")
 	}
 	return nil
 }
 
-func fitOneMessage(out *getMessagesOut, item *messageOut, cursor messageBodyCursor) bool {
+func fitOneMessage(ctx context.Context, out *getMessagesOut, item *messageOut, cursor messageBodyCursor) bool {
 	hadContent := item.Content != ""
 	item.Truncated = true
 	if item.FullLength == 0 {
@@ -857,7 +862,7 @@ func fitOneMessage(out *getMessagesOut, item *messageOut, cursor messageBodyCurs
 	start := cursor.Offset
 	cursor.Offset = item.FullLength
 	item.BodyCursor = encodeMessageBodyCursor(cursor)
-	item.Content = fitText(item.Content, responseBudgetBytes-responseSize(out), func(text string) any { m := *item; m.Content = text; return m })
+	item.Content = fitText(item.Content, responseBudget(ctx)-responseSize(out), func(text string) any { m := *item; m.Content = text; return m })
 	cursor.Offset = start + utf8.RuneCountInString(item.Content)
 	item.BodyCursor = encodeMessageBodyCursor(cursor)
 	if cursor.EvidenceSource == "" || cursor.Revision == "" {
@@ -957,14 +962,14 @@ func (t *toolset) getMessageBodyContinuation(
 	} else {
 		out.NextFrom = cursor.NextFrom
 	}
-	if !fitsResponse(out) {
+	if !fitsResponse(ctx, out) {
 		out.NextFrom = nil
 		cursor.Offset = end - utf8.RuneCountInString(mo.Content)
 		item := out.Messages[0]
 		out.Messages = []messageOut{}
-		progress := fitOneMessage(&out, &item, cursor)
+		progress := fitOneMessage(ctx, &out, &item, cursor)
 		out.Messages = []messageOut{item}
-		if !progress || !fitsResponse(out) {
+		if !progress || !fitsResponse(ctx, out) {
 			return nil, getMessagesOut{}, errors.New("message metadata exceeds response budget")
 		}
 	}
@@ -991,27 +996,35 @@ type searchContentIn struct {
 	IncludeActive    bool     `json:"include_active,omitempty" jsonschema:"Include sessions active in the last 10 minutes in pattern and concept searches. Default false to exclude the current conversation."`
 	IncludeOneShot   bool     `json:"include_one_shot,omitempty" jsonschema:"Include one-shot sessions in pattern and concept searches. Default false."`
 	IncludeAutomated bool     `json:"include_automated,omitempty" jsonschema:"Include automated sessions in pattern and concept searches. Default false."`
+	ExcludeSystem    *bool    `json:"exclude_system,omitempty" jsonschema:"Drop system messages such as hook output. Default true."`
 	Context          int      `json:"context,omitempty" jsonschema:"Messages of context before/after each match (max 10)."`
 }
 
 // contextMessage is a truncated view of a service-level db.Message, used
 // for search_content's inline context_before/context_after.
 type contextMessage struct {
-	Ordinal int    `json:"ordinal"`
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Ordinal  int    `json:"ordinal"`
+	Role     string `json:"role"`
+	Content  string `json:"content"`
+	IsSystem bool   `json:"is_system,omitzero" jsonschema:"True for a system message."`
 }
 
-func toContextMessages(msgs []db.Message) []contextMessage {
-	if len(msgs) == 0 {
-		return nil
-	}
+// toContextMessages converts a match's context window. With excludeSystem it
+// also drops system messages itself, because a --server daemon older than
+// API version 39 returns them unfiltered.
+func toContextMessages(msgs []db.Message, excludeSystem bool) []contextMessage {
 	out := make([]contextMessage, 0, len(msgs))
 	for _, m := range msgs {
+		if excludeSystem && (m.IsSystem || db.IsSystemPrefixed(m.Content, m.Role)) {
+			continue
+		}
 		content, _ := truncate(m.Content, contextMessageMaxChars)
 		out = append(out, contextMessage{
-			Ordinal: m.Ordinal, Role: m.Role, Content: content,
+			Ordinal: m.Ordinal, Role: m.Role, Content: content, IsSystem: m.IsSystem,
 		})
+	}
+	if len(out) == 0 {
+		return nil
 	}
 	return out
 }
@@ -1033,6 +1046,7 @@ type contentMatch struct {
 	Relationship    string   `json:"relationship,omitempty" jsonschema:"The matched session's relationship to its parent (for example subagent or fork), when it has one."`
 	ParentSessionID string   `json:"parent_session_id,omitempty" jsonschema:"The parent session ID, when the matched session has one."`
 	Sidechain       bool     `json:"is_sidechain,omitzero" jsonschema:"True when the matched message itself is flagged as a sidechain message."`
+	IsSystem        bool     `json:"is_system,omitzero" jsonschema:"True for a system message such as hook output."`
 	// ContextBefore/ContextAfter are populated when Context > 0: the N
 	// messages immediately before/after this match, content truncated to
 	// 500 characters.
@@ -1047,7 +1061,7 @@ type searchContentOut struct {
 	Hints          []service.ContentSearchHint `json:"hints,omitempty"`
 	Matches        []contentMatch              `json:"matches"`
 	Omitted        int                         `json:"omitted,omitempty"`
-	Total          int                         `json:"total,omitempty"`
+	Total          int                         `json:"total,omitzero"`
 	TotalCapped    bool                        `json:"total_capped,omitempty" jsonschema:"True when total is a lower bound."`
 	NextCursor     *int                        `json:"next_cursor,omitempty"`
 	ActivityCutoff string                      `json:"activity_cutoff,omitempty" jsonschema:"Effective RFC3339 activity cutoff; pass it unchanged with next_cursor as cursor to continue."`
@@ -1085,6 +1099,7 @@ type searchContentExclusions struct {
 	OneShot          bool   `json:"one_shot"`
 	Automated        bool   `json:"automated"`
 	Children         bool   `json:"children"`
+	System           bool   `json:"system"`
 }
 
 func validateSearchDates(from, to string) error {
@@ -1109,7 +1124,7 @@ func (t *toolset) countContentMatches(ctx context.Context, req service.ContentSe
 		req.Cursor = cursor
 		res, err := t.svc.SearchContent(ctx, req)
 		if err != nil {
-			return 0, false, err
+			return 0, false, contentSearchError(err)
 		}
 		for _, m := range res.Matches {
 			if !legacy || keep(m) {
@@ -1144,6 +1159,7 @@ func (t *toolset) searchContent(
 		return nil, searchContentOut{}, err
 	}
 	limit := clampLimit(in.Limit, defaultSearchLimit, maxContentSearchLimit)
+	excludeSystem := in.ExcludeSystem == nil || *in.ExcludeSystem
 	normalized, err := service.NormalizeContentSearchRequest(service.ContentSearchRequest{
 		Pattern: in.Pattern, Concepts: in.Concepts, Mode: in.Mode,
 		Limit: limit, Cursor: in.Cursor,
@@ -1204,15 +1220,25 @@ func (t *toolset) searchContent(
 		Context:            in.Context,
 		IncludeOneShot:     in.IncludeOneShot,
 		IncludeAutomated:   in.IncludeAutomated,
+		ExcludeSystem:      excludeSystem,
 		ExcludeSessionIDs:  excludeSessions,
 		ExcludeActiveSince: cutoff,
 	}
 	if listing {
 		req.Sources = []string{"messages"}
 	}
-	res, err := t.searchContentMatches(ctx, req, listing)
+	ctx, cancel := service.ContentSearchContext(ctx, t.svc, req)
+	defer cancel()
+	res, err := t.svc.SearchContent(ctx, req)
 	if err != nil {
-		return nil, searchContentOut{}, err
+		return nil, searchContentOut{}, contentSearchError(err)
+	}
+	ctx, cancelFollowups := service.ContentSearchFollowupContext(ctx, t.svc, req)
+	defer cancelFollowups()
+	if listing {
+		if err := t.expandListingMessages(ctx, res); err != nil {
+			return nil, searchContentOut{}, err
+		}
 	}
 	legacy := cutoff != "" && !res.ActiveFilterApplied
 	out := searchContentOut{
@@ -1225,6 +1251,7 @@ func (t *toolset) searchContent(
 			RecentActive:     currentSession == "" && !in.IncludeActive,
 			OneShot:          !in.IncludeOneShot, Automated: !in.IncludeAutomated,
 			Children: scope == "top" || mode == "fts" && in.SessionID == "",
+			System:   excludeSystem,
 		},
 		RevisionBound:      res.RevisionBound,
 		Coverage:           service.NormalizeMemoryCoverage(res.Coverage),
@@ -1259,8 +1286,9 @@ func (t *toolset) searchContent(
 			OrdinalRange: m.OrdinalRange, Subordinate: m.Subordinate,
 			Relationship: m.Relationship, ParentSessionID: m.ParentSessionID,
 			Sidechain:          m.Sidechain,
-			ContextBefore:      toContextMessages(m.ContextBefore),
-			ContextAfter:       toContextMessages(m.ContextAfter),
+			IsSystem:           m.System,
+			ContextBefore:      toContextMessages(m.ContextBefore, excludeSystem),
+			ContextAfter:       toContextMessages(m.ContextAfter, excludeSystem),
 			TranscriptRevision: m.TranscriptRevision,
 			ConceptEvidence:    m.ConceptEvidence,
 		})
@@ -1271,14 +1299,14 @@ func (t *toolset) searchContent(
 	}
 	out.Hints = service.SearchContentHints(ctx, t.svc, req, res, false, keepMatch)
 	// Hints come only with an empty page.
-	if len(in.Concepts) == 0 && !fitsResponse(out) {
+	if len(in.Concepts) == 0 && !fitsResponse(ctx, out) {
 		items := out.Matches
 		ranked := mode == "semantic" || mode == "hybrid"
 		if ranked {
 			out.NextCursor, out.Note = nil, strings.TrimSpace(out.Note+" Reduce limit to fit ranked results in one response.")
 		} else if len(items) > 0 {
 			out.Total, out.TotalCapped, err = t.countContentMatches(ctx, req, legacy, keepMatch)
-			if err != nil {
+			if err != nil && !isContentSearchTimeout(err) {
 				return nil, searchContentOut{}, err
 			}
 		}
@@ -1288,7 +1316,7 @@ func (t *toolset) searchContent(
 				next := in.Cursor + rawIndexes[k-1] + 1
 				out.NextCursor = &next
 			}
-			return fitsResponse(out)
+			return fitsResponse(ctx, out)
 		})
 		if n == 0 {
 			return nil, searchContentOut{}, errors.New("search metadata exceeds response budget")
@@ -1297,21 +1325,17 @@ func (t *toolset) searchContent(
 	return nil, out, nil
 }
 
-func (t *toolset) searchContentMatches(ctx context.Context, req service.ContentSearchRequest, listing bool) (*service.ContentSearchResult, error) {
-	res, err := t.svc.SearchContent(ctx, req)
-	if err != nil || !listing {
-		return res, err
-	}
+func (t *toolset) expandListingMessages(ctx context.Context, res *service.ContentSearchResult) error {
 	for i := range res.Matches {
 		match := &res.Matches[i]
 		messages, err := t.svc.Messages(ctx, match.SessionID, service.MessageFilter{
 			From: &match.Ordinal, Limit: 1, ExpectedRevision: match.TranscriptRevision,
 		})
 		if err != nil {
-			return nil, err
+			return contentSearchError(err)
 		}
 		if len(messages.Messages) != 1 || messages.Messages[0].Ordinal != match.Ordinal {
-			return nil, service.ErrSourceChanged
+			return service.ErrSourceChanged
 		}
 		body := cmp.Or(messages.Messages[0].Content, messages.Messages[0].ThinkingText)
 		match.Snippet = (db.ContentSearchFilter{}).BuildSnippet(body, 0, 0)
@@ -1320,7 +1344,19 @@ func (t *toolset) searchContentMatches(ctx context.Context, req service.ContentS
 			match.Snippet += "..."
 		}
 	}
-	return res, nil
+	return nil
+}
+
+func contentSearchError(err error) error {
+	if isContentSearchTimeout(err) {
+		return fmt.Errorf("search timed out; retry with date_from, project, or session_id: %w", err)
+	}
+	return err
+}
+
+func isContentSearchTimeout(err error) bool {
+	status, _, ok := servicehttp.HTTPErrorDetails(err)
+	return errors.Is(err, context.DeadlineExceeded) || (ok && status == http.StatusGatewayTimeout)
 }
 
 // --- get_usage_summary ---

@@ -15,6 +15,7 @@ import (
 )
 
 func TestClaudeBlankThinkingUsageUpgradeRestoresUsage(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	root := t.TempDir()
 	projectDir := filepath.Join(root, "project-a")

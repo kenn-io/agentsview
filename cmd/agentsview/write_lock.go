@@ -125,19 +125,34 @@ func (e writeOwnerLockHeldError) Error() string {
 	)
 }
 
-// waitForStoppedDaemonWriter waits for the database lock after process exit.
-// Windows releases a killed process's file locks asynchronously, so observing
-// its exit status alone does not make the archive ready for a replacement.
+// waitForStoppedDaemonWriter waits for the database lock and daemon owner lock
+// after process exit. Windows releases a killed process's file locks
+// asynchronously, so observing its exit status alone does not make the archive
+// ready for a replacement.
 // See https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-lockfileex.
 func waitForStoppedDaemonWriter(ctx context.Context, cfg config.Config) error {
 	ctx, cancel := context.WithTimeout(ctx, serveStopGraceTimeout)
 	defer cancel()
-	path := writeOwnerLockPath(writeLockDataDir(cfg))
-	lock := flock.New(path)
+	dataDir := writeLockDataDir(cfg)
+	if err := waitForLockRelease(ctx, writeOwnerLockPath(dataDir), "write lock", true); err != nil {
+		return err
+	}
+	return waitForLockRelease(ctx, daemonOwnerLockPath(dataDir), "daemon owner lock", false)
+}
+
+func waitForLockRelease(ctx context.Context, path, label string, create bool) error {
+	var opts []flock.Option
+	if !create {
+		opts = append(opts, flock.SetFlag(ownerLockOpenFlag()))
+	}
+	lock := flock.New(path, opts...)
 	// The lock library waits for actual ownership, with cancellation between probes.
 	_, err := lock.TryLockContext(ctx, 25*time.Millisecond)
 	if err != nil {
-		return fmt.Errorf("waiting for stopped daemon to release write lock %s: %w", path, err)
+		if !create && errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("waiting for stopped daemon to release %s %s: %w", label, path, err)
 	}
 	return lock.Unlock()
 }

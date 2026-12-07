@@ -201,6 +201,18 @@ func (lr *lineReader) readLineBytes() ([]byte, error) {
 			return chunk, nil
 		}
 
+		if need := len(lr.buf) + len(chunk); need > cap(lr.buf) {
+			// Double the buffer. append grows a large slice by a quarter,
+			// which reallocated about five times a multi-megabyte line's
+			// length for each file.
+			nextCap := max(cap(lr.buf)*2, need, initialScanBufSize)
+			if lr.maxLen > 0 && nextCap > lr.maxLen+1 {
+				nextCap = max(lr.maxLen+1, need)
+			}
+			grown := make([]byte, len(lr.buf), nextCap)
+			copy(grown, lr.buf)
+			lr.buf = grown
+		}
 		lr.buf = append(lr.buf, chunk...)
 
 		if len(lr.buf) > lr.maxLen {
@@ -233,14 +245,14 @@ func (lr *lineReader) readLineBytes() ([]byte, error) {
 func readJSONLFrom(
 	ctx context.Context, path string, offset int64, fn func(line string),
 ) (consumed int64, err error) {
-	consumed, _, err = readJSONLFromCounting(ctx, path, offset, fn)
+	consumed, _, err = readJSONLFromCounting(ctx, path, offset, 0, fn)
 	return consumed, err
 }
 
-// readJSONLFromCounting is readJSONLFrom for full-file passes that report
-// loss: it also returns how many oversized records the reader skipped.
+// readJSONLFromCounting also reports skipped oversized records. A positive
+// limit stops the read at that absolute file offset.
 func readJSONLFromCounting(
-	ctx context.Context, path string, offset int64, fn func(line string),
+	ctx context.Context, path string, offset, limit int64, fn func(line string),
 ) (consumed int64, skipped int, err error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -248,13 +260,16 @@ func readJSONLFromCounting(
 	}
 	defer f.Close()
 
-	if _, err := f.Seek(offset, io.SeekStart); err != nil {
+	var source io.Reader = f
+	if limit > 0 {
+		source = io.NewSectionReader(f, offset, max(limit-offset, 0))
+	} else if _, err := f.Seek(offset, io.SeekStart); err != nil {
 		return 0, 0, fmt.Errorf(
 			"seek %s to %d: %w", path, offset, err,
 		)
 	}
 
-	lr := newLineReaderContext(ctx, f, maxLineSize)
+	lr := newLineReaderContext(ctx, source, maxLineSize)
 	defer releaseLineReader(lr)
 	for {
 		line, ok := lr.next()

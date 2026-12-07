@@ -183,6 +183,20 @@ The next push using the schema-owner connection installs
 keep pushing before owner installation; their version and repair checks use the
 existing queries until the indexes are available.
 
+To speed up searches of tool inputs and results, run this command with the
+schema-owner connection after pushing or provisioning a hosted tenant:
+
+```bash
+agentsview replica pg index-tool-search
+```
+
+Add a target name to select a non-default connection. The command builds three
+indexes without blocking writes. It can take several minutes and use hundreds
+of MiB on a large archive. If it is interrupted, run it again. Push, serve, and
+hosted provisioning do not build these indexes. Very short searches can still
+scan. Very common terms can be slower after indexing, especially when paging
+through many matches that PostgreSQL must recheck.
+
 To keep PostgreSQL current automatically, run the foreground watcher:
 
 ```bash
@@ -244,6 +258,8 @@ push to every configured target in sequence. `--all --watch` is rejected.
 
 **What happens on push:**
 
+1. Connects to PostgreSQL. If the server is unreachable, the push stops here,
+   before it scans any local session files.
 1. Runs a local sync to pick up any new or modified session files.
 1. Compares local sessions against the PostgreSQL watermark to find what changed
    since the last push.
@@ -332,9 +348,13 @@ Operational details:
 
 - Only one watcher can run per AgentsView data directory; a runtime lock
   prevents competing pushes from racing watermarks.
-- PostgreSQL connections open lazily and reset after errors, so a transiently
-  unavailable database is retried on the next trigger instead of crashing the
-  watcher.
+- PostgreSQL connections reset after errors, so a transiently unavailable
+  database does not crash the watcher. After a failed push, the watcher waits
+  before it tries again. The first wait is the debounce window, and each
+  further failure doubles it, up to `--interval`. With the defaults, retries
+  come after 30 seconds, 1, 2, 4, and 8 minutes, and then every 15 minutes.
+  New changes do not cut a wait short. The first successful push returns the
+  watcher to its normal debounce.
 - On shutdown (`Ctrl+C`, `SIGTERM`), the watcher attempts one bounded final
   flush.
 - Logs go to `pg-watch.log` under the AgentsView data directory.

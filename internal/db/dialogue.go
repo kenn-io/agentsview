@@ -88,49 +88,106 @@ func prepareMessageFTSRepair(ctx context.Context, w *writerHandle) error {
 	return tx.Commit()
 }
 
+// BlockingSearchRepairPending reports whether search repair holds the writer
+// for a full index rebuild.
+func (db *DB) BlockingSearchRepairPending() bool {
+	return db.messageFTSRepairPending.Load() || db.searchIndexRepairPending.Load()
+}
+
 // SearchRepairPending reports whether deferred search index repair is owed.
 func (db *DB) SearchRepairPending() bool {
-	return db.messageFTSRepairPending.Load() || db.searchIndexRepairPending.Load()
+	return db.BlockingSearchRepairPending() || db.toolSubstringRepairPending.Load() || db.recallFTSRepairPending.Load()
+}
+
+// SetRepairBatchHookForTest observes RepairMessageFTS after each committed
+// batch, outside the writer lock. Call before starting RepairMessageFTS.
+func (db *DB) SetRepairBatchHookForTest(afterBatch func()) {
+	db.repairBatchHook = afterBatch
 }
 
 // RepairMessageFTS rebuilds deferred search indexes. Writers wait while it holds db.mu.
 func (db *DB) RepairMessageFTS(ctx context.Context) error {
-	if !db.SearchRepairPending() {
+	pending, err := usageCounterFillPending(db.getReader().QueryRowContext(ctx, usageCounterFillPendingSQL))
+	if err != nil {
+		return err
+	}
+	if !db.SearchRepairPending() && !pending {
 		return nil
 	}
-	_, err := RetryAcrossHandoff(ctx, db, func() (struct{}, error) {
-		if err := db.lockWriterCtx(ctx); err != nil {
-			return struct{}{}, err
-		}
-		defer db.mu.Unlock()
-		if db.writerClosed.Load() {
-			return struct{}{}, ErrWriterClosed
-		}
-		w := db.getWriter()
-		if db.messageFTSRepairPending.Load() {
-			var exists bool
-			if err := w.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='messages_fts')`).Scan(&exists); err != nil {
-				return struct{}{}, err
+	var toolBuilder *toolSubstringBuilder
+	for {
+		searchPending := db.SearchRepairPending()
+		if !searchPending {
+			if err := db.waitForUsageRollups(ctx); err != nil {
+				return err
 			}
-			if !exists {
-				if err := rebuildMessageFTS(ctx, w, nil, true); err != nil {
-					return struct{}{}, err
+		}
+		done, err := RetryAcrossHandoff(ctx, db, func() (bool, error) {
+			if err := db.lockWriterCtx(ctx); err != nil {
+				return false, err
+			}
+			defer db.mu.Unlock()
+			if db.writerClosed.Load() {
+				return false, ErrWriterClosed
+			}
+			w := db.getWriter()
+			if db.messageFTSRepairPending.Load() {
+				var exists bool
+				if err := w.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='messages_fts')`).Scan(&exists); err != nil {
+					return false, err
 				}
-			} else if _, err := w.ExecContext(ctx, searchTokenSQL); err != nil {
-				return struct{}{}, err
+				if !exists {
+					if err := rebuildMessageFTS(ctx, w, nil, true); err != nil {
+						return false, err
+					}
+				} else if _, err := w.ExecContext(ctx, searchTokenSQL); err != nil {
+					return false, err
+				}
+				db.messageFTSRepairPending.Store(false)
 			}
-			db.messageFTSRepairPending.Store(false)
+			if db.searchIndexRepairPending.Load() {
+				if _, err := ensureSubstringIndex(ctx, w, nil, false); err != nil {
+					return false, err
+				}
+				if _, err := ensureCJKFTS(ctx, w, false, false); err != nil {
+					return false, err
+				}
+				db.searchIndexRepairPending.Store(false)
+			}
+			if db.recallFTSRepairPending.Load() {
+				if _, err := ensureRecallFTSLocked(ctx, w, false); err != nil {
+					return false, err
+				}
+				db.recallFTSRepairPending.Store(false)
+			}
+			if db.toolSubstringRepairPending.Load() {
+				done, err := repairToolSubstringBatch(ctx, w, &toolBuilder)
+				if err != nil {
+					return false, err
+				}
+				if !done {
+					return false, nil
+				}
+				toolBuilder = nil
+				db.toolSubstringRepairPending.Store(false)
+			}
+			if searchPending {
+				return false, nil
+			}
+			done, err := fillMessageUsageCounterBatch(ctx, w)
+			if err != nil {
+				return false, fmt.Errorf("filling message usage counters: %w", err)
+			}
+			return done, nil
+		})
+		if err != nil {
+			return err
 		}
-		if db.searchIndexRepairPending.Load() {
-			if _, err := ensureSubstringIndex(ctx, w, nil, false); err != nil {
-				return struct{}{}, err
-			}
-			if _, err := ensureCJKFTS(ctx, w, false, false); err != nil {
-				return struct{}{}, err
-			}
-			db.searchIndexRepairPending.Store(false)
+		if done {
+			return nil
 		}
-		return struct{}{}, nil
-	})
-	return err
+		if db.repairBatchHook != nil {
+			db.repairBatchHook()
+		}
+	}
 }

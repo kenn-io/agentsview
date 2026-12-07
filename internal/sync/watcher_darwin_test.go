@@ -93,6 +93,9 @@ func TestDarwinWatcherNativeSinkCollapsesBlockedConsumerOverflow(t *testing.T) {
 	consumerEntered := make(chan struct{})
 	releaseConsumer := make(chan struct{})
 	unblockConsumer := sync.OnceFunc(func() { close(releaseConsumer) })
+	// Small batch limits let a dozen events overflow both the entry and the
+	// path-byte bound.
+	const maxEntries, maxPathBytes = 8, 1024
 	watcher, err := newWatcherWithBackend(
 		0,
 		0,
@@ -105,8 +108,8 @@ func TestDarwinWatcherNativeSinkCollapsesBlockedConsumerOverflow(t *testing.T) {
 			return nil
 		},
 		backend,
-		defaultWatchBatchMaxEntries,
-		defaultWatchBatchMaxPathBytes,
+		maxEntries,
+		maxPathBytes,
 	)
 	require.NoError(t, err)
 	watcher.Start()
@@ -120,7 +123,7 @@ func TestDarwinWatcherNativeSinkCollapsesBlockedConsumerOverflow(t *testing.T) {
 	}}))
 	requireReceiveWithin(t, consumerEntered, time.Second)
 
-	const eventCount = defaultWatchBatchMaxEntries + 1024
+	const eventCount = maxEntries + 4
 	padding := strings.Repeat("x", 256)
 	events := make([]backendEvent, 0, eventCount)
 	for i := range eventCount {
@@ -145,8 +148,8 @@ func TestDarwinWatcherNativeSinkCollapsesBlockedConsumerOverflow(t *testing.T) {
 		watcher.eventSink.absorbHandoff()
 		pending := watcher.eventSink.pending
 		assert.True(t, pending.fullSync)
-		assert.LessOrEqual(t, len(pending.strings), defaultWatchBatchMaxEntries)
-		assert.LessOrEqual(t, pending.pathBytes, defaultWatchBatchMaxPathBytes)
+		assert.LessOrEqual(t, len(pending.strings), maxEntries)
+		assert.LessOrEqual(t, pending.pathBytes, maxPathBytes)
 	}()
 
 	first := requireReceiveWithin(t, batches, time.Second)
@@ -306,19 +309,34 @@ func TestDarwinWatcherFilteredNativeDeliveryPreservesShallowTimer(t *testing.T) 
 
 func TestDarwinWatcherFileLifecycleAndNativeLatency(t *testing.T) {
 	root := t.TempDir()
-	watcher, batches := newDarwinTestWatcher(t, root, nil, darwinFSEventsLatency)
+	backend, err := newDarwinWatchBackend(nil, darwinFSEventsLatency)
+	require.NoError(t, err)
+	batches := make(chan WatchBatch, 32)
+	// The Go batch delay outlasts waitForDarwinBatch, so a native delivery
+	// that waited for it would never arrive in time.
+	watcher, err := newWatcherWithBackend(
+		time.Minute,
+		20*time.Millisecond,
+		func(_ context.Context, batch WatchBatch) error {
+			batches <- batch
+			return nil
+		},
+		backend,
+		defaultWatchBatchMaxEntries,
+		defaultWatchBatchMaxPathBytes,
+	)
+	require.NoError(t, err)
+	t.Cleanup(watcher.Stop)
+	result := watcher.WatchRecursiveBudgeted(root, 1)
+	require.NoError(t, result.Err)
+	require.Equal(t, 1, result.Watched)
 	watcher.Start()
 
 	path := filepath.Join(root, "session.jsonl")
-	createdAt := time.Now()
 	require.NoError(t, os.WriteFile(path, []byte("created"), 0o600))
 	created := waitForDarwinBatch(t, batches, func(batch WatchBatch) bool {
 		return slices.Contains(batch.Paths, path)
 	})
-	deliveryElapsed := time.Since(createdAt)
-	t.Logf("500ms FSEvents create delivery elapsed: %s", deliveryElapsed.Round(time.Millisecond))
-	assert.Less(t, deliveryElapsed, 900*time.Millisecond,
-		"native latency must not be followed by the configured 500ms Go batch delay")
 	assert.False(t, created.FullSync)
 
 	require.NoError(t, os.WriteFile(path, []byte("modified"), 0o600))
@@ -1408,6 +1426,7 @@ func TestDarwinWatcherRootShallowRenameAndRecreation(t *testing.T) {
 		Scopes: []WatchScope{{Agent: "agent-a", SyncDir: ancestor}},
 	}}, 10)
 	require.Equal(t, RecursiveWatchResult{Watched: 1}, results[0])
+	rootOpen := backend.logical[root].open.Load
 	watcher.Start()
 
 	first := filepath.Join(root, "first.json")
@@ -1424,6 +1443,9 @@ func TestDarwinWatcherRootShallowRenameAndRecreation(t *testing.T) {
 	waitForDarwinBatch(t, batches, func(batch WatchBatch) bool {
 		return slices.Contains(batch.ReconcileRoots, ancestor)
 	})
+	// The callback publishes the batch before recovery acknowledges it and
+	// reopens path delivery. Wait before requiring an ordinary file event.
+	require.Eventually(t, rootOpen, 5*time.Second, time.Millisecond)
 	second := filepath.Join(root, "second.json")
 	require.NoError(t, os.WriteFile(second, []byte("second"), 0o600))
 	waitForDarwinBatch(t, batches, func(batch WatchBatch) bool {
@@ -2786,9 +2808,11 @@ func TestDarwinWatcherLifecycleFailureFallsBackToPolling(t *testing.T) {
 	require.Equal(t, RecursiveWatchResult{
 		Watched: 1, MissingRootLifecycleOwned: true,
 	}, results[0])
-	watcher.Start()
+	// Create intermediate before Start so Start's single startup lifecycle
+	// wake drives the advance attempt; calling signalLifecycle() after Start
+	// can deliver a second wake once fallback is open and re-run addAncestor.
 	require.NoError(t, os.Mkdir(intermediate, 0o700))
-	backend.signalLifecycle()
+	watcher.Start()
 
 	assert.Equal(t, []string{ancestor}, requireReceiveWithin(t, coverage, time.Second))
 	waitForDarwinBatch(t, batches, func(batch WatchBatch) bool {

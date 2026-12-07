@@ -15,6 +15,25 @@ import (
 )
 
 func TestGrokNativeSubagentsSurviveParentLoss(t *testing.T) {
+	t.Parallel()
+	// A headless child whose summary marks it a subagent keeps that role
+	// after its parent's metadata is gone, even though it is automated.
+	for _, tc := range []struct {
+		name, kind string
+		headless   bool
+	}{
+		{"interactive", "", false},
+		{"headless", parser.SessionKindNonInteractive, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			testGrokNativeSubagentsSurviveParentLoss(t, tc.headless, tc.kind)
+		})
+	}
+}
+
+func testGrokNativeSubagentsSurviveParentLoss(t *testing.T, headless bool, wantKind string) {
+	t.Helper()
 	root := t.TempDir()
 	require.NoError(t, os.CopyFS(root, os.DirFS(filepath.Join("..", "parser", "testdata", "grok-build", "subagents"))))
 	parentDir := filepath.Join(root, "%2Fworkspace%2Fproject", "019f6000-0000-7000-8000-000000000010")
@@ -32,6 +51,9 @@ func TestGrokNativeSubagentsSurviveParentLoss(t *testing.T) {
 			require.NoError(t, os.WriteFile(path, []byte(strings.ReplaceAll(string(body), `"subagent"`, `"subagent_fork"`)), 0o600))
 		}
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "chat_history.jsonl"), []byte(`{"type":"user","content":"You are a code reviewer. Review this change."}`+"\n"), 0o600))
+		if headless {
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "prompt_context.json"), []byte(`{"is_non_interactive":true}`), 0o600))
+		}
 	}
 	database := dbtest.OpenTestDB(t)
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
@@ -45,7 +67,7 @@ func TestGrokNativeSubagentsSurviveParentLoss(t *testing.T) {
 			require.NoError(t, err)
 			require.NotNil(t, stored)
 			assert.Equal(t, "subagent", stored.RelationshipType, child.kind)
-			assert.Empty(t, stored.SessionKind, child.kind)
+			assert.Equal(t, wantKind, stored.SessionKind, child.kind)
 			assert.True(t, stored.IsAutomated, child.kind)
 		}
 	}
@@ -68,6 +90,7 @@ func TestGrokNativeSubagentsSurviveParentLoss(t *testing.T) {
 }
 
 func TestGrokPromptContextSubagentMatchesParseDiff(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionDir := filepath.Join(root, "cwd-key", "sess-1")
 	require.NoError(t, os.MkdirAll(sessionDir, 0o755))
@@ -125,6 +148,7 @@ func TestGrokPromptContextSubagentMatchesParseDiff(t *testing.T) {
 }
 
 func TestGrokCompactedSessionKeepsHistoryAndToolOutput(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	require.NoError(t, os.CopyFS(root, os.DirFS(filepath.Join("..", "parser", "testdata", "grok-build", "compacted"))))
 	database := dbtest.OpenTestDB(t)
@@ -161,6 +185,7 @@ func TestGrokCompactedSessionKeepsHistoryAndToolOutput(t *testing.T) {
 }
 
 func TestGrokInterruptedCallKeepsChatHistoryResult(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionDir := filepath.Join(root, "%2Fworkspace%2Ffetchkit", "019f6000-0000-7000-8000-000000000023")
 	require.NoError(t, os.MkdirAll(sessionDir, 0o755))
@@ -193,6 +218,7 @@ func TestGrokInterruptedCallKeepsChatHistoryResult(t *testing.T) {
 }
 
 func TestGrokSyncMidTurnThenFinishedFillsToolOutput(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionDir := filepath.Join(root, "%2Fworkspace%2Ffetchkit", "019f6000-0000-7000-8000-000000000025")
 	require.NoError(t, os.MkdirAll(sessionDir, 0o755))
@@ -243,6 +269,7 @@ func TestGrokSyncMidTurnThenFinishedFillsToolOutput(t *testing.T) {
 }
 
 func TestGrokMissingCheckpointKeepsArchivedSummary(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	require.NoError(t, os.CopyFS(root, os.DirFS(filepath.Join("..", "parser", "testdata", "grok-build", "compacted"))))
 	sessionDir := filepath.Join(root, "%2Fworkspace%2Ffetchkit", "019f6000-0000-7000-8000-000000000020")

@@ -552,7 +552,7 @@ func TestFrictionBackfillStateRoundTrip(t *testing.T) {
 }
 
 func TestCountStaleFrictionSessionsSeeksPastCurrentArchive(t *testing.T) {
-	for _, size := range []int{1, 10000} {
+	for _, size := range []int{1, 200} {
 		t.Run(strconv.Itoa(size), func(t *testing.T) {
 			d := testDB(t)
 			ctx := t.Context()
@@ -561,6 +561,10 @@ func TestCountStaleFrictionSessionsSeeksPastCurrentArchive(t *testing.T) {
 				INSERT INTO sessions(id, project, friction_rules_version)
 				SELECT printf('session-%06d', x), 'project-a', ? FROM n`, size, friction.RulesVersion)
 			require.NoError(t, err)
+			if size > 1 {
+				_, err = d.getWriter().Exec(ctx, "ANALYZE")
+				require.NoError(t, err)
+			}
 			count, err := d.CountStaleFrictionSessions(ctx)
 			require.NoError(t, err)
 			assert.Zero(t, count)

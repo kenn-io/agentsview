@@ -133,6 +133,15 @@ func (s *Store) DB() *sql.DB {
 // Close closes the underlying database connection.
 func (s *Store) Close() error {
 	if pool := s.DB(); pool != nil {
+		s.stopServeMaintenance()
+		queue := &s.runtimeState().frustrationSaves
+		queue.mu.Lock()
+		queue.closed = true
+		if queue.cancel != nil {
+			queue.cancel()
+		}
+		queue.mu.Unlock()
+		queue.wg.Wait()
 		s.saveActivityInputs()
 		var cacheErr error
 		if s.usageCache != nil {
@@ -219,22 +228,25 @@ func probeInsightGenerationAvailabilityTx(
 	return true, nil
 }
 
-// GetSessionVersion returns the message count and a compact version
-// marker for SSE change detection.
-func (s *Store) GetSessionVersion(ctx context.Context,
-	id string,
-) (int, int64, bool) {
-	var count int
-	var updatedAt time.Time
-	err := s.pg.QueryRowContext(ctx,
-		`SELECT message_count, updated_at
-		 FROM sessions WHERE id = $1`,
-		id,
-	).Scan(&count, &updatedAt)
-	if err != nil {
+const sessionVersionColumns = `message_count, updated_at`
+
+type sessionVersionRow struct {
+	count     int
+	updatedAt time.Time
+}
+
+func (v *sessionVersionRow) fields() []any { return []any{&v.count, &v.updatedAt} }
+func (v *sessionVersionRow) version() int64 {
+	return db.SessionVersionMarker(FormatISO8601(v.updatedAt))
+}
+
+// GetSessionVersion returns the message count and a compact version marker.
+func (s *Store) GetSessionVersion(ctx context.Context, id string) (int, int64, bool) {
+	var v sessionVersionRow
+	if err := s.pg.QueryRowContext(ctx, "SELECT "+sessionVersionColumns+" FROM sessions WHERE id = $1", id).Scan(v.fields()...); err != nil {
 		return 0, 0, false
 	}
-	return count, db.SessionVersionMarker(FormatISO8601(updatedAt)), true
+	return v.count, v.version(), true
 }
 
 const maxPGInsights = 500
@@ -806,9 +818,13 @@ func deletePGTrashedSessionRows(
 		return 0, err
 	}
 	if hasCommitLinks {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM commit_links
+			WHERE session_id = ANY($1) AND call_index <> -1`, ids); err != nil {
+			return 0, err
+		}
 		if _, err := tx.ExecContext(ctx, `UPDATE commit_links
 			SET retained=TRUE,turn_ordinal=NULL,turn_text=''
-			WHERE session_id = ANY($1)`, ids); err != nil {
+			WHERE session_id = ANY($1) AND call_index = -1`, ids); err != nil {
 			return 0, err
 		}
 	}

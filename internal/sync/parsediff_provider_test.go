@@ -15,6 +15,7 @@ import (
 )
 
 func TestParseDiffDiscoversProviderSources(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, "provider-only.jsonl")
 	require.NoError(t, os.WriteFile(sourcePath, []byte("{}\n"), 0o644))
@@ -55,6 +56,7 @@ func TestParseDiffDiscoversProviderSources(t *testing.T) {
 }
 
 func TestParseDiffSupportedAgentsAreDiscoverable(t *testing.T) {
+	t.Parallel()
 	engine := NewDiffEngine(t.Context(), dbtest.OpenTestDB(t), EngineConfig{})
 	for _, agent := range []parser.AgentType{
 		parser.AgentGptme,
@@ -89,6 +91,7 @@ func TestParseDiffSupportedAgentsAreDiscoverable(t *testing.T) {
 // yet still admitted by the parse-diff discoverability gate, because the gate
 // keys on the provider factory, not FileBased.
 func TestParseDiffDBBackedAgentsAreDiscoverable(t *testing.T) {
+	t.Parallel()
 	engine := NewDiffEngine(t.Context(), dbtest.OpenTestDB(t), EngineConfig{})
 	for _, agent := range []parser.AgentType{
 		parser.AgentForge,
@@ -118,6 +121,7 @@ func TestParseDiffDBBackedAgentsAreDiscoverable(t *testing.T) {
 }
 
 func TestSyncAllDiscoversProviderSources(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, "provider-only-sync.jsonl")
 	require.NoError(t, os.WriteFile(sourcePath, []byte("{}\n"), 0o644))
@@ -261,6 +265,7 @@ func (p parseDiffProvider) source() parser.SourceRef {
 }
 
 func TestParseDiffProviderSourcesThreadsS3Metadata(t *testing.T) {
+	t.Parallel()
 	const uri = "s3://bucket/host/raw/claude/proj/session.jsonl"
 	engine := NewDiffEngine(t.Context(), dbtest.OpenTestDB(t), EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{
@@ -294,6 +299,7 @@ func TestParseDiffProviderSourcesThreadsS3Metadata(t *testing.T) {
 }
 
 func TestParseDiffSourceReliableForRacedDevinVirtualPath(t *testing.T) {
+	t.Parallel()
 	engine := NewDiffEngine(t.Context(), dbtest.OpenTestDB(t), EngineConfig{})
 	assert.False(
 		t,

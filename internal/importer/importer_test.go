@@ -166,6 +166,43 @@ func TestImportClaudeAI(t *testing.T) {
 	assert.Len(t, msgs, 2)
 }
 
+func TestImportClaudeAI_CancelRestoresSearch(t *testing.T) {
+	d := testDB(t)
+	require.True(t, d.HasFTS(t.Context()))
+	_, err := d.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{{
+		Session:  db.Session{ID: "claude-ai:seeded", Agent: "claude-ai", Project: "claude.ai"},
+		Messages: []db.Message{{SessionID: "claude-ai:seeded", Ordinal: 0, Role: "user", Content: "seeduniqueword"}},
+	}})
+	require.NoError(t, err)
+
+	first := strings.Trim(testConversationsJSON, "[]")
+	first = strings.ReplaceAll(first, "Hi there!", "importuniqueword")
+	second := strings.ReplaceAll(first, "import-test-001", "import-test-002")
+	second = strings.ReplaceAll(second, "importuniqueword", "seconduniqueword")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	_, err = ImportClaudeAI(ctx, d, strings.NewReader("["+first+","+second+"]"), &ImportCallbacks{
+		OnProgress: func(stats ImportStats) {
+			if stats.Imported == 1 {
+				cancel()
+			}
+		},
+	})
+	require.ErrorIs(t, err, context.Canceled)
+	secondSession, err := d.GetSession(t.Context(), "claude-ai:import-test-002")
+	require.NoError(t, err)
+	assert.Nil(t, secondSession)
+	for word, sessionID := range map[string]string{
+		"seeduniqueword":   "claude-ai:seeded",
+		"importuniqueword": "claude-ai:import-test-001",
+	} {
+		page, err := d.Search(t.Context(), db.SearchFilter{Query: word})
+		require.NoError(t, err)
+		require.Len(t, page.Results, 1)
+		assert.Equal(t, sessionID, page.Results[0].SessionID)
+	}
+}
+
 func TestImportClaudeAIIncludesAttachmentContent(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
@@ -2069,4 +2106,69 @@ func TestImportClaudeAIReplace(t *testing.T) {
 		assert.Equal(t, []ImportRefusal{{SessionID: id, Reason: RefusalTrashed}}, stats.Refusals)
 		assert.Empty(t, replacedCopies(t, d, ""))
 	})
+}
+
+func failMessageWrites(t *testing.T, d *db.DB) {
+	t.Helper()
+	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
+		for _, statement := range []string{
+			`CREATE TRIGGER fail_message_insert BEFORE INSERT ON messages BEGIN SELECT RAISE(ABORT, 'disk full'); END`,
+			`CREATE TRIGGER fail_message_update BEFORE UPDATE ON messages BEGIN SELECT RAISE(ABORT, 'disk full'); END`,
+		} {
+			if _, err := tx.ExecContext(t.Context(), statement); err != nil {
+				return err
+			}
+		}
+		return nil
+	}))
+}
+
+func TestImportClaudeAIFailedMessageWrite(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		existing bool
+		input    string
+	}{
+		{name: "new", input: testConversationsJSON},
+		{name: "append", existing: true, input: claudeAIConversationWithMessages(t, 4)},
+		{name: "update", existing: true, input: strings.ReplaceAll(testConversationsJSON, "Hi there!", "Updated answer")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := testDB(t)
+			ctx := t.Context()
+			const id = "claude-ai:import-test-001"
+			if tc.existing {
+				_, err := ImportClaudeAI(ctx, d, strings.NewReader(testConversationsJSON), nil)
+				require.NoError(t, err)
+			}
+			before, err := d.GetSessionFull(ctx, id)
+			require.NoError(t, err)
+			messages, err := d.GetAllMessages(ctx, id)
+			require.NoError(t, err)
+			if tc.existing {
+				require.NotEmpty(t, messages)
+				_, err = d.PinMessage(ctx, id, messages[0].ID, nil)
+				require.NoError(t, err)
+			}
+			pins, err := d.GetPinnedMessageIDs(ctx, id)
+			require.NoError(t, err)
+			failMessageWrites(t, d)
+			indexing := 0
+			stats, err := ImportClaudeAI(ctx, d, strings.NewReader(tc.input), &ImportCallbacks{OnIndexing: func() { indexing++ }})
+			require.NoError(t, err)
+			assert.Equal(t, 1, stats.Errors)
+			assert.Zero(t, indexing)
+			assert.True(t, d.HasFTS(ctx))
+			assert.Equal(t, []ImportRefusal{{SessionID: id, Reason: RefusalTransient}}, stats.Refusals)
+			after, err := d.GetSessionFull(ctx, id)
+			require.NoError(t, err)
+			assert.Equal(t, before, after)
+			afterMessages, err := d.GetAllMessages(ctx, id)
+			require.NoError(t, err)
+			assert.Equal(t, messages, afterMessages)
+			afterPins, err := d.GetPinnedMessageIDs(ctx, id)
+			require.NoError(t, err)
+			assert.Equal(t, pins, afterPins)
+		})
+	}
 }

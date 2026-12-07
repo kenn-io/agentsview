@@ -135,6 +135,7 @@ func (e *Engine) ParseDiff(ctx context.Context, opts ParseDiffOptions) (*ParseDi
 	// instead of parsing every remaining file just to drain it.
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	runCtx = parser.WithClaudeSubagentIndex(runCtx, parser.NewLazyClaudeSubagentIndex())
 	runCtx = parser.WithProjectRootMemo(runCtx)
 	runCtx = parser.WithCodexParentInventoryBatch(runCtx)
 	results := e.startWorkers(runCtx, files)
@@ -376,12 +377,13 @@ func sortAndLimitParseDiffFiles(ctx context.Context,
 }
 
 func sortDiscoveredFilesByMtime(ctx context.Context, files []parser.DiscoveredFile) {
-	mtimes := make(map[string]int64, len(files))
+	mtimes := make(map[firstImportSource]int64, len(files))
 	for _, f := range files {
-		mtimes[f.Path] = discoveredFileOrderingMtime(ctx, f)
+		mtimes[firstImportSource{f.Agent, f.Path}] = discoveredFileOrderingMtime(ctx, f)
 	}
 	sort.SliceStable(files, func(i, j int) bool {
-		mi, mj := mtimes[files[i].Path], mtimes[files[j].Path]
+		mi := mtimes[firstImportSource{files[i].Agent, files[i].Path}]
+		mj := mtimes[firstImportSource{files[j].Agent, files[j].Path}]
 		if mi != mj {
 			return mi > mj
 		}
@@ -390,12 +392,21 @@ func sortDiscoveredFilesByMtime(ctx context.Context, files []parser.DiscoveredFi
 }
 
 func discoveredFileOrderingMtime(ctx context.Context, file parser.DiscoveredFile) int64 {
-	if mtime, ok := parseDiffDiscoveryMtime(file); ok {
-		return mtime
+	mtime, ok := parseDiffDiscoveryMtime(file)
+	if !ok && file.ProviderSource != nil {
+		mtime, ok = parser.SourceWatermarkOnlyMTimeNS(*file.ProviderSource)
 	}
-	mtime, err := discoveredFileMtime(ctx, file)
-	if err != nil {
-		return 0
+	if !ok {
+		var err error
+		mtime, err = discoveredFileMtime(ctx, file)
+		if err != nil {
+			return 0
+		}
+	}
+	if file.Agent == parser.AgentClaude {
+		if companionMtime, err := claudeSubagentMetaEffectiveMtime(ctx, file.Path, mtime); err == nil {
+			mtime = companionMtime
+		}
 	}
 	return mtime
 }

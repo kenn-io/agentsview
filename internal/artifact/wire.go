@@ -13,6 +13,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
 )
 
@@ -42,20 +43,24 @@ const (
 	// integer-microdollar cost objects. Manifest v3 adds the optional
 	// session_kind provenance field. Manifest v4 adds the optional
 	// provider_id billing field on usage events. Manifest v5 adds session group_key,
-	// v6 adds session pr_links, and v7 adds plan_usage and capture_coverage.
+	// v6 adds session pr_links, v7 adds plan_usage and capture_coverage, and
+	// v8 adds codex_cloud_account.
 	// Older manifests decode with missing fields empty. Export writes the
 	// lowest version that holds the session's fields.
 	manifestPRLinksVersion   = 6
-	manifestFormatVersion    = 7
+	manifestPlanUsageVersion = 7
+	manifestFormatVersion    = 8
 	manifestMinDecodeVersion = 2
 	// Segment v2 adds the optional prompt_source provenance field on
 	// message records. Segment v3 adds the optional provider_id billing
 	// field. Segment v4 adds reasoning_effort, and v5 adds dialogue_text
-	// and ranges that reconstruct it from content.
+	// and ranges that reconstruct it from content. Segment v6 adds per-call
+	// repository identity evidence.
 	// Earlier segments still decode with missing fields empty. Export writes
 	// the lowest version that holds every record in the segment.
 	messageSegmentPreDialogueVersion = 4
-	messageSegmentFormatVersion      = 5
+	messageSegmentDialogueVersion    = 5
+	messageSegmentFormatVersion      = 6
 	messageSegmentMinDecodeVersion   = 1
 	metadataEventFormatVersion       = 1
 )
@@ -149,6 +154,10 @@ type manifest struct {
 	// omit only when nil, so a present but empty value still round-trips.
 	PlanUsage       *artifactPlanUsage       `json:"plan_usage,omitzero"`
 	CaptureCoverage *artifactCaptureCoverage `json:"capture_coverage,omitzero"`
+	// CodexCloudAccount is the account key of the Codex cloud login the chat
+	// was fetched for. The exporter's mirror path names it, and the path
+	// itself stays off the wire.
+	CodexCloudAccount string `json:"codex_cloud_account,omitempty"`
 }
 
 // artifactPlanUsage is the wire form of a session's plan usage report and
@@ -264,6 +273,8 @@ type segmentToolCall struct {
 	ResultContent       string               `json:"result_content,omitempty"`
 	SubagentSessionID   string               `json:"subagent_session_id,omitempty"`
 	ResultEvents        []segmentResultEvent `json:"result_events,omitempty"`
+	// RepositoryTouches requires segment v6.
+	RepositoryTouches []export.ProjectReference `json:"repository_touches,omitempty"`
 }
 
 type segmentResultEvent struct {
@@ -322,6 +333,9 @@ func ValidateRawSource(raw *RawSourceRef) error {
 func encodeSegment(msgs []db.Message) ([]byte, error) {
 	version := messageSegmentPreDialogueVersion
 	if slices.ContainsFunc(msgs, func(msg db.Message) bool { return msg.DialogueText != nil }) {
+		version = messageSegmentDialogueVersion
+	}
+	if slices.ContainsFunc(msgs, messageHasRepositoryTouch) {
 		version = messageSegmentFormatVersion
 	}
 	var buf bytes.Buffer
@@ -335,6 +349,10 @@ func encodeSegment(msgs []db.Message) ([]byte, error) {
 		buf.Write(data)
 	}
 	return buf.Bytes(), nil
+}
+
+func messageHasRepositoryTouch(msg db.Message) bool {
+	return slices.ContainsFunc(msg.ToolCalls, func(call db.ToolCall) bool { return len(call.RepositoryTouches) > 0 })
 }
 
 // Limit range overhead and fall back to literal dialogue for fragmented text.
@@ -410,7 +428,8 @@ func segmentMessageFromDB(msg db.Message) segmentMessage {
 		record.ToolCalls = make([]segmentToolCall, len(msg.ToolCalls))
 		for i, call := range msg.ToolCalls {
 			record.ToolCalls[i] = segmentToolCall{
-				CallIndex:           i,
+				RepositoryTouches:   call.RepositoryTouches,
+				CallIndex:           max(i, call.CallIndex),
 				ToolName:            call.ToolName,
 				Category:            call.Category,
 				ToolUseID:           call.ToolUseID,

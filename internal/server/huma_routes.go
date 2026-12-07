@@ -460,9 +460,7 @@ func (s *Server) humaReadDeadline(timeout time.Duration) func(*huma.Operation) {
 	return func(op *huma.Operation) {
 		op.Middlewares = append(op.Middlewares, func(ctx huma.Context, next func(huma.Context)) {
 			_, writer := humago.Unwrap(ctx)
-			err := http.NewResponseController(writer).SetReadDeadline(
-				time.Now().Add(timeout),
-			)
+			err := extendRequestReadDeadline(writer, timeout)
 			if err != nil && !errors.Is(err, http.ErrNotSupported) {
 				log.Printf("extending request read deadline: %v", err)
 				_ = huma.WriteErr(
@@ -474,6 +472,10 @@ func (s *Server) humaReadDeadline(timeout time.Duration) func(*huma.Operation) {
 			next(ctx)
 		})
 	}
+}
+
+func extendRequestReadDeadline(writer http.ResponseWriter, timeout time.Duration) error {
+	return http.NewResponseController(writer).SetReadDeadline(time.Now().Add(timeout))
 }
 
 func handleHumaContextError(err error) error {
@@ -497,12 +499,27 @@ const writerClosedRetryAfterSeconds = "5"
 // maintenance pass is a transient 503 with Retry-After so clients retry once the
 // barrier lifts. It returns nil for any other error. Read endpoints never
 // produce ErrWriterClosed, so folding it in here is safe for every call site.
+func dataPreparingError() error {
+	headers := http.Header{}
+	headers.Add("Retry-After", writerClosedRetryAfterSeconds)
+	return huma.ErrorWithHeaders(&apiResponseError{
+		Status:  http.StatusServiceUnavailable,
+		Message: "Data is still being prepared. Retry shortly.",
+	}, headers)
+}
+
 func handleHumaReadOnly(err error) error {
+	if err == nil {
+		return nil
+	}
 	if errors.Is(err, db.ErrReadOnly) {
 		return apiError(http.StatusNotImplemented, "not available in remote mode")
 	}
 	if errors.Is(err, db.ErrWriterClosed) {
 		return err
+	}
+	if errors.Is(err, db.ErrDataPreparing) {
+		return dataPreparingError()
 	}
 	return nil
 }
@@ -548,6 +565,9 @@ func (s *Server) SerializeArchiveWrite(ctx context.Context, work func() error) e
 		return s.engine.RunExclusive(work)
 	}
 	if local, ok := s.db.(*db.DB); ok {
+		if s.cfg.HostedRawMode() || local.ReadOnly() {
+			return db.ErrReadOnly
+		}
 		return s.syncEngineForLocal(ctx, local).RunExclusive(work)
 	}
 	return work()
@@ -563,6 +583,9 @@ func (s *Server) tryArchiveWrite(ctx context.Context, work func() error) error {
 		return s.engine.TryRunExclusive(work)
 	}
 	if local, ok := s.db.(*db.DB); ok {
+		if s.cfg.HostedRawMode() || local.ReadOnly() {
+			return db.ErrReadOnly
+		}
 		return s.syncEngineForLocal(ctx, local).TryRunExclusive(work)
 	}
 	return work()
@@ -588,6 +611,9 @@ func serverError(err error) error {
 	if handled := handleHumaContextError(err); handled != nil {
 		return handled
 	}
+	if errors.Is(err, db.ErrDataPreparing) {
+		return dataPreparingError()
+	}
 	if errors.Is(err, db.ErrWriterClosed) {
 		return err
 	}
@@ -606,6 +632,9 @@ func internalError(logPrefix string, err error) error {
 	}
 	if handled := handleHumaContextError(err); handled != nil {
 		return handled
+	}
+	if errors.Is(err, db.ErrDataPreparing) {
+		return dataPreparingError()
 	}
 	if err != nil {
 		log.Printf("%s: %v", logPrefix, err)

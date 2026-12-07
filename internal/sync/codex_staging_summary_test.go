@@ -11,6 +11,7 @@ import (
 )
 
 func TestStagedMultiAgentToolObservationParity(t *testing.T) {
+	t.Parallel()
 	for _, prior := range []struct {
 		content         string
 		imagePeer, nul  bool
@@ -23,6 +24,7 @@ func TestStagedMultiAgentToolObservationParity(t *testing.T) {
 	} {
 		for _, textAgent := range []string{"agent-a", ""} {
 			t.Run(prior.content+strconv.FormatBool(prior.imagePeer)+textAgent, func(t *testing.T) {
+				t.Parallel()
 				staged, err := newCodexStagingSink(t.Context(), t.TempDir(), nil)
 				require.NoError(t, err)
 				defer func() { require.NoError(t, staged.Close()) }()
@@ -62,6 +64,7 @@ func TestStagedMultiAgentToolObservationParity(t *testing.T) {
 }
 
 func TestStagedSingleEventSummaryThenAdditionalEvent(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, content string
 		length        int
@@ -72,6 +75,7 @@ func TestStagedSingleEventSummaryThenAdditionalEvent(t *testing.T) {
 		{"sanitized", "ok\x00", 2, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			sink, err := newCodexStagingSink(t.Context(), t.TempDir(), nil)
 			require.NoError(t, err)
 			defer func() { require.NoError(t, sink.Close()) }()

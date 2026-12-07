@@ -1,4 +1,4 @@
-// ABOUTME: `embeddings` command group — build, list, activate, and retire
+// ABOUTME: `embeddings` command group — build, switch, list, activate, and retire
 // ABOUTME: semantic-search embedding generations, via the daemon or directly.
 package main
 
@@ -12,6 +12,8 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"net/url"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -53,6 +55,16 @@ const fingerprintDisplayLen = 12
 // cut off.
 var embeddingsDaemonHTTPClient = &http.Client{Timeout: 30 * time.Second}
 
+// The drain stream stays open until active builds finish. The request context
+// cancels it; an overall client timeout would cut off a long-running build.
+var embeddingsSwitchDrainHTTPClient = &http.Client{Timeout: 0}
+
+var errNoReachableEmbeddingsDaemon = errors.New("no reachable local agentsview daemon found")
+
+var restartEmbeddingsDaemon = func(ctx context.Context, out io.Writer) error {
+	return runDaemonRestart(ctx, out, defaultDaemonCommandDeps())
+}
+
 func newEmbeddingsCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "embeddings",
@@ -68,10 +80,258 @@ func newEmbeddingsCommand() *cobra.Command {
 		},
 	}
 	cmd.AddCommand(newEmbeddingsBuildCommand())
+	cmd.AddCommand(newEmbeddingsSwitchCommand())
 	cmd.AddCommand(newEmbeddingsListCommand())
 	cmd.AddCommand(newEmbeddingsActivateCommand())
 	cmd.AddCommand(newEmbeddingsRetireCommand())
 	return cmd
+}
+
+func newEmbeddingsSwitchCommand() *cobra.Command {
+	var model, apiKeyFile, api string
+	var dimension int
+	var resetRecipe bool
+	cmd := &cobra.Command{
+		Use:   "switch <endpoint>",
+		Short: "Switch the embedding server and rebuild the index",
+		Long: "Switch to one embedding server and rebuild the session index. Before saving, the command sends one sample query and checks the returned vector dimension. The same model keeps its recipe unless you pass --reset-recipe; a new model starts from its defaults. The command waits for Recall builds and rebuilds Recall when its embedding index is enabled.\n\n" +
+			"For nomic-embed-text, nomic-embed-text:latest, nomic-embed-text:v1.5, nomic-embed-text-v1.5, and nomic-ai/nomic-embed-text-v1.5, queries use \"search_query: \" and documents use \"search_document: \". A model change also caps input at 4000 characters and sets a 2048-token context.\n\n" +
+			"For gemini-embedding-2 and gemini-embedding-2-preview, queries use \"task: search result | query: \" and documents use \"title: none | text: \".",
+		Example: "  agentsview index embeddings switch https://host/v1 --model embeddinggemma --dimension 768 --api-key-file ~/.config/agentsview/api-key\n" +
+			"  agentsview index embeddings switch http://127.0.0.1:8080 --api kit --model gemini-embedding-2 --dimension 3072 --reset-recipe",
+		SilenceUsage: true,
+		Args:         cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runEmbeddingsSwitch(
+				cmd.Context(), cmd.OutOrStdout(), args[0], model, dimension, apiKeyFile, api, resetRecipe,
+			)
+		},
+	}
+	cmd.Flags().StringVar(&model, "model", "", "Embedding model served by the endpoint")
+	cmd.Flags().IntVar(&dimension, "dimension", 0, "Length of each returned embedding vector")
+	cmd.Flags().StringVar(&apiKeyFile, "api-key-file", "", "File containing the endpoint API key")
+	cmd.Flags().StringVar(&api, "api", "", "Endpoint API: openai or kit (default openai)")
+	cmd.Flags().BoolVar(&resetRecipe, "reset-recipe", false, "Clear the saved query prefix, document prefix, and input suffix before applying model defaults")
+	_ = cmd.MarkFlagRequired("model")
+	_ = cmd.MarkFlagRequired("dimension")
+	return cmd
+}
+
+func runEmbeddingsSwitch(
+	ctx context.Context, out io.Writer, endpoint, model string, dimension int, apiKeyFile, api string, resetRecipe bool,
+) error {
+	cfg, err := config.LoadReadOnlyFor(config.ScopeLocal)
+	if err != nil {
+		return fmt.Errorf("loading config: %w", err)
+	}
+	if cfg.HostedRawMode() {
+		return config.ErrHostedRawMode
+	}
+	if cfg.ArchiveContent.UsageOnly() {
+		return requireVectorEnabled(cfg)
+	}
+	stores := []string{"messages"}
+	if cfg.Vector.Embed.Recall {
+		stores = append(stores, "recall")
+	}
+	waiting := false
+
+	client, daemonErr := resolveEmbeddingsDaemonClient(ctx, cfg)
+	if daemonErr != nil && !errors.Is(daemonErr, errNoReachableEmbeddingsDaemon) {
+		return daemonErr
+	}
+	if daemonErr == nil {
+		for _, store := range []string{"messages", "recall"} {
+			client.store = store
+			if _, err := waitDaemonBuild(ctx, out, client, true, &waiting); err != nil {
+				return err
+			}
+		}
+	}
+	if apiKeyFile != "" && apiKeyFile != "~" && !strings.HasPrefix(apiKeyFile, "~/") && !filepath.IsAbs(apiKeyFile) {
+		apiKeyFile, err = filepath.Abs(apiKeyFile)
+		if err != nil {
+			return fmt.Errorf("resolving API key file: %w", err)
+		}
+	}
+	candidate, err := cfg.VectorEmbeddingsServerCandidate(endpoint, model, dimension, apiKeyFile, api, resetRecipe)
+	if err != nil {
+		return fmt.Errorf("validating embedding server: %w", err)
+	}
+	if err := preflightEmbeddingsServer(ctx, candidate); err != nil {
+		return fmt.Errorf("testing embedding server: %w", err)
+	}
+	directBuildLock, release, err := pauseEmbeddingsSwitchBuilds(ctx, out, cfg, client, daemonErr, &waiting)
+	if err != nil {
+		return fmt.Errorf("waiting for embedding builds: %w", err)
+	}
+	defer release()
+	defer func() {
+		if directBuildLock != nil {
+			_ = directBuildLock.Close()
+		}
+	}()
+	if err := cfg.SaveVectorEmbeddingsServer(endpoint, model, dimension, apiKeyFile, api, resetRecipe); err != nil {
+		return fmt.Errorf("saving embedding server: %w", err)
+	}
+	if directBuildLock != nil {
+		if err := directBuildLock.Close(); err != nil {
+			return fmt.Errorf("releasing embedding build lock: %w", err)
+		}
+		directBuildLock = nil
+	}
+	if err := restartEmbeddingsDaemon(ctx, out); err != nil {
+		return fmt.Errorf("embedding server saved, but daemon restart failed: %w; fix it, then rerun 'agentsview index embeddings switch' to start the rebuild", err)
+	}
+
+	cfg, err = config.LoadReadOnlyFor(config.ScopeLocal)
+	if err != nil {
+		return fmt.Errorf("loading config after daemon restart: %w", err)
+	}
+	client, err = resolveEmbeddingsDaemonClient(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	var started, conflicts []vector.BuildRequest
+	var buildErrors []error
+	for _, store := range stores {
+		req := vector.BuildRequest{Store: store}
+		if store == vector.MessageIndexSpec().Name {
+			req.IncludeAutomated = vector.MessageIndexSpec().NormalizeIncludeAutomated(
+				cfg.Vector.IncludeAutomated,
+			)
+		}
+		client.store = daemonEmbeddingStore(store)
+		err := client.startBuild(ctx, req)
+		if apiErr, ok := errors.AsType[*daemonAPIError](err); ok && apiErr.status == http.StatusNotImplemented {
+			status, waitErr := waitDaemonBuild(ctx, out, client, true, &waiting)
+			if waitErr == nil && status.Setup != nil && status.Setup.Error != "" {
+				buildErrors = append(buildErrors, fmt.Errorf(
+					"embedding server saved, but search by meaning could not start: %s; fix it, then rerun 'agentsview index embeddings switch' to start the rebuild",
+					status.Setup.Error,
+				))
+				break
+			}
+			if waitErr != nil {
+				buildErrors = append(buildErrors, fmt.Errorf("starting %s embeddings: %w", store, waitErr))
+				continue
+			}
+			err = client.startBuild(ctx, req)
+		}
+		if apiErr, ok := errors.AsType[*daemonAPIError](err); ok && apiErr.status == http.StatusConflict {
+			conflicts = append(conflicts, req)
+		} else if err != nil {
+			buildErrors = append(buildErrors, fmt.Errorf("starting %s embeddings: %w", store, err))
+		} else {
+			started = append(started, req)
+		}
+	}
+	for _, req := range conflicts {
+		client.store = daemonEmbeddingStore(req.Store)
+		for {
+			if _, err := waitDaemonBuild(ctx, out, client, false, &waiting); err != nil {
+				buildErrors = append(buildErrors, fmt.Errorf("waiting for %s embeddings: %w", req.Store, err))
+				break
+			}
+			err := client.startBuild(ctx, req)
+			apiErr, conflict := errors.AsType[*daemonAPIError](err)
+			if !conflict || apiErr.status != http.StatusConflict {
+				if err != nil {
+					buildErrors = append(buildErrors, fmt.Errorf("starting %s embeddings: %w", req.Store, err))
+				} else {
+					started = append(started, req)
+				}
+				break
+			}
+		}
+	}
+	for _, req := range started {
+		client.store = daemonEmbeddingStore(req.Store)
+		if err := pollDaemonBuildStatus(ctx, out, client, false); err != nil {
+			buildErrors = append(buildErrors, fmt.Errorf("building %s embeddings: %w", req.Store, err))
+		}
+	}
+	return errors.Join(buildErrors...)
+}
+
+// pauseEmbeddingsSwitchBuilds pauses daemon builds, or waits for the direct
+// build lock when no daemon is reachable. A compatible daemon that appears
+// during the lock wait takes over through the same daemon pause.
+func pauseEmbeddingsSwitchBuilds(
+	ctx context.Context, out io.Writer, cfg config.Config,
+	client embeddingsDaemonClient, daemonErr error, waiting *bool,
+) (*writeOwnerLock, func(), error) {
+	if daemonErr != nil {
+		waitCtx, stop := context.WithCancel(ctx)
+		defer stop()
+		lock, err := waitForEmbeddingsWriteLockWithWait(waitCtx, cfg.DataDir, func() {
+			if !*waiting {
+				fmt.Fprintln(out, "Waiting for the current embedding build or setup to finish…")
+				*waiting = true
+			}
+			if client, daemonErr = resolveEmbeddingsDaemonClient(ctx, cfg); daemonErr == nil {
+				stop()
+			}
+		})
+		if err == nil {
+			return lock, func() {}, nil
+		}
+		if daemonErr != nil || ctx.Err() != nil {
+			return nil, nil, err
+		}
+	}
+	release, err := client.pauseBuilds(ctx, out, waiting)
+	return nil, release, err
+}
+
+func waitForEmbeddingsWriteLock(
+	ctx context.Context, out io.Writer, dataDir string, waiting *bool,
+) (*writeOwnerLock, error) {
+	return waitForEmbeddingsWriteLockWithWait(ctx, dataDir, func() {
+		if waiting != nil && !*waiting {
+			fmt.Fprintln(out, "Waiting for the current embedding build or setup to finish…")
+			*waiting = true
+		}
+	})
+}
+
+func waitForEmbeddingsWriteLockWithWait(
+	ctx context.Context, dataDir string, onWait func(),
+) (*writeOwnerLock, error) {
+	for {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		default:
+		}
+		lock, err := tryAcquireNamedLock(dataDir, vectorsWriteLockFile)
+		if err == nil {
+			return lock, nil
+		}
+		if _, held := errors.AsType[writeOwnerLockHeldError](err); !held {
+			return nil, err
+		}
+		if onWait != nil {
+			onWait()
+		}
+		timer := time.NewTimer(vectorsWriteLockRetryInterval)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, ctx.Err()
+		case <-timer.C:
+		}
+	}
+}
+
+func preflightEmbeddingsServer(ctx context.Context, embeddings config.VectorEmbeddingsConfig) error {
+	encode, err := newVectorQueryEncoder(embeddings, "default")
+	if err != nil {
+		return err
+	}
+	// The encoder rejects a response whose vector count or length is wrong.
+	_, err = encode.Encode(ctx, []string{"AgentsView embedding server check"})
+	return err
 }
 
 // EmbeddingsBuildOptions holds the parsed `embeddings build` flags.
@@ -320,26 +580,31 @@ func vectorSpace(c config.VectorEmbeddingsConfig, gen kitvec.Generation) embedmo
 	}
 }
 
+type vectorEncoder struct {
+	Encode   kitvec.EncodeFunc
+	Endpoint func(context.Context) (string, error)
+}
+
 // newVectorEncoder builds the embeddings encoder for role on one named
 // server ("" means the default), combining the global model identity with
 // that server's transport settings.
 func newVectorEncoder(
 	c config.VectorEmbeddingsConfig, serverName string, role embedconfig.Role, retryRateLimits bool,
-) (kitvec.EncodeFunc, error) {
+) (vectorEncoder, error) {
 	name, server, err := c.Server(serverName)
 	if err != nil {
-		return nil, err
+		return vectorEncoder{}, err
 	}
 	if server.Endpoint == "" {
 		return lazyLocalEncoder(c, name, server, role, retryRateLimits), nil
 	}
 	transport, err := server.EmbedTransport()
 	if err != nil {
-		return nil, fmt.Errorf("[vector.embeddings.servers.%s] %w", name, err)
+		return vectorEncoder{}, fmt.Errorf("[vector.embeddings.servers.%s] %w", name, err)
 	}
 	apiKey, err := server.APIKey()
 	if err != nil {
-		return nil, fmt.Errorf("[vector.embeddings.servers.%s] %w", name, err)
+		return vectorEncoder{}, fmt.Errorf("[vector.embeddings.servers.%s] %w", name, err)
 	}
 	enc, err := vector.NewEncoder(vector.EncoderConfig{
 		Model:               c.EmbedModel(),
@@ -352,9 +617,9 @@ func newVectorEncoder(
 		RetryRateLimits:     retryRateLimits,
 	}, role)
 	if err != nil {
-		return nil, fmt.Errorf("[vector.embeddings.servers.%s] %w", name, err)
+		return vectorEncoder{}, fmt.Errorf("[vector.embeddings.servers.%s] %w", name, err)
 	}
-	return enc, nil
+	return vectorEncoder{Encode: enc, Endpoint: func(context.Context) (string, error) { return server.EmbedDeployment().Canonical() }}, nil
 }
 
 // newVectorQueryEncoder builds the default or named server encoder used only
@@ -362,7 +627,7 @@ func newVectorEncoder(
 // through the normal MaxRetries budget rather than retrying indefinitely.
 func newVectorQueryEncoder(
 	c config.VectorEmbeddingsConfig, serverName string,
-) (kitvec.EncodeFunc, error) {
+) (vectorEncoder, error) {
 	return newVectorEncoder(c, serverName, embedconfig.RoleQuery, false)
 }
 
@@ -373,7 +638,8 @@ func newVectorQueryEncoder(
 func newVectorDocumentEncoder(
 	c config.VectorEmbeddingsConfig, serverName string,
 ) (kitvec.EncodeFunc, error) {
-	return newVectorEncoder(c, serverName, embedconfig.RoleDocument, true)
+	encoder, err := newVectorEncoder(c, serverName, embedconfig.RoleDocument, true)
+	return encoder.Encode, err
 }
 
 // vectorDocumentEncoderSet builds one document encoder per available
@@ -415,6 +681,9 @@ func runEmbeddingsBuild(
 	cfg, err := loadDaemonClientConfig(config.ScopeVector)
 	if err != nil {
 		return fmt.Errorf("loading config: %w", err)
+	}
+	if cfg.HostedRawMode() {
+		return config.ErrHostedRawMode
 	}
 	if cfg.ArchiveContent.UsageOnly() {
 		return requireVectorEnabled(cfg)
@@ -510,7 +779,7 @@ func runEmbeddingsBuild(
 		activeClient.store = daemonEmbeddingStore(spec.Name)
 		return buildViaDaemon(ctx, out, activeClient, req)
 	}
-	if IsLocalDaemonActive(cfg.DataDir, cfg.AuthToken) {
+	if IsLocalDaemonActive(ctx, cfg.DataDir, cfg.AuthToken) {
 		err := runEmbeddingsBuildDaemon(ctx, out, cfg, req)
 		if apiErr, ok := errors.AsType[*daemonAPIError](err); ok && apiErr.status == http.StatusNotImplemented && flag == "" {
 			if client, pending := daemonSetupClient(ctx, cfg); pending {
@@ -552,9 +821,15 @@ func countEmbeddingStoreUnits(
 		return 0, err
 	}
 	var n int
+	roles := cfg.Vector.Roles
+	if store == vector.RecallIndexSpec().Name {
+		roles = nil
+	}
 	if _, err := source.ScanEmbeddableUnits(
-		ctx, "", includeAutomated, cfg.Vector.Agents, vector.RunMaxRunes(cfg.Vector.Embeddings.MaxInputChars), func(db.EmbeddableUnit) error {
-			n++
+		ctx, "", includeAutomated, cfg.Vector.Agents, vector.RunMaxRunes(cfg.Vector.Embeddings.MaxInputChars), func(u db.EmbeddableUnit) error {
+			if vector.UnitKindIncluded(roles, u.Kind) {
+				n++
+			}
 			return nil
 		},
 	); err != nil {
@@ -599,7 +874,7 @@ func runEmbeddingsBuildDirect(
 		return err
 	}
 
-	m := embeddingManager(ix, archiveDB, encoders, cfg, spec.Name)
+	m := embeddingManager(ix, archiveDB, encoders, cfg, spec.Name, nil)
 	return runDirectBuild(ctx, out, m, req)
 }
 
@@ -651,17 +926,18 @@ func embeddingBuildTarget(
 
 func embeddingManager(
 	ix *vector.Index, database *db.DB, encoders vector.EncoderSet,
-	cfg config.Config, store string,
+	cfg config.Config, store string, endpoint func(context.Context) (string, error),
 ) *vector.Manager {
 	if store != vector.RecallIndexSpec().Name {
 		gen := vectorGeneration(cfg.Vector.Embeddings)
 		target := vector.BuildTarget{
-			Source: database, Generation: gen, Agents: cfg.Vector.Agents,
+			Source: database, Generation: gen, Agents: cfg.Vector.Agents, Roles: cfg.Vector.Roles,
 			Space: vectorSpace(cfg.Vector.Embeddings, gen),
 		}
 		return vector.NewResolvingManager(
 			ix, encoders, gen,
 			func(context.Context) (vector.BuildTarget, error) { return target, nil },
+			vector.SearchReport{Endpoint: endpoint},
 		)
 	}
 	return vector.NewResolvingManager(
@@ -676,7 +952,7 @@ func embeddingManager(
 				Source: source, Generation: generation, CorpusRevision: revision,
 				Space: vectorSpace(cfg.Vector.Embeddings, generation),
 			}, err
-		},
+		}, vector.SearchReport{Endpoint: endpoint, RevisionFresh: recallSearcherAdapter{cfg: cfg}.revisionFresh},
 	)
 }
 
@@ -726,7 +1002,7 @@ func runDirectBuild(
 func runEmbeddingsBuildDaemon(
 	ctx context.Context, out io.Writer, cfg config.Config, req vector.BuildRequest,
 ) error {
-	client, err := resolveEmbeddingsDaemonClient(cfg)
+	client, err := resolveEmbeddingsDaemonClient(ctx, cfg)
 	if err != nil {
 		return err
 	}
@@ -757,27 +1033,42 @@ func buildViaDaemon(
 func pollDaemonBuildStatus(
 	ctx context.Context, out io.Writer, client embeddingsDaemonClient, setup bool,
 ) error {
+	status, err := waitDaemonBuild(ctx, out, client, setup, nil)
+	if err != nil {
+		return err
+	}
+	if setup && status.Setup != nil && status.Setup.Action != "" && status.Setup.Error != "" {
+		return errors.New(status.Setup.Error)
+	}
+	return finalizeBuildStatus(out, status)
+}
+
+func waitDaemonBuild(
+	ctx context.Context, out io.Writer, client embeddingsDaemonClient, setup bool, waiting *bool,
+) (vector.BuildStatus, error) {
 	var progress buildProgressPrinter
 	for {
 		status, err := client.status(ctx)
 		if err != nil {
-			return err
+			return status, err
 		}
-		if setup && status.Setup != nil && status.Setup.Action != "" && status.Setup.Error != "" {
-			return errors.New(status.Setup.Error)
+		busy := setup && status.Setup != nil && status.Setup.Busy
+		if !status.Running && !busy {
+			return status, nil
+		}
+		if waiting != nil && !*waiting {
+			fmt.Fprintln(out, "Waiting for the current embedding build or setup to finish…")
+			*waiting = true
 		}
 		if setup && status.Setup != nil && status.Setup.Busy && status.Setup.TotalBytes > 0 {
 			progress.printDownload(out, status.Setup.DownloadedBytes, status.Setup.TotalBytes)
 		}
-		if !setup || status.Setup == nil || !status.Setup.Busy {
-			if !status.Running {
-				return finalizeBuildStatus(out, status)
-			}
+		if !busy {
 			progress.print(out, status.Phase, status.Done, status.Total)
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return status, ctx.Err()
 		case <-time.After(embeddingsPollInterval):
 		}
 	}
@@ -891,18 +1182,18 @@ func runEmbeddingsList(ctx context.Context, out io.Writer, jsonOutput bool, stor
 	}
 
 	var gens []vector.GenerationInfo
-	if IsLocalDaemonActive(cfg.DataDir, cfg.AuthToken) {
-		client, err := resolveEmbeddingsDaemonClient(cfg)
+	if IsLocalDaemonActive(ctx, cfg.DataDir, cfg.AuthToken) {
+		client, err := resolveEmbeddingsDaemonClient(ctx, cfg)
 		if err != nil {
 			return err
 		}
 		client.store = daemonEmbeddingStore(spec.Name)
-		gens, err = client.generations(ctx)
+		gens, err = client.generations(ctx, !jsonOutput)
 		if err != nil {
 			return err
 		}
 	} else {
-		gens, err = directListGenerations(ctx, cfg, spec)
+		gens, err = directListGenerations(ctx, cfg, spec, !jsonOutput)
 		if err != nil {
 			return err
 		}
@@ -928,7 +1219,7 @@ func runEmbeddingsList(ctx context.Context, out io.Writer, jsonOutput bool, stor
 // generations, or returns an empty list without error when the index has
 // never been built.
 func directListGenerations(
-	ctx context.Context, cfg config.Config, spec vector.IndexSpec,
+	ctx context.Context, cfg config.Config, spec vector.IndexSpec, omitEndpoint bool,
 ) ([]vector.GenerationInfo, error) {
 	path := cfg.Vector.ResolvedDBPath(cfg.DataDir)
 	exists, err := vector.StoreExists(ctx, path, spec)
@@ -943,7 +1234,24 @@ func directListGenerations(
 		return nil, fmt.Errorf("opening vectors.db: %w", err)
 	}
 	defer ix.Close()
-	return ix.Generations(ctx)
+	if omitEndpoint {
+		return ix.Generations(ctx)
+	}
+	var database *db.DB
+	if spec.Name == vector.RecallIndexSpec().Name {
+		database, err = openReadOnlyDB(ctx, cfg)
+		if err != nil {
+			return ix.Generations(ctx)
+		}
+		defer database.Close()
+	}
+	var endpoint func(context.Context) (string, error)
+	if encoder, encoderErr := newVectorQueryEncoder(cfg.Vector.Embeddings, ""); encoderErr == nil {
+		endpoint = encoder.Endpoint
+	}
+	manager := embeddingManager(ix, database, vector.EncoderSet{}, cfg, spec.Name, endpoint)
+	defer manager.Shutdown()
+	return manager.Generations(ctx)
 }
 
 // printGenerationsTable renders gens as the `embeddings list` tabwriter
@@ -978,6 +1286,9 @@ func runEmbeddingsGenerationAction(
 	if err != nil {
 		return fmt.Errorf("loading config: %w", err)
 	}
+	if cfg.HostedRawMode() {
+		return config.ErrHostedRawMode
+	}
 	if _, active := activeEmbeddingsDaemon(ctx, cfg); !active {
 		if err := requireVectorEnabled(cfg); err != nil {
 			return err
@@ -988,8 +1299,8 @@ func runEmbeddingsGenerationAction(
 		return err
 	}
 
-	if IsLocalDaemonActive(cfg.DataDir, cfg.AuthToken) {
-		client, err := resolveEmbeddingsDaemonClient(cfg)
+	if IsLocalDaemonActive(ctx, cfg.DataDir, cfg.AuthToken) {
+		client, err := resolveEmbeddingsDaemonClient(ctx, cfg)
 		if err != nil {
 			return err
 		}
@@ -1045,18 +1356,18 @@ func directGenerationAction(
 // resolveEmbeddingsDaemonClient finds the active local daemon and builds an
 // HTTP client for its embeddings API. Callers only reach it after
 // IsLocalDaemonActive reported true.
-func resolveEmbeddingsDaemonClient(cfg config.Config) (embeddingsDaemonClient, error) {
+func resolveEmbeddingsDaemonClient(ctx context.Context, cfg config.Config) (embeddingsDaemonClient, error) {
 	if err := cfg.ApplyDeploymentAuth(); err != nil {
 		return embeddingsDaemonClient{}, fmt.Errorf("loading daemon auth: %w", err)
 	}
-	rt := FindWritableDaemonRuntime(cfg.DataDir, cfg.AuthToken)
+	rt := FindWritableDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken)
 	if rt == nil {
-		if _, err := findIncompatibleWritableDaemonRuntime(
+		if _, err := findIncompatibleWritableDaemonRuntime(ctx,
 			cfg.DataDir, cfg.AuthToken,
 		); err != nil {
 			return embeddingsDaemonClient{}, err
 		}
-		return embeddingsDaemonClient{}, errors.New("no reachable local agentsview daemon found")
+		return embeddingsDaemonClient{}, errNoReachableEmbeddingsDaemon
 	}
 	return embeddingsDaemonClient{baseURL: urlFromDaemonRuntime(rt), token: cfg.AuthToken}, nil
 }
@@ -1067,6 +1378,63 @@ type embeddingsDaemonClient struct {
 	baseURL string
 	token   string
 	store   string
+}
+
+func (c embeddingsDaemonClient) pauseBuilds(ctx context.Context, out io.Writer, waiting *bool) (func(), error) {
+	ctx, cancel := context.WithCancel(ctx)
+	origin, err := url.Parse(c.baseURL)
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	origin.Path, origin.RawPath, origin.RawQuery, origin.Fragment = "", "", "", ""
+	response, err := apiclient.RawRequest(c.baseURL, embeddingsSwitchDrainHTTPClient, func(api *apiclient.Client) error {
+		_, err := api.PostAPIV1EmbeddingsSwitchDrainWithResponse(ctx)
+		return err
+	}, func(_ context.Context, req *http.Request) error {
+		req.Header.Set("Origin", origin.String())
+		if c.token != "" {
+			req.Header.Set("Authorization", "Bearer "+c.token)
+		}
+		return nil
+	})
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	if response.StatusCode != http.StatusOK {
+		body, readErr := io.ReadAll(io.LimitReader(response.Body, 64*1024))
+		_ = response.Body.Close()
+		cancel()
+		return nil, embeddingResponseError(response.StatusCode, body, readErr)
+	}
+	closeResponse := func() { cancel(); _ = response.Body.Close() }
+	scanner := bufio.NewScanner(response.Body)
+	for scanner.Scan() {
+		switch scanner.Text() {
+		case "event: waiting":
+			if waiting != nil && !*waiting {
+				fmt.Fprintln(out, "Waiting for the current embedding build or setup to finish…")
+				*waiting = true
+			}
+		case "event: ready":
+			return closeResponse, nil
+		case "event: error":
+			if scanner.Scan() {
+				var message string
+				if err := json.Unmarshal([]byte(strings.TrimPrefix(scanner.Text(), "data: ")), &message); err == nil {
+					closeResponse()
+					return nil, errors.New(message)
+				}
+			}
+		}
+	}
+	err = scanner.Err()
+	closeResponse()
+	if err == nil {
+		err = io.ErrUnexpectedEOF
+	}
+	return nil, err
 }
 
 // daemonAPIError carries an embeddings API error response's HTTP status
@@ -1107,8 +1475,7 @@ func setupEmbeddingsBuild(ctx context.Context, out io.Writer, in *bufio.Scanner,
 		approved = setup.MissingBytes
 		fmt.Fprintf(out, "%s downloads %d MB once, shared by all Kenn apps.\n", action, downloadMegabytes(approved))
 	} else {
-		provider := strings.Replace(setup.Provider, "ollama", "Ollama", 1)
-		fmt.Fprintf(out, "%s uses %s with %s.\n", action, provider, cfg.Vector.Embeddings.Model)
+		printSetupProvider(out, action, setup, cfg.Vector.Embeddings.Model)
 	}
 	if !confirmScanned(in, out, question) {
 		return errors.New("search setup declined")
@@ -1122,6 +1489,15 @@ func setupEmbeddingsBuild(ctx context.Context, out io.Writer, in *bufio.Scanner,
 		return err
 	}
 	return pollDaemonBuildStatus(ctx, out, client, true)
+}
+
+func printSetupProvider(out io.Writer, action string, setup *vector.SetupStatus, model string) {
+	if setup.Server != "" {
+		fmt.Fprintf(out, "%s uses the shared server at %s.\n", action, setup.Server)
+		return
+	}
+	provider := strings.Replace(setup.Provider, "ollama", "Ollama", 1)
+	fmt.Fprintf(out, "%s uses %s with %s.\n", action, provider, model)
 }
 
 func joinActiveSetup(ctx context.Context, out io.Writer, cfg config.Config, client embeddingsDaemonClient, status vector.BuildStatus) (bool, error) {
@@ -1150,14 +1526,14 @@ func joinActiveSetup(ctx context.Context, out io.Writer, cfg config.Config, clie
 }
 
 func activeEmbeddingsDaemon(ctx context.Context, cfg config.Config) (embeddingsDaemonClient, bool) {
-	if cfg.Vector.Enabled || cfg.ArchiveContent.UsageOnly() || !IsLocalDaemonActive(cfg.DataDir, cfg.AuthToken) {
+	if cfg.Vector.Enabled || cfg.ArchiveContent.UsageOnly() || !IsLocalDaemonActive(ctx, cfg.DataDir, cfg.AuthToken) {
 		return embeddingsDaemonClient{}, false
 	}
 	disabled, err := cfg.VectorExplicitlyDisabled()
 	if err != nil || disabled {
 		return embeddingsDaemonClient{}, false
 	}
-	client, err := resolveEmbeddingsDaemonClient(cfg)
+	client, err := resolveEmbeddingsDaemonClient(ctx, cfg)
 	if err != nil {
 		return client, false
 	}
@@ -1216,12 +1592,15 @@ func (c embeddingsDaemonClient) status(ctx context.Context) (vector.BuildStatus,
 	return *response.JSON200, nil
 }
 
-func (c embeddingsDaemonClient) generations(ctx context.Context) ([]vector.GenerationInfo, error) {
+func (c embeddingsDaemonClient) generations(ctx context.Context, omitEndpoint bool) ([]vector.GenerationInfo, error) {
 	api, err := apiclient.NewHTTPClient(c.baseURL, c.token, embeddingsDaemonHTTPClient)
 	if err != nil {
 		return nil, err
 	}
 	query := &apiclient.GetAPIV1EmbeddingsGenerationsQuery{}
+	if omitEndpoint {
+		query.OmitSearchEndpoint = new(true)
+	}
 	if c.store != "" {
 		query.Store = new(c.store)
 	}

@@ -61,7 +61,7 @@ func (e *Engine) resyncBuildLocked(
 	// fresh database.
 	e.clearTrustedSQLiteContainers()
 	e.clearTrustedOpenCodeStorageSessions()
-	e.clearVerifiedSources()
+	e.clearResyncDiscoveryCaches()
 
 	origDB := e.db
 	origPath := origDB.Path()
@@ -218,6 +218,7 @@ func (e *Engine) resyncBuildLocked(
 	}
 	newDB.SetToolResultImages(e.toolResultImages)
 	newDB.SetAssetsDir(e.db.AssetsDir())
+	newDB.UseConfiguredWorktreeMappingsFrom(origDB)
 	if err := newDB.CopyArchiveIdentityFrom(ctx, origPath); err != nil {
 		log.Printf("resync: preserve archive identity: %v", err)
 		newDB.Close()
@@ -885,6 +886,22 @@ func (e *Engine) resyncBuildLocked(
 		stats.Aborted = true
 		stats.Warnings = append(stats.Warnings,
 			"session project identity restore failed, aborting swap: "+err.Error(),
+		)
+		newDB.Close()
+		removeTempDB(tempPath)
+		restoreSkipCache()
+		e.mu.Lock()
+		e.lastSyncStats = stats
+		e.mu.Unlock()
+		return stats, err
+	}
+	// The old archive's snapshots can predate the current identities files,
+	// and the copy above prefers them, so apply the files once more.
+	if err := e.applySourceIdentitiesTo(ctx, newDB); err != nil {
+		log.Printf("resync: apply source identities: %v", err)
+		stats.Aborted = true
+		stats.Warnings = append(stats.Warnings,
+			"source identity apply failed, aborting swap: "+err.Error(),
 		)
 		newDB.Close()
 		removeTempDB(tempPath)

@@ -37,6 +37,12 @@ CREATE TABLE IF NOT EXISTS sessions (
     parent_session_id TEXT,
     parser_parent_session_id TEXT,
     parser_relationship_type TEXT,
+    -- 1 when the parser marked the session subagent only because it is a
+    -- parentless headless run, not because of an explicit child marker.
+    relationship_inferred INTEGER NOT NULL DEFAULT 0,
+    -- 1 once a spawn edge or launcher link has given the session a parent.
+    -- It survives the deletion of that parent.
+    spawn_linked INTEGER NOT NULL DEFAULT 0,
     relationship_type TEXT NOT NULL DEFAULT '',
     total_output_tokens INTEGER NOT NULL DEFAULT 0,
     peak_context_tokens INTEGER NOT NULL DEFAULT 0,
@@ -70,6 +76,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     runaway_tool_loop_count INTEGER NOT NULL DEFAULT 0,
     data_version INTEGER NOT NULL DEFAULT 0,
     cwd TEXT NOT NULL DEFAULT '',
+    start_cwd TEXT NOT NULL DEFAULT '',
     git_branch TEXT NOT NULL DEFAULT '',
     -- JSON array of parser-derived pull request links; '' when none.
     pr_links TEXT NOT NULL DEFAULT '',
@@ -105,6 +112,14 @@ CREATE TABLE IF NOT EXISTS sessions (
     friction_rules_version TEXT NOT NULL DEFAULT '',
     friction_hash TEXT NOT NULL DEFAULT '',
     sync_marker TEXT
+);
+
+-- First accepted push snapshots remain reserved even after permanent deletion.
+-- No session foreign key: receipts also copy before sessions during a rebuild.
+CREATE TABLE IF NOT EXISTS session_push_receipts (
+    session_id    TEXT PRIMARY KEY,
+    source_origin TEXT NOT NULL,
+    payload_hash  TEXT NOT NULL
 );
 
 -- provider_freshness stores per-component stat digests that providers
@@ -344,6 +359,7 @@ CREATE TABLE IF NOT EXISTS session_usage_totals (
 
 CREATE TABLE IF NOT EXISTS cursor_usage_events (
     id INTEGER PRIMARY KEY,
+    cache_source_id INTEGER,
     agent TEXT NOT NULL DEFAULT 'cursor',
     occurred_at TEXT NOT NULL,
     model TEXT NOT NULL,
@@ -358,6 +374,7 @@ CREATE TABLE IF NOT EXISTS cursor_usage_events (
     user_email TEXT NOT NULL DEFAULT '',
     account_user_id TEXT NOT NULL DEFAULT '',
     account_polled_at TEXT NOT NULL DEFAULT '',
+    conversation_id TEXT NOT NULL DEFAULT '',
     is_headless INTEGER NOT NULL DEFAULT 0,
     dedup_key TEXT NOT NULL DEFAULT ''
 );
@@ -397,7 +414,8 @@ CREATE TABLE IF NOT EXISTS tool_calls (
     call_index INTEGER,
     observed_outcome TEXT,
     observed_repeat TEXT,
-    sequence_ending TEXT
+    sequence_ending TEXT,
+    repository_touches TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_tool_calls_session
@@ -890,6 +908,7 @@ CREATE TABLE IF NOT EXISTS worktree_project_mappings (
     path_prefix      TEXT NOT NULL,
     layout           TEXT NOT NULL DEFAULT 'explicit',
     project          TEXT NOT NULL,
+    pattern          TEXT NOT NULL DEFAULT '',
     original_project TEXT NOT NULL DEFAULT '',
     enabled          INTEGER NOT NULL DEFAULT 1,
     created_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
@@ -1831,6 +1850,7 @@ CREATE TABLE IF NOT EXISTS commit_trailers (
     branch TEXT NOT NULL,
     subject TEXT NOT NULL,
     repository TEXT NOT NULL,
+    origin TEXT NOT NULL DEFAULT '',
     committed_at TEXT NOT NULL,
     project TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (session_id, sha)
@@ -1841,6 +1861,14 @@ CREATE INDEX IF NOT EXISTS idx_commit_trailers_sha ON commit_trailers(sha);
 CREATE TABLE IF NOT EXISTS codex_fork_state (
  session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
  state_json TEXT NOT NULL
+);
+
+-- The Codex cloud account key of a chat imported from another computer's
+-- artifacts. Import clears the source path, which names the key for chats
+-- fetched on this computer, so reporting exports read it here instead.
+CREATE TABLE IF NOT EXISTS codex_cloud_accounts (
+ session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+ account_key TEXT NOT NULL
 );
 
 -- OCR text is shared by all occurrences of the same image and processor.
@@ -1876,3 +1904,14 @@ CREATE TRIGGER IF NOT EXISTS image_text_session_delete BEFORE DELETE ON sessions
     DELETE FROM image_text_cache WHERE image_hash IN (SELECT image_hash FROM image_text_occurrences WHERE session_id=old.id)
     AND NOT EXISTS (SELECT 1 FROM image_text_occurrences o WHERE o.image_hash=image_text_cache.image_hash AND o.session_id<>old.id);
 END;
+
+CREATE TABLE IF NOT EXISTS branch_pushes (
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    repo TEXT NOT NULL,
+    branch TEXT NOT NULL,
+    call_at TEXT NOT NULL,
+    pr_links TEXT,
+    attempted_at TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (session_id, repo, branch, call_at)
+);
+CREATE INDEX IF NOT EXISTS idx_branch_pushes_pending ON branch_pushes(repo, branch) WHERE pr_links IS NULL;

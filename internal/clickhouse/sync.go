@@ -88,6 +88,8 @@ type pushHooks struct {
 	// beforeVectorState runs after a vector batch's documents and chunks are
 	// written and its stale rows deleted, before its push state rows land.
 	beforeVectorState func(sessionIDs []string) error
+	// beforeCursorUsagePosition runs after usage rows land, before their cursor.
+	beforeCursorUsagePosition func() error
 }
 
 // SyncStatus summarizes a mirror from its own metadata.
@@ -105,8 +107,9 @@ type SyncStatus struct {
 	SchemaMissing bool `json:"schema_missing,omitempty"`
 }
 
-// New prepares a push into target. It does not connect: EnsureSchema (or
-// the first push) creates the database and tables, then connects.
+// New connects to target's mirror database and prepares a push. When the
+// mirror database does not exist yet, New still verifies server reachability
+// and leaves database creation to EnsureSchema.
 func New(
 	ctx context.Context, target Target, local *db.DB, machine string,
 	opts storage.PusherOptions,
@@ -125,6 +128,16 @@ func New(
 	if archiveID == "" {
 		return nil, errors.New("local archive has no archive id")
 	}
+	conn, err := Open(ctx, target)
+	if err != nil {
+		if !isUnknownDatabaseError(err) {
+			return nil, err
+		}
+		// The server answered with UNKNOWN_DATABASE, proving reachability and
+		// authentication; EnsureSchema creates the mirror database.
+		ensuredSchemas.Delete(schemaKey)
+		conn = nil
+	}
 	return &Sync{
 		target:          target,
 		local:           local,
@@ -132,15 +145,17 @@ func New(
 		projects:        append([]string(nil), opts.Projects...),
 		excludeProjects: append([]string(nil), opts.ExcludeProjects...),
 		vectorSource:    opts.VectorSource,
+		conn:            conn,
 		archiveID:       archiveID,
 		schemaKey:       schemaKey,
 	}, nil
 }
 
 // EnsureSchema creates the mirror database and tables and opens the
-// connection every later call uses. When this process already ensured the
-// mirror and its tables have not changed since, it only opens the
-// connection; see ensuredSchemas.
+// connection every later call uses, reusing the connection New opened when
+// the mirror database already existed. When this process already ensured the
+// mirror and its tables have not changed since, it skips DDL; see
+// ensuredSchemas.
 func (s *Sync) EnsureSchema(ctx context.Context) error {
 	s.connMu.Lock()
 	defer s.connMu.Unlock()
@@ -159,13 +174,22 @@ func (s *Sync) EnsureSchema(ctx context.Context) error {
 		s.schemaDone = true
 		return nil
 	}
-	if err := EnsureSchema(ctx, s.target); err != nil {
-		ensuredSchemas.Delete(s.schemaKey)
-		return err
+	if s.conn != nil {
+		if err := EnsureSchemaOn(ctx, s.conn); err != nil {
+			if !isUnknownDatabaseError(err) {
+				ensuredSchemas.Delete(s.schemaKey)
+				return err
+			}
+			// The mirror database disappeared after connect; recreate it below.
+			_ = s.conn.Close()
+			s.conn = nil
+			ensuredSchemas.Delete(s.schemaKey)
+		}
 	}
 	if s.conn == nil {
-		conn, err := Open(ctx, s.target)
+		conn, err := ensureSchemaOpen(ctx, s.target)
 		if err != nil {
+			ensuredSchemas.Delete(s.schemaKey)
 			return err
 		}
 		s.conn = conn

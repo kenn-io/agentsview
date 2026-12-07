@@ -1,6 +1,10 @@
 import { expect, test, type Page } from "@playwright/test";
 import { SessionsPage } from "./pages/sessions-page";
 
+test.afterEach(async ({ page }) => {
+  await page.unrouteAll({ behavior: "wait" });
+});
+
 type Box = { x: number; y: number; width: number; height: number };
 
 async function box(page: Page, selector: string): Promise<Box> {
@@ -222,10 +226,11 @@ test("the View trigger shows its full label and keeps its width across layouts a
   const widths = new Set<number>();
   // Layout and mode picks keep the menu open, so one open covers them all.
   await trigger.click();
+  const layoutGroup = page.getByRole("group", { name: "Layout" });
   for (const mode of ["All messages and tool calls", "Only your prompts and final answers"]) {
     await page.getByRole("menuitemradio", { name: new RegExp(`^${mode}`) }).click();
     for (const layout of ["Default", "Compact", "Stream", "Skim"]) {
-      await page.getByRole("menuitemradio", { name: new RegExp(`^${layout}`) }).click();
+      await layoutGroup.getByRole("menuitemradio", { name: new RegExp(`^${layout}`) }).click();
       await expect(label).toContainText(layout);
       // The label is drawn in full: nothing clipped behind an ellipsis.
       const clip = await label.evaluate((el) => el.scrollWidth - el.clientWidth);
@@ -270,3 +275,529 @@ for (const width of [600, 760]) {
     expect(offscreen).toEqual([]);
   });
 }
+
+for (const width of [320, 360, 400]) {
+  test(`phone-width header metadata scrolls instead of overlapping at ${width}px`, async ({
+    page,
+  }) => {
+    // A long model name with an effort badge gives the metadata strip more
+    // content than a phone header can show at once.
+    await page.route("**/api/v1/sessions/*/messages*", async (route) => {
+      const response = await route.fetch();
+      const body = await response.json();
+      for (const message of body.messages ?? []) {
+        if (message.role !== "assistant") continue;
+        message.model = "claude-opus-4-6-20260101-extended-context";
+        message.reasoning_effort = "high";
+      }
+      await route.fulfill({ response, json: body });
+    });
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto("/sessions/test-session-duration-showcase");
+    await expect(page.locator(".model-badge")).toBeVisible();
+    // A resumable session shows the Resume menu, the widest fixed control.
+    await expect(page.locator(".session-breadcrumb .open-group")).toBeVisible();
+
+    // The header rewraps as late session data arrives, so read every box
+    // from one layout and retry until it settles.
+    await expect(async () => {
+      const layout = await page.evaluate(() => {
+        const visible = (el: Element) => el.getBoundingClientRect().width > 0;
+        const title = document.querySelector(".breadcrumb-current")!.getBoundingClientRect();
+        // Compare rendered items, not group boxes: a badge can overflow a
+        // group that shrank, while the boxes still sit side by side.
+        const badge = document.querySelector(".model-badge")!.getBoundingClientRect();
+        const next = [...document.querySelectorAll(".meta-group:not(.meta-identity) > *")].find(
+          visible,
+        );
+        const actions = document.querySelector(".actions-wrapper")!.getBoundingClientRect();
+        return {
+          titleWidth: title.width,
+          badgeOverlap: next ? badge.right - next.getBoundingClientRect().left : null,
+          actionsRight: actions.right,
+          pageOverflow: document.documentElement.scrollWidth - window.innerWidth,
+        };
+      });
+      expect(layout.titleWidth).toBeGreaterThan(16);
+      expect(layout.badgeOverlap).not.toBeNull();
+      expect(layout.badgeOverlap!).toBeLessThanOrEqual(0.5);
+      // The actions sit outside the scrolling metadata, so they stay on
+      // screen.
+      expect(layout.actionsRight).toBeLessThanOrEqual(width);
+      expect(layout.pageOverflow).toBeLessThanOrEqual(0);
+    }).toPass({ timeout: 5_000 });
+  });
+}
+
+const PHONE_SESSION = "test-session-duration-showcase";
+const PHONE_LOCALES = ["en", "zh-CN", "zh-TW", "ko", "fr", "ja", "az", "es"];
+
+test("usage figures stay clear of the health grade on a phone", async ({ page }) => {
+  await page.route(`**/api/v1/sessions/${PHONE_SESSION}`, async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    await route.fulfill({
+      response,
+      json: {
+        ...body,
+        health_grade: "A",
+        total_output_tokens: 1234567,
+        has_total_output_tokens: true,
+        peak_context_tokens: 765432,
+        has_peak_context_tokens: true,
+      },
+    });
+  });
+  await page.route("**/api/v1/sessions/*/usage**", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    await route.fulfill({
+      response,
+      json: { ...body, plan_usage: { outcome_kind: "settled_no_row" } },
+    });
+  });
+  await openPhoneHeader(page, "en");
+  const meta = page.locator(".meta-groups");
+  for (const selector of [
+    ".token-badge--mobile",
+    ".cost-badge",
+    ".plan-usage-trigger",
+    ".grade-badge",
+  ]) {
+    await expect(meta.locator(selector)).toBeVisible();
+  }
+  for (const fraction of [0, 0.5, 1]) {
+    const layout = await meta.evaluate((el, fraction) => {
+      el.scrollLeft = (el.scrollWidth - el.clientWidth) * fraction;
+      const viewport = el.getBoundingClientRect();
+      const items = [
+        ...el.querySelectorAll(".token-badge--mobile, .cost-badge, .plan-usage, .grade-badge"),
+      ].map((item) => {
+        const rect = item.getBoundingClientRect();
+        return {
+          left: Math.max(rect.left, viewport.left),
+          right: Math.min(rect.right, viewport.right),
+          top: rect.top,
+          bottom: rect.bottom,
+        };
+      });
+      return {
+        items,
+        costWidth: el.querySelector(".cost-badge")!.getBoundingClientRect().width,
+        viewportWidth: viewport.width,
+      };
+    }, fraction);
+    expect(layout.costWidth).toBeLessThanOrEqual(layout.viewportWidth + 0.5);
+    for (let i = 0; i < layout.items.length; i++) {
+      for (let j = i + 1; j < layout.items.length; j++) {
+        const a = layout.items[i]!;
+        const b = layout.items[j]!;
+        const width = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+        const height = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+        expect(width <= 0.5 || height <= 0.5, `items ${i} and ${j} at ${fraction}`).toBe(true);
+      }
+    }
+  }
+});
+
+// Opens a resumable session at 320px with a long model name, a terminal
+// opener, and the given interface language.
+async function openPhoneHeader(page: Page, locale: string) {
+  await page.addInitScript((value) => {
+    localStorage.setItem("agentsview-locale", value);
+  }, locale);
+  await page.route("**/api/v1/sessions/*/messages*", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    for (const message of body.messages ?? []) {
+      if (message.role !== "assistant") continue;
+      message.model = "claude-opus-4-6-20260101-extended-context";
+      message.reasoning_effort = "high";
+    }
+    await route.fulfill({ response, json: body });
+  });
+  await page.route("**/api/v1/openers", (route) =>
+    route.fulfill({
+      json: {
+        openers: [{ id: "wt", name: "Windows Terminal", kind: "terminal", bin: "wt" }],
+      },
+    }),
+  );
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.goto(`/sessions/${PHONE_SESSION}`);
+  await expect(page.locator(".model-badge")).toBeVisible();
+  await expect(page.locator(".session-breadcrumb .open-group")).toBeVisible();
+}
+
+// Reads the phone header in one layout pass: the metadata viewport and
+// every control outside it that falls past either screen edge.
+async function phoneHeaderLayout(page: Page) {
+  return page.evaluate(() => {
+    const header = document.querySelector(".session-breadcrumb")!;
+    const meta = header.querySelector<HTMLElement>(".meta-groups")!;
+    const offscreen = [
+      ...header.querySelectorAll<HTMLElement>("button, input, a[href], .open-group"),
+    ]
+      .filter((el) => !meta.contains(el))
+      .filter((el) => {
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && (r.left < -0.5 || r.right > window.innerWidth + 0.5);
+      })
+      .map((el) => el.getAttribute("aria-label") ?? el.className);
+    return {
+      metaWidth: meta.getBoundingClientRect().width,
+      metaOverflow: meta.scrollWidth - meta.clientWidth,
+      // A classic scrollbar takes height from the strip's content box.
+      nativeScrollbar: meta.offsetHeight - meta.clientHeight,
+      offscreen,
+      pageOverflow: document.documentElement.scrollWidth - window.innerWidth,
+    };
+  });
+}
+
+async function expectPhoneHeaderFits(page: Page, state: string) {
+  // The header rewraps as late session data arrives, so retry until the
+  // layout settles.
+  await expect(async () => {
+    const layout = await phoneHeaderLayout(page);
+    expect(layout.metaWidth, `${state}: metadata viewport`).toBeGreaterThanOrEqual(48);
+    expect(layout.nativeScrollbar, `${state}: classic scrollbar`).toBe(0);
+    expect(layout.offscreen, `${state}: controls off screen`).toEqual([]);
+    expect(layout.pageOverflow, `${state}: page overflow`).toBeLessThanOrEqual(0);
+  }).toPass({ timeout: 1_500 });
+}
+
+// Show classic scrollbars using Playwright's configured browser, including CI's remote browser.
+test.use({ launchOptions: { ignoreDefaultArgs: ["--hide-scrollbars"] } });
+for (const locale of PHONE_LOCALES) {
+  test(`the 320px header keeps its metadata scrollable and its controls on screen in ${locale}`, async ({
+    page,
+  }, testInfo) => {
+    // The rename below is faked, so the server never stores the name.
+    // Serve the saved name from the session detail and the sidebar index,
+    // as the server would after a real rename. The index row decides the
+    // header title, and its first read can land after the rename, so these
+    // routes go in before the page loads.
+    let savedName: string | undefined;
+    await page.route(`**/api/v1/sessions/${PHONE_SESSION}`, async (route) => {
+      const response = await route.fetch();
+      const detail = await response.json();
+      await route.fulfill({
+        response,
+        json: savedName ? { ...detail, display_name: savedName } : detail,
+      });
+    });
+    await page.route("**/api/v1/sessions/sidebar-index**", async (route) => {
+      const response = await route.fetch();
+      const index = await response.json();
+      for (const row of index.sessions ?? []) {
+        if (savedName && row.id === PHONE_SESSION) row.display_name = savedName;
+      }
+      await route.fulfill({ response, json: index });
+    });
+    await page.route("**/api/v1/sessions/*/rename", async (route) => {
+      const detail = await (await page.request.get(`/api/v1/sessions/${PHONE_SESSION}`)).json();
+      savedName = route.request().postDataJSON().display_name;
+      await route.fulfill({ json: { ...detail, display_name: savedName } });
+    });
+    // Show classic scrollbars, as a desktop browser narrowed to phone
+    // width does, so a native scrollbar on the metadata strip is measured.
+    await openPhoneHeader(page, locale);
+    await expectPhoneHeaderFits(page, "normal");
+
+    // A sideways wheel over the strip brings its last item into view.
+    // Usage badges can arrive after the first wheel, so wheel again on
+    // each retry.
+    const meta = page.locator(".session-breadcrumb .meta-groups");
+    expect((await phoneHeaderLayout(page)).metaOverflow).toBeGreaterThan(0);
+    await expect(async () => {
+      await meta.hover();
+      await page.mouse.wheel(1000, 0);
+      const scrolled = await meta.evaluate((el) => {
+        const items = [...el.querySelectorAll(".meta-group > *")].filter(
+          (item) => item.getBoundingClientRect().width > 0,
+        );
+        const last = items.at(-1)!.getBoundingClientRect();
+        const view = el.getBoundingClientRect();
+        return {
+          scrollLeft: el.scrollLeft,
+          lastInView: last.left >= view.left - 1 && last.right <= view.right + 1,
+        };
+      });
+      expect(scrolled.scrollLeft).toBeGreaterThan(0);
+      expect(scrolled.lastInView).toBe(true);
+    }).toPass({ timeout: 1_500 });
+    if (locale === "en") {
+      await page.locator(".session-breadcrumb").screenshot({
+        path: testInfo.outputPath("header-320-normal.png"),
+      });
+    }
+
+    // Rename swaps the title for an input; a long name still fits.
+    const renamed = "A much longer session name than a phone header can show";
+    await page.locator(".session-breadcrumb .actions-btn").click();
+    await page.locator(".actions-menu-item:has(+ .actions-menu-item.danger)").click();
+    const input = page.locator(".session-breadcrumb .rename-input");
+    await expect(input).toBeFocused();
+    await input.fill(renamed);
+    await expectPhoneHeaderFits(page, "rename");
+    if (locale === "en") {
+      await page.locator(".session-breadcrumb").screenshot({
+        path: testInfo.outputPath("header-320-rename.png"),
+      });
+    }
+    await input.press("Enter");
+    await expect(page.locator(".session-breadcrumb .breadcrumb-current")).toHaveText(renamed);
+    await page.reload();
+    await expect(page.locator(".session-breadcrumb .breadcrumb-current")).toHaveText(renamed);
+    await expectPhoneHeaderFits(page, "renamed");
+
+    // A successful launch names the terminal in the Resume button.
+    await page.route("**/api/v1/sessions/*/resume", (route) =>
+      route.fulfill({ json: { launched: true, terminal: "Windows Terminal" } }),
+    );
+    await page.locator(".session-breadcrumb .resume-btn").click();
+    await page.locator(".open-menu-item", { hasText: "Windows Terminal" }).click();
+    await expect(page.locator(".resume-btn.has-feedback-success")).toBeVisible();
+    await expectPhoneHeaderFits(page, "resume feedback");
+    if (locale === "en") {
+      await page.locator(".session-breadcrumb").screenshot({
+        path: testInfo.outputPath("header-320-resumed.png"),
+      });
+    }
+  });
+}
+
+test("the translated cost badge fits in the phone metadata viewport", async ({ page }) => {
+  await openPhoneHeader(page, "zh-CN");
+  const meta = page.locator(".session-breadcrumb .meta-groups");
+  const cost = meta.locator(".cost-badge");
+  await expect(cost).toBeVisible();
+  await expect(async () => {
+    await meta.evaluate((el) => {
+      const badge = el.querySelector(".cost-badge")!.getBoundingClientRect();
+      el.scrollLeft += badge.left - el.getBoundingClientRect().left;
+    });
+    const bounds = await cost.evaluate((el) => {
+      const badge = el.getBoundingClientRect();
+      const view = el.closest(".meta-groups")!.getBoundingClientRect();
+      return {
+        left: badge.left - view.left,
+        right: badge.right - view.right,
+        top: badge.top - view.top,
+        bottom: badge.bottom - view.bottom,
+      };
+    });
+    expect(bounds.left).toBeGreaterThanOrEqual(-1);
+    expect(bounds.right).toBeLessThanOrEqual(1);
+    expect(bounds.top).toBeGreaterThanOrEqual(-0.5);
+    expect(bounds.bottom).toBeLessThanOrEqual(0.5);
+  }).toPass({ timeout: 1_500 });
+  await expectPhoneHeaderFits(page, "translated cost");
+  expect((await page.locator(".breadcrumb-current").boundingBox())!.width).toBeGreaterThan(16);
+});
+
+test("the phone header stays reachable at 125% zoom", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("agentsview-zoom-level", "125"));
+  await page.route("**/api/v1/sessions/*/usage**", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    await route.fulfill({
+      response,
+      json: { ...body, plan_usage: { outcome_kind: "settled_no_row" } },
+    });
+  });
+  await openPhoneHeader(page, "en");
+  await expectPhoneHeaderFits(page, "125% zoom");
+  expect((await page.locator(".breadcrumb-current").boundingBox())!.width).toBeGreaterThan(16);
+  const meta = page.locator(".session-breadcrumb .meta-groups");
+  expect((await phoneHeaderLayout(page)).metaOverflow).toBeGreaterThan(0);
+  const trigger = page.locator(".session-breadcrumb .plan-usage-trigger");
+  await expect(trigger).toBeAttached();
+  await meta.evaluate((el) => {
+    const trigger = el.querySelector(".plan-usage-trigger")!.getBoundingClientRect();
+    el.scrollLeft += (trigger.left - el.getBoundingClientRect().left) / 1.25;
+  });
+  expect(await meta.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+  const point = await trigger.evaluate((el) => {
+    const rect = el.getBoundingClientRect();
+    const viewport = el.closest(".meta-groups")!.getBoundingClientRect();
+    return {
+      x: (Math.max(rect.left, viewport.left) + Math.min(rect.right, viewport.right)) / 2,
+      y: rect.bottom - 1,
+    };
+  });
+  await page.mouse.click(point.x, point.y);
+  await expect(page.locator(".plan-usage-headline")).toBeVisible();
+  await page.locator(".session-breadcrumb .actions-btn").click();
+  const menu = page.locator(".session-breadcrumb .actions-menu");
+  await expect(menu).toBeVisible();
+  const bounds = (await menu.boundingBox())!;
+  expect(bounds.x).toBeGreaterThanOrEqual(0);
+  expect(bounds.x + bounds.width).toBeLessThanOrEqual(320);
+});
+
+test("the analysis toggle matches the panel breakpoint", async ({ page }) => {
+  await openPhoneHeader(page, "en");
+  const toggle = page.locator(".session-breadcrumb .minimap-btn");
+  await page.setViewportSize({ width: 760, height: 800 });
+  await expect(toggle).toBeHidden();
+  await page.setViewportSize({ width: 761, height: 800 });
+  await expect(toggle).toBeVisible();
+});
+
+test("the 320px Resume menu opens from the header's right edge inside the screen", async ({
+  page,
+}) => {
+  await openPhoneHeader(page, "en");
+  await page.locator(".session-breadcrumb .resume-btn").click();
+  const menu = page.locator(".session-breadcrumb .open-menu");
+  await expect(menu).toBeVisible();
+  // The menu belongs to the open group, outside the metadata scroller, so
+  // the scroller cannot clip it.
+  expect(await menu.evaluate((el) => el.closest(".meta-groups") === null)).toBe(true);
+  const header = await box(page, ".session-breadcrumb");
+  const placed = (await menu.boundingBox())!;
+  expect(placed.x).toBeGreaterThanOrEqual(0);
+  expect(placed.x + placed.width).toBeLessThanOrEqual(320);
+  expect(header.x + header.width - (placed.x + placed.width)).toBeCloseTo(6, 0);
+  expect(placed.y).toBeGreaterThanOrEqual(header.y + header.height);
+  await expect(menu.locator(".open-menu-item", { hasText: "Windows Terminal" })).toBeVisible();
+});
+
+for (const zoom of [175, 200]) {
+  test(`the 320px Resume menu stays inside the screen at ${zoom}% zoom`, async ({ page }) => {
+    await page.addInitScript(
+      (value) => localStorage.setItem("agentsview-zoom-level", value),
+      String(zoom),
+    );
+    await openPhoneHeader(page, "en");
+    await expectPhoneHeaderFits(page, `${zoom}% zoom`);
+    expect((await page.locator(".breadcrumb-current").boundingBox())!.width).toBeGreaterThanOrEqual(
+      31.5,
+    );
+    await page.locator(".session-breadcrumb .resume-btn").click();
+    const menu = page.locator(".session-breadcrumb .open-menu");
+    await expect(menu.locator(".open-menu-item", { hasText: "Windows Terminal" })).toBeVisible();
+    const bounds = (await menu.boundingBox())!;
+    expect(bounds.x).toBeGreaterThanOrEqual(0);
+    expect(bounds.x + bounds.width).toBeLessThanOrEqual(320);
+  });
+}
+
+test("phone Resume feedback names what happened in a visible status panel", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: async () => {} },
+      configurable: true,
+    });
+  });
+  await openPhoneHeader(page, "en");
+  await page.route("**/api/v1/sessions/*/resume", (route) =>
+    route.fulfill({
+      json: {
+        launched: false,
+        command: "claude --resume synthetic-session",
+        cwd: "/tmp/synthetic",
+      },
+    }),
+  );
+  const trigger = page.locator(".session-breadcrumb .resume-btn");
+  const before = (await trigger.boundingBox())!;
+  await trigger.click();
+  await page.locator(".open-menu-item", { hasText: "Copy command" }).click();
+
+  const status = page.locator(".session-breadcrumb").getByRole("status");
+  await expect(status).toHaveText("Command copied!");
+  await expect(status).toBeVisible();
+  await expect(page.locator(".resume-btn.has-feedback-success")).toBeVisible();
+  const header = await box(page, ".session-breadcrumb");
+  const panel = (await status.boundingBox())!;
+  // Below the header, so it takes none of the header's width.
+  expect(panel.y).toBeGreaterThanOrEqual(header.y + header.height);
+  expect(panel.x).toBeGreaterThanOrEqual(0);
+  expect(panel.x + panel.width).toBeLessThanOrEqual(320);
+  expect(await status.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  // The trigger stays compact.
+  expect((await trigger.boundingBox())!.width).toBeLessThanOrEqual(before.width + 0.5);
+  await expectPhoneHeaderFits(page, "copied feedback");
+});
+
+test("a failed rename at 320px shows its error and keeps every action on screen", async ({
+  page,
+}) => {
+  await openPhoneHeader(page, "en");
+  const message =
+    "Synthetic rename failure: the archive could not save this display name right now";
+  await page.route("**/api/v1/sessions/*/rename", (route) =>
+    route.fulfill({ status: 400, json: { error: message } }),
+  );
+  await page.locator(".session-breadcrumb .actions-btn").click();
+  await page.locator(".actions-menu-item:has(+ .actions-menu-item.danger)").click();
+  const input = page.locator(".session-breadcrumb .rename-input");
+  await expect(input).toBeFocused();
+  await input.fill("Synthetic name");
+  await input.press("Enter");
+
+  const error = page.locator(".session-breadcrumb .rename-error");
+  await expect(error).toHaveText(message);
+  await expect(error).toHaveAttribute("title", message);
+  await expect(error).toBeVisible();
+  await expectPhoneHeaderFits(page, "rename error");
+  const layout = await error.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    const header = document.querySelector(".session-breadcrumb")!.getBoundingClientRect();
+    return {
+      left: r.left,
+      right: r.right,
+      top: r.top,
+      headerBottom: header.bottom,
+      clipped: el.scrollWidth > el.clientWidth || el.scrollHeight > el.clientHeight,
+    };
+  });
+  expect(layout.left).toBeGreaterThanOrEqual(0);
+  expect(layout.right).toBeLessThanOrEqual(320);
+  expect(layout.top).toBeGreaterThanOrEqual(layout.headerBottom);
+  expect(layout.clipped).toBe(false);
+});
+
+test("the plan usage popup opens inside a 320px screen after scrolling into view", async ({
+  page,
+}) => {
+  // A plan usage outcome without figures gives any session the popup.
+  await page.route("**/api/v1/sessions/*/usage**", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    await route.fulfill({
+      response,
+      json: { ...body, plan_usage: { outcome_kind: "settled_no_row" } },
+    });
+  });
+  await openPhoneHeader(page, "en");
+  const trigger = page.locator(".session-breadcrumb .plan-usage-trigger");
+  const meta = page.locator(".session-breadcrumb .meta-groups");
+  await expect(trigger).toBeAttached();
+  await meta.evaluate((el) => {
+    const trigger = el.querySelector(".plan-usage-trigger")!.getBoundingClientRect();
+    el.scrollLeft += trigger.left - el.getBoundingClientRect().left;
+  });
+  const visibleTrigger = await trigger.evaluate((el) => {
+    const trigger = el.getBoundingClientRect();
+    const viewport = el.closest(".meta-groups")!.getBoundingClientRect();
+    return {
+      x: (Math.max(trigger.left, viewport.left) + Math.min(trigger.right, viewport.right)) / 2,
+      y: trigger.top + trigger.height / 2,
+    };
+  });
+  await page.mouse.click(visibleTrigger.x, visibleTrigger.y);
+  const menu = page.locator(".session-breadcrumb .plan-usage-menu");
+  await expect(menu.locator(".plan-usage-headline")).toBeVisible();
+  await expect(async () => {
+    const placed = (await menu.boundingBox())!;
+    const anchor = (await trigger.boundingBox())!;
+    expect(placed.x).toBeGreaterThanOrEqual(0);
+    expect(placed.x + placed.width).toBeLessThanOrEqual(320);
+    expect(placed.y).toBeGreaterThanOrEqual(anchor.y + anchor.height - 0.5);
+    expect(placed.y + placed.height).toBeLessThanOrEqual(800);
+  }).toPass({ timeout: 1_500 });
+});

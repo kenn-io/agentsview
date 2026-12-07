@@ -329,6 +329,7 @@
   {#if vitalsVisible}
     <SplitResizeHandle
       ariaLabel={m.session_vitals_resize()}
+      edge="end"
       ariaValueMin={VITALS_WIDTH_MIN}
       ariaValueMax={vitalsMaxWidth}
       ariaValueNow={vitalsWidth}
@@ -358,7 +359,7 @@
     overflow: hidden;
     display: flex;
     flex-direction: column;
-    background: var(--bg-surface);
+    background: var(--bg-sidebar, var(--bg-surface));
   }
 
   .sidebar:not(.open) {

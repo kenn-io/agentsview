@@ -161,12 +161,13 @@ func claudeFormatArchiveSessionID(agent parser.AgentType, rawSessionID string) s
 
 // usesCompositeSidecarFreshness reports whether a source's freshness signals
 // (effective mtime, duplicate-selection stat, polling cutoff) must include
-// persisted tool-result sidecars. Only ICodeMate CLI transcripts opt in:
-// Claude keeps plain-file freshness because its stored fingerprints hash only
-// the transcript, and switching would invalidate every archived Claude
-// fingerprint.
+// persisted tool-result sidecars. ICodeMate CLI and CodeBuddy 5.x transcripts
+// opt in: Claude keeps plain-file freshness because its stored fingerprints
+// hash only the transcript, and switching would invalidate every archived
+// Claude fingerprint.
 func usesCompositeSidecarFreshness(agent parser.AgentType, path string) bool {
-	return agent == parser.AgentIcodemate && isClaudeFormatTranscript(agent, path)
+	return (agent == parser.AgentIcodemate && isClaudeFormatTranscript(agent, path)) ||
+		(agent == parser.AgentCodeBuddy && strings.HasSuffix(path, ".jsonl"))
 }
 
 func claudeSessionIDFromPath(path string) string {
