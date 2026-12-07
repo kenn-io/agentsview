@@ -175,6 +175,33 @@ describe("PrivacyStorageSettings", () => {
     });
   });
 
+  it("shows a saved MCP category as the checked MCP control and saves it as MCP", async () => {
+    setSaved({ result_content_blocked_categories: ["MCP", "Read"] });
+    settingsService.putApiV1Settings.mockResolvedValue(
+      response({ ...DEFAULTS, result_content_blocked_categories: ["MCP"] }, true),
+    );
+    const { getAllByRole, getByRole } = render(PrivacyStorageSettings);
+
+    const matches = getAllByRole("checkbox", { name: /^mcp$/i });
+    expect(matches).toHaveLength(1);
+    expect((matches[0] as HTMLInputElement).checked).toBe(true);
+    expect(getByRole("checkbox", { name: "MCP" })).toBe(matches[0]);
+
+    await fireEvent.click(getByRole("checkbox", { name: "Read" }));
+    await fireEvent.click(getByRole("button", { name: "Save" }));
+    expect(settingsService.putApiV1Settings).toHaveBeenCalledWith({
+      result_content_blocked_categories: ["MCP"],
+    });
+  });
+
+  it("notes the upload requirement beside the content controls", () => {
+    const { getByText } = render(PrivacyStorageSettings);
+    const note = getByText(
+      "Session uploads need Full content and no blocked results. Files uploaded earlier stay as they are.",
+    );
+    expect(note.closest("section")?.getAttribute("aria-labelledby")).toBe("privacy-stored-content");
+  });
+
   it("notes that only structured results are left out under Full content", async () => {
     const hint = "An agent may still repeat the same text in a message.";
     const { container, getByRole } = render(PrivacyStorageSettings);

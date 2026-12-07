@@ -3341,6 +3341,7 @@
   "settings_privacy_blocked_other": "その他すべて (ほとんどの MCP ツールを含む)",
   "settings_privacy_blocked_disabled_hint": "この内容設定ではツールの結果を保存しません。",
   "settings_privacy_blocked_full_hint": "除外されるのは構造化されたツール結果のみです。エージェントがメッセージ内で同じテキストを繰り返す場合があります。",
+  "settings_privacy_upload_hint": "セッションのアップロードには、「すべて」の内容と、結果を保存しないツールがないことが必要です。以前にアップロードしたファイルはそのまま残ります。",
   "settings_privacy_projects_title": "プロジェクト",
   "settings_privacy_collect_label": "収集元",
   "settings_privacy_collect_all": "すべてのフォルダー",

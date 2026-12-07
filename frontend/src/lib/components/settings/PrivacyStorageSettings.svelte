@@ -18,8 +18,9 @@
     newFolder: string;
   };
 
-  // The categories parser.NormalizeToolCategory returns. Tool names are
-  // identifiers and stay untranslated; the two catch-alls get labels.
+  // The categories parser.NormalizeToolCategory returns, plus the MCP
+  // category RooCode and Kilo Legacy record. Tool names are identifiers and
+  // stay untranslated; the two catch-alls get labels.
   const CATEGORIES = $derived([
     { value: "Read", label: "Read" },
     { value: "Edit", label: "Edit" },
@@ -28,6 +29,7 @@
     { value: "Grep", label: "Grep" },
     { value: "Glob", label: "Glob" },
     { value: "Task", label: "Task" },
+    { value: "MCP", label: "MCP" },
     { value: "Tool", label: m.settings_privacy_blocked_tool() },
     { value: "Other", label: m.settings_privacy_blocked_other() },
   ]);
@@ -45,9 +47,13 @@
 
   const CONTENT_RANK: Record<ArchiveContentPolicy, number> = { full: 2, transcripts: 1, usage: 0 };
 
-  /** The casing internal/sync blockedCategorySet applies: "read" blocks Read. */
+  /**
+   * The names ingest.BlockedCategorySet matches: a known category as written,
+   * so "MCP" stays MCP, and anything else title-cased, so "read" blocks Read.
+   */
   function normalizeCategory(value: string): string {
     const v = value.trim();
+    if (CATEGORIES.some((c) => c.value === v)) return v;
     return v.slice(0, 1).toUpperCase() + v.slice(1).toLowerCase();
   }
 
@@ -224,6 +230,7 @@
             ? m.settings_privacy_blocked_full_hint()
             : m.settings_privacy_blocked_disabled_hint()}
         </p>
+        <p class="setting-hint">{m.settings_privacy_upload_hint()}</p>
       </div>
     </div>
   </section>

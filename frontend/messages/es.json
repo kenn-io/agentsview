@@ -3418,6 +3418,7 @@
   "settings_privacy_blocked_other": "Todo lo demás, incluida la mayoría de herramientas MCP",
   "settings_privacy_blocked_disabled_hint": "Este ajuste de contenido no guarda resultados de herramientas.",
   "settings_privacy_blocked_full_hint": "Solo omite los resultados estructurados de herramientas. Un agente aún puede repetir el mismo texto en un mensaje.",
+  "settings_privacy_upload_hint": "Para subir sesiones se necesita contenido Completo y ningún resultado bloqueado. Los archivos subidos antes no cambian.",
   "settings_privacy_projects_title": "Proyectos",
   "settings_privacy_collect_label": "Recopilar de",
   "settings_privacy_collect_all": "Todas las carpetas",

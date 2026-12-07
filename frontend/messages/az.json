@@ -3381,6 +3381,7 @@
   "settings_privacy_blocked_other": "Qalan hər şey, əksər MCP alətləri daxil",
   "settings_privacy_blocked_disabled_hint": "Bu məzmun ayarı alət nəticələrini saxlamır.",
   "settings_privacy_blocked_full_hint": "Yalnız strukturlu alət nəticələrini çıxarır. Agent eyni mətni yenə də mesajda təkrarlaya bilər.",
+  "settings_privacy_upload_hint": "Sessiya yükləmələri üçün Tam məzmun lazımdır və heç bir nəticə bloklanmamalıdır. Əvvəl yüklənmiş fayllar olduğu kimi qalır.",
   "settings_privacy_projects_title": "Layihələr",
   "settings_privacy_collect_label": "Haradan toplansın",
   "settings_privacy_collect_all": "Bütün qovluqlar",
