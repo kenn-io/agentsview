@@ -118,6 +118,8 @@ describe("MessageList search visibility", () => {
         {
           role: "user",
           is_system: true,
+          source_type: "SYSTEM_MESSAGE",
+          source_subtype: "DONE",
         },
       ),
       message(

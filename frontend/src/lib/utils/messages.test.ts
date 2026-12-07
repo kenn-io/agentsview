@@ -49,6 +49,24 @@ describe("delegation messages", () => {
     expect(delegationSubtype(row)).toBe("system_reminder");
     expect(isSystemMessage(row)).toBe(true);
   });
+
+  it("shows completed fallback delegation steps without treating them as prompts", () => {
+    const row = msg({
+      role: "user",
+      is_system: true,
+      source_type: "SYSTEM_MESSAGE",
+      source_subtype: "DONE",
+      content: envelope,
+    });
+    expect(delegationSubtype(row)).toBe("peer_message");
+    expect(isSystemMessage(row)).toBe(false);
+    expect(isSystemBoundaryMessage(row)).toBe(true);
+    expect(isPromptMessage(row)).toBe(false);
+    expect(delegationSubtype(msg({ ...row, source_subtype: "RUNNING" }))).toBe("peer_message");
+    expect(delegationSubtype(msg({ ...row, source_type: "OTHER" }))).toBe("DONE");
+    expect(delegationSubtype(msg({ ...row, content: "system update" }))).toBe("DONE");
+    expect(isSystemMessage(msg({ ...row, content: "system update" }))).toBe(true);
+  });
 });
 
 describe("isSystemMessage", () => {

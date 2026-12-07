@@ -33,7 +33,7 @@ export const HOOK_SUBTYPES = new Set([
 export const SKILL_INVOCATION_SUBTYPE = "skill_invocation";
 
 export function delegationSubtype(m: Message): string | undefined {
-  if (m.source_subtype) return m.source_subtype;
+  if (m.source_subtype && m.source_type !== "SYSTEM_MESSAGE") return m.source_subtype;
   const content = m.content.trim();
   if (
     m.is_system &&
@@ -43,7 +43,7 @@ export function delegationSubtype(m: Message): string | undefined {
   ) {
     return "peer_message";
   }
-  return undefined;
+  return m.source_subtype || undefined;
 }
 
 // Subtypes the parsers promote into visible system messages. Most render via
@@ -106,9 +106,11 @@ export function isHookSuccessMessage(m: Message): boolean {
  * kept visible here. Hook output rows are system-flagged too and are
  * rendered as their own card, so they stay visible as well.
  */
-export function isSystemMessage(m: Message): boolean {
+export function isSystemMessage(
+  m: Message,
+  subtype: string | null | undefined = delegationSubtype(m),
+): boolean {
   if (m.is_compact_boundary) return false;
-  const subtype = delegationSubtype(m);
   if (subtype && VISIBLE_SYSTEM_SUBTYPES.has(subtype)) {
     return false;
   }

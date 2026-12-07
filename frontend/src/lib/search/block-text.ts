@@ -3,7 +3,7 @@ import type { DbMessage as Message, DbToolCall as ToolCall } from "../api/genera
 import { LRUCache } from "../utils/cache.js";
 import { enrichSegments, parseContent } from "../utils/content-parser.js";
 import { renderMarkdown, type MarkdownRenderOptions } from "../utils/markdown.js";
-import { isSystemMessage } from "../utils/messages.js";
+import { delegationSubtype, isSystemMessage } from "../utils/messages.js";
 import { displayToolResult } from "../utils/toolDisplay.js";
 import { domText } from "./dom-text.js";
 import { resolveToolInputText, toolMetaTags } from "./tool-input.js";
@@ -64,13 +64,10 @@ export function collectSearchBlocks(
   if (cached) return cached;
   const blocks: SearchBlock[] = [];
   cache.set(message, blocks);
-  if (isSystemMessage(message) || message.is_compact_boundary) return blocks;
+  const subtype = delegationSubtype(message);
+  if (isSystemMessage(message, subtype ?? null) || message.is_compact_boundary) return blocks;
   if (message.is_system) {
-    // An untagged system row that passed the visibility filter is a delegation.
-    if (
-      (!message.source_subtype || message.source_subtype === "peer_message") &&
-      message.content.trim()
-    ) {
+    if (subtype === "peer_message" && message.content.trim()) {
       blocks.push({
         key: blockKey(message.ordinal, "system", 0),
         ordinal: message.ordinal,
