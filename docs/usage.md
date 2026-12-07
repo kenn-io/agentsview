@@ -1195,6 +1195,10 @@ you can paste the complete command into a shell. Augure Code sessions use
 `augure resume`, and Open Interpreter sessions use `interpreter resume`. Copying
 a session's directory path works even if that directory has been deleted.
 
+Antigravity CLI conversations use `agy --conversation` and copy a command that
+changes to the session's working directory. Implicit-source sessions cannot be
+resumed from AgentsView.
+
 Local Codex sessions add **Open in Codex Desktop**, which deep-links to the
 stored thread. Local Claude sessions add **Open in Claude Code**, which opens a
 new Code session for the stored working directory; when the native Claude

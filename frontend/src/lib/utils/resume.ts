@@ -89,8 +89,12 @@ function stripHostPrefix(id: string): string {
 /**
  * Returns true if the given agent supports CLI session resumption.
  */
-export function supportsResume(agent: string): boolean {
-  return Object.hasOwn(RESUME_AGENTS, agent);
+export function supportsResume(agent: string, sessionId?: string): boolean {
+  const rawId = sessionId ? stripIdPrefix(stripHostPrefix(sessionId), agent) : "";
+  return (
+    Object.hasOwn(RESUME_AGENTS, agent) &&
+    !(agent === "antigravity-cli" && rawId.startsWith("implicit-"))
+  );
 }
 
 /**
@@ -105,7 +109,9 @@ export function buildResumeCommand(
   agent: string,
   sessionId: string,
   flags?: ClaudeResumeFlags,
+  cwd?: string,
 ): string | null {
+  if (!supportsResume(agent, sessionId)) return null;
   if (SERVER_ONLY_RESUME.has(agent)) return null;
   const builder = RESUME_AGENTS[agent];
   if (!builder) return null;
@@ -127,6 +133,7 @@ export function buildResumeCommand(
     if (flags.print) cmd += " --print";
   }
 
+  if (agent === "antigravity-cli") return cwd ? commandWithCwd(cmd, cwd) : null;
   return cmd;
 }
 

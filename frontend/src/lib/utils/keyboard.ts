@@ -239,7 +239,7 @@ export function registerShortcuts(opts: ShortcutOptions): () => void {
       },
       c: () => {
         const session = sync.hostSessionActionsAvailable && sessions.activeSession;
-        if (session && supportsResume(session.agent)) {
+        if (session && supportsResume(session.agent, session.id)) {
           // Copy a runnable resume command. Cursor needs the backend cwd
           // applied client-side so the copied command is self-contained.
           SessionsService.postApiV1SessionsByIdResume({ id: session.id }, {
@@ -248,15 +248,25 @@ export function registerShortcuts(opts: ShortcutOptions): () => void {
             .then((resp) => {
               const cmd =
                 formatResumeResponseCommand(session.agent, resp) ||
-                buildResumeCommand(session.agent, session.id, {
-                  model: activeResumeModel(session.id),
-                });
+                buildResumeCommand(
+                  session.agent,
+                  session.id,
+                  {
+                    model: activeResumeModel(session.id),
+                  },
+                  session.cwd,
+                );
               if (cmd) void copyToClipboard(cmd);
             })
             .catch(() => {
-              const cmd = buildResumeCommand(session.agent, session.id, {
-                model: activeResumeModel(session.id),
-              });
+              const cmd = buildResumeCommand(
+                session.agent,
+                session.id,
+                {
+                  model: activeResumeModel(session.id),
+                },
+                session.cwd,
+              );
               if (cmd) void copyToClipboard(cmd);
             });
         }

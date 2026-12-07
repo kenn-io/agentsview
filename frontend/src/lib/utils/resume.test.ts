@@ -141,13 +141,27 @@ describe("buildResumeCommand", () => {
   });
 
   it("generates an Antigravity CLI resume command", () => {
-    expect(buildResumeCommand("antigravity-cli", "antigravity-cli:abc-123")).toBe(
-      "agy --conversation abc-123",
-    );
-    expect(buildResumeCommand("antigravity-cli", "host~antigravity-cli:id with spaces")).toBe(
-      "agy --conversation 'id with spaces'",
-    );
+    expect(
+      buildResumeCommand("antigravity-cli", "antigravity-cli:abc-123", undefined, "/work/project"),
+    ).toBe("cd '/work/project' && agy --conversation abc-123");
+    expect(
+      buildResumeCommand(
+        "antigravity-cli",
+        "host~antigravity-cli:id with spaces",
+        undefined,
+        "/work/a'b",
+      ),
+    ).toBe(`cd '/work/a'"'"'b' && agy --conversation 'id with spaces'`);
+    expect(buildResumeCommand("antigravity-cli", "antigravity-cli:abc-123")).toBeNull();
   });
+
+  it.each(["implicit-abc", "antigravity-cli:implicit-abc", "host~antigravity-cli:implicit-abc"])(
+    "rejects implicit Antigravity session %s",
+    (id) => {
+      expect(supportsResume("antigravity-cli", id)).toBe(false);
+      expect(buildResumeCommand("antigravity-cli", id, undefined, "/work")).toBeNull();
+    },
+  );
 
   it("returns null for cursor (server-only resume)", () => {
     expect(buildResumeCommand("cursor", "cursor:chat-7")).toBeNull();

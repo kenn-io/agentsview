@@ -192,6 +192,54 @@ func TestResumeRemoteCommandOnly(t *testing.T) {
 	assert.NotContains(t, resp.Command, "~")
 }
 
+func TestAntigravityResume(t *testing.T) {
+	te := setup(t)
+	for _, id := range []string{"implicit-abc", "antigravity-cli:implicit-abc", "host~antigravity-cli:implicit-abc"} {
+		t.Run(id, func(t *testing.T) {
+			te.seedSession(t, id, "project", 1, func(s *db.Session) { s.Agent = "antigravity-cli" })
+			for _, body := range []string{`{}`, `{"command_only":true}`} {
+				w := te.post(t, "/api/v1/sessions/"+id+"/resume", body)
+				assertStatus(t, w, http.StatusBadRequest)
+			}
+		})
+	}
+	t.Run("copied command uses selected directory", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("POSIX shell command")
+		}
+		workspace := filepath.Join(t.TempDir(), "workspace's folder")
+		require.NoError(t, os.Mkdir(workspace, 0o755))
+		bin := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(bin, "agy"), []byte("#!/bin/sh\npwd\nprintf '%s\\n' \"$@\"\n"), 0o755))
+		te.seedSession(t, "antigravity-cli:abc-123", "project", 1, func(s *db.Session) { s.Agent = "antigravity-cli"; s.Cwd = workspace })
+		w := te.post(t, "/api/v1/sessions/antigravity-cli:abc-123/resume", `{"command_only":true}`)
+		assertStatus(t, w, http.StatusOK)
+		var resp struct {
+			Command string `json:"command"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+		cmd := exec.CommandContext(t.Context(), "sh", "-c", resp.Command)
+		cmd.Dir = t.TempDir()
+		cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		out, err := cmd.Output()
+		require.NoError(t, err)
+		lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+		require.Len(t, lines, 3)
+		assertSamePath(t, "working directory", lines[0], workspace)
+		assert.Equal(t, []string{"--conversation", "abc-123"}, lines[1:])
+	})
+	t.Run("remote command", func(t *testing.T) {
+		te.seedSession(t, "host~antigravity-cli:abc-456", "project", 1, func(s *db.Session) { s.Agent = "antigravity-cli"; s.Cwd = "/remote/work" })
+		w := te.post(t, "/api/v1/sessions/host~antigravity-cli:abc-456/resume", `{"command_only":true}`)
+		assertStatus(t, w, http.StatusOK)
+		var resp struct {
+			Command string `json:"command"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+		assert.Equal(t, "cd '/remote/work' && agy --conversation abc-456", resp.Command)
+	})
+}
+
 func TestResumeSession(t *testing.T) {
 	te := setup(t)
 

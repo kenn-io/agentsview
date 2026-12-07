@@ -1030,6 +1030,55 @@ describe("SessionBreadcrumb", () => {
     messages.clear();
   });
 
+  it("copies the Antigravity workspace when the backend is unavailable", async () => {
+    sessionsService.postApiV1SessionsByIdResume.mockRejectedValue(new Error("backend unavailable"));
+    const component = mount(SessionBreadcrumb, {
+      target: document.body,
+      props: {
+        session: makeSession("antigravity-cli", {
+          id: "antigravity-cli:abc",
+          cwd: "/work/project",
+        }),
+        onBack: () => {},
+      },
+    });
+    await tick();
+    document.querySelector<HTMLButtonElement>(".resume-btn")?.click();
+    await tick();
+    const copy = Array.from(document.querySelectorAll<HTMLButtonElement>(".open-menu-item")).find(
+      (button) => button.textContent?.includes("Copy command"),
+    );
+    copy?.click();
+    await vi.waitFor(() =>
+      expect(copyToClipboard).toHaveBeenCalledWith("cd '/work/project' && agy --conversation abc"),
+    );
+    await unmount(component);
+  });
+
+  it("keeps file actions for an implicit Antigravity session without resume actions", async () => {
+    sessionsService.getApiV1SessionsByIdDirectory.mockResolvedValue({ path: "/work/project" });
+    const component = mount(SessionBreadcrumb, {
+      target: document.body,
+      props: {
+        session: makeSession("antigravity-cli", {
+          id: "antigravity-cli:implicit-abc",
+          file_path: "/work/project/session.jsonl",
+        }),
+        onBack: () => {},
+      },
+    });
+    await flushPromises();
+    await tick();
+    const trigger = document.querySelector<HTMLButtonElement>(".resume-btn");
+    expect(trigger?.textContent).toContain("Open");
+    trigger?.click();
+    await tick();
+    expect(document.querySelector(".open-menu")?.textContent).toContain("Copy directory path");
+    expect(document.querySelector(".open-menu")?.textContent).not.toContain("Copy command");
+    expect(document.querySelector(".open-menu")?.textContent).not.toContain("Default terminal");
+    await unmount(component);
+  });
+
   it("omits the open/resume menu for a copied archive", async () => {
     vi.spyOn(sync, "hostSessionActionsAvailable", "get").mockReturnValue(false);
     sessionsService.getApiV1SessionsByIdDirectory.mockResolvedValue({ path: "" });

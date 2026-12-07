@@ -61,7 +61,7 @@ export class SessionOpeners {
   readonly isLocal = $derived(!this.session?.id.includes("~"));
 
   readonly canLaunch = $derived(
-    this.session ? supportsResume(this.session.agent) && this.isLocal : false,
+    this.session ? supportsResume(this.session.agent, this.session.id) && this.isLocal : false,
   );
 
   readonly codexLink = $derived(
@@ -72,7 +72,9 @@ export class SessionOpeners {
     this.session?.agent === "claude" && this.isLocal ? claudeCodeLink(this.sessionDir) : null,
   );
 
-  readonly canCopyCommand = $derived(this.session ? supportsResume(this.session.agent) : false);
+  readonly canCopyCommand = $derived(
+    this.session ? supportsResume(this.session.agent, this.session.id) : false,
+  );
 
   readonly terminalOpeners = $derived(this.openers.filter((o) => o.kind === "terminal"));
 
@@ -155,9 +157,14 @@ export class SessionOpeners {
   // could neither launch nor return one. The model comes from the session
   // the request was for, even if another session opened while it ran.
   private async copyLocalResumeCommand(session: Session) {
-    const cmd = buildResumeCommand(session.agent, session.id, {
-      model: messagesStore.resumeModelFor(session.id),
-    });
+    const cmd = buildResumeCommand(
+      session.agent,
+      session.id,
+      {
+        model: messagesStore.resumeModelFor(session.id),
+      },
+      session.cwd,
+    );
     if (cmd) {
       const ok = await copyToClipboard(cmd);
       this.showFeedback(
