@@ -103,7 +103,7 @@ func (w *queryWarmer) run(ctx context.Context) error {
 
 var ollamaWarmClient = &http.Client{}
 
-// warmOllama learns the server's retention before extending a short lifetime.
+// warmOllama checks the current expiry each tick and preserves longer retention.
 func warmOllama(ctx context.Context, endpoint, model, key string) {
 	u, err := url.Parse(endpoint)
 	if err != nil || !isLoopbackHost(u.Hostname()) || !strings.HasSuffix(strings.TrimSuffix(u.Path, "/"), "/v1") {
