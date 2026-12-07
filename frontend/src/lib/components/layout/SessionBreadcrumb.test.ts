@@ -414,6 +414,52 @@ afterEach(() => {
 });
 
 describe("SessionBreadcrumb", () => {
+  it("reports a failed session ID copy", async () => {
+    const clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    const execDescriptor = Object.getOwnPropertyDescriptor(document, "execCommand");
+    const writeText = vi.fn().mockRejectedValue(new Error("denied"));
+    const execCommand = vi.fn().mockReturnValue(false);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    Object.defineProperty(document, "execCommand", { configurable: true, value: execCommand });
+    onTestFinished(() => {
+      if (clipboardDescriptor) Object.defineProperty(navigator, "clipboard", clipboardDescriptor);
+      else Reflect.deleteProperty(navigator, "clipboard");
+      if (execDescriptor) Object.defineProperty(document, "execCommand", execDescriptor);
+      else Reflect.deleteProperty(document, "execCommand");
+    });
+    mount(SessionBreadcrumb, {
+      target: document.body,
+      props: { session: makeSession("claude"), onBack: () => {} },
+    });
+    await tick();
+    document.querySelector<HTMLButtonElement>(".session-id button")!.click();
+    await flushPromises();
+    await flushPromises();
+    expect(writeText).toHaveBeenCalledWith("123456789abcdef");
+    expect(execCommand).toHaveBeenCalledWith("copy");
+    expect(document.querySelector('.session-id [role="status"]')?.textContent).toContain(
+      "Couldn't copy",
+    );
+  });
+
+  it("copies the full session ID without its host prefix", async () => {
+    const clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    onTestFinished(() => {
+      if (clipboardDescriptor) Object.defineProperty(navigator, "clipboard", clipboardDescriptor);
+      else Reflect.deleteProperty(navigator, "clipboard");
+    });
+    mount(SessionBreadcrumb, {
+      target: document.body,
+      props: { session: makeSession("claude"), onBack: () => {} },
+    });
+    await tick();
+    document.querySelector<HTMLButtonElement>(".session-id button")!.click();
+    await flushPromises();
+    expect(writeText).toHaveBeenCalledWith("123456789abcdef");
+  });
+
   it("keeps a rejected rename for retry", async () => {
     const rename = vi
       .spyOn(sessions, "renameSession")
@@ -1212,7 +1258,7 @@ describe("SessionBreadcrumb", () => {
         ".view-trigger": "view",
         '[aria-label="Copy link to session"]': "actions",
         ".grade-badge": "grade",
-        ".session-id": "id",
+        ".session-id button": "id",
       };
       const all = Array.from(document.querySelectorAll<HTMLElement>(".session-breadcrumb button"));
       return all.flatMap((element) => {
