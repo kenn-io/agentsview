@@ -182,10 +182,11 @@ describe("SemanticSetupHelp", () => {
     configCopy.click();
     await settle();
     expect(writeText).toHaveBeenCalledWith("[vector]\nenabled = true");
-    const commandCopy = screen.getByRole("button", { name: "Copy command" });
+    const commandCopy = screen.getByRole("button", { name: "Copy command: agentsview index embeddings build" });
     await fireEvent.keyDown(commandCopy, { key: "Enter" });
     await settle();
     expect(writeText).toHaveBeenCalledWith("agentsview index embeddings build");
+    expect(text()).toContain("Copied!");
 
     unmount(component);
   });
@@ -203,13 +204,13 @@ describe("SemanticSetupHelp", () => {
     const { component } = mountHelp();
     try {
       await settle();
-      screen.getByRole("button", { name: "Copy command" }).click();
+      screen.getByRole("button", { name: "Copy command: agentsview index embeddings build" }).click();
       await settle();
       expect(writeText).toHaveBeenCalledWith("agentsview index embeddings build");
       expect(screen.getByRole("status").textContent).toBe(
-        "Couldn't copy. Select the command and copy it.",
+        "Couldn't copy",
       );
-      expect(screen.queryByRole("button", { name: "Copied" })).toBeNull();
+      expect(text()).not.toContain("Copied!");
     } finally {
       unmount(component);
       if (originalExecCommand) Object.defineProperty(document, "execCommand", originalExecCommand);
