@@ -25,6 +25,7 @@ type warmQuery struct {
 	checked   bool
 	short     bool
 	lastTouch time.Time
+	touches   uint64
 }
 
 type warmIdentity struct {
@@ -74,8 +75,11 @@ func recordEmbeddingTouch(endpoint, model string, at time.Time) {
 	defer activeQueryWarmers.Unlock()
 	for w := range activeQueryWarmers.items {
 		w.mu.Lock()
-		if current := w.current; current != nil && current.armed && current.identity.endpoint == endpoint && sameOllamaModel(current.identity.model, model) && at.After(current.lastTouch) {
-			current.lastTouch = at
+		if current := w.current; current != nil && current.armed && current.identity.endpoint == endpoint && sameOllamaModel(current.identity.model, model) {
+			current.touches++
+			if at.After(current.lastTouch) {
+				current.lastTouch = at
+			}
 		}
 		w.mu.Unlock()
 	}
@@ -235,6 +239,7 @@ func (w *queryWarmer) run(ctx context.Context) error {
 		return nil
 	}
 	identity := current.identity
+	touches := current.touches
 	w.mu.Unlock()
 
 	attempt, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -242,13 +247,13 @@ func (w *queryWarmer) run(ctx context.Context) error {
 	short, known, refreshed := warmOllama(attempt, identity.endpoint, identity.model, identity.key, func() (time.Time, bool) {
 		w.mu.Lock()
 		defer w.mu.Unlock()
-		if w.current != current || current.identity != identity || w.stopped {
+		if w.current != current || current.identity != identity || current.touches != touches || w.stopped {
 			return time.Time{}, false
 		}
 		return current.lastTouch, true
 	})
 	w.mu.Lock()
-	if known && w.current == current && current.identity == identity {
+	if known && w.current == current && current.identity == identity && current.touches == touches {
 		current.checked = true
 		current.short = short
 	}
@@ -282,7 +287,7 @@ func warmOllama(ctx context.Context, endpoint, model, key string, lastTouch func
 	if expiry == nil {
 		return true, true, time.Time{}
 	}
-	if !expiry.IsZero() && expiry.Sub(touched) < 5*time.Minute {
+	if !expiry.IsZero() && expiry.Sub(touched) < 4*time.Minute+50*time.Second {
 		return true, true, time.Time{}
 	}
 	if expiry.IsZero() || time.Until(*expiry) > queryKeepWarmInterval+30*time.Second {

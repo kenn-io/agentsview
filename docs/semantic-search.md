@@ -583,9 +583,11 @@ ollama_cpu_fallback = true
 ```
 
 After the first successful query embedding, AgentsView checks the loopback
-Ollama model right away. If Ollama keeps models for five minutes or longer,
-AgentsView checks every four minutes after that. If a check finds shorter
-retention, including `OLLAMA_KEEP_ALIVE=0s`, AgentsView leaves the setting
+Ollama model right away. If the observed retention is at least four minutes and
+50 seconds, AgentsView treats it as Ollama's default five minutes or longer and
+checks every four minutes after that. If an embedding finishes during a check,
+AgentsView keeps the previous classification and checks again later. If a check
+finds shorter retention, including `OLLAMA_KEEP_ALIVE=0s`, AgentsView leaves the setting
 unchanged and skips warm requests. Each later successful query triggers another
 check. At Ollama's default five minutes, AgentsView refreshes the loaded model
 before it expires without sending its own `keep_alive`, so the model unloads within five minutes

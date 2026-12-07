@@ -396,7 +396,8 @@ func TestQueryKeepWarmRetriesFailedInitialProbe(t *testing.T) {
 	}{
 		{"default", 5 * time.Minute, 1},
 		{"short", 4*time.Minute + 30*time.Second, 0},
-		{"just short", 5*time.Minute - time.Millisecond, 0},
+		{"just short", 4*time.Minute + 49*time.Second, 0},
+		{"threshold", 4*time.Minute + 50*time.Second, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -515,15 +516,13 @@ func TestQueryKeepWarmUsesTouchDuringProbe(t *testing.T) {
 		started, release := make(chan struct{}), make(chan struct{})
 		var releaseOnce sync.Once
 		var probes, posts atomic.Int32
-		var expiry time.Time
+		expiry := time.Now().Add(time.Hour)
 		setWarmTransport(t, func(r *http.Request) (*http.Response, error) {
 			if r.URL.Path == "/api/embed" {
 				posts.Add(1)
 				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{}`)), Header: make(http.Header)}, nil
 			}
 			switch probes.Add(1) {
-			case 1:
-				return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: io.NopCloser(strings.NewReader(`{}`)), Header: make(http.Header)}, nil
 			case 2:
 				close(started)
 				<-release
@@ -539,12 +538,19 @@ func TestQueryKeepWarmUsesTouchDuringProbe(t *testing.T) {
 		synctest.Wait()
 		time.Sleep(queryKeepWarmInterval)
 		<-started
-		_, err = query(ctx, []string{"second"})
-		require.NoError(t, err)
+		observeEmbeddingTouch(ctx, "http://127.0.0.1:11434/v1", "model-a", time.Now())
 		expiry = time.Now().Add(4*time.Minute + 30*time.Second)
 		releaseOnce.Do(func() { close(release) })
 		synctest.Wait()
 		assert.Zero(t, posts.Load())
+		warmer.mu.Lock()
+		assert.True(t, warmer.current.checked)
+		assert.False(t, warmer.current.short)
+		warmer.mu.Unlock()
+		expiry = time.Now().Add(5 * time.Minute)
+		time.Sleep(queryKeepWarmInterval)
+		synctest.Wait()
+		assert.EqualValues(t, 1, posts.Load())
 	})
 }
 
