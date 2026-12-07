@@ -688,13 +688,13 @@ func TestQueryKeepWarmDiscoversAutomaticServer(t *testing.T) {
 	select {
 	case <-probes:
 	case <-time.After(10 * time.Second):
-		t.Fatal("no warm request after query")
+		require.FailNow(t, "no warm request after query")
 	}
 	_, err = documents.ByName["automatic"].Encode(ctx, []string{"document"})
 	require.NoError(t, err)
 	select {
 	case <-probes:
 	case <-time.After(10 * time.Second):
-		t.Fatal("no warm request after document")
+		require.FailNow(t, "no warm request after document")
 	}
 }

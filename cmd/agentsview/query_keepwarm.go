@@ -121,12 +121,13 @@ func (w *queryWarmer) wrapDocumentEncoders(
 				resolved := identity
 				if managed.Endpoint != nil {
 					endpoint, endpointErr := managed.Endpoint(ctx)
-					if endpointErr != nil {
-						return vectors, err
+					if endpointErr == nil {
+						resolved.endpoint = endpoint
+						w.documentSucceeded(resolved)
 					}
-					resolved.endpoint = endpoint
+				} else {
+					w.documentSucceeded(resolved)
 				}
-				w.documentSucceeded(resolved)
 			}
 			return vectors, err
 		}
