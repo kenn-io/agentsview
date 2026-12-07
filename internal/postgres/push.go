@@ -104,15 +104,27 @@ func (s *Sync) restoreContentSearchIndexes(ctx context.Context) error {
 		return nil
 	}
 	log.Printf("pg push: building content search indexes")
-	err = withServeIndexAdvisoryLockPG(ctx, s.pg, s.schema, func(conn *sql.Conn, quotedSchema string) error {
-		return createContentSearchIndexesConcurrentPG(ctx, conn, s.schema, quotedSchema)
-	})
-	if errors.Is(err, errServeIndexLockBusy) || errors.Is(err, errPGTrgmUnavailable) || isInsufficientPrivilege(err) {
+	for {
+		err = withServeIndexAdvisoryLockPG(ctx, s.pg, s.schema, func(conn *sql.Conn, quotedSchema string) error {
+			return createContentSearchIndexesConcurrentPG(ctx, conn, s.schema, quotedSchema)
+		})
+		if !errors.Is(err, errServeIndexLockBusy) {
+			break
+		}
+		timer := time.NewTimer(2 * time.Second)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
+	if errors.Is(err, errPGTrgmUnavailable) {
 		log.Printf("pg push: content search will scan; retry the push or restart pg serve to build indexes: %v", err)
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("building content search indexes: %w", err)
+		return fmt.Errorf("building content search indexes (run pg push or pg serve as the schema owner): %w", err)
 	}
 	return nil
 }
@@ -749,9 +761,6 @@ func (s *Sync) pushWithOptions(
 	}
 
 	if len(sessions) == 0 {
-		if err := s.restoreContentSearchIndexes(ctx); err != nil {
-			return result, err
-		}
 		if err := s.savePushState(ctx, state, lastPush, cutoff, runCommitted,
 			priorFingerprints, sessionFingerprints, result.Errors,
 		); err != nil {
@@ -765,6 +774,9 @@ func (s *Sync) pushWithOptions(
 		if err := s.writePushMarker(
 			ctx, markerID, markerMachine, markerMachineAliases,
 		); err != nil {
+			return result, err
+		}
+		if err := s.restoreContentSearchIndexes(ctx); err != nil {
 			return result, err
 		}
 		if err := completeSessionAliasBackfill(ctx,
@@ -895,9 +907,6 @@ func (s *Sync) pushWithOptions(
 		}
 	}
 
-	if err := s.restoreContentSearchIndexes(ctx); err != nil {
-		return result, err
-	}
 	if err := s.savePushState(ctx, state, lastPush, cutoff,
 		append(pushed, runCommitted...), priorFingerprints, sessionFingerprints,
 		result.Errors,
@@ -916,6 +925,9 @@ func (s *Sync) pushWithOptions(
 	if err := s.writePushMarker(
 		ctx, markerID, markerMachine, markerMachineAliases,
 	); err != nil {
+		return result, err
+	}
+	if err := s.restoreContentSearchIndexes(ctx); err != nil {
 		return result, err
 	}
 	if err := completeSessionAliasBackfill(ctx,

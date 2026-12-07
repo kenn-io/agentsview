@@ -106,20 +106,46 @@ func TestPushDeferredIndexesAfterInterruption(t *testing.T) {
 }
 
 func TestPushDeferredIndexesBusyLock(t *testing.T) {
-	f, _ := newDeferredPushFixture(t)
-	s := f.sync()
-	s.schemaDone = false
-	require.NoError(t, s.EnsureSchema(t.Context()))
-	err := withServeIndexAdvisoryLockPG(t.Context(), f.pg, f.schema, func(_ *sql.Conn, _ string) error {
-		_, err := s.Push(t.Context(), false, nil)
-		return err
-	})
-	require.NoError(t, err)
-	assert.Len(t, f.sessionIDs(t), 3)
-	checkDeferredIndexes(t, f, false)
-	_, err = s.Push(t.Context(), false, nil)
-	require.NoError(t, err)
-	checkDeferredIndexes(t, f, true)
+	for _, cancelPush := range []bool{false, true} {
+		t.Run(map[bool]string{false: "release", true: "cancel"}[cancelPush], func(t *testing.T) {
+			f, _ := newDeferredPushFixture(t)
+			s := f.sync()
+			s.schemaDone = false
+			require.NoError(t, s.EnsureSchema(t.Context()))
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			done := make(chan error, 1)
+			err := withServeIndexAdvisoryLockPG(t.Context(), f.pg, f.schema, func(_ *sql.Conn, _ string) error {
+				go func() {
+					_, err := s.Push(ctx, false, nil)
+					done <- err
+				}()
+				require.Eventually(t, func() bool {
+					var saved bool
+					err := f.pg.QueryRowContext(t.Context(), `SELECT EXISTS (SELECT 1 FROM sync_metadata WHERE key LIKE 'push_marker:%')`).Scan(&saved)
+					return err == nil && saved
+				}, 10*time.Second, 100*time.Millisecond)
+				select {
+				case err := <-done:
+					t.Fatalf("push completed while maintenance held the lock: %v", err)
+				default:
+				}
+				if cancelPush {
+					cancel()
+					require.ErrorIs(t, <-done, context.Canceled)
+				}
+				return nil
+			})
+			require.NoError(t, err)
+			if cancelPush {
+				require.NoError(t, createServeTrigramIndexesPG(t.Context(), f.pg, f.schema))
+			} else {
+				require.NoError(t, <-done)
+			}
+			assert.Len(t, f.sessionIDs(t), 3)
+			checkDeferredIndexes(t, f, true)
+		})
+	}
 }
 
 func TestPushDeferredIndexesRestrictedWriter(t *testing.T) {
@@ -148,9 +174,14 @@ func TestPushDeferredIndexesRestrictedWriter(t *testing.T) {
 	t.Cleanup(func() { _ = writer.Close() })
 	s.pg = writer
 	_, err = s.Push(t.Context(), false, nil)
-	require.NoError(t, err)
+	require.ErrorContains(t, err, "building content search indexes")
+	require.True(t, isInsufficientPrivilege(err))
 	assert.Len(t, f.sessionIDs(t), 3)
 	checkDeferredIndexes(t, f, false)
+	result, err := f.sync().Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	assert.Zero(t, result.SessionsPushed)
+	checkDeferredIndexes(t, f, true)
 }
 
 func TestPushDeferredIndexesReturnsBuildFailure(t *testing.T) {
@@ -218,6 +249,7 @@ func TestPushDeferredIndexesUnavailableExtension(t *testing.T) {
 	for _, tc := range []struct{ tag, code string }{
 		{"CREATE EXTENSION", "0A000"},
 		{"CREATE EXTENSION", "58P01"},
+		{"CREATE EXTENSION", "42501"},
 		{"CREATE INDEX", "0A000"},
 	} {
 		t.Run(tc.tag+"/"+tc.code, func(t *testing.T) {
@@ -236,13 +268,26 @@ func TestPushDeferredIndexesUnavailableExtension(t *testing.T) {
 				require.NoError(t, err)
 			}
 			_, err := s.Push(t.Context(), false, nil)
-			if tc.tag == "CREATE EXTENSION" {
+			if tc.tag == "CREATE EXTENSION" && tc.code != "42501" {
 				require.NoError(t, err)
-				assert.Len(t, f.sessionIDs(t), 3)
 			} else {
 				require.ErrorContains(t, err, "building content search indexes")
 			}
+			assert.Len(t, f.sessionIDs(t), 3)
 			checkDeferredIndexes(t, f, false)
 		})
 	}
+}
+
+func TestPushDeferredIndexesCockroachSchema(t *testing.T) {
+	server, _ := testPGServer(t)
+	if !server.cockroach {
+		t.Skip("CockroachDB required")
+	}
+	f, _ := newDeferredPushFixture(t)
+	s := f.sync()
+	s.schemaDone = false
+	_, err := s.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	assert.Len(t, f.sessionIDs(t), 3)
 }

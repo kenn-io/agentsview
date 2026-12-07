@@ -1324,11 +1324,17 @@ func ensureSchemaPG(
 	step = time.Now()
 	deferIndexes := false
 	if deferContentIndexes {
-		hasRows, err := pgTableHasRows(ctx, db, "messages")
+		version, err := sessionVersionColumnPG(ctx, db)
 		if err != nil {
 			return false, err
 		}
-		deferIndexes = !hasRows
+		if version != "crdb_internal_mvcc_timestamp" {
+			hasRows, err := pgTableHasRows(ctx, db, "messages")
+			if err != nil {
+				return false, err
+			}
+			deferIndexes = !hasRows
+		}
 	}
 	if !deferIndexes {
 		if err := createContentSearchIndexesPG(ctx, db); err != nil {
