@@ -1,0 +1,65 @@
+package secrets
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestRedactKeepsRepositoryReferences(t *testing.T) {
+	for _, text := range []string{
+		"origin\tgit@example.invalid:octo-org-20261207/sample-service.git (fetch)",
+		"git clone git@example.invalid:octo-org-20261207/sample-service",
+		"GH_REPO=octo-org-20261207/sample-service",
+		"repository: octo-org-20261207/sample-service",
+		`nameWithOwner = "octo-org-20261207/sample-service"`,
+	} {
+		require.NotEmpty(t, scanRaw(text),
+			"precondition: the candidate rule reads %q as an assignment", text)
+		assert.Equal(t, text, Redact(text))
+	}
+}
+
+func TestRedactKeepsHashesNamedByTheirKey(t *testing.T) {
+	const hexDigits = "0123456789abcdef"
+	sha256 := fakeSecret(14, 64, hexDigits)
+	for _, text := range []string{
+		"registry.invalid/app@sha256:" + sha256,
+		"sha1: " + fakeSecret(15, 40, hexDigits),
+		"md5=" + fakeSecret(17, 32, hexDigits),
+	} {
+		require.NotEmpty(t, scanRaw(text),
+			"precondition: the candidate rule reads %q as an assignment", text)
+		assert.Equal(t, text, Redact(text))
+	}
+	for _, text := range []string{
+		"signing_key=" + sha256,
+		"token_sha256=" + sha256,
+		"image_sha256=" + sha256,
+		"password_md5=" + fakeSecret(17, 32, hexDigits),
+		"sha256:" + sha256[:60],
+		"sha256:" + fakeSecret(16, 64, testAlnum),
+	} {
+		assert.NotEqual(t, text, Redact(text), "Redact should still mask %q", text)
+	}
+}
+
+// TestRedactStillMasksSecretsShapedLikeRepositoryPaths holds the exemption to
+// its context: base64 has "/" in its alphabet, so a secret can look like
+// "owner/name", and only the key or a ".git" ending says which it is.
+func TestRedactStillMasksSecretsShapedLikeRepositoryPaths(t *testing.T) {
+	value := fakeSecret(9, 14, testAlnum) + "/" + fakeSecret(10, 24, testAlnum)
+	for _, text := range []string{
+		"REPO_TOKEN=" + value,
+		"DEPLOY_TOKEN_REPO=octo-org-20261207/" + fakeSecret(18, 16, testAlnum),
+		"api_key=" + value + ".git",
+		"alice@example.invalid:" + value,
+		"deploy_key: " + value,
+		"password=" + value + ".github",
+		"GH_REPO=" + fakeSecret(11, 14, testAlnum) + "/" + fakeSecret(12, 10, testAlnum) + "+" + fakeSecret(13, 10, testAlnum),
+	} {
+		got := Redact(text)
+		assert.NotEqual(t, text, got, "Redact should still mask %q", text)
+	}
+}

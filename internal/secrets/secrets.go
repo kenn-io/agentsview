@@ -220,7 +220,8 @@ func Redact(text string) string {
 // mask covers those secrets too. Scan does not, so findings are unchanged.
 //
 // Both scans also run maskOnlyRules, the shapes Redact masks and Scan does not
-// report.
+// report, and a candidate the context shows to be a public reference is dropped
+// (benignReference): an asset path, a repository, a hash named by its key.
 func maskableSpans(text string) []Match {
 	raw := scanMaskable(text)
 	if shadow, ok := unescapeWhitespace(text); ok {
@@ -234,7 +235,7 @@ func maskableSpans(text string) []Match {
 	}
 	kept := raw[:0]
 	for _, m := range raw {
-		if !isAssetReferencePath(text, m) {
+		if !benignReference(text, m) {
 			kept = append(kept, m)
 		}
 	}
