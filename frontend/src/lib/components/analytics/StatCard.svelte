@@ -91,7 +91,7 @@
   /* A card is large, so it takes a lighter step than the small selected
      segments, but light still needs a visible tint: the plain surface
      matched every neighbouring card. */
-  :global(:root) {
+  :global(:root:not(.dark)) {
     --stat-card-selected-bg: color-mix(in srgb, var(--text-primary) 6%, var(--bg-surface));
   }
 
