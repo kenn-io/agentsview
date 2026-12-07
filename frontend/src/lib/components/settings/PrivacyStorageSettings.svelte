@@ -51,21 +51,11 @@
     return v.slice(0, 1).toUpperCase() + v.slice(1).toLowerCase();
   }
 
-  // Each saved category under its normalized name, mapped to the first
-  // spelling saved for it. Save writes that spelling back, and unknown
-  // categories keep it as their label.
-  const savedSpelling = $derived.by(() => {
-    const out = new Map<string, string>();
-    for (const raw of settings.resultContentBlockedCategories) {
-      const value = normalizeCategory(raw);
-      if (value && !out.has(value)) out.set(value, raw.trim());
-    }
-    return out;
-  });
-
   const saved: Draft = $derived({
     content: settings.archiveContent,
-    blocked: [...savedSpelling.keys()],
+    blocked: [...new Set(settings.resultContentBlockedCategories.map(normalizeCategory))].filter(
+      Boolean,
+    ),
     mode: settings.syncIncludeCwdPrefixes.length > 0 ? "chosen" : "all",
     folders: settings.syncIncludeCwdPrefixes,
     newFolder: "",
@@ -117,7 +107,7 @@
   const extraCategories = $derived(
     [...new Set([...saved.blocked, ...shown.blocked])]
       .filter((value) => !CATEGORIES.some((c) => c.value === value))
-      .map((value) => ({ value, label: savedSpelling.get(value) ?? value })),
+      .map((value) => ({ value, label: value })),
   );
 
   const notes = $derived.by(() => {
@@ -131,7 +121,7 @@
     } else if (to > from) {
       out.push(m.settings_privacy_content_wider());
     }
-    if (saved.content === "full" && shown.content === "full") {
+    if (shown.content === "full") {
       if (shown.blocked.some((c) => !saved.blocked.includes(c)))
         out.push(m.settings_privacy_categories_added());
       if (saved.blocked.some((c) => !shown.blocked.includes(c)))
@@ -179,7 +169,7 @@
     const patch: Parameters<typeof settings.save>[0] = {};
     if (shown.content !== saved.content) patch.archive_content = shown.content;
     if (!sameSet(shown.blocked, saved.blocked))
-      patch.result_content_blocked_categories = shown.blocked.map((c) => savedSpelling.get(c) ?? c);
+      patch.result_content_blocked_categories = shown.blocked;
     if (!sameSet(draftFolders, savedFolders)) patch.sync_include_cwd_prefixes = draftFolders;
     error = null;
     if (await settings.save(patch)) {

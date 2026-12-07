@@ -233,14 +233,9 @@ class SettingsStore {
     this.syncInterval = data.sync_interval ?? "";
     this.backgroundSyncInterval = data.background_sync_interval ?? "";
     this.syncIdleAfter = data.sync_idle_after ?? "";
-    // A response without the field, including every fixture that predates
-    // it, reads as the default keep policy instead of failing the load.
-    this.archiveContent = data.archive_content ?? "full";
-    this.syncIncludeCwdPrefixes = data.sync_include_cwd_prefixes ?? [];
-    this.resultContentBlockedCategories = data.result_content_blocked_categories ?? [
-      "Read",
-      "Glob",
-    ];
+    this.archiveContent = data.archive_content;
+    this.syncIncludeCwdPrefixes = data.sync_include_cwd_prefixes;
+    this.resultContentBlockedCategories = data.result_content_blocked_categories;
     this.toolResultImages =
       data.tool_result_images === "drop" || data.tool_result_images === "offload"
         ? data.tool_result_images
