@@ -427,12 +427,12 @@ func TestPiRawCaptureOversizedHeaderCustody(t *testing.T) {
 
 // The structural parent of a nested child is captured with it, once, under the
 // spelling the filesystem verifies. A reference whose spelling differs from the
-// structural parent only by letter case ships the structural entry whether the
-// filesystem verifies one directory entry or the reference names nothing, so
-// replay never has to guess between them; a parent present only under the
-// reference's spelling stays as is. Every row keeps the filesystem precondition
-// it needs and skips without it, so each polarity runs on the platforms that
-// have it.
+// structural parent only by letter case keeps the first verified spelling in
+// the manifest. Replay can resolve a generated structural lookup only through
+// an entry it captured under that spelling or an explicit client alias. A
+// parent present only under the reference's spelling stays as is. Every row
+// keeps the filesystem precondition it needs and skips without it, so each
+// polarity runs on the platforms that have it.
 func TestPiRawCaptureStructuralParent(t *testing.T) {
 	t.Run("implicit structural parent", func(t *testing.T) {
 		for _, tc := range []struct {
@@ -478,7 +478,7 @@ func TestPiRawCaptureStructuralParent(t *testing.T) {
 					caseSensitive bool
 					want          string
 				}{
-					{"verified case-insensitive alias", "parent.jsonl", false, "project/parent.jsonl"},
+					{"verified case-insensitive alias", "parent.jsonl", false, "project/Parent.jsonl"},
 					{"missing reference on a case-sensitive filesystem", "parent.jsonl", true, "project/parent.jsonl"},
 					{"explicit parent only on a case-sensitive filesystem", "Parent.jsonl", true, "project/Parent.jsonl"},
 				} {
@@ -502,7 +502,11 @@ func TestPiRawCaptureStructuralParent(t *testing.T) {
 						}
 						plan, paths := planPiRawCapture(t, agent, []string{root}, child)
 						assert.Empty(t, plan.RootAliases)
-						assert.ElementsMatch(t, []string{tc.want, childRel}, paths)
+						want := tc.want
+						if tc.name == "verified case-insensitive alias" && agent == AgentOMP {
+							want = "project/parent.jsonl"
+						}
+						assert.ElementsMatch(t, []string{want, childRel}, paths)
 					})
 				}
 			})

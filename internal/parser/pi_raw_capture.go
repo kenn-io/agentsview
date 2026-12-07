@@ -473,14 +473,10 @@ func (p *piProvider) PlanRawCapture(ctx context.Context, source SourceRef) (RawC
 		}
 		if !seen[logical] {
 			if duplicate >= 0 {
-				// Keep one manifest entry for the physical file. Prefer the
-				// structural spelling so hosted replay can resolve it without
-				// folding case-sensitive client paths.
+				// Keep the first manifest spelling. It is the path the local
+				// lineage lookup proved, and replay must preserve it when a
+				// generated structural lookup finds the same physical file.
 				seen[logical] = true
-				if logical == structuralParentLogical && plan.Entries[duplicate].Path != structuralParentLogical {
-					plan.Entries[duplicate].Path = structuralParentLogical
-					capturedFiles[duplicate].path = structuralParentLogical
-				}
 			} else {
 				seen[logical] = true
 				// The manifest name is the lexical path replay resolves a stored
