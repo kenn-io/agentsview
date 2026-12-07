@@ -148,11 +148,16 @@ App-level glue that remains local:
 
 The app also loads kit-ui's named themes (`themes.css`). They stay off unless
 kit-ui's theme store puts `data-kit-theme` on `<html>`, so the default look is
-kit-ui's default pair. Under a named theme, `frontend/src/app.css` keeps the
-app's teal, which stays apart from cyan, and, under quiet, the bundled Inter and
+kit-ui's default pair. App-level base-token retuning in `frontend/src/app.css`
+lives in `@layer kit.app` (scoped by mode so light overrides cannot leak into
+dark mode), letting an embedding host's `@layer kit.host` theme override base
+tokens cleanly while unlayered rules (high contrast, named themes, user
+appearance settings) still win. Under a named theme, `frontend/src/app.css`
+keeps the app's teal, which stays apart from cyan, and, under the workspace
+themes (`quiet`, `slate`, `manila`, `evergreen`), keeps the bundled Inter and
 JetBrains Mono faces. The app's solid selection colors apply only to the default
 look; named themes bring their own. `e2e/appearance-a11y.spec.ts` checks both
-looks.
+looks and host-supplied themes.
 
 Relative date ranges follow kit-ui semantics: "Last N days" spans N calendar
 days inclusive of today. `presetRange()` (dateRangeSelector.ts) and
