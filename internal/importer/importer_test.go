@@ -2257,26 +2257,52 @@ func TestImportClaudeAIToolChatReimportSkipsUnchanged(t *testing.T) {
 }
 
 // A call's result that arrives with no change to the chat's text or
-// updated_at is still stored.
+// updated_at is still stored, then an identical re-import is skipped. Under
+// the transcripts policy the result text is dropped but its length and
+// status are kept, and an errored result may have no text at all.
 func TestImportClaudeAIStoresLateToolResult(t *testing.T) {
-	d := testDB(t)
-	ctx := t.Context()
-	const id = "claude-ai:agentic-chat"
-	_, err := ImportClaudeAI(ctx, d, strings.NewReader(claudeAIToolChatExport("pending")), nil)
-	require.NoError(t, err)
-	before, err := d.GetAllMessages(ctx, id)
-	require.NoError(t, err)
-	require.Len(t, before, 2)
-	require.Len(t, before[1].ToolCalls, 1)
-	require.Empty(t, before[1].ToolCalls[0].ResultContent)
+	for _, tt := range []struct {
+		name       string
+		archive    config.ArchiveContent
+		result     string
+		wantText   string
+		wantLength int
+	}{
+		{name: "full", archive: config.ArchiveContentFull, result: "No such file", wantText: "No such file", wantLength: 12},
+		{name: "transcripts", archive: config.ArchiveContentTranscripts, result: "No such file", wantLength: 12},
+		{name: "empty error", archive: config.ArchiveContentFull, result: ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			d := testDB(t)
+			d.SetArchiveContent(tt.archive)
+			ctx := t.Context()
+			const id = "claude-ai:agentic-chat"
+			_, err := ImportClaudeAI(ctx, d, strings.NewReader(claudeAIToolChatExport("pending")), nil)
+			require.NoError(t, err)
+			before, err := d.GetAllMessages(ctx, id)
+			require.NoError(t, err)
+			require.Len(t, before, 2)
+			require.Len(t, before[1].ToolCalls, 1)
+			require.Empty(t, before[1].ToolCalls[0].ResultEvents)
 
-	stats, err := ImportClaudeAI(ctx, d, strings.NewReader(claudeAIToolChatExport("result")), nil)
-	require.NoError(t, err)
-	assert.Equal(t, 1, stats.Updated)
-	after, err := d.GetAllMessages(ctx, id)
-	require.NoError(t, err)
-	require.Len(t, after, 2)
-	assert.Equal(t, before[1].Content, after[1].Content)
-	require.Len(t, after[1].ToolCalls, 1)
-	assert.Equal(t, "No such file", after[1].ToolCalls[0].ResultContent)
+			export := strings.Replace(claudeAIToolChatExport("result"), "No such file", tt.result, 1)
+			stats, err := ImportClaudeAI(ctx, d, strings.NewReader(export), nil)
+			require.NoError(t, err)
+			assert.Equal(t, 1, stats.Updated)
+			after, err := d.GetAllMessages(ctx, id)
+			require.NoError(t, err)
+			require.Len(t, after, 2)
+			assert.Equal(t, before[1].Content, after[1].Content)
+			require.Len(t, after[1].ToolCalls, 1)
+			call := after[1].ToolCalls[0]
+			assert.Equal(t, tt.wantText, call.ResultContent)
+			assert.Equal(t, tt.wantLength, call.ResultContentLength)
+			require.Len(t, call.ResultEvents, 1)
+			assert.Equal(t, "errored", call.ResultEvents[0].Status)
+
+			stats, err = ImportClaudeAI(ctx, d, strings.NewReader(export), nil)
+			require.NoError(t, err)
+			assert.Equal(t, 1, stats.Skipped)
+		})
+	}
 }
