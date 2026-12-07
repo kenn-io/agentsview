@@ -243,7 +243,8 @@ type mirrorDoc struct {
 // each doc_key's mirror row in one query, anchors run hits to a member
 // ordinal, and computes a snippet by re-splitting content. Hits whose
 // doc_key vanished or changed since its vector was indexed are dropped,
-// since the search itself still succeeded.
+// since the search itself still succeeded. The count includes every fetched
+// candidate, including those dropped during hydration.
 func (ix *Index) hydrateHits(ctx context.Context, hits []kitvec.Hit[string]) ([]Hit, int, error) {
 	if len(hits) == 0 {
 		return nil, 0, nil
@@ -257,12 +258,11 @@ func (ix *Index) hydrateHits(ctx context.Context, hits []kitvec.Hit[string]) ([]
 	if err != nil {
 		return nil, 0, err
 	}
+	count := len(hits)
 	fresh := hits[:0]
-	count := 0
 	for _, h := range hits {
 		doc, ok := docs[h.Doc]
 		if ok && h.Revision == doc.revision {
-			count++
 			if doc.ordinal >= 0 {
 				fresh = append(fresh, h)
 			}

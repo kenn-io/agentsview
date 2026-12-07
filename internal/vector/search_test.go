@@ -435,7 +435,15 @@ func TestHydrateHitsRequiresMatchingRevision(t *testing.T) {
 	hits, count, err := ix.hydrateHits(t.Context(), []kitvec.Hit[string]{{Doc: "u1", Revision: "old"}})
 	require.NoError(t, err)
 	require.Empty(t, hits)
-	require.Zero(t, count)
+	assert.Equal(t, 1, count, "a changed document still occupies a candidate slot")
+}
+
+func TestHydrateHitsCountsMissingDocuments(t *testing.T) {
+	ix := openTestIndex(t)
+	hits, count, err := ix.hydrateHits(t.Context(), []kitvec.Hit[string]{{Doc: "missing", Revision: "old"}})
+	require.NoError(t, err)
+	require.Empty(t, hits)
+	assert.Equal(t, 1, count, "a missing document still occupies a candidate slot")
 }
 
 // TestHydrateHitsAnchorsRunChunks pins the full hydrate path for a run
