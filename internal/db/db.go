@@ -2742,18 +2742,12 @@ func checkReadOnlySchemaCompatibility(ctx context.Context, conn *sql.DB) error {
 			return &SchemaUpgradeRequiredError{Index: index}
 		}
 	}
-	version, _, err := readUserVersion(ctx, conn)
+	ready, err := sessionPRLinksIndexReady(ctx, conn)
 	if err != nil {
-		return err
+		return fmt.Errorf("checking session PR link index: %w", err)
 	}
-	if version < sessionPRLinksDataVersion {
-		var ready bool
-		if err := conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM stats WHERE key = ? AND value = 1)`, sessionPRLinksReadyKey).Scan(&ready); err != nil {
-			return fmt.Errorf("checking session PR link index: %w", err)
-		}
-		if !ready {
-			return &SchemaUpgradeRequiredError{DataVersion: sessionPRLinksDataVersion}
-		}
+	if !ready {
+		return &SchemaUpgradeRequiredError{DataVersion: sessionPRLinksDataVersion}
 	}
 	return nil
 }
@@ -3685,8 +3679,8 @@ func applySchemaColumnMigrations(ctx context.Context, w *writerHandle, progress 
 	); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, sessionPRLinksTriggersSQL); err != nil {
-		return fmt.Errorf("installing session PR link triggers: %w", err)
+	if err := installSessionPRLinksTriggersTx(ctx, tx); err != nil {
+		return err
 	}
 	if _, err := tx.ExecContext(ctx, trendsGenerationSchemaSQL); err != nil {
 		return fmt.Errorf("installing trends generation triggers: %w", err)

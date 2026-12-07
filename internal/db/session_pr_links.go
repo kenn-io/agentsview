@@ -46,12 +46,39 @@ CREATE TRIGGER IF NOT EXISTS session_pr_links_delete AFTER DELETE ON sessions BE
 END;
 `
 
-func backfillSessionPRLinksTx(ctx context.Context, tx *sql.Tx) error {
-	version, _, err := readUserVersion(ctx, tx)
+func sessionPRLinksIndexReady(ctx context.Context, conn interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}) (bool, error) {
+	var ready bool
+	err := conn.QueryRowContext(ctx, `SELECT
+		EXISTS(SELECT 1 FROM stats WHERE key = ? AND value = 1)
+		AND (SELECT count(*) FROM sqlite_master WHERE type = 'trigger'
+			AND name IN ('session_pr_links_insert', 'session_pr_links_update', 'session_pr_links_delete')) = 3`, sessionPRLinksReadyKey).Scan(&ready)
+	return ready, err
+}
+
+func installSessionPRLinksTriggersTx(ctx context.Context, tx *sql.Tx) error {
+	ready, err := sessionPRLinksIndexReady(ctx, tx)
 	if err != nil {
-		return err
+		return fmt.Errorf("checking session PR link index: %w", err)
 	}
-	if version >= sessionPRLinksDataVersion {
+	if !ready {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM stats WHERE key = ?`, sessionPRLinksReadyKey); err != nil {
+			return fmt.Errorf("invalidating session PR link index: %w", err)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, sessionPRLinksTriggersSQL); err != nil {
+		return fmt.Errorf("installing session PR link triggers: %w", err)
+	}
+	return nil
+}
+
+func backfillSessionPRLinksTx(ctx context.Context, tx *sql.Tx) error {
+	ready, err := sessionPRLinksIndexReady(ctx, tx)
+	if err != nil {
+		return fmt.Errorf("checking session PR link index: %w", err)
+	}
+	if ready {
 		return nil
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM session_pr_links;

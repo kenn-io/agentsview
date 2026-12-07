@@ -260,6 +260,11 @@ func TestSessionPRLinksUpgrade(t *testing.T) {
 	_, err = OpenReadOnly(t.Context(), path)
 	require.Error(t, err)
 	assert.True(t, IsSchemaUpgradeRequired(err))
+	// Trigger installation and backfill use separate transactions.
+	execRawSQLite(t, path, sessionPRLinksTriggersSQL)
+	_, err = OpenReadOnly(t.Context(), path)
+	require.Error(t, err)
+	assert.True(t, IsSchemaUpgradeRequired(err))
 	migrated, err := Open(t.Context(), path)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, migrated.Close()) })
@@ -325,6 +330,66 @@ func TestFreshIsolatedSessionPRLinks(t *testing.T) {
 	var count int
 	require.NoError(t, d.getReader().QueryRowContext(t.Context(), `SELECT count(*) FROM session_pr_links WHERE session_id = 'worker'`).Scan(&count))
 	assert.Zero(t, count)
+}
+
+func TestSessionPRLinksRepairMissingTriggers(t *testing.T) {
+	for _, version := range []int{129, 211} {
+		for _, tc := range []struct {
+			name, change   string
+			want12, want13 []string
+		}{
+			{"insert", `INSERT INTO sessions(id, project, message_count, user_message_count, pr_links) VALUES ('new-worker', 'proj', 1, 2, '[{"host":"github.com","repository":"owner/repo","number":12}]')`, []string{"worker", "new-worker"}, []string{}},
+			{"update", `UPDATE sessions SET pr_links = '[{"host":"github.com","repository":"owner/repo","number":13}]' WHERE id = 'worker'`, []string{}, []string{"worker"}},
+			{"delete", `DELETE FROM sessions WHERE id = 'worker'`, []string{}, []string{}},
+		} {
+			t.Run(fmt.Sprintf("version-%d/%s", version, tc.name), func(t *testing.T) {
+				path := filepath.Join(t.TempDir(), "archive.db")
+				d := testDBAtPath(t, path, "pr-links-trigger-repair")
+				insertSession(t, d, "worker", "proj", func(s *Session) {
+					s.PRLinks = []PRLink{{Host: "github.com", Repository: "owner/repo", Number: 12}}
+				})
+				require.NoError(t, d.Close())
+				execRawSQLite(t, path, fmt.Sprintf(`PRAGMA user_version = %d;
+					CREATE TABLE pr_index_writes (n INTEGER NOT NULL);
+					INSERT INTO pr_index_writes VALUES (0);
+					CREATE TRIGGER pr_index_insert AFTER INSERT ON session_pr_links BEGIN UPDATE pr_index_writes SET n = n + 1; END;
+					CREATE TRIGGER pr_index_delete AFTER DELETE ON session_pr_links BEGIN UPDATE pr_index_writes SET n = n + 1; END;`, version))
+				reopened, err := Open(t.Context(), path)
+				require.NoError(t, err)
+				var writes int
+				require.NoError(t, reopened.getReader().QueryRowContext(t.Context(), `SELECT n FROM pr_index_writes`).Scan(&writes))
+				assert.Zero(t, writes, "a ready index needs no backfill on reopen")
+				require.NoError(t, reopened.Close())
+				execRawSQLite(t, path, `DROP TRIGGER session_pr_links_`+tc.name+`; `+tc.change)
+				_, err = OpenReadOnly(t.Context(), path)
+				require.Error(t, err)
+				assert.True(t, IsSchemaUpgradeRequired(err))
+				if version == 211 && tc.name == "update" {
+					conn, err := sql.Open("sqlite3", path)
+					require.NoError(t, err)
+					tx, err := conn.BeginTx(t.Context(), nil)
+					require.NoError(t, err)
+					require.NoError(t, installSessionPRLinksTriggersTx(t.Context(), tx))
+					require.NoError(t, tx.Commit())
+					require.NoError(t, conn.Close())
+					_, err = OpenReadOnly(t.Context(), path)
+					require.Error(t, err)
+					assert.True(t, IsSchemaUpgradeRequired(err))
+				}
+				repaired, err := Open(t.Context(), path)
+				require.NoError(t, err)
+				t.Cleanup(func() { require.NoError(t, repaired.Close()) })
+				pr12, err := ParsePRFilter("owner/repo#12")
+				require.NoError(t, err)
+				pr13, err := ParsePRFilter("owner/repo#13")
+				require.NoError(t, err)
+				assert.ElementsMatch(t, tc.want12, listSortedIDs(t, repaired, SessionFilter{PR: pr12}))
+				assert.ElementsMatch(t, tc.want13, listSortedIDs(t, repaired, SessionFilter{PR: pr13}))
+				require.NoError(t, repaired.getReader().QueryRowContext(t.Context(), `SELECT n FROM pr_index_writes`).Scan(&writes))
+				assert.Positive(t, writes, "repair rebuilds the index")
+			})
+		}
+	}
 }
 
 func TestPermanentDeletionRemovesOnlyStoredSessionAnnotations(t *testing.T) {
