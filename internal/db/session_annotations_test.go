@@ -50,6 +50,12 @@ func TestSessionPRLinksRoundTripAndFilter(t *testing.T) {
 	insertSession(t, d, "other-host", "proj", func(s *Session) {
 		s.PRLinks = []PRLink{{URL: "https://gitlab.com/owner/repo/-/merge_requests/12", Host: "gitlab.com", Repository: "owner/repo", Number: 12}}
 	})
+	insertSession(t, d, "special", "proj", func(s *Session) {
+		s.PRLinks = []PRLink{{Host: "github.com", Repository: `owner/a%_\b`, Number: 120}}
+	})
+	insertSession(t, d, "wildcards", "proj", func(s *Session) {
+		s.PRLinks = []PRLink{{Host: "github.com", Repository: "owner/a%_b", Number: 120}}
+	})
 
 	got, err := d.GetSession(t.Context(), "with-prs")
 	require.NoError(t, err)
@@ -76,6 +82,10 @@ func TestSessionPRLinksRoundTripAndFilter(t *testing.T) {
 		{filter: "forge.example::owner/repo#12", want: []string{}},
 		{filter: "github.com::owner/repo#3", want: []string{}},
 		{filter: "owner/repo#13", want: []string{}},
+		{filter: "owner/repo#120", want: []string{}},
+		{filter: `owner/a%_\b#120`, want: []string{"special"}},
+		{filter: "owner/a%_b#120", want: []string{"wildcards"}},
+		{filter: "owner/axxqb#120", want: []string{}},
 
 		{filter: "owner/missing", want: []string{}},
 	}
@@ -92,6 +102,22 @@ func TestSessionPRLinksRoundTripAndFilter(t *testing.T) {
 	got, err = d.GetSession(t.Context(), "with-prs")
 	require.NoError(t, err)
 	assert.Empty(t, got.PRLinks)
+	pr, err := ParsePRFilter("owner/repo#12")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"other-host"}, listSortedIDs(t, d, SessionFilter{PR: pr}))
+}
+
+func TestSessionPRLinksFilterPreservesNumberTypes(t *testing.T) {
+	d := testDB(t)
+	insertSession(t, d, "text-number", "proj")
+	insertSession(t, d, "real-number", "proj")
+	_, err := d.getWriter().ExecContext(t.Context(), `UPDATE sessions SET pr_links = '[{"repository":"owner/repo","number":"12"}]' WHERE id = 'text-number'`)
+	require.NoError(t, err)
+	_, err = d.getWriter().ExecContext(t.Context(), `UPDATE sessions SET pr_links = '[{"repository":"owner/repo","number":12.0}]' WHERE id = 'real-number'`)
+	require.NoError(t, err)
+	pr, err := ParsePRFilter("owner/repo#12")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"real-number"}, listSortedIDs(t, d, SessionFilter{PR: pr}))
 }
 
 func TestSessionLabelsLifecycle(t *testing.T) {
@@ -204,6 +230,57 @@ func TestMalformedStoredPRLinksPreserveSessionReads(t *testing.T) {
 	links, err := d.GetSessionPRLinkURLs(t.Context(), "worker")
 	require.NoError(t, err)
 	assert.Empty(t, links)
+	pr, err := ParsePRFilter("owner/repo#12")
+	require.NoError(t, err)
+	assert.Empty(t, listSortedIDs(t, d, SessionFilter{PR: pr}))
+	for _, raw := range []string{`{"repository":"owner/repo","number":12}`, `["plain text"]`, `null`} {
+		_, err := d.getWriter().ExecContext(t.Context(), "UPDATE sessions SET pr_links = ? WHERE id = 'worker'", raw)
+		require.NoError(t, err)
+		assert.Empty(t, listSortedIDs(t, d, SessionFilter{PR: pr}))
+	}
+}
+
+func TestSessionPRLinksUpgrade(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "archive.db")
+	d := testDBAtPath(t, path, "pr-links-upgrade")
+	insertSession(t, d, "worker", "proj", func(s *Session) {
+		s.PRLinks = []PRLink{{Host: "github.com", Repository: "owner/repo", Number: 12}}
+	})
+	insertSession(t, d, "malformed", "proj")
+	_, err := d.getWriter().ExecContext(t.Context(), `UPDATE sessions SET pr_links = '["plain text"]' WHERE id = 'malformed'`)
+	require.NoError(t, err)
+	require.NoError(t, d.Close())
+	execRawSQLite(t, path, `DROP TRIGGER session_pr_links_insert; DROP TRIGGER session_pr_links_update; DROP TRIGGER session_pr_links_delete; DROP TABLE session_pr_links; PRAGMA user_version = 210`)
+	_, err = OpenReadOnly(t.Context(), path)
+	require.Error(t, err)
+	assert.True(t, IsSchemaUpgradeRequired(err))
+	// A failed writable open may have created the table before backfilling it.
+	execRawSQLite(t, path, `CREATE TABLE session_pr_links(session_id TEXT NOT NULL, host, repository, number)`)
+	_, err = OpenReadOnly(t.Context(), path)
+	require.Error(t, err)
+	assert.True(t, IsSchemaUpgradeRequired(err))
+	migrated, err := Open(t.Context(), path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, migrated.Close()) })
+	pr, err := ParsePRFilter("owner/repo#12")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"worker"}, listSortedIDs(t, migrated, SessionFilter{PR: pr}))
+}
+
+func TestSessionPRLinksDuringFullRebuild(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "archive.db")
+	d := testDBAtPath(t, path, "pr-links-rebuild")
+	insertSession(t, d, "worker", "proj", func(s *Session) {
+		s.PRLinks = []PRLink{{Host: "github.com", Repository: "owner/repo", Number: 12}}
+	})
+	require.NoError(t, d.Close())
+	execRawSQLite(t, path, `DROP TRIGGER session_pr_links_insert; DROP TRIGGER session_pr_links_update; DROP TRIGGER session_pr_links_delete; DROP TABLE session_pr_links; PRAGMA user_version = 129`)
+	stale, err := Open(t.Context(), path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, stale.Close()) })
+	pr, err := ParsePRFilter("owner/repo#12")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"worker"}, listSortedIDs(t, stale, SessionFilter{PR: pr}))
 }
 
 func TestPermanentDeletionRemovesOnlyStoredSessionAnnotations(t *testing.T) {
@@ -211,7 +288,9 @@ func TestPermanentDeletionRemovesOnlyStoredSessionAnnotations(t *testing.T) {
 		t.Run(action, func(t *testing.T) {
 			d := testDB(t)
 			ctx := t.Context()
-			insertSession(t, d, "worker", "proj")
+			insertSession(t, d, "worker", "proj", func(s *Session) {
+				s.PRLinks = []PRLink{{Host: "github.com", Repository: "owner/repo", Number: 12}}
+			})
 			insertSession(t, d, "manager", "proj")
 			for _, id := range []string{"worker", "pending"} {
 				_, err := d.SetSessionLabels(ctx, id, []string{"nightly"})
@@ -249,6 +328,9 @@ func TestPermanentDeletionRemovesOnlyStoredSessionAnnotations(t *testing.T) {
 				require.NoError(t, d.getReader().QueryRowContext(ctx, "SELECT group_concat(session_id) FROM "+table).Scan(&ids))
 				assert.Equal(t, "pending", ids)
 			}
+			var remaining int
+			require.NoError(t, d.getReader().QueryRowContext(ctx, "SELECT count(*) FROM session_pr_links WHERE session_id = 'worker'").Scan(&remaining))
+			assert.Zero(t, remaining)
 		})
 	}
 }

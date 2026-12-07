@@ -19,6 +19,47 @@ import (
 // user prompt.
 type PRLink = parser.PRLink
 
+const sessionPRLinksDataVersion = 211
+
+// Install these after column migrations, since old archives may lack pr_links.
+const sessionPRLinksTriggersSQL = `
+CREATE TRIGGER IF NOT EXISTS session_pr_links_insert AFTER INSERT ON sessions BEGIN
+    INSERT INTO session_pr_links(session_id, host, repository, number)
+    SELECT NEW.id, lower(json_extract(value, '$.host')), lower(json_extract(value, '$.repository')), json_extract(value, '$.number')
+    FROM json_each(CASE WHEN json_valid(NEW.pr_links) THEN CASE WHEN json_type(NEW.pr_links) = 'array' THEN NEW.pr_links ELSE '[]' END ELSE '[]' END)
+    WHERE type = 'object';
+END;
+CREATE TRIGGER IF NOT EXISTS session_pr_links_update AFTER UPDATE OF pr_links ON sessions
+WHEN OLD.pr_links IS NOT NEW.pr_links BEGIN
+    DELETE FROM session_pr_links WHERE session_id = OLD.id;
+    INSERT INTO session_pr_links(session_id, host, repository, number)
+    SELECT NEW.id, lower(json_extract(value, '$.host')), lower(json_extract(value, '$.repository')), json_extract(value, '$.number')
+    FROM json_each(CASE WHEN json_valid(NEW.pr_links) THEN CASE WHEN json_type(NEW.pr_links) = 'array' THEN NEW.pr_links ELSE '[]' END ELSE '[]' END)
+    WHERE type = 'object';
+END;
+CREATE TRIGGER IF NOT EXISTS session_pr_links_delete AFTER DELETE ON sessions BEGIN
+    DELETE FROM session_pr_links WHERE session_id = OLD.id;
+END;
+`
+
+func backfillSessionPRLinksTx(ctx context.Context, tx *sql.Tx) error {
+	version, _, err := readUserVersion(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if version >= sessionPRLinksDataVersion {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM session_pr_links;
+		INSERT INTO session_pr_links(session_id, host, repository, number)
+		SELECT sessions.id, lower(json_extract(link.value, '$.host')), lower(json_extract(link.value, '$.repository')), json_extract(link.value, '$.number')
+		FROM sessions, json_each(CASE WHEN json_valid(sessions.pr_links) THEN CASE WHEN json_type(sessions.pr_links) = 'array' THEN sessions.pr_links ELSE '[]' END ELSE '[]' END) link
+		WHERE link.type = 'object'`); err != nil {
+		return fmt.Errorf("backfilling session PR links: %w", err)
+	}
+	return nil
+}
+
 // EncodePRLinks returns the stored text form of links: a JSON array, or
 // the empty string when there are none.
 func EncodePRLinks(links []PRLink) string {
