@@ -10,26 +10,26 @@ to handle a data-version change.
 
 Use non-destructive schema migrations such as `ALTER TABLE` and `UPDATE`.
 
-Dashboard analytics, reports, change stream reads, and other multi-second
-scans over message or usage rows take the bulk lane; the list and sidebar reads
-every page loads (session list, stats, project list) and reads scoped to one
-session stay outside. The lane uses `acquireBulkRead`, with at most three
-reader connections. Each holder uses one reader connection at a time. Validate
-input before acquiring a permit. Release it before waiting for another bulk
-reader or doing host git/GitHub lookups.
+Dashboard analytics and report scans, change stream reads, and other
+multi-second scans over message or usage rows use the bulk lane. Page-level
+reads such as session lists, stats, project lists, and sidebar reads stay
+outside it, as do reads scoped to one session. The lane uses `acquireBulkRead`
+and allows at most three reader connections. Each holder uses one reader
+connection at a time. Validate input before acquiring a permit. Release it
+before waiting for another bulk reader or doing host git/GitHub lookups.
 
-`DB.Search` and archive-wide content searches in FTS or hybrid mode share an
-FTS lane capped at three concurrent searches. Archive-wide substring, terms,
-and regex content scans use a separate lane capped at three concurrent scans.
-The three FTS slots, three content-scan slots, and three bulk-read slots leave
-two of the eleven reader connections available for quick reads.
+`DB.Search` and archive-wide content searches in FTS or hybrid mode share an FTS
+lane capped at three concurrent searches. Archive-wide substring, terms, and
+regex content scans use a separate lane capped at three concurrent scans. The
+three FTS slots, three content-scan slots, and three bulk-read slots leave two
+of the eleven reader connections available for quick reads.
 
 The archive writer and its serving reader pool cache up to 64 prepared SQL
 statements per connection. This avoids compiling repeated import, project
 attribution, session, and transcript queries. The cache stays in memory and
-closes with its connection. The serving pool retains at most eleven
-connections. Cold read-only opens and standalone schema probes use their
-existing uncached connections.
+closes with its connection. The serving pool retains at most eleven connections.
+Cold read-only opens and standalone schema probes use their existing uncached
+connections.
 
 Reconciliation spools, Codex staging databases, and temporary parser indexes for
 discovery and reconciliation also cache up to 64 prepared statements per

@@ -1644,8 +1644,8 @@ func TestContentScanDeadlineReleasesActiveReader(t *testing.T) {
 			release()
 		}
 	}()
-	for range bulkReadSlots {
-		release, ok := d.tryAcquireBulkRead()
+	for range contentScanSlots {
+		release, ok := d.contentScans.tryAcquire(contentScanSlots)
 		require.True(t, ok)
 		releases = append(releases, release)
 	}
