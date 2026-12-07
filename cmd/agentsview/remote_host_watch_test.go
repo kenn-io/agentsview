@@ -107,6 +107,14 @@ func TestReplicaWatchJoinsRemoteWorkerOnShutdown(t *testing.T) {
 		if calls.Add(1) == 1 {
 			return remotesync.SyncStats{}, nil
 		}
+		// Take and give back the archive write turn as a real import batch does,
+		// then hold cleanup open after the lock is free: only the watcher's
+		// worker join can keep shutdown waiting.
+		drop, err := syncpkg.HoldWriteTurn(ctx)
+		if err != nil {
+			return remotesync.SyncStats{}, err
+		}
+		drop()
 		close(started)
 		<-ctx.Done()
 		<-release
