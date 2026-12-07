@@ -582,14 +582,14 @@ endpoint = "http://localhost:11434/v1"
 ollama_cpu_fallback = true
 ```
 
-After the first successful query embedding and every four minutes, AgentsView
-checks the loopback Ollama model and keeps it loaded while serving searches.
-When a check finds that Ollama needs a five-minute override, AgentsView also
-checks after later queries until a check finds longer retention. After each
-process restart, another successful query embedding starts the checks again. A longer
-`OLLAMA_KEEP_ALIVE` stays in effect. A shorter setting, including `0s`, is
-extended only as needed, up to a five-minute refresh, so the model unloads
-within five minutes after AgentsView exits.
+After the first successful query embedding, AgentsView checks the loopback
+Ollama model right away and every four minutes after that. If Ollama keeps
+models for less than five minutes, including `OLLAMA_KEEP_ALIVE=0s`, AgentsView
+leaves that setting unchanged and skips warm requests. Each later successful
+query checks again. At Ollama's default five minutes, AgentsView refreshes the
+loaded model before it expires without sending its own `keep_alive`, so the model
+unloads within five minutes after AgentsView exits. A longer setting stays in
+effect. After a restart, another successful query starts the checks again.
 
 The encoder POSTs `{"model": ..., "input": [...]}` to `<endpoint>/embeddings`
 and expects `{"data": [{"index": 0, "embedding": [...]}]}` in response. That
