@@ -64,10 +64,9 @@ export function collectSearchBlocks(
   if (cached) return cached;
   const blocks: SearchBlock[] = [];
   cache.set(message, blocks);
-  const subtype = delegationSubtype(message);
-  if (isSystemMessage(message) || message.is_compact_boundary) return blocks;
+  if (message.is_compact_boundary) return blocks;
   if (message.is_system) {
-    if (subtype === "peer_message" && message.content.trim()) {
+    if (delegationSubtype(message) === "peer_message" && message.content.trim()) {
       blocks.push({
         key: blockKey(message.ordinal, "system", 0),
         ordinal: message.ordinal,
@@ -77,6 +76,7 @@ export function collectSearchBlocks(
     }
     return blocks;
   }
+  if (isSystemMessage(message)) return blocks;
   const segments = enrichSegments(
     parseContent(message.content, message.has_tool_use, message.id, message.content_length),
     message.tool_calls,
