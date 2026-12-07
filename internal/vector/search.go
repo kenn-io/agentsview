@@ -162,16 +162,8 @@ func (ix *Index) PrepareSearch(
 				return nil, false, fmt.Errorf("search: %w", err)
 			}
 		}
-		exhausted := len(hits) < limit
-		hits, err := kitvec.RollupByDocument(hits)
-		if err != nil {
-			return nil, false, fmt.Errorf("search: %w", err)
-		}
-		if len(hits) > limit {
-			hits = hits[:limit]
-		}
-		hydrated, err := ix.hydrateHits(ctx, hits)
-		return hydrated, exhausted, err
+		hydrated, count, err := ix.hydrateHits(ctx, hits)
+		return hydrated, count < limit, err
 	}, nil
 }
 
@@ -234,9 +226,9 @@ type mirrorDoc struct {
 // ordinal, and computes a snippet by re-splitting content. Hits whose
 // doc_key vanished or changed since its vector was indexed are dropped,
 // since the search itself still succeeded.
-func (ix *Index) hydrateHits(ctx context.Context, hits []kitvec.Hit[string]) ([]Hit, error) {
+func (ix *Index) hydrateHits(ctx context.Context, hits []kitvec.Hit[string]) ([]Hit, int, error) {
 	if len(hits) == 0 {
-		return nil, nil
+		return nil, 0, nil
 	}
 
 	docKeys := make([]string, len(hits))
@@ -245,18 +237,25 @@ func (ix *Index) hydrateHits(ctx context.Context, hits []kitvec.Hit[string]) ([]
 	}
 	docs, err := ix.lookupMirrorDocs(ctx, docKeys)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-
-	out := make([]Hit, 0, len(hits))
+	fresh := hits[:0]
 	for _, h := range hits {
 		doc, ok := docs[h.Doc]
-		if !ok || (h.Revision != nil && h.Revision != doc.revision) {
-			continue
+		if ok && (h.Revision == nil || h.Revision == doc.revision) {
+			fresh = append(fresh, h)
 		}
-		out = append(out, ix.resolveHit(h, doc))
 	}
-	return out, nil
+	count := len(fresh)
+	rolled, err := kitvec.RollupByDocument(fresh)
+	if err != nil {
+		return nil, 0, fmt.Errorf("search: %w", err)
+	}
+	out := make([]Hit, 0, len(rolled))
+	for _, h := range rolled {
+		out = append(out, ix.resolveHit(h, docs[h.Doc]))
+	}
+	return out, count, nil
 }
 
 // resolveHit builds the Hit for one matched document. A user document

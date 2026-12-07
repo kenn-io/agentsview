@@ -167,11 +167,12 @@ func TestPreparedSearchWindowSkipsRefreshedDocument(t *testing.T) {
 	src.rows[0].unit.Content = "different content after refresh"
 	_, err = ix.Refresh(ctx, src, true, true, nil)
 	require.NoError(t, err)
-	want, _, err := ix.SearchPage(ctx, fakeSearchEncoder(), "alpha", 3)
+	want, wantExhausted, err := ix.SearchPage(ctx, fakeSearchEncoder(), "alpha", 3)
 	require.NoError(t, err)
-	got, _, err := search(ctx, 3)
+	got, exhausted, err := search(ctx, 3)
 	require.NoError(t, err)
 	require.Equal(t, want, got)
+	require.Equal(t, wantExhausted, exhausted)
 }
 
 func TestSearchRejectsCandidateCountAboveEngineKMax(t *testing.T) {
@@ -494,7 +495,7 @@ func TestHydrateHitsAnchorsRunChunks(t *testing.T) {
 		},
 	})
 
-	hits, err := ix.hydrateHits(ctx, []kitvec.Hit[string]{
+	hits, _, err := ix.hydrateHits(ctx, []kitvec.Hit[string]{
 		{Doc: "r1", ChunkIndex: 0, Score: 0.9},
 	})
 	require.NoError(t, err)
@@ -510,7 +511,7 @@ func TestHydrateHitsAnchorsRunChunks(t *testing.T) {
 	assert.Equal(t, "aaaaa", hits[0].Snippet,
 		"run snippet must be a substring of the anchor member's own text")
 
-	hits, err = ix.hydrateHits(ctx, []kitvec.Hit[string]{
+	hits, _, err = ix.hydrateHits(ctx, []kitvec.Hit[string]{
 		{Doc: "r1", ChunkIndex: 1, Score: 0.8},
 	})
 	require.NoError(t, err)
@@ -544,7 +545,7 @@ func TestHydrateHitsDegenerateChunkIndexFallsBackToAnchorSpan(t *testing.T) {
 		},
 	})
 
-	hits, err := ix.hydrateHits(ctx, []kitvec.Hit[string]{
+	hits, _, err := ix.hydrateHits(ctx, []kitvec.Hit[string]{
 		{Doc: "r1", ChunkIndex: 99, Score: 0.9},
 	})
 	require.NoError(t, err)
@@ -569,7 +570,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 		"r-corrupt", "s1", 0, 1, false, `{"not": "an array"`, "some content", "h1")
 	require.NoError(t, err)
 
-	_, err = ix.hydrateHits(ctx, []kitvec.Hit[string]{
+	_, _, err = ix.hydrateHits(ctx, []kitvec.Hit[string]{
 		{Doc: "r-corrupt", ChunkIndex: 0, Score: 0.9},
 	})
 	require.Error(t, err)
@@ -589,7 +590,7 @@ func TestHydrateHitsUserDocPassthrough(t *testing.T) {
 		Content: "a plain user question",
 	})
 
-	hits, err := ix.hydrateHits(ctx, []kitvec.Hit[string]{
+	hits, _, err := ix.hydrateHits(ctx, []kitvec.Hit[string]{
 		{Doc: "u1", ChunkIndex: 0, Score: 0.7},
 	})
 	require.NoError(t, err)
@@ -618,7 +619,7 @@ func TestHydrateHitsMultiByteSnippet(t *testing.T) {
 		},
 	})
 
-	hits, err := ix.hydrateHits(ctx, []kitvec.Hit[string]{
+	hits, _, err := ix.hydrateHits(ctx, []kitvec.Hit[string]{
 		{Doc: "r1", ChunkIndex: 1, Score: 0.9},
 	})
 	require.NoError(t, err)
@@ -787,7 +788,7 @@ func TestHydrateHitsIgnoresParkedRows(t *testing.T) {
 		Content: "still visible",
 	})
 
-	hits, err := ix.hydrateHits(ctx, []kitvec.Hit[string]{
+	hits, _, err := ix.hydrateHits(ctx, []kitvec.Hit[string]{
 		{Doc: "u-parked", ChunkIndex: 0, Score: 0.9},
 		{Doc: "u-valid", ChunkIndex: 0, Score: 0.8},
 	})
