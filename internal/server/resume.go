@@ -64,16 +64,23 @@ var resumeAgents = map[string]string{
 
 const syntheticModel = "<synthetic>"
 
-func resumeCommand(agent, tmpl, rawID, model string) string {
+// resumeCLISessionID returns the session id the agent's CLI knows the
+// session by, which can differ from the id the archive stores it under.
+func resumeCLISessionID(agent, rawID string) string {
 	if parser.SharesSessionIDs(parser.AgentType(agent)) {
 		// A second file sharing a session id is stored under a derived id; the CLI resumes the original.
 		rawID = parser.BaseSessionID(rawID)
 	}
-	codexFormat := parser.IsCodexFormatAgent(parser.AgentType(agent))
-	if codexFormat {
+	if parser.IsCodexFormatAgent(parser.AgentType(agent)) {
 		// Codex stores a revert page as <thread>_<rollout>; the CLI resumes the thread.
 		rawID = parser.CodexThreadIDFromSessionKey(rawID)
 	}
+	return rawID
+}
+
+func resumeCommand(agent, tmpl, rawID, model string) string {
+	rawID = resumeCLISessionID(agent, rawID)
+	codexFormat := parser.IsCodexFormatAgent(parser.AgentType(agent))
 	cmd := fmt.Sprintf(tmpl, shellQuote(rawID))
 	if !resumeAgentNeedsModel(agent) {
 		return cmd

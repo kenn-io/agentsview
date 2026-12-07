@@ -11,6 +11,12 @@ The latest release is
 
 **New features**
 
+- Resume local sessions in [Rex](https://www.superlogical.com/rex) from the
+  **Resume** menu on macOS. When a Rex pane already runs the session,
+  AgentsView focuses that pane instead of opening a duplicate; otherwise it
+  starts the session in a new tab. Enable **Remote Control** in Rex under
+  **Settings > General > Client Info** so Rex switches to that tab
+  automatically. See [Resuming in Rex](/docs/usage/#resuming-in-rex).
 - Hermes sessions can now reach hosted archives through native raw sync. Set
   `hermes_sessions_dirs` to existing homes or profiles roots, then run
   `agentsview source raw backfill --provider hermes` and
