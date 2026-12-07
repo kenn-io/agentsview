@@ -56,11 +56,7 @@ func TestWarmOllamaRetention(t *testing.T) {
 				}
 			}))
 			t.Cleanup(server.Close)
-			var queried time.Time
-			if tc.fresh {
-				queried = time.Now()
-			}
-			short, known := warmOllama(t.Context(), server.URL+"/v1", "model-a", "", queried)
+			short, known := warmOllama(t.Context(), server.URL+"/v1", "model-a", "", tc.fresh)
 			assert.True(t, known)
 			assert.Equal(t, tc.wantShort, short)
 			assert.Equal(t, tc.wantRefresh, posts.Load() == 1)
@@ -380,7 +376,7 @@ func TestWarmOllamaSkipsNonLoopback(t *testing.T) {
 		calls.Add(1)
 		return nil, context.Canceled
 	})}
-	warmOllama(t.Context(), "http://192.0.2.1:11434/v1", "model-a", "", time.Now())
+	warmOllama(t.Context(), "http://192.0.2.1:11434/v1", "model-a", "", true)
 	assert.Zero(t, calls.Load())
 }
 
