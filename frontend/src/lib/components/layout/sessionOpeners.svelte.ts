@@ -152,8 +152,8 @@ export class SessionOpeners {
   }
 
   // Copies the resume command built in the browser, for when the server
-  // could neither launch nor return one. Antigravity requires server proof
-  // that its conversation ID maps to the recorded workspace.
+  // could neither launch nor return one. Antigravity commands use the server's
+  // workspace handling.
   private async copyLocalResumeCommand(session: Session) {
     if (session.agent === "antigravity-cli") {
       this.showFeedback(m.session_breadcrumb_failed(), "error");
@@ -166,7 +166,6 @@ export class SessionOpeners {
       {
         model: messagesStore.resumeModelFor(session.id),
       },
-      session.cwd,
     );
     if (cmd) {
       const ok = await copyToClipboard(cmd);

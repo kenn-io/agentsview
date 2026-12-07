@@ -1069,16 +1069,14 @@ describe("SessionBreadcrumb", () => {
     await unmount(component);
   });
 
-  it("shows failure and does not copy when the Antigravity workspace is unavailable", async () => {
-    sessionsService.postApiV1SessionsByIdResume.mockRejectedValue(
-      new ApiError(409, "workspace unavailable"),
-    );
+  it("copies an Antigravity command when the workspace is missing", async () => {
+    sessionsService.postApiV1SessionsByIdResume.mockResolvedValue({ command: "agy --conversation abc" });
     const component = mount(SessionBreadcrumb, {
       target: document.body,
       props: {
         session: makeSession("antigravity-cli", {
           id: "antigravity-cli:abc",
-          cwd: "/work/project",
+          cwd: "",
         }),
         onBack: () => {},
       },
@@ -1089,10 +1087,7 @@ describe("SessionBreadcrumb", () => {
     Array.from(document.querySelectorAll<HTMLButtonElement>(".open-menu-item"))
       .find((button) => button.textContent?.includes("Copy command"))
       ?.click();
-    await vi.waitFor(() =>
-      expect(document.querySelector(".resume-btn")?.textContent).toContain("Failed"),
-    );
-    expect(copyToClipboard).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(copyToClipboard).toHaveBeenCalledWith("agy --conversation abc"));
     await unmount(component);
   });
 

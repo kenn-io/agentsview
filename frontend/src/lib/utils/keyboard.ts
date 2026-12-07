@@ -254,7 +254,6 @@ export function registerShortcuts(opts: ShortcutOptions): () => void {
                   {
                     model: activeResumeModel(session.id),
                   },
-                  session.cwd,
                 );
               if (cmd) void copyToClipboard(cmd);
             })
@@ -265,7 +264,6 @@ export function registerShortcuts(opts: ShortcutOptions): () => void {
                 {
                   model: activeResumeModel(session.id),
                 },
-                session.cwd,
               );
               if (cmd) void copyToClipboard(cmd);
             });

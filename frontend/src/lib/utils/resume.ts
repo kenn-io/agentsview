@@ -26,7 +26,6 @@ RESUME_AGENTS["open-interpreter"] = (id) => `interpreter resume ${shellQuote(cod
 RESUME_AGENTS["copilot"] = (id) => `copilot --resume=${shellQuote(id)}`;
 RESUME_AGENTS["cursor"] = (id) => `cursor agent --resume ${shellQuote(id)}`;
 RESUME_AGENTS["gemini"] = (id) => `gemini --resume ${shellQuote(id)}`;
-RESUME_AGENTS["antigravity-cli"] = (id) => `agy --conversation ${shellQuote(id)}`;
 RESUME_AGENTS["opencode"] = (id) => `opencode --session ${shellQuote(id)}`;
 RESUME_AGENTS["amp"] = (id) => `amp --resume ${shellQuote(id)}`;
 RESUME_AGENTS["kiro"] = (id) => `kiro-cli chat --resume-id ${shellQuote(id)}`;
@@ -34,7 +33,7 @@ RESUME_AGENTS["pi"] = (id) => `pi --session ${shellQuote(id)}`;
 
 /**
  * Agents whose resume commands require server-resolved parameters
- * (e.g. --workspace, cwd, or Antigravity's source-to-workspace proof).
+ * (e.g. --workspace or cwd).
  * buildResumeCommand returns null for these agents so callers
  * don't produce incomplete fallback commands.
  */
@@ -90,18 +89,17 @@ function stripHostPrefix(id: string): string {
  * Returns true if the given agent supports CLI session resumption.
  */
 export function supportsResume(agent: string): boolean {
-  return Object.hasOwn(RESUME_AGENTS, agent);
+  return Object.hasOwn(RESUME_AGENTS, agent) || SERVER_ONLY_RESUME.has(agent);
 }
 
 export function canResumeSession(session: {
   agent: string;
   id: string;
-  cwd?: string | null;
 }): boolean {
   if (!supportsResume(session.agent)) return false;
   if (session.agent !== "antigravity-cli") return true;
   const rawId = stripIdPrefix(stripHostPrefix(session.id), session.agent);
-  return !!session.cwd && !rawId.startsWith("implicit-");
+  return !rawId.startsWith("implicit-");
 }
 
 /**
@@ -116,9 +114,8 @@ export function buildResumeCommand(
   agent: string,
   sessionId: string,
   flags?: ClaudeResumeFlags,
-  cwd?: string,
 ): string | null {
-  if (!canResumeSession({ agent, id: sessionId, cwd })) return null;
+  if (!canResumeSession({ agent, id: sessionId })) return null;
   if (SERVER_ONLY_RESUME.has(agent)) return null;
   const builder = RESUME_AGENTS[agent];
   if (!builder) return null;

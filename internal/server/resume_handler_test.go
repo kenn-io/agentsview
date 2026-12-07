@@ -214,14 +214,16 @@ func TestAntigravityResume(t *testing.T) {
 	} {
 		t.Run(tc.id, func(t *testing.T) {
 			te.seedSession(t, tc.id, "project", 1, func(s *db.Session) { s.Agent = "antigravity-cli"; s.Cwd = tc.cwd })
-			bodies := []string{`{"command_only":true}`}
-			if !strings.Contains(tc.id, "~") {
-				bodies = append(bodies, `{}`)
+			w := te.post(t, "/api/v1/sessions/"+tc.id+"/resume", `{"command_only":true}`)
+			assertStatus(t, w, http.StatusOK)
+			var resp struct {
+				Command string `json:"command"`
+				Cwd     string `json:"cwd"`
 			}
-			for _, body := range bodies {
-				w := te.post(t, "/api/v1/sessions/"+tc.id+"/resume", body)
-				assertStatus(t, w, http.StatusConflict)
-			}
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+			id := strings.TrimPrefix(strings.TrimPrefix(tc.id, "host~"), "antigravity-cli:")
+			assert.Equal(t, "agy --conversation "+id, resp.Command)
+			assert.Empty(t, resp.Cwd)
 		})
 	}
 	for _, id := range []string{"implicit-abc", "antigravity-cli:implicit-abc", "host~antigravity-cli:implicit-abc"} {

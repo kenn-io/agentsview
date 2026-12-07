@@ -1817,17 +1817,6 @@ func (s *Server) humaResumeSession(
 	if host != "" && (!req.CommandOnly || req.FromOrdinal != nil) {
 		return nil, apiError(http.StatusBadRequest, "cannot resume remote session")
 	}
-	var launchDir, workspaceDir string
-	if session.Agent == "antigravity-cli" {
-		if host != "" {
-			launchDir = session.Cwd
-		} else {
-			launchDir, _ = resolveResumePaths(session)
-		}
-		if launchDir == "" {
-			return nil, apiError(http.StatusConflict, "session workspace is unavailable")
-		}
-	}
 	tmpl, ok := resumeAgents[session.Agent]
 	if !ok {
 		return nil, apiError(http.StatusBadRequest,
@@ -1991,12 +1980,11 @@ func (s *Server) humaResumeSession(
 			cmd += " --fork-session"
 		}
 	}
-	if session.Agent != "antigravity-cli" {
-		if host != "" {
-			launchDir = session.Cwd
-		} else {
-			launchDir, workspaceDir = resolveResumePaths(session)
-		}
+	var launchDir, workspaceDir string
+	if host != "" {
+		launchDir = session.Cwd
+	} else {
+		launchDir, workspaceDir = resolveResumePaths(session)
 	}
 	if session.Agent == "cursor" && workspaceDir != "" {
 		cmd += " --workspace " + shellQuote(workspaceDir)
