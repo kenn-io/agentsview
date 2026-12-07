@@ -362,27 +362,17 @@ func piPersistedPathBase(value string) string {
 // primeParentID resolves a Pi-family parentSession reference. The sibling is
 // named by the original reference's basename, so a stored alias that resolved
 // onto a differently spelled file does not change which sibling is probed;
-// only the absolute fallback uses the resolved path. A parent without a header
-// ID keeps the filename identity of the original reference. resolvedAlias
-// reports that the materializer resolved the stored path; only then may a
-// differently cased spelling of the sibling stand in for it. Absolute
-// fallback is allowed for local parsing and successful alias resolution, but
-// an unresolved hosted path must not escape the captured root.
+// only the absolute fallback uses the resolved path. The exact child-directory
+// sibling keeps precedence over the absolute path. A parent without a header
+// ID keeps the filename identity of the original reference. Absolute fallback
+// is allowed for local parsing and successful alias resolution, but an
+// unresolved hosted path must not escape the captured root.
 func (read piHeaderLookup) primeParentID(
 	childPath, originalPersistedPath, persistedPath string,
-	resolvedAlias, allowAbsoluteFallback bool,
+	allowAbsoluteFallback bool,
 ) string {
 	base := piPersistedPathBase(originalPersistedPath)
 	localSibling := filepath.Join(filepath.Dir(childPath), base)
-	// A stored alias can resolve onto the sibling itself with different letter
-	// case. The resolved spelling is the one that exists, so read it once
-	// instead of probing a second spelling that only a case-insensitive host
-	// would find. Without a resolved alias the exact child-directory sibling
-	// keeps precedence, even where a distinct file has the other spelling.
-	if resolvedAlias && filepath.IsAbs(persistedPath) &&
-		strings.EqualFold(filepath.Clean(localSibling), filepath.Clean(persistedPath)) {
-		localSibling = persistedPath
-	}
 	// pi-subagents names every child session.jsonl, so a nested child's parent
 	// basename can match the child's own file. A session is never its own parent.
 	if filepath.Clean(localSibling) != filepath.Clean(childPath) {
@@ -1076,7 +1066,7 @@ func resolvePiLineage(path, headerLine string, agent AgentType, idPrefix string,
 			}
 		} else {
 			parentSessionID = idPrefix + read.primeParentID(
-				path, originalParentSession, parentSession, resolvedAlias,
+				path, originalParentSession, parentSession,
 				resolve == nil || resolvedAlias,
 			)
 		}

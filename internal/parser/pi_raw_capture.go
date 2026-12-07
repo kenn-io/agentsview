@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -293,6 +294,32 @@ func piRawCaptureCaseRootRelative(root, candidate string) (string, bool) {
 	}
 }
 
+// piUploadedEntry reports whether path names a file below one of roots by its
+// exact spelling. Hosted replay materializes each manifest entry at the path
+// the client recorded, so every component below the root must match a
+// directory entry byte for byte. Hosted lineage reads go through this one
+// check: a case-insensitive server would otherwise open a differently cased
+// spelling that the client never read, and a case-sensitive server would not,
+// so replay would depend on the server's filesystem instead of the manifest.
+func piUploadedEntry(path string, roots ...string) bool {
+	for _, root := range roots {
+		rel, ok := relUnder(root, path)
+		if !ok {
+			continue
+		}
+		current := root
+		for part := range strings.SplitSeq(rel, string(filepath.Separator)) {
+			entries, err := os.ReadDir(current)
+			if err != nil || !slices.ContainsFunc(entries, func(entry os.DirEntry) bool { return entry.Name() == part }) {
+				return false
+			}
+			current = filepath.Join(current, part)
+		}
+		return true
+	}
+	return false
+}
+
 func (p *piProvider) PlanRawCapture(ctx context.Context, source SourceRef) (RawCapturePlan, error) {
 	if err := ctx.Err(); err != nil {
 		return RawCapturePlan{}, err
@@ -365,6 +392,11 @@ func (p *piProvider) PlanRawCapture(ctx context.Context, source SourceRef) (RawC
 			return "", false
 		}
 		info, err := os.Stat(path)
+		// Replay rebuilds the plan from uploaded entries by their recorded
+		// spelling only, so the plan matches the manifest on any server.
+		if err == nil && p.Config.PathRewriter != nil && !piUploadedEntry(path, src.Root, root) {
+			err = fs.ErrNotExist
+		}
 		// Hosted replay derives a delegated run from an entry at the structural
 		// parent's name, so only the structural parent's own file may claim it.
 		// Lineage reads an explicit reference first. A reference that spells that
@@ -523,7 +555,8 @@ func (p *piProvider) PlanRawCapture(ctx context.Context, source SourceRef) (RawC
 }
 
 // parentHeaderLookup preserves local parent resolution, while remote imports
-// can read only captured entries beneath their materialized roots.
+// can read only captured entries beneath their materialized roots, matched by
+// the exact spelling the client recorded.
 func (p *piProvider) parentHeaderLookup(resolve func(string) (string, bool)) piHeaderLookup {
 	return func(path string) (string, bool) {
 		if resolve != nil {
@@ -538,6 +571,9 @@ func (p *piProvider) parentHeaderLookup(resolve func(string) (string, bool)) piH
 			rel, ok := relUnder(root, path)
 			if !ok {
 				continue
+			}
+			if !piUploadedEntry(path, root) {
+				return "", false
 			}
 			directory, err := os.OpenRoot(root)
 			if err != nil {

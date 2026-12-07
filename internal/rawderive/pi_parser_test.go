@@ -319,6 +319,39 @@ func TestProviderParserHostedStoredParentReference(t *testing.T) {
 	}
 }
 
+// Hosted replay matches uploaded entries only by the spelling the client
+// recorded. A manifest that ships Parent.jsonl beside a parent/ run directory
+// comes from a case-sensitive client with no structural parent.jsonl, or from
+// a case-insensitive client that kept the explicit reference's spelling for the
+// one file both lookups read. The structural spelling names no uploaded entry
+// either way, so replay rebuilds the uploaded plan and never infers a subagent
+// from a case-folded name, on a case-sensitive or case-insensitive server.
+func TestProviderParserHostedParentMatchesRecordedSpellingOnly(t *testing.T) {
+	for _, tc := range []struct {
+		agent parser.AgentType
+		child string
+		rel   parser.RelationshipType
+	}{
+		{parser.AgentPi, "project/parent/task/run-0/session.jsonl", parser.RelFork},
+		{parser.AgentOMO, "project/parent/task/run-0/session.jsonl", parser.RelFork},
+		{parser.AgentOMP, "project/parent/worker.jsonl", ""},
+	} {
+		t.Run(string(tc.agent), func(t *testing.T) {
+			bodies := map[string]string{
+				tc.child:               `{"type":"session","id":"child","parentSession":"/captures/project/Parent.jsonl"}` + "\n",
+				"project/Parent.jsonl": `{"type":"session","id":"parent-header"}` + "\n",
+			}
+			manifest, objects := hostedCaseManifest(t, tc.agent, "/captures/"+tc.child, bodies)
+			hosted := derivePiManifest(t, manifest, objects)
+			require.Len(t, hosted.Outcome.Results, 1)
+			got := hosted.Outcome.Results[0].Result.Session
+			provider, _ := parser.NewProvider(tc.agent, parser.ProviderConfig{})
+			assert.Equal(t, provider.Definition().IDPrefix+"parent-header", got.ParentSessionID)
+			assert.Equal(t, tc.rel, got.RelationshipType)
+		})
+	}
+}
+
 // A client's filesystem decides what capture ships for a reference that
 // differs from the structural parent only by letter case, and replay cannot ask
 // that filesystem again. Local parsing keeps what the client could verify.

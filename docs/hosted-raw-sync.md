@@ -720,7 +720,11 @@ manifests. That omission may also leave a dangling link, and multi-root capture
 does not change it. An ambiguous parent filename that differs only by letter
 case may likewise have no hosted parent link. Hosted parsing uses the captured
 files and derives project and skill names without reading the client working
-directory. A parent whose
+directory. It finds a captured file only by the exact path the client
+recorded, whatever the server filesystem's case handling. A lookup that a
+case-insensitive client satisfied through a spelling that differs only by
+letter case finds no file in hosted parsing, which can drop a parent link or a
+subagent run. A parent whose
 session header follows a record over 64 MiB resolves as local parsing does,
 while the capture still holds its bytes. Captured parent bytes count against
 the capture budget, so a child plus its parent can exceed the default 1 GiB

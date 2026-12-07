@@ -3869,7 +3869,10 @@ schemas keep their existing ordering behavior.
   capture look up a parent's header like local parsing: an oversized record
   before the header leaves the parent on its filename identity while its bytes
   stay captured, and the exact child-directory sibling outranks a case-folded
-  persisted path unless the hosted stored path resolved onto that spelling.
+  persisted path. Hosted replay and plan reconstruction match a captured file
+  only by the exact spelling recorded in the manifest, never through the
+  server filesystem's case folding, so a case-sensitive and a
+  case-insensitive server replay one manifest alike.
   Capture collapses case variants only when filesystem identity confirms they
   refer to the same file, retaining the structural path. The manifest cannot
   tell a verified case-insensitive alias from a case-sensitive client whose
@@ -3916,6 +3919,8 @@ schemas keep their existing ordering behavior.
   `TestProviderParserHostedPiCaptureOversizedParentMatchesLocalIdentity`,
   `TestPiRawCaptureCarriesParentProbedAfterOversizedSibling`,
   `TestPiParentExactSiblingBeatsCaseFoldedPersistedPath`,
+  `TestPiUploadedEntry`,
+  `TestProviderParserHostedParentMatchesRecordedSpellingOnly`,
   `TestPiRawCaptureCaseOnlyRootSpelling`,
   `TestPiRawCaptureCaseDistinctRootIsOutside`,
   `TestPiRawCaptureCaseDistinctRootIsOutsideOnCaseSensitiveWindowsDirectory`,

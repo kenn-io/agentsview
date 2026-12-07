@@ -655,7 +655,9 @@ func TestPiLocalParentHeaderStopsAtOversizedLine(t *testing.T) {
 
 // The exact child-directory sibling is probed first even when the persisted
 // absolute path differs from it only by letter case and names another file.
-// Only a successfully resolved hosted stored path may stand in for the sibling.
+// A resolved hosted stored path is only the absolute fallback: hosted reads
+// match uploaded entries by exact spelling, so the sibling probe finds the
+// same file local parsing would.
 func TestPiParentExactSiblingBeatsCaseFoldedPersistedPath(t *testing.T) {
 	base := t.TempDir()
 	child := filepath.Join(base, "A", "c.jsonl")
@@ -678,12 +680,13 @@ func TestPiParentExactSiblingBeatsCaseFoldedPersistedPath(t *testing.T) {
 		{"local parse", both, nil, "pi:local-sibling", []string{sibling}},
 		{"unresolved stored path", both, func(string) (string, bool) { return "", false }, "pi:local-sibling", []string{sibling}},
 		{"unresolved stored path is not read", map[string]string{persisted: both[persisted]}, func(string) (string, bool) { return "", false }, "pi:p", []string{sibling}},
+		{"resolved stored path keeps the exact sibling", both, func(string) (string, bool) { return persisted, true }, "pi:local-sibling", []string{sibling}},
 		{
-			"resolved stored path reads the resolved spelling once",
+			"resolved stored path is the fallback",
 			map[string]string{persisted: both[persisted]},
 			func(string) (string, bool) { return persisted, true },
 			"pi:persisted-case-variant",
-			[]string{persisted},
+			[]string{sibling, persisted},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
