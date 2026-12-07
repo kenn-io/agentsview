@@ -12,12 +12,14 @@ import {
 import { msg } from "./test-messages.js";
 
 describe("delegation messages", () => {
-  const envelope = "[Message] timestamp=2026-12-02T20:40:34Z sender=agent priority=MESSAGE_PRIORITY_HIGH content=hello";
+  const envelope =
+    "[Message] timestamp=2026-12-02T20:40:34Z sender=agent priority=MESSAGE_PRIORITY_HIGH content=hello";
 
   it("shows each system delegation and follow-up as a boundary", () => {
-    const rows = [envelope, "  [Message] timestamp=2026-12-02T20:40:34Z sender=peer priority=MESSAGE_PRIORITY_HIGH content=follow-up  "].map(
-      (content) => msg({ is_system: true, source_subtype: "", content }),
-    );
+    const rows = [
+      envelope,
+      "  [Message] timestamp=2026-12-02T20:40:34Z sender=peer priority=MESSAGE_PRIORITY_HIGH content=follow-up  ",
+    ].map((content) => msg({ is_system: true, source_subtype: "", content }));
     for (const row of rows) {
       expect(delegationSubtype(row)).toBe("peer_message");
       expect(isSystemMessage(row)).toBe(false);
@@ -26,7 +28,11 @@ describe("delegation messages", () => {
   });
 
   it("keeps unrelated system messages hidden", () => {
-    const row = msg({ is_system: true, content: "[Message] timestamp=2026-12-02T20:40:34Z sender=agent priority=MESSAGE_PRIORITY_HIGH" });
+    const row = msg({
+      is_system: true,
+      content:
+        "[Message] timestamp=2026-12-02T20:40:34Z sender=agent priority=MESSAGE_PRIORITY_HIGH",
+    });
     expect(isSystemMessage(row)).toBe(true);
     expect(isSystemBoundaryMessage(row)).toBe(false);
   });

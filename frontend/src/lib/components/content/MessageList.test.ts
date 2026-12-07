@@ -1210,7 +1210,8 @@ describe("MessageList follow cancellation", () => {
       {
         ...makeMessage(1),
         role: "user",
-        content: "[Message] timestamp=2026-12-02T20:40:34Z sender=agent priority=MESSAGE_PRIORITY_HIGH content=hello",
+        content:
+          "[Message] timestamp=2026-12-02T20:40:34Z sender=agent priority=MESSAGE_PRIORITY_HIGH content=hello",
         is_system: true,
       },
     ];
