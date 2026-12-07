@@ -942,11 +942,18 @@ test.describe("Named kit-ui themes", () => {
   });
 
   for (const theme of ["quiet", "slate", "manila"]) {
-    test(`${theme} dark group headers are no darker than the sidebar`, async ({ page }) => {
+    test(`host-selected ${theme} dark group headers are no darker than the sidebar`, async ({ page }) => {
       await page.addInitScript((name) => {
         localStorage.setItem("theme", "dark");
-        localStorage.setItem("theme-name", name);
         localStorage.setItem("agentsview-group-mode", "agent");
+        (globalThis as typeof globalThis & {
+          __KIT_UI_HOST_THEME_CHOICE__: { subscribe: (run: (theme: string) => void) => () => void };
+        }).__KIT_UI_HOST_THEME_CHOICE__ = {
+          subscribe(run) {
+            run(name);
+            return () => {};
+          },
+        };
       }, theme);
       await page.goto("/");
       const header = page.locator(".group-header").first();
@@ -957,6 +964,16 @@ test.describe("Named kit-ui themes", () => {
       );
     });
   }
+
+  test("standalone quiet keeps its light group header color", async ({ page }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem("theme", "light");
+      localStorage.setItem("theme-name", "quiet");
+      localStorage.setItem("agentsview-group-mode", "agent");
+    });
+    await page.goto("/");
+    await expect(page.locator(".group-header").first()).toHaveCSS("background-color", "rgb(241, 242, 245)");
+  });
 
   test("the host can push a theme with its own tokens", async ({ page }) => {
     await page.addInitScript(() => {

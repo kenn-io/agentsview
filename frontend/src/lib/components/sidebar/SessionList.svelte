@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
-  import { overlayScrollbars } from "@kenn-io/kit-ui";
+  import { getHostThemeName, overlayScrollbars } from "@kenn-io/kit-ui";
   import { m } from "../../i18n/index.js";
   import { sessions } from "../../stores/sessions.svelte.js";
   import { ui } from "../../stores/ui.svelte.js";
@@ -49,6 +49,9 @@
   // Track which continuation chains are expanded.
   let expandedGroups: Set<string> = $state(new Set());
   let detachSidebar: (() => void) | null = null;
+  const hostThemeChoice = (globalThis as { __KIT_UI_HOST_THEME_CHOICE__?: { subscribe?: unknown } })
+    .__KIT_UI_HOST_THEME_CHOICE__;
+  const hostedTheme = typeof hostThemeChoice?.subscribe === "function" || getHostThemeName() !== null;
 
   function navigateVisibleSession(delta: number) {
     const id = adjacentVisibleSessionId(
@@ -546,6 +549,7 @@
         {#if item.type === "header"}
           <button
             class="group-header"
+            class:hosted-theme={hostedTheme}
             onclick={() => toggleGroup(item.label)}
             title={groupToggleLabel(!collapsed.has(item.label), item.label)}
             aria-label={groupToggleLabel(!collapsed.has(item.label), item.label)}
@@ -834,7 +838,7 @@
     user-select: none;
   }
 
-  :global(:root[data-kit-theme]) .group-header:not(:hover) {
+  :global(:root[data-kit-theme]) .group-header.hosted-theme:not(:hover) {
     background: var(--bg-sidebar, var(--bg-surface));
   }
 
