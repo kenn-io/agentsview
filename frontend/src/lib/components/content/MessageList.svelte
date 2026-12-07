@@ -21,6 +21,7 @@
   import type { DbMessage as Message } from "../../api/generated/index.js";
   import { primaryOrdinal, type DisplayItem } from "../../utils/display-items.js";
   import {
+    delegationSubtype,
     isSystemBoundaryMessage,
     isSystemMessage,
   } from "../../utils/messages.js";
@@ -1127,7 +1128,7 @@
               <CompactBoundaryDivider message={item.message} />
             {:else if isSystemBoundaryMessage(item.message)}
               <SystemBoundaryCard
-                subtype={item.message.source_subtype}
+                subtype={delegationSubtype(item.message)!}
                 content={item.message.content}
                 timestamp={item.message.timestamp}
               />

@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vite-plus/test";
 import type { DbMessage as Message } from "../api/generated/index.js";
 import {
+  delegationSubtype,
   isPromptMessage,
   isSkillInvocationMessage,
   isSystemBoundaryMessage,
@@ -9,6 +10,43 @@ import {
   previewMessage,
 } from "./messages.js";
 import { msg } from "./test-messages.js";
+
+describe("delegation messages", () => {
+  const envelope = "[Message] sender=agent content=hello";
+
+  it("shows each system delegation and follow-up as a boundary", () => {
+    const rows = [envelope, "  [Message] sender=peer content=follow-up  "].map((content) =>
+      msg({ is_system: true, source_subtype: "", content }),
+    );
+    for (const row of rows) {
+      expect(delegationSubtype(row)).toBe("peer_message");
+      expect(isSystemMessage(row)).toBe(false);
+      expect(isSystemBoundaryMessage(row)).toBe(true);
+      expect(isPromptMessage(row)).toBe(false);
+    }
+  });
+
+  it("keeps unrelated system messages hidden", () => {
+    const row = msg({ is_system: true, content: "[Message] server started" });
+    expect(isSystemMessage(row)).toBe(true);
+    expect(isSystemBoundaryMessage(row)).toBe(false);
+  });
+
+  it("keeps a typed envelope as a prompt", () => {
+    const row = msg({ role: "user", content: envelope });
+    expect(isSystemBoundaryMessage(row)).toBe(false);
+    expect(isPromptMessage(row)).toBe(true);
+  });
+
+  it("preserves existing subtypes and excludes assistant messages", () => {
+    const row = msg({ is_system: true, source_subtype: "system_reminder", content: envelope });
+    expect(delegationSubtype(row)).toBe("system_reminder");
+    expect(isSystemMessage(row)).toBe(true);
+    expect(
+      delegationSubtype(msg({ is_system: true, role: "assistant", content: envelope })),
+    ).toBeUndefined();
+  });
+});
 
 describe("isSystemMessage", () => {
   it("returns true when is_system flag is set", () => {

@@ -32,6 +32,21 @@ export const HOOK_SUBTYPES = new Set([
 /** Subtype of a Pi `/skill:NAME` expansion stored as its own system row. */
 export const SKILL_INVOCATION_SUBTYPE = "skill_invocation";
 
+export function delegationSubtype(m: Message): string | undefined {
+  if (m.source_subtype) return m.source_subtype;
+  const content = m.content.trim();
+  if (
+    m.is_system &&
+    m.role !== "assistant" &&
+    content.startsWith("[Message] ") &&
+    content.includes(" sender=") &&
+    content.includes(" content=")
+  ) {
+    return "peer_message";
+  }
+  return undefined;
+}
+
 // Subtypes the parsers promote into visible system messages. Most render via
 // SystemBoundaryCard; skill_invocation renders as an ordinary message row
 // (see isSkillInvocationMessage). These must pass through the MessageList
@@ -62,11 +77,12 @@ export function isSkillInvocationMessage(m: Message): boolean {
  * rows on role "user" so analytics do not count them as assistant replies,
  * so the role alone cannot tell them apart.
  */
-export function isSystemBoundaryMessage(m: Message): m is Message & { source_subtype: string } {
+export function isSystemBoundaryMessage(m: Message): boolean {
   if (m.is_compact_boundary) return false;
   if (!m.is_system) return false;
   if (isSkillInvocationMessage(m)) return false;
-  return !!m.source_subtype && m.source_subtype !== "compact_boundary";
+  const subtype = delegationSubtype(m);
+  return !!subtype && subtype !== "compact_boundary";
 }
 
 /** Reports whether the message carries imported hook output. */
@@ -93,7 +109,8 @@ export function isHookSuccessMessage(m: Message): boolean {
  */
 export function isSystemMessage(m: Message): boolean {
   if (m.is_compact_boundary) return false;
-  if (m.source_subtype && VISIBLE_SYSTEM_SUBTYPES.has(m.source_subtype)) {
+  const subtype = delegationSubtype(m);
+  if (subtype && VISIBLE_SYSTEM_SUBTYPES.has(subtype)) {
     return false;
   }
   if (m.is_system) return true;
