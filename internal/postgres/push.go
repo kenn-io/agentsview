@@ -110,7 +110,7 @@ func (s *Sync) restoreContentSearchIndexes(ctx context.Context) error {
 	err = withServeIndexAdvisoryLockPG(ctx, s.pg, s.schema, func(conn *sql.Conn, quotedSchema string) error {
 		return createContentSearchIndexesConcurrentPG(ctx, conn, s.schema, quotedSchema)
 	})
-	if errors.Is(err, errServeIndexLockBusy) || isInsufficientPrivilege(err) {
+	if errors.Is(err, errServeIndexLockBusy) || errors.Is(err, errPGTrgmUnavailable) || isInsufficientPrivilege(err) {
 		log.Printf("pg push: content search will scan; retry the push or restart pg serve to build indexes: %v", err)
 		return nil
 	}

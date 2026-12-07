@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
+
 	"go.kenn.io/agentsview/internal/db"
 )
 
@@ -577,8 +579,13 @@ func ensureConcurrentIndexPG(ctx context.Context, conn *sql.Conn, schema, quoted
 	return err
 }
 
+var errPGTrgmUnavailable = errors.New("pg_trgm extension unavailable")
+
 func createContentSearchIndexesConcurrentPG(ctx context.Context, conn *sql.Conn, schema, quotedSchema string) error {
 	if _, err := conn.ExecContext(ctx, `CREATE EXTENSION IF NOT EXISTS pg_trgm`); err != nil {
+		if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.Code == "0A000" {
+			return errors.Join(errPGTrgmUnavailable, err)
+		}
 		return err
 	}
 	quotedExt, err := pgTrgmSchema(ctx, conn)

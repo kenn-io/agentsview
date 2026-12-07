@@ -193,3 +193,38 @@ func TestPushDeferredIndexBuildAllowsOtherWrites(t *testing.T) {
 	require.NoError(t, <-done)
 	checkDeferredIndexes(t, f, true)
 }
+
+// An unavailable extension and a failing index build can share SQLSTATE
+// 0A000, so exercise the actual DDL paths rather than classifying the code alone.
+func TestPushDeferredIndexesUnavailableExtension(t *testing.T) {
+	server, _ := testPGServer(t)
+	if server.cockroach {
+		t.Skip("PostgreSQL event triggers required")
+	}
+	for _, tag := range []string{"CREATE EXTENSION", "CREATE INDEX"} {
+		t.Run(tag, func(t *testing.T) {
+			f, _ := newDeferredPushFixture(t)
+			s := f.sync()
+			s.schemaDone = false
+			batches := 0
+			s.afterPushBatch = func() {
+				batches++
+				if batches != 3 {
+					return
+				}
+				_, err := f.pg.ExecContext(t.Context(), `CREATE FUNCTION reject_deferred_ddl() RETURNS event_trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'simulated unsupported operation' USING ERRCODE = '0A000'; END $$`)
+				require.NoError(t, err)
+				_, err = f.pg.ExecContext(t.Context(), `CREATE EVENT TRIGGER reject_deferred_ddl ON ddl_command_start WHEN TAG IN ('`+tag+`') EXECUTE FUNCTION reject_deferred_ddl()`)
+				require.NoError(t, err)
+			}
+			_, err := s.Push(t.Context(), false, nil)
+			if tag == "CREATE EXTENSION" {
+				require.NoError(t, err)
+				assert.Len(t, f.sessionIDs(t), 3)
+			} else {
+				require.ErrorContains(t, err, "building content search indexes")
+			}
+			checkDeferredIndexes(t, f, false)
+		})
+	}
+}
