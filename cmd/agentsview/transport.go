@@ -673,9 +673,9 @@ func newPGReadService(
 	var warmer *queryWarmer
 	if keepWarm {
 		warmCtx, cancel := context.WithCancel(ctx)
-		warmer = &queryWarmer{ctx: warmCtx}
+		warmer = newQueryWarmer(warmCtx)
 		closeStore := cleanup
-		cleanup = func() { cancel(); closeStore() }
+		cleanup = func() { cancel(); warmer.scheduler.Wait(); closeStore() }
 	}
 	wireReplicaReadVectorSearchFn(ctx, cfg, pgReplica{}, store, warmer)
 	return service.NewReadOnlyBackend(

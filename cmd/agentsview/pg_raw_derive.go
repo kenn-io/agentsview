@@ -114,7 +114,7 @@ func prepareHostedPGServe(ctx context.Context, app config.Config, pg config.PGCo
 		return replicaServeStartup{}, errors.New("hosted store has no database")
 	}
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
-	warmer := &queryWarmer{ctx: ctx}
+	warmer := newQueryWarmer(ctx)
 	var runtime *pgRawRuntime
 	var embeddingRuntime *pgRawRuntime
 	var pricingRuntime *poller.Scheduler
@@ -125,6 +125,7 @@ func prepareHostedPGServe(ctx context.Context, app config.Config, pg config.PGCo
 	cleanup := func() {
 		once.Do(func() {
 			stop()
+			warmer.scheduler.Wait()
 			if runtime != nil {
 				runtime.Stop()
 			}

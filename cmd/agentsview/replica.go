@@ -632,7 +632,6 @@ func prepareReplicaServeImpl(
 		ctx,
 		os.Interrupt, syscall.SIGTERM,
 	)
-	warmer := &queryWarmer{ctx: ctx}
 	store, err := backend.OpenServeStore(ctx, target.Target)
 	if err != nil {
 		stop()
@@ -647,6 +646,7 @@ func prepareReplicaServeImpl(
 	if len(appCfg.CustomModelPricing) > 0 {
 		store.SetCustomPricing(appCfg.CustomModelPricing)
 	}
+	warmer := newQueryWarmer(ctx)
 	// Defer store background work (schema maintenance, concurrent index
 	// builds, and usage warm-up) until after HTTP binds and passes readiness.
 	var startStoreBackground func()
@@ -658,6 +658,7 @@ func prepareReplicaServeImpl(
 	var listener net.Listener
 	cleanup := func() {
 		stop()
+		warmer.scheduler.Wait()
 		// The server closes the listener when it shuts down; this covers a
 		// startup that fails before serving.
 		if listener != nil {
