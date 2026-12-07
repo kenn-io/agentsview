@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, beforeEach } from "vite-plus/test";
+import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from "vite-plus/test";
 import { mount, unmount, tick } from "svelte";
 import { ApiError } from "../../api/runtime.js";
 import { registerShortcuts } from "../../utils/keyboard.js";
@@ -9,7 +9,7 @@ const {
   mockSessions,
   mockSearchStore,
   mockRouter,
-  mockCopyToClipboard,
+  mockClipboardWriteText,
   mockEmbeddingsService,
 } = vi.hoisted(() => ({
   mockUi: {
@@ -63,7 +63,7 @@ const {
   mockRouter: {
     navigateToSession: vi.fn(),
   },
-  mockCopyToClipboard: vi.fn(),
+  mockClipboardWriteText: vi.fn(),
   mockEmbeddingsService: {
     getApiV1EmbeddingsStatus: vi.fn(),
     postApiV1EmbeddingsBuild: vi.fn(),
@@ -88,10 +88,6 @@ vi.mock("../../stores/router.svelte.js", () => ({
 
 vi.mock("../../stores/messages.svelte.js", () => ({
   messages: {},
-}));
-
-vi.mock("../../utils/clipboard.js", () => ({
-  copyToClipboard: mockCopyToClipboard,
 }));
 
 // SemanticSetupHelp (mounted for the semantic-unavailable error kind) probes
@@ -174,9 +170,21 @@ async function enterSearchQuery(value = "match") {
   await tick();
 }
 
+const clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+
 describe("CommandPalette", () => {
+  afterEach(() => {
+    if (clipboardDescriptor) Object.defineProperty(navigator, "clipboard", clipboardDescriptor);
+    else Reflect.deleteProperty(navigator, "clipboard");
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
+    mockClipboardWriteText.mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: mockClipboardWriteText },
+    });
     document.body.replaceChildren();
     // jsdom does not implement scrollIntoView
     Element.prototype.scrollIntoView = vi.fn();
@@ -447,13 +455,16 @@ describe("CommandPalette", () => {
 
     await enterSearchQuery("abc");
 
-    const badge = await tickUntil(".item-id");
-    expect(badge.textContent?.trim()).toBe("abc123de");
+    // The cell scrolls the six-character "codex:" prefix out of an
+    // eight-character window.
+    const cell = await tickUntil(".item-id");
+    expect(cell.style.getPropertyValue("--id-prefix")).toBe("6ch");
+    expect(cell.querySelector(".kit-copy-value__value")?.textContent).toBe("codex:abc123def456");
 
-    badge.click();
+    cell.querySelector("button")!.click();
     await tick();
 
-    expect(mockCopyToClipboard).toHaveBeenCalledWith("codex:abc123def456");
+    expect(mockClipboardWriteText).toHaveBeenCalledWith("codex:abc123def456");
 
     unmount(component);
   });
@@ -463,14 +474,17 @@ describe("CommandPalette", () => {
     const component = mount(CommandPalette, { target: document.body });
     await enterSearchQuery();
 
-    const copy = await tickUntil(".item-id");
-    expect(copy.tagName).toBe("BUTTON");
-    expect(copy.closest(".palette-item")).toBeNull();
+    const cell = await tickUntil(".item-id");
+    const copy = cell.querySelector("button")!;
+    expect(cell.closest(".palette-item")).toBeNull();
     expect(copy.getAttribute("aria-label")).toBe("Copy session ID search12");
+    expect(copy.tabIndex).toBe(-1);
     copy.click();
-    await tick();
+    await vi.waitFor(() =>
+      expect(cell.querySelector('[role="status"]')?.textContent).toBe("Copied!"),
+    );
 
-    expect(mockCopyToClipboard).toHaveBeenCalledWith("codex:search123");
+    expect(mockClipboardWriteText).toHaveBeenCalledWith("codex:search123");
     expect(mockRouter.navigateToSession).not.toHaveBeenCalled();
     expect(mockUi.activeModal).toBe("commandPalette");
 
@@ -582,7 +596,7 @@ describe("CommandPalette", () => {
 
     pressOnInput("Enter");
     await tick();
-    expect(mockCopyToClipboard).toHaveBeenCalledWith("codex:second000000");
+    expect(mockClipboardWriteText).toHaveBeenCalledWith("codex:second000000");
     expect(mockRouter.navigateToSession).not.toHaveBeenCalled();
     expect(mockUi.activeModal).toBe("commandPalette");
 
@@ -590,6 +604,42 @@ describe("CommandPalette", () => {
     pressOnInput("Enter");
     await tick();
     expect(mockRouter.navigateToSession).toHaveBeenCalledWith("codex:second000000");
+
+    unmount(component);
+  });
+
+  it("reports a failed copy for the selected search result", async () => {
+    const execDescriptor = Object.getOwnPropertyDescriptor(document, "execCommand");
+    mockClipboardWriteText.mockRejectedValue(new Error("denied"));
+    Object.defineProperty(document, "execCommand", {
+      configurable: true,
+      value: vi.fn(() => false),
+    });
+    onTestFinished(() => {
+      if (execDescriptor) Object.defineProperty(document, "execCommand", execDescriptor);
+      else Reflect.deleteProperty(document, "execCommand");
+    });
+    mockSearchStore.results = [
+      makeSearchResult({ session_id: "codex:first0000000" }),
+      makeSearchResult({ session_id: "codex:second000000" }),
+    ];
+    const component = mount(CommandPalette, { target: document.body });
+    await enterSearchQuery("match");
+    const input = document.querySelector<HTMLInputElement>(".palette-input")!;
+    input.focus();
+    input.setSelectionRange(5, 5);
+    pressOnInput("ArrowDown");
+    pressOnInput("ArrowRight");
+    await tick();
+    pressOnInput("Enter");
+
+    const cells = document.querySelectorAll<HTMLElement>(".item-id");
+    await vi.waitFor(() =>
+      expect(cells[1]?.querySelector('[role="status"]')?.textContent).toBe("Couldn't copy"),
+    );
+    expect(cells[0]?.querySelector('[role="status"]')?.textContent).toBe("");
+    expect(document.activeElement).toBe(input);
+    expect(activeCell()).toBe(cells[1]);
 
     unmount(component);
   });
@@ -941,7 +991,7 @@ describe("CommandPalette", () => {
     pressOnInput("Enter");
     await tick();
     expect(mockRouter.navigateToSession).toHaveBeenCalledWith("codex:search123");
-    expect(mockCopyToClipboard).not.toHaveBeenCalled();
+    expect(mockClipboardWriteText).not.toHaveBeenCalled();
 
     unmount(component);
   });
