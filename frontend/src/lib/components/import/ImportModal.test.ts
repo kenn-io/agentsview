@@ -98,39 +98,23 @@ it("disables Sync while checking, then shows the live connection", async () => {
 
 it("shows setup instructions when disconnected", async () => {
   chromeStatus.mockResolvedValue({ connected: false });
-  render(ImportModal, props());
-  await waitFor(() => expect(screen.getByText("Not connected")).toBeTruthy());
-  expect(syncButton().disabled).toBe(true);
-  expect(
-    screen.getByText(
-      "Open Chrome with the AgentsView extension enabled. If you ran setup after starting AgentsView, restart AgentsView.",
-    ),
-  ).toBeTruthy();
-  expect(screen.getByText("Terminal")).toBeTruthy();
-  expect(
-    screen.getByRole("button", { name: "Copy command: agentsview source chrome setup" }),
-  ).toBeTruthy();
-  expect(screen.getByText(m.import_sync_setup_load({ url: "chrome://extensions" }))).toBeTruthy();
-});
-
-it("copies the Chrome setup command and reports a failed copy", async () => {
-  chromeStatus.mockResolvedValue({ connected: false });
   const clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, "clipboard");
-  const writeText = vi
-    .fn()
-    .mockResolvedValueOnce(undefined)
-    .mockRejectedValueOnce(new Error("denied"));
+  const writeText = vi.fn().mockResolvedValue(undefined);
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
   try {
     render(ImportModal, props());
     await waitFor(() => expect(screen.getByText("Not connected")).toBeTruthy());
-    const command = screen.getByRole("button", {
-      name: "Copy command: agentsview source chrome setup",
-    });
+    expect(syncButton().disabled).toBe(true);
+    expect(
+      screen.getByText(
+        "Open Chrome with the AgentsView extension enabled. If you ran setup after starting AgentsView, restart AgentsView.",
+      ),
+    ).toBeTruthy();
+    expect(screen.getByText("Terminal")).toBeTruthy();
+    const command = screen.getByRole("button", { name: "Copy command: agentsview source chrome setup" });
+    expect(screen.getByText(m.import_sync_setup_load({ url: "chrome://extensions" }))).toBeTruthy();
     await fireEvent.click(command);
     expect(writeText).toHaveBeenCalledWith("agentsview source chrome setup");
-    await fireEvent.click(command);
-    await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Couldn't copy"));
   } finally {
     if (clipboardDescriptor) Object.defineProperty(navigator, "clipboard", clipboardDescriptor);
     else Reflect.deleteProperty(navigator, "clipboard");

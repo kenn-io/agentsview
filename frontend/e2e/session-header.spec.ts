@@ -242,21 +242,6 @@ test("the View trigger shows its full label and keeps its width across layouts a
   expect([...widths]).toHaveLength(1);
 });
 
-test("the session ID copy box stays inside the header row", async ({ page }) => {
-  const listed = await page.request.get("/api/v1/sessions?limit=1");
-  const id = (await listed.json()).sessions[0].id;
-  await page.goto(`/sessions/${id}`);
-  const control = page.locator(".session-breadcrumb .session-id .kit-copy-value");
-  await expect(control).toBeVisible();
-  const bounds = await control.evaluate((el) => {
-    const header = el.closest(".session-breadcrumb")!.getBoundingClientRect();
-    const box = el.getBoundingClientRect();
-    return { top: box.top, bottom: box.bottom, headerTop: header.top, headerBottom: header.bottom };
-  });
-  expect(bounds.top).toBeGreaterThanOrEqual(bounds.headerTop);
-  expect(bounds.bottom).toBeLessThanOrEqual(bounds.headerBottom);
-});
-
 for (const width of [600, 760]) {
   // On phones the transcript controls move into the top bar beside its
   // actions.

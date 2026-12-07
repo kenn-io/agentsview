@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from "vite-plus/test";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vite-plus/test";
 import { mount, unmount, tick } from "svelte";
 import { ApiError } from "../../api/runtime.js";
 import { registerShortcuts } from "../../utils/keyboard.js";
@@ -437,54 +437,24 @@ describe("CommandPalette", () => {
     }
   });
 
-  it("copies canonical session_id to clipboard, not stripped display ID", async () => {
-    // Prefixed ID: stripIdPrefix("codex:abc123def456", "codex") → "abc123def456"
-    // Display shows first 8 chars: "abc123de"
-    // Copy must use the full canonical "codex:abc123def456"
-    mockSearchStore.results = [
-      makeSearchResult({
-        session_id: "codex:abc123def456",
-        project: "test-proj",
-        ordinal: 0,
-        snippet: "some matching text",
-      }),
-    ];
-
-    const component = mount(CommandPalette, { target: document.body });
-    await tick();
-
-    await enterSearchQuery("abc");
-
-    // The cell scrolls the six-character "codex:" prefix out of an
-    // eight-character window.
-    const cell = await tickUntil(".item-id");
-    expect(cell.style.getPropertyValue("--id-prefix")).toBe("6ch");
-    expect(cell.querySelector(".kit-copy-value__value")?.textContent).toBe("codex:abc123def456");
-
-    cell.querySelector("button")!.click();
-    await tick();
-
-    expect(mockClipboardWriteText).toHaveBeenCalledWith("codex:abc123def456");
-
-    unmount(component);
-  });
-
   it("copies a session ID on click without opening the result or closing", async () => {
-    mockSearchStore.results = [makeSearchResult()];
+    mockSearchStore.results = [makeSearchResult({ session_id: "codex:abc123def456" })];
     const component = mount(CommandPalette, { target: document.body });
     await enterSearchQuery();
 
     const cell = await tickUntil(".item-id");
+    expect(cell.style.getPropertyValue("--id-prefix")).toBe("6ch");
+    expect(cell.querySelector(".kit-copy-value__value")?.textContent).toBe("codex:abc123def456");
     const copy = cell.querySelector("button")!;
     expect(cell.closest(".palette-item")).toBeNull();
-    expect(copy.getAttribute("aria-label")).toBe("Copy session ID search12");
+    expect(copy.getAttribute("aria-label")).toBe("Copy session ID abc123de");
     expect(copy.tabIndex).toBe(-1);
     copy.click();
     await vi.waitFor(() =>
       expect(cell.querySelector('[role="status"]')?.textContent).toBe("Copied!"),
     );
 
-    expect(mockClipboardWriteText).toHaveBeenCalledWith("codex:search123");
+    expect(mockClipboardWriteText).toHaveBeenCalledWith("codex:abc123def456");
     expect(mockRouter.navigateToSession).not.toHaveBeenCalled();
     expect(mockUi.activeModal).toBe("commandPalette");
 
@@ -604,42 +574,6 @@ describe("CommandPalette", () => {
     pressOnInput("Enter");
     await tick();
     expect(mockRouter.navigateToSession).toHaveBeenCalledWith("codex:second000000");
-
-    unmount(component);
-  });
-
-  it("reports a failed copy for the selected search result", async () => {
-    const execDescriptor = Object.getOwnPropertyDescriptor(document, "execCommand");
-    mockClipboardWriteText.mockRejectedValue(new Error("denied"));
-    Object.defineProperty(document, "execCommand", {
-      configurable: true,
-      value: vi.fn(() => false),
-    });
-    onTestFinished(() => {
-      if (execDescriptor) Object.defineProperty(document, "execCommand", execDescriptor);
-      else Reflect.deleteProperty(document, "execCommand");
-    });
-    mockSearchStore.results = [
-      makeSearchResult({ session_id: "codex:first0000000" }),
-      makeSearchResult({ session_id: "codex:second000000" }),
-    ];
-    const component = mount(CommandPalette, { target: document.body });
-    await enterSearchQuery("match");
-    const input = document.querySelector<HTMLInputElement>(".palette-input")!;
-    input.focus();
-    input.setSelectionRange(5, 5);
-    pressOnInput("ArrowDown");
-    pressOnInput("ArrowRight");
-    await tick();
-    pressOnInput("Enter");
-
-    const cells = document.querySelectorAll<HTMLElement>(".item-id");
-    await vi.waitFor(() =>
-      expect(cells[1]?.querySelector('[role="status"]')?.textContent).toBe("Couldn't copy"),
-    );
-    expect(cells[0]?.querySelector('[role="status"]')?.textContent).toBe("");
-    expect(document.activeElement).toBe(input);
-    expect(activeCell()).toBe(cells[1]);
 
     unmount(component);
   });

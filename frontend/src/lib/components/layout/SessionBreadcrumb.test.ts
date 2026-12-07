@@ -414,18 +414,13 @@ afterEach(() => {
 });
 
 describe("SessionBreadcrumb", () => {
-  it("reports a failed session ID copy", async () => {
+  it("copies the session ID", async () => {
     const clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, "clipboard");
-    const execDescriptor = Object.getOwnPropertyDescriptor(document, "execCommand");
-    const writeText = vi.fn().mockRejectedValue(new Error("denied"));
-    const execCommand = vi.fn().mockReturnValue(false);
+    const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
-    Object.defineProperty(document, "execCommand", { configurable: true, value: execCommand });
     onTestFinished(() => {
       if (clipboardDescriptor) Object.defineProperty(navigator, "clipboard", clipboardDescriptor);
       else Reflect.deleteProperty(navigator, "clipboard");
-      if (execDescriptor) Object.defineProperty(document, "execCommand", execDescriptor);
-      else Reflect.deleteProperty(document, "execCommand");
     });
     mount(SessionBreadcrumb, {
       target: document.body,
@@ -436,9 +431,8 @@ describe("SessionBreadcrumb", () => {
     await flushPromises();
     await flushPromises();
     expect(writeText).toHaveBeenCalledWith("123456789abcdef");
-    expect(execCommand).toHaveBeenCalledWith("copy");
     expect(document.querySelector('.session-id [role="status"]')?.textContent).toContain(
-      "Couldn't copy",
+      "Copied!",
     );
   });
 

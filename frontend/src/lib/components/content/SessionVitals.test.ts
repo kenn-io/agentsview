@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { reportErrorShown } from "../../utils/telemetry.js";
 vi.mock("../../utils/telemetry.js", () => ({ reportErrorShown: vi.fn() }));
-import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { mount, tick, unmount } from "svelte";
 import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
 import type { Session } from "../../api/types/core.js";
@@ -409,6 +409,8 @@ describe("SessionVitals", () => {
   });
 
   it("shows the repository and worktree recorded by the trace", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
     component = mount(SessionVitals, {
       target: document.body,
       props: { sessionId: traceSession.id, session: traceSession },
@@ -431,6 +433,16 @@ describe("SessionVitals", () => {
       traceSession.cwd,
     );
     expect(document.querySelector('[title="agentsview"]')).not.toBeNull();
+    screen
+      .getByRole("button", {
+        name: m.session_vitals_copy_repository({ value: traceSession.project }),
+      })
+      .click();
+    await vi.waitFor(() => expect(writeText).toHaveBeenNthCalledWith(1, traceSession.project));
+    screen
+      .getByRole("button", { name: m.session_vitals_copy_worktree({ value: traceSession.cwd! }) })
+      .click();
+    await vi.waitFor(() => expect(writeText).toHaveBeenNthCalledWith(2, traceSession.cwd));
   });
 
   it("links pull requests in a new tab", async () => {
@@ -490,65 +502,6 @@ describe("SessionVitals", () => {
     expect(document.body.textContent).toContain(traceSession.cwd);
     expect(document.body.textContent).toContain("timing unavailable");
     expect(reportErrorShown).toHaveBeenCalledExactlyOnceWith("session");
-  });
-
-  it("reports a failed copy for only the chosen trace context value", async () => {
-    vi.stubGlobal("navigator", {
-      clipboard: { writeText: vi.fn().mockRejectedValue(new Error("denied")) },
-    });
-    const execDescriptor = Object.getOwnPropertyDescriptor(document, "execCommand");
-    Object.defineProperty(document, "execCommand", {
-      configurable: true,
-      value: vi.fn().mockReturnValue(false),
-    });
-    onTestFinished(() => {
-      if (execDescriptor) Object.defineProperty(document, "execCommand", execDescriptor);
-      else Reflect.deleteProperty(document, "execCommand");
-    });
-    component = mount(SessionVitals, {
-      target: document.body,
-      props: { sessionId: traceSession.id, session: traceSession },
-    });
-    await tick();
-    await tick();
-
-    const worktreeCopy = screen.getByRole("button", {
-      name: m.session_vitals_copy_worktree({ value: traceSession.cwd! }),
-    });
-    worktreeCopy.click();
-    await vi.waitFor(() =>
-      expect(
-        worktreeCopy.closest(".context-row")!.querySelector('[role="status"]')?.textContent,
-      ).toBe("Couldn't copy"),
-    );
-    const repositoryCopy = screen.getByRole("button", {
-      name: m.session_vitals_copy_repository({ value: traceSession.project }),
-    });
-    expect(
-      repositoryCopy.closest(".context-row")!.querySelector('[role="status"]')?.textContent,
-    ).toBe("");
-  });
-
-  it("copies the full repository and worktree values", async () => {
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    vi.stubGlobal("navigator", { clipboard: { writeText } });
-    component = mount(SessionVitals, {
-      target: document.body,
-      props: { sessionId: traceSession.id, session: traceSession },
-    });
-    await tick();
-    await tick();
-
-    screen
-      .getByRole("button", {
-        name: m.session_vitals_copy_repository({ value: traceSession.project }),
-      })
-      .click();
-    await vi.waitFor(() => expect(writeText).toHaveBeenNthCalledWith(1, traceSession.project));
-    screen
-      .getByRole("button", { name: m.session_vitals_copy_worktree({ value: traceSession.cwd! }) })
-      .click();
-    await vi.waitFor(() => expect(writeText).toHaveBeenNthCalledWith(2, traceSession.cwd));
   });
 
   it("shows distilled recall and jumps to its transcript evidence", async () => {

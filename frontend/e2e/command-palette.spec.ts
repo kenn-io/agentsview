@@ -13,7 +13,7 @@ async function openSearch(page: Page, query: string) {
 }
 
 test.describe("mobile search", () => {
-  test.use({ timezoneId: "UTC" });
+  test.use({ timezoneId: "UTC", hasTouch: true, isMobile: true });
 
   test("keeps the full date visible with a long project", async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 900 });
@@ -24,6 +24,7 @@ test.describe("mobile search", () => {
           results: [
             {
               ...searchResults[0],
+              session_id: "codex:0123456789abcdef",
               project: "mmmmmmmmmmmmmmmmmmmm",
               session_ended_at: "2024-01-15T12:00:00Z",
             },
@@ -55,6 +56,8 @@ test.describe("mobile search", () => {
     });
     expect(bounds.dateLeft).toBeGreaterThanOrEqual(bounds.containerLeft);
     expect(bounds.dateRight).toBeLessThanOrEqual(bounds.containerRight);
+    await expect(page.locator(".item-id .kit-copy-value__icon").first()).toBeVisible();
+    expect(await idOverlapsDate(page)).toBe(0);
   });
 });
 
@@ -74,28 +77,10 @@ async function idOverlapsDate(page: Page): Promise<number> {
 
 const datedResult = {
   ...searchResults[0],
-  session_id: "0123456789abcdef",
+  session_id: "codex:0123456789abcdef",
   project: "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm",
   session_ended_at: "2024-01-15T06:00:00Z",
 };
-
-test.describe("search result ID on touch screens", () => {
-  test.use({ timezoneId: "UTC", hasTouch: true, isMobile: true });
-
-  for (const width of [320, 390]) {
-    test(`leaves the date uncovered at ${width}px`, async ({ page }) => {
-      await page.setViewportSize({ width, height: 900 });
-      await page.addInitScript(() => localStorage.setItem("agentsview-always-show-year", "true"));
-      await page.route("**/api/v1/search?**", (route) =>
-        route.fulfill({ json: { results: [datedResult] } }),
-      );
-      await page.goto("/usage");
-      await openSearch(page, "first");
-      await expect(page.locator(".item-id .kit-copy-value__icon").first()).toBeVisible();
-      expect(await idOverlapsDate(page)).toBe(0);
-    });
-  }
-});
 
 test("a keyboard-selected result ID leaves the date uncovered", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("agentsview-always-show-year", "true"));

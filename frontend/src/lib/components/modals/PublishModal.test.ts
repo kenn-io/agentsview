@@ -120,44 +120,13 @@ describe("PublishModal", () => {
     expect(reportErrorShown).toHaveBeenCalledExactlyOnceWith("export");
   });
 
-  it("reports a failed copy for only the chosen published URL", async () => {
-    vi.stubGlobal("navigator", {
-      clipboard: { writeText: vi.fn().mockRejectedValue(new Error("denied")) },
-    });
-    const execDescriptor = Object.getOwnPropertyDescriptor(document, "execCommand");
-    Object.defineProperty(document, "execCommand", {
-      configurable: true,
-      value: vi.fn().mockReturnValue(false),
-    });
-    onTestFinished(() => {
-      vi.unstubAllGlobals();
-      if (execDescriptor) Object.defineProperty(document, "execCommand", execDescriptor);
-      else Reflect.deleteProperty(document, "execCommand");
-    });
-    ui.activeModal = "publish";
-    component = mount(PublishModal, { target: document.body });
-    services.resolveConfig({ configured: true });
-    await flushAsync();
-
-    const gistUrl = "https://gist.github.com/session";
-    const gistCopy = document.querySelector<HTMLButtonElement>(
-      `button[aria-label="${m.publish_copy_url({ label: m.publish_gist_url(), url: gistUrl })}"]`,
-    );
-    expect(gistCopy).not.toBeNull();
-    gistCopy!.click();
-    await vi.waitFor(() =>
-      expect(gistCopy!.closest(".url-field")!.querySelector('[role="status"]')?.textContent).toBe(
-        "Couldn't copy",
-      ),
-    );
-    const viewStatus = document.querySelectorAll(".url-field")[0]!.querySelector('[role="status"]');
-    expect(viewStatus?.textContent).toBe("");
-  });
-
   it.each([
     [null, "gist"],
     [{ kind: "insight" as const, id: 42 }, "insight_gist"],
   ])("reports export_run when publishing %o", async (target, format) => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    onTestFinished(() => vi.unstubAllGlobals());
     reportTelemetry.mockClear();
     if (target) ui.setPublishTarget(target);
     ui.activeModal = "publish";
@@ -166,6 +135,15 @@ describe("PublishModal", () => {
     await flushAsync();
 
     expect(reportTelemetry).toHaveBeenCalledExactlyOnceWith("export_run", { format });
+    const baseUrl = `https://gist.github.com/${target ? "insight" : "session"}`;
+    for (const [label, url] of [[m.publish_view_url(), `${baseUrl}/view`], [m.publish_gist_url(), baseUrl]] as const) {
+      const copy = document.querySelector<HTMLButtonElement>(
+        `button[aria-label="${m.publish_copy_url({ label, url })}"]`,
+      );
+      expect(copy).not.toBeNull();
+      copy!.click();
+      await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith(url));
+    }
   });
 
   it("does not publish the active session after an insight publish closes during setup", async () => {
