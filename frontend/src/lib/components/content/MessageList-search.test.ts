@@ -112,11 +112,11 @@ afterEach(async () => {
 describe("MessageList search visibility", () => {
   it("finds and opens delegation messages while respecting the system filter", async () => {
     messages.messages = [
-      message(0, "[Message] sender=agent priority=normal content=needle first", {
+      message(0, "[Message] timestamp=2026-12-02T20:40:34Z sender=agent priority=MESSAGE_PRIORITY_HIGH content=needle first", {
         role: "user",
         is_system: true,
       }),
-      message(1, "[Message] sender=agent priority=normal content=needle follow-up", {
+      message(1, "[Message] timestamp=2026-12-02T20:40:34Z sender=agent priority=MESSAGE_PRIORITY_HIGH content=needle follow-up", {
         role: "user",
         is_system: true,
         source_subtype: "peer_message",
