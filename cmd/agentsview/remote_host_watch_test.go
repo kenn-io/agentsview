@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"path/filepath"
 	"sync/atomic"
@@ -386,4 +387,39 @@ func TestScheduledRemoteCleanupAfterExpiryDoesNotWaitForWatcher(t *testing.T) {
 	case <-time.After(30 * time.Second):
 		require.FailNow(t, "cleanup after an expired attempt waited for the watcher to stop")
 	}
+}
+
+func TestWatchStartupRetryKeepsPendingFullPulls(t *testing.T) {
+	database := dbtest.OpenTestDB(t)
+	cfg := config.Config{DataDir: t.TempDir(), DBPath: database.Path(), AgentDirs: map[parser.AgentType][]string{}}
+	hosts := []config.RemoteHost{{Host: "first"}, {Host: "second"}}
+	// The first host's cleanup stays pending once, then releases on the retry.
+	owner := &syncTransportCleanupError{cause: errors.New("cleanup pending"), results: []error{errors.New("still pending"), nil}}
+	old := runRemoteHostSync
+	oldRegistry := httpRemoteCleanupRegistry
+	httpRemoteCleanupRegistry = new(remotesync.CleanupRegistry)
+	t.Cleanup(func() { runRemoteHostSync = old; httpRemoteCleanupRegistry = oldRegistry })
+	var calls []string
+	runRemoteHostSync = func(_ context.Context, _ config.Config, _ *db.DB, host config.RemoteHost, full bool) (remotesync.SyncStats, error) {
+		calls = append(calls, fmt.Sprintf("%s full=%t", host.Host, full))
+		if len(calls) == 1 {
+			return remotesync.SyncStats{}, owner
+		}
+		return remotesync.SyncStats{}, nil
+	}
+	engine := syncpkg.NewEngine(t.Context(), database, localSyncEngineConfig(cfg))
+	defer engine.Close()
+	startup := pgWatchStartupSync(cfg, database, hosts)
+	_, err := startup(t.Context(), engine, true)
+	require.Error(t, err)
+	// The lane retries without --full once the archive has been rebuilt.
+	_, err = startup(t.Context(), engine, false)
+	require.NoError(t, err)
+	_, err = startup(t.Context(), engine, false)
+	require.NoError(t, err)
+	assert.Equal(t, []string{
+		"first full=true",
+		"first full=true", "second full=true",
+		"first full=false", "second full=false",
+	}, calls, "a retry finishes the forced full pulls; completed hosts return to incremental")
 }
