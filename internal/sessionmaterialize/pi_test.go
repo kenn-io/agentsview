@@ -21,7 +21,9 @@ import (
 func TestMaterializePiConfiguredSources(t *testing.T) {
 	for _, mirror := range []bool{false, true} {
 		t.Run(map[bool]string{false: "local", true: "mirror"}[mirror], func(t *testing.T) {
-			root, dest, cwd := t.TempDir(), t.TempDir(), t.TempDir()
+			root, dest := t.TempDir(), t.TempDir()
+			cwd := filepath.Join(t.TempDir(), "o'neil checkout")
+			require.NoError(t, os.Mkdir(cwd, 0o700))
 			t.Setenv("PI_CODING_AGENT_DIR", "")
 			t.Setenv("PI_CODING_AGENT_SESSION_DIR", dest)
 			cfg := config.Config{DataDir: root, InstallationID: "local", LocalMachineName: "local"}
@@ -55,7 +57,11 @@ func TestMaterializePiConfiguredSources(t *testing.T) {
 			result, err = Materialize(t.Context(), cfg, nil, s, cwd)
 			require.NoError(t, err)
 			assert.Equal(t, "unchanged", result.Status)
-			command := piResumeCommand(cwd, result.Paths[0], runtime.GOOS == "windows")
+			// Temporary destination paths need no quoting; the checkout needs it.
+			command := "cd '" + strings.ReplaceAll(cwd, "'", `'\''`) + "' && pi --session " + result.Paths[0]
+			if runtime.GOOS == "windows" {
+				command = "Set-Location -LiteralPath '" + strings.ReplaceAll(cwd, "'", "''") + "'; if ($?) { pi --session '" + result.Paths[0] + "' }"
+			}
 			assert.Equal(t, command, result.Command)
 			// Resuming appends to the copy; a rerun keeps it and points back to it.
 			require.NoError(t, os.WriteFile(result.Paths[0], append(got, `{"type":"message","id":"later"}`+"\n"...), 0o600))
