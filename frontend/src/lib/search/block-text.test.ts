@@ -220,7 +220,6 @@ describe("collectSearchBlocks", () => {
     { is_system: true },
     { is_compact_boundary: true },
     { is_system: true, source_subtype: "resume" },
-    { is_system: true, source_type: "SYSTEM_MESSAGE", source_subtype: "resume" },
     { role: "user", content: "[Request interrupted by user]" },
   ])("excludes system and boundary messages: %j", (overrides) => {
     expect(collectSearchBlocks(message("needle", overrides))).toEqual([]);

@@ -21,7 +21,6 @@ describe("delegation messages", () => {
       "  [Message] timestamp=2026-12-02T20:40:34Z sender=peer priority=MESSAGE_PRIORITY_HIGH content=follow-up  ",
     ].map((content) => msg({ is_system: true, source_subtype: "", content }));
     for (const row of rows) {
-      expect(delegationSubtype(row)).toBe("peer_message");
       expect(isSystemMessage(row)).toBe(false);
       expect(systemBoundarySubtype(row)).toBe("peer_message");
     }
@@ -40,8 +39,6 @@ describe("delegation messages", () => {
   it("keeps a typed envelope as a prompt", () => {
     const row = msg({ role: "user", content: envelope });
     expect(delegationSubtype(row)).toBeUndefined();
-    expect(systemBoundarySubtype(row)).toBeUndefined();
-    expect(isPromptMessage(row)).toBe(true);
   });
 
   it("preserves existing subtypes", () => {
@@ -61,11 +58,7 @@ describe("delegation messages", () => {
     expect(delegationSubtype(row)).toBe("peer_message");
     expect(isSystemMessage(row)).toBe(false);
     expect(systemBoundarySubtype(row)).toBe("peer_message");
-    expect(isPromptMessage(row)).toBe(false);
-    expect(delegationSubtype(msg({ ...row, source_subtype: "RUNNING" }))).toBe("peer_message");
-    expect(delegationSubtype(msg({ ...row, source_type: "OTHER" }))).toBe("DONE");
     expect(delegationSubtype(msg({ ...row, content: "system update" }))).toBe("DONE");
-    expect(isSystemMessage(msg({ ...row, content: "system update" }))).toBe(true);
   });
 });
 

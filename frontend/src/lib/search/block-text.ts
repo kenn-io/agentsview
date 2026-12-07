@@ -66,7 +66,7 @@ export function collectSearchBlocks(
   cache.set(message, blocks);
   if (message.is_compact_boundary) return blocks;
   if (message.is_system) {
-    if (delegationSubtype(message) === "peer_message" && message.content.trim()) {
+    if (delegationSubtype(message) === "peer_message") {
       blocks.push({
         key: blockKey(message.ordinal, "system", 0),
         ordinal: message.ordinal,

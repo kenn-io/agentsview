@@ -1229,7 +1229,7 @@ describe("MessageList follow cancellation", () => {
     ui.setBlockVisible("system", false);
     await tick();
 
-    expect(document.querySelectorAll(".system-boundary")).toHaveLength(0);
+    expect(document.querySelector(".system-boundary")).toBeNull();
   });
 
   it("shows a standalone skill invocation row as a collapsed skill block with its own label", async () => {

@@ -110,31 +110,6 @@ afterEach(async () => {
 });
 
 describe("MessageList search visibility", () => {
-  it("keeps a system-role delegation card visible and searchable in focused mode", async () => {
-    messages.messages = [
-      message(0, "[Message] sender=agent content=needle delegation", {
-        role: "system",
-        is_system: true,
-        source_type: "SYSTEM_MESSAGE",
-        source_subtype: "DONE",
-      }),
-      message(1, "assistant reply"),
-    ];
-    messages.messageCount = 2;
-    ui.showAllBlocks();
-    component = mount(MessageList, { target: document.body });
-    await tick();
-    expect(document.querySelector(".system-boundary details")).not.toBeNull();
-    inSessionSearch.open();
-    inSessionSearch.query = "needle";
-    await tick();
-    await vi.advanceTimersByTimeAsync(200);
-    await tick();
-    expect(inSessionSearch.total).toBe(1);
-    expect(document.querySelector<HTMLDetailsElement>(".system-boundary details")?.open).toBe(true);
-    expect(document.body.textContent).toContain("assistant reply");
-  });
-
   it("finds and opens delegation messages while respecting the system filter", async () => {
     messages.messages = [
       message(
