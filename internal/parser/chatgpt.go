@@ -499,10 +499,10 @@ func assembleFallbackParts(parts []jsontext.Value) string {
 	return strings.Join(out, "\n")
 }
 
-// resolveImageAsset attempts to resolve and copy an image asset.
 // ImageUnavailable stands in for an image the import could not store.
 const ImageUnavailable = "[image unavailable]"
 
+// resolveImageAsset attempts to resolve and copy an image asset.
 func resolveImageAsset(
 	pointer string,
 	assets AssetResolver,
