@@ -85,9 +85,6 @@ func timedPushSetupStep(name string, fn func() error) error {
 
 // restoreContentSearchIndexes repairs indexes deferred by an empty first push.
 func (s *Sync) restoreContentSearchIndexes(ctx context.Context) error {
-	if ctx.Err() != nil {
-		return nil
-	}
 	version, err := sessionVersionColumnPG(ctx, s.pg)
 	if err != nil {
 		return err

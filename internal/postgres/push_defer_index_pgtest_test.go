@@ -201,8 +201,12 @@ func TestPushDeferredIndexesUnavailableExtension(t *testing.T) {
 	if server.cockroach {
 		t.Skip("PostgreSQL event triggers required")
 	}
-	for _, tag := range []string{"CREATE EXTENSION", "CREATE INDEX"} {
-		t.Run(tag, func(t *testing.T) {
+	for _, tc := range []struct{ tag, code string }{
+		{"CREATE EXTENSION", "0A000"},
+		{"CREATE EXTENSION", "58P01"},
+		{"CREATE INDEX", "0A000"},
+	} {
+		t.Run(tc.tag+"/"+tc.code, func(t *testing.T) {
 			f, _ := newDeferredPushFixture(t)
 			s := f.sync()
 			s.schemaDone = false
@@ -212,13 +216,13 @@ func TestPushDeferredIndexesUnavailableExtension(t *testing.T) {
 				if batches != 3 {
 					return
 				}
-				_, err := f.pg.ExecContext(t.Context(), `CREATE FUNCTION reject_deferred_ddl() RETURNS event_trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'simulated unsupported operation' USING ERRCODE = '0A000'; END $$`)
+				_, err := f.pg.ExecContext(t.Context(), `CREATE FUNCTION reject_deferred_ddl() RETURNS event_trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'simulated unavailable operation' USING ERRCODE = '`+tc.code+`'; END $$`)
 				require.NoError(t, err)
-				_, err = f.pg.ExecContext(t.Context(), `CREATE EVENT TRIGGER reject_deferred_ddl ON ddl_command_start WHEN TAG IN ('`+tag+`') EXECUTE FUNCTION reject_deferred_ddl()`)
+				_, err = f.pg.ExecContext(t.Context(), `CREATE EVENT TRIGGER reject_deferred_ddl ON ddl_command_start WHEN TAG IN ('`+tc.tag+`') EXECUTE FUNCTION reject_deferred_ddl()`)
 				require.NoError(t, err)
 			}
 			_, err := s.Push(t.Context(), false, nil)
-			if tag == "CREATE EXTENSION" {
+			if tc.tag == "CREATE EXTENSION" {
 				require.NoError(t, err)
 				assert.Len(t, f.sessionIDs(t), 3)
 			} else {
