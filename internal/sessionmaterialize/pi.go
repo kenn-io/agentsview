@@ -9,6 +9,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -16,6 +17,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/ctxio"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/pathutil"
@@ -124,22 +126,38 @@ func piResumeCommand(cwd, path string, windows bool) string {
 
 func findPiSource(ctx context.Context, cfg config.Config, session *db.Session, stored, id string) (string, []byte, error) {
 	name, boundary, err := findLocalSource(ctx, cfg, session, parser.AgentPi, stored, func(name string) (bool, error) {
-		if !strings.HasSuffix(name, ".jsonl") {
-			return false, nil
-		}
-		data, _, err := readFile(ctx, name, maxSourceBytes)
-		if err != nil {
-			// Unreadable candidates cannot be this session; only cancellation stops discovery.
-			return false, ctx.Err()
-		}
-		_, err = relocatePiHeader(data, id, filepath.Base(name), "")
-		return err == nil, nil
+		return piHeaderMatches(ctx, name, id)
 	})
 	if err != nil {
 		return "", nil, err
 	}
 	data, err := readPiFile(ctx, boundary, name, id)
 	return name, data, err
+}
+
+// maxPiHeaderBytes bounds how much of each search candidate is read to find
+// its session header; Pi writes the header as a short first line.
+const maxPiHeaderBytes = 1 << 20
+
+// piHeaderMatches reports whether a search candidate's header names session
+// id, reading only its first maxPiHeaderBytes. The selected file is read in
+// full afterwards, which reports its size and I/O errors.
+func piHeaderMatches(ctx context.Context, name, id string) (bool, error) {
+	if !strings.HasSuffix(name, ".jsonl") {
+		return false, nil
+	}
+	f, err := os.Open(name)
+	if err != nil {
+		// Unreadable candidates cannot be this session; only cancellation stops the search.
+		return false, ctx.Err()
+	}
+	defer f.Close()
+	head, err := io.ReadAll(io.LimitReader(ctxio.Reader{Context: ctx, Reader: f}, maxPiHeaderBytes))
+	if err != nil {
+		return false, ctx.Err()
+	}
+	_, err = relocatePiHeader(head, id, filepath.Base(name), "")
+	return err == nil, nil
 }
 
 func readPiFile(ctx context.Context, root, name, id string) ([]byte, error) {

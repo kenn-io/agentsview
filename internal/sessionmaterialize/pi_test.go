@@ -84,6 +84,9 @@ func TestPiSourceFallbackAndIdentity(t *testing.T) {
 	stale := filepath.Join(root, "stale.jsonl")
 	s := &db.Session{ID: "pi:target", Agent: "pi", Machine: "local", FilePath: &stale}
 	data := []byte(`{"type":"session","id":"target","cwd":"/old"}` + "\n")
+	// The search reads only headers, so an oversized other session is no obstacle.
+	other := writePiSession(t, filepath.Join(root, "c", "timestamp_other.jsonl"), "other")
+	require.NoError(t, os.Truncate(other, maxSourceBytes+1))
 	a := filepath.Join(root, "a", "timestamp_target.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(a), 0o700))
 	require.NoError(t, os.WriteFile(a, data, 0o600))
@@ -95,6 +98,11 @@ func TestPiSourceFallbackAndIdentity(t *testing.T) {
 	require.NoError(t, os.WriteFile(b, data, 0o600))
 	_, err = Materialize(t.Context(), cfg, nil, s, t.TempDir())
 	require.ErrorContains(t, err, "ambiguous")
+	// An oversized match is reported as too large, not as unavailable.
+	require.NoError(t, os.Remove(b))
+	require.NoError(t, os.Truncate(a, maxSourceBytes+1))
+	_, err = Materialize(t.Context(), cfg, nil, s, t.TempDir())
+	require.ErrorIs(t, err, errSourceSize)
 	stored := "archive://root/source"
 	s.FilePath = &stored
 	_, err = Materialize(t.Context(), cfg, nil, s, t.TempDir())
