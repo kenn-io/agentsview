@@ -83,6 +83,63 @@ func timedPushSetupStep(name string, fn func() error) error {
 	return nil
 }
 
+// restoreContentSearchIndexes repairs indexes deferred by an empty first push.
+func (s *Sync) restoreContentSearchIndexes(ctx context.Context) error {
+	version, err := sessionVersionColumnPG(ctx, s.pg)
+	if err != nil {
+		return err
+	}
+	if version == "crdb_internal_mvcc_timestamp" {
+		return nil
+	}
+	missing := false
+	for _, index := range contentSearchIndexesPG {
+		exists, valid, err := pgServeIndexState(ctx, s.pg, s.schema, index.name)
+		if err != nil {
+			return err
+		}
+		missing = missing || !exists || !valid
+	}
+	if !missing {
+		return nil
+	}
+	log.Printf("pg push: building content search indexes")
+	for {
+		err = withServeIndexAdvisoryLockPG(ctx, s.pg, s.schema, func(conn *sql.Conn, quotedSchema string) error {
+			return createContentSearchIndexesConcurrentPG(ctx, conn, s.schema, quotedSchema)
+		})
+		if !errors.Is(err, errServeIndexLockBusy) {
+			break
+		}
+		timer := time.NewTimer(2 * time.Second)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
+	if errors.Is(err, errPGTrgmUnavailable) {
+		log.Printf("pg push: content search will scan; restart pg serve to build indexes: %v", err)
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("building content search indexes (run pg serve as the schema owner): %w", err)
+	}
+	return nil
+}
+
+func (s *Sync) restoreDeferredContentIndexes(ctx context.Context) error {
+	if !s.deferredContentIndexes {
+		return nil
+	}
+	err := s.restoreContentSearchIndexes(ctx)
+	if err == nil {
+		s.deferredContentIndexes = false
+	}
+	return err
+}
+
 // Push syncs local sessions and messages to PostgreSQL.
 // The onProgress callback, if non-nil, is called after each
 // batch with current totals.
@@ -782,11 +839,12 @@ func (s *Sync) pushWithOptions(
 		if err != nil {
 			return result, err
 		}
+		indexErr := s.restoreDeferredContentIndexes(ctx)
 		if err := run.complete(ctx, result.Errors); err != nil {
-			return result, err
+			return result, errors.Join(indexErr, err)
 		}
 		result.Duration = time.Since(start)
-		return result, markCompletedDiagnosticPush(diagnosticErr)
+		return result, markCompletedDiagnosticPush(errors.Join(diagnosticErr, indexErr))
 	}
 
 	pushed := make([]db.Session, 0, len(sessions))
@@ -937,11 +995,12 @@ func (s *Sync) pushWithOptions(
 	if err != nil {
 		return result, err
 	}
+	indexErr := s.restoreDeferredContentIndexes(ctx)
 	if err := run.complete(ctx, result.Errors); err != nil {
-		return result, err
+		return result, errors.Join(indexErr, err)
 	}
 	result.Duration = time.Since(start)
-	return result, markCompletedDiagnosticPush(diagnosticErr)
+	return result, markCompletedDiagnosticPush(errors.Join(diagnosticErr, indexErr))
 }
 
 // runVectorPushPhase runs the vector push phase and wraps its error. With no

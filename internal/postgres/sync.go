@@ -311,8 +311,9 @@ type Sync struct {
 	closeOnce sync.Once
 	closeErr  error
 
-	schemaMu   sync.Mutex
-	schemaDone bool
+	schemaMu               sync.Mutex
+	schemaDone             bool
+	deferredContentIndexes bool
 }
 
 func (s *Sync) effectiveSyncState() syncStateStore {
@@ -577,7 +578,7 @@ func (s *Sync) ensureSchemaLocked(ctx context.Context) error {
 		}
 		return nil
 	}
-	optional, err := ensureSchemaPG(ctx, s.pg, s.schema)
+	optional, err := ensureSchemaPG(ctx, s.pg, s.schema, &s.deferredContentIndexes)
 	if err != nil {
 		return err
 	}

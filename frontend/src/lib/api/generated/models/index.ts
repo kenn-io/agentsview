@@ -561,6 +561,7 @@ export * from "./sessionToolSequenceEnding.ts";
 export * from "./sessionToolSequencesResponse.ts";
 export * from "./sessionUsageBreakdownResponse.ts";
 export * from "./sessionUsageResponse.ts";
+export * from "./sessionUsageResponseModelAliases.ts";
 export * from "./setGithubConfigInputBody.ts";
 export * from "./setGithubConfigResponse.ts";
 export * from "./setSessionParentInputBody.ts";

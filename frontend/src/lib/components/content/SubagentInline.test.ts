@@ -5,6 +5,7 @@ import { SessionsService } from "../../api/generated/index";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { mount, tick, unmount } from "svelte";
 import type { Session } from "../../api/types.js";
+import { modelAliases } from "../../stores/modelAliases.svelte.js";
 import { ui } from "../../stores/ui.svelte.js";
 import { msg } from "../../utils/test-messages.js";
 import { fileReferences } from "../../stores/file-references.svelte.js";
@@ -42,10 +43,13 @@ vi.mock("../../stores/sessions.svelte.js", () => ({
 }));
 
 vi.mock("../../stores/router.svelte.js", () => ({
+  getBasePath: () => "",
   router: {
     route: "sessions",
     navigate: vi.fn(() => true),
     buildSessionHref: vi.fn((id: string) => `#/sessions/${id}`),
+    // Rendered messages carry a link button that builds this href.
+    buildMessageHref: vi.fn((id: string, ordinal: number) => `#/sessions/${id}?msg=${ordinal}`),
   },
 }));
 
@@ -88,6 +92,7 @@ afterEach(() => {
   childSessions.clear();
   getMessages.mockReset();
   getSession.mockReset();
+  modelAliases.set(undefined);
 
   document.body.innerHTML = "";
 });
@@ -255,6 +260,30 @@ describe("SubagentInline", () => {
     document.querySelector<HTMLButtonElement>(".subagent-toggle")?.click();
     await vi.waitFor(() => {
       expect(document.querySelector(".toggle-tokens")?.textContent).toContain("2.4K ctx / 180 out");
+    });
+
+    unmount(component);
+  });
+  it("badges a fully loaded subagent with its model group", async () => {
+    modelAliases.set({ "m-00000000a1": "vendor/group" });
+    childSessions.set("subagent-session-id", makeSession());
+    getMessages.mockResolvedValue({
+      messages: [
+        msg({ session_id: "subagent-session-id", role: "assistant", model: "m-00000000a1" }),
+      ],
+      count: 1,
+    });
+    getSession.mockResolvedValue(makeSession());
+
+    const component = mount(SubagentInline, {
+      target: document.body,
+      props: { sessionId: "subagent-session-id" },
+    });
+
+    await tick();
+    document.querySelector<HTMLButtonElement>(".subagent-toggle")?.click();
+    await vi.waitFor(() => {
+      expect(document.querySelector(".toggle-model")?.textContent).toBe("vendor/group");
     });
 
     unmount(component);

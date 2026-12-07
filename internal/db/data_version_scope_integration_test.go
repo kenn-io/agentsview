@@ -442,17 +442,19 @@ func TestScopedUpgradeWaitsForAuthoritativeFullPass(t *testing.T) {
 		name            string
 		version, marker int
 		wantResync      bool
-		emptyScope      bool
+		emptyCurrent    bool
 	}{
 		{"full rebuild with marker", 133, 133, true, false},
 		{"unpromoted version 188", 188, 0, true, false}, // Version 189 reparses Claude sessions.
 		{"unpromoted version 204", 204, 0, true, false},
-		{"unpromoted version 208", 208, 0, true, false}, // Version 209 reparses Codex-format sessions.
-		{"unpromoted before an empty scope", db.CurrentDataVersion() - 1, 0, false, true},
+		{"unpromoted version 208", 208, 0, true, false}, // Version 209 reparses Codex-family sessions with token_usage_record.
+		{"unpromoted empty scope", db.CurrentDataVersion() - 1, 0, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if tc.emptyScope {
-				t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{db.CurrentDataVersion(): {}}))
+			if tc.emptyCurrent {
+				t.Cleanup(db.InstallDataVersionScopesForTest(
+					map[int][]parser.AgentType{db.CurrentDataVersion(): {}},
+				))
 			}
 			database := dbtest.OpenTestDB(t)
 			path := database.Path()
@@ -3003,7 +3005,7 @@ func assertParsedSessionEqual(t *testing.T, actual, fresh *db.DB, id string) {
 }
 
 func TestCodexSlashCommandUpgradeRetitlesInPlace(t *testing.T) {
-	scope := db.ScopedDataVersionProviders(208, 209)
+	scope := db.ScopedDataVersionProviders(209, 210)
 	assert.ElementsMatch(t,
 		[]parser.AgentType{parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter},
 		scope)
@@ -3056,4 +3058,92 @@ func TestCodexSlashCommandUpgradeRetitlesInPlace(t *testing.T) {
 	var count int
 	require.NoError(t, database.Reader().QueryRow(ctx, "SELECT count(*) FROM sessions").Scan(&count))
 	assert.Equal(t, 1, count)
+}
+
+func TestCodexPostCompactionUpgradeReparsesOnlyRecordSessions(t *testing.T) {
+	ctx := t.Context()
+	assert.ElementsMatch(t,
+		[]parser.AgentType{parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter},
+		db.ScopedDataVersionProviders(208, 209),
+	)
+
+	root := t.TempDir()
+	const (
+		compactedID = "0198c0de-0000-7000-8000-00000000c0de"
+		plainID     = "0198c0de-0000-7000-8000-00000000c0df"
+	)
+	corpusPath := filepath.Join("..", "parser", "testdata", "data-version-corpus", "codex", "2026", "12", "01", "rollout-2026-12-01T10-00-00-"+compactedID+".jsonl")
+	corpusBytes, err := os.ReadFile(corpusPath)
+	require.NoError(t, err)
+	dayDir := filepath.Join(root, "2026", "12", "01")
+	dbtest.WriteTestFile(t, filepath.Join(dayDir, "rollout-2026-12-01T10-00-00-"+compactedID+".jsonl"), corpusBytes)
+	dbtest.WriteTestFile(t, filepath.Join(dayDir, "rollout-2026-12-01T10-00-00-"+plainID+".jsonl"), []byte(testjsonl.JoinJSONL(
+		testjsonl.CodexSessionMetaJSON(plainID, "/work/project", "codex_cli_rs", "2026-12-01T15:00:00Z"),
+		testjsonl.CodexTurnContextJSON("gpt-5.4", "2026-12-01T15:00:01Z"),
+		testjsonl.CodexMsgJSON("user", "No usage records here.", "2026-12-01T15:00:02Z"),
+		testjsonl.CodexMsgJSON("assistant", "Plain reply.", "2026-12-01T15:00:03Z"),
+		`{"timestamp":"2026-12-01T15:00:04.000Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":500,"cached_input_tokens":100,"cache_write_input_tokens":0,"output_tokens":40,"reasoning_output_tokens":0,"total_tokens":540},"last_token_usage":{"input_tokens":500,"cached_input_tokens":100,"cache_write_input_tokens":0,"output_tokens":40,"reasoning_output_tokens":0,"total_tokens":540},"model_context_window":272000}}}`,
+	)))
+
+	database := dbtest.OpenTestDB(t)
+	cfg := sync.EngineConfig{
+		Machine:                           "local",
+		AgentDirs:                         map[parser.AgentType][]string{parser.AgentCodex: {root}},
+		DisableFilesystemProjectDiscovery: true,
+	}
+	engine := sync.NewEngine(ctx, database, cfg)
+	require.Equal(t, 2, engine.SyncAll(ctx, nil).Synced)
+	engine.Close()
+
+	compactedSessionID := "codex:" + compactedID
+	plainSessionID := "codex:" + plainID
+	// Simulate pre-209 archive state where the post-compaction session carried
+	// an extra empty assistant row with duplicate output tokens.
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO messages (session_id, ordinal, role, content, timestamp, has_thinking, has_tool_use, content_length, is_system, model, token_usage, context_tokens, output_tokens, has_context_tokens, has_output_tokens) VALUES (?, 5, 'assistant', '', '2026-12-01T15:00:12Z', 0, 0, 0, 1, 'gpt-5.4', '{"cache_read_input_tokens":500,"input_tokens":100,"output_tokens":50}', 600, 50, 1, 1)`, compactedSessionID); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET data_version = 208`); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `PRAGMA user_version = 208`)
+		return err
+	}))
+	dbPath := database.Path()
+	require.NoError(t, database.Close())
+
+	// Later versions may reparse every Codex session; empty them so this test
+	// sees only version 209's narrowing to transcripts with token_usage_record.
+	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(209))
+	reopened, err := db.OpenIsolated(ctx, dbPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
+	// The plain session without token_usage_record is promoted without reparse;
+	// the compacted session with token_usage_record stays stale for reparse.
+	assert.Equal(t, db.CurrentDataVersion(), reopened.GetSessionDataVersion(ctx, plainSessionID))
+	assert.Equal(t, 208, reopened.GetSessionDataVersion(ctx, compactedSessionID))
+
+	reopenedEngine := sync.NewEngine(ctx, reopened, cfg)
+	t.Cleanup(reopenedEngine.Close)
+	stats := reopenedEngine.SyncAll(ctx, nil)
+	require.Zero(t, stats.Failed)
+	assert.Equal(t, 1, stats.Synced)
+	assert.Equal(t, 1, stats.Skipped)
+
+	fresh := dbtest.OpenTestDB(t)
+	freshEngine := sync.NewEngine(ctx, fresh, cfg)
+	require.Equal(t, 2, freshEngine.SyncAll(ctx, nil).Synced)
+	freshEngine.Close()
+
+	for _, id := range []string{compactedSessionID, plainSessionID} {
+		assertParsedSessionEqual(t, reopened, fresh, id)
+	}
+	msgs, err := reopened.GetAllMessages(ctx, compactedSessionID)
+	require.NoError(t, err)
+	require.Len(t, msgs, 5)
+	var totalOutput int
+	for _, m := range msgs {
+		totalOutput += m.OutputTokens
+	}
+	assert.Equal(t, 450, totalOutput)
 }

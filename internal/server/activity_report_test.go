@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/activity"
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
@@ -119,6 +120,58 @@ func seedActivityReportFixture(t *testing.T, te *testEnv) {
 			},
 		)
 	}
+}
+
+func TestActivityReportEndpoint_ModelAliases(t *testing.T) {
+	te := setup(t, func(c *config.Config) {
+		c.ModelAliases = map[string]string{
+			"m-00000000a1": "vendor/group",
+			"m-00000000b2": "vendor/group",
+		}
+	})
+	times := []string{
+		activityDate + "T10:00:00Z",
+		activityDate + "T10:02:00Z",
+		activityDate + "T10:04:00Z",
+	}
+	for _, seeded := range []struct {
+		id, project, model string
+	}{
+		{"alias-a", "alpha", "m-00000000a1"},
+		{"alias-b", "beta", "m-00000000b2"},
+	} {
+		started, ended := times[0], times[len(times)-1]
+		te.seedSession(t, seeded.id, seeded.project, len(times),
+			func(s *db.Session) {
+				s.Agent = "claude"
+				s.StartedAt = &started
+				s.EndedAt = &ended
+			})
+		model := seeded.model
+		te.seedMessages(t, seeded.id, len(times),
+			func(i int, m *db.Message) {
+				m.Timestamp = times[i]
+				m.Model = model
+			})
+	}
+
+	w := te.get(t, buildPathURL("/api/v1/activity/report", map[string]string{
+		"preset": "day", "date": activityDate, "timezone": "UTC",
+	}))
+	assertStatus(t, w, http.StatusOK)
+	report := decode[activity.Report](t, w)
+
+	require.Len(t, report.BySession, 2)
+	for _, row := range report.BySession {
+		assert.Equal(t, "vendor/group", row.PrimaryModel,
+			"session %s must show the alias group", row.SessionID)
+		assert.Equal(t, []string{"vendor/group"}, row.Models)
+	}
+	require.Len(t, report.ByModel, 1,
+		"both gateway keys belong to one group")
+	assert.Equal(t, "vendor/group", report.ByModel[0].Key)
+	assert.Positive(t, report.ByModel[0].AgentMinutes)
+	assert.Equal(t, 1, report.Totals.DistinctModels)
 }
 
 func TestActivityReportEndpoint_Presets(t *testing.T) {

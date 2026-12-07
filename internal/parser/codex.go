@@ -285,7 +285,12 @@ func (b *codexSessionBuilder) suppresses(
 		b.resolveParentTurns != nil {
 		b.parentTurnIDs, _ = b.resolveParentTurns(b.forkGate.parentSessionID)
 	}
-	return b.forkGate.suppresses(lineType, payload, b.parentTurnIDs)
+	wasActive := b.forkGate.active
+	suppressed := b.forkGate.suppresses(lineType, payload, b.parentTurnIDs)
+	if wasActive && !b.forkGate.active {
+		b.clearUsageDedupKeys()
+	}
+	return suppressed
 }
 
 func (b *codexSessionBuilder) incrementalSeed() codexIncrementalSeed {
@@ -446,6 +451,9 @@ func (b *codexSessionBuilder) processLine(ctx context.Context,
 			return false, nil
 		}
 		if b.suppresses(codexTypeEventMsg, payload) {
+			if payload.Get("type").Str == "token_count" {
+				b.observeTokenCountPayload(payload)
+			}
 			return false, nil
 		}
 		b.handleEventMsg(payload)
@@ -453,11 +461,13 @@ func (b *codexSessionBuilder) processLine(ctx context.Context,
 		return false, b.handleHistoryMutation(ctx, payload, ts)
 	case codexTypeTokenUsageRecord:
 		if b.suppresses(codexTypeTokenUsageRecord, payload) {
+			b.observeTokenUsageRecordPayload(payload)
 			return false, nil
 		}
 		b.handleTokenUsageRecord(payload)
 	case codexTypeCompacted:
 		if b.suppresses(codexTypeCompacted, payload) {
+			b.observeCompacted(payload.Get("compaction_response_id").Str)
 			return false, nil
 		}
 		b.handleCompacted(payload, ts)
@@ -473,6 +483,7 @@ func (b *codexSessionBuilder) processLine(ctx context.Context,
 // replayed. The boundary is never a usage target: the compaction call's usage
 // belongs to the response that produced it.
 func (b *codexSessionBuilder) handleCompacted(payload gjson.Result, ts time.Time) {
+	b.observeCompacted(payload.Get("compaction_response_id").Str)
 	// A copy keeps the stored row from holding the whole line, which carries
 	// replacement_history, in memory.
 	content := strings.Clone(strings.TrimSpace(payload.Get("message").Str))
@@ -847,22 +858,53 @@ func (b *codexSessionBuilder) handleHistoryMutation(
 	return nil
 }
 
-func (b *codexSessionBuilder) handleTokenUsageRecord(
-	payload gjson.Result,
-) {
-	usage := payload.Get("usage")
+func codexUsageRecordHasCounter(usage gjson.Result) bool {
 	if !usage.IsObject() {
-		return
+		return false
 	}
 	for _, counter := range []string{"input_tokens", "cached_input_tokens", "output_tokens", "cache_write_input_tokens"} {
 		if usage.Get(counter).Type == gjson.Number {
-			threadTotal := payload.Get("thread_token_usage.total_tokens")
-			if !b.observeTokenUsageRecord(usage.Raw, payload.Get("response_id").Str, threadTotal.Int(), threadTotal.Exists()) {
-				b.attachTokenUsage(usage.Raw)
-			}
-			return
+			return true
 		}
 	}
+	return false
+}
+
+func (b *codexSessionBuilder) observeTokenUsageRecordPayload(
+	payload gjson.Result,
+) (string, bool) {
+	usage := payload.Get("usage")
+	if !codexUsageRecordHasCounter(usage) {
+		return "", false
+	}
+	threadTotal := payload.Get("thread_token_usage.total_tokens")
+	if b.observeTokenUsageRecord(usage.Raw, payload.Get("response_id").Str, threadTotal.Int(), threadTotal.Exists()) {
+		return "", false
+	}
+	return usage.Raw, true
+}
+
+func (b *codexSessionBuilder) handleTokenUsageRecord(
+	payload gjson.Result,
+) {
+	if raw, ok := b.observeTokenUsageRecordPayload(payload); ok {
+		b.attachTokenUsage(raw)
+	}
+}
+
+func (b *codexSessionBuilder) observeTokenCountPayload(
+	payload gjson.Result,
+) (string, bool) {
+	info := payload.Get("info")
+	raw := info.Get("last_token_usage").Raw
+	if raw == "" {
+		return "", false
+	}
+	total := info.Get("total_token_usage.total_tokens")
+	if b.observeTokenUsage(raw, info.Raw, total.Int(), total.Exists()) {
+		return "", false
+	}
+	return raw, true
 }
 
 func (b *codexSessionBuilder) markFirstUserReplayPossible() {
@@ -872,16 +914,9 @@ func (b *codexSessionBuilder) markFirstUserReplayPossible() {
 func (b *codexSessionBuilder) handleTokenCountEvent(
 	payload gjson.Result,
 ) {
-	info := payload.Get("info")
-	raw := info.Get("last_token_usage").Raw
-	if raw == "" {
-		return
+	if raw, ok := b.observeTokenCountPayload(payload); ok {
+		b.attachTokenUsage(raw)
 	}
-	total := info.Get("total_token_usage.total_tokens")
-	if b.observeTokenUsage(raw, info.Raw, total.Int(), total.Exists()) {
-		return
-	}
-	b.attachTokenUsage(raw)
 }
 
 // handleTokenUsageRecord and handleTokenCountEvent dedupe first, then

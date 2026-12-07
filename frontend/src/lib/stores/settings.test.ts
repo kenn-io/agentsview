@@ -555,6 +555,46 @@ describe("SettingsStore session providers", () => {
     await save;
     expect(settings.saving).toBe(false);
   });
+
+  it("refreshes providers without marking settings as loading", async () => {
+    settingsService.getApiV1Settings.mockResolvedValue(response);
+    await settings.load();
+    const refreshed = [
+      {
+        id: "claude",
+        display_name: "Claude Code",
+        dirs: ["/sessions/claude"],
+        found_dirs: ["/sessions/claude"],
+      },
+    ];
+    let resolve!: (value: unknown) => void;
+    settingsService.getApiV1Settings.mockReturnValue(new Promise((r) => (resolve = r)));
+
+    const refresh = settings.refreshSessionProviders();
+    expect(settings.loaded).toBe(true);
+    expect(settings.loading).toBe(false);
+    resolve({ ...response, session_providers: refreshed, disabled_agents: [] });
+    await refresh;
+
+    expect(settings.sessionProviders).toEqual(refreshed);
+    expect(settings.disabledAgents).toEqual([]);
+    expect(settings.loaded).toBe(true);
+  });
+
+  it("keeps a save that lands while a provider refresh is in flight", async () => {
+    settingsService.getApiV1Settings.mockResolvedValue(response);
+    await settings.load();
+    let resolve!: (value: unknown) => void;
+    settingsService.getApiV1Settings.mockReturnValue(new Promise((r) => (resolve = r)));
+    settingsService.putApiV1Settings.mockResolvedValue({ ...response, disabled_agents: [] });
+
+    const refresh = settings.refreshSessionProviders();
+    await settings.save({ disabled_agents: [] });
+    resolve(response);
+    await refresh;
+
+    expect(settings.disabledAgents).toEqual([]);
+  });
 });
 
 describe("SettingsStore.load auth handling", () => {

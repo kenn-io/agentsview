@@ -372,6 +372,48 @@ func (e *Engine) resyncBuildLocked(
 	stats = e.syncAllLocked(
 		ctx, reportResyncProgress, time.Time{}, nil, syncWriteBulk, true, false,
 	)
+	if len(stats.vanishedSources) > 0 && !stats.Aborted {
+		// Rediscover once so a surviving duplicate can be imported into the replacement.
+		first := stats
+		// Retry parse failures as well so the swap guard sees unresolved failures.
+		e.failures.Reset()
+		stats = e.syncAllLocked(ctx, reportResyncProgress, time.Time{}, nil, syncWriteBulk, true, false)
+		if len(stats.vanishedSources) > 0 {
+			stats.abort("source vanished during rebuild retry")
+		}
+		for source := range first.rebuildSuccessfulSources {
+			if stats.rebuildSuccessfulSources == nil {
+				stats.rebuildSuccessfulSources = make(map[machineSessionSource]struct{})
+			}
+			stats.rebuildSuccessfulSources[source] = struct{}{}
+		}
+		stats.filesOK = len(stats.rebuildSuccessfulSources)
+		for source := range first.rebuildExcludedSources {
+			if stats.rebuildExcludedSources == nil {
+				stats.rebuildExcludedSources = make(map[machineSessionSource]struct{})
+			}
+			stats.rebuildExcludedSources[source] = struct{}{}
+		}
+		stats.parserExcludedFiles = len(stats.rebuildExcludedSources)
+		stats.Synced += first.Synced
+		stats.Tombstoned += first.Tombstoned
+		stats.LinksUpdated += first.LinksUpdated
+		stats.parserExcludedIDs = append(stats.parserExcludedIDs, first.parserExcludedIDs...)
+		for _, member := range first.sourceMissingArchiveMembers {
+			restored, err := newDB.GetSessionFull(ctx, member.sessionID)
+			if err != nil {
+				stats.abort("read retried source: " + err.Error())
+				break
+			}
+			if restored != nil && restored.Machine == member.machine && restored.Agent == string(member.agent) && restored.FilePath != nil && *restored.FilePath == member.filePath && restored.SourceMissingAt == nil {
+				continue
+			}
+			stats.sourceMissingArchiveMembers = append(stats.sourceMissingArchiveMembers, member)
+		}
+		stats.nonContainerDiscovered = max(stats.nonContainerDiscovered, first.nonContainerDiscovered)
+	}
+	stats.rebuildSuccessfulSources = nil
+	stats.rebuildExcludedSources = nil
 	e.db = origDB // restore immediately
 	e.archiveStore = nil
 	e.archiveRebuildIndex = nil

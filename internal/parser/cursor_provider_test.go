@@ -392,7 +392,7 @@ func TestCursorProviderParse(t *testing.T) {
 	assert.Len(t, result.Result.Messages, 2)
 }
 
-func TestCursorProviderFingerprintSkipsOversizedTranscriptHash(t *testing.T) {
+func TestCursorProviderSkipsOversizedTranscript(t *testing.T) {
 	root := t.TempDir()
 	projectDir := "Users-fiona-Documents-demo"
 	transcriptsDir := filepath.Join(root, projectDir, "agent-transcripts")
@@ -400,7 +400,7 @@ func TestCursorProviderFingerprintSkipsOversizedTranscriptHash(t *testing.T) {
 	require.NoError(t, os.MkdirAll(transcriptsDir, 0o755))
 	file, err := os.Create(sourcePath)
 	require.NoError(t, err)
-	require.NoError(t, file.Truncate(maxCursorTranscriptSize+1))
+	require.NoError(t, file.Truncate(CursorMaxTranscriptBytes()+1))
 	require.NoError(t, file.Close())
 
 	provider, ok := NewProvider(AgentCursor, ProviderConfig{
@@ -415,16 +415,19 @@ func TestCursorProviderFingerprintSkipsOversizedTranscriptHash(t *testing.T) {
 	fingerprint, err := provider.Fingerprint(t.Context(), sources[0])
 	require.NoError(t, err)
 	assert.Equal(t, sourcePath, fingerprint.Key)
-	assert.Equal(t, int64(maxCursorTranscriptSize+1), fingerprint.Size)
+	assert.Equal(t, CursorMaxTranscriptBytes()+1, fingerprint.Size)
 	assert.Positive(t, fingerprint.MTimeNS)
 	assert.Empty(t, fingerprint.Hash)
 
-	_, err = provider.Parse(t.Context(), ParseRequest{
+	outcome, err := provider.Parse(t.Context(), ParseRequest{
 		Source:      sources[0],
 		Fingerprint: fingerprint,
 	})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "file too large")
+	require.NoError(t, err)
+	assert.Equal(t, SkipOversized, outcome.SkipReason)
+	assert.True(t, outcome.ResultSetComplete)
+	assert.Empty(t, outcome.Results)
+	assert.Empty(t, outcome.SourceErrors)
 }
 
 func TestCursorPathFromSourceMaterializedFile(t *testing.T) {

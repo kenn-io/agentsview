@@ -365,6 +365,7 @@ func TestRunWorkerSyncPassRecordsSyncBookkeeping(t *testing.T) {
 	) (workerResult, error) {
 		mode := request.Mode
 		assert.Equal(t, "sync", mode)
+		assert.True(t, request.Startup)
 		return workerResult{
 			Status: "ok", Synced: 3, DiscoveryComplete: true,
 			Stats: &workerStats,
@@ -519,8 +520,9 @@ func TestRunWorkerResyncBuildHonorsRequiredOnly(t *testing.T) {
 			t.Cleanup(engine.Close)
 			launched := false
 			sentinel := errors.New("build stopped")
-			restore := stubLaunchSyncWorker(t, func(context.Context, config.Config, syncWorkerRequest, func(workerLine)) (workerResult, error) {
+			restore := stubLaunchSyncWorker(t, func(_ context.Context, _ config.Config, request syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
 				launched = true
+				assert.False(t, request.Startup)
 				return workerResult{}, sentinel
 			})
 			defer restore()
@@ -537,7 +539,7 @@ func TestRunWorkerResyncBuildHonorsRequiredOnly(t *testing.T) {
 	}
 }
 
-func TestStartupRebuildFailureReleasesWriter(t *testing.T) {
+func TestStartupRebuildFailurePassesStartupAndReleasesWriter(t *testing.T) {
 	for _, outcome := range []string{"failed", "aborted", "unlaunchable"} {
 		t.Run(outcome, func(t *testing.T) {
 			cfg := testConfigWithClaudeFixture(t)
@@ -557,6 +559,7 @@ func TestStartupRebuildFailureReleasesWriter(t *testing.T) {
 			}
 			defer stubLaunchSyncWorker(t, func(_ context.Context, _ config.Config, request syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
 				assert.Equal(t, "resync-build", request.Mode)
+				assert.True(t, request.Startup)
 				<-release
 				return workerResult{Status: outcome}, sentinel
 			})()
