@@ -83,6 +83,43 @@ func timedPushSetupStep(name string, fn func() error) error {
 	return nil
 }
 
+// restoreContentSearchIndexes repairs indexes deferred by an empty first push.
+func (s *Sync) restoreContentSearchIndexes(ctx context.Context) error {
+	if ctx.Err() != nil {
+		return nil
+	}
+	version, err := sessionVersionColumnPG(ctx, s.pg)
+	if err != nil {
+		return err
+	}
+	if version == "crdb_internal_mvcc_timestamp" {
+		return nil
+	}
+	missing := false
+	for _, index := range contentSearchIndexesPG {
+		exists, valid, err := pgServeIndexState(ctx, s.pg, s.schema, index.name)
+		if err != nil {
+			return err
+		}
+		missing = missing || !exists || !valid
+	}
+	if !missing {
+		return nil
+	}
+	log.Printf("pg push: building content search indexes")
+	err = withServeIndexAdvisoryLockPG(ctx, s.pg, s.schema, func(conn *sql.Conn, quotedSchema string) error {
+		return createContentSearchIndexesConcurrentPG(ctx, conn, s.schema, quotedSchema)
+	})
+	if errors.Is(err, errServeIndexLockBusy) || isInsufficientPrivilege(err) {
+		log.Printf("pg push: content search will scan; retry the push or restart pg serve to build indexes: %v", err)
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("building content search indexes: %w", err)
+	}
+	return nil
+}
+
 // Push syncs local sessions and messages to PostgreSQL.
 // The onProgress callback, if non-nil, is called after each
 // batch with current totals.
@@ -715,6 +752,9 @@ func (s *Sync) pushWithOptions(
 	}
 
 	if len(sessions) == 0 {
+		if err := s.restoreContentSearchIndexes(ctx); err != nil {
+			return result, err
+		}
 		if err := s.savePushState(ctx, state, lastPush, cutoff, runCommitted,
 			priorFingerprints, sessionFingerprints, result.Errors,
 		); err != nil {
@@ -858,6 +898,9 @@ func (s *Sync) pushWithOptions(
 		}
 	}
 
+	if err := s.restoreContentSearchIndexes(ctx); err != nil {
+		return result, err
+	}
 	if err := s.savePushState(ctx, state, lastPush, cutoff,
 		append(pushed, runCommitted...), priorFingerprints, sessionFingerprints,
 		result.Errors,
