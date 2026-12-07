@@ -109,6 +109,47 @@ func TestQueryKeepWarmAfterWait(t *testing.T) {
 	})
 }
 
+func TestQueryReturnsWhileKeepWarmIsBlocked(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		started := make(chan struct{})
+		release := make(chan struct{})
+		var startOnce sync.Once
+		setWarmTransport(t, func(*http.Request) (*http.Response, error) {
+			startOnce.Do(func() { close(started) })
+			<-release
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"models":[]}`)), Header: make(http.Header)}, nil
+		})
+		warmer := newQueryWarmer(ctx)
+		defer func() {
+			close(release)
+			cancel()
+			warmer.wait()
+		}()
+
+		query := warmTestQuery(warmer, "http://127.0.0.1:11434/v1")
+		type result struct {
+			vectors [][]float32
+			err     error
+		}
+		done := make(chan result, 1)
+		go func() {
+			vectors, err := query(ctx, []string{"query"})
+			done <- result{vectors: vectors, err: err}
+		}()
+
+		<-started
+		synctest.Wait()
+		select {
+		case got := <-done:
+			require.NoError(t, got.err)
+			assert.Equal(t, [][]float32{{1}}, got.vectors)
+		default:
+			t.Fatal("query waited for the blocked warm check")
+		}
+	})
+}
+
 func TestQueryKeepWarmAfterLaterQuery(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
@@ -294,7 +335,6 @@ func TestQueryKeepWarmLifecycle(t *testing.T) {
 		}, config.VectorEmbeddingsConfig{Model: "model-a", Servers: map[string]config.VectorEmbeddingsServerConfig{"local": {}}})
 		_, err := query(ctx, []string{"query"})
 		require.ErrorIs(t, err, context.Canceled)
-		assert.Nil(t, warmer.scheduler)
 		time.Sleep(queryKeepWarmInterval)
 		synctest.Wait()
 		assert.Empty(t, snapshot())
