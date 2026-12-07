@@ -3413,7 +3413,7 @@
   "settings_privacy_content_full_hint": "Guarda mensajes, razonamiento, llamadas a herramientas y sus resultados.",
   "settings_privacy_content_transcripts_hint": "Guarda el texto de mensajes y razonamiento y qué herramientas se usaron, sin entradas ni resultados de herramientas.",
   "settings_privacy_content_usage_hint": "Guarda solo lo que necesitan los informes de tokens y costes.",
-  "settings_privacy_blocked_label": "No guardar nunca resultados de",
+  "settings_privacy_blocked_label": "Omitir resultados de",
   "settings_privacy_blocked_tool": "Habilidades, web y planificación",
   "settings_privacy_blocked_other": "Todo lo demás, incluida la mayoría de herramientas MCP",
   "settings_privacy_blocked_disabled_hint": "Este ajuste de contenido no guarda resultados de herramientas.",

@@ -3336,7 +3336,7 @@
   "settings_privacy_content_full_hint": "メッセージ、推論、ツール呼び出しとその結果を保存します。",
   "settings_privacy_content_transcripts_hint": "メッセージと推論のテキスト、実行したツールを保存します。ツールの入力と結果は保存しません。",
   "settings_privacy_content_usage_hint": "トークンとコストのレポートに必要な情報だけを保存します。",
-  "settings_privacy_blocked_label": "結果を保存しないツール",
+  "settings_privacy_blocked_label": "結果を除外するツール",
   "settings_privacy_blocked_tool": "スキル、Web、計画",
   "settings_privacy_blocked_other": "その他すべて (ほとんどの MCP ツールを含む)",
   "settings_privacy_blocked_disabled_hint": "この内容設定ではツールの結果を保存しません。",

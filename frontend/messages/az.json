@@ -3376,7 +3376,7 @@
   "settings_privacy_content_full_hint": "Mesajları, düşüncəni, alət çağırışlarını və onların nəticələrini saxlayır.",
   "settings_privacy_content_transcripts_hint": "Mesaj və düşüncə mətnini və hansı alətlərin işlədiyini saxlayır, alət girişləri və nəticələri olmadan.",
   "settings_privacy_content_usage_hint": "Yalnız token və xərc hesabatlarına lazım olanı saxlayır.",
-  "settings_privacy_blocked_label": "Bu alətlərin nəticələrini heç vaxt saxlama",
+  "settings_privacy_blocked_label": "Bu alətlərin nəticələrini daxil etmə",
   "settings_privacy_blocked_tool": "Bacarıqlar, veb və planlaşdırma",
   "settings_privacy_blocked_other": "Qalan hər şey, əksər MCP alətləri daxil",
   "settings_privacy_blocked_disabled_hint": "Bu məzmun ayarı alət nəticələrini saxlamır.",

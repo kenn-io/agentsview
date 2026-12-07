@@ -3268,7 +3268,7 @@
   "settings_privacy_content_full_hint": "메시지, 추론, 도구 호출과 그 결과를 저장합니다.",
   "settings_privacy_content_transcripts_hint": "메시지와 추론 텍스트, 실행한 도구를 저장하며 도구 입력과 결과는 저장하지 않습니다.",
   "settings_privacy_content_usage_hint": "토큰 및 비용 보고서에 필요한 정보만 저장합니다.",
-  "settings_privacy_blocked_label": "결과를 저장하지 않을 도구",
+  "settings_privacy_blocked_label": "결과를 제외할 도구",
   "settings_privacy_blocked_tool": "스킬, 웹, 계획",
   "settings_privacy_blocked_other": "그 외 모두(대부분의 MCP 도구 포함)",
   "settings_privacy_blocked_disabled_hint": "이 내용 설정은 도구 결과를 저장하지 않습니다.",

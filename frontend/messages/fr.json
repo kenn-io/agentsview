@@ -3413,7 +3413,7 @@
   "settings_privacy_content_full_hint": "Conserve les messages, le raisonnement, les appels d’outils et leurs résultats.",
   "settings_privacy_content_transcripts_hint": "Conserve le texte des messages et du raisonnement et les outils utilisés, sans les entrées ni les résultats des outils.",
   "settings_privacy_content_usage_hint": "Conserve uniquement ce dont les rapports de jetons et de coûts ont besoin.",
-  "settings_privacy_blocked_label": "Ne jamais conserver les résultats de",
+  "settings_privacy_blocked_label": "Omettre les résultats de",
   "settings_privacy_blocked_tool": "Compétences, web et planification",
   "settings_privacy_blocked_other": "Tout le reste, y compris la plupart des outils MCP",
   "settings_privacy_blocked_disabled_hint": "Ce réglage de contenu ne conserve aucun résultat d’outil.",

@@ -3265,7 +3265,7 @@
   "settings_privacy_content_full_hint": "儲存訊息、推理、工具呼叫及其結果。",
   "settings_privacy_content_transcripts_hint": "儲存訊息和推理文字以及執行過哪些工具，不儲存工具輸入和結果。",
   "settings_privacy_content_usage_hint": "僅儲存權杖和費用報告所需的內容。",
-  "settings_privacy_blocked_label": "永不儲存以下工具的結果",
+  "settings_privacy_blocked_label": "排除以下工具的結果",
   "settings_privacy_blocked_tool": "技能、網頁和規劃",
   "settings_privacy_blocked_other": "其他所有工具，包括大多數 MCP 工具",
   "settings_privacy_blocked_disabled_hint": "此內容設定不儲存任何工具結果。",

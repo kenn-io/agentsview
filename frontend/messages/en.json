@@ -3387,7 +3387,7 @@
   "settings_privacy_content_full_hint": "Stores messages, reasoning, tool calls, and their results.",
   "settings_privacy_content_transcripts_hint": "Stores message and reasoning text and which tools ran, without tool inputs or results.",
   "settings_privacy_content_usage_hint": "Stores only what token and cost reports need.",
-  "settings_privacy_blocked_label": "Never store results from",
+  "settings_privacy_blocked_label": "Leave out results from",
   "settings_privacy_blocked_tool": "Skills, web, and planning",
   "settings_privacy_blocked_other": "Everything else, including most MCP tools",
   "settings_privacy_blocked_disabled_hint": "This content setting stores no tool results.",

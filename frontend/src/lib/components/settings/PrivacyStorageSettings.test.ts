@@ -215,6 +215,7 @@ describe("PrivacyStorageSettings", () => {
 
   it("disables tool kinds when the content level stores no tool results", async () => {
     const { getByRole, getByText } = render(PrivacyStorageSettings);
+    expect(getByRole("group", { name: "Leave out results from" })).toBeTruthy();
     await fireEvent.click(getByRole("radio", { name: "Transcripts" }));
     expect((getByRole("checkbox", { name: "Bash" }) as HTMLInputElement).disabled).toBe(true);
     expect(getByText("This content setting stores no tool results.")).toBeTruthy();
