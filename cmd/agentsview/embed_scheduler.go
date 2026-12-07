@@ -832,15 +832,18 @@ func setupVectorServing(
 	}
 
 	gen := vectorGeneration(cfg.Vector.Embeddings)
+	warmCtx, stopWarm := context.WithCancel(ctx)
+	warmer := newQueryWarmer(warmCtx)
+	queryEncode := warmer.wrap(queryEnc, cfg.Vector.Embeddings)
 	mgr := embeddingManager(ix, database, encoders, cfg, vector.MessageIndexSpec().Name, queryEnc.Endpoint)
 	recallMgr := embeddingManager(
 		recallIX, database, encoders, cfg, vector.RecallIndexSpec().Name, queryEnc.Endpoint,
 	)
 	database.SetVectorSearcher(newSearcherAdapter(
-		ix, queryEnc.Encode, vectorSpace(cfg.Vector.Embeddings, gen),
+		ix, queryEncode, vectorSpace(cfg.Vector.Embeddings, gen),
 	))
 	database.SetRecallVectorSearcher(recallSearcherAdapter{
-		ix: recallIX, enc: queryEnc.Encode, database: database, cfg: cfg,
+		ix: recallIX, enc: queryEncode, database: database, cfg: cfg,
 	})
 	scheduler := newEmbedScheduler(
 		mgr, embedDebounceInterval, backstop, cfg.Vector.IncludeAutomated, idle,
@@ -868,6 +871,8 @@ func setupVectorServing(
 		RecallScheduler:      recallScheduler,
 		RecallMutationNotify: recallMutationNotify,
 		Close: func() error {
+			stopWarm()
+			warmer.wait()
 			// Shutdown, not Wait: a detached API build may be waiting out
 			// provider rate limits indefinitely and must be canceled for
 			// daemon shutdown to complete.

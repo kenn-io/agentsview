@@ -66,6 +66,10 @@ max_retries = 1
 func newEmbeddingsStubServer(t *testing.T, dimension int) *httptest.Server {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/api/ps" {
+			http.NotFound(w, r)
+			return
+		}
 		var req struct {
 			Model string   `json:"model"`
 			Input []string `json:"input"`

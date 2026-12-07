@@ -119,7 +119,7 @@ func resolveService(
 				return nil, nil, fmt.Errorf("loading deployment embeddings: %w", err)
 			}
 		}
-		return newPGReadService(cmd.Context(), cfg, pgCfg)
+		return newPGReadService(cmd.Context(), cfg, pgCfg, false)
 	}
 	if cfg.HostedRawMode() {
 		fmt.Fprintln(cmd.ErrOrStderr(), hostedLocalHistoryWarning)

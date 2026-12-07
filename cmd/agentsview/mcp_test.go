@@ -176,6 +176,7 @@ func TestResolveMCPServicePGFlagUsesPGReadStore(t *testing.T) {
 
 	cmd := newMCPCommand()
 	cmd.SetArgs([]string{"--pg"})
+	cmd.SetContext(t.Context())
 	require.NoError(t, cmd.ParseFlags([]string{"--pg"}))
 
 	svc, cleanup, err := resolveMCPService(cmd)
