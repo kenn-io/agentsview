@@ -125,7 +125,7 @@ func prepareHostedPGServe(ctx context.Context, app config.Config, pg config.PGCo
 	cleanup := func() {
 		once.Do(func() {
 			stop()
-			warmer.scheduler.Wait()
+			warmer.wait()
 			if runtime != nil {
 				runtime.Stop()
 			}

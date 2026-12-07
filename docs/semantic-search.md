@@ -586,6 +586,7 @@ After the first search, AgentsView checks the loopback Ollama model every four
 minutes and keeps it loaded while serving searches. A longer `OLLAMA_KEEP_ALIVE`
 stays in effect; a shorter setting, including `0s`, is extended to five minutes.
 With a shorter setting, the model unloads within five minutes after AgentsView exits.
+After AgentsView restarts, warming resumes after the first successful search.
 
 The encoder POSTs `{"model": ..., "input": [...]}` to `<endpoint>/embeddings`
 and expects `{"data": [{"index": 0, "embedding": [...]}]}` in response. That

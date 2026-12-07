@@ -36,9 +36,16 @@ type queryWarmer struct {
 }
 
 func newQueryWarmer(ctx context.Context) *queryWarmer {
-	w := &queryWarmer{ctx: ctx}
-	w.scheduler = poller.Start(ctx, poller.Job{Name: queryKeepWarmJob, Interval: queryKeepWarmInterval, Run: w.run})
-	return w
+	return &queryWarmer{ctx: ctx}
+}
+
+func (w *queryWarmer) wait() {
+	w.mu.Lock()
+	scheduler := w.scheduler
+	w.mu.Unlock()
+	if scheduler != nil {
+		scheduler.Wait()
+	}
 }
 
 func (w *queryWarmer) wrap(enc vectorEncoder, cfg config.VectorEmbeddingsConfig) kitvec.EncodeFunc {
@@ -58,15 +65,18 @@ func (w *queryWarmer) wrap(enc vectorEncoder, cfg config.VectorEmbeddingsConfig)
 	return func(ctx context.Context, texts []string) ([][]float32, error) {
 		vectors, err := enc.Encode(ctx, texts)
 		if err == nil {
-			trigger := false
+			var scheduler *poller.Scheduler
 			w.mu.Lock()
-			if w.current == current && !current.armed {
+			if w.current == current && !current.armed && w.ctx.Err() == nil {
+				if w.scheduler == nil {
+					w.scheduler = poller.Start(w.ctx, poller.Job{Name: queryKeepWarmJob, Interval: queryKeepWarmInterval, Run: w.run})
+				}
 				current.armed = true
-				trigger = true
+				scheduler = w.scheduler
 			}
 			w.mu.Unlock()
-			if trigger {
-				go func() { _ = w.scheduler.TriggerNow(queryKeepWarmJob) }()
+			if scheduler != nil {
+				go func() { _ = scheduler.TriggerNow(queryKeepWarmJob) }()
 			}
 		}
 		return vectors, err
@@ -80,8 +90,11 @@ func (w *queryWarmer) run(ctx context.Context) error {
 		current = nil
 	}
 	w.mu.Unlock()
-	if current == nil || current.keepAlive == "-" {
+	if current == nil {
 		return nil
+	}
+	if current.keepAlive == "-" {
+		current.keepAlive = ""
 	}
 	attempt, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()

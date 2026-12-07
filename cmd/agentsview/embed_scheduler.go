@@ -872,7 +872,7 @@ func setupVectorServing(
 		RecallMutationNotify: recallMutationNotify,
 		Close: func() error {
 			stopWarm()
-			warmer.scheduler.Wait()
+			warmer.wait()
 			// Shutdown, not Wait: a detached API build may be waiting out
 			// provider rate limits indefinitely and must be canceled for
 			// daemon shutdown to complete.
