@@ -838,11 +838,12 @@ type failingDBBackedProvider struct {
 	parser.ProviderBase
 	err        error
 	failOnCall int32
+	alwaysFail bool
 	calls      atomic.Int32
 }
 
 func (p *failingDBBackedProvider) Discover(context.Context) ([]parser.SourceRef, error) {
-	if p.calls.Add(1) == p.failOnCall {
+	if p.calls.Add(1) == p.failOnCall || p.alwaysFail {
 		return nil, p.err
 	}
 	return nil, nil
@@ -851,7 +852,7 @@ func (p *failingDBBackedProvider) Discover(context.Context) ([]parser.SourceRef,
 func (p *failingDBBackedProvider) DiscoverEach(
 	_ context.Context, _ func(parser.SourceRef) error,
 ) error {
-	if p.calls.Add(1) == p.failOnCall {
+	if p.calls.Add(1) == p.failOnCall || p.alwaysFail {
 		return p.err
 	}
 	return nil
@@ -1607,6 +1608,13 @@ func TestCollectAndBatchBaselinesHealthySourceBesideFailedSource(t *testing.T) {
 	}
 }
 
+type streamingFault struct {
+	pass    int32
+	action  string
+	refresh bool
+	fired   atomic.Bool
+}
+
 type manyStreamingProvider struct {
 	parser.ProviderBase
 	sources       []parser.SourceRef
@@ -1614,6 +1622,7 @@ type manyStreamingProvider struct {
 	parseOutcomes map[string]parser.ParseOutcome
 	discoverCalls atomic.Int32
 	streamCalls   atomic.Int32
+	faults        map[string]*streamingFault
 }
 
 func (provider *manyStreamingProvider) Discover(
@@ -1626,8 +1635,18 @@ func (provider *manyStreamingProvider) Discover(
 func (provider *manyStreamingProvider) DiscoverEach(
 	ctx context.Context, yield func(parser.SourceRef) error,
 ) error {
-	provider.streamCalls.Add(1)
+	pass := provider.streamCalls.Add(1)
+	for path, fault := range provider.faults {
+		if fault.refresh && fault.pass == pass {
+			if err := os.WriteFile(path, []byte("changed during recovery"), 0o600); err != nil {
+				return err
+			}
+		}
+	}
 	for _, source := range provider.sources {
+		if fault := provider.faults[source.DisplayPath]; fault != nil && fault.action == "vanish" && fault.fired.Load() {
+			continue
+		}
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -1660,6 +1679,24 @@ func (*manyStreamingProvider) WatchPlan(context.Context) (parser.WatchPlan, erro
 func (provider *manyStreamingProvider) Parse(
 	_ context.Context, req parser.ParseRequest,
 ) (parser.ParseOutcome, error) {
+	if fault := provider.faults[req.Source.DisplayPath]; fault != nil && provider.streamCalls.Load() >= fault.pass {
+		switch fault.action {
+		case "vanish":
+			if fault.fired.CompareAndSwap(false, true) {
+				if err := os.Remove(req.Source.DisplayPath); err != nil {
+					return parser.ParseOutcome{}, err
+				}
+				return parser.ParseOutcome{}, &os.PathError{Op: "open", Path: req.Source.DisplayPath, Err: os.ErrNotExist}
+			}
+		case "fail":
+			fault.fired.Store(true)
+			return parser.ParseOutcome{}, os.ErrPermission
+		case "recover":
+			outcome := provider.parseOutcomes[req.Source.DisplayPath]
+			outcome.Results[0].DataVersion = parser.DataVersionCurrent
+			return outcome, nil
+		}
+	}
 	if outcome, ok := provider.parseOutcomes[req.Source.DisplayPath]; ok {
 		return outcome, nil
 	}
@@ -1681,25 +1718,21 @@ func (provider *manyStreamingProvider) Parse(
 	}, nil
 }
 
-func TestIssue1476MissingParentForkDoesNotStarveLaterPages(t *testing.T) {
-	t.Parallel()
-	for _, agent := range []parser.AgentType{parser.AgentCodex, parser.AgentTraeX} {
-		t.Run(string(agent), func(t *testing.T) {
-			t.Parallel()
-			testIssue1476MissingParentForkDoesNotStarveLaterPages(t, agent)
-		})
-	}
+const deferredFixtureIndex = 8
+
+type missingParentFixture struct {
+	database     *db.DB
+	root         string
+	sources      []parser.SourceRef
+	deferredPath string
+	provider     *manyStreamingProvider
+	engine       *Engine
 }
 
-func testIssue1476MissingParentForkDoesNotStarveLaterPages(
-	t *testing.T, agent parser.AgentType,
-) {
+func missingParentReconciliationFixture(t *testing.T, agent parser.AgentType, sourceCount int) missingParentFixture {
 	t.Helper()
-
 	database := openTestDB(t)
 	root := t.TempDir()
-	const sourceCount = reconciliationPageSize + 1
-	const deferredIndex = 8
 	sources := make([]parser.SourceRef, sourceCount)
 	outcomes := make(map[string]parser.ParseOutcome, sourceCount)
 	started := time.Unix(1704067200, 0)
@@ -1721,7 +1754,7 @@ func testIssue1476MissingParentForkDoesNotStarveLaterPages(
 			}}, ResultSetComplete: true,
 		}
 	}
-	deferredPath := sources[deferredIndex].Key
+	deferredPath := sources[deferredFixtureIndex].Key
 	deferred := outcomes[deferredPath]
 	deferred.Results[0].Result.Session.ID = "forked-child"
 	deferred.Results[0].Result.Session.ParentSessionID = "codex:missing-parent"
@@ -1743,14 +1776,34 @@ func testIssue1476MissingParentForkDoesNotStarveLaterPages(
 		},
 	})
 	t.Cleanup(engine.Close)
+	return missingParentFixture{database, root, sources, deferredPath, provider, engine}
+}
+
+func TestIssue1476MissingParentForkDoesNotStarveLaterPages(t *testing.T) {
+	t.Parallel()
+	for _, agent := range []parser.AgentType{parser.AgentCodex, parser.AgentTraeX} {
+		t.Run(string(agent), func(t *testing.T) {
+			t.Parallel()
+			testIssue1476MissingParentForkDoesNotStarveLaterPages(t, agent)
+		})
+	}
+}
+
+func testIssue1476MissingParentForkDoesNotStarveLaterPages(
+	t *testing.T, agent parser.AgentType,
+) {
+	t.Helper()
+
+	fixture := missingParentReconciliationFixture(t, agent, reconciliationPageSize+1)
+	database, root, sources, deferredPath, engine := fixture.database, fixture.root, fixture.sources, fixture.deferredPath, fixture.engine
 
 	err := engine.ReconcileWatchRoots(t.Context(), []string{root}, false)
 	var retry interface{ ReconciliationRetryPaths() []string }
 	require.ErrorAs(t, err, &retry)
 	assert.Equal(t, []string{deferredPath}, retry.ReconciliationRetryPaths())
 	healthySamePageID := strings.TrimSuffix(
-		filepath.Base(sources[deferredIndex-1].DisplayPath),
-		filepath.Ext(sources[deferredIndex-1].DisplayPath),
+		filepath.Base(sources[deferredFixtureIndex-1].DisplayPath),
+		filepath.Ext(sources[deferredFixtureIndex-1].DisplayPath),
 	)
 	healthySamePage, getErr := database.GetSession(t.Context(), healthySamePageID)
 	require.NoError(t, getErr)
@@ -1821,10 +1874,77 @@ func TestReconcileUnsupportedSourceMarkersStayPageBounded(t *testing.T) {
 		"unsupported source cardinality must not create pass-wide in-memory state")
 }
 
-func (*manyStreamingProvider) Fingerprint(
-	context.Context, parser.SourceRef,
+func (provider *manyStreamingProvider) Fingerprint(
+	_ context.Context, source parser.SourceRef,
 ) (parser.SourceFingerprint, error) {
+	if fault := provider.faults[source.DisplayPath]; fault != nil && fault.refresh && provider.streamCalls.Load() > 0 {
+		return parser.SourceFingerprint{Hash: "changed"}, nil
+	}
 	return parser.SourceFingerprint{Hash: "stable"}, nil
+}
+
+func TestStartupVanishedSourceDiscoveryFailure(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		transient bool
+	}{
+		{name: "persistent discovery failure"},
+		{name: "transient discovery failure", transient: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			fixture := missingParentReconciliationFixture(t, parser.AgentCodex, reconciliationPageSize+1)
+			database, root, sources, deferredPath, provider := fixture.database, fixture.root, fixture.sources, fixture.deferredPath, fixture.provider
+			provider.faults = map[string]*streamingFault{sources[7].Key: {action: "vanish"}}
+			if tc.transient {
+				provider.faults[deferredPath] = &streamingFault{pass: 2, action: "recover"}
+			}
+			failedRoot := t.TempDir()
+			failing := &failingDBBackedProvider{
+				Def: parser.AgentDef{Type: parser.AgentWarp, FileBased: false},
+				err: errors.New("discovery unavailable"), failOnCall: 1, alwaysFail: !tc.transient,
+			}
+			engine := NewEngine(t.Context(), database, EngineConfig{
+				AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}, parser.AgentWarp: {failedRoot}},
+				Machine:   "local", ProviderFactories: []parser.ProviderFactory{manyStreamingFactory{provider}, failingDBBackedFactory{failing}},
+				ProviderMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{parser.AgentCodex: parser.ProviderMigrationProviderAuthoritative, parser.AgentWarp: parser.ProviderMigrationProviderAuthoritative},
+			})
+			t.Cleanup(engine.Close)
+			err := engine.ReconcileStartupWatchRoots(t.Context(), []string{root, failedRoot}, false)
+			if tc.transient {
+				require.NoError(t, err)
+				assert.True(t, engine.LastReconciliationResult().Complete)
+			} else {
+				var retry interface{ ReconciliationRetryRoots() []string }
+				require.ErrorAs(t, err, &retry)
+				assert.Contains(t, retry.ReconciliationRetryRoots(), failedRoot)
+			}
+			require.True(t, provider.faults[sources[7].Key].fired.Load())
+			laterID := strings.TrimSuffix(filepath.Base(sources[len(sources)-1].DisplayPath), ".jsonl")
+			later, err := database.GetSession(t.Context(), laterID)
+			require.NoError(t, err)
+			assert.NotNil(t, later)
+		})
+	}
+}
+
+func TestStartupVanishedSourceRetrySecondVanish(t *testing.T) {
+	t.Parallel()
+	fixture := missingParentReconciliationFixture(t, parser.AgentCodex, 10)
+	root, sources, provider, engine := fixture.root, fixture.sources, fixture.provider, fixture.engine
+	provider.faults = map[string]*streamingFault{sources[7].Key: {action: "vanish"}, sources[9].Key: {pass: 2, action: "vanish"}}
+	err := engine.ReconcileStartupWatchRoots(t.Context(), []string{root}, false)
+	require.True(t, provider.faults[sources[7].Key].fired.Load())
+	require.True(t, provider.faults[sources[9].Key].fired.Load())
+	require.Error(t, err)
+	assert.False(t, engine.LastReconciliationResult().Complete)
+	assert.True(t, engine.LastReconciliationResult().Aborted)
+	_, scoped := errors.AsType[interface {
+		error
+		ReconciliationRetryPaths() []string
+	}](err)
+	assert.False(t, scoped)
 }
 
 type manyStreamingFactory struct{ provider *manyStreamingProvider }
@@ -3164,6 +3284,54 @@ func (spool *cancelOnLaterPageSpool) Page(
 		spool.cancel()
 	}
 	return spool.reconciliationSpoolStore.Page(ctx, cursor, limit)
+}
+
+type removeCursorOnPageSpool struct {
+	reconciliationSpoolStore
+	path    string
+	removed *atomic.Bool
+}
+
+func (spool *removeCursorOnPageSpool) Page(ctx context.Context, cursor reconciliationCursor, limit int) ([]reconciliationCandidate, error) {
+	page, err := spool.reconciliationSpoolStore.Page(ctx, cursor, limit)
+	if err == nil && len(page) > 0 && spool.removed.CompareAndSwap(false, true) {
+		err = os.Remove(spool.path)
+	}
+	return page, err
+}
+
+func TestStartupReconcilesCursorDeletedAfterDiscovery(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	const sessionID = "cccccccc-dddd-4eee-8fff-000000000000"
+	path := filepath.Join(root, "project-a", "agent-transcripts", sessionID+".jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(t, os.WriteFile(path, []byte(`{"role":"user","message":{"content":"hello"}}`+"\n"), 0o644))
+	factory, ok := parser.ProviderFactoryByType(parser.AgentCursor)
+	require.True(t, ok)
+	database := openTestDB(t)
+	engine := NewEngine(t.Context(), database, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentCursor: {root}}, Machine: "local",
+		ProviderFactories: []parser.ProviderFactory{factory},
+	})
+	t.Cleanup(engine.Close)
+	stats := engine.SyncAll(t.Context(), nil)
+	require.True(t, stats.ProcessingComplete())
+	var removed atomic.Bool
+	baseFactory := engine.reconciliationSpoolFactory
+	engine.reconciliationSpoolFactory = func(ctx context.Context, spoolPath string) (reconciliationSpoolStore, error) {
+		spool, err := baseFactory(ctx, spoolPath)
+		if err != nil {
+			return nil, err
+		}
+		return &removeCursorOnPageSpool{reconciliationSpoolStore: spool, path: path, removed: &removed}, nil
+	}
+	require.NoError(t, engine.ReconcileStartupWatchRoots(t.Context(), []string{root}, false))
+	require.True(t, removed.Load())
+	session, err := database.GetSessionFull(t.Context(), "cursor:"+sessionID)
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	assertSourceMissingState(t, session)
 }
 
 func TestReconcileWatchRootsRemoteOnlyIncrementalScopeIsBoundedNoOp(t *testing.T) {
@@ -12571,4 +12739,107 @@ func TestDBBackedProcessingFailureCountsWithoutLosingDiscovery(t *testing.T) {
 	require.True(t, stats.AuthoritativeDiscoveryComplete())
 	stats.providerFailures++
 	require.False(t, stats.AuthoritativeDiscoveryComplete())
+}
+
+func TestStartupFallbackRecovery(t *testing.T) {
+	t.Parallel()
+	for _, fault := range []string{"none", "missing source mark", "recovery page", "recovered deferred", "second vanish"} {
+		t.Run(fault, func(t *testing.T) {
+			t.Parallel()
+			fixture := missingParentReconciliationFixture(t, parser.AgentCodex, 10)
+			database, root, sources, deferredPath, provider, engine := fixture.database, fixture.root, fixture.sources, fixture.deferredPath, fixture.provider, fixture.engine
+			outcome := provider.parseOutcomes[deferredPath]
+			var retry WatchBatch
+			if fault == "none" {
+				engine.onRebuildDeferred = func(batch WatchBatch) { retry = batch }
+			} else if fault != "recovered deferred" {
+				outcome.Results[0].DataVersion = parser.DataVersionCurrent
+			}
+			provider.parseOutcomes[deferredPath] = outcome
+			if fault == "missing source mark" {
+				engine.SyncAll(t.Context(), nil)
+				engine.Close()
+				engine = NewEngine(t.Context(), database, EngineConfig{
+					AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local",
+					ProviderFactories:      []parser.ProviderFactory{manyStreamingFactory{provider}},
+					ProviderMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{parser.AgentCodex: parser.ProviderMigrationProviderAuthoritative},
+				})
+				t.Cleanup(engine.Close)
+				require.NoError(t, os.WriteFile(sources[7].Key, []byte("changed source"), 0o600))
+				require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+					_, err := tx.ExecContext(t.Context(), `CREATE TRIGGER fail_missing_source BEFORE UPDATE OF source_missing_at ON sessions WHEN NEW.source_missing_at IS NOT NULL BEGIN SELECT RAISE(FAIL, 'missing source mark failed'); END`)
+					return err
+				}))
+			}
+			provider.faults = map[string]*streamingFault{sources[7].Key: {action: "vanish"}}
+			switch fault {
+			case "recovered deferred":
+				require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+					_, err := tx.ExecContext(t.Context(), `INSERT OR REPLACE INTO stats(key, value) VALUES ('scoped_upgrade_pending', ?)`, db.CurrentDataVersion())
+					return err
+				}))
+				provider.faults[deferredPath] = &streamingFault{pass: 1, action: "recover"}
+			case "second vanish":
+				engine.onRebuildDeferred = func(batch WatchBatch) { retry = batch }
+				provider.faults[sources[8].Key] = &streamingFault{pass: 1, action: "vanish", refresh: true}
+			case "recovery page":
+				_, err := os.Stat(sources[9].Key)
+				require.NoError(t, err)
+				provider.faults[sources[9].Key] = &streamingFault{pass: 1, action: "fail", refresh: true}
+			}
+			stats, ran, err := engine.RunStartupSyncFallback(t.Context(), nil)
+			require.True(t, ran)
+			if fault != "recovered deferred" {
+				for _, injected := range provider.faults {
+					assert.True(t, injected.fired.Load())
+				}
+			}
+			switch fault {
+			case "recovered deferred":
+				require.NoError(t, err)
+				assert.Zero(t, stats.Deferred)
+				assert.Empty(t, stats.deferredRetryPaths)
+				child, childErr := database.GetSession(t.Context(), "forked-child")
+				require.NoError(t, childErr)
+				require.NotNil(t, child)
+				assert.Equal(t, db.CurrentDataVersion(), child.DataVersion)
+				pending, pendingErr := database.ScopedUpgradePending(t.Context())
+				require.NoError(t, pendingErr)
+				assert.False(t, pending)
+			case "none":
+				require.NoError(t, err)
+				assert.Contains(t, retry.Paths, deferredPath)
+				assert.True(t, engine.StartupReconciled())
+			default:
+				assert.False(t, engine.StartupReconciled(), "stats=%+v err=%v", stats, err)
+				switch fault {
+				case "missing source mark":
+					assert.Equal(t, 1, stats.providerFailures)
+					assert.Equal(t, 10, stats.TotalSessions, "recovery must stop when the missing-source write fails")
+				case "recovery page":
+					assert.True(t, stats.Aborted)
+					assert.Equal(t, 1, stats.Failed)
+				case "second vanish":
+					assert.True(t, stats.Aborted)
+					assert.True(t, retry.FullSync)
+					assert.Equal(t, int32(1), provider.streamCalls.Load())
+				}
+			}
+		})
+	}
+}
+
+func TestClearRecoveredDeferredKeepsOtherSources(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	recovered := filepath.Join(root, "recovered.jsonl")
+	other := filepath.Join(root, "other.jsonl")
+	stats := SyncStats{}
+	stats.recordDeferred(recovered)
+	stats.recordDeferred(recovered)
+	stats.recordDeferred(other)
+	all := []parser.DiscoveredFile{{Agent: parser.AgentCodex, Path: recovered}, {Agent: parser.AgentClaude, Path: other}}
+	clearRecoveredDeferred(&stats, parser.AgentCodex, []string{root}, all)
+	assert.Equal(t, 1, stats.Deferred)
+	assert.Equal(t, []string{other}, stats.DeferredRetryBatch().Paths)
 }
