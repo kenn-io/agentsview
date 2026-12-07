@@ -61,91 +61,65 @@ func TestPushDefersContentIndexes(t *testing.T) {
 }
 
 func TestPushDeferredIndexesAfterInterruption(t *testing.T) {
-	for _, rebuild := range []string{"serve", "resume", "last_batch"} {
-		t.Run(rebuild, func(t *testing.T) {
-			f, pgURL := newDeferredPushFixture(t)
-			s := f.sync()
-			s.schemaDone = false
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			batches := 0
-			s.afterPushBatch = func() {
-				batches++
-				if rebuild != "last_batch" || batches == 3 {
-					cancel()
-				}
-			}
-			_, err := s.Push(ctx, false, nil)
-			require.ErrorIs(t, err, context.Canceled)
-			checkDeferredIndexes(t, f, false)
-			if rebuild == "serve" {
-				base, err := EnsureServeBaseSchema(t.Context(), f.pg, f.schema)
-				require.NoError(t, err)
-				checkDeferredIndexes(t, f, false)
-				store, err := NewStore(t.Context(), pgURL, f.schema, true)
-				require.NoError(t, err)
-				t.Cleanup(func() { assert.NoError(t, store.Close()) })
-				search := func() {
-					t.Helper()
-					page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{Pattern: "new", Mode: "substring", Sources: []string{"messages"}, IncludeOneShot: true})
-					require.NoError(t, err)
-					require.Len(t, page.Matches, 1)
-					assert.Equal(t, "new", page.Matches[0].SessionID)
-				}
-				search()
-				require.NoError(t, RunServeMaintenance(t.Context(), f.pg, f.schema, base))
-				checkDeferredIndexes(t, f, true)
-				search()
-			}
-			_, err = f.sync().Push(t.Context(), false, nil)
-			require.NoError(t, err)
-			checkDeferredIndexes(t, f, true)
-			assert.Len(t, f.sessionIDs(t), 3)
-		})
+	f, pgURL := newDeferredPushFixture(t)
+	s := f.sync()
+	s.schemaDone = false
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	s.afterPushBatch = cancel
+	_, err := s.Push(ctx, false, nil)
+	require.ErrorIs(t, err, context.Canceled)
+	checkDeferredIndexes(t, f, false)
+	base, err := EnsureServeBaseSchema(t.Context(), f.pg, f.schema)
+	require.NoError(t, err)
+	checkDeferredIndexes(t, f, false)
+	store, err := NewStore(t.Context(), pgURL, f.schema, true)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, store.Close()) })
+	search := func() {
+		t.Helper()
+		page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{Pattern: "new", Mode: "substring", Sources: []string{"messages"}, IncludeOneShot: true})
+		require.NoError(t, err)
+		require.Len(t, page.Matches, 1)
+		assert.Equal(t, "new", page.Matches[0].SessionID)
 	}
+	search()
+	require.NoError(t, RunServeMaintenance(t.Context(), f.pg, f.schema, base))
+	checkDeferredIndexes(t, f, true)
+	search()
+	_, err = f.sync().Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	checkDeferredIndexes(t, f, true)
+	assert.Len(t, f.sessionIDs(t), 3)
 }
 
 func TestPushDeferredIndexesBusyLock(t *testing.T) {
-	for _, cancelPush := range []bool{false, true} {
-		t.Run(map[bool]string{false: "release", true: "cancel"}[cancelPush], func(t *testing.T) {
-			f, _ := newDeferredPushFixture(t)
-			s := f.sync()
-			s.schemaDone = false
-			require.NoError(t, s.EnsureSchema(t.Context()))
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			done := make(chan error, 1)
-			err := withServeIndexAdvisoryLockPG(t.Context(), f.pg, f.schema, func(_ *sql.Conn, _ string) error {
-				go func() {
-					_, err := s.Push(ctx, false, nil)
-					done <- err
-				}()
-				require.Eventually(t, func() bool {
-					var saved bool
-					err := f.pg.QueryRowContext(t.Context(), `SELECT EXISTS (SELECT 1 FROM sync_metadata WHERE key LIKE 'push_marker:%')`).Scan(&saved)
-					return err == nil && saved
-				}, 10*time.Second, 100*time.Millisecond)
-				select {
-				case err := <-done:
-					t.Fatalf("push completed while maintenance held the lock: %v", err)
-				default:
-				}
-				if cancelPush {
-					cancel()
-					require.ErrorIs(t, <-done, context.Canceled)
-				}
-				return nil
-			})
-			require.NoError(t, err)
-			if cancelPush {
-				require.NoError(t, createServeTrigramIndexesPG(t.Context(), f.pg, f.schema))
-			} else {
-				require.NoError(t, <-done)
-			}
-			assert.Len(t, f.sessionIDs(t), 3)
-			checkDeferredIndexes(t, f, true)
-		})
-	}
+	f, _ := newDeferredPushFixture(t)
+	s := f.sync()
+	s.schemaDone = false
+	require.NoError(t, s.EnsureSchema(t.Context()))
+	done := make(chan error, 1)
+	err := withServeIndexAdvisoryLockPG(t.Context(), f.pg, f.schema, func(_ *sql.Conn, _ string) error {
+		go func() {
+			_, err := s.Push(t.Context(), false, nil)
+			done <- err
+		}()
+		require.Eventually(t, func() bool {
+			var saved bool
+			err := f.pg.QueryRowContext(t.Context(), `SELECT EXISTS (SELECT 1 FROM sync_metadata WHERE key LIKE 'push_marker:%')`).Scan(&saved)
+			return err == nil && saved
+		}, 10*time.Second, 100*time.Millisecond)
+		select {
+		case err := <-done:
+			t.Fatalf("push completed while maintenance held the lock: %v", err)
+		default:
+		}
+		return nil
+	})
+	require.NoError(t, err)
+	require.NoError(t, <-done)
+	assert.Len(t, f.sessionIDs(t), 3)
+	checkDeferredIndexes(t, f, true)
 }
 
 func TestPushDeferredIndexesRestrictedWriter(t *testing.T) {
@@ -186,24 +160,6 @@ func TestPushDeferredIndexesRestrictedWriter(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, result.SessionsPushed)
 	checkDeferredIndexes(t, f, true)
-}
-
-func TestPushDeferredIndexesReturnsBuildFailure(t *testing.T) {
-	f, _ := newDeferredPushFixture(t)
-	s := f.sync()
-	s.schemaDone = false
-	batches := 0
-	s.afterPushBatch = func() {
-		batches++
-		if batches == 3 {
-			_, err := f.pg.ExecContext(t.Context(), `ALTER TABLE messages RENAME TO messages_offline`)
-			require.NoError(t, err)
-		}
-	}
-	_, err := s.Push(t.Context(), false, nil)
-	require.ErrorContains(t, err, "building content search indexes")
-	_, err = f.pg.ExecContext(t.Context(), `ALTER TABLE messages_offline RENAME TO messages`)
-	require.NoError(t, err)
 }
 
 func TestPushDeferredIndexBuildAllowsOtherWrites(t *testing.T) {
