@@ -3,7 +3,7 @@ import type { DbMessage as Message, DbToolCall as ToolCall } from "../api/genera
 import { LRUCache } from "../utils/cache.js";
 import { enrichSegments, parseContent } from "../utils/content-parser.js";
 import { renderMarkdown, type MarkdownRenderOptions } from "../utils/markdown.js";
-import { isSystemMessage } from "../utils/messages.js";
+import { delegationSubtype, isSystemMessage } from "../utils/messages.js";
 import { displayToolResult } from "../utils/toolDisplay.js";
 import { domText } from "./dom-text.js";
 import { resolveToolInputText, toolMetaTags } from "./tool-input.js";
@@ -63,10 +63,11 @@ export function collectSearchBlocks(
   if (cached) return cached;
   const blocks: SearchBlock[] = [];
   cache.set(message, blocks);
+  const subtype = delegationSubtype(message);
   if (
     isSystemMessage(message) ||
     message.is_compact_boundary ||
-    (message.is_system && message.source_subtype && message.source_subtype !== "compact_boundary")
+    (message.is_system && subtype && subtype !== "compact_boundary")
   )
     return blocks;
 

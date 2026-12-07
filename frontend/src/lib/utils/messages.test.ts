@@ -38,13 +38,10 @@ describe("delegation messages", () => {
     expect(isPromptMessage(row)).toBe(true);
   });
 
-  it("preserves existing subtypes and excludes assistant messages", () => {
+  it("preserves existing subtypes", () => {
     const row = msg({ is_system: true, source_subtype: "system_reminder", content: envelope });
     expect(delegationSubtype(row)).toBe("system_reminder");
     expect(isSystemMessage(row)).toBe(true);
-    expect(
-      delegationSubtype(msg({ is_system: true, role: "assistant", content: envelope })),
-    ).toBeUndefined();
   });
 });
 

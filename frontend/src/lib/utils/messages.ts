@@ -37,7 +37,6 @@ export function delegationSubtype(m: Message): string | undefined {
   const content = m.content.trim();
   if (
     m.is_system &&
-    m.role !== "assistant" &&
     content.startsWith("[Message] ") &&
     content.includes(" sender=") &&
     content.includes(" content=")
