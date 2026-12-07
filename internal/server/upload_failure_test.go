@@ -296,3 +296,38 @@ func TestUploadedLauncherLinksChild(t *testing.T) {
 	require.Len(t, children, 1)
 	assert.Equal(t, child, children[0].ID)
 }
+
+func TestUploadSessionPrivacyPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		content config.ArchiveContent
+		blocked []string
+		status  int
+	}{
+		{name: "full", content: config.ArchiveContentFull, status: http.StatusOK},
+		{name: "blocked category", content: config.ArchiveContentFull, blocked: []string{"Bash"}, status: http.StatusForbidden},
+		{name: "transcripts", content: config.ArchiveContentTranscripts, status: http.StatusForbidden},
+		{name: "usage", content: config.ArchiveContentUsage, status: http.StatusForbidden},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			te := setup(t, func(cfg *config.Config) {
+				cfg.ArchiveContent = tc.content
+				cfg.ResultContentBlockedCategories = tc.blocked
+			})
+			content := testjsonl.NewSessionBuilder().
+				AddClaudeUser("2024-01-01T10:00:00Z", "hello").
+				AddClaudeAssistant("2024-01-01T10:00:05Z", "hi").String()
+			w := te.upload(t, "incoming.jsonl", content, "project=myproj")
+			assertStatus(t, w, tc.status)
+			session, err := te.db.GetSessionFull(t.Context(), "incoming")
+			require.NoError(t, err)
+			if tc.status == http.StatusOK {
+				require.NotNil(t, session)
+				assert.FileExists(t, filepath.Join(te.dataDir, "uploads", "myproj", "incoming.jsonl"))
+			} else {
+				assert.Nil(t, session)
+				assert.NoDirExists(t, filepath.Join(te.dataDir, "uploads"))
+			}
+		})
+	}
+}

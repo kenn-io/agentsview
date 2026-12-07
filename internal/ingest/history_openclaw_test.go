@@ -548,3 +548,14 @@ func TestReconcileProviderHistoryOpenClawSQLiteEnforcesContentPolicies(t *testin
 		assert.Equal(t, "appended after offload", got.Candidate.Messages[1].Content)
 	})
 }
+
+func TestBlockedResultFilterMCP(t *testing.T) {
+	messages := []db.Message{{ToolCalls: []db.ToolCall{{
+		Category: "MCP", ResultContent: "tool output",
+		ResultEvents: []db.ToolResultEvent{{Content: "tool output"}},
+	}}}}
+	filtered := ingest.BlockedResultFilter([]string{" MCP "})(messages)
+	require.Len(t, filtered[0].ToolCalls, 1)
+	assert.Empty(t, filtered[0].ToolCalls[0].ResultContent)
+	assert.Empty(t, filtered[0].ToolCalls[0].ResultEvents[0].Content)
+}

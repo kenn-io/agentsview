@@ -397,7 +397,7 @@ func projectOpenClawToolResultImagesForComparison(
 
 // BlockedCategorySet converts a slice of category names into a
 // set for O(1) lookup. Returns nil when the slice is empty.
-// Entries are trimmed and title-cased to match parser categories.
+// Entries retain their spelling and gain a title-cased form for parser categories.
 func BlockedCategorySet(cats []string) map[string]bool {
 	if len(cats) == 0 {
 		return nil
@@ -408,8 +408,8 @@ func BlockedCategorySet(cats []string) map[string]bool {
 		if c == "" {
 			continue
 		}
-		c = strings.ToUpper(c[:1]) + strings.ToLower(c[1:])
 		m[c] = true
+		m[strings.ToUpper(c[:1])+strings.ToLower(c[1:])] = true
 	}
 	return m
 }
