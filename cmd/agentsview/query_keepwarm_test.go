@@ -82,7 +82,10 @@ func setWarmTransport(t *testing.T, transport warmTestTransport) {
 func warmTestQuery(warmer *queryWarmer, endpoint string) func(context.Context, []string) ([][]float32, error) {
 	return warmer.wrap(vectorEncoder{
 		Endpoint: func(context.Context) (string, error) { return endpoint, nil },
-		Encode:   func(context.Context, []string) ([][]float32, error) { return [][]float32{{1}}, nil },
+		Encode: func(ctx context.Context, _ []string) ([][]float32, error) {
+			observeEmbeddingTouch(ctx, endpoint, "model-a", time.Now())
+			return [][]float32{{1}}, nil
+		},
 	}, config.VectorEmbeddingsConfig{Model: "model-a", Servers: map[string]config.VectorEmbeddingsServerConfig{"local": {Endpoint: endpoint}}})
 }
 
@@ -108,7 +111,8 @@ func TestQueryKeepWarmRespectsShortRetention(t *testing.T) {
 				defer func() { cancel(); warmer.wait() }()
 				query := warmer.wrap(vectorEncoder{
 					Endpoint: func(context.Context) (string, error) { return "http://127.0.0.1:11434/v1", nil },
-					Encode: func(context.Context, []string) ([][]float32, error) {
+					Encode: func(ctx context.Context, _ []string) ([][]float32, error) {
+						observeEmbeddingTouch(ctx, "http://127.0.0.1:11434/v1", "model-a", time.Now())
 						expiry = time.Now().Add(duration)
 						return [][]float32{{1}}, nil
 					},
@@ -275,11 +279,12 @@ func TestQueryKeepWarmLifecycle(t *testing.T) {
 		attempts := 0
 		query := warmer.wrap(vectorEncoder{
 			Endpoint: func(context.Context) (string, error) { return "http://127.0.0.1:1111/v1", nil },
-			Encode: func(context.Context, []string) ([][]float32, error) {
+			Encode: func(ctx context.Context, _ []string) ([][]float32, error) {
 				attempts++
 				if attempts == 1 {
 					return nil, context.Canceled
 				}
+				observeEmbeddingTouch(ctx, "http://127.0.0.1:1111/v1", "model-a", time.Now())
 				return [][]float32{{1}}, nil
 			},
 		}, config.VectorEmbeddingsConfig{Model: "model-a", Servers: map[string]config.VectorEmbeddingsServerConfig{"local": {Endpoint: "http://127.0.0.1:1111/v1"}}})
@@ -573,4 +578,51 @@ func TestQueryKeepWarmRecordsDocumentEmbedding(t *testing.T) {
 	require.NoError(t, warmer.run(ctx))
 	assert.True(t, warmer.current.short)
 	assert.Zero(t, posts.Load())
+}
+
+func TestQueryKeepWarmRecordsSuccessfulRetry(t *testing.T) {
+	for _, role := range []string{"query", "document"} {
+		t.Run(role, func(t *testing.T) {
+			var calls atomic.Int32
+			firstFailure := make(chan time.Time, 1)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if calls.Add(1) == 1 {
+					firstFailure <- time.Now()
+					w.WriteHeader(http.StatusServiceUnavailable)
+					return
+				}
+				_, _ = io.WriteString(w, `{"data":[{"index":0,"embedding":[1,0,0]}]}`)
+			}))
+			defer server.Close()
+			cfg := config.VectorEmbeddingsConfig{Model: "model-a", Dimension: 3, Servers: map[string]config.VectorEmbeddingsServerConfig{"local": {Endpoint: server.URL + "/v1", Timeout: "10s", MaxRetries: 2}}}
+			ctx, cancel := context.WithCancel(t.Context())
+			warmer := newQueryWarmer(ctx)
+			defer func() { cancel(); warmer.wait() }()
+			setWarmTransport(t, func(*http.Request) (*http.Response, error) {
+				body := fmt.Sprintf(`{"models":[{"name":"model-a","expires_at":%q}]}`, time.Now().Add(time.Hour).Format(time.RFC3339Nano))
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+			})
+			var encode func(context.Context, []string) ([][]float32, error)
+			if role == "query" {
+				enc, err := newVectorQueryEncoder(cfg, "")
+				require.NoError(t, err)
+				encode = warmer.wrap(enc, cfg)
+			} else {
+				identity, ok := warmIdentityFor(cfg, "")
+				require.True(t, ok)
+				warmer.current = &warmQuery{identity: identity, armed: true}
+				var err error
+				encode, err = newVectorDocumentEncoder(cfg, "")
+				require.NoError(t, err)
+			}
+			_, err := encode(ctx, []string{"text"})
+			require.NoError(t, err)
+			boundary := <-firstFailure
+			warmer.mu.Lock()
+			touch := warmer.current.lastTouch
+			warmer.mu.Unlock()
+			assert.EqualValues(t, 2, calls.Load())
+			assert.True(t, touch.After(boundary))
+		})
+	}
 }

@@ -81,6 +81,49 @@ func recordEmbeddingTouch(endpoint, model string, at time.Time) {
 	}
 }
 
+type embeddingTouchKey struct{}
+
+type embeddingTouch struct {
+	sync.Mutex
+	endpoint, model string
+	at              time.Time
+}
+
+type embeddingTouchTransport struct {
+	endpoint, model, embeddingsPath, nativePath string
+}
+
+func observeEmbeddingTouch(ctx context.Context, endpoint, model string, started time.Time) {
+	recordEmbeddingTouch(endpoint, model, started)
+	if touch, ok := ctx.Value(embeddingTouchKey{}).(*embeddingTouch); ok {
+		touch.Lock()
+		if started.After(touch.at) {
+			touch.endpoint, touch.model, touch.at = endpoint, model, started
+		}
+		touch.Unlock()
+	}
+}
+
+func (t embeddingTouchTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	started := time.Now()
+	resp, err := http.DefaultTransport.RoundTrip(req)
+	if err == nil && resp.StatusCode >= 200 && resp.StatusCode < 300 && req.Method == http.MethodPost && (req.URL.Path == t.embeddingsPath || req.URL.Path == t.nativePath) {
+		observeEmbeddingTouch(req.Context(), t.endpoint, t.model, started)
+	}
+	return resp, err
+}
+
+func warmEmbeddingClient(endpoint, model string, timeout time.Duration) *http.Client {
+	u, err := url.Parse(endpoint)
+	if err != nil || !isLoopbackHost(u.Hostname()) || !strings.HasSuffix(strings.TrimSuffix(u.Path, "/"), "/v1") {
+		return nil
+	}
+	path := strings.TrimSuffix(u.Path, "/")
+	return &http.Client{Timeout: timeout, Transport: embeddingTouchTransport{
+		endpoint: endpoint, model: model, embeddingsPath: path + "/embeddings", nativePath: strings.TrimSuffix(path, "/v1") + "/api/embed",
+	}}
+}
+
 func (w *queryWarmer) wrap(enc vectorEncoder, cfg config.VectorEmbeddingsConfig) kitvec.EncodeFunc {
 	identity, ok := warmIdentityFor(cfg, "")
 	var current *warmQuery
@@ -94,11 +137,17 @@ func (w *queryWarmer) wrap(enc vectorEncoder, cfg config.VectorEmbeddingsConfig)
 		return enc.Encode
 	}
 	return func(ctx context.Context, texts []string) ([][]float32, error) {
-		started := time.Now()
-		vectors, err := enc.Encode(ctx, texts)
+		touch := &embeddingTouch{}
+		vectors, err := enc.Encode(context.WithValue(ctx, embeddingTouchKey{}, touch), texts)
 		if err == nil {
 			endpoint, endpointErr := enc.Endpoint(ctx)
 			if endpointErr == nil {
+				var started time.Time
+				touch.Lock()
+				if touch.endpoint == endpoint && sameOllamaModel(current.identity.model, touch.model) {
+					started = touch.at
+				}
+				touch.Unlock()
 				w.querySucceeded(current, endpoint, started)
 			}
 		}
