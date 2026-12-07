@@ -136,6 +136,74 @@ func TestQueryKeepWarmAfterLaterQuery(t *testing.T) {
 	})
 }
 
+func TestQueryKeepWarmStopsQueryProbesOnLongRetention(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		var probes atomic.Int32
+		var mode atomic.Int32 // 0: short, 1: failure, 2: long
+		setWarmTransport(t, func(r *http.Request) (*http.Response, error) {
+			if r.URL.Path == "/api/ps" {
+				probes.Add(1)
+				if mode.Load() == 1 {
+					return nil, context.DeadlineExceeded
+				}
+				duration := time.Minute
+				if mode.Load() == 2 {
+					duration = time.Hour
+				}
+				body := fmt.Sprintf(`{"models":[{"name":"model-a","expires_at":%q}]}`, time.Now().Add(duration).Format(time.RFC3339Nano))
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+			}
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{}`)), Header: make(http.Header)}, nil
+		})
+		warmer := newQueryWarmer(ctx)
+		defer func() { cancel(); warmer.wait() }()
+		query := warmTestQuery(warmer, "http://127.0.0.1:11434/v1")
+		_, err := query(ctx, []string{"first"})
+		require.NoError(t, err)
+		synctest.Wait()
+		assert.EqualValues(t, 2, probes.Load())
+		mode.Store(1)
+		_, err = query(ctx, []string{"failure"})
+		require.NoError(t, err)
+		synctest.Wait()
+		mode.Store(2)
+		_, err = query(ctx, []string{"long"})
+		require.NoError(t, err)
+		synctest.Wait()
+		assert.EqualValues(t, 4, probes.Load())
+		_, err = query(ctx, []string{"later"})
+		require.NoError(t, err)
+		synctest.Wait()
+		assert.EqualValues(t, 4, probes.Load())
+	})
+}
+
+func TestQueryKeepWarmDoesNotProbeEveryQuery(t *testing.T) {
+	for _, duration := range []time.Duration{5 * time.Minute, time.Hour} {
+		t.Run(duration.String(), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				var probes atomic.Int32
+				setWarmTransport(t, func(r *http.Request) (*http.Response, error) {
+					probes.Add(1)
+					body := fmt.Sprintf(`{"models":[{"name":"model-a","expires_at":%q}]}`, time.Now().Add(duration).Format(time.RFC3339Nano))
+					return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+				})
+				warmer := newQueryWarmer(ctx)
+				defer func() { cancel(); warmer.wait() }()
+				query := warmTestQuery(warmer, "http://127.0.0.1:11434/v1")
+				for range 3 {
+					_, err := query(ctx, []string{"query"})
+					require.NoError(t, err)
+					synctest.Wait()
+				}
+				assert.EqualValues(t, 1, probes.Load())
+			})
+		})
+	}
+}
+
 func TestQueryKeepWarmRetriesFailures(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())

@@ -23,6 +23,7 @@ type warmQuery struct {
 	enc        vectorEncoder
 	model, key string
 	armed      bool
+	override   bool
 }
 
 // queryWarmer follows the current serving encoder across replica rewires.
@@ -68,6 +69,7 @@ func (w *queryWarmer) wrap(enc vectorEncoder, cfg config.VectorEmbeddingsConfig)
 		if err == nil {
 			w.mu.Lock()
 			if w.current == current && w.ctx.Err() == nil {
+				wake := !current.armed || current.override
 				current.armed = true
 				if w.scheduler == nil {
 					w.scheduler = poller.Start(w.ctx, poller.Job{Name: "query-model-warm", Interval: queryKeepWarmInterval, Run: w.run})
@@ -83,9 +85,11 @@ func (w *queryWarmer) wrap(enc vectorEncoder, cfg config.VectorEmbeddingsConfig)
 						}
 					})
 				}
-				select {
-				case w.wake <- struct{}{}:
-				default:
+				if wake {
+					select {
+					case w.wake <- struct{}{}:
+					default:
+					}
 				}
 			}
 			w.mu.Unlock()
@@ -107,7 +111,13 @@ func (w *queryWarmer) run(ctx context.Context) error {
 	attempt, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	if endpoint, err := current.enc.Endpoint(attempt); err == nil {
-		warmOllama(attempt, endpoint, current.model, current.key)
+		if override, known := warmOllama(attempt, endpoint, current.model, current.key); known {
+			w.mu.Lock()
+			if w.current == current {
+				current.override = override
+			}
+			w.mu.Unlock()
+		}
 	}
 	return nil
 }
@@ -115,24 +125,32 @@ func (w *queryWarmer) run(ctx context.Context) error {
 var ollamaWarmClient = &http.Client{}
 
 // warmOllama checks the current expiry each tick and preserves longer retention.
-func warmOllama(ctx context.Context, endpoint, model, key string) {
+func warmOllama(ctx context.Context, endpoint, model, key string) (bool, bool) {
 	u, err := url.Parse(endpoint)
 	if err != nil || !isLoopbackHost(u.Hostname()) || !strings.HasSuffix(strings.TrimSuffix(u.Path, "/"), "/v1") {
-		return
+		return false, false
 	}
 	base := strings.TrimSuffix(strings.TrimSuffix(u.Path, "/"), "/v1")
 	u.RawPath = ""
 	for _, keepAlive := range []string{"", "5m"} {
 		u.Path = base + "/api/ps"
 		expiry, ok := ollamaExpiry(ctx, u.String(), model, key)
-		if !ok || expiry != nil && (expiry.IsZero() || time.Until(*expiry) > queryKeepWarmInterval+30*time.Second) {
-			return
+		if !ok {
+			return false, false
+		}
+		if expiry != nil && (expiry.IsZero() || time.Until(*expiry) > queryKeepWarmInterval+30*time.Second) {
+			return false, true
 		}
 		u.Path = base + "/api/embed"
+		if keepAlive == "5m" {
+			ollamaRefresh(ctx, u.String(), model, key, keepAlive)
+			return true, true
+		}
 		if !ollamaRefresh(ctx, u.String(), model, key, keepAlive) {
-			return
+			return false, false
 		}
 	}
+	return false, false
 }
 
 func ollamaExpiry(ctx context.Context, endpoint, model, key string) (*time.Time, bool) {

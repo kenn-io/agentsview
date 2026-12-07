@@ -582,8 +582,10 @@ endpoint = "http://localhost:11434/v1"
 ollama_cpu_fallback = true
 ```
 
-After each successful query embedding and every four minutes, AgentsView checks
-the loopback Ollama model and keeps it loaded while serving searches. After each
+After the first successful query embedding and every four minutes, AgentsView
+checks the loopback Ollama model and keeps it loaded while serving searches.
+When a check finds that Ollama needs a five-minute override, AgentsView also
+checks after later queries until a check finds longer retention. After each
 process restart, another successful query embedding starts the checks again. A longer
 `OLLAMA_KEEP_ALIVE` stays in effect. A shorter setting, including `0s`, is
 extended only as needed, up to a five-minute refresh, so the model unloads
