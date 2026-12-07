@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -54,9 +55,17 @@ func TestMaterializePiConfiguredSources(t *testing.T) {
 			result, err = Materialize(t.Context(), cfg, nil, s, cwd)
 			require.NoError(t, err)
 			assert.Equal(t, "unchanged", result.Status)
-			require.NoError(t, os.WriteFile(result.Paths[0], []byte("different"), 0o600))
+			command := piResumeCommand(cwd, result.Paths[0], runtime.GOOS == "windows")
+			assert.Equal(t, command, result.Command)
+			// Resuming appends to the copy; a rerun keeps it and points back to it.
+			require.NoError(t, os.WriteFile(result.Paths[0], append(got, `{"type":"message","id":"later"}`+"\n"...), 0o600))
 			_, err = Materialize(t.Context(), cfg, nil, s, cwd)
-			require.ErrorContains(t, err, "differs")
+			require.ErrorContains(t, err, "destination differs")
+			require.ErrorContains(t, err, "resume it with: "+command)
+			require.NoError(t, os.WriteFile(result.Paths[0], []byte(`{"type":"session","id":"other","cwd":"/x"}`+"\n"), 0o600))
+			_, err = Materialize(t.Context(), cfg, nil, s, cwd)
+			require.ErrorContains(t, err, "destination differs")
+			assert.NotContains(t, err.Error(), "resume it with")
 		})
 	}
 }

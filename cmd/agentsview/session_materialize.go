@@ -4,13 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"runtime"
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/sessionmaterialize"
-	"go.kenn.io/agentsview/internal/shellquote"
 )
 
 func newSessionMaterializeCommand() *cobra.Command {
@@ -58,9 +56,6 @@ func newSessionMaterializeCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if session.Agent == "pi" {
-				result.Command = piResumeCommand(result.Cwd, result.Paths[0], runtime.GOOS == "windows")
-			}
 			if outputFormat(cmd) == "json" {
 				return writeArchiveJSON(cmd.OutOrStdout(), result)
 			}
@@ -70,13 +65,6 @@ func newSessionMaterializeCommand() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&cwd, "cwd", "", "Existing local checkout for the resumed session")
 	return cmd
-}
-
-func piResumeCommand(cwd, path string, windows bool) string {
-	if windows {
-		return "Set-Location -LiteralPath " + shellquote.PowerShell(cwd) + "; if ($?) { pi --session " + shellquote.PowerShell(path) + " }"
-	}
-	return "cd " + shellquote.POSIX(cwd) + " && pi --session " + shellquote.POSIX(path)
 }
 
 func loadMaterializeSession(ctx context.Context, database *db.DB, id, requested string) (*db.Session, error) {

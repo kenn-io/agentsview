@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -19,6 +20,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/pathutil"
 	"go.kenn.io/agentsview/internal/remotesync"
+	"go.kenn.io/agentsview/internal/shellquote"
 )
 
 func materializePi(ctx context.Context, cfg config.Config, session *db.Session, cwd string) (Result, error) {
@@ -92,7 +94,17 @@ func materializePi(ctx context.Context, cfg config.Config, session *db.Session, 
 	if err != nil {
 		return Result{}, err
 	}
+	command := piResumeCommand(cwd, dest, runtime.GOOS == "windows")
 	changed, err := publishFiles(ctx, []installFile{{dest, data}})
+	if errors.Is(err, errDestinationDiffers) {
+		// A resumed copy grows as Pi appends to it; it is never overwritten,
+		// but the user can keep resuming it when it is still this session.
+		if existing, _, readErr := readFile(ctx, dest, maxSourceBytes); readErr == nil && len(existing) != 0 {
+			if _, idErr := relocatePiHeader(existing, id, basename, ""); idErr == nil {
+				return Result{}, fmt.Errorf("%w; it holds this session, resume it with: %s", err, command)
+			}
+		}
+	}
 	if err != nil {
 		return Result{}, err
 	}
@@ -100,7 +112,14 @@ func materializePi(ctx context.Context, cfg config.Config, session *db.Session, 
 	if changed {
 		status = "installed"
 	}
-	return Result{Source: source, Paths: []string{dest}, Cwd: cwd, Status: status}, nil
+	return Result{Source: source, Paths: []string{dest}, Cwd: cwd, Command: command, Status: status}, nil
+}
+
+func piResumeCommand(cwd, path string, windows bool) string {
+	if windows {
+		return "Set-Location -LiteralPath " + shellquote.PowerShell(cwd) + "; if ($?) { pi --session " + shellquote.PowerShell(path) + " }"
+	}
+	return "cd " + shellquote.POSIX(cwd) + " && pi --session " + shellquote.POSIX(path)
 }
 
 func findPiSource(ctx context.Context, cfg config.Config, session *db.Session, stored, id string) (string, []byte, error) {
