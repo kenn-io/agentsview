@@ -242,7 +242,7 @@ func (ix *Index) hydrateHits(ctx context.Context, hits []kitvec.Hit[string]) ([]
 	fresh := hits[:0]
 	for _, h := range hits {
 		doc, ok := docs[h.Doc]
-		if ok && (h.Revision == nil || h.Revision == doc.revision) {
+		if ok && matchingRevision(h.Revision, doc.revision) {
 			fresh = append(fresh, h)
 		}
 	}
@@ -256,6 +256,17 @@ func (ix *Index) hydrateHits(ctx context.Context, hits []kitvec.Hit[string]) ([]
 		out = append(out, ix.resolveHit(h, docs[h.Doc]))
 	}
 	return out, count, nil
+}
+
+func matchingRevision(revision any, current string) bool {
+	switch revision := revision.(type) {
+	case string:
+		return revision == current
+	case []byte:
+		return string(revision) == current
+	default:
+		return false
+	}
 }
 
 // resolveHit builds the Hit for one matched document. A user document

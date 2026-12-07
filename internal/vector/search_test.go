@@ -473,6 +473,30 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 	require.NoError(t, err)
 }
 
+func TestHydrateHitsRequiresMatchingRevision(t *testing.T) {
+	ix := openTestIndex(t)
+	content := "a matching document"
+	seedMirrorRow(t, ix, "u1", db.EmbeddableUnit{SessionID: "s1", Content: content})
+	for _, tc := range []struct {
+		name     string
+		revision any
+		want     int
+	}{
+		{"string", contentHash(content), 1},
+		{"bytes", []byte(contentHash(content)), 1},
+		{"changed", "old", 0},
+		{"missing", nil, 0},
+		{"unknown", 42, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hits, count, err := ix.hydrateHits(t.Context(), []kitvec.Hit[string]{{Doc: "u1", Revision: tc.revision}})
+			require.NoError(t, err)
+			require.Len(t, hits, tc.want)
+			require.Equal(t, tc.want, count)
+		})
+	}
+}
+
 // TestHydrateHitsAnchorsRunChunks pins the full hydrate path for a run
 // document: each matched chunk anchors to the member containing its center
 // rune, the hit carries the run's ordinal range and subordinate flag, and
@@ -496,7 +520,7 @@ func TestHydrateHitsAnchorsRunChunks(t *testing.T) {
 	})
 
 	hits, _, err := ix.hydrateHits(ctx, []kitvec.Hit[string]{
-		{Doc: "r1", ChunkIndex: 0, Score: 0.9},
+		{Doc: "r1", Revision: contentHash(content), ChunkIndex: 0, Score: 0.9},
 	})
 	require.NoError(t, err)
 	require.Len(t, hits, 1)
@@ -512,7 +536,7 @@ func TestHydrateHitsAnchorsRunChunks(t *testing.T) {
 		"run snippet must be a substring of the anchor member's own text")
 
 	hits, _, err = ix.hydrateHits(ctx, []kitvec.Hit[string]{
-		{Doc: "r1", ChunkIndex: 1, Score: 0.8},
+		{Doc: "r1", Revision: contentHash(content), ChunkIndex: 1, Score: 0.8},
 	})
 	require.NoError(t, err)
 	require.Len(t, hits, 1)
@@ -546,7 +570,7 @@ func TestHydrateHitsDegenerateChunkIndexFallsBackToAnchorSpan(t *testing.T) {
 	})
 
 	hits, _, err := ix.hydrateHits(ctx, []kitvec.Hit[string]{
-		{Doc: "r1", ChunkIndex: 99, Score: 0.9},
+		{Doc: "r1", Revision: contentHash(content), ChunkIndex: 99, Score: 0.9},
 	})
 	require.NoError(t, err)
 	require.Len(t, hits, 1)
@@ -571,7 +595,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 	require.NoError(t, err)
 
 	_, _, err = ix.hydrateHits(ctx, []kitvec.Hit[string]{
-		{Doc: "r-corrupt", ChunkIndex: 0, Score: 0.9},
+		{Doc: "r-corrupt", Revision: "h1", ChunkIndex: 0, Score: 0.9},
 	})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "r-corrupt",
@@ -591,7 +615,7 @@ func TestHydrateHitsUserDocPassthrough(t *testing.T) {
 	})
 
 	hits, _, err := ix.hydrateHits(ctx, []kitvec.Hit[string]{
-		{Doc: "u1", ChunkIndex: 0, Score: 0.7},
+		{Doc: "u1", Revision: contentHash("a plain user question"), ChunkIndex: 0, Score: 0.7},
 	})
 	require.NoError(t, err)
 	require.Len(t, hits, 1)
@@ -620,7 +644,7 @@ func TestHydrateHitsMultiByteSnippet(t *testing.T) {
 	})
 
 	hits, _, err := ix.hydrateHits(ctx, []kitvec.Hit[string]{
-		{Doc: "r1", ChunkIndex: 1, Score: 0.9},
+		{Doc: "r1", Revision: contentHash(content), ChunkIndex: 1, Score: 0.9},
 	})
 	require.NoError(t, err)
 	require.Len(t, hits, 1)
@@ -789,8 +813,8 @@ func TestHydrateHitsIgnoresParkedRows(t *testing.T) {
 	})
 
 	hits, _, err := ix.hydrateHits(ctx, []kitvec.Hit[string]{
-		{Doc: "u-parked", ChunkIndex: 0, Score: 0.9},
-		{Doc: "u-valid", ChunkIndex: 0, Score: 0.8},
+		{Doc: "u-parked", Revision: contentHash("parked mid-refresh"), ChunkIndex: 0, Score: 0.9},
+		{Doc: "u-valid", Revision: contentHash("still visible"), ChunkIndex: 0, Score: 0.8},
 	})
 	require.NoError(t, err)
 	require.Len(t, hits, 1, "the parked row's hit must be dropped")
