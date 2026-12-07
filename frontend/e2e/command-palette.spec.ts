@@ -91,6 +91,9 @@ test("a keyboard-selected result ID leaves the date uncovered", async ({ page })
   await openSearch(page, "first");
   await expect(page.locator(".palette-row")).toHaveCount(1);
   await page.keyboard.press("ArrowRight");
+  const activeId = await page.locator(".palette-input").getAttribute("aria-activedescendant");
+  expect(activeId).toBeTruthy();
+  await expect(page.locator(`[id="${activeId}"]`)).toHaveAccessibleName("Copy session ID 01234567");
   await expect(page.locator(".item-id.active .kit-copy-value__icon")).toBeVisible();
   expect(await idOverlapsDate(page)).toBe(0);
 });

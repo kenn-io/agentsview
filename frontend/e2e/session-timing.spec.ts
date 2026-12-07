@@ -185,11 +185,25 @@ test.describe("Session Vital Signs", () => {
     await expect(path).toBeVisible({ timeout: 15_000 });
     await expect(path).toHaveAttribute("title", SHOWCASE_WORKTREE);
     await expect(path.locator(".kit-copy-value__value")).toHaveText(SHOWCASE_WORKTREE);
-    const bounds = await path.evaluate((element) => ({
-      width: element.clientWidth,
-      scrollWidth: element.scrollWidth,
-    }));
-    expect(bounds.scrollWidth).toBeLessThanOrEqual(bounds.width + 1);
+    for (const width of [1600, 1000]) {
+      await page.setViewportSize({ width, height: 900 });
+      const layout = await path.locator(".kit-copy-value__value").evaluate((element) => {
+        const panel = element.closest("aside.vitals")!.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        const lines = Array.from(range.getClientRects(), (rect) => ({
+          left: rect.left,
+          right: rect.right,
+          top: rect.top,
+        }));
+        return { panelLeft: panel.left, panelRight: panel.right, lines };
+      });
+      expect(new Set(layout.lines.map((line) => line.top)).size).toBeGreaterThan(1);
+      for (const line of layout.lines) {
+        expect(line.left).toBeGreaterThanOrEqual(layout.panelLeft);
+        expect(line.right).toBeLessThanOrEqual(layout.panelRight);
+      }
+    }
   });
 
   test("copies the full worktree path", async ({ page }) => {
