@@ -34,6 +34,7 @@ type queryWarmer struct {
 	scheduler *poller.Scheduler
 	wake      chan struct{}
 	wg        sync.WaitGroup
+	stopped   bool
 }
 
 func newQueryWarmer(ctx context.Context) *queryWarmer {
@@ -42,6 +43,7 @@ func newQueryWarmer(ctx context.Context) *queryWarmer {
 
 func (w *queryWarmer) wait() {
 	w.mu.Lock()
+	w.stopped = true
 	scheduler := w.scheduler
 	w.mu.Unlock()
 	if scheduler != nil {
@@ -68,7 +70,7 @@ func (w *queryWarmer) wrap(enc vectorEncoder, cfg config.VectorEmbeddingsConfig)
 		vectors, err := enc.Encode(ctx, texts)
 		if err == nil {
 			w.mu.Lock()
-			if w.current == current && w.ctx.Err() == nil {
+			if !w.stopped && w.current == current && w.ctx.Err() == nil {
 				wake := !current.armed || current.override
 				current.armed = true
 				if w.scheduler == nil {

@@ -95,6 +95,20 @@ func warmTestQuery(warmer *queryWarmer, endpoint string) func(context.Context, [
 	}, config.VectorEmbeddingsConfig{Model: "model-a", Servers: map[string]config.VectorEmbeddingsServerConfig{"local": {}}})
 }
 
+func TestQueryKeepWarmAfterWait(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		warmer := newQueryWarmer(ctx)
+		warmer.wait()
+		query := warmTestQuery(warmer, "http://127.0.0.1:11434/v1")
+		_, err := query(ctx, []string{"query"})
+		require.NoError(t, err)
+		synctest.Wait()
+		assert.Nil(t, warmer.scheduler)
+	})
+}
+
 func TestQueryKeepWarmAfterLaterQuery(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
