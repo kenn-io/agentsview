@@ -10,7 +10,6 @@ import { messages } from "../stores/messages.svelte.js";
 import { getExportUrl } from "../api/client.js";
 import { SessionsService, type ResumeRequest } from "../api/generated/index";
 import { canResumeSession, buildResumeCommand, formatResumeResponseCommand } from "./resume.js";
-import { isTransient } from "../api/runtime.js";
 import { copyToClipboard } from "./clipboard.js";
 import { reportTelemetry } from "./telemetry.js";
 import { toggleSidebarWithFocus } from "./sidebar-toggle.js";
@@ -259,8 +258,7 @@ export function registerShortcuts(opts: ShortcutOptions): () => void {
                 );
               if (cmd) void copyToClipboard(cmd);
             })
-            .catch((error: unknown) => {
-              if (!isTransient(error)) return;
+            .catch(() => {
               const cmd = buildResumeCommand(
                 session.agent,
                 session.id,

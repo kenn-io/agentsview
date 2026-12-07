@@ -60,6 +60,23 @@ func IsAntigravityCLIImplicitID(rawID string) bool {
 	return strings.HasPrefix(strings.TrimPrefix(rawID, antigravityCLIIDPrefix), antigravityImplicitTag)
 }
 
+// AntigravityCLIWorkspaceMatchesSource verifies that a session's explicit ID
+// currently maps to the same workspace recorded on the session. Prompt/time
+// inference is intentionally excluded; resume commands must use the
+// conversation's own workspace evidence.
+func AntigravityCLIWorkspaceMatchesSource(path, rawID, cwd string) bool {
+	if rawID == "" || cwd == "" || IsAntigravityCLIImplicitID(rawID) {
+		return false
+	}
+	root := filepath.Dir(filepath.Dir(path))
+	source, ok := (antigravityCLISourceSet{}).sourceRef(root, path, "", false)
+	if !ok || source.Key != rawID ||
+		source.CwdResolution.State != SourceCwdResolved {
+		return false
+	}
+	return filepath.Clean(source.CwdResolution.Path) == filepath.Clean(cwd)
+}
+
 func antigravityCLIPathID(name string) (string, string, bool) {
 	for _, ext := range []string{".db", ".pb"} {
 		if !strings.HasSuffix(name, ext) {

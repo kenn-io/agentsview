@@ -1043,7 +1043,7 @@ describe("SessionBreadcrumb", () => {
   it.each([
     new TransportError(new TypeError("backend unavailable")),
     new ApiError(503, "unavailable"),
-  ])("copies the Antigravity workspace when the backend is unavailable", async (error) => {
+  ])("does not build an Antigravity command when the backend is unavailable", async (error) => {
     sessionsService.postApiV1SessionsByIdResume.mockRejectedValue(error);
     const component = mount(SessionBreadcrumb, {
       target: document.body,
@@ -1063,8 +1063,9 @@ describe("SessionBreadcrumb", () => {
     );
     copy?.click();
     await vi.waitFor(() =>
-      expect(copyToClipboard).toHaveBeenCalledWith("cd '/work/project' && agy --conversation abc"),
+      expect(document.querySelector(".resume-btn")?.textContent).toContain("Failed"),
     );
+    expect(copyToClipboard).not.toHaveBeenCalled();
     await unmount(component);
   });
 
@@ -1092,6 +1093,27 @@ describe("SessionBreadcrumb", () => {
       expect(document.querySelector(".resume-btn")?.textContent).toContain("Failed"),
     );
     expect(copyToClipboard).not.toHaveBeenCalled();
+    await unmount(component);
+  });
+
+  it("keeps the local fallback for a missing configured terminal on Claude", async () => {
+    sessionsService.postApiV1SessionsByIdResume.mockRejectedValue(
+      new ApiError(400, "opener not found"),
+    );
+    const component = mount(SessionBreadcrumb, {
+      target: document.body,
+      props: {
+        session: makeSession("claude", { id: "claude:resume-id" }),
+        onBack: () => {},
+      },
+    });
+    await tick();
+    document.querySelector<HTMLButtonElement>(".resume-btn")?.click();
+    await tick();
+    Array.from(document.querySelectorAll<HTMLButtonElement>(".open-menu-item"))
+      .find((button) => button.textContent?.includes("Copy command"))
+      ?.click();
+    await vi.waitFor(() => expect(copyToClipboard).toHaveBeenCalledWith("claude --resume resume-id"));
     await unmount(component);
   });
 

@@ -167,10 +167,10 @@ describe("registerShortcuts", () => {
   });
 
   it.each([
-    [new TransportError(new TypeError("offline")), true],
-    [new ApiError(503, "unavailable"), true],
-    [new ApiError(409, "workspace unavailable"), false],
-  ])("copies Antigravity on transient errors only", async (error, copies) => {
+    new TransportError(new TypeError("offline")),
+    new ApiError(503, "unavailable"),
+    new ApiError(409, "workspace unavailable"),
+  ])("does not build an Antigravity command after a failed request", async (error) => {
     const id = "antigravity-cli:abc";
     sessions.sessions = [
       { id, agent: "antigravity-cli", cwd: "/work/project" } as (typeof sessions.sessions)[number],
@@ -180,9 +180,22 @@ describe("registerShortcuts", () => {
     fireKey("c");
     await vi.waitFor(() => expect(SessionsService.postApiV1SessionsByIdResume).toHaveBeenCalled());
     await Promise.resolve();
-    if (copies)
-      expect(copyToClipboard).toHaveBeenCalledWith("cd '/work/project' && agy --conversation abc");
-    else expect(copyToClipboard).not.toHaveBeenCalled();
+    expect(copyToClipboard).not.toHaveBeenCalled();
+  });
+
+  it("keeps the local Claude fallback after a terminal error", async () => {
+    const id = "claude:resume-id";
+    sessions.sessions = [
+      { id, agent: "claude" } as (typeof sessions.sessions)[number],
+    ];
+    sessions.activeSessionId = id;
+    vi.spyOn(SessionsService, "postApiV1SessionsByIdResume").mockRejectedValue(
+      new ApiError(400, "opener not found"),
+    );
+    fireKey("c");
+    await vi.waitFor(() => expect(SessionsService.postApiV1SessionsByIdResume).toHaveBeenCalled());
+    await Promise.resolve();
+    expect(copyToClipboard).toHaveBeenCalledExactlyOnceWith("claude --resume resume-id");
   });
 
   describe("Cmd+K modal toggle", () => {

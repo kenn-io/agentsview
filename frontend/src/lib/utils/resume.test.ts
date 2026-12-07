@@ -145,26 +145,11 @@ describe("buildResumeCommand", () => {
     expect(buildResumeCommand("gemini", "gemini:sess-2")).toBe("gemini --resume sess-2");
   });
 
-  it("generates an Antigravity CLI resume command", () => {
-    expect(
-      buildResumeCommand("antigravity-cli", "antigravity-cli:abc-123", undefined, "/work/project"),
-    ).toBe("cd '/work/project' && agy --conversation abc-123");
-    expect(
-      buildResumeCommand(
-        "antigravity-cli",
-        "host~antigravity-cli:id with spaces",
-        undefined,
-        "/work/a'b",
-      ),
-    ).toBe(`cd '/work/a'"'"'b' && agy --conversation 'id with spaces'`);
-    expect(buildResumeCommand("antigravity-cli", "antigravity-cli:abc-123")).toBeNull();
+  it("leaves Antigravity command construction to the server", () => {
+    expect(buildResumeCommand("antigravity-cli", "antigravity-cli:abc-123", undefined, "/work/project")).toBeNull();
+    expect(buildResumeCommand("antigravity-cli", "host~antigravity-cli:id with spaces", undefined, "/work/a'b")).toBeNull();
+    expect(canResumeSession({ agent: "antigravity-cli", id: "antigravity-cli:abc-123", cwd: "/work/project" })).toBe(true);
     expect(canResumeSession({ agent: "antigravity-cli", id: "abc", cwd: "" })).toBe(false);
-    expect(buildResumeCommand("antigravity-cli", "abc", undefined, "C:\\Users\\it's")).toBe(
-      "Set-Location -LiteralPath 'C:\\Users\\it''s' -ErrorAction Stop; agy --conversation abc",
-    );
-    expect(buildResumeCommand("antigravity-cli", "abc", undefined, "\\\\server\\share")).toBe(
-      "Set-Location -LiteralPath '\\\\server\\share' -ErrorAction Stop; agy --conversation abc",
-    );
   });
 
   it.each(["implicit-abc", "antigravity-cli:implicit-abc", "host~antigravity-cli:implicit-abc"])(

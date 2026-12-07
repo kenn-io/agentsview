@@ -34,11 +34,11 @@ RESUME_AGENTS["pi"] = (id) => `pi --session ${shellQuote(id)}`;
 
 /**
  * Agents whose resume commands require server-resolved parameters
- * (e.g. --workspace, cwd) that the client cannot compute locally.
+ * (e.g. --workspace, cwd, or Antigravity's source-to-workspace proof).
  * buildResumeCommand returns null for these agents so callers
  * don't produce incomplete fallback commands.
  */
-const SERVER_ONLY_RESUME = new Set(["cursor", "pi"]);
+const SERVER_ONLY_RESUME = new Set(["antigravity-cli", "cursor", "pi"]);
 
 /** Flags available for Claude Code resume. */
 export interface ClaudeResumeFlags {
@@ -67,13 +67,6 @@ function shellQuote(s: string): string {
 function commandWithCwd(cmd: string, cwd?: string): string {
   if (!cwd) return cmd;
   return `cd ${shellQuote(cwd)} && ${cmd}`;
-}
-
-function commandInWorkspace(cmd: string, cwd: string): string {
-  if (/^(?:[a-z]:[\\/]|\\\\)/i.test(cwd)) {
-    return `Set-Location -LiteralPath '${cwd.replace(/'/g, "''")}' -ErrorAction Stop; ${cmd}`;
-  }
-  return commandWithCwd(cmd, cwd);
 }
 
 /**
@@ -147,7 +140,6 @@ export function buildResumeCommand(
     if (flags.print) cmd += " --print";
   }
 
-  if (agent === "antigravity-cli") return commandInWorkspace(cmd, cwd!);
   return cmd;
 }
 
