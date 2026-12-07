@@ -4615,14 +4615,16 @@ schemas keep their existing ordering behavior.
   rendering inlined at its position in the text, and records each
   `tool_result` with a matching ID earlier in the same message as a result
   event, `errored` when `is_error` is true. Unmatched results and unnamed
-  calls are dropped. `TestParseClaudeAIDetail_ToolBlocks` and
-  `TestImportClaudeAIStoresToolCalls` cover this. Sync freshness does not
-  change, so already-synced chats gain tool calls only after Resync or a
-  re-imported export; `TestSyncClaudeAIResyncAddsToolCalls` covers the Resync
-  path. A fetched chat counts as unchanged only when its text and each tool
-  call's name, category, input, and result match, so a result that arrives
-  after its call is stored even though the text is the same
-  (`TestImportClaudeAIStoresLateToolResult`,
+  calls are dropped. The transcript view shows a message's tool calls after
+  its prose, as it does for every provider. Claude.ai keeps a whole agentic
+  turn in one message, so its calls appear after all of the turn's text.
+  `TestParseClaudeAIDetail_ToolBlocks` and `TestImportClaudeAIStoresToolCalls`
+  cover this. Sync freshness does not change, so already-synced chats gain
+  tool calls only after Resync or a re-imported export;
+  `TestSyncClaudeAIResyncAddsToolCalls` covers the Resync path. A fetched chat
+  counts as unchanged only when its text and each tool call's name, category,
+  input, and result match, so a result that arrives after its call is stored
+  even though the text is the same (`TestImportClaudeAIStoresLateToolResult`,
   `TestSyncClaudeAIStoresLateToolResult`).
 - **Agentsview:** `internal/parser/claude_ai.go` parses exports;
   `internal/importer/claude_ai_sync.go` imports browser-fetched chats through

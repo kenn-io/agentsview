@@ -738,8 +738,8 @@ func sameMessages(existing, incoming []db.Message) bool {
 }
 
 // sameClaudeAIMessages is sameMessages that also compares each stored tool
-// call's name, category, input, and result, with each result event's status
-// and length. A Claude.ai call renders the same text before and after its
+// call's name, category, input, and result, with each result event's status,
+// length, and text. A Claude.ai call renders the same text before and after its
 // result arrives, so text alone would skip that update. Lengths and statuses
 // still differ when the storage policy drops result text or the result is an
 // empty error.
@@ -779,7 +779,8 @@ func sameToolCalls(existing, incoming []db.ToolCall) bool {
 		}
 		for j, ev := range in.ResultEvents {
 			if a.ResultEvents[j].Status != ev.Status ||
-				a.ResultEvents[j].ContentLength != ev.ContentLength {
+				a.ResultEvents[j].ContentLength != ev.ContentLength ||
+				a.ResultEvents[j].Content != ev.Content {
 				return false
 			}
 		}

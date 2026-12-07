@@ -2306,3 +2306,34 @@ func TestImportClaudeAIStoresLateToolResult(t *testing.T) {
 		})
 	}
 }
+
+// A call with several results keeps only the first as its result text, so a
+// later result whose text changes at the same length must still count as a
+// change.
+func TestImportClaudeAIStoresChangedLaterToolResult(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	const id = "claude-ai:agentic-chat"
+	export := func(second string) string {
+		return strings.Replace(claudeAIToolChatExport("result"),
+			`"content": [{"type": "text", "text": "No such file"}]}`,
+			`"content": [{"type": "text", "text": "No such file"}]},
+          {"type": "tool_result", "tool_use_id": "cblk_one", "is_error": true,
+           "content": [{"type": "text", "text": "`+second+`"}]}`, 1)
+	}
+	require.NotEqual(t, claudeAIToolChatExport("result"), export("retry one"))
+	_, err := ImportClaudeAI(ctx, d, strings.NewReader(export("retry one")), nil)
+	require.NoError(t, err)
+
+	stats, err := ImportClaudeAI(ctx, d, strings.NewReader(export("retry two")), nil)
+	require.NoError(t, err)
+	assert.Equal(t, 1, stats.Updated)
+	after, err := d.GetAllMessages(ctx, id)
+	require.NoError(t, err)
+	require.Len(t, after, 2)
+	require.Len(t, after[1].ToolCalls, 1)
+	events := after[1].ToolCalls[0].ResultEvents
+	require.Len(t, events, 2)
+	assert.Equal(t, "No such file", events[0].Content)
+	assert.Equal(t, "retry two", events[1].Content)
+}
