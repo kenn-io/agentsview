@@ -166,9 +166,9 @@ func TestQueryKeepWarmStopsQueryProbesOnLongRetention(t *testing.T) {
 					duration = time.Hour
 				}
 				body := fmt.Sprintf(`{"models":[{"name":"model-a","expires_at":%q}]}`, time.Now().Add(duration).Format(time.RFC3339Nano))
-				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
 			}
-			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{}`)), Header: make(http.Header)}, nil
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{}`)), Header: make(http.Header)}, nil
 		})
 		warmer := newQueryWarmer(ctx)
 		defer func() { cancel(); warmer.wait() }()
@@ -202,7 +202,7 @@ func TestQueryKeepWarmDoesNotProbeEveryQuery(t *testing.T) {
 				setWarmTransport(t, func(r *http.Request) (*http.Response, error) {
 					probes.Add(1)
 					body := fmt.Sprintf(`{"models":[{"name":"model-a","expires_at":%q}]}`, time.Now().Add(duration).Format(time.RFC3339Nano))
-					return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
 				})
 				warmer := newQueryWarmer(ctx)
 				defer func() { cancel(); warmer.wait() }()
