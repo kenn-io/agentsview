@@ -188,7 +188,7 @@ func TestToolSubstringBuildLargePackedSearchAndConfigReset(t *testing.T) {
 		{"unique-diverse-needle", []string{"tool_result"}, 1},
 	} {
 		f := ContentSearchFilter{Pattern: tc.pattern, Sources: tc.sources, Limit: 10}
-		candidates, err := d.substringCandidates(ctx, f, []string{tc.pattern})
+		candidates, err := testSubstringCandidates(t, d, ctx, f, []string{tc.pattern})
 		require.NoError(t, err)
 		if tc.sources[0] == "tool_input" {
 			require.NotEmpty(t, candidates.toolInput.sql, tc.pattern)
