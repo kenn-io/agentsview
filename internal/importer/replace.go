@@ -141,7 +141,8 @@ func claudeAIToolCalls(
 	sessionID string, parsed []parser.ParsedToolCall,
 ) []db.ToolCall {
 	calls := convertToolCalls(sessionID, parsed)
-	for i, tc := range parsed {
+	for i := range calls {
+		tc := parsed[i]
 		calls[i].Rendering = tc.Rendering
 		for j, ev := range tc.ResultEvents {
 			calls[i].ResultEvents = append(calls[i].ResultEvents, db.ToolResultEvent{

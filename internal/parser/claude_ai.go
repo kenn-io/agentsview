@@ -221,22 +221,25 @@ func attachClaudeAIToolResult(calls []ParsedToolCall, b claudeAIBlock) {
 	if b.ToolUseID == "" {
 		return
 	}
-	for i := len(calls) - 1; i >= 0; i-- {
-		if calls[i].ToolUseID != b.ToolUseID {
-			continue
+	var call *ParsedToolCall
+	for i := range calls {
+		if calls[i].ToolUseID == b.ToolUseID {
+			call = &calls[i]
 		}
-		status := ""
-		if b.IsError {
-			status = "errored"
-		}
-		calls[i].ResultEvents = append(calls[i].ResultEvents, ParsedToolResultEvent{
-			ToolUseID: b.ToolUseID,
-			Source:    "tool_result",
-			Status:    status,
-			Content:   DecodeContent(string(b.Content)),
-		})
+	}
+	if call == nil {
 		return
 	}
+	status := ""
+	if b.IsError {
+		status = "errored"
+	}
+	call.ResultEvents = append(call.ResultEvents, ParsedToolResultEvent{
+		ToolUseID: b.ToolUseID,
+		Source:    "tool_result",
+		Status:    status,
+		Content:   DecodeContent(string(b.Content)),
+	})
 }
 
 func buildClaudeAttachmentText(
