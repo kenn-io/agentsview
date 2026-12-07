@@ -2467,6 +2467,14 @@ searches use `--include-children`. The human-readable table includes an `AGE`
 column built from each match's timestamp so you can spot recent evidence
 without opening the session, and matches without a usable timestamp show `—`.
 
+Use `--failed` to search only tool results recorded as failed, and
+`--tool <name>` to search only the inputs and results of one exact tool name,
+for example `agentsview session search 'error TS2322' --failed --tool Bash`.
+Both work with substring and regex search. `--failed` searches tool results
+only; `--tool` searches tool inputs and results. Results stored without a
+status, and text read from result images, never count as failed. HTTP accepts
+`failed_only` and `tool`, and `--server` needs API version 55 or later.
+
 Structured response commands accept `--format json` or its short alias
 `--json`. `session export` and `session watch` are the exceptions because they
 stream raw bytes and NDJSON respectively, so they reject `--format` and

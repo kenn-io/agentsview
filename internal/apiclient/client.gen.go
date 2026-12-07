@@ -24985,6 +24985,12 @@ type GetAPIV1SearchContentQuery struct {
 	// ExcludeSystem Exclude system messages
 	ExcludeSystem *bool `json:"exclude_system,omitempty"`
 
+	// FailedOnly Search only tool results recorded as failed
+	FailedOnly *bool `json:"failed_only,omitempty"`
+
+	// Tool Search only tool inputs and results of calls with this exact tool name
+	Tool *string `json:"tool,omitempty"`
+
 	// Reveal Return unredacted secret matches for localhost callers
 	Reveal *bool `json:"reveal,omitempty"`
 

@@ -93,6 +93,13 @@ type ContentSearchFilter struct {
 	Sources       []string // subset of {"messages","thinking","tool_input","tool_result"}
 	ExcludeSystem bool
 
+	// FailedOnly keeps tool results whose recorded status is "errored".
+	// Results stored without a status cannot qualify. Tool keeps tool inputs
+	// and results of calls with this exact tool name. Both narrow Sources to
+	// the tool sources (see ApplyToolFilters).
+	FailedOnly bool
+	Tool       string
+
 	Project, ExcludeProject, Machine, Agent           string
 	SessionID, GitBranchExact                         string
 	Date, DateFrom, DateTo, Timezone, ActiveSince     string
@@ -381,6 +388,9 @@ func (db *DB) SearchContent(
 	if f.Pattern == "" {
 		return ContentSearchPage{}, nil
 	}
+	if err := ApplyToolFilters(&f); err != nil {
+		return ContentSearchPage{}, err
+	}
 	if f.Mode != "semantic" && f.Mode != "fts" && (f.Mode != "hybrid" || f.KeywordOnly) {
 		var cancel context.CancelFunc
 		ctx, cancel = WithContentScanDeadline(ctx)
@@ -429,6 +439,69 @@ func (db *DB) SearchContent(
 
 func hasSource(f ContentSearchFilter, name string) bool {
 	return slices.Contains(f.Sources, name)
+}
+
+// ApplyToolFilters checks FailedOnly and Tool, and limits Sources to the tool
+// sources they describe: tool results for FailedOnly, tool inputs and results
+// for Tool. Only substring and regex search read those sources row by row.
+func ApplyToolFilters(f *ContentSearchFilter) error {
+	if !f.FailedOnly && f.Tool == "" {
+		return nil
+	}
+	switch f.Mode {
+	case "", "substring", "regex":
+	default:
+		return searchInputErrorf("search: failed and tool filters need substring or regex mode")
+	}
+	allowed := []string{"tool_input", "tool_result"}
+	if f.FailedOnly {
+		allowed = []string{"tool_result"}
+	}
+	if len(f.Sources) == 0 {
+		f.Sources = allowed
+		return nil
+	}
+	for _, s := range f.Sources {
+		if !slices.Contains(allowed, s) {
+			return searchInputErrorf("search: failed and tool filters cannot search source %q", s)
+		}
+	}
+	return nil
+}
+
+// toolResultLegacyBranches reports whether tool results stored on the call
+// itself can match. They record no result status.
+func (f ContentSearchFilter) toolResultLegacyBranches() bool { return !f.FailedOnly }
+
+// imageTextBranches reports whether text read from result images can match.
+// It records no result status. Tool filters apply through the owning call or
+// event.
+func (f ContentSearchFilter) imageTextBranches() bool { return !f.FailedOnly }
+
+// toolCallFilterSQL narrows tool_calls rows aliased tc.
+func toolCallFilterSQL(f ContentSearchFilter) (string, []any) {
+	if f.Tool == "" {
+		return "", nil
+	}
+	return " AND tc.tool_name = ?", []any{f.Tool}
+}
+
+// toolEventFilterSQL narrows tool_result_events rows aliased tre. An event
+// names its tool only through its call, found by position: tool_use_id can be
+// empty or reused within a session.
+func toolEventFilterSQL(f ContentSearchFilter) (string, []any) {
+	sql := ""
+	var args []any
+	if f.FailedOnly {
+		sql += " AND tre.status = 'errored'"
+	}
+	if f.Tool != "" {
+		sql += ` AND EXISTS (SELECT 1 FROM tool_calls ttc JOIN messages tm ON tm.id = ttc.message_id
+			WHERE ttc.session_id = tre.session_id AND tm.ordinal = tre.tool_call_message_ordinal
+			  AND ttc.call_index = tre.call_index AND ttc.tool_name = ?)`
+		args = append(args, f.Tool)
+	}
+	return sql, args
 }
 
 // searchContentSubstring builds a UNION ALL across the selected sources
@@ -507,6 +580,8 @@ func substringUnion(
 	eventAnchorJoin := LexicalEventAnchorJoinSQL(f.Scope)
 
 	like := "%" + escapeLike(f.Pattern) + "%"
+	callSQL, callArgs := toolCallFilterSQL(f)
+	eventSQL, eventArgs := toolEventFilterSQL(f)
 
 	var branches []string
 	var args []any
@@ -567,11 +642,12 @@ func substringUnion(
 			FROM tool_calls tc
 			JOIN messages mm ON mm.id = tc.message_id
 			JOIN sessions s ON s.id = tc.session_id
-			WHERE tc.%s%s AND tc.input_json LIKE ? ESCAPE '\'`,
-			scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", SQLiteQueryDialect()), candidates.toolInput.sql))
+			WHERE tc.%s%s AND tc.input_json LIKE ? ESCAPE '\'%s`,
+			scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", SQLiteQueryDialect()), candidates.toolInput.sql, callSQL))
 		args = append(args, scopeArgs...)
 		args = append(args, candidates.toolInput.args...)
 		args = append(args, like)
+		args = append(args, callArgs...)
 	}
 	if hasSource(f, "tool_result") {
 		// Canonical output: result_content only when the call has no result
@@ -583,7 +659,7 @@ func substringUnion(
 		// -- they may surface in both branches (a harmless duplicate) but are
 		// never missed. A precise per-call key would need a call_index on
 		// tool_calls, which SQLite does not store.
-		if !candidates.toolResult.empty {
+		if !candidates.toolResult.empty && f.toolResultLegacyBranches() {
 			branches = append(branches, fmt.Sprintf(`
 			SELECT tc.session_id, s.project, s.agent,
 				s.transcript_revision AS transcript_revision,
@@ -599,11 +675,12 @@ func substringUnion(
 			  AND NOT EXISTS (SELECT 1 FROM tool_result_events tre
 			    WHERE tre.session_id = tc.session_id
 			      AND tre.tool_use_id = tc.tool_use_id
-			      AND tc.tool_use_id <> '')`,
-				scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", SQLiteQueryDialect()), candidates.toolResult.sql))
+			      AND tc.tool_use_id <> '')%s`,
+				scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", SQLiteQueryDialect()), candidates.toolResult.sql, callSQL))
 			args = append(args, scopeArgs...)
 			args = append(args, candidates.toolResult.args...)
 			args = append(args, like)
+			args = append(args, callArgs...)
 		}
 		if !candidates.toolEvent.empty {
 			branches = append(branches, fmt.Sprintf(`
@@ -618,19 +695,22 @@ func substringUnion(
 			FROM tool_result_events tre
 			JOIN sessions s ON s.id = tre.session_id
 			`+eventAnchorJoin+`
-			WHERE tre.%s%s AND tre.content LIKE ? ESCAPE '\'`,
-				scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect()), candidates.toolEvent.sql))
+			WHERE tre.%s%s AND tre.content LIKE ? ESCAPE '\'%s`,
+				scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect()), candidates.toolEvent.sql, eventSQL))
 			args = append(args, scopeArgs...)
 			args = append(args, candidates.toolEvent.args...)
 			args = append(args, like)
+			args = append(args, eventArgs...)
 		}
 	}
-	if hasSource(f, "tool_result") {
-		branches = append(branches, imageTextSearchBranches(f, scope, eventAnchorJoin, "c.text LIKE ? ESCAPE '\\'", false)...)
+	if hasSource(f, "tool_result") && f.imageTextBranches() {
+		branches = append(branches, imageTextSearchBranches(f, scope, eventAnchorJoin, "c.text LIKE ? ESCAPE '\\'", false, callSQL, eventSQL)...)
 		args = append(args, like)
 		args = append(args, scopeArgs...)
+		args = append(args, callArgs...)
 		args = append(args, like)
 		args = append(args, scopeArgs...)
+		args = append(args, eventArgs...)
 	}
 	return strings.Join(branches, " UNION ALL "), args
 }
@@ -930,6 +1010,8 @@ func regexCandidateRows(
 ) (*sql.Rows, error) {
 	literals = capRegexLiterals(literals)
 	eventAnchorJoin := LexicalEventAnchorJoinSQL(f.Scope)
+	callSQL, callArgs := toolCallFilterSQL(f)
+	eventSQL, eventArgs := toolEventFilterSQL(f)
 
 	var branches []string
 	var args []any
@@ -1010,10 +1092,11 @@ func regexCandidateRows(
 				1 AS src, tc.id AS row_id, 0 AS legacy_thinking
 			FROM tool_calls tc JOIN messages mm ON mm.id = tc.message_id
 			JOIN sessions s ON s.id = tc.session_id
-			WHERE %s AND tc.%s`, w, scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", SQLiteQueryDialect())))
+			WHERE %s AND tc.%s%s`, w, scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", SQLiteQueryDialect()), callSQL))
 		args = append(args, scopeArgs...)
+		args = append(args, callArgs...)
 	}
-	if hasSource(f, "tool_result") {
+	if hasSource(f, "tool_result") && f.toolResultLegacyBranches() {
 		w := prefilterClause("tc.result_content")
 		branches = append(branches, fmt.Sprintf(`
 			SELECT tc.session_id AS session_id, s.project AS project,
@@ -1030,8 +1113,11 @@ func regexCandidateRows(
 			WHERE %s AND NOT EXISTS (SELECT 1 FROM tool_result_events tre
 			    WHERE tre.session_id = tc.session_id AND tre.tool_use_id = tc.tool_use_id
 			      AND tc.tool_use_id <> '')
-			  AND tc.%s`, w, scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", SQLiteQueryDialect())))
+			  AND tc.%s%s`, w, scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", SQLiteQueryDialect()), callSQL))
 		args = append(args, scopeArgs...)
+		args = append(args, callArgs...)
+	}
+	if hasSource(f, "tool_result") {
 		wEv := prefilterClause("tre.content")
 		branches = append(branches, fmt.Sprintf(`
 			SELECT tre.session_id AS session_id, s.project AS project,
@@ -1046,14 +1132,17 @@ func regexCandidateRows(
 				3 AS src, tre.id AS row_id, 0 AS legacy_thinking
 			FROM tool_result_events tre JOIN sessions s ON s.id = tre.session_id
 			`+eventAnchorJoin+`
-			WHERE %s AND tre.%s`, wEv, scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect())))
+			WHERE %s AND tre.%s%s`, wEv, scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect()), eventSQL))
 		args = append(args, scopeArgs...)
+		args = append(args, eventArgs...)
 	}
-	if hasSource(f, "tool_result") {
-		branches = append(branches, imageTextSearchBranches(f, scope, eventAnchorJoin, prefilterClause("c.text"), true)...)
+	if hasSource(f, "tool_result") && f.imageTextBranches() {
+		branches = append(branches, imageTextSearchBranches(f, scope, eventAnchorJoin, prefilterClause("c.text"), true, callSQL, eventSQL)...)
 		args = append(args, scopeArgs...)
+		args = append(args, callArgs...)
 		addLiterals()
 		args = append(args, scopeArgs...)
+		args = append(args, eventArgs...)
 	}
 	if len(branches) == 0 {
 		// Return an empty result set.
@@ -2516,7 +2605,7 @@ func (f ContentSearchFilter) SemanticSnippet(content, approx string) string {
 	return f.BuildSnippet(content, start, end)
 }
 
-func imageTextSearchBranches(f ContentSearchFilter, scope, eventAnchorJoin, predicate string, regex bool) []string {
+func imageTextSearchBranches(f ContentSearchFilter, scope, eventAnchorJoin, predicate string, regex bool, callFilter, eventFilter string) []string {
 	legacy := ""
 	if regex {
 		legacy = ", 0 AS legacy_thinking"
@@ -2525,9 +2614,9 @@ func imageTextSearchBranches(f ContentSearchFilter, scope, eventAnchorJoin, pred
  JOIN image_text_cache c ON c.image_hash=o.image_hash AND c.succeeded=1`
 	call := fmt.Sprintf(`SELECT DISTINCT tc.session_id AS session_id,s.project AS project,s.agent AS agent,s.transcript_revision AS transcript_revision,'tool_result' AS location,'assistant' AS role,tc.tool_name AS tool_name,mm.ordinal AS ordinal,COALESCE(mm.timestamp,'') AS ts,c.text AS snippet,COALESCE(s.ended_at,s.started_at,'') AS sort_ts,5 AS src,tc.id AS row_id%s
  FROM tool_calls tc JOIN messages mm ON mm.id=tc.message_id JOIN sessions s ON s.id=tc.session_id %s
- WHERE o.call_id=tc.id AND %s AND NOT EXISTS (SELECT 1 FROM tool_result_events tre WHERE tre.session_id=tc.session_id AND tre.tool_use_id=tc.tool_use_id AND tc.tool_use_id<>'') AND tc.%s`, legacy, cache, predicate, scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", SQLiteQueryDialect()))
+ WHERE o.call_id=tc.id AND %s AND NOT EXISTS (SELECT 1 FROM tool_result_events tre WHERE tre.session_id=tc.session_id AND tre.tool_use_id=tc.tool_use_id AND tc.tool_use_id<>'') AND tc.%s%s`, legacy, cache, predicate, scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", SQLiteQueryDialect()), callFilter)
 	event := fmt.Sprintf(`SELECT DISTINCT tre.session_id,s.project,s.agent,s.transcript_revision,'tool_result','assistant','',tre.tool_call_message_ordinal,COALESCE(tre.timestamp,''),c.text,COALESCE(s.ended_at,s.started_at,''),6 AS src,tre.id AS row_id%s
  FROM tool_result_events tre JOIN sessions s ON s.id=tre.session_id %s %s
- WHERE o.event_id=tre.id AND %s AND tre.%s`, legacy, eventAnchorJoin, cache, predicate, scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect()))
+ WHERE o.event_id=tre.id AND %s AND tre.%s%s`, legacy, eventAnchorJoin, cache, predicate, scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect()), eventFilter)
 	return []string{call, event}
 }

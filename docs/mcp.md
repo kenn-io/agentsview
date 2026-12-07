@@ -262,6 +262,11 @@ you already know the full ID and want a compact message preview, use
 0.44.0 or later on the server, so use an exact full stored ID with older
 servers.
 
+Pass `failed: true` to `search_content` to match only tool results recorded as
+failed, and `tool` to match only one exact tool's inputs and results. Both work
+with substring and regex mode; a remote server must report API version 55 or
+later.
+
 By default, `search_sessions` and `search_content` exclude sessions active in
 the last ten minutes, including the current conversation. `search_content`
 applies that exclusion before applying the result limit so older matches fill
