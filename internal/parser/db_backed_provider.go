@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 )
 
 type dbBackedSessionMeta struct {
@@ -409,7 +410,7 @@ func (s dbBackedSourceSet) DiscoverEach(
 		if dbPath == "" {
 			if s.spec.dbName != "" {
 				candidate := filepath.Join(root, s.spec.dbName)
-				if _, statErr := os.Stat(candidate); IsPermissionError(statErr) {
+				if _, statErr := os.Stat(candidate); statErr != nil && !os.IsNotExist(statErr) && !errors.Is(statErr, syscall.ENOTDIR) {
 					incomplete = errors.Join(incomplete, incompleteDiscoveryScope(
 						s.spec.agent,
 						DiscoveryScope{Root: root, Path: root, Subtree: true},

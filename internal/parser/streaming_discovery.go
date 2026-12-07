@@ -419,6 +419,12 @@ func collectDiscoveredSources(
 		return nil
 	})
 	if err != nil {
+		if ctx.Err() == nil && len(sources) > 0 {
+			if _, permErr, otherErr := SplitDiscoveryPermissionErrors(err); permErr != nil && otherErr == nil {
+				sortJSONLSources(sources)
+				return sources, err
+			}
+		}
 		return nil, err
 	}
 	sortJSONLSources(sources)

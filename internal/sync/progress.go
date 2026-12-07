@@ -596,6 +596,7 @@ func (s *SyncStats) recordPermissionDeniedProvider(agent parser.AgentType, scope
 
 func (s *SyncStats) recordProviderDiscoveryFailure(agent parser.AgentType, err error) {
 	s.providerFailures++
+	s.RecordFailed()
 	if err == nil {
 		return
 	}
@@ -672,8 +673,8 @@ func (s *SyncStats) IncompleteCause() string {
 	if s.Deferred > 0 {
 		parts = append(parts, countNoun(s.Deferred, "session waits", "sessions wait")+" for a retry")
 	}
-	if s.providerFailures > 0 {
-		part := countNoun(s.providerFailures, "agent", "agents") + " could not list their session files"
+	if listingFailures := s.providerFailures - s.providerProcessingFailures; listingFailures > 0 {
+		part := countNoun(listingFailures, "agent", "agents") + " could not list their session files"
 		if len(s.providerFailureDetails) > 0 {
 			part += ": " + strings.Join(s.providerFailureDetails, "; ") + formatDisabledAgentsHint(s.providerFailureAgents)
 		}

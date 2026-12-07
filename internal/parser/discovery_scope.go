@@ -94,47 +94,124 @@ func IncompleteDiscoveryScopes(err error) ([]DiscoveryScope, bool) {
 
 // SplitDiscoveryPermissionErrors partitions err into permission-denied
 // discovery failures and all other discovery failures. When a discovery pass
-// joins multiple per-root errors, permission-denied roots are returned in
+// joins multiple errors (directly or wrapped inside a discoveryIncompleteError
+// or single-error wrapper), permission-denied causes are returned in
 // permScopes/permErr while unrelated failures stay in otherErr so callers can
-// withhold absence authority for permission-denied roots without treating them
-// as retryable transient failures.
+// withhold absence authority for permission-denied roots without hiding
+// genuine failures.
 func SplitDiscoveryPermissionErrors(err error) (permScopes []DiscoveryScope, permErr, otherErr error) {
 	if err == nil {
 		return nil, nil, nil
 	}
-	var walk func(error)
-	walk = func(cur error) {
+	var walk func(cur error, inheritedScope *DiscoveryScope, inheritedIncomplete *DiscoveryIncompleteError)
+	walk = func(cur error, inheritedScope *DiscoveryScope, inheritedIncomplete *DiscoveryIncompleteError) {
 		if cur == nil {
 			return
 		}
+		if scoped, ok := cur.(scopedDiscoveryError); ok {
+			scope := scoped.scope
+			if discoveryErrorHasMultiChild(scoped.cause) {
+				walk(scoped.cause, &scope, inheritedIncomplete)
+				return
+			}
+			classifyDiscoveryLeaf(cur, &scope, inheritedIncomplete, &permScopes, &permErr, &otherErr)
+			return
+		}
+		if inc, ok := cur.(discoveryIncompleteError); ok {
+			marker := inc.incomplete
+			if discoveryErrorHasMultiChild(inc.cause) {
+				walk(inc.cause, inheritedScope, &marker)
+				return
+			}
+			classifyDiscoveryLeaf(cur, inheritedScope, nil, &permScopes, &permErr, &otherErr)
+			return
+		}
 		if joined, ok := cur.(interface{ Unwrap() []error }); ok {
-			if _, isIncomplete := cur.(discoveryIncompleteError); !isIncomplete {
-				children := joined.Unwrap()
-				if len(children) > 0 {
-					for _, child := range children {
-						walk(child)
-					}
-					return
+			children := joined.Unwrap()
+			if len(children) > 0 {
+				for _, child := range children {
+					walk(child, inheritedScope, inheritedIncomplete)
 				}
+				return
 			}
 		}
-		if scoped, ok := errors.AsType[scopedDiscoveryError](cur); ok {
-			if IsPermissionError(cur) {
-				permScopes = appendUniqueDiscoveryScope(permScopes, scoped.scope)
-				permErr = errors.Join(permErr, cur)
-			} else {
-				otherErr = errors.Join(otherErr, cur)
+		if wrapped, ok := cur.(interface{ Unwrap() error }); ok {
+			inner := wrapped.Unwrap()
+			if inner != nil && discoveryErrorHasMultiChild(inner) {
+				walk(inner, inheritedScope, inheritedIncomplete)
+				return
 			}
-			return
 		}
-		if IsPermissionError(cur) {
-			permErr = errors.Join(permErr, cur)
-			return
-		}
-		otherErr = errors.Join(otherErr, cur)
+		classifyDiscoveryLeaf(cur, inheritedScope, inheritedIncomplete, &permScopes, &permErr, &otherErr)
 	}
-	walk(err)
+	walk(err, nil, nil)
 	return permScopes, permErr, otherErr
+}
+
+// discoveryErrorHasMultiChild reports whether err contains a multi-error join
+// (other than discoveryIncompleteError's marker+cause pair) or a nested
+// scopedDiscoveryError anywhere in its unwrap chain.
+func discoveryErrorHasMultiChild(err error) bool {
+	for cur := err; cur != nil; {
+		switch typed := cur.(type) {
+		case scopedDiscoveryError:
+			return true
+		case discoveryIncompleteError:
+			cur = typed.cause
+		default:
+			if joined, ok := cur.(interface{ Unwrap() []error }); ok {
+				if len(joined.Unwrap()) > 0 {
+					return true
+				}
+				return false
+			}
+			if wrapped, ok := cur.(interface{ Unwrap() error }); ok {
+				cur = wrapped.Unwrap()
+				continue
+			}
+			return false
+		}
+	}
+	return false
+}
+
+func classifyDiscoveryLeaf(
+	cur error,
+	inheritedScope *DiscoveryScope,
+	inheritedIncomplete *DiscoveryIncompleteError,
+	permScopes *[]DiscoveryScope,
+	permErr *error,
+	otherErr *error,
+) {
+	leaf := cur
+	if inheritedIncomplete != nil {
+		if _, hasInc := errors.AsType[DiscoveryIncompleteError](leaf); !hasInc {
+			leaf = discoveryIncompleteError{
+				incomplete: DiscoveryIncompleteError{
+					Provider: inheritedIncomplete.Provider,
+					Reason:   leaf.Error(),
+				},
+				cause: leaf,
+			}
+		}
+	}
+	var scope *DiscoveryScope
+	if scoped, ok := errors.AsType[scopedDiscoveryError](leaf); ok {
+		s := scoped.scope
+		scope = &s
+	} else if inheritedScope != nil {
+		s := *inheritedScope
+		scope = &s
+		leaf = scopedDiscoveryError{scope: s, cause: leaf}
+	}
+	if IsPermissionError(leaf) {
+		if scope != nil {
+			*permScopes = appendUniqueDiscoveryScope(*permScopes, *scope)
+		}
+		*permErr = errors.Join(*permErr, leaf)
+		return
+	}
+	*otherErr = errors.Join(*otherErr, leaf)
 }
 
 func appendUniqueDiscoveryScope(scopes []DiscoveryScope, scope DiscoveryScope) []DiscoveryScope {

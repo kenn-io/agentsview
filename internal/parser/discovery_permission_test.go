@@ -25,8 +25,8 @@ func TestIsPermissionError(t *testing.T) {
 		{name: "nil", err: nil, want: false},
 		{name: "generic", err: errors.New("corrupt database"), want: false},
 		{name: "os ErrPermission", err: fmt.Errorf("open: %w", os.ErrPermission), want: true},
-		{name: "path error EPERM", err: &os.PathError{Op: "open", Path: "/x", Err: syscall.EPERM}, want: true},
-		{name: "path error EACCES", err: &os.PathError{Op: "open", Path: "/x", Err: syscall.EACCES}, want: true},
+		{name: "path error EPERM", err: &os.PathError{Op: "open", Path: filepath.Join("root", "x"), Err: syscall.EPERM}, want: true},
+		{name: "path error EACCES", err: &os.PathError{Op: "open", Path: filepath.Join("root", "x"), Err: syscall.EACCES}, want: true},
 		{
 			name: "sqlite EPERM",
 			err: fmt.Errorf("listing warp conversations: %w", sqlite3.Error{
@@ -61,8 +61,10 @@ func TestIsPermissionError(t *testing.T) {
 
 func TestSplitDiscoveryPermissionErrors(t *testing.T) {
 	t.Parallel()
-	permScope := DiscoveryScope{Root: "/warp-a", Path: "/warp-a/warp.sqlite", Subtree: true}
-	otherScope := DiscoveryScope{Root: "/warp-b", Path: "/warp-b/warp.sqlite", Subtree: true}
+	rootA := filepath.Join(t.TempDir(), "warp-a")
+	rootB := filepath.Join(t.TempDir(), "warp-b")
+	permScope := DiscoveryScope{Root: rootA, Path: filepath.Join(rootA, WarpDBFilename), Subtree: true}
+	otherScope := DiscoveryScope{Root: rootB, Path: filepath.Join(rootB, WarpDBFilename), Subtree: true}
 	permErr := incompleteDiscoveryScope(AgentWarp, permScope, "list warp.sqlite", sqlite3.Error{
 		Code:        sqlite3.ErrCantOpen,
 		SystemErrno: syscall.EPERM,
@@ -91,6 +93,41 @@ func TestSplitDiscoveryPermissionErrors(t *testing.T) {
 		assert.Equal(t, []DiscoveryScope{otherScope}, otherScopes)
 	})
 
+	t.Run("wrapped join preserves non-permission failure in both orderings", func(t *testing.T) {
+		t.Parallel()
+		pErr := &os.PathError{Op: "open", Path: filepath.Join(rootA, "history.jsonl"), Err: syscall.EACCES}
+		sErr := &os.PathError{Op: "open", Path: filepath.Join(rootB, "implicit"), Err: syscall.ENOTDIR}
+		for _, tc := range []struct {
+			name string
+			err  error
+		}{
+			{
+				name: "fmt wrap perm then other",
+				err:  fmt.Errorf("discovering antigravity: %w", errors.Join(pErr, sErr)),
+			},
+			{
+				name: "fmt wrap other then perm",
+				err:  fmt.Errorf("discovering antigravity: %w", errors.Join(sErr, pErr)),
+			},
+			{
+				name: "discoveryIncompleteError perm then other",
+				err:  incompleteDiscoveryError(AgentAntigravityCLI, "discover", errors.Join(pErr, sErr)),
+			},
+			{
+				name: "discoveryIncompleteError other then perm",
+				err:  incompleteDiscoveryError(AgentAntigravityCLI, "discover", errors.Join(sErr, pErr)),
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				_, gotPerm, gotOther := SplitDiscoveryPermissionErrors(tc.err)
+				assert.ErrorIs(t, gotPerm, os.ErrPermission)
+				assert.ErrorIs(t, gotOther, syscall.ENOTDIR)
+				assert.False(t, IsPermissionError(gotOther))
+			})
+		}
+	})
+
 	t.Run("plain non-permission error", func(t *testing.T) {
 		t.Parallel()
 		err := errors.New("provider database unavailable")
@@ -99,6 +136,33 @@ func TestSplitDiscoveryPermissionErrors(t *testing.T) {
 		assert.NoError(t, gotPerm)
 		assert.ErrorIs(t, gotOther, err)
 	})
+}
+
+func TestCollectDiscoveredSourcesRetainsHealthyRootsOnPermissionError(t *testing.T) {
+	t.Parallel()
+	goodRoot := t.TempDir()
+	badRoot := t.TempDir()
+	goodPath := filepath.Join(goodRoot, "sess-1.jsonl")
+	permErr := incompleteDiscoveryScope(
+		AgentAmp,
+		DiscoveryScope{Root: badRoot, Path: badRoot, Subtree: true},
+		"read amp root",
+		&os.PathError{Op: "open", Path: badRoot, Err: syscall.EACCES},
+	)
+
+	sources, err := collectDiscoveredSources(t.Context(), func(_ context.Context, yield func(SourceRef) error) error {
+		if err := yield(SourceRef{
+			Provider: AgentAmp,
+			Key:      goodPath,
+			Opaque:   JSONLSource{Path: goodPath},
+		}); err != nil {
+			return err
+		}
+		return permErr
+	})
+	require.Error(t, err)
+	require.Len(t, sources, 1, "healthy sibling sources must not be discarded on a permission-only error")
+	assert.Equal(t, goodPath, sources[0].Key)
 }
 
 func TestDBBackedDiscoverEachContinuesPastUnreadableRoot(t *testing.T) {

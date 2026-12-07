@@ -4257,8 +4257,7 @@ func TestStartupReconciledCallbackReportsIncompleteDiscoveryOnce(t *testing.T) {
 	t.Cleanup(engine.Close)
 
 	failed := engine.SyncAll(t.Context(), nil)
-	assert.Zero(t, failed.Failed)
-	assert.Positive(t, failed.providerFailures)
+	assert.Positive(t, failed.Failed)
 	assert.False(t, failed.ProcessingComplete())
 	var first callbackResult
 	select {

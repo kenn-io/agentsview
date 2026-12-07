@@ -4834,22 +4834,33 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 		stats.Aborted = true
 		return stats, metrics, 0, eligibility, nil, err
 	}
+	var permWarnings []string
 	e.beginStreamingSQLiteContainerPass(preContainerStates)
 	defer func() {
 		// Failures here cannot be attributed to one container, so they
 		// poison the whole captured set; a clean pass finalizes normally
 		// with promotion gated per container.
 		if retErr != nil || stats.Aborted || stats.Failed > 0 ||
-			stats.providerFailures > 0 {
+			stats.providerFailures > 0 || len(permWarnings) > 0 {
 			e.poisonSQLiteContainerPass()
 		}
 		e.finishSQLiteContainerPass(ctx, false, fullCoverage)
 	}()
+	var (
+		providers       map[parser.AgentType]parser.Provider
+		completedScopes []reconciliationProviderScope
+		failedRoots     []string
+		failures        int
+		discoveryErr    error
+	)
 	providers, completedScopes, failedRoots,
-		failures, discoveryErr, err := e.streamReconciliationCandidates(
+		failures, permWarnings, discoveryErr, err = e.streamReconciliationCandidates(
 		ctx, plans, spool, preContainerStates,
 	)
 	stats.providerFailures = failures
+	for _, warning := range permWarnings {
+		stats.addUniqueWarning(warning)
+	}
 	if err != nil {
 		stats.Aborted = true
 		metrics = mergeMetrics(spool.Metrics())
@@ -4883,7 +4894,7 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 		defer func() {
 			e.finishVerifiedSourcePass(
 				verifiedPass,
-				retErr == nil && !stats.Aborted && stats.providerFailures == 0,
+				retErr == nil && !stats.Aborted && stats.providerFailures == 0 && len(permWarnings) == 0,
 			)
 		}()
 	}
@@ -5425,6 +5436,7 @@ func (e *Engine) streamReconciliationCandidates(
 	[]reconciliationProviderScope,
 	[]string,
 	int,
+	[]string,
 	error,
 	error,
 ) {
@@ -5432,6 +5444,7 @@ func (e *Engine) streamReconciliationCandidates(
 	var completedScopes []reconciliationProviderScope
 	var failedRoots []string
 	var failures int
+	var permWarnings []string
 	var discoveryErr error
 	var incompleteScopes []reconciliationSourceScope
 	// Trusted containers stream the bounded watermark listing here for the
@@ -5628,24 +5641,38 @@ func (e *Engine) streamReconciliationCandidates(
 				}
 				if spoolErr != nil {
 					return providers, completedScopes,
-						failedRoots, failures, discoveryErr, spoolErr
+						failedRoots, failures, permWarnings, discoveryErr, spoolErr
 				}
 			}
+			withholdCompletion := false
 			if err != nil {
 				if spoolErr != nil {
 					return providers, completedScopes,
-						failedRoots, failures, discoveryErr, spoolErr
+						failedRoots, failures, permWarnings, discoveryErr, spoolErr
 				}
 				if ctx.Err() != nil {
 					return providers, completedScopes,
-						failedRoots, failures, discoveryErr, ctx.Err()
+						failedRoots, failures, permWarnings, discoveryErr, ctx.Err()
 				}
 				permScopes, permErr, otherErr := parser.SplitDiscoveryPermissionErrors(err)
 				if permErr != nil {
 					e.warnPermissionDeniedOnce(agent, permScopes, permErr)
+					permWarnings = append(permWarnings, formatProviderPermissionWarning(agent, permScopes, permErr))
 					if excludedPerm, _, ok := localisedReconciliationFailures(agent, group, permErr); ok {
 						incompleteScopes = append(incompleteScopes, excludedPerm...)
 					} else {
+						// An unscoped permission error (such as an unreadable
+						// OpenCode DB discovered while reconciling a WAL or
+						// member path) cannot prove absence for any physical
+						// scope in this group.
+						withholdCompletion = true
+						for _, scope := range group.scopes {
+							for _, proof := range scope.PhysicalProofScopes {
+								incompleteScopes = append(incompleteScopes, reconciliationSourceScope{
+									Provider: agent, Path: proof.Path, Subtree: true,
+								})
+							}
+						}
 						for _, root := range groupRetryRoots {
 							incompleteScopes = append(incompleteScopes, reconciliationSourceScope{
 								Provider: agent, Path: root, Subtree: true,
@@ -5670,6 +5697,9 @@ func (e *Engine) streamReconciliationCandidates(
 					incompleteScopes = append(incompleteScopes, excluded...)
 				}
 			}
+			if withholdCompletion {
+				continue
+			}
 			for _, scope := range group.scopes {
 				coverage := scope.CoverageIdentities
 				if err != nil {
@@ -5693,13 +5723,13 @@ func (e *Engine) streamReconciliationCandidates(
 	}
 	if len(incompleteScopes) > 0 {
 		if err := spool.AddNonAuthoritativeScopes(ctx, incompleteScopes); err != nil {
-			return providers, completedScopes, failedRoots, failures, discoveryErr, err
+			return providers, completedScopes, failedRoots, failures, permWarnings, discoveryErr, err
 		}
 	}
 	slices.Sort(failedRoots)
 	failedRoots = slices.Compact(failedRoots)
 	return providers, completedScopes,
-		failedRoots, failures, discoveryErr, nil
+		failedRoots, failures, permWarnings, discoveryErr, nil
 }
 
 // reconciliationTraversalGroup is one shared discovery walk: every scope in
@@ -8306,14 +8336,15 @@ func (e *Engine) syncProviderDBBacked(
 			err = cached.err
 		}
 	}
+	if ctx.Err() == nil {
+		if flushErr := flushBaselines(); flushErr != nil {
+			err = errors.Join(err, flushErr)
+		}
+	}
 	if err != nil {
 		if _, permErr, otherErr := parser.SplitDiscoveryPermissionErrors(err); otherErr != nil || permErr == nil {
 			log.Printf("sync %s: %v", agent, err)
 		}
-		return discovered, sourceFailures, err
-	}
-	if err := flushBaselines(); err != nil {
-		log.Printf("sync %s: %v", agent, err)
 		return discovered, sourceFailures, err
 	}
 	if agent == parser.AgentPiebald {

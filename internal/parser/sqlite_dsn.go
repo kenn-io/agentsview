@@ -12,8 +12,9 @@ import (
 )
 
 // IsPermissionError reports whether err represents an OS permission denial
-// (EPERM or EACCES), including SQLite open failures whose underlying
-// SystemErrno is EPERM or EACCES (such as macOS TCC blocking a Group Container).
+// (such as EPERM, EACCES, or Windows ERROR_ACCESS_DENIED), including SQLite
+// open failures whose underlying SystemErrno is a permission error (such as
+// macOS TCC blocking a Group Container).
 func IsPermissionError(err error) bool {
 	if err == nil {
 		return false
@@ -22,14 +23,21 @@ func IsPermissionError(err error) bool {
 		return true
 	}
 	if sqliteErr, ok := errors.AsType[sqlite3.Error](err); ok {
-		return sqliteErr.SystemErrno == syscall.EPERM ||
-			sqliteErr.SystemErrno == syscall.EACCES
+		return isPermissionErrno(sqliteErr.SystemErrno)
 	}
 	if sqliteErrPtr, ok := errors.AsType[*sqlite3.Error](err); ok && sqliteErrPtr != nil {
-		return sqliteErrPtr.SystemErrno == syscall.EPERM ||
-			sqliteErrPtr.SystemErrno == syscall.EACCES
+		return isPermissionErrno(sqliteErrPtr.SystemErrno)
 	}
 	return false
+}
+
+func isPermissionErrno(errno syscall.Errno) bool {
+	if errno == 0 {
+		return false
+	}
+	return errors.Is(errno, os.ErrPermission) ||
+		errno == syscall.EPERM ||
+		errno == syscall.EACCES
 }
 
 type sqliteReadOptions struct {
