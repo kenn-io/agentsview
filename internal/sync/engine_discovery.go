@@ -203,14 +203,13 @@ func (e *Engine) discoverProviderSources(
 		}
 		if err != nil {
 			permScopes, permErr, otherErr := parser.SplitDiscoveryPermissionErrors(err)
-			if permErr != nil && otherErr == nil && len(filteredRoots) > 1 && !provider.Capabilities().Sync.PartialDiscovery {
-				if _, incomplete := errors.AsType[parser.DiscoveryIncompleteError](permErr); !incomplete {
-					// A multi-root provider aborted without reporting an
-					// incomplete discovery across sibling roots; do not treat
-					// a partial or empty result as a clean degraded pass.
-					otherErr = permErr
-					permErr = nil
-				}
+			if permErr != nil && otherErr == nil && len(providerRoots) > 1 && !provider.Capabilities().Sync.PartialDiscovery {
+				// Multi-root providers without PartialDiscovery do not
+				// guarantee that every sibling root was enumerated when one
+				// root fails; keep discovery incomplete so readable roots are
+				// never skipped silently.
+				otherErr = permErr
+				permErr = nil
 			}
 			if permErr != nil {
 				e.warnPermissionDeniedOnce(agentType, permScopes, permErr)

@@ -224,17 +224,15 @@ func TestPermissionDeniedOpenCodeWALReconciliationPreservesMembers(t *testing.T)
 	}
 }
 
-// TestPermissionDeniedMultiRootJSONLSyncsHealthySibling proves a multi-root
-// JSONL provider (such as Amp) still syncs sessions from its readable root when
-// a sibling root is permission-denied.
-func TestPermissionDeniedMultiRootJSONLSyncsHealthySibling(t *testing.T) {
+// TestPermissionDeniedNonPartialMultiRootFailsClosed proves that a multi-root
+// provider without PartialDiscovery (such as Amp) fails closed instead of
+// claiming completion while skipping readable sibling roots, whereas a single
+// permission-denied root degrades cleanly.
+func TestPermissionDeniedNonPartialMultiRootFailsClosed(t *testing.T) {
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("POSIX chmod 0000 permission test requires non-root Unix")
 	}
 	t.Parallel()
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = database.Close() })
 	ctx := t.Context()
 
 	badRoot := t.TempDir()
@@ -246,18 +244,35 @@ func TestPermissionDeniedMultiRootJSONLSyncsHealthySibling(t *testing.T) {
 	ampBody := `{"id":"T-healthy-amp","created":1779012000000,"messages":[{"role":"user","content":[{"type":"text","text":"hello amp"}]},{"role":"assistant","content":[{"type":"text","text":"hi from amp"}]}]}`
 	require.NoError(t, os.WriteFile(goodFile, []byte(ampBody), 0o644))
 
-	engine := sync.NewEngine(ctx, database, sync.EngineConfig{
+	// Multi-root without PartialDiscovery must not report completion.
+	multiDB, err := db.Open(ctx, filepath.Join(t.TempDir(), "multi.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = multiDB.Close() })
+	multiEngine := sync.NewEngine(ctx, multiDB, sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{
 			parser.AgentAmp: {badRoot, goodRoot},
 		},
 		Machine: "local",
 	})
-	t.Cleanup(engine.Close)
+	t.Cleanup(multiEngine.Close)
 
-	stats := engine.SyncAll(ctx, nil)
-	assert.Zero(t, stats.Failed)
-	assert.True(t, stats.ProcessingComplete())
-	sess, err := database.GetSession(ctx, "amp:T-healthy-amp")
+	multiStats := multiEngine.SyncAll(ctx, nil)
+	assert.Positive(t, multiStats.Failed)
+	assert.False(t, multiStats.ProcessingComplete(), "multi-root non-PartialDiscovery provider must fail closed when a root is denied")
+
+	// Single permission-denied root has no siblings to skip and degrades cleanly.
+	singleDB, err := db.Open(ctx, filepath.Join(t.TempDir(), "single.db"))
 	require.NoError(t, err)
-	require.NotNil(t, sess, "healthy sibling Amp root must still sync")
+	t.Cleanup(func() { _ = singleDB.Close() })
+	singleEngine := sync.NewEngine(ctx, singleDB, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{
+			parser.AgentAmp: {badRoot},
+		},
+		Machine: "local",
+	})
+	t.Cleanup(singleEngine.Close)
+
+	singleStats := singleEngine.SyncAll(ctx, nil)
+	assert.Zero(t, singleStats.Failed)
+	assert.True(t, singleStats.ProcessingComplete(), "single permission-denied root must degrade cleanly")
 }

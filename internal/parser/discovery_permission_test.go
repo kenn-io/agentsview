@@ -138,33 +138,6 @@ func TestSplitDiscoveryPermissionErrors(t *testing.T) {
 	})
 }
 
-func TestCollectDiscoveredSourcesRetainsHealthyRootsOnPermissionError(t *testing.T) {
-	t.Parallel()
-	goodRoot := t.TempDir()
-	badRoot := t.TempDir()
-	goodPath := filepath.Join(goodRoot, "sess-1.jsonl")
-	permErr := incompleteDiscoveryScope(
-		AgentAmp,
-		DiscoveryScope{Root: badRoot, Path: badRoot, Subtree: true},
-		"read amp root",
-		&os.PathError{Op: "open", Path: badRoot, Err: syscall.EACCES},
-	)
-
-	sources, err := collectDiscoveredSources(t.Context(), func(_ context.Context, yield func(SourceRef) error) error {
-		if err := yield(SourceRef{
-			Provider: AgentAmp,
-			Key:      goodPath,
-			Opaque:   JSONLSource{Path: goodPath},
-		}); err != nil {
-			return err
-		}
-		return permErr
-	})
-	require.Error(t, err)
-	require.Len(t, sources, 1, "healthy sibling sources must not be discarded on a permission-only error")
-	assert.Equal(t, goodPath, sources[0].Key)
-}
-
 func TestDBBackedDiscoverEachContinuesPastUnreadableRoot(t *testing.T) {
 	t.Parallel()
 	badRoot := t.TempDir()
