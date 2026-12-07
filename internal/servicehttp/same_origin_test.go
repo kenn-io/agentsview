@@ -257,3 +257,38 @@ func TestSameOriginRecallModeMismatchHidesReturnedMode(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "private-response", "explicit targets name the returned mode")
 }
+
+// TestSameOriginFrictionDigestHidesListedDate reads the latest friction digest
+// from a server whose list names a private date and whose Markdown never
+// matches its hash. A saved target's error does not repeat the date; an
+// explicit target names it.
+func TestSameOriginFrictionDigestHidesListedDate(t *testing.T) {
+	t.Setenv("AGENTSVIEW_SIGNING_URL", "")
+	const date = "2026-09-14-private"
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/friction/digests":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"digests":[{"date":"` + date + `"}]}`))
+		case "/api/v1/friction/digests/" + date:
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"date":"` + date + `","timezone":"UTC","built_at":"2026-09-15T01:00:00Z","revision":1,"markdown_sha256":"mismatch","summary":{}}`))
+		case "/api/v1/friction/digests/" + date + "/md":
+			w.Header().Set("Content-Type", "text/markdown")
+			_, _ = w.Write([]byte("# Friction Log\n"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(hub.Close)
+
+	saved := NewHTTPBackend(hub.URL, "", false, "", WithSameOrigin()).(service.FrictionService)
+	_, err := saved.FrictionDigest(t.Context(), "")
+	require.Error(t, err)
+	assert.Equal(t, "friction digest changed while it was read; try again", err.Error())
+
+	explicit := NewHTTPBackend(hub.URL, "", false, "").(service.FrictionService)
+	_, err = explicit.FrictionDigest(t.Context(), "")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), date, "explicit targets name the digest date")
+}

@@ -69,6 +69,10 @@ func (b *httpBackend) FrictionDigest(
 			return view, err
 		}
 	}
+	if b.sameOrigin {
+		// A saved target's digest list supplied this date; don't repeat it.
+		return nil, errors.New("friction digest changed while it was read; try again")
+	}
 	return nil, fmt.Errorf("friction digest %s changed while it was read; try again", date)
 }
 
