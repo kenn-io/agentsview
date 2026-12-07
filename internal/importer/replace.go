@@ -65,7 +65,7 @@ type conversationImport struct {
 
 var (
 	claudeAIImport = conversationImport{parser.AgentClaudeAI, func(ctx context.Context, store db.Store, result parser.ParseResult, fts *lazyFTS) (importStatus, error) {
-		return upsertConversation(ctx, store, result, fts, claudeAIMessages)
+		return upsertConversation(ctx, store, result, fts, claudeAIMessages, sameClaudeAIMessages(store))
 	}, claudeAIMessages}
 	chatGPTImport = conversationImport{parser.AgentChatGPT, func(ctx context.Context, store db.Store, result parser.ParseResult, fts *lazyFTS) (importStatus, error) {
 		return upsertChatGPTConversation(ctx, store, result, fts, false)

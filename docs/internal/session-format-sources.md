@@ -4619,7 +4619,11 @@ schemas keep their existing ordering behavior.
   `TestImportClaudeAIStoresToolCalls` cover this. Sync freshness does not
   change, so already-synced chats gain tool calls only after Resync or a
   re-imported export; `TestSyncClaudeAIResyncAddsToolCalls` covers the Resync
-  path.
+  path. A fetched chat counts as unchanged only when its text and each tool
+  call's name, category, input, and result match, so a result that arrives
+  after its call is stored even though the text is the same
+  (`TestImportClaudeAIStoresLateToolResult`,
+  `TestSyncClaudeAIStoresLateToolResult`).
 - **Agentsview:** `internal/parser/claude_ai.go` parses exports;
   `internal/importer/claude_ai_sync.go` imports browser-fetched chats through
   the shared runner in `internal/importer/browser_sync.go`.

@@ -185,10 +185,6 @@ func assembleClaudeAIContent(
 	if !hasProse && m.Text != "" {
 		contentParts = append([]string{m.Text}, contentParts...)
 	}
-	if len(contentParts) == 0 {
-		return m.Text, hasThinking, calls
-	}
-
 	contentParts = append(contentParts, attachmentParts...)
 
 	return strings.Join(contentParts, "\n\n"), hasThinking, calls

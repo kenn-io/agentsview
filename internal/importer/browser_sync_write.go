@@ -32,8 +32,9 @@ func syncReplacing(ctx context.Context, store db.Store, result parser.ParseResul
 	if err != nil {
 		return importUpdated, err
 	}
-	if sameMessages(archived, storedFormMessages(store, msgs)) {
-		status, err := upsertConversation(ctx, store, result, nil, claudeAIMessages)
+	same := sameClaudeAIMessages(store)
+	if same(archived, storedFormMessages(store, msgs)) {
+		status, err := upsertConversation(ctx, store, result, nil, claudeAIMessages, same)
 		if refusalReason(err) == RefusalShorterExport {
 			// Stored messages already match; update the selected branch's counts
 			// without replacing rows that may have pins.
@@ -109,7 +110,7 @@ func syncKeepingHistory(ctx context.Context, store db.Store, result parser.Parse
 		if storeArchiveContent(store).UsageOnly() {
 			return refreshSyncedTimestamp(ctx, store, importedSession(result.Session))
 		}
-		return upsertConversation(ctx, store, result, nil, identityMessages)
+		return upsertConversation(ctx, store, result, nil, identityMessages, sameMessages)
 	}
 	// Appends and completed replies keep stored rows, their IDs, and pins. The
 	// fill indices count stored-form rows, which usage-only storage thins, so

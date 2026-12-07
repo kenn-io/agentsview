@@ -576,3 +576,29 @@ func TestParseClaudeAIExport_ToolOnlyBlocksKeepTopLevelText(t *testing.T) {
 	require.Len(t, results[0].Messages[0].ToolCalls, 1)
 	assert.Equal(t, "t1", results[0].Messages[0].ToolCalls[0].ToolUseID)
 }
+
+// Attachment text survives a message whose blocks hold only metadata and
+// whose top-level text is empty.
+func TestParseClaudeAIExport_AttachmentWithMetadataOnlyBlocks(t *testing.T) {
+	const export = `[{
+  "uuid": "attachment-only",
+  "name": "Config",
+  "created_at": "2026-12-01T09:00:00Z",
+  "updated_at": "2026-12-01T09:01:00Z",
+  "chat_messages": [
+    {"uuid": "q1", "sender": "human", "created_at": "2026-12-01T09:00:00Z",
+     "text": "",
+     "content": [{"type": "text", "text": ""}, {"type": "token_budget"}],
+     "attachments": [{"file_name": "agent.yaml", "extracted_content": "mode: debug"}]}
+  ]
+}]`
+	var results []ParseResult
+	p := &claudeAIImportOnlyProvider{}
+	require.NoError(t, p.ParseClaudeAIExport(strings.NewReader(export), func(r ParseResult) error {
+		results = append(results, r)
+		return nil
+	}))
+	require.Len(t, results, 1)
+	require.Len(t, results[0].Messages, 1)
+	assert.Equal(t, "[Attachment: agent.yaml]\nmode: debug", results[0].Messages[0].Content)
+}

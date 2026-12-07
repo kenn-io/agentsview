@@ -441,6 +441,7 @@ func TestUpsertConversationPreservesSessionIdentity(t *testing.T) {
 		},
 		newLazyFTS(ctx, d, nil),
 		claudeAIMessages,
+		sameMessages,
 	)
 	require.NoError(t, err)
 	assert.Equal(t, importNew, status)
@@ -2173,16 +2174,20 @@ func TestImportClaudeAIFailedMessageWrite(t *testing.T) {
 	}
 }
 
-func claudeAIToolChatExport(withTools bool) string {
+// claudeAIToolChatExport returns one chat whose reply holds no tool blocks
+// ("none"), a call still waiting for its result ("pending"), or the call
+// with its failed result ("result").
+func claudeAIToolChatExport(state string) string {
 	content := `[{"type": "text", "text": "Renaming it now."}]`
-	if withTools {
-		content = `[
-          {"type": "text", "text": "Renaming it now."},
-          {"type": "tool_use", "id": "cblk_one", "name": "Bash",
-           "input": {"command": "mv hello.txt hello2.txt"}},
+	call := `{"type": "tool_use", "id": "cblk_one", "name": "Bash",
+           "input": {"command": "mv hello.txt hello2.txt"}}`
+	switch state {
+	case "pending":
+		content = `[{"type": "text", "text": "Renaming it now."}, ` + call + `]`
+	case "result":
+		content = `[{"type": "text", "text": "Renaming it now."}, ` + call + `,
           {"type": "tool_result", "tool_use_id": "cblk_one", "is_error": true,
-           "content": [{"type": "text", "text": "No such file"}]}
-        ]`
+           "content": [{"type": "text", "text": "No such file"}]}]`
 	}
 	return `[{
       "uuid": "agentic-chat",
@@ -2205,7 +2210,7 @@ func TestImportClaudeAIStoresToolCalls(t *testing.T) {
 	ctx := t.Context()
 	const id = "claude-ai:agentic-chat"
 
-	stats, err := ImportClaudeAI(ctx, d, strings.NewReader(claudeAIToolChatExport(false)), nil)
+	stats, err := ImportClaudeAI(ctx, d, strings.NewReader(claudeAIToolChatExport("none")), nil)
 	require.NoError(t, err)
 	require.Equal(t, 1, stats.Imported)
 	before, err := d.GetAllMessages(ctx, id)
@@ -2213,7 +2218,7 @@ func TestImportClaudeAIStoresToolCalls(t *testing.T) {
 	require.Len(t, before, 2)
 	require.Empty(t, before[1].ToolCalls)
 
-	stats, err = ImportClaudeAI(ctx, d, strings.NewReader(claudeAIToolChatExport(true)), nil)
+	stats, err = ImportClaudeAI(ctx, d, strings.NewReader(claudeAIToolChatExport("result")), nil)
 	require.NoError(t, err)
 	assert.Zero(t, stats.Errors)
 	assert.Equal(t, 1, stats.Updated)
@@ -2234,4 +2239,44 @@ func TestImportClaudeAIStoresToolCalls(t *testing.T) {
 	require.Len(t, call.ResultEvents, 1)
 	assert.Equal(t, "errored", call.ResultEvents[0].Status)
 	assert.Equal(t, "No such file", call.ResultEvents[0].Content)
+}
+
+// Re-importing the same export with tool calls changes nothing, so stored and
+// incoming tool calls must compare equal.
+func TestImportClaudeAIToolChatReimportSkipsUnchanged(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	stats, err := ImportClaudeAI(ctx, d, strings.NewReader(claudeAIToolChatExport("result")), nil)
+	require.NoError(t, err)
+	require.Equal(t, 1, stats.Imported)
+
+	stats, err = ImportClaudeAI(ctx, d, strings.NewReader(claudeAIToolChatExport("result")), nil)
+	require.NoError(t, err)
+	assert.Equal(t, 1, stats.Skipped)
+	assert.Zero(t, stats.Updated)
+}
+
+// A call's result that arrives with no change to the chat's text or
+// updated_at is still stored.
+func TestImportClaudeAIStoresLateToolResult(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	const id = "claude-ai:agentic-chat"
+	_, err := ImportClaudeAI(ctx, d, strings.NewReader(claudeAIToolChatExport("pending")), nil)
+	require.NoError(t, err)
+	before, err := d.GetAllMessages(ctx, id)
+	require.NoError(t, err)
+	require.Len(t, before, 2)
+	require.Len(t, before[1].ToolCalls, 1)
+	require.Empty(t, before[1].ToolCalls[0].ResultContent)
+
+	stats, err := ImportClaudeAI(ctx, d, strings.NewReader(claudeAIToolChatExport("result")), nil)
+	require.NoError(t, err)
+	assert.Equal(t, 1, stats.Updated)
+	after, err := d.GetAllMessages(ctx, id)
+	require.NoError(t, err)
+	require.Len(t, after, 2)
+	assert.Equal(t, before[1].Content, after[1].Content)
+	require.Len(t, after[1].ToolCalls, 1)
+	assert.Equal(t, "No such file", after[1].ToolCalls[0].ResultContent)
 }
