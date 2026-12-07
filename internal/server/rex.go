@@ -24,8 +24,7 @@ type commandRunner func(ctx context.Context, name string, args ...string) ([]byt
 
 func runCommand(ctx context.Context, name string, args ...string) ([]byte, error) {
 	out, err := consolewindow.CommandContext(ctx, name, args...).Output()
-	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) && len(exitErr.Stderr) > 0 {
+	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok && len(exitErr.Stderr) > 0 {
 		return out, fmt.Errorf("%w: %s", err, strings.TrimSpace(string(exitErr.Stderr)))
 	}
 	return out, err
