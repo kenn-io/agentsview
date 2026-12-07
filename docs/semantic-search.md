@@ -582,12 +582,14 @@ endpoint = "http://localhost:11434/v1"
 ollama_cpu_fallback = true
 ```
 
-After the first successful search, including the first one after a process
-restart, AgentsView checks the loopback Ollama model every four minutes and
-keeps it loaded while serving searches. A longer `OLLAMA_KEEP_ALIVE` stays in
-effect. A shorter setting, including `0s`, is extended only when needed and may
-use a five-minute refresh, so the model unloads within five minutes after
-AgentsView exits.
+After the first successful query embedding, AgentsView checks the loopback
+Ollama model right away and then every four minutes, and keeps it loaded while
+serving searches. A hybrid search that returns only keyword results does not
+embed a query, so it does not start these checks. After each process restart,
+another successful query embedding is needed to start them again. A longer
+`OLLAMA_KEEP_ALIVE` stays in effect. A shorter setting, including `0s`, is
+extended only as needed, up to a five-minute refresh, so the model unloads
+within five minutes after AgentsView exits.
 
 The encoder POSTs `{"model": ..., "input": [...]}` to `<endpoint>/embeddings`
 and expects `{"data": [{"index": 0, "embedding": [...]}]}` in response. That
