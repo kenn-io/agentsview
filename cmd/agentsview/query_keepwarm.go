@@ -31,6 +31,8 @@ type queryWarmer struct {
 	mu        sync.Mutex
 	current   *warmQuery
 	scheduler *poller.Scheduler
+	wake      chan struct{}
+	wg        sync.WaitGroup
 }
 
 func newQueryWarmer(ctx context.Context) *queryWarmer {
@@ -44,6 +46,7 @@ func (w *queryWarmer) wait() {
 	if scheduler != nil {
 		scheduler.Wait()
 	}
+	w.wg.Wait()
 }
 
 func (w *queryWarmer) wrap(enc vectorEncoder, cfg config.VectorEmbeddingsConfig) kitvec.EncodeFunc {
@@ -64,10 +67,25 @@ func (w *queryWarmer) wrap(enc vectorEncoder, cfg config.VectorEmbeddingsConfig)
 		vectors, err := enc.Encode(ctx, texts)
 		if err == nil {
 			w.mu.Lock()
-			if w.current == current && !current.armed && w.ctx.Err() == nil {
+			if w.current == current && w.ctx.Err() == nil {
 				current.armed = true
 				if w.scheduler == nil {
-					w.scheduler = poller.Start(w.ctx, poller.Job{Name: "query-model-warm", Interval: queryKeepWarmInterval, RunAtStart: true, Run: w.run})
+					w.scheduler = poller.Start(w.ctx, poller.Job{Name: "query-model-warm", Interval: queryKeepWarmInterval, Run: w.run})
+					w.wake = make(chan struct{}, 1)
+					w.wg.Go(func() {
+						for {
+							select {
+							case <-w.ctx.Done():
+								return
+							case <-w.wake:
+								_ = w.scheduler.TriggerNow("query-model-warm")
+							}
+						}
+					})
+				}
+				select {
+				case w.wake <- struct{}{}:
+				default:
 				}
 			}
 			w.mu.Unlock()

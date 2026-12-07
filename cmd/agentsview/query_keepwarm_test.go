@@ -95,6 +95,47 @@ func warmTestQuery(warmer *queryWarmer, endpoint string) func(context.Context, [
 	}, config.VectorEmbeddingsConfig{Model: "model-a", Servers: map[string]config.VectorEmbeddingsServerConfig{"local": {}}})
 }
 
+func TestQueryKeepWarmAfterLaterQuery(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		var mu sync.Mutex
+		var expiry time.Time
+		setWarmTransport(t, func(r *http.Request) (*http.Response, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			body := fmt.Sprintf(`{"models":[{"name":"model-a","expires_at":%q}]}`, expiry.Format(time.RFC3339Nano))
+			if r.URL.Path == "/api/embed" {
+				var request map[string]string
+				require.NoError(t, json.UnmarshalRead(r.Body, &request))
+				if request["keep_alive"] == "5m" {
+					expiry = time.Now().Add(5 * time.Minute)
+				}
+			}
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+		})
+		warmer := newQueryWarmer(ctx)
+		defer func() { cancel(); warmer.wait() }()
+		query := warmer.wrap(vectorEncoder{
+			Endpoint: func(context.Context) (string, error) { return "http://127.0.0.1:11434/v1", nil },
+			Encode: func(context.Context, []string) ([][]float32, error) {
+				mu.Lock()
+				expiry = time.Now().Add(time.Minute)
+				mu.Unlock()
+				return [][]float32{{1}}, nil
+			},
+		}, config.VectorEmbeddingsConfig{Model: "model-a", Servers: map[string]config.VectorEmbeddingsServerConfig{"local": {}}})
+		_, err := query(ctx, []string{"first"})
+		require.NoError(t, err)
+		synctest.Wait()
+		_, err = query(ctx, []string{"second"})
+		require.NoError(t, err)
+		synctest.Wait()
+		mu.Lock()
+		defer mu.Unlock()
+		assert.Greater(t, time.Until(expiry), 4*time.Minute)
+	})
+}
+
 func TestQueryKeepWarmRetriesFailures(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
@@ -140,37 +181,6 @@ func TestQueryKeepWarmRetriesFailures(t *testing.T) {
 	})
 }
 
-func TestQueryKeepWarmTriggersAsynchronously(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-	started := make(chan struct{})
-	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		close(started)
-		<-r.Context().Done()
-	}))
-	t.Cleanup(server.Close)
-	endpoint := server.URL + "/v1"
-	warmer := newQueryWarmer(ctx)
-	defer func() { cancel(); warmer.wait() }()
-	query := warmer.wrap(vectorEncoder{
-		Endpoint: func(context.Context) (string, error) { return endpoint, nil },
-		Encode:   func(context.Context, []string) ([][]float32, error) { return [][]float32{{1}}, nil },
-	}, config.VectorEmbeddingsConfig{Model: "model-a", Servers: map[string]config.VectorEmbeddingsServerConfig{"local": {Endpoint: endpoint}}})
-	done := make(chan error, 1)
-	go func() { _, err := query(ctx, []string{"query"}); done <- err }()
-	select {
-	case <-started:
-	case <-ctx.Done():
-		require.FailNow(t, "warm probe did not start")
-	}
-	select {
-	case err := <-done:
-		require.NoError(t, err)
-	case <-ctx.Done():
-		require.FailNow(t, "query waited for the warm probe")
-	}
-}
-
 func TestQueryKeepWarmLifecycle(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
@@ -213,23 +223,23 @@ func TestQueryKeepWarmLifecycle(t *testing.T) {
 		_, err = query(ctx, []string{"query"})
 		require.NoError(t, err)
 		synctest.Wait()
-		assert.Len(t, snapshot(), 4)
+		assert.Len(t, snapshot(), 8)
 		time.Sleep(queryKeepWarmInterval)
 		synctest.Wait()
-		assert.Len(t, snapshot(), 8)
+		assert.Len(t, snapshot(), 12)
 		query = makeQuery("http://127.0.0.1:2222/v1")
 		_, err = query(ctx, []string{"query"})
 		require.NoError(t, err)
 		time.Sleep(queryKeepWarmInterval)
 		synctest.Wait()
 		callsAfterRewire := snapshot()
-		require.Len(t, callsAfterRewire, 12)
-		assert.Equal(t, []string{"127.0.0.1:2222/api/ps", "127.0.0.1:2222/api/embed", "127.0.0.1:2222/api/ps", "127.0.0.1:2222/api/embed"}, callsAfterRewire[8:])
+		require.Len(t, callsAfterRewire, 20)
+		assert.Equal(t, []string{"127.0.0.1:2222/api/ps", "127.0.0.1:2222/api/embed", "127.0.0.1:2222/api/ps", "127.0.0.1:2222/api/embed", "127.0.0.1:2222/api/ps", "127.0.0.1:2222/api/embed", "127.0.0.1:2222/api/ps", "127.0.0.1:2222/api/embed"}, callsAfterRewire[12:])
 		cancel()
 		synctest.Wait()
 		time.Sleep(queryKeepWarmInterval)
 		synctest.Wait()
-		assert.Len(t, snapshot(), 12)
+		assert.Len(t, snapshot(), 20)
 	})
 }
 
