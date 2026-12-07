@@ -3397,7 +3397,7 @@
   "settings_privacy_content_wider": "Tam yenidən sinxronlaşdırma məzmunu yalnız mənbə faylları hələ mövcud olduqda bərpa edir.",
   "settings_privacy_categories_added": "Saxlanmış nəticələr tam yenidən sinxronlaşdırmaya qədər qalır, mənbə faylları itmiş sessiyalarda isə qalmağa davam edir.",
   "settings_privacy_categories_removed": "Yeni nəticələr saxlanılır. Tam yenidən sinxronlaşdırma köhnələri mənbə faylları olduqda bərpa edir.",
-  "settings_privacy_folders_changed": "İcazə verilən qovluqlardan kənar sessiyalar qalır, lakin yenilənmir. Yeni icazə verilən qovluqlar yenidən başladıqdan sonra toplanır.",
+  "settings_privacy_folders_changed": "Yenidən başladıqdan sonra yerli sessiyalar icazə verilən qovluqlardan toplanır. Onlardan kənarda saxlanmış yerli sessiyalar qalır, lakin yenilənmir.",
   "settings_privacy_save": "Saxla",
   "settings_privacy_saving": "Saxlanılır…",
   "settings_privacy_discard": "Ləğv et",

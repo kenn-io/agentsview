@@ -167,7 +167,9 @@ describe("PrivacyStorageSettings", () => {
     const { container, getByRole } = render(PrivacyStorageSettings);
 
     await fireEvent.click(getByRole("radio", { name: "All folders" }));
-    expect(pendingText(container)).toContain("Newly allowed folders are collected after restart");
+    expect(pendingText(container)).toContain(
+      "After restart, local sessions are collected from allowed folders",
+    );
 
     await fireEvent.click(getByRole("radio", { name: "Chosen folders" }));
     expect(container.querySelector(".pending")).toBeNull();
@@ -176,7 +178,7 @@ describe("PrivacyStorageSettings", () => {
     const add = getByRole("textbox", { name: "Folder to add" });
     await fireEvent.input(add, { target: { value: "/work/a/../b" } });
     expect(pendingText(container)).toContain(
-      "Sessions outside allowed folders stay but stop updating",
+      "Stored local sessions outside them stay but stop updating",
     );
   });
 

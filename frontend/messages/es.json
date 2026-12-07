@@ -3434,7 +3434,7 @@
   "settings_privacy_content_wider": "La resincronización completa restaura contenido solo donde aún existen los archivos de origen.",
   "settings_privacy_categories_added": "Los resultados guardados se mantienen hasta la resincronización completa, y se mantienen en las sesiones cuyos archivos de origen ya no existen.",
   "settings_privacy_categories_removed": "Se guardan los resultados nuevos. La resincronización completa restaura los anteriores donde existen los archivos de origen.",
-  "settings_privacy_folders_changed": "Las sesiones fuera de las carpetas permitidas se conservan, pero dejan de actualizarse. Las carpetas recién permitidas se recopilan tras reiniciar.",
+  "settings_privacy_folders_changed": "Tras reiniciar, las sesiones locales se recopilan de las carpetas permitidas. Las sesiones locales guardadas fuera de ellas se conservan, pero dejan de actualizarse.",
   "settings_privacy_save": "Guardar",
   "settings_privacy_saving": "Guardando…",
   "settings_privacy_discard": "Descartar",
