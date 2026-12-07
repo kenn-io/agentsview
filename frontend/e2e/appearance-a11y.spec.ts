@@ -972,6 +972,10 @@ test.describe("Named kit-ui themes", () => {
       localStorage.setItem("agentsview-group-mode", "agent");
     });
     await page.goto("/");
-    await expect(page.locator(".group-header").first()).toHaveCSS("background-color", "rgb(241, 242, 245)");
+    const header = page.locator(".group-header").first();
+    await expect(header).toBeVisible();
+    expect(await resolvedColor(header, "background-color")).toEqual(
+      await resolvedColor(page.locator("html"), "--bg-inset"),
+    );
   });
 });

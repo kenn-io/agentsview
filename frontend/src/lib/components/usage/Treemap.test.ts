@@ -146,25 +146,32 @@ describe("Treemap", () => {
   it("repaints mounted tiles when the named theme changes", async () => {
     const root = document.documentElement;
     const previousName = root.getAttribute("data-kit-theme");
-    root.style.setProperty("--test-series-swap", "#1f3a8a");
-    const component = mount(Treemap, {
-      target: document.body,
-      props: { items: [{ id: "swap", label: "Swap", value: 1, style: { color: "var(--test-series-swap)", fill: "solid" as const } }] },
-    });
-    await tick();
-    const tile = () => document.querySelector<SVGGElement>(".tile")!;
-    expect(tile().style.getPropertyValue("--tile-fill")).toBe("#1f3a8a");
+    const previousColor = root.style.getPropertyValue("--test-series-swap");
+    const previousPriority = root.style.getPropertyPriority("--test-series-swap");
+    let component: ReturnType<typeof mount> | undefined;
+    try {
+      root.style.setProperty("--test-series-swap", "#1f3a8a");
+      component = mount(Treemap, {
+        target: document.body,
+        props: { items: [{ id: "swap", label: "Swap", value: 1, style: { color: "var(--test-series-swap)", fill: "solid" as const } }] },
+      });
+      await tick();
+      const tile = () => document.querySelector<SVGGElement>(".tile")!;
+      expect(tile().style.getPropertyValue("--tile-fill")).toBe("#1f3a8a");
 
-    root.style.setProperty("--test-series-swap", "#4c1d95");
-    root.setAttribute("data-kit-theme", "manila");
-    await Promise.resolve();
-    await tick();
-    expect(tile().style.getPropertyValue("--tile-fill")).toBe("#4c1d95");
-
-    unmount(component);
-    root.style.removeProperty("--test-series-swap");
-    if (previousName === null) root.removeAttribute("data-kit-theme");
-    else root.setAttribute("data-kit-theme", previousName);
+      root.style.setProperty("--test-series-swap", "#4c1d95");
+      root.setAttribute("data-kit-theme", "manila");
+      await tick();
+      await Promise.resolve();
+      await tick();
+      expect(tile().style.getPropertyValue("--tile-fill")).toBe("#4c1d95");
+    } finally {
+      if (component) unmount(component);
+      if (previousColor) root.style.setProperty("--test-series-swap", previousColor, previousPriority);
+      else root.style.removeProperty("--test-series-swap");
+      if (previousName === null) root.removeAttribute("data-kit-theme");
+      else root.setAttribute("data-kit-theme", previousName);
+    }
   });
 
   it("names a selectable tile from its visible label and describes the click", async () => {

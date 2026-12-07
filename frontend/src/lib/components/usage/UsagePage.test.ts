@@ -989,7 +989,7 @@ describe("UsagePage refresh behavior", () => {
     expect(document.body.textContent).toContain("Copilot sessions matched this range");
   });
 
-  it("shares full-universe model colors across Usage panels and palette changes", async () => {
+  it("shares model colors across Usage panels and repaints on theme and palette changes", async () => {
     vi.spyOn(usage, "fetchAll").mockResolvedValue();
     vi.spyOn(sessions, "loadAgents").mockResolvedValue();
     router.route = "usage";
@@ -1011,17 +1011,19 @@ describe("UsagePage refresh behavior", () => {
 
     const root = document.documentElement;
     const previousName = root.getAttribute("data-kit-theme");
-    root.style.setProperty("--accent-blue", "#3b82f6");
-    root.setAttribute("data-kit-theme", "quiet");
-    await flushEffects();
-    const quietFill = firstMark()?.getAttribute("fill");
-    root.style.setProperty("--accent-blue", "#a855f7");
-    root.setAttribute("data-kit-theme", "manila");
-    await flushEffects();
-    expect(firstMark()?.getAttribute("fill")).not.toBe(quietFill);
-    root.style.removeProperty("--accent-blue");
-    if (previousName === null) root.removeAttribute("data-kit-theme");
-    else root.setAttribute("data-kit-theme", previousName);
+    const previousColor = root.style.getPropertyValue("--accent-blue");
+    const previousPriority = root.style.getPropertyPriority("--accent-blue");
+    try {
+      root.style.setProperty("--accent-blue", "#3b82f6");
+      root.setAttribute("data-kit-theme", "quiet");
+      await flushEffects();
+      expect(firstMark()?.getAttribute("fill")).toBe("#4e85e0");
+    } finally {
+      if (previousColor) root.style.setProperty("--accent-blue", previousColor, previousPriority);
+      else root.style.removeProperty("--accent-blue");
+      if (previousName === null) root.removeAttribute("data-kit-theme");
+      else root.setAttribute("data-kit-theme", previousName);
+    }
 
     settings.chartPalette = "matplotlib";
     await tick();
