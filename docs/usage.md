@@ -1196,9 +1196,10 @@ you can paste the complete command into a shell. Augure Code sessions use
 a session's directory path works even if that directory has been deleted.
 
 Antigravity CLI conversations use `agy --conversation` from the recorded
-workspace when available. Implicit-source sessions cannot be resumed. AgentsView
-cannot build the command when the server is unavailable. Windows paths use
-PowerShell syntax.
+workspace, which is required to resume. Local workspaces must exist; remote
+paths are used without checking them locally. Implicit-source sessions cannot be
+resumed. AgentsView cannot build the command when the server is unavailable.
+Windows paths use PowerShell syntax.
 
 Local Codex sessions add **Open in Codex Desktop**, which deep-links to the
 stored thread. Local Claude sessions add **Open in Claude Code**, which opens a

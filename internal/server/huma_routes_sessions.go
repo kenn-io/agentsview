@@ -2082,7 +2082,7 @@ func antigravityResumeError(session *db.Session, host, rawID string) error {
 	if parser.IsAntigravityCLIImplicitID(rawID) {
 		return apiError(http.StatusBadRequest, "implicit Antigravity CLI sessions do not support resume")
 	}
-	if host == "" && !isDir(session.Cwd) {
+	if session.Cwd == "" || (host == "" && !isDir(session.Cwd)) {
 		return apiError(http.StatusConflict, "session workspace is unavailable")
 	}
 	return nil
