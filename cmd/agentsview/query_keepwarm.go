@@ -5,16 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"math"
 	"net/http"
 	"net/url"
 	"strings"
 	"sync"
 	"time"
 
-	"golang.org/x/sync/semaphore"
-
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/vector"
 	"go.kenn.io/kit/embedconfig"
 	kitvec "go.kenn.io/kit/vector"
 )
@@ -33,7 +31,6 @@ type queryWarmer struct {
 	mu      sync.Mutex
 	current *warmQuery
 	wake    chan struct{}
-	gate    *semaphore.Weighted
 }
 
 func (w *queryWarmer) wrap(enc vectorEncoder, cfg config.VectorEmbeddingsConfig) kitvec.EncodeFunc {
@@ -48,7 +45,6 @@ func (w *queryWarmer) wrap(enc vectorEncoder, cfg config.VectorEmbeddingsConfig)
 	w.current = current
 	if w.wake == nil {
 		w.wake = make(chan struct{}, 1)
-		w.gate = semaphore.NewWeighted(math.MaxInt64)
 		go w.run()
 	}
 	w.mu.Unlock()
@@ -56,11 +52,7 @@ func (w *queryWarmer) wrap(enc vectorEncoder, cfg config.VectorEmbeddingsConfig)
 		return enc.Encode
 	}
 	return func(ctx context.Context, texts []string) ([][]float32, error) {
-		if err := w.gate.Acquire(ctx, 1); err != nil {
-			return nil, err
-		}
 		vectors, err := enc.Encode(ctx, texts)
-		w.gate.Release(1)
 		if err == nil {
 			w.mu.Lock()
 			if w.current == current && !current.armed {
@@ -101,16 +93,22 @@ func (w *queryWarmer) run() {
 			previous, excludedEndpoint = current, ""
 		}
 		attempt, cancel := context.WithTimeout(w.ctx, 30*time.Second)
-		if w.gate.Acquire(attempt, math.MaxInt64) == nil {
-			if endpoint, err := current.enc.Endpoint(attempt); err == nil && endpoint != excludedEndpoint {
-				if !warmOllama(attempt, endpoint, current.model, current.key) {
-					excludedEndpoint = endpoint
-				}
+		if endpoint, err := current.enc.Endpoint(attempt); err == nil && endpoint != excludedEndpoint {
+			if !warmQueryEndpoint(attempt, endpoint, current.model, current.key) {
+				excludedEndpoint = endpoint
 			}
-			w.gate.Release(math.MaxInt64)
 		}
 		cancel()
 	}
+}
+
+func warmQueryEndpoint(ctx context.Context, endpoint, model, key string) bool {
+	release, ok := vector.TryWarmEndpoint(endpoint)
+	if !ok {
+		return true
+	}
+	defer release()
+	return warmOllama(ctx, endpoint, model, key)
 }
 
 var ollamaWarmClient = &http.Client{

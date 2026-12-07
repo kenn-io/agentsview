@@ -69,7 +69,13 @@ func NewEncoder(cfg EncoderConfig, role embedconfig.Role) (kitvec.EncodeFunc, er
 	if err != nil {
 		return nil, fmt.Errorf("[vector.embeddings] configure client: %w", err)
 	}
+	gate, err := endpointGate(cfg.Deployment.BaseURL)
+	if err != nil {
+		return nil, fmt.Errorf("[vector.embeddings] configure endpoint: %w", err)
+	}
 	return func(ctx context.Context, texts []string) ([][]float32, error) {
-		return client.EmbedTexts(ctx, role, texts)
+		return encodeAtEndpoint(ctx, gate, func() ([][]float32, error) {
+			return client.EmbedTexts(ctx, role, texts)
+		})
 	}, nil
 }

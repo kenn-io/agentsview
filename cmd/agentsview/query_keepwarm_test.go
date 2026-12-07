@@ -18,6 +18,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/vector"
+	"go.kenn.io/kit/embedconfig"
 )
 
 func TestWarmOllamaRetention(t *testing.T) {
@@ -158,45 +160,39 @@ func TestQueryKeepWarmFailedSearch(t *testing.T) {
 	assert.Zero(t, endpointCalls.Load())
 }
 
-func TestQueryKeepWarmWaitsForQueryRecovery(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-		original := ollamaWarmClient
-		t.Cleanup(func() { ollamaWarmClient = original })
-		var requests atomic.Int32
-		ollamaWarmClient = &http.Client{Transport: warmTestTransport(func(*http.Request) (*http.Response, error) {
-			requests.Add(1)
-			body := fmt.Sprintf(`{"models":[{"name":"model-a","expires_at":%q}]}`, time.Now().Add(time.Hour).Format(time.RFC3339Nano))
-			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
-		})}
-		started, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
-		var calls atomic.Int32
-		warmer := &queryWarmer{ctx: ctx}
-		query := warmer.wrap(vectorEncoder{
-			Endpoint: func(context.Context) (string, error) { return "http://127.0.0.1:11434/v1", nil },
-			Encode: func(context.Context, []string) ([][]float32, error) {
-				if calls.Add(1) == 2 {
-					close(started)
-					<-release
-				}
-				return [][]float32{{1}}, nil
-			},
-		}, config.VectorEmbeddingsConfig{Model: "model-a", Servers: map[string]config.VectorEmbeddingsServerConfig{"local": {}}})
-		_, err := query(ctx, []string{"first"})
-		require.NoError(t, err)
-		synctest.Wait()
-		assert.EqualValues(t, 1, requests.Load())
-		go func() { defer close(done); _, _ = query(ctx, []string{"recovery"}) }()
-		<-started
-		time.Sleep(queryKeepWarmInterval)
-		synctest.Wait()
-		assert.EqualValues(t, 1, requests.Load())
-		close(release)
-		<-done
-		synctest.Wait()
-		assert.EqualValues(t, 2, requests.Load())
-	})
+func TestQueryKeepWarmSkipsActiveDocumentEncode(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	done := make(chan error, 1)
+	var probes atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/embeddings":
+			close(started)
+			<-release
+			fmt.Fprint(w, `{"data":[{"index":0,"embedding":[1,0,0]}]}`)
+		case "/api/ps":
+			probes.Add(1)
+			fmt.Fprint(w, `{"models":[]}`)
+		case "/api/embed":
+			fmt.Fprint(w, `{"embeddings":[]}`)
+		}
+	}))
+	t.Cleanup(server.Close)
+	endpoint := server.URL + "/v1"
+	enc, err := vector.NewEncoder(vector.EncoderConfig{
+		Model:      embedconfig.Model{Name: "model-a", Dimensions: 3, Metric: embedconfig.MetricCosine, Normalization: embedconfig.NormalizationNone},
+		Deployment: embedconfig.Deployment{BaseURL: endpoint},
+	}, embedconfig.RoleDocument)
+	require.NoError(t, err)
+	go func() { _, err := enc(t.Context(), []string{"document"}); done <- err }()
+	<-started
+	assert.True(t, warmQueryEndpoint(t.Context(), endpoint, "model-a", ""))
+	assert.Zero(t, probes.Load())
+	close(release)
+	require.NoError(t, <-done)
+	assert.True(t, warmQueryEndpoint(t.Context(), endpoint, "model-a", ""))
+	assert.EqualValues(t, 1, probes.Load())
 }
 
 func TestQueryKeepWarmAllowsConcurrentQueries(t *testing.T) {
