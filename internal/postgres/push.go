@@ -776,9 +776,6 @@ func (s *Sync) pushWithOptions(
 		); err != nil {
 			return result, err
 		}
-		if err := s.restoreContentSearchIndexes(ctx); err != nil {
-			return result, err
-		}
 		if err := completeSessionAliasBackfill(ctx,
 			aliasBackfillState, aliasBackfillNeeded, result,
 		); err != nil {
@@ -829,6 +826,9 @@ func (s *Sync) pushWithOptions(
 			opts.LastReconciledVectorGeneration, nil, onProgress,
 		)
 		if err != nil {
+			return result, err
+		}
+		if err := s.restoreContentSearchIndexes(ctx); err != nil {
 			return result, err
 		}
 		if err := run.complete(ctx, result.Errors); err != nil {
@@ -927,9 +927,6 @@ func (s *Sync) pushWithOptions(
 	); err != nil {
 		return result, err
 	}
-	if err := s.restoreContentSearchIndexes(ctx); err != nil {
-		return result, err
-	}
 	if err := completeSessionAliasBackfill(ctx,
 		aliasBackfillState, aliasBackfillNeeded, result,
 	); err != nil {
@@ -987,6 +984,9 @@ func (s *Sync) pushWithOptions(
 		opts.LastReconciledVectorGeneration, failedSessions, onProgress,
 	)
 	if err != nil {
+		return result, err
+	}
+	if err := s.restoreContentSearchIndexes(ctx); err != nil {
 		return result, err
 	}
 	if err := run.complete(ctx, result.Errors); err != nil {
