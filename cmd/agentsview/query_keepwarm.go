@@ -169,7 +169,7 @@ func (w *queryWarmer) run(ctx context.Context) error {
 	defer cancel()
 	short, known := warmOllama(attempt, identity.endpoint, identity.model, identity.key, queried)
 	w.mu.Lock()
-	if known && w.current == current && current.identity == identity && (queried.IsZero() || current.queried == queried) {
+	if known && w.current == current && current.identity == identity && (queried.IsZero() || current.queried.Equal(queried)) {
 		current.checked = true
 		current.short = short
 	}
