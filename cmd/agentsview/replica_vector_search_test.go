@@ -121,7 +121,7 @@ func TestReplicaVectorReasons(t *testing.T) {
 func TestWireReplicaVectorSearchRecordsVectorDisabledReason(t *testing.T) {
 	store := &postgres.Store{}
 	require.NoError(t, wireReplicaVectorSearch(
-		t.Context(), config.Config{}, pgReplica{}, store, "pg serve"))
+		t.Context(), config.Config{}, pgReplica{}, store, "pg serve", nil))
 
 	_, err := store.SearchContent(t.Context(), db.ContentSearchFilter{
 		Pattern: "hello", Mode: "semantic",
@@ -146,7 +146,7 @@ func TestWireReplicaVectorSearchRecordsUnsupportedBackend(t *testing.T) {
 	cfg := config.Config{}
 	cfg.Vector.Enabled = true
 	require.NoError(t, wireReplicaVectorSearch(
-		t.Context(), cfg, nonVectorReplica{}, store, "other serve"))
+		t.Context(), cfg, nonVectorReplica{}, store, "other serve", nil))
 
 	_, err := store.SearchContent(t.Context(), db.ContentSearchFilter{
 		Pattern: "hello", Mode: "hybrid",

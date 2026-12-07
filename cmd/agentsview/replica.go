@@ -587,6 +587,7 @@ func loadReplicaServeConfig(cmd *cobra.Command) (config.Config, string, error) {
 type replicaServeStartup struct {
 	cfg                  config.Config
 	ctx                  context.Context
+	warmer               *queryWarmer
 	rtOpts               serveRuntimeOptions
 	srv                  *server.Server
 	cleanup              func()
@@ -631,6 +632,7 @@ func prepareReplicaServeImpl(
 		ctx,
 		os.Interrupt, syscall.SIGTERM,
 	)
+	warmer := &queryWarmer{ctx: ctx}
 	store, err := backend.OpenServeStore(ctx, target.Target)
 	if err != nil {
 		stop()
@@ -656,6 +658,7 @@ func prepareReplicaServeImpl(
 	var listener net.Listener
 	cleanup := func() {
 		stop()
+		warmer.wg.Wait()
 		// The server closes the listener when it shuts down; this covers a
 		// startup that fails before serving.
 		if listener != nil {
@@ -670,7 +673,7 @@ func prepareReplicaServeImpl(
 		}
 		cleanupStore()
 	}
-	if err := wireReplicaVectorSearch(ctx, appCfg, backend, store, name+" serve"); err != nil {
+	if err := wireReplicaVectorSearch(ctx, appCfg, backend, store, name+" serve", warmer); err != nil {
 		cleanup()
 		return replicaServeStartup{}, fmt.Errorf("%s serve: %w", name, err)
 	}
@@ -712,7 +715,7 @@ func prepareReplicaServeImpl(
 		opts = append(opts, server.WithBasePath(rtOpts.BasePath))
 	}
 	startup := replicaServeStartup{
-		cfg: appCfg, ctx: ctx, rtOpts: rtOpts,
+		cfg: appCfg, ctx: ctx, warmer: warmer, rtOpts: rtOpts,
 		srv: server.New(appCfg, store, nil, opts...), cleanup: cleanup,
 		startStoreBackground: startStoreBackground,
 	}

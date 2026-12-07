@@ -832,9 +832,9 @@ func setupVectorServing(
 	}
 
 	gen := vectorGeneration(cfg.Vector.Embeddings)
-	_, deployment, _ := cfg.Vector.Embeddings.Server("")
 	warmCtx, stopWarm := context.WithCancel(ctx)
-	queryEncode, warmDone := keepQueryModelWarm(warmCtx, queryEnc, deployment.OllamaCPUFallback)
+	warmer := &queryWarmer{ctx: warmCtx}
+	queryEncode := warmer.wrap(queryEnc, cfg.Vector.Embeddings)
 	mgr := embeddingManager(ix, database, encoders, cfg, vector.MessageIndexSpec().Name, queryEnc.Endpoint)
 	recallMgr := embeddingManager(
 		recallIX, database, encoders, cfg, vector.RecallIndexSpec().Name, queryEnc.Endpoint,
@@ -872,7 +872,7 @@ func setupVectorServing(
 		RecallMutationNotify: recallMutationNotify,
 		Close: func() error {
 			stopWarm()
-			<-warmDone
+			warmer.wg.Wait()
 			// Shutdown, not Wait: a detached API build may be waiting out
 			// provider rate limits indefinitely and must be canceled for
 			// daemon shutdown to complete.
