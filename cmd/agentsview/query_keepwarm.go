@@ -20,11 +20,12 @@ import (
 var queryKeepWarmInterval = 4 * time.Minute
 
 type warmQuery struct {
-	identity warmIdentity
-	armed    bool
-	checked  bool
-	checking bool
-	short    bool
+	identity     warmIdentity
+	armed        bool
+	checked      bool
+	checking     bool
+	freshPending bool
+	short        bool
 }
 
 type warmIdentity struct {
@@ -134,15 +135,15 @@ func (w *queryWarmer) querySucceeded(current *warmQuery, endpoint string) {
 	if w.stopped || w.current != current || w.ctx.Err() != nil {
 		return
 	}
-	first := !current.armed || current.identity.endpoint != endpoint
-	if current.identity.endpoint != endpoint || current.short || current.checking {
+	if current.identity.endpoint != endpoint || current.short {
 		current.identity.endpoint = endpoint
 		current.checked = false
 		current.short = false
 	}
 	current.armed = true
 	w.startLocked()
-	if first || !current.checked {
+	if !current.checked || current.checking {
+		current.freshPending = true
 		w.signalLocked()
 	}
 }
@@ -155,9 +156,8 @@ func (w *queryWarmer) run(ctx context.Context) error {
 		return nil
 	}
 	identity := current.identity
-	fresh := !current.checked
-	// A failed first probe must not classify an aged expiry on a later tick.
-	current.checked = true
+	fresh := current.freshPending
+	current.freshPending = false
 	current.checking = fresh
 	w.mu.Unlock()
 
@@ -166,7 +166,8 @@ func (w *queryWarmer) run(ctx context.Context) error {
 	short, known := warmOllama(attempt, identity.endpoint, identity.model, identity.key, fresh)
 	w.mu.Lock()
 	current.checking = false
-	if fresh && known && w.current == current && current.identity == identity && current.checked {
+	if fresh && known && w.current == current && current.identity == identity && !current.freshPending {
+		current.checked = true
 		current.short = short
 	}
 	w.mu.Unlock()

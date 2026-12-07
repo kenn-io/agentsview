@@ -507,3 +507,39 @@ func TestQueryKeepWarmRechecksQueryDuringProbe(t *testing.T) {
 		assert.EqualValues(t, 1, posts.Load())
 	})
 }
+
+func TestQueryKeepWarmRechecksQueryAfterFailedProbe(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		var probes, posts atomic.Int32
+		setWarmTransport(t, func(r *http.Request) (*http.Response, error) {
+			if r.URL.Path == "/api/embed" {
+				posts.Add(1)
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{}`)), Header: make(http.Header)}, nil
+			}
+			if probes.Add(1) == 1 {
+				return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: io.NopCloser(strings.NewReader(`{}`)), Header: make(http.Header)}, nil
+			}
+			body := fmt.Sprintf(`{"models":[{"name":"model-a","expires_at":%q}]}`, time.Now().Add(time.Minute).Format(time.RFC3339Nano))
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+		})
+		warmer := newQueryWarmer(ctx)
+		defer func() { cancel(); warmer.wait() }()
+		query := warmTestQuery(warmer, "http://127.0.0.1:11434/v1")
+		_, err := query(ctx, []string{"first"})
+		require.NoError(t, err)
+		synctest.Wait()
+		time.Sleep(queryKeepWarmInterval)
+		synctest.Wait()
+		assert.EqualValues(t, 2, probes.Load())
+		assert.EqualValues(t, 1, posts.Load())
+		_, err = query(ctx, []string{"next"})
+		require.NoError(t, err)
+		synctest.Wait()
+		assert.EqualValues(t, 3, probes.Load())
+		time.Sleep(queryKeepWarmInterval)
+		synctest.Wait()
+		assert.EqualValues(t, 3, probes.Load())
+		assert.EqualValues(t, 1, posts.Load())
+	})
+}
