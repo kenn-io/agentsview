@@ -425,6 +425,7 @@
     border: 1px solid var(--border-muted);
     border-radius: var(--radius-md);
     background: var(--bg-inset);
+    margin-block: var(--space-5);
   }
 
   .pending .subsection-title {
@@ -437,7 +438,6 @@
     gap: var(--space-2);
     margin: 0;
     padding-left: 1.2em;
-    max-width: 70ch;
     color: var(--text-secondary);
     font-size: 12px;
     line-height: 1.45;

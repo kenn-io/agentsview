@@ -14,17 +14,14 @@
     ]);
 </script>
 
-<!-- The ingest policy heads the Tool-result images section, so its row
-     shares the label column with the cleanup rows below it. The notes sit
-     under the control in the same cell. -->
 <div class="archive-content-settings">
   <div class="setting-row option-row">
-    <span class="setting-label">{m.settings_tool_result_images()}</span>
+    <span class="setting-label">{m.settings_images_when_saving()}</span>
     <div class="control-stack">
       <SegmentedControl
         options={TOOL_RESULT_IMAGE_OPTIONS}
         value={settings.toolResultImages}
-        ariaLabel={m.settings_tool_result_images()}
+        ariaLabel={m.settings_images_when_saving()}
         disabled={settings.saving || settings.readOnly}
         onchange={async (value) => {
           if (value !== "keep" && value !== "drop" && value !== "offload") return;

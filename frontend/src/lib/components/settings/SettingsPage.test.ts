@@ -552,7 +552,7 @@ describe("SettingsPage", () => {
     expect(panel.querySelector("h2, h3")?.textContent).toContain("Privacy & storage");
     expect(panel.querySelector('[role="radiogroup"][aria-label="Session content"]')).not.toBeNull();
     expect(
-      panel.querySelector('[role="radiogroup"][aria-label="Tool-result images"]'),
+      panel.querySelector('[role="radiogroup"][aria-label="When saving"]'),
     ).not.toBeNull();
     expect(panel.querySelector(".tool-image-cleanup")).not.toBeNull();
 
