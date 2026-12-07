@@ -248,17 +248,20 @@ func piRawCaptureCaseRootRelative(root, candidate string) (string, bool) {
 	}
 }
 
-// uploadedEntry reports whether path is a manifest entry by the exact path the
-// client recorded. Hosted replay reads only such entries: a materialized path
-// rewrites to its stable manifest key and resolves back to itself, while any
-// other spelling, including one a case-insensitive server would open, does
-// not. Replay therefore depends on the manifest, never on how the server's
-// filesystem compares letter case.
-func (p *piProvider) uploadedEntry(path string) bool {
-	if p.Config.PathRewriter == nil || p.Config.StoredPathResolver == nil {
-		return false
+// piRecordedEntry reports whether a read under a path rewriter may open path.
+// resolve is the stored-path resolver supplied with that parse or plan. Raw
+// replay and archive reparses resolve only manifest entries, so path must
+// rewrite to its stored path and resolve back to itself: any other spelling,
+// including one a case-insensitive host would open, is not an entry, and
+// replay depends on the manifest rather than the host's filesystem. A legacy
+// remote import maps its whole copied tree the same way, so its files stay
+// readable. Without a resolver there are no recorded paths to match, and files
+// under the roots are read as before.
+func piRecordedEntry(rewrite func(string) string, resolve func(string) (string, bool), path string) bool {
+	if resolve == nil {
+		return true
 	}
-	local, ok := p.Config.StoredPathResolver(p.Config.PathRewriter(path))
+	local, ok := resolve(rewrite(path))
 	return ok && filepath.Clean(local) == filepath.Clean(path)
 }
 
@@ -363,7 +366,7 @@ func (p *piProvider) PlanRawCapture(ctx context.Context, source SourceRef) (RawC
 		info, err := os.Stat(path)
 		// Replay rebuilds the plan from uploaded entries by their recorded
 		// spelling only, so the plan matches the manifest on any server.
-		if err == nil && p.Config.PathRewriter != nil && !p.uploadedEntry(path) {
+		if err == nil && p.Config.PathRewriter != nil && !piRecordedEntry(p.Config.PathRewriter, p.Config.StoredPathResolver, path) {
 			err = fs.ErrNotExist
 		}
 		// Hosted replay derives a delegated run from an entry at the structural
@@ -508,7 +511,7 @@ func (p *piProvider) PlanRawCapture(ctx context.Context, source SourceRef) (RawC
 
 // parentHeaderLookup preserves local parent resolution, while remote imports
 // can read only captured entries beneath their materialized roots, matched by
-// the exact spelling the client recorded.
+// the exact path that resolve, the parse's stored-path resolver, records.
 func (p *piProvider) parentHeaderLookup(resolve func(string) (string, bool)) piHeaderLookup {
 	return func(path string) (string, bool) {
 		if resolve != nil {
@@ -524,7 +527,7 @@ func (p *piProvider) parentHeaderLookup(resolve func(string) (string, bool)) piH
 			if !ok {
 				continue
 			}
-			if !p.uploadedEntry(path) {
+			if !piRecordedEntry(p.Config.PathRewriter, resolve, path) {
 				return "", false
 			}
 			directory, err := os.OpenRoot(root)

@@ -3925,6 +3925,8 @@ schemas keep their existing ordering behavior.
   `TestPiParentExactSiblingBeatsCaseFoldedPersistedPath`,
   `TestProviderParserHostedParentMatchesRecordedSpellingOnly`,
   `TestProviderParserHostedUnrecordableParentEndsLookup`,
+  `TestLocalReparseKeepsPiParentLinks`,
+  `TestImporterKeepsPiParentLinks`,
   `TestPiRawCaptureCaseOnlyRootSpelling`,
   `TestPiRawCaptureCaseDistinctRootIsOutside`,
   `TestPiRawCaptureCaseDistinctRootIsOutsideOnCaseSensitiveWindowsDirectory`,
