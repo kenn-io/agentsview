@@ -409,11 +409,15 @@ func (s *Server) insightDefaultAgent() string {
 // selection as the running daemon applies it. Without an IngestionReloader,
 // settings updates are persisted and reflected by GET immediately, but the
 // running local engine, watchers, and polling keep the startup provider set.
+// Privacy settings remain at their startup values until restart.
 // Remote import and export ignore DisabledAgents.
 func (s *Server) ingestionConfig() config.Config {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	cfg := s.cfg
+	cfg.ArchiveContent = s.activeArchiveContent
+	cfg.SyncIncludeCwdPrefixes = append([]string(nil), s.activeCwdPrefixes...)
+	cfg.ResultContentBlockedCategories = append([]string(nil), s.activeBlockedCategories...)
 	cfg.DisabledAgents = append(
 		[]parser.AgentType(nil), s.activeDisabledAgents...,
 	)

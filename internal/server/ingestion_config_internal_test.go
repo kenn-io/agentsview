@@ -202,3 +202,35 @@ func TestScanFolderSaveAfterReloadCancelsRequestWithoutEngine(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{root}, saved.SavedAgentDirs(parser.AgentGemini))
 }
+
+func TestIngestionConfigKeepsPrivacySettingsUntilRestart(t *testing.T) {
+	dataDir, startupFolder, savedFolder := t.TempDir(), t.TempDir(), t.TempDir()
+	startup := config.Config{
+		DataDir:                        dataDir,
+		ArchiveContent:                 config.ArchiveContentTranscripts,
+		SyncIncludeCwdPrefixes:         []string{startupFolder},
+		ResultContentBlockedCategories: []string{"Read"},
+	}
+	s := New(startup, dbtest.OpenTestDB(t), nil, WithIngestionReloader(func(context.Context) (config.Config, error) {
+		return config.LoadReadOnlyAt(dataDir)
+	}))
+	content := "usage"
+	folders := []string{savedFolder}
+	categories := []string{"Bash"}
+	disabled := []string{"gemini"}
+	_, err := s.humaUpdateSettings(t.Context(), &settingsInput{Body: settingsUpdateRequest{
+		ArchiveContent: &content, SyncIncludeCwdPrefixes: &folders,
+		ResultContentBlockedCategories: &categories, DisabledAgents: &disabled,
+	}})
+	require.NoError(t, err)
+	got := s.ingestionConfig()
+	assert.Equal(t, startup.ArchiveContent, got.ArchiveContent)
+	assert.Equal(t, startup.SyncIncludeCwdPrefixes, got.SyncIncludeCwdPrefixes)
+	assert.Equal(t, startup.ResultContentBlockedCategories, got.ResultContentBlockedCategories)
+	assert.Equal(t, []parser.AgentType{parser.AgentGemini}, got.DisabledAgents)
+	got.SyncIncludeCwdPrefixes[0] = savedFolder
+	got.ResultContentBlockedCategories[0] = "Bash"
+	again := s.ingestionConfig()
+	assert.Equal(t, startup.SyncIncludeCwdPrefixes, again.SyncIncludeCwdPrefixes)
+	assert.Equal(t, startup.ResultContentBlockedCategories, again.ResultContentBlockedCategories)
+}
