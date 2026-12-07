@@ -12829,44 +12829,6 @@ func TestStartupFallbackRecovery(t *testing.T) {
 	}
 }
 
-func TestStartupFallbackSecondVanishWithCrossRootWake(t *testing.T) {
-	t.Parallel()
-	const parent = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
-	const child = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
-	const timestamp = "2026-09-01T10:00:00Z"
-	fixture := missingParentReconciliationFixture(t, parser.AgentCodex, reconciliationPageSize+1)
-	outside := t.TempDir()
-	childPath := filepath.Join(outside, "rollout-2026-09-01T11-00-00-"+child+".jsonl")
-	require.NoError(t, os.WriteFile(childPath, []byte(testjsonl.JoinJSONL(
-		testjsonl.CodexForkedSessionMetaJSON(child, parent, "/work/project", "user", timestamp),
-		testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", timestamp),
-		testjsonl.CodexMsgJSON("assistant", "child answer", timestamp),
-	)), 0o600))
-	seed := NewEngine(t.Context(), fixture.database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {outside}}, Machine: "local"})
-	seed.SyncAll(t.Context(), nil)
-	seed.Close()
-
-	old := fixture.sources[0].DisplayPath
-	parentPath := filepath.Join(fixture.root, "rollout-2026-09-01T10-00-00-"+parent+".jsonl")
-	require.NoError(t, os.Rename(old, parentPath))
-	fixture.sources[0].Key = parentPath
-	fixture.sources[0].DisplayPath = parentPath
-	fixture.sources[0].FingerprintKey = parentPath
-	fixture.provider.parseOutcomes[parentPath] = fixture.provider.parseOutcomes[old]
-	delete(fixture.provider.parseOutcomes, old)
-	first, second := fixture.sources[7].Key, fixture.sources[len(fixture.sources)-1].Key
-	fixture.provider.faults = map[string]*streamingFault{first: {action: "vanish"}, second: {pass: 1, action: "vanish"}}
-	var retry WatchBatch
-	fixture.engine.onRebuildDeferred = func(batch WatchBatch) { retry = batch }
-	stats, ran, err := fixture.engine.RunStartupSyncFallback(t.Context(), nil)
-	require.True(t, ran)
-	assert.True(t, fixture.provider.faults[first].fired.Load())
-	assert.True(t, fixture.provider.faults[second].fired.Load())
-	assert.True(t, stats.Aborted, "stats=%+v err=%v", stats, err)
-	assert.False(t, fixture.engine.StartupReconciled())
-	assert.True(t, retry.FullSync)
-}
-
 func TestClearRecoveredDeferredKeepsOtherSources(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()

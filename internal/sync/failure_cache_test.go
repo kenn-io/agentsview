@@ -1359,41 +1359,62 @@ func (f vanishingGeminiFactory) NewProvider(cfg parser.ProviderConfig) parser.Pr
 
 func TestStartupVanishedSourcePreservesUnavailableGeminiRoot(t *testing.T) {
 	t.Parallel()
-	for _, ownRoot := range []bool{true, false} {
-		t.Run(fmt.Sprintf("own root=%t", ownRoot), func(t *testing.T) {
+	for _, scenario := range []string{"own root unavailable", "other root unavailable", "duplicate retry discovery failure"} {
+		t.Run(scenario, func(t *testing.T) {
 			t.Parallel()
 			root, offline := t.TempDir(), t.TempDir()
-			write := func(root, id string) string {
-				path := filepath.Join(root, "tmp", "project", "chats", "session-"+id+".json")
+			write := func(root, project, id string) string {
+				path := filepath.Join(root, "tmp", project, "chats", "session-"+id+".json")
 				require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 				require.NoError(t, os.WriteFile(path, []byte(geminiRetrySession(id)), 0o644))
 				return path
 			}
-			path := write(root, "vanished")
-			offlinePath := write(offline, "offline")
+			duplicate := scenario == "duplicate retry discovery failure"
+			var path, offlinePath string
+			roots := []string{root, offline}
+			if duplicate {
+				path = write(root, "first", "duplicate")
+				offlinePath = write(root, "second", "duplicate")
+				require.NoError(t, os.Chtimes(path, time.Unix(200, 0), time.Unix(200, 0)))
+				require.NoError(t, os.Chtimes(offlinePath, time.Unix(100, 0), time.Unix(100, 0)))
+				roots = []string{root}
+			} else {
+				path = write(root, "project", "vanished")
+				offlinePath = write(offline, "project", "offline")
+			}
 			factory, ok := parser.ProviderFactoryByType(parser.AgentGemini)
 			require.True(t, ok)
-			cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root, offline}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{factory}}
+			cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: roots}, Machine: "local", ProviderFactories: []parser.ProviderFactory{factory}}
 			database := openTestDB(t)
 			initial := NewEngine(t.Context(), database, cfg)
 			stats := initial.SyncAll(t.Context(), nil)
 			require.True(t, stats.ProcessingComplete())
 			initial.Close()
 			vanishing := vanishingGeminiFactory{ProviderFactory: factory, path: path}
-			if ownRoot {
+			var passes atomic.Int32
+			sessionID := "gemini:offline"
+			switch scenario {
+			case "own root unavailable":
 				vanishing.path = offlinePath
 				vanishing.offlineDir = filepath.Join(offline, "tmp")
-			} else {
+			case "other root unavailable":
 				require.NoError(t, os.Rename(filepath.Join(offline, "tmp"), filepath.Join(offline, "tmp-away")))
+			case "duplicate retry discovery failure":
+				vanishing.passes = &passes
+				vanishing.retry = func() error { return errors.New("discovery unavailable") }
+				sessionID = "gemini:duplicate"
 			}
 			require.NoError(t, os.Chtimes(vanishing.path, time.Unix(300, 0), time.Unix(300, 0)))
 			cfg.ProviderFactories[0] = vanishing
 			engine := NewEngine(t.Context(), database, cfg)
 			t.Cleanup(engine.Close)
-			engine.SyncAll(WithStartupReconciliation(t.Context()), nil)
+			stats = engine.SyncAll(WithStartupReconciliation(t.Context()), nil)
+			if duplicate {
+				assert.False(t, stats.ProcessingComplete())
+			}
 			_, err := os.Stat(vanishing.path)
 			require.ErrorIs(t, err, os.ErrNotExist)
-			session, err := database.GetSessionFull(t.Context(), "gemini:offline")
+			session, err := database.GetSessionFull(t.Context(), sessionID)
 			require.NoError(t, err)
 			require.NotNil(t, session)
 			assert.Nil(t, session.SourceMissingAt)
@@ -1403,40 +1424,6 @@ func TestStartupVanishedSourcePreservesUnavailableGeminiRoot(t *testing.T) {
 
 func geminiRetrySession(id string) string {
 	return `{"sessionId":"` + id + `","projectHash":"project","startTime":"2026-01-01T00:00:00Z","lastUpdated":"2026-01-01T00:01:00Z","messages":[{"id":"m1","timestamp":"2026-01-01T00:00:00Z","type":"user","content":"hello"}]}`
-}
-
-func TestStartupVanishedDuplicateRetryDiscoveryFailure(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	write := func(project string) string {
-		path := filepath.Join(root, "tmp", project, "chats", "session-duplicate.json")
-		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
-		require.NoError(t, os.WriteFile(path, []byte(geminiRetrySession("duplicate")), 0o644))
-		return path
-	}
-	first := write("first")
-	second := write("second")
-	require.NoError(t, os.Chtimes(first, time.Unix(200, 0), time.Unix(200, 0)))
-	require.NoError(t, os.Chtimes(second, time.Unix(100, 0), time.Unix(100, 0)))
-	factory, ok := parser.ProviderFactoryByType(parser.AgentGemini)
-	require.True(t, ok)
-	cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{factory}}
-	database := openTestDB(t)
-	initial := NewEngine(t.Context(), database, cfg)
-	initialStats := initial.SyncAll(t.Context(), nil)
-	require.True(t, initialStats.ProcessingComplete())
-	initial.Close()
-	require.NoError(t, os.Chtimes(first, time.Unix(300, 0), time.Unix(300, 0)))
-	var passes atomic.Int32
-	cfg.ProviderFactories[0] = vanishingGeminiFactory{ProviderFactory: factory, path: first, passes: &passes, retry: func() error { return errors.New("discovery unavailable") }}
-	engine := NewEngine(t.Context(), database, cfg)
-	t.Cleanup(engine.Close)
-	stats := engine.SyncAll(WithStartupReconciliation(t.Context()), nil)
-	assert.False(t, stats.ProcessingComplete())
-	session, err := database.GetSessionFull(t.Context(), "gemini:duplicate")
-	require.NoError(t, err)
-	require.NotNil(t, session)
-	assert.Nil(t, session.SourceMissingAt)
 }
 
 func TestVanishedSourceReturnedBeforeMarking(t *testing.T) {
