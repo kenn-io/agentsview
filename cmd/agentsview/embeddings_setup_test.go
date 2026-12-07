@@ -672,6 +672,10 @@ func TestLiveEmbeddingsSetup(t *testing.T) {
 			defer resumeBuild()
 			var encoded, installs atomic.Int64
 			stub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/ps" {
+					http.NotFound(w, r)
+					return
+				}
 				var request struct {
 					Model string   `json:"model"`
 					Input []string `json:"input"`
@@ -1444,6 +1448,10 @@ func TestCLIEmbeddingsFreshSetup(t *testing.T) {
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
 	dbtest.SeedSessionWithMessages(t, database, "session-one", "sample", []db.Message{dbtest.UserMsg("session-one", 0, "reuse database connections")})
 	encoder := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/ps" {
+			http.NotFound(w, r)
+			return
+		}
 		var request struct {
 			Input []string `json:"input"`
 		}
