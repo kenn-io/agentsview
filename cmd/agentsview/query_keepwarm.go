@@ -22,9 +22,9 @@ var queryKeepWarmInterval = 4 * time.Minute
 const queryKeepWarmJob = "query-model-warm"
 
 type warmQuery struct {
-	enc                   vectorEncoder
-	model, key, keepAlive string
-	armed                 bool
+	enc        vectorEncoder
+	model, key string
+	armed      bool
 }
 
 // queryWarmer follows the current serving encoder across replica rewires.
@@ -93,13 +93,10 @@ func (w *queryWarmer) run(ctx context.Context) error {
 	if current == nil {
 		return nil
 	}
-	if current.keepAlive == "-" {
-		current.keepAlive = ""
-	}
 	attempt, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	if endpoint, err := current.enc.Endpoint(attempt); err == nil {
-		current.keepAlive = warmOllama(attempt, endpoint, current.model, current.key, current.keepAlive)
+		warmOllama(attempt, endpoint, current.model, current.key)
 	}
 	return nil
 }
@@ -107,52 +104,34 @@ func (w *queryWarmer) run(ctx context.Context) error {
 var ollamaWarmClient = &http.Client{}
 
 // warmOllama learns the server's retention before extending a short lifetime.
-func warmOllama(ctx context.Context, endpoint, model, key, keepAlive string) string {
+func warmOllama(ctx context.Context, endpoint, model, key string) {
 	u, err := url.Parse(endpoint)
 	if err != nil || !isLoopbackHost(u.Hostname()) || !strings.HasSuffix(strings.TrimSuffix(u.Path, "/"), "/v1") {
-		return ""
+		return
 	}
 	base := strings.TrimSuffix(strings.TrimSuffix(u.Path, "/"), "/v1")
 	u.RawPath = ""
-	if keepAlive == "" {
-		u.Path = base + "/api/ps"
-		expiry, ok := ollamaExpiry(ctx, u.String(), model, key)
-		if !ok {
-			return ""
-		}
-		if expiry != nil {
-			if expiry.IsZero() || time.Until(*expiry) > 365*24*time.Hour {
-				return "-"
-			}
-			if time.Until(*expiry) > queryKeepWarmInterval+30*time.Second {
-				return ""
-			}
-		}
-		// A plain refresh reveals the configured retention, even after a restart.
-		u.Path = base + "/api/embed"
-		if !ollamaRefresh(ctx, u.String(), model, key, "") {
-			return ""
-		}
-		u.Path = base + "/api/ps"
-		expiry, ok = ollamaExpiry(ctx, u.String(), model, key)
-		if !ok {
-			return ""
-		}
-		keepAlive = "5m"
-		if expiry != nil {
-			if expiry.IsZero() || time.Until(*expiry) > 365*24*time.Hour {
-				return "-"
-			}
-			if duration := time.Until(*expiry).Round(time.Minute); duration > 5*time.Minute {
-				keepAlive = duration.String()
-			}
-		}
+	u.Path = base + "/api/ps"
+	expiry, ok := ollamaExpiry(ctx, u.String(), model, key)
+	if !ok || warmExpirySufficient(expiry) {
+		return
+	}
+	// A plain refresh preserves the runner's configured retention after a restart.
+	u.Path = base + "/api/embed"
+	if !ollamaRefresh(ctx, u.String(), model, key, "") {
+		return
+	}
+	u.Path = base + "/api/ps"
+	expiry, ok = ollamaExpiry(ctx, u.String(), model, key)
+	if !ok || warmExpirySufficient(expiry) {
+		return
 	}
 	u.Path = base + "/api/embed"
-	if !ollamaRefresh(ctx, u.String(), model, key, keepAlive) {
-		return ""
-	}
-	return keepAlive
+	ollamaRefresh(ctx, u.String(), model, key, "5m")
+}
+
+func warmExpirySufficient(expiry *time.Time) bool {
+	return expiry != nil && (expiry.IsZero() || time.Until(*expiry) > queryKeepWarmInterval+30*time.Second)
 }
 
 func ollamaExpiry(ctx context.Context, endpoint, model, key string) (*time.Time, bool) {

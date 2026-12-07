@@ -24,14 +24,14 @@ func TestWarmOllamaRetention(t *testing.T) {
 		name                                     string
 		initial, renewed                         time.Duration
 		initialAbsent, renewedAbsent, indefinite bool
-		want                                     string
+		want                                     []string
 	}{
-		{"default", 4 * time.Minute, 5 * time.Minute, false, false, false, "5m"},
-		{"aged hour", 4 * time.Minute, time.Hour, false, false, false, "1h0m0s"},
-		{"absent hour", 0, time.Hour, true, false, false, "1h0m0s"},
-		{"absent zero", 0, 0, true, true, false, "5m"},
-		{"short", time.Minute, time.Minute, false, false, false, "5m"},
-		{"indefinite", 0, 0, false, false, true, "-"},
+		{"default", 4 * time.Minute, 5 * time.Minute, false, false, false, []string{""}},
+		{"aged hour", 4 * time.Minute, time.Hour, false, false, false, []string{""}},
+		{"absent hour", 0, time.Hour, true, false, false, []string{""}},
+		{"absent zero", 0, 0, true, true, false, []string{"", "5m"}},
+		{"short", time.Minute, time.Minute, false, false, false, []string{"", "5m"}},
+		{"indefinite", 0, 0, false, false, true, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var mu sync.Mutex
@@ -65,15 +65,10 @@ func TestWarmOllamaRetention(t *testing.T) {
 				}
 			}))
 			t.Cleanup(server.Close)
-			got := warmOllama(t.Context(), server.URL+"/v1", "model-a", "", "")
-			assert.Equal(t, tc.want, got)
+			warmOllama(t.Context(), server.URL+"/v1", "model-a", "")
 			mu.Lock()
 			defer mu.Unlock()
-			if tc.indefinite {
-				assert.Empty(t, posts)
-			} else {
-				assert.Equal(t, []string{"", tc.want}, posts)
-			}
+			assert.Equal(t, tc.want, posts)
 		})
 	}
 }
@@ -100,15 +95,15 @@ func TestWarmOllamaDoesNotShortenAgedHour(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	assert.Empty(t, warmOllama(t.Context(), server.URL+"/v1", "model-a", "", ""))
+	warmOllama(t.Context(), server.URL+"/v1", "model-a", "")
 	mu.Lock()
 	assert.Empty(t, posts)
 	remaining = 4 * time.Minute
 	mu.Unlock()
-	assert.Equal(t, "1h0m0s", warmOllama(t.Context(), server.URL+"/v1", "model-a", "", ""))
+	warmOllama(t.Context(), server.URL+"/v1", "model-a", "")
 	mu.Lock()
 	defer mu.Unlock()
-	assert.Equal(t, []string{"", "1h0m0s"}, posts)
+	assert.Equal(t, []string{""}, posts)
 }
 
 type warmTestTransport func(*http.Request) (*http.Response, error)
@@ -266,17 +261,17 @@ func TestQueryKeepWarmLifecycle(t *testing.T) {
 		assert.Len(t, snapshot(), 4)
 		time.Sleep(queryKeepWarmInterval)
 		synctest.Wait()
-		assert.Len(t, snapshot(), 5)
+		assert.Len(t, snapshot(), 8)
 		query = makeQuery("http://127.0.0.1:2222/v1")
 		_, err = query(ctx, []string{"query"})
 		require.NoError(t, err)
 		synctest.Wait()
-		assert.Len(t, snapshot(), 9)
+		assert.Len(t, snapshot(), 12)
 		cancel()
 		synctest.Wait()
 		time.Sleep(queryKeepWarmInterval)
 		synctest.Wait()
-		assert.Len(t, snapshot(), 9)
+		assert.Len(t, snapshot(), 12)
 	})
 }
 
@@ -327,12 +322,73 @@ func TestQueryKeepWarmRechecksIndefiniteAfterRestart(t *testing.T) {
 		mu.Lock()
 		defer mu.Unlock()
 		assert.Equal(t, 3, probes)
+		assert.Equal(t, []string{""}, posts)
+	})
+}
+
+func TestQueryKeepWarmPreservesLongRetentionAfterRestart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		original := ollamaWarmClient
+		t.Cleanup(func() { ollamaWarmClient = original })
+		var mu sync.Mutex
+		var remaining time.Duration
+		var posts []string
+		ollamaWarmClient = &http.Client{Transport: warmTestTransport(func(r *http.Request) (*http.Response, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			body := `{"models":[]}`
+			if r.URL.Path == "/api/ps" && remaining > 0 {
+				body = fmt.Sprintf(`{"models":[{"name":"model-a","expires_at":%q}]}`, time.Now().Add(remaining).Format(time.RFC3339Nano))
+			} else if r.URL.Path == "/api/embed" {
+				var request map[string]string
+				if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+					return nil, err
+				}
+				posts = append(posts, request["keep_alive"])
+				if remaining > 0 && request["keep_alive"] == "" {
+					remaining = time.Hour
+				}
+			}
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+		})}
+		warmer := newQueryWarmer(ctx)
+		defer func() { cancel(); warmer.wait() }()
+		query := warmer.wrap(vectorEncoder{
+			Endpoint: func(context.Context) (string, error) { return "http://127.0.0.1:11434/v1", nil },
+			Encode:   func(context.Context, []string) ([][]float32, error) { return [][]float32{{1}}, nil },
+		}, config.VectorEmbeddingsConfig{Model: "model-a", Servers: map[string]config.VectorEmbeddingsServerConfig{"local": {}}})
+		_, err := query(ctx, []string{"query"})
+		require.NoError(t, err)
+		synctest.Wait()
+		mu.Lock()
 		assert.Equal(t, []string{"", "5m"}, posts)
+		remaining = 56 * time.Minute
+		mu.Unlock()
+		time.Sleep(queryKeepWarmInterval)
+		synctest.Wait()
+		mu.Lock()
+		assert.Equal(t, []string{"", "5m"}, posts)
+		remaining = 4 * time.Minute
+		mu.Unlock()
+		time.Sleep(queryKeepWarmInterval)
+		synctest.Wait()
+		mu.Lock()
+		defer mu.Unlock()
+		assert.Equal(t, []string{"", "5m", ""}, posts)
 	})
 }
 
 func TestWarmOllamaSkipsNonLoopback(t *testing.T) {
-	assert.Empty(t, warmOllama(t.Context(), "http://192.0.2.1:11434/v1", "model-a", "", ""))
+	original := ollamaWarmClient
+	t.Cleanup(func() { ollamaWarmClient = original })
+	var calls atomic.Int32
+	ollamaWarmClient = &http.Client{Transport: warmTestTransport(func(*http.Request) (*http.Response, error) {
+		calls.Add(1)
+		return nil, context.Canceled
+	})}
+	warmOllama(t.Context(), "http://192.0.2.1:11434/v1", "model-a", "")
+	assert.Zero(t, calls.Load())
 }
 
 func TestWarmOllamaKeepsFarFutureExpiry(t *testing.T) {
@@ -341,7 +397,7 @@ func TestWarmOllamaKeepsFarFutureExpiry(t *testing.T) {
 		_, _ = fmt.Fprint(w, `{"models":[{"name":"model-a","expires_at":"2318-01-01T00:00:00Z"}]}`)
 	}))
 	t.Cleanup(server.Close)
-	assert.Equal(t, "-", warmOllama(t.Context(), server.URL+"/v1", "model-a", "", ""))
+	warmOllama(t.Context(), server.URL+"/v1", "model-a", "")
 }
 
 func TestQueryKeepWarmSkipsKitAndFailedQueries(t *testing.T) {
