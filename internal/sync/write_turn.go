@@ -20,6 +20,19 @@ func WithWriteTurn(ctx context.Context, acquire func(context.Context) (func(), e
 	return context.WithValue(ctx, writeTurnKey{}, &writeTurn{acquire: acquire, pass: ctx})
 }
 
+// RebindWriteTurn starts a fresh write turn for ctx that shares the archive
+// owner's lock but whose pass is ctx itself, so cleanup after ctx ends waits
+// at most the grace period for that lock. A ctx without a write turn is
+// returned unchanged. Callers that bound one attempt inside a longer pass use
+// it so an expired attempt cannot wait on the lock until the pass ends.
+func RebindWriteTurn(ctx context.Context) context.Context {
+	t := writeTurnFrom(ctx)
+	if t == nil {
+		return ctx
+	}
+	return WithWriteTurn(ctx, t.acquire)
+}
+
 func (t *writeTurn) hold(ctx context.Context) error {
 	if t == nil {
 		return nil

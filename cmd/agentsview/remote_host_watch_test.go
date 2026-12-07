@@ -350,3 +350,40 @@ func TestRemotePartialChangeNotifiesOnError(t *testing.T) {
 		require.FailNow(t, "partial change did not notify")
 	}
 }
+
+func TestScheduledRemoteCleanupAfterExpiryDoesNotWaitForWatcher(t *testing.T) {
+	database := dbtest.OpenTestDB(t)
+	cfg := config.Config{DataDir: t.TempDir(), DBPath: database.Path(), AgentDirs: map[parser.AgentType][]string{}}
+	host := config.RemoteHost{Host: "fixture", Transport: config.RemoteTransportSSH, SyncTimeout: 50 * time.Millisecond, FullSyncTimeout: 50 * time.Millisecond} //nolint:kennlint // deadlinetest: the attempt must expire so its cleanup runs after the budget
+	engine := syncpkg.NewEngine(t.Context(), database, localSyncEngineConfig(cfg))
+	defer engine.Close()
+	old := runRemoteHostSync
+	t.Cleanup(func() { runRemoteHostSync = old })
+	runRemoteHostSync = func(ctx context.Context, _ config.Config, _ *db.DB, _ config.RemoteHost, _ bool) (remotesync.SyncStats, error) {
+		<-ctx.Done()
+		// Record the outcome as RemoteSync.Run does: detached from the
+		// expired attempt, under the archive write turn.
+		drop, err := syncpkg.HoldWriteTurn(context.WithoutCancel(ctx))
+		if err == nil {
+			drop()
+		}
+		return remotesync.SyncStats{}, errors.Join(ctx.Err(), err)
+	}
+	// Local work holds the archive lock past the attempt's expiry.
+	unlock, err := engine.HoldExclusiveCtx(t.Context())
+	require.NoError(t, err)
+	defer unlock()
+	// The watcher keeps running; only the attempt has ended.
+	done := make(chan error, 1)
+	go func() {
+		_, err := scheduledRemoteAttempt(t.Context(), cfg, database, engine, host)()
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		var deadlineErr *remotesync.AttemptDeadlineError
+		require.ErrorAs(t, err, &deadlineErr)
+	case <-time.After(30 * time.Second):
+		require.FailNow(t, "cleanup after an expired attempt waited for the watcher to stop")
+	}
+}

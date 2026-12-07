@@ -4065,11 +4065,14 @@ func remoteHostSyncFunc(
 
 // boundedRemoteRun starts the host budget once the caller has been admitted to
 // the HTTP cleanup registry. Scheduled pulls take archive write turns inside
-// the attempt, so those waits count against the budget.
+// the attempt, so those waits count against the budget. The write turn is
+// rebound to the attempt, so cleanup after an expiry waits only the turn's
+// grace period for the archive lock while it still holds the registry.
 func boundedRemoteRun(run remoteSyncRunner) remoteSyncRunner {
 	return func(ctx context.Context, cfg config.Config, database *db.DB, host config.RemoteHost, full bool) (remotesync.SyncStats, error) {
 		attempt, release := startRemoteAttempt(ctx, host)
 		defer release()
+		attempt = sync.RebindWriteTurn(attempt)
 		stats, err := run(attempt, cfg, database, host, full)
 		if ctx.Err() == nil && errors.Is(context.Cause(attempt), context.DeadlineExceeded) {
 			return stats, &remotesync.AttemptDeadlineError{Err: errors.Join(err, context.DeadlineExceeded)}
