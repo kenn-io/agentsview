@@ -2,7 +2,7 @@ package main
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"fmt"
 	"io"
 	"net/http"
@@ -60,10 +60,12 @@ func TestWarmOllamaRetention(t *testing.T) {
 					_, _ = fmt.Fprintf(w, `{"models":[{"name":"other","expires_at":"2318-01-01T00:00:00Z"},{"name":"model-a:latest","expires_at":%q}]}`, expires)
 				case "/api/embed":
 					var body map[string]string
-					if !assert.NoError(t, json.NewDecoder(r.Body).Decode(&body)) {
+					if !assert.NoError(t, json.UnmarshalRead(r.Body, &body)) {
 						return
 					}
-					posts = append(posts, body["keep_alive"])
+					keepAlive, present := body["keep_alive"]
+					assert.Equal(t, keepAlive != "", present)
+					posts = append(posts, keepAlive)
 				}
 			}))
 			t.Cleanup(server.Close)
@@ -114,7 +116,7 @@ func TestQueryKeepWarmRetriesFailures(t *testing.T) {
 				}
 			} else {
 				var request map[string]string
-				if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+				if err := json.UnmarshalRead(r.Body, &request); err != nil {
 					return nil, err
 				}
 				posts = append(posts, request["keep_alive"])
@@ -248,7 +250,7 @@ func TestQueryKeepWarmPreservesLongRetentionAfterRestart(t *testing.T) {
 				body = fmt.Sprintf(`{"models":[{"name":"model-a","expires_at":%q}]}`, time.Now().Add(remaining).Format(time.RFC3339Nano))
 			} else if r.URL.Path == "/api/embed" {
 				var request map[string]string
-				if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+				if err := json.UnmarshalRead(r.Body, &request); err != nil {
 					return nil, err
 				}
 				posts = append(posts, request["keep_alive"])

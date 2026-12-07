@@ -3,7 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"io"
 	"net/http"
 	"net/url"
@@ -140,7 +140,7 @@ func ollamaRefresh(ctx context.Context, endpoint, model, key, keepAlive string) 
 	body := struct {
 		Model     string `json:"model"`
 		Input     string `json:"input"`
-		KeepAlive string `json:"keep_alive,omitempty"`
+		KeepAlive string `json:"keep_alive,omitzero"`
 	}{Model: model, KeepAlive: keepAlive}
 	return ollamaJSON(ctx, http.MethodPost, endpoint, key, body, nil)
 }
@@ -172,7 +172,7 @@ func ollamaJSON(ctx context.Context, method, endpoint, key string, input, output
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 || output != nil && resp.StatusCode != http.StatusOK {
 		return false
 	}
-	return output == nil || json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(output) == nil
+	return output == nil || json.UnmarshalRead(io.LimitReader(resp.Body, 1<<20), output) == nil
 }
 
 func sameOllamaModel(a, b string) bool {
