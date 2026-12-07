@@ -13,6 +13,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/poller"
+	"go.kenn.io/agentsview/internal/vector"
 	"go.kenn.io/kit/embedconfig"
 	kitvec "go.kenn.io/kit/vector"
 )
@@ -20,10 +21,16 @@ import (
 var queryKeepWarmInterval = 4 * time.Minute
 
 type warmQuery struct {
-	enc        vectorEncoder
-	model, key string
-	armed      bool
-	override   bool
+	identity  warmIdentity
+	armed     bool
+	checking  bool
+	override  bool
+	successes uint64
+	forcedAt  uint64
+}
+
+type warmIdentity struct {
+	model, endpoint, key string
 }
 
 // queryWarmer follows the current serving encoder across replica rewires.
@@ -53,12 +60,10 @@ func (w *queryWarmer) wait() {
 }
 
 func (w *queryWarmer) wrap(enc vectorEncoder, cfg config.VectorEmbeddingsConfig) kitvec.EncodeFunc {
-	_, server, err := cfg.Server("")
+	identity, ok := warmIdentityFor(cfg, "")
 	var current *warmQuery
-	if err == nil && !server.Local && server.EmbedDeployment().API != embedconfig.APIKit {
-		if key, err := server.APIKey(); err == nil {
-			current = &warmQuery{enc: enc, model: cfg.Model, key: key}
-		}
+	if ok {
+		current = &warmQuery{identity: identity}
 	}
 	w.mu.Lock()
 	w.current = current
@@ -69,42 +74,120 @@ func (w *queryWarmer) wrap(enc vectorEncoder, cfg config.VectorEmbeddingsConfig)
 	return func(ctx context.Context, texts []string) ([][]float32, error) {
 		vectors, err := enc.Encode(ctx, texts)
 		if err == nil {
-			w.mu.Lock()
-			if !w.stopped && w.current == current && w.ctx.Err() == nil {
-				wake := !current.armed || current.override
-				current.armed = true
-				if w.scheduler == nil {
-					w.scheduler = poller.Start(w.ctx, poller.Job{Name: "query-model-warm", Interval: queryKeepWarmInterval, Run: w.run})
-					w.wake = make(chan struct{}, 1)
-					w.wg.Go(func() {
-						for {
-							select {
-							case <-w.ctx.Done():
-								return
-							case <-w.wake:
-								_ = w.scheduler.TriggerNow("query-model-warm")
-							}
-						}
-					})
-				}
-				if wake {
-					select {
-					case w.wake <- struct{}{}:
-					default:
-					}
-				}
-			}
-			w.mu.Unlock()
+			w.querySucceeded(current)
 		}
 		return vectors, err
+	}
+}
+
+func warmIdentityFor(cfg config.VectorEmbeddingsConfig, name string) (warmIdentity, bool) {
+	_, server, err := cfg.Server(name)
+	if err != nil || server.Local || server.EmbedDeployment().API == embedconfig.APIKit {
+		return warmIdentity{}, false
+	}
+	endpoint, err := server.EmbedDeployment().Canonical()
+	if err != nil {
+		return warmIdentity{}, false
+	}
+	key, err := server.APIKey()
+	if err != nil {
+		return warmIdentity{}, false
+	}
+	return warmIdentity{model: cfg.Model, endpoint: endpoint, key: key}, true
+}
+
+// wrapDocumentEncoders tracks builds that can change the serving model's
+// retention. A different server or model cannot affect the query encoder.
+func (w *queryWarmer) wrapDocumentEncoders(
+	encoders vector.EncoderSet, cfg config.VectorEmbeddingsConfig,
+) vector.EncoderSet {
+	wrapped := vector.EncoderSet{Default: encoders.Default, ByName: make(map[string]vector.ManagedEncoder, len(encoders.ByName))}
+	for name, managed := range encoders.ByName {
+		identity, ok := warmIdentityFor(cfg, name)
+		if !ok {
+			wrapped.ByName[name] = managed
+			continue
+		}
+		encode := managed.Encode
+		managed.Encode = func(ctx context.Context, texts []string) ([][]float32, error) {
+			vectors, err := encode(ctx, texts)
+			if err == nil {
+				w.documentSucceeded(identity)
+			}
+			return vectors, err
+		}
+		wrapped.ByName[name] = managed
+	}
+	return wrapped
+}
+
+func (w *queryWarmer) startLocked() {
+	if w.scheduler != nil {
+		return
+	}
+	w.wake = make(chan struct{}, 1)
+	w.scheduler = poller.Start(w.ctx, poller.Job{Name: "query-model-warm", Interval: queryKeepWarmInterval, Run: w.run})
+	w.wg.Go(func() {
+		for {
+			select {
+			case <-w.ctx.Done():
+				return
+			case <-w.wake:
+				_ = w.scheduler.TriggerNow("query-model-warm")
+			}
+		}
+	})
+}
+
+func (w *queryWarmer) signalLocked() {
+	if w.wake == nil || w.stopped || w.ctx.Err() != nil {
+		return
+	}
+	select {
+	case w.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (w *queryWarmer) querySucceeded(current *warmQuery) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.stopped || w.current != current || w.ctx.Err() != nil {
+		return
+	}
+	first := !current.armed
+	current.armed = true
+	current.successes++
+	w.startLocked()
+	if first || current.override && !current.checking {
+		w.signalLocked()
+	}
+}
+
+func (w *queryWarmer) documentSucceeded(identity warmIdentity) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	current := w.current
+	if w.stopped || current == nil || !current.armed || current.identity != identity || w.ctx.Err() != nil {
+		return
+	}
+	current.successes++
+	w.startLocked()
+	if !current.checking {
+		w.signalLocked()
 	}
 }
 
 func (w *queryWarmer) run(ctx context.Context) error {
 	w.mu.Lock()
 	current := w.current
-	if current != nil && !current.armed {
+	if current != nil && (!current.armed || current.checking) {
 		current = nil
+	}
+	var through uint64
+	if current != nil {
+		current.checking = true
+		through = current.successes
 	}
 	w.mu.Unlock()
 	if current == nil {
@@ -112,15 +195,25 @@ func (w *queryWarmer) run(ctx context.Context) error {
 	}
 	attempt, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	if endpoint, err := current.enc.Endpoint(attempt); err == nil {
-		if override, known := warmOllama(attempt, endpoint, current.model, current.key); known {
-			w.mu.Lock()
-			if w.current == current {
-				current.override = override
+	override, known := warmOllama(attempt, current.identity.endpoint, current.identity.model, current.identity.key)
+	w.mu.Lock()
+	if w.current == current {
+		current.checking = false
+		if known {
+			if override {
+				current.override = true
+				current.forcedAt = current.successes
+			} else if current.override && through > current.forcedAt && current.successes == through {
+				// A fresh embedding after the last explicit refresh proves
+				// the server's default retention is sufficient.
+				current.override = false
 			}
-			w.mu.Unlock()
+		}
+		if current.successes > through {
+			w.signalLocked()
 		}
 	}
+	w.mu.Unlock()
 	return nil
 }
 

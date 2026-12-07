@@ -835,6 +835,7 @@ func setupVectorServing(
 	warmCtx, stopWarm := context.WithCancel(ctx)
 	warmer := newQueryWarmer(warmCtx)
 	queryEncode := warmer.wrap(queryEnc, cfg.Vector.Embeddings)
+	encoders = warmer.wrapDocumentEncoders(encoders, cfg.Vector.Embeddings)
 	mgr := embeddingManager(ix, database, encoders, cfg, vector.MessageIndexSpec().Name, queryEnc.Endpoint)
 	recallMgr := embeddingManager(
 		recallIX, database, encoders, cfg, vector.RecallIndexSpec().Name, queryEnc.Endpoint,

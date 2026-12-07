@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/vector"
 )
 
 func TestWarmOllamaRetention(t *testing.T) {
@@ -92,7 +93,166 @@ func warmTestQuery(warmer *queryWarmer, endpoint string) func(context.Context, [
 	return warmer.wrap(vectorEncoder{
 		Endpoint: func(context.Context) (string, error) { return endpoint, nil },
 		Encode:   func(context.Context, []string) ([][]float32, error) { return [][]float32{{1}}, nil },
-	}, config.VectorEmbeddingsConfig{Model: "model-a", Servers: map[string]config.VectorEmbeddingsServerConfig{"local": {}}})
+	}, config.VectorEmbeddingsConfig{Model: "model-a", Servers: map[string]config.VectorEmbeddingsServerConfig{"local": {Endpoint: endpoint}}})
+}
+
+func TestQueryKeepWarmRechecksAfterOverlappingSearch(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		var mu sync.Mutex
+		var expiry time.Time
+		var probes, refreshes atomic.Int32
+		refreshStarted := make(chan struct{})
+		releaseRefresh := make(chan struct{})
+		var releaseOnce sync.Once
+		setWarmTransport(t, func(r *http.Request) (*http.Response, error) {
+			switch r.URL.Path {
+			case "/api/ps":
+				probes.Add(1)
+				mu.Lock()
+				current := expiry
+				mu.Unlock()
+				body := `{"models":[]}`
+				if !current.IsZero() {
+					body = fmt.Sprintf(`{"models":[{"name":"model-a","expires_at":%q}]}`, current.Format(time.RFC3339Nano))
+				}
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+			case "/api/embed":
+				var request map[string]string
+				require.NoError(t, json.UnmarshalRead(r.Body, &request))
+				mu.Lock()
+				expiry = time.Now().Add(time.Minute)
+				if request["keep_alive"] == "5m" {
+					expiry = time.Now().Add(5 * time.Minute)
+				}
+				mu.Unlock()
+				if request["keep_alive"] == "5m" && refreshes.Add(1) == 1 {
+					close(refreshStarted)
+					<-releaseRefresh
+				}
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{}`)), Header: make(http.Header)}, nil
+			default:
+				return nil, fmt.Errorf("unexpected warm request %s", r.URL.Path)
+			}
+		})
+		warmer := newQueryWarmer(ctx)
+		defer func() {
+			releaseOnce.Do(func() { close(releaseRefresh) })
+			cancel()
+			warmer.wait()
+		}()
+		query := warmer.wrap(vectorEncoder{
+			Endpoint: func(context.Context) (string, error) { return "http://127.0.0.1:11434/v1", nil },
+			Encode: func(context.Context, []string) ([][]float32, error) {
+				mu.Lock()
+				expiry = time.Now().Add(time.Minute)
+				mu.Unlock()
+				return [][]float32{{1}}, nil
+			},
+		}, config.VectorEmbeddingsConfig{Model: "model-a", Servers: map[string]config.VectorEmbeddingsServerConfig{"local": {Endpoint: "http://127.0.0.1:11434/v1"}}})
+		_, err := query(ctx, []string{"first"})
+		require.NoError(t, err)
+		<-refreshStarted
+		_, err = query(ctx, []string{"overlapping"})
+		require.NoError(t, err)
+		releaseOnce.Do(func() { close(releaseRefresh) })
+		synctest.Wait()
+		assert.GreaterOrEqual(t, probes.Load(), int32(4))
+
+		_, err = query(ctx, []string{"later"})
+		require.NoError(t, err)
+		synctest.Wait()
+		mu.Lock()
+		defer mu.Unlock()
+		assert.Greater(t, time.Until(expiry), 4*time.Minute)
+	})
+}
+
+func TestDocumentEmbeddingsRecheckQueryModelRetention(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		var mu sync.Mutex
+		var expiry time.Time
+		var probes atomic.Int32
+		setWarmTransport(t, func(r *http.Request) (*http.Response, error) {
+			if r.URL.Path == "/api/ps" {
+				probes.Add(1)
+				mu.Lock()
+				current := expiry
+				mu.Unlock()
+				body := `{"models":[]}`
+				if !current.IsZero() {
+					body = fmt.Sprintf(`{"models":[{"name":"model-a","expires_at":%q}]}`, current.Format(time.RFC3339Nano))
+				}
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+			}
+			var request map[string]string
+			require.NoError(t, json.UnmarshalRead(r.Body, &request))
+			mu.Lock()
+			expiry = time.Now().Add(time.Minute)
+			if request["keep_alive"] == "5m" {
+				expiry = time.Now().Add(5 * time.Minute)
+			}
+			mu.Unlock()
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{}`)), Header: make(http.Header)}, nil
+		})
+		warmer := newQueryWarmer(ctx)
+		defer func() { cancel(); warmer.wait() }()
+
+		cfg := config.VectorEmbeddingsConfig{
+			Model: "model-a", DefaultServer: "local",
+			Servers: map[string]config.VectorEmbeddingsServerConfig{
+				"local":  {Endpoint: "http://127.0.0.1:11434/v1"},
+				"remote": {Endpoint: "https://embeddings.example/v1"},
+			},
+		}
+		query := warmer.wrap(vectorEncoder{
+			Endpoint: func(context.Context) (string, error) { return "http://127.0.0.1:11434/v1", nil },
+			Encode: func(context.Context, []string) ([][]float32, error) {
+				mu.Lock()
+				expiry = time.Now().Add(time.Minute)
+				mu.Unlock()
+				return [][]float32{{1}}, nil
+			},
+		}, cfg)
+		localEncode := func(context.Context, []string) ([][]float32, error) {
+			mu.Lock()
+			expiry = time.Now().Add(time.Minute)
+			mu.Unlock()
+			return [][]float32{{1}}, nil
+		}
+		remoteEncode := func(context.Context, []string) ([][]float32, error) {
+			return [][]float32{{1}}, nil
+		}
+		encoders := warmer.wrapDocumentEncoders(vector.EncoderSet{
+			Default: "local",
+			ByName: map[string]vector.ManagedEncoder{
+				"local":  {Encode: localEncode},
+				"remote": {Encode: remoteEncode},
+			},
+		}, cfg)
+		_, err := encoders.ByName["local"].Encode(ctx, []string{"before search"})
+		require.NoError(t, err)
+		synctest.Wait()
+		assert.Zero(t, probes.Load())
+
+		_, err = query(ctx, []string{"query"})
+		require.NoError(t, err)
+		synctest.Wait()
+		initialProbes := probes.Load()
+		require.EqualValues(t, 2, initialProbes)
+
+		for range 2 { // message and recall managers share this encoder set
+			_, err = encoders.ByName["local"].Encode(ctx, []string{"document"})
+			require.NoError(t, err)
+			synctest.Wait()
+		}
+		assert.EqualValues(t, 6, probes.Load())
+		_, err = encoders.ByName["remote"].Encode(ctx, []string{"remote document"})
+		require.NoError(t, err)
+		synctest.Wait()
+		assert.EqualValues(t, 6, probes.Load())
+	})
 }
 
 func TestQueryKeepWarmAfterWait(t *testing.T) {
@@ -178,9 +338,13 @@ func TestQueryKeepWarmAfterLaterQuery(t *testing.T) {
 				mu.Unlock()
 				return [][]float32{{1}}, nil
 			},
-		}, config.VectorEmbeddingsConfig{Model: "model-a", Servers: map[string]config.VectorEmbeddingsServerConfig{"local": {}}})
+		}, config.VectorEmbeddingsConfig{Model: "model-a", Servers: map[string]config.VectorEmbeddingsServerConfig{"local": {Endpoint: "http://127.0.0.1:11434/v1"}}})
 		_, err := query(ctx, []string{"first"})
 		require.NoError(t, err)
+		synctest.Wait()
+		// A queued check sees the five-minute override from the first refresh.
+		// Keep the override until a later embedding proves the server default.
+		require.NoError(t, warmer.run(ctx))
 		synctest.Wait()
 		_, err = query(ctx, []string{"second"})
 		require.NoError(t, err)
@@ -332,7 +496,7 @@ func TestQueryKeepWarmLifecycle(t *testing.T) {
 				}
 				return [][]float32{{1}}, nil
 			},
-		}, config.VectorEmbeddingsConfig{Model: "model-a", Servers: map[string]config.VectorEmbeddingsServerConfig{"local": {}}})
+		}, config.VectorEmbeddingsConfig{Model: "model-a", Servers: map[string]config.VectorEmbeddingsServerConfig{"local": {Endpoint: "http://127.0.0.1:1111/v1"}}})
 		_, err := query(ctx, []string{"query"})
 		require.ErrorIs(t, err, context.Canceled)
 		time.Sleep(queryKeepWarmInterval)
