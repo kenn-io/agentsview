@@ -95,10 +95,18 @@ func pgHasSource(f db.ContentSearchFilter, src string) bool {
 	return slices.Contains(f.Sources, src)
 }
 
-// pgImageTextSearched mirrors SQLite: image text records neither a result
-// status nor, for result events, a tool name, so either filter drops it.
+// pgImageTextSearched mirrors SQLite: image text records no result status.
+// Tool filters apply through the owning call or event (pgFilteredImageText).
 func pgImageTextSearched(f db.ContentSearchFilter) bool {
-	return !f.FailedOnly && f.Tool == ""
+	return !f.FailedOnly
+}
+
+// pgFilteredImageText applies the tool filter to the call and event image
+// branches pgImageTextBranches returns.
+func pgFilteredImageText(f db.ContentSearchFilter, pb *paramBuilder, branches []string) []string {
+	branches[0] += pgToolCallFilter(f, pb)
+	branches[1] += pgToolEventFilter(f, pb)
+	return branches
 }
 
 // pgToolCallFilter narrows a branch over tool_calls aliased tc.
@@ -226,7 +234,7 @@ func (s *Store) searchContentSubstringPG(
 		branches = append(branches, pgToolResultEventsBranch(f, escapedPat, pb)+pgToolEventFilter(f, pb))
 		if pgImageTextSearched(f) {
 			predicate := fmt.Sprintf("it.text ILIKE '%%'||%s||'%%' ESCAPE E'\\\\'", pb.add("%"+escapedPat+"%"))
-			branches = append(branches, pgImageTextBranches(f, predicate, "snippet", "")...)
+			branches = append(branches, pgFilteredImageText(f, pb, pgImageTextBranches(f, predicate, "snippet", ""))...)
 		}
 	}
 	if len(branches) == 0 {
@@ -614,8 +622,8 @@ func (s *Store) pgRegexCandidateRows(
 		branches = append(branches,
 			pgToolResultEventsCandidateBranch(f, lit, pb)+pgToolEventFilter(f, pb))
 		if pgImageTextSearched(f) {
-			branches = append(branches, pgImageTextBranches(
-				f, pgPrefilterClause("it.text", lit, pb), "body", ", FALSE AS legacy_thinking")...)
+			branches = append(branches, pgFilteredImageText(f, pb, pgImageTextBranches(
+				f, pgPrefilterClause("it.text", lit, pb), "body", ", FALSE AS legacy_thinking"))...)
 		}
 	}
 	if len(branches) == 0 {

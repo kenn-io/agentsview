@@ -81,10 +81,10 @@ func imageTextResultBranches(f db.ContentSearchFilter, scopeWhere, callPredicate
 const toolCallWithoutEvents = `NOT (tc.tool_use_id <> '' AND (tc.session_id, tc.tool_use_id) IN (
 				SELECT session_id, tool_use_id FROM tool_result_events))`
 
-// chImageTextSearched mirrors SQLite: image text records neither a result
-// status nor, for result events, a tool name, so either filter drops it.
+// chImageTextSearched mirrors SQLite: image text records no result status.
+// Tool filters apply through the owning call or event.
 func chImageTextSearched(f db.ContentSearchFilter) bool {
-	return !f.FailedOnly && f.Tool == ""
+	return !f.FailedOnly
 }
 
 // chToolCallFilter narrows a branch over tool_calls aliased tc. Its argument
@@ -603,9 +603,11 @@ func (s *Store) collectContentSubstringPass(
 			args = append(args, eventArgs...)
 			if chImageTextSearched(f) {
 				args = append(args, scopeArgs...)
-				callImagePred := " AND " + contentSearchPredicate("it.text", f, &args)
+				callImagePred := " AND " + contentSearchPredicate("it.text", f, &args) + callSQL
+				args = append(args, callArgs...)
 				args = append(args, scopeArgs...)
-				eventImagePred := " AND " + contentSearchPredicate("it.text", f, &args)
+				eventImagePred := " AND " + contentSearchPredicate("it.text", f, &args) + eventSQL
+				args = append(args, eventArgs...)
 				branches = append(branches, imageTextResultBranches(f, scopeWhere, callImagePred, eventImagePred, "")...)
 			}
 		default:
@@ -815,10 +817,13 @@ func (s *Store) collectContentSource(
 				`+eventAnchorJoin+`
 				WHERE tre.session_id IN (SELECT id FROM sessions WHERE `+scopeWhere+`) AND `+db.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect())+eventFilter+eventSQL)
 		if chImageTextSearched(f) {
+			callSQL, callArgs := chToolCallFilter(f)
 			args = append(args, scopeArgs...)
-			callImageFilter := prefixFilter("it.text")
+			callImageFilter := prefixFilter("it.text") + callSQL
+			args = append(args, callArgs...)
 			args = append(args, scopeArgs...)
-			eventImageFilter := prefixFilter("it.text")
+			eventImageFilter := prefixFilter("it.text") + eventSQL
+			args = append(args, eventArgs...)
 			parts = append(parts, imageTextResultBranches(f, scopeWhere, callImageFilter, eventImageFilter, ", false AS legacy_thinking")...)
 		}
 		query = `SELECT session_id, project, agent, location, role,
