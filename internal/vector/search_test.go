@@ -185,11 +185,13 @@ func TestPreparedSearchBoundaryTie(t *testing.T) {
 	}
 	search, err := ix.PrepareSearch(ctx, fakeSearchEncoder(), "alpha")
 	require.NoError(t, err)
+	_, _, err = search(ctx, 1)
+	require.NoError(t, err)
 	got, gotExhausted, err := search(ctx, 2)
 	require.NoError(t, err)
 	require.Equal(t, want, got)
 	require.Equal(t, exhausted, gotExhausted)
-	require.Equal(t, []int{-2, 2}, scans)
+	require.Equal(t, []int{1, -2, 2}, scans)
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
 	_, _, err = search(canceled, 1)
@@ -263,12 +265,63 @@ func TestPreparedSearchWindowParity(t *testing.T) {
 				require.Equal(t, want[i], result{hits, exhausted})
 			}
 			if mutation == "clean" {
-				require.Equal(t, []int{-3, 4}, scans)
+				require.Equal(t, []int{1, -3, 4}, scans)
 			} else {
-				require.Equal(t, []int{-3, 1, 2, 3, 4}, scans)
+				require.Equal(t, []int{1, -3, 2, 3, 4}, scans)
 			}
 		})
 	}
+}
+
+func TestPreparedSearchInvalidatesWindowAfterRefresh(t *testing.T) {
+	ix := openTestIndex(t)
+	ix.windowWidth = 3
+	ctx := t.Context()
+	src := &fakeUnitSource{}
+	for i := range 6 {
+		src.rows = append(src.rows, fakeUnit{unit: userDoc("s1", fmt.Sprintf("u%d", i), i, fmt.Sprintf("doc-%d", i)), endedAt: "2024-01-01T00:00:00Z"})
+	}
+	enc := func(_ context.Context, texts []string) ([][]float32, error) {
+		out := make([][]float32, len(texts))
+		for i, text := range texts {
+			var n int
+			fmt.Sscanf(text, "doc-%d", &n)
+			out[i] = []float32{1, float32(n) / 4, 0}
+		}
+		return out, nil
+	}
+	_, err := ix.Build(ctx, src, enc, fakeGeneration("fake-model"), BuildOptions{})
+	require.NoError(t, err)
+	var scans []int
+	ix.onScan = func(limit int, wide bool) {
+		if wide {
+			scans = append(scans, -limit)
+		} else {
+			scans = append(scans, limit)
+		}
+	}
+	search, err := ix.PrepareSearch(ctx, enc, "doc-0")
+	require.NoError(t, err)
+	_, _, err = search(ctx, 1)
+	require.NoError(t, err)
+	_, _, err = search(ctx, 2)
+	require.NoError(t, err)
+	key := unitDocKey(src.rows[0].unit, map[string]int{})
+	_, err = ix.db.ExecContext(ctx, "UPDATE vector_messages SET content_hash = 'changed', content = 'changed' WHERE doc_key = ?", key)
+	require.NoError(t, err)
+	hits, exhausted, err := search(ctx, 3)
+	require.NoError(t, err)
+	require.Equal(t, []int{1, -3, 3}, scans)
+	active, _, err := ix.ActiveFingerprint(ctx)
+	require.NoError(t, err)
+	raw, err := ix.store.QueryGeneration(ctx, active, kitvec.Vector{1, 0, 0}, 3)
+	require.NoError(t, err)
+	require.Equal(t, len(raw) < 3, exhausted)
+	raw, err = kitvec.RollupByDocument(raw)
+	require.NoError(t, err)
+	want, err := ix.hydrateHits(ctx, raw)
+	require.NoError(t, err)
+	require.Equal(t, want, hits)
 }
 
 func TestSearchRejectsCandidateCountAboveEngineKMax(t *testing.T) {

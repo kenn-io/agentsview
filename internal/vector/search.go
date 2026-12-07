@@ -139,24 +139,49 @@ func (ix *Index) PrepareSearch(
 	}
 
 	var window sqlitevec.Window[string]
-	var windowErr error
-	windowFetched := false
+	var version int64
+	calls := 0
+	windowReady, fallback := false, false
+	// data_version is connection-local, so every check uses ix.changeDB.
 	return func(ctx context.Context, limit int) ([]Hit, bool, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, false, err
 		}
-		if !windowFetched && limit > 0 && limit <= ix.windowWidth {
+		calls++
+		if calls > 1 && !windowReady && !fallback && limit > 0 && limit <= ix.windowWidth {
+			var before int64
+			if err := ix.changeDB.QueryRowContext(ctx, "PRAGMA data_version").Scan(&before); err != nil {
+				return nil, false, fmt.Errorf("search: read vector version: %w", err)
+			}
 			if ix.onScan != nil {
 				ix.onScan(ix.windowWidth, true)
 			}
-			window, windowErr = ix.store.QueryGenerationWindow(ctx, active, queryVector, ix.windowWidth)
-			windowFetched = true
+			var err error
+			window, err = ix.store.QueryGenerationWindow(ctx, active, queryVector, ix.windowWidth)
+			if err != nil {
+				return nil, false, fmt.Errorf("search: %w", err)
+			}
+			if err := ix.changeDB.QueryRowContext(ctx, "PRAGMA data_version").Scan(&version); err != nil {
+				return nil, false, fmt.Errorf("search: read vector version: %w", err)
+			}
+			windowReady = before == version
+			fallback = !windowReady
 		}
-		if windowErr != nil && limit > 0 && limit <= ix.windowWidth {
-			return nil, false, fmt.Errorf("search: %w", windowErr)
+		if windowReady {
+			var current int64
+			if err := ix.changeDB.QueryRowContext(ctx, "PRAGMA data_version").Scan(&current); err != nil {
+				return nil, false, fmt.Errorf("search: read vector version: %w", err)
+			}
+			if current != version {
+				windowReady, fallback = false, true
+			}
 		}
 		hits, ok := windowPrefix(window, limit, ix.windowWidth)
+		ok = ok && windowReady
 		if !ok {
+			if windowReady {
+				windowReady, fallback = false, true
+			}
 			if ix.onScan != nil {
 				ix.onScan(limit, false)
 			}
