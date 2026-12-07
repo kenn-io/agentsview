@@ -129,6 +129,38 @@ func TestPushDeferredIndexesBusyLock(t *testing.T) {
 	checkDeferredIndexes(t, f, true)
 }
 
+func TestPushExistingSchemaMissingIndexRestrictedWriter(t *testing.T) {
+	server, _ := testPGServer(t)
+	if server.cockroach {
+		t.Skip("PostgreSQL roles required")
+	}
+	f, pgURL := newDeferredPushFixture(t)
+	require.NoError(t, EnsureSchema(t.Context(), f.pg, f.schema))
+	_, err := f.pg.ExecContext(t.Context(), `DROP INDEX idx_messages_thinking_trgm`)
+	require.NoError(t, err)
+	const role = "agentsview_existing_schema_writer"
+	_, err = f.pg.ExecContext(t.Context(), `CREATE ROLE `+role+` LOGIN PASSWORD 'test-password'`)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, err := f.pg.ExecContext(context.WithoutCancel(t.Context()), `DROP OWNED BY `+role+`; DROP ROLE `+role)
+		assert.NoError(t, err)
+	})
+	_, err = f.pg.ExecContext(t.Context(), `GRANT USAGE ON SCHEMA `+f.schema+` TO `+role+`; GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA `+f.schema+` TO `+role+`; GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA `+f.schema+` TO `+role)
+	require.NoError(t, err)
+	parsed, err := url.Parse(pgURL)
+	require.NoError(t, err)
+	parsed.User = url.UserPassword(role, "test-password")
+	writer, err := Open(t.Context(), parsed.String(), f.schema, true)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = writer.Close() })
+	s := f.sync()
+	s.schemaDone = false
+	s.pg = writer
+	_, err = s.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	assert.Len(t, f.sessionIDs(t), 3)
+}
+
 func TestPushDeferredIndexesRestrictedWriter(t *testing.T) {
 	server, _ := testPGServer(t)
 	if server.cockroach {
@@ -167,9 +199,7 @@ func TestPushDeferredIndexesRestrictedWriter(t *testing.T) {
 	require.NoError(t, f.pg.QueryRowContext(t.Context(), `SELECT count(*) FROM retained_commit_links WHERE session_id = $1`, "retained").Scan(&retained))
 	assert.Equal(t, 1, retained)
 	checkDeferredIndexes(t, f, false)
-	result, err = f.sync().Push(t.Context(), false, nil)
-	require.NoError(t, err)
-	assert.Zero(t, result.SessionsPushed)
+	require.NoError(t, createServeTrigramIndexesPG(t.Context(), f.pg, f.schema))
 	checkDeferredIndexes(t, f, true)
 }
 

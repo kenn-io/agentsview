@@ -1165,15 +1165,24 @@ func migrateAccountUsageCountersPG(ctx context.Context, db pgProjectIdentityExec
 func EnsureSchema(
 	ctx context.Context, db *sql.DB, schema string,
 ) error {
-	_, err := ensureSchemaPG(ctx, db, schema, false)
+	_, err := ensureSchemaPG(ctx, db, schema, nil)
 	return err
+}
+
+func deferContentIndexesPG(ctx context.Context, db *sql.DB) (bool, error) {
+	version, err := sessionVersionColumnPG(ctx, db)
+	if err != nil || version == "crdb_internal_mvcc_timestamp" {
+		return false, err
+	}
+	hasRows, err := pgTableHasRows(ctx, db, "messages")
+	return !hasRows, err
 }
 
 // ensureSchemaPG is EnsureSchema that also reports whether every optional
 // setup step succeeded. A step that failed, for example for lack of a
 // privilege, may succeed on a later push.
 func ensureSchemaPG(
-	ctx context.Context, db *sql.DB, schema string, deferContentIndexes bool,
+	ctx context.Context, db *sql.DB, schema string, deferred *bool,
 ) (optional bool, err error) {
 	start := time.Now()
 	optional = true
@@ -1322,21 +1331,13 @@ func ensureSchemaPG(
 		time.Since(step).Round(time.Millisecond),
 	)
 	step = time.Now()
-	deferIndexes := false
-	if deferContentIndexes {
-		version, err := sessionVersionColumnPG(ctx, db)
+	if deferred != nil {
+		*deferred, err = deferContentIndexesPG(ctx, db)
 		if err != nil {
 			return false, err
 		}
-		if version != "crdb_internal_mvcc_timestamp" {
-			hasRows, err := pgTableHasRows(ctx, db, "messages")
-			if err != nil {
-				return false, err
-			}
-			deferIndexes = !hasRows
-		}
 	}
-	if !deferIndexes {
+	if deferred == nil || !*deferred {
 		if err := createContentSearchIndexesPG(ctx, db); err != nil {
 			optional = false
 			log.Printf("pg schema: content search indexes unavailable, search will scan: %v", err)

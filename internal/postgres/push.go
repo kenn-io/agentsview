@@ -120,13 +120,24 @@ func (s *Sync) restoreContentSearchIndexes(ctx context.Context) error {
 		}
 	}
 	if errors.Is(err, errPGTrgmUnavailable) {
-		log.Printf("pg push: content search will scan; retry the push or restart pg serve to build indexes: %v", err)
+		log.Printf("pg push: content search will scan; restart pg serve to build indexes: %v", err)
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("building content search indexes (run pg push or pg serve as the schema owner): %w", err)
+		return fmt.Errorf("building content search indexes (run pg serve as the schema owner): %w", err)
 	}
 	return nil
+}
+
+func (s *Sync) restoreDeferredContentIndexes(ctx context.Context) error {
+	if !s.deferredContentIndexes {
+		return nil
+	}
+	err := s.restoreContentSearchIndexes(ctx)
+	if err == nil {
+		s.deferredContentIndexes = false
+	}
+	return err
 }
 
 // Push syncs local sessions and messages to PostgreSQL.
@@ -828,7 +839,7 @@ func (s *Sync) pushWithOptions(
 		if err != nil {
 			return result, err
 		}
-		indexErr := s.restoreContentSearchIndexes(ctx)
+		indexErr := s.restoreDeferredContentIndexes(ctx)
 		if err := run.complete(ctx, result.Errors); err != nil {
 			return result, errors.Join(indexErr, err)
 		}
@@ -984,7 +995,7 @@ func (s *Sync) pushWithOptions(
 	if err != nil {
 		return result, err
 	}
-	indexErr := s.restoreContentSearchIndexes(ctx)
+	indexErr := s.restoreDeferredContentIndexes(ctx)
 	if err := run.complete(ctx, result.Errors); err != nil {
 		return result, errors.Join(indexErr, err)
 	}
