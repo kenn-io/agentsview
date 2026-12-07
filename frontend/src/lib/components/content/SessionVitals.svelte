@@ -879,10 +879,6 @@
   }
 
   .context-row {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) 26px;
-    align-items: center;
-    gap: 4px;
     min-width: 0;
   }
 
