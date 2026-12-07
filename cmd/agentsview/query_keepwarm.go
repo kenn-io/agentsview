@@ -186,12 +186,18 @@ func (w *queryWarmer) run(ctx context.Context) error {
 		return nil
 	}
 	identity := current.identity
-	lastTouch := current.lastTouch
 	w.mu.Unlock()
 
 	attempt, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	short, known, refreshed := warmOllama(attempt, identity.endpoint, identity.model, identity.key, lastTouch)
+	short, known, refreshed := warmOllama(attempt, identity.endpoint, identity.model, identity.key, func() (time.Time, bool) {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		if w.current != current || current.identity != identity || w.stopped {
+			return time.Time{}, false
+		}
+		return current.lastTouch, true
+	})
 	w.mu.Lock()
 	if known && w.current == current && current.identity == identity {
 		current.checked = true
@@ -208,7 +214,7 @@ var ollamaWarmClient = &http.Client{}
 
 // warmOllama leaves a short or absent model alone after an embedding. On a
 // later tick it refreshes a loaded model using the server's own retention.
-func warmOllama(ctx context.Context, endpoint, model, key string, lastTouch time.Time) (bool, bool, time.Time) {
+func warmOllama(ctx context.Context, endpoint, model, key string, lastTouch func() (time.Time, bool)) (bool, bool, time.Time) {
 	u, err := url.Parse(endpoint)
 	if err != nil || !isLoopbackHost(u.Hostname()) || !strings.HasSuffix(strings.TrimSuffix(u.Path, "/"), "/v1") {
 		return false, false, time.Time{}
@@ -220,10 +226,14 @@ func warmOllama(ctx context.Context, endpoint, model, key string, lastTouch time
 	if !ok {
 		return false, false, time.Time{}
 	}
+	touched, current := lastTouch()
+	if !current {
+		return false, false, time.Time{}
+	}
 	if expiry == nil {
 		return true, true, time.Time{}
 	}
-	if !expiry.IsZero() && expiry.Sub(lastTouch) < 5*time.Minute {
+	if !expiry.IsZero() && expiry.Sub(touched) < 5*time.Minute {
 		return true, true, time.Time{}
 	}
 	if expiry.IsZero() || time.Until(*expiry) > queryKeepWarmInterval+30*time.Second {
