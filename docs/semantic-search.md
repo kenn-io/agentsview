@@ -588,9 +588,10 @@ Ollama model right away. If the observed retention is at least four minutes and
 checks every four minutes after that. If an embedding finishes during a check,
 AgentsView keeps the previous classification and checks again later. If a check
 finds shorter retention, including `OLLAMA_KEEP_ALIVE=0s`, AgentsView leaves the setting
-unchanged and skips warm requests. Each later successful query triggers another
-check. At Ollama's default five minutes, AgentsView refreshes the loaded model
-before it expires without sending its own `keep_alive`, so the model unloads within five minutes
+unchanged and skips warm requests. While retention is classified as short, each
+later successful query triggers another check. At Ollama's default five minutes,
+AgentsView refreshes the loaded model before it expires without sending its own
+`keep_alive`, so the model unloads within five minutes
 after AgentsView exits. A longer setting stays in effect. After AgentsView
 restarts, another successful query starts the checks again.
 
