@@ -83,6 +83,11 @@ func TestQueryKeepWarmLifecycle(t *testing.T) {
 		t.Cleanup(func() { ollamaWarmClient = original })
 		var mu sync.Mutex
 		var calls []string
+		snapshot := func() []string {
+			mu.Lock()
+			defer mu.Unlock()
+			return append([]string(nil), calls...)
+		}
 		ollamaWarmClient = &http.Client{Transport: warmTestTransport(func(r *http.Request) (*http.Response, error) {
 			mu.Lock()
 			calls = append(calls, r.URL.Host)
@@ -100,33 +105,33 @@ func TestQueryKeepWarmLifecycle(t *testing.T) {
 		query := makeQuery("http://127.0.0.1:1111/v1")
 		time.Sleep(queryKeepWarmInterval)
 		synctest.Wait()
-		assert.Empty(t, calls)
+		assert.Empty(t, snapshot())
 		_, err := query(ctx, []string{"query"})
 		require.NoError(t, err)
 		synctest.Wait()
-		assert.Equal(t, []string{"127.0.0.1:1111"}, calls)
+		assert.Equal(t, []string{"127.0.0.1:1111"}, snapshot())
 		for range 5 {
 			_, err = query(ctx, []string{"query"})
 			require.NoError(t, err)
 		}
 		synctest.Wait()
-		assert.Len(t, calls, 1)
+		assert.Len(t, snapshot(), 1)
 		time.Sleep(queryKeepWarmInterval)
 		synctest.Wait()
-		assert.Len(t, calls, 2)
+		assert.Len(t, snapshot(), 2)
 		query2 := makeQuery("http://127.0.0.1:2222/v1")
 		_, err = query2(ctx, []string{"query"})
 		require.NoError(t, err)
 		synctest.Wait()
-		assert.Equal(t, "127.0.0.1:2222", calls[len(calls)-1])
+		assert.Equal(t, []string{"127.0.0.1:1111", "127.0.0.1:1111", "127.0.0.1:2222"}, snapshot())
 		time.Sleep(queryKeepWarmInterval)
 		synctest.Wait()
-		assert.Equal(t, []string{"127.0.0.1:1111", "127.0.0.1:1111", "127.0.0.1:2222", "127.0.0.1:2222"}, calls)
+		assert.Equal(t, []string{"127.0.0.1:1111", "127.0.0.1:1111", "127.0.0.1:2222", "127.0.0.1:2222"}, snapshot())
 		cancel()
 		synctest.Wait()
 		time.Sleep(queryKeepWarmInterval)
 		synctest.Wait()
-		assert.Len(t, calls, 4)
+		assert.Len(t, snapshot(), 4)
 	})
 }
 
