@@ -199,7 +199,7 @@ enabled = true`;
     <span class="setup-text">{m.command_palette_semantic_setup_build_step()}</span>
     <CopyCommand
       command={BUILD_COMMAND}
-      ariaLabel={m.command_palette_semantic_copy_command({ command: BUILD_COMMAND })}
+      ariaLabel={m.common_copy_command({ command: BUILD_COMMAND })}
       copiedLabel={m.command_palette_semantic_copied()}
       failedLabel={m.common_copy_failed()}
     />

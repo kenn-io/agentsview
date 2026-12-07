@@ -58,6 +58,58 @@ test.describe("mobile search", () => {
   });
 });
 
+// The ID box, with its copy icon showing, must stay clear of the result's
+// date in every state that shows the icon.
+async function idOverlapsDate(page: Page): Promise<number> {
+  const row = page.locator(".palette-row").first();
+  await expect(row.locator(".item-date")).toBeVisible();
+  return row.evaluate((el) => {
+    const date = el.querySelector(".item-date")!.getBoundingClientRect();
+    const id = el.querySelector(".item-id .kit-copy-value")!.getBoundingClientRect();
+    const vertical = Math.min(date.bottom, id.bottom) - Math.max(date.top, id.top);
+    if (vertical <= 0) return 0;
+    return Math.max(0, Math.min(date.right, id.right) - Math.max(date.left, id.left));
+  });
+}
+
+const datedResult = {
+  ...searchResults[0],
+  session_id: "0123456789abcdef",
+  project: "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm",
+  session_ended_at: "2024-01-15T06:00:00Z",
+};
+
+test.describe("search result ID on touch screens", () => {
+  test.use({ timezoneId: "UTC", hasTouch: true, isMobile: true });
+
+  for (const width of [320, 390]) {
+    test(`leaves the date uncovered at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.addInitScript(() => localStorage.setItem("agentsview-always-show-year", "true"));
+      await page.route("**/api/v1/search?**", (route) =>
+        route.fulfill({ json: { results: [datedResult] } }),
+      );
+      await page.goto("/usage");
+      await openSearch(page, "first");
+      await expect(page.locator(".item-id .kit-copy-value__icon").first()).toBeVisible();
+      expect(await idOverlapsDate(page)).toBe(0);
+    });
+  }
+});
+
+test("a keyboard-selected result ID leaves the date uncovered", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("agentsview-always-show-year", "true"));
+  await page.route("**/api/v1/search?**", (route) =>
+    route.fulfill({ json: { results: [datedResult] } }),
+  );
+  await page.goto("/usage");
+  await openSearch(page, "first");
+  await expect(page.locator(".palette-row")).toHaveCount(1);
+  await page.keyboard.press("ArrowRight");
+  await expect(page.locator(".item-id.active .kit-copy-value__icon")).toBeVisible();
+  expect(await idOverlapsDate(page)).toBe(0);
+});
+
 for (const theme of ["light", "dark"] as const) {
   test(`search filters share one enabled field style in ${theme}`, async ({ page }) => {
     await page.addInitScript((t) => localStorage.setItem("theme", t), theme);

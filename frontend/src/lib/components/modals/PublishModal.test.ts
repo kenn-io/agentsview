@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { mount, tick, unmount } from "svelte";
 import { ui } from "../../stores/ui.svelte.js";
+import { m } from "../../i18n/index.js";
 // @ts-ignore
 import PublishModal from "./PublishModal.svelte";
 
@@ -117,6 +118,40 @@ describe("PublishModal", () => {
     await flushAsync();
     expect(document.querySelector(".modal-error-text")?.textContent).toBe("Publish failed");
     expect(reportErrorShown).toHaveBeenCalledExactlyOnceWith("export");
+  });
+
+  it("reports a failed copy for only the chosen published URL", async () => {
+    vi.stubGlobal("navigator", {
+      clipboard: { writeText: vi.fn().mockRejectedValue(new Error("denied")) },
+    });
+    const execDescriptor = Object.getOwnPropertyDescriptor(document, "execCommand");
+    Object.defineProperty(document, "execCommand", {
+      configurable: true,
+      value: vi.fn().mockReturnValue(false),
+    });
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+      if (execDescriptor) Object.defineProperty(document, "execCommand", execDescriptor);
+      else Reflect.deleteProperty(document, "execCommand");
+    });
+    ui.activeModal = "publish";
+    component = mount(PublishModal, { target: document.body });
+    services.resolveConfig({ configured: true });
+    await flushAsync();
+
+    const gistUrl = "https://gist.github.com/session";
+    const gistCopy = document.querySelector<HTMLButtonElement>(
+      `button[aria-label="${m.publish_copy_url({ label: m.publish_gist_url(), url: gistUrl })}"]`,
+    );
+    expect(gistCopy).not.toBeNull();
+    gistCopy!.click();
+    await vi.waitFor(() =>
+      expect(gistCopy!.closest(".url-field")!.querySelector('[role="status"]')?.textContent).toBe(
+        "Couldn't copy",
+      ),
+    );
+    const viewStatus = document.querySelectorAll(".url-field")[0]!.querySelector('[role="status"]');
+    expect(viewStatus?.textContent).toBe("");
   });
 
   it.each([

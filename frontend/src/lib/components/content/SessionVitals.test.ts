@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { reportErrorShown } from "../../utils/telemetry.js";
 vi.mock("../../utils/telemetry.js", () => ({ reportErrorShown: vi.fn() }));
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { mount, tick, unmount } from "svelte";
 import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
 import type { Session } from "../../api/types/core.js";
@@ -421,13 +421,15 @@ describe("SessionVitals", () => {
     expect(rows[0]?.querySelector(".context-label")?.textContent?.trim()).toBe(
       m.session_vitals_repository(),
     );
-    expect(rows[0]?.querySelector(".context-value")?.textContent?.trim()).toBe(
+    expect(rows[0]?.querySelector(".kit-copy-value__value")?.textContent?.trim()).toBe(
       traceSession.project,
     );
     expect(rows[1]?.querySelector(".context-label")?.textContent?.trim()).toBe(
       m.session_vitals_worktree(),
     );
-    expect(rows[1]?.querySelector(".context-value")?.textContent?.trim()).toBe(traceSession.cwd);
+    expect(rows[1]?.querySelector(".kit-copy-value__value")?.textContent?.trim()).toBe(
+      traceSession.cwd,
+    );
     expect(document.querySelector('[title="agentsview"]')).not.toBeNull();
   });
 
@@ -473,24 +475,6 @@ describe("SessionVitals", () => {
     }
   });
 
-  it("reveals the full worktree path in a tooltip", async () => {
-    component = mount(SessionVitals, {
-      target: document.body,
-      props: { sessionId: traceSession.id, session: traceSession },
-    });
-    await tick();
-    await tick();
-
-    const worktreeValue = document.querySelector<HTMLElement>(".context-value--path");
-    expect(worktreeValue).not.toBeNull();
-
-    const trigger = worktreeValue!.closest<HTMLElement>(".kit-tooltip-trigger");
-    expect(trigger).not.toBeNull();
-    await fireEvent.mouseEnter(trigger!);
-
-    expect((await screen.findByRole("tooltip")).textContent?.trim()).toBe(traceSession.cwd);
-  });
-
   it("keeps trace context visible when timing fails to load", async () => {
     mocks.fetchSessionTiming.mockRejectedValueOnce(new Error("timing unavailable"));
     component = mount(SessionVitals, {
@@ -508,7 +492,44 @@ describe("SessionVitals", () => {
     expect(reportErrorShown).toHaveBeenCalledExactlyOnceWith("session");
   });
 
-  it("copies repository and worktree values from hover controls", async () => {
+  it("reports a failed copy for only the chosen trace context value", async () => {
+    vi.stubGlobal("navigator", {
+      clipboard: { writeText: vi.fn().mockRejectedValue(new Error("denied")) },
+    });
+    const execDescriptor = Object.getOwnPropertyDescriptor(document, "execCommand");
+    Object.defineProperty(document, "execCommand", {
+      configurable: true,
+      value: vi.fn().mockReturnValue(false),
+    });
+    onTestFinished(() => {
+      if (execDescriptor) Object.defineProperty(document, "execCommand", execDescriptor);
+      else Reflect.deleteProperty(document, "execCommand");
+    });
+    component = mount(SessionVitals, {
+      target: document.body,
+      props: { sessionId: traceSession.id, session: traceSession },
+    });
+    await tick();
+    await tick();
+
+    const worktreeCopy = screen.getByRole("button", {
+      name: m.session_vitals_copy_worktree({ value: traceSession.cwd! }),
+    });
+    worktreeCopy.click();
+    await vi.waitFor(() =>
+      expect(
+        worktreeCopy.closest(".context-row")!.querySelector('[role="status"]')?.textContent,
+      ).toBe("Couldn't copy"),
+    );
+    const repositoryCopy = screen.getByRole("button", {
+      name: m.session_vitals_copy_repository({ value: traceSession.project }),
+    });
+    expect(
+      repositoryCopy.closest(".context-row")!.querySelector('[role="status"]')?.textContent,
+    ).toBe("");
+  });
+
+  it("copies the full repository and worktree values", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     vi.stubGlobal("navigator", { clipboard: { writeText } });
     component = mount(SessionVitals, {
@@ -518,24 +539,16 @@ describe("SessionVitals", () => {
     await tick();
     await tick();
 
-    const repositoryCopy = document.querySelector<HTMLButtonElement>(
-      `button[aria-label="${m.session_vitals_copy_repository()}"]`,
-    );
-    const worktreeCopy = document.querySelector<HTMLButtonElement>(
-      `button[aria-label="${m.session_vitals_copy_worktree()}"]`,
-    );
-    expect(repositoryCopy).not.toBeNull();
-    expect(worktreeCopy).not.toBeNull();
-    expect(repositoryCopy?.classList).toContain("kit-copy-btn--reveal");
-    expect(worktreeCopy?.classList).toContain("kit-copy-btn--reveal");
-
-    repositoryCopy!.click();
-    await Promise.resolve();
-    expect(writeText).toHaveBeenNthCalledWith(1, traceSession.project);
-
-    worktreeCopy!.click();
-    await Promise.resolve();
-    expect(writeText).toHaveBeenNthCalledWith(2, traceSession.cwd);
+    screen
+      .getByRole("button", {
+        name: m.session_vitals_copy_repository({ value: traceSession.project }),
+      })
+      .click();
+    await vi.waitFor(() => expect(writeText).toHaveBeenNthCalledWith(1, traceSession.project));
+    screen
+      .getByRole("button", { name: m.session_vitals_copy_worktree({ value: traceSession.cwd! }) })
+      .click();
+    await vi.waitFor(() => expect(writeText).toHaveBeenNthCalledWith(2, traceSession.cwd));
   });
 
   it("shows distilled recall and jumps to its transcript evidence", async () => {

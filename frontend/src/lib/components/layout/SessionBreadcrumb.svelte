@@ -784,11 +784,10 @@
   }
 
   /* kit-ui's CopyValue shows the first eight characters and copies the
-     whole ID; the negative block margin keeps the header row's height. */
+     whole ID. */
   .session-id {
     display: inline-flex;
     flex-shrink: 0;
-    margin-block: -1px -5px;
   }
 
   .session-id :global(.kit-copy-value__value) {

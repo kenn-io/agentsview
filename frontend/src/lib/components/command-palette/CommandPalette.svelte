@@ -673,7 +673,9 @@
      scroll-padding keeps keyboard selection out of it. */
   .palette-results {
     --palette-fade: 28px;
-    --palette-id-width: 72px;
+    /* The eight-character ID box with its copy icon showing (touch screens
+       and the keyboard-selected cell). */
+    --palette-id-width: 90px;
     overflow-y: auto;
     flex: 1;
     padding: 4px 0 var(--palette-fade);

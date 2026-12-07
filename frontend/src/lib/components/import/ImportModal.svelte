@@ -578,7 +578,7 @@
             {/if}
             {#if !activeHost && (chromeState === "extension-update" || chromeState === "disconnected")}
               <p class="hint">{m.import_sync_terminal()}</p>
-              <CopyCommand command="agentsview source chrome setup" ariaLabel={m.import_sync_copy_command({ command: "agentsview source chrome setup" })} copiedLabel={m.common_copied()} failedLabel={m.common_copy_failed()} />
+              <CopyCommand command="agentsview source chrome setup" ariaLabel={m.common_copy_command({ command: "agentsview source chrome setup" })} copiedLabel={m.common_copied()} failedLabel={m.common_copy_failed()} />
               <p class="hint">
                 {chromeState === "extension-update" ? m.import_sync_reload_extension({ url: "chrome://extensions" }) : m.import_sync_setup_load({ url: "chrome://extensions" })}
               </p>
