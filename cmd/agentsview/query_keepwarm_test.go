@@ -439,15 +439,14 @@ func TestQueryKeepWarmDiscoversAutomaticServer(t *testing.T) {
 func TestQueryKeepWarmRetriesFailedInitialProbe(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
-		var probes, posts int
+		var probes, posts atomic.Int32
 		expiry := time.Now().Add(5 * time.Minute)
 		setWarmTransport(t, func(r *http.Request) (*http.Response, error) {
 			if r.URL.Path == "/api/embed" {
-				posts++
+				posts.Add(1)
 				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{}`)), Header: make(http.Header)}, nil
 			}
-			probes++
-			if probes == 1 {
+			if probes.Add(1) == 1 {
 				return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: io.NopCloser(strings.NewReader(`{}`)), Header: make(http.Header)}, nil
 			}
 			body := fmt.Sprintf(`{"models":[{"name":"model-a","expires_at":%q}]}`, expiry.Format(time.RFC3339Nano))
@@ -459,11 +458,11 @@ func TestQueryKeepWarmRetriesFailedInitialProbe(t *testing.T) {
 		_, err := query(ctx, []string{"query"})
 		require.NoError(t, err)
 		synctest.Wait()
-		require.Equal(t, 1, probes)
+		require.EqualValues(t, 1, probes.Load())
 		time.Sleep(queryKeepWarmInterval)
 		synctest.Wait()
-		assert.Equal(t, 2, probes)
-		assert.Equal(t, 1, posts)
+		assert.EqualValues(t, 2, probes.Load())
+		assert.EqualValues(t, 1, posts.Load())
 	})
 }
 
