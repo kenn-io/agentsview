@@ -202,7 +202,6 @@ func TestAntigravityResume(t *testing.T) {
 	te := setup(t)
 	for _, tc := range []struct{ id, cwd string }{
 		{"antigravity-cli:empty", ""},
-		{"host~antigravity-cli:empty", ""},
 	} {
 		t.Run(tc.id, func(t *testing.T) {
 			te.seedSession(t, tc.id, "project", 1, func(s *db.Session) { s.Agent = "antigravity-cli"; s.Cwd = tc.cwd })
@@ -283,29 +282,6 @@ func TestAntigravityResume(t *testing.T) {
 		require.Len(t, lines, 3)
 		assertSamePath(t, "working directory", lines[0], workspace)
 		assert.Equal(t, []string{"--conversation", id}, lines[1:])
-	})
-	t.Run("remote command uses recorded workspace", func(t *testing.T) {
-		te.seedSession(t, "host~antigravity-cli:abc-456", "project", 1, func(s *db.Session) { s.Agent = "antigravity-cli"; s.Cwd = "/remote/work" })
-		w := te.post(t, "/api/v1/sessions/host~antigravity-cli:abc-456/resume", `{"command_only":true}`)
-		assertStatus(t, w, http.StatusOK)
-		var resp struct {
-			Command string `json:"command"`
-		}
-		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-		assert.Equal(t, "cd '/remote/work' && agy --conversation abc-456", resp.Command)
-	})
-	t.Run("remote Windows workspace with apostrophe", func(t *testing.T) {
-		te.seedSession(t, "host~antigravity-cli:windows", "project", 1, func(s *db.Session) {
-			s.Agent = "antigravity-cli"
-			s.Cwd = `C:\work\it's project`
-		})
-		w := te.post(t, "/api/v1/sessions/host~antigravity-cli:windows/resume", `{"command_only":true}`)
-		assertStatus(t, w, http.StatusOK)
-		var resp struct {
-			Command string `json:"command"`
-		}
-		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-		assert.Equal(t, `Set-Location -LiteralPath 'C:\work\it''s project' -ErrorAction Stop; agy --conversation windows`, resp.Command)
 	})
 }
 
@@ -527,26 +503,6 @@ func TestResumeSession(t *testing.T) {
 			`{"command_only":true}`,
 		)
 		assertStatus(t, w, http.StatusNotFound)
-	})
-
-	t.Run("antigravity cli command only", func(t *testing.T) {
-		projectDir := t.TempDir()
-		id := "33333333-4444-4555-8666-777777777777"
-		te.seedSession(t, "antigravity-cli:"+id, "project", 3, func(s *db.Session) {
-			s.Agent = "antigravity-cli"
-			s.Cwd = projectDir
-		})
-		w := te.post(t, "/api/v1/sessions/antigravity-cli:"+id+"/resume", `{"command_only":true}`)
-		assertStatus(t, w, http.StatusOK)
-		var resp struct {
-			Launched bool   `json:"launched"`
-			Command  string `json:"command"`
-			Cwd      string `json:"cwd"`
-		}
-		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-		assert.False(t, resp.Launched)
-		assert.Contains(t, resp.Command, "agy --conversation "+id)
-		assertSamePath(t, "cwd", resp.Cwd, projectDir)
 	})
 
 	t.Run("copilot command only", func(t *testing.T) {

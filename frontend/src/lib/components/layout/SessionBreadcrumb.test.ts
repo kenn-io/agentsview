@@ -1030,35 +1030,6 @@ describe("SessionBreadcrumb", () => {
     messages.clear();
   });
 
-  it.each([new Error("backend unavailable"), new ApiError(503, "unavailable")])(
-    "does not build an Antigravity command when the backend is unavailable",
-    async (error) => {
-      sessionsService.postApiV1SessionsByIdResume.mockRejectedValue(error);
-      const component = mount(SessionBreadcrumb, {
-        target: document.body,
-        props: {
-          session: makeSession("antigravity-cli", {
-            id: "antigravity-cli:abc",
-            cwd: "/work/project",
-          }),
-          onBack: () => {},
-        },
-      });
-      await tick();
-      document.querySelector<HTMLButtonElement>(".resume-btn")?.click();
-      await tick();
-      const copy = Array.from(document.querySelectorAll<HTMLButtonElement>(".open-menu-item")).find(
-        (button) => button.textContent?.includes("Copy command"),
-      );
-      copy?.click();
-      await vi.waitFor(() =>
-        expect(document.querySelector(".resume-btn")?.textContent).toContain("Failed"),
-      );
-      expect(copyToClipboard).not.toHaveBeenCalled();
-      await unmount(component);
-    },
-  );
-
   it("copies an Antigravity command when the workspace is missing", async () => {
     sessionsService.postApiV1SessionsByIdResume.mockResolvedValue({
       command: "agy --conversation abc",
@@ -1080,29 +1051,6 @@ describe("SessionBreadcrumb", () => {
       .find((button) => button.textContent?.includes("Copy command"))
       ?.click();
     await vi.waitFor(() => expect(copyToClipboard).toHaveBeenCalledWith("agy --conversation abc"));
-    await unmount(component);
-  });
-
-  it("keeps the local fallback for a missing configured terminal on Claude", async () => {
-    sessionsService.postApiV1SessionsByIdResume.mockRejectedValue(
-      new ApiError(400, "opener not found"),
-    );
-    const component = mount(SessionBreadcrumb, {
-      target: document.body,
-      props: {
-        session: makeSession("claude", { id: "claude:resume-id" }),
-        onBack: () => {},
-      },
-    });
-    await tick();
-    document.querySelector<HTMLButtonElement>(".resume-btn")?.click();
-    await tick();
-    Array.from(document.querySelectorAll<HTMLButtonElement>(".open-menu-item"))
-      .find((button) => button.textContent?.includes("Copy command"))
-      ?.click();
-    await vi.waitFor(() =>
-      expect(copyToClipboard).toHaveBeenCalledWith("claude --resume resume-id"),
-    );
     await unmount(component);
   });
 

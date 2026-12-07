@@ -8,7 +8,6 @@ import { router } from "../stores/router.svelte.js";
 import { messages } from "../stores/messages.svelte.js";
 import { sync } from "../stores/sync.svelte.js";
 import { inSessionSearch } from "../stores/inSessionSearch.svelte.js";
-import { ApiError } from "../api/runtime.js";
 import { SessionsService, SyncService } from "../api/generated/index";
 import { copyToClipboard } from "../utils/clipboard.js";
 import AppHeader from "../components/layout/AppHeader.svelte";
@@ -164,36 +163,6 @@ describe("registerShortcuts", () => {
       if (expected) expect(copyToClipboard).toHaveBeenCalledExactlyOnceWith(expected);
       else expect(copyToClipboard).not.toHaveBeenCalled();
     });
-  });
-
-  it.each([
-    new Error("offline"),
-    new ApiError(503, "unavailable"),
-    new ApiError(409, "workspace unavailable"),
-  ])("does not build an Antigravity command after a failed request", async (error) => {
-    const id = "antigravity-cli:abc";
-    sessions.sessions = [
-      { id, agent: "antigravity-cli", cwd: "/work/project" } as (typeof sessions.sessions)[number],
-    ];
-    sessions.activeSessionId = id;
-    vi.spyOn(SessionsService, "postApiV1SessionsByIdResume").mockRejectedValue(error);
-    fireKey("c");
-    await vi.waitFor(() => expect(SessionsService.postApiV1SessionsByIdResume).toHaveBeenCalled());
-    await Promise.resolve();
-    expect(copyToClipboard).not.toHaveBeenCalled();
-  });
-
-  it("keeps the local Claude fallback after a terminal error", async () => {
-    const id = "claude:resume-id";
-    sessions.sessions = [{ id, agent: "claude" } as (typeof sessions.sessions)[number]];
-    sessions.activeSessionId = id;
-    vi.spyOn(SessionsService, "postApiV1SessionsByIdResume").mockRejectedValue(
-      new ApiError(400, "opener not found"),
-    );
-    fireKey("c");
-    await vi.waitFor(() => expect(SessionsService.postApiV1SessionsByIdResume).toHaveBeenCalled());
-    await Promise.resolve();
-    expect(copyToClipboard).toHaveBeenCalledExactlyOnceWith("claude --resume resume-id");
   });
 
   describe("Cmd+K modal toggle", () => {

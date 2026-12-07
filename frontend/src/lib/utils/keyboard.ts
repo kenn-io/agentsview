@@ -9,7 +9,7 @@ import { openPromptPicker } from "../components/layout/prompt-picker.js";
 import { messages } from "../stores/messages.svelte.js";
 import { getExportUrl } from "../api/client.js";
 import { SessionsService, type ResumeRequest } from "../api/generated/index";
-import { canResumeSession, buildResumeCommand, formatResumeResponseCommand } from "./resume.js";
+import { supportsResume, buildResumeCommand, formatResumeResponseCommand } from "./resume.js";
 import { copyToClipboard } from "./clipboard.js";
 import { reportTelemetry } from "./telemetry.js";
 import { toggleSidebarWithFocus } from "./sidebar-toggle.js";
@@ -239,7 +239,7 @@ export function registerShortcuts(opts: ShortcutOptions): () => void {
       },
       c: () => {
         const session = sync.hostSessionActionsAvailable && sessions.activeSession;
-        if (session && canResumeSession(session)) {
+        if (session && supportsResume(session.agent)) {
           // Copy a runnable resume command. Cursor needs the backend cwd
           // applied client-side so the copied command is self-contained.
           SessionsService.postApiV1SessionsByIdResume({ id: session.id }, {

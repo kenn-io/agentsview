@@ -33,7 +33,7 @@ RESUME_AGENTS["pi"] = (id) => `pi --session ${shellQuote(id)}`;
 
 /**
  * Agents whose resume commands require server-resolved parameters
- * (e.g. --workspace or cwd).
+ * (e.g. --workspace, cwd) that the client cannot compute locally.
  * buildResumeCommand returns null for these agents so callers
  * don't produce incomplete fallback commands.
  */

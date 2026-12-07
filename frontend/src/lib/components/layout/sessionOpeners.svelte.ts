@@ -152,14 +152,9 @@ export class SessionOpeners {
   }
 
   // Copies the resume command built in the browser, for when the server
-  // could neither launch nor return one. Antigravity commands use the server's
-  // workspace handling.
+  // could neither launch nor return one. The model comes from the session
+  // the request was for, even if another session opened while it ran.
   private async copyLocalResumeCommand(session: Session) {
-    if (session.agent === "antigravity-cli") {
-      this.showFeedback(m.session_breadcrumb_failed(), "error");
-      return;
-    }
-    if (!canResumeSession(session)) return;
     const cmd = buildResumeCommand(session.agent, session.id, {
       model: messagesStore.resumeModelFor(session.id),
     });
@@ -201,7 +196,7 @@ export class SessionOpeners {
         return;
       }
     } catch {
-      // Existing agents keep their local fallback; Antigravity is rejected below.
+      // Fall back to local command build.
     }
     await this.copyLocalResumeCommand(session);
   }
@@ -224,7 +219,7 @@ export class SessionOpeners {
         return;
       }
     } catch {
-      // Existing agents keep their local fallback; Antigravity is rejected below.
+      // Fall back to local build.
     }
     await this.copyLocalResumeCommand(session);
   }
@@ -282,7 +277,7 @@ export class SessionOpeners {
         return;
       }
     } catch {
-      // Existing agents keep their local fallback; Antigravity is rejected below.
+      // Fall back to local command build.
     }
     await this.copyLocalResumeCommand(session);
   }
