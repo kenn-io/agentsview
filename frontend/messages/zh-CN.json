@@ -3267,7 +3267,7 @@
   "settings_privacy_blocked_other": "其他所有工具，包括大多数 MCP 工具",
   "settings_privacy_blocked_disabled_hint": "此内容设置不存储任何工具结果。",
   "settings_privacy_blocked_full_hint": "仅排除结构化的工具结果。智能体仍可能在消息中重复相同的文本。",
-  "settings_privacy_upload_hint": "上传会话需要“完整”内容且不排除任何工具结果。之前上传的文件保持不变。",
+  "settings_privacy_upload_hint": "上传会话需要“完整”内容。之前上传的文件保持不变。",
   "settings_privacy_projects_title": "项目",
   "settings_privacy_collect_label": "收集范围",
   "settings_privacy_collect_all": "所有文件夹",

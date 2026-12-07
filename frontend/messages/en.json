@@ -3392,7 +3392,7 @@
   "settings_privacy_blocked_other": "Everything else, including most MCP tools",
   "settings_privacy_blocked_disabled_hint": "This content setting stores no tool results.",
   "settings_privacy_blocked_full_hint": "Leaves out structured tool results only. An agent may still repeat the same text in a message.",
-  "settings_privacy_upload_hint": "Session uploads need Full content and no blocked results. Files uploaded earlier stay as they are.",
+  "settings_privacy_upload_hint": "Session uploads need Full content. Files uploaded earlier stay as they are.",
   "settings_privacy_projects_title": "Projects",
   "settings_privacy_collect_label": "Collect from",
   "settings_privacy_collect_all": "All folders",

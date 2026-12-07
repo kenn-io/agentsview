@@ -197,7 +197,7 @@ describe("PrivacyStorageSettings", () => {
   it("notes the upload requirement beside the content controls", () => {
     const { getByText } = render(PrivacyStorageSettings);
     const note = getByText(
-      "Session uploads need Full content and no blocked results. Files uploaded earlier stay as they are.",
+      "Session uploads need Full content. Files uploaded earlier stay as they are.",
     );
     expect(note.closest("section")?.getAttribute("aria-labelledby")).toBe("privacy-stored-content");
   });
