@@ -161,10 +161,10 @@ func piHeaderMatches(ctx context.Context, name, id string) (bool, error) {
 }
 
 func readPiFile(ctx context.Context, root, name, id string) ([]byte, error) {
-	if !within(root, name) || !strings.HasSuffix(name, ".jsonl") {
-		return nil, errors.New("pi source outside configured root")
+	if !strings.HasSuffix(name, ".jsonl") {
+		return nil, errors.New("pi source is not a session transcript")
 	}
-	data, before, err := readFile(ctx, name, maxSourceBytes)
+	data, err := readStableFile(ctx, root, name, maxSourceBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -173,10 +173,6 @@ func readPiFile(ctx context.Context, root, name, id string) ([]byte, error) {
 	}
 	if _, err := relocatePiHeader(data, id, filepath.Base(name), ""); err != nil {
 		return nil, err
-	}
-	after, err := os.Stat(name)
-	if err != nil || !os.SameFile(before, after) || before.Size() != after.Size() || before.ModTime() != after.ModTime() {
-		return nil, errors.New("pi source changed while reading; retry when idle")
 	}
 	return data, nil
 }

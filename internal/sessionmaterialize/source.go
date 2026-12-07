@@ -52,6 +52,8 @@ type Result struct {
 	Status          string   `json:"status"`
 	ConfigDir       string   `json:"-"`
 	ProjectOverride string   `json:"-"`
+	RequestedID     string   `json:"requested_id,omitempty"`
+	InstalledPage   string   `json:"installed_page,omitempty"`
 }
 
 // Materialize installs a Claude transcript and its own native dependencies.
@@ -82,8 +84,8 @@ func Materialize(ctx context.Context, cfg config.Config, args ...any) (Result, e
 // MaterializeWithDB also recognizes sessions imported from an attached raw
 // archive and reconstructs their selected transcript snapshot before install.
 func MaterializeWithDB(ctx context.Context, cfg config.Config, database *db.DB, session *db.Session, cwd string) (Result, error) {
-	if session == nil || (session.Agent != "claude" && session.Agent != "pi") {
-		return Result{}, errors.New("only Claude and Pi sessions can currently be installed")
+	if session == nil || (session.Agent != "claude" && session.Agent != "pi" && session.Agent != "codex") {
+		return Result{}, errors.New("only Claude, Pi and Codex sessions can currently be installed")
 	}
 	cwd, err := filepath.Abs(cwd)
 	if err != nil {
@@ -94,6 +96,12 @@ func MaterializeWithDB(ctx context.Context, cfg config.Config, database *db.DB, 
 	}
 	if session.Agent == "pi" {
 		return materializePi(ctx, cfg, session, cwd)
+	}
+	if session.Agent == "codex" {
+		return materializeCodex(ctx, cfg, database, session, cwd)
+	}
+	if session.Agent == "codex" {
+		return materializeCodex(ctx, cfg, database, session, cwd)
 	}
 	host, id := parser.StripHostPrefix(session.ID)
 	if !capture.ValidUUID(id) {
@@ -269,28 +277,42 @@ func isLocalSessionMachine(cfg config.Config, machine string) bool {
 	return machine == "" || machine == "local" || machine == cfg.LocalSessionMachine() || (cfg.LocalMachineName != "" && machine == cfg.LocalMachineName)
 }
 
+// ownedLocalRoots returns the configured local roots owned by the session's
+// machine, using the same ownership rules as ingestion.
+func ownedLocalRoots(cfg config.Config, session *db.Session, agent parser.AgentType) []string {
+	var roots []string
+	for _, root := range cfg.ResolveDirs(agent) {
+		if !strings.HasPrefix(root, "s3://") && ownsRoot(cfg, session, agent, root) {
+			roots = append(roots, root)
+		}
+	}
+	return roots
+}
+
+// ownsRoot reports whether the session's machine owns a configured root.
+func ownsRoot(cfg config.Config, session *db.Session, agent parser.AgentType, root string) bool {
+	return ownsMachine(cfg, session, rootMachine(cfg, agent, root))
+}
+
+// ownsMachine reports whether a source attributed to machine belongs to the
+// session's machine.
+func ownsMachine(cfg config.Config, session *db.Session, machine string) bool {
+	return machine == session.Machine || (machine == cfg.LocalSessionMachine() && isLocalSessionMachine(cfg, session.Machine))
+}
+
 // findLocalSource selects the session's transcript under the local roots its
 // machine owns, using the same ownership rules as ingestion, and returns the
 // directory reads must stay within.
 func findLocalSource(ctx context.Context, cfg config.Config, session *db.Session, agent parser.AgentType, stored string, match func(string) (bool, error)) (name, boundary string, err error) {
-	localMachine := cfg.LocalSessionMachine()
-	owns := func(machine string) bool {
-		return machine == session.Machine || (machine == localMachine && isLocalSessionMachine(cfg, session.Machine))
-	}
-	var roots []string
-	for _, root := range cfg.ResolveDirs(agent) {
-		if !strings.HasPrefix(root, "s3://") && owns(rootMachine(cfg, agent, root)) {
-			roots = append(roots, root)
-		}
-	}
-	provider, ok := parser.NewProvider(agent, parser.ProviderConfig{Roots: roots, Machine: localMachine, SourceMachines: cfg.SourceMachines[agent]})
+	roots := ownedLocalRoots(cfg, session, agent)
+	provider, ok := parser.NewProvider(agent, parser.ProviderConfig{Roots: roots, Machine: cfg.LocalSessionMachine(), SourceMachines: cfg.SourceMachines[agent]})
 	if !ok {
 		return "", "", errors.New("native source provider unavailable")
 	}
 	// A nested root labeled for another machine keeps its files out of this
 	// session even under a root this machine owns, as in ingestion.
 	name, err = uniqueLocalSource(ctx, provider, stored, func(name string) (bool, error) {
-		if !owns(pathMachine(cfg, agent, name)) {
+		if !ownsMachine(cfg, session, pathMachine(cfg, agent, name)) {
 			return false, nil
 		}
 		return match(name)
@@ -457,6 +479,23 @@ func readFile(ctx context.Context, name string, limit int64) ([]byte, os.FileInf
 	return data, before, nil
 }
 
+// readStableFile reads a file under root and fails if it changed during the
+// read, so a source that is still being written is never installed.
+func readStableFile(ctx context.Context, root, name string, limit int64) ([]byte, error) {
+	if !within(root, name) {
+		return nil, errors.New("native source outside configured root")
+	}
+	data, before, err := readFile(ctx, name, limit)
+	if err != nil {
+		return nil, err
+	}
+	after, err := os.Stat(name)
+	if err != nil || !os.SameFile(before, after) || before.Size() != after.Size() || before.ModTime() != after.ModTime() {
+		return nil, errors.New("native source changed while reading; retry when idle")
+	}
+	return data, nil
+}
+
 // readBounded reads at most limit bytes. sizeHint presizes the buffer so a
 // known-size read needs no regrowth; the spare MinRead bytes also absorb the
 // worktree-clear record without copying the transcript again.
@@ -470,6 +509,15 @@ func readBounded(r io.Reader, limit, sizeHint int64) ([]byte, error) {
 		return nil, errSourceSize
 	}
 	return buf.Bytes(), nil
+}
+
+// s3SourceMachine returns the machine that owns an S3 root: the one its
+// layout names, else the configured label.
+func s3SourceMachine(cfg config.Config, agent parser.AgentType, root string) string {
+	if machine := parser.S3MachineFromRoot(root, agent); machine != "" {
+		return machine
+	}
+	return rootMachine(cfg, agent, root)
 }
 
 func readS3Source(ctx context.Context, cfg config.Config, machine, uri, id string, limit int64) ([]sourceFile, error) {
@@ -486,11 +534,7 @@ func readS3Source(ctx context.Context, cfg config.Config, machine, uri, id strin
 		if !ok {
 			return false
 		}
-		m := parser.S3MachineFromRoot(root, parser.AgentClaude)
-		if m == "" {
-			m = rootMachine(cfg, parser.AgentClaude, root)
-		}
-		return m == machine && path.Clean(rel) == rel && scan.Keep(rel, strings.Split(rel, "/"))
+		return s3SourceMachine(cfg, parser.AgentClaude, root) == machine && path.Clean(rel) == rel && scan.Keep(rel, strings.Split(rel, "/"))
 	})
 	if !allowed {
 		return nil, errors.New("S3 source is outside configured roots")

@@ -2408,20 +2408,20 @@ agentsview session parent <id> <parent>  # record the launching session
 `session export` can locate the source through saved rows during a scoped
 parser upgrade. It reads the current source file.
 
-`session materialize <id> --cwd <path>` installs the original Claude Code or Pi
-transcript, and Claude's native companions, for an existing local checkout,
-then prints a resume command. It reads the local archive without starting a
-daemon and finds originals in configured local roots, remote mirrors,
-configured S3 roots, or, for Claude, configured archive snapshots
-(`[[archive_sources]]` with `snapshot` and `repository`). For a
-snapshot-backed Claude session, it installs the transcript and companions kept
-by that snapshot without changing the archive or keeping an on-disk cache, and
+`session materialize <id> --cwd <path>` installs an original Claude Code
+transcript with its native companions, a Pi transcript, or a Codex thread with
+its history for an existing local checkout, then prints a resume command. It
+reads the local archive without starting a daemon and finds originals in
+configured local roots, remote mirrors, configured S3 roots, or, for Claude and
+Codex, configured archive snapshots (`[[archive_sources]]` with `snapshot` and
+`repository`). For a snapshot-backed session, it installs the files kept by
+that snapshot without changing the archive or keeping an on-disk cache, and
 refuses when the snapshot is unconfigured, missing, or busy, or when saved
 records are ambiguous. Directory captures cannot materialize native sessions,
-Pi sessions are not installed from snapshots, and Codex is not yet supported.
-Archive-only Claude fork sessions cannot be installed; select a
-session with a native Claude UUID. The transcript and companions together are
-limited to 512 MiB. `--server`, `--server-token-file`, and `--pg` are
+and Pi sessions are not installed from snapshots. Archive-only Claude fork
+sessions cannot be installed; select a session with a native Claude UUID. The
+transcript and companions together are limited to 512 MiB. `--server`,
+`--server-token-file`, and `--pg` are
 unavailable. Use `--json` for the source, installed paths, checkout, command,
 and installed or unchanged status. Claude's native home and supported
 environment overrides determine the destination, independently of discovery
@@ -2456,6 +2456,24 @@ Materialize after Claude and any S3 uploader finish; S3 files can otherwise
 reflect different upload moments.
 If the destination is a configured Claude source root, a later sync may also
 discover the installed copy as a separate local session.
+
+For Codex, the command installs the newest available page of the thread and its
+complete `history_base` chain under the Codex sessions directory, keeping their
+original names and bytes, including compressed files. It prefers live over
+archived originals and plain over compressed copies, and refuses two
+equal-ranked copies of one page. Different bytes already installed for the same
+rollout are refused before anything is written. Human output reports the
+requested ID and installed page; JSON adds `requested_id` and
+`installed_page`. The printed `codex resume <thread> -C <checkout>` command
+resumes the thread in the requested checkout. Codex may still pick an
+already-running thread, a path from its own index, or a newer rollout of the
+thread before the installed files; materialization does not update its index.
+
+Codex mirror recovery uses the Codex roots the remote advertised at the last
+successful sync, so a mirror synced by an older version needs one sync first.
+To keep a remote's linked live and archived Codex roots together, upgrade
+AgentsView on the remote and sync again; older mirror metadata only pairs
+sibling `sessions` and `archived_sessions` roots.
 
 In `session compactions`, `--limit` counts sessions per page rather than
 response bytes, and `--limit 0` uses the default of 20. Keep the same

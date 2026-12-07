@@ -32421,20 +32421,28 @@ func (r RemoteSyncResponse) Validate() error {
 }
 
 type RemotesyncArchiveRequest struct {
-	CodexIndexFiles         map[string][]string     `json:"codex_index_files,omitempty"`
-	DeltaAppends            []RemotesyncDeltaAppend `json:"delta_appends,omitempty"`
-	DeltaFiles              *[]string               `json:"delta_files,omitempty"`
-	Dirs                    map[string][]string     `json:"dirs"`
-	ExtraFiles              []string                `json:"extra_files,omitempty"`
-	Files                   map[string][]string     `json:"files,omitempty"`
-	ForbiddenRoots          []string                `json:"forbidden_roots,omitempty"`
-	InstallationID          *string                 `json:"installation_id,omitempty"`
-	OriginMetadataSupported *bool                   `json:"origin_metadata_supported,omitempty"`
-	ProviderExtraFiles      map[string][]string     `json:"provider_extra_files,omitempty"`
+	CodexHomeRoots          map[string]RemotesyncCodexHomeRoots `json:"codex_home_roots,omitempty"`
+	CodexIndexFiles         map[string][]string                 `json:"codex_index_files,omitempty"`
+	DeltaAppends            []RemotesyncDeltaAppend             `json:"delta_appends,omitempty"`
+	DeltaFiles              *[]string                           `json:"delta_files,omitempty"`
+	Dirs                    map[string][]string                 `json:"dirs"`
+	ExtraFiles              []string                            `json:"extra_files,omitempty"`
+	Files                   map[string][]string                 `json:"files,omitempty"`
+	ForbiddenRoots          []string                            `json:"forbidden_roots,omitempty"`
+	InstallationID          *string                             `json:"installation_id,omitempty"`
+	OriginMetadataSupported *bool                               `json:"origin_metadata_supported,omitempty"`
+	ProviderExtraFiles      map[string][]string                 `json:"provider_extra_files,omitempty"`
 }
 
 func (r RemotesyncArchiveRequest) Validate() error {
 	var errors runtime.ValidationErrors
+	for k, v := range r.CodexHomeRoots {
+		if validator, ok := any(v).(runtime.Validator); ok {
+			if err := validator.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("CodexHomeRoots[%s]", k), err)
+			}
+		}
+	}
 	for i, item := range r.DeltaAppends {
 		if v, ok := any(item).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
@@ -32451,6 +32459,11 @@ func (r RemotesyncArchiveRequest) Validate() error {
 		return nil
 	}
 	return errors
+}
+
+type RemotesyncCodexHomeRoots struct {
+	ArchivedSessions *string `json:"archived_sessions,omitempty"`
+	Sessions         *string `json:"sessions,omitempty"`
 }
 
 type RemotesyncDeltaAppend struct {
@@ -32524,14 +32537,30 @@ func (r RemotesyncOriginMetadataResponse) Validate() error {
 }
 
 type RemotesyncTargetSet struct {
-	CodexIndexFiles         map[string][]string `json:"codex_index_files,omitempty"`
-	Dirs                    map[string][]string `json:"dirs"`
-	ExtraFiles              []string            `json:"extra_files,omitempty"`
-	Files                   map[string][]string `json:"files,omitempty"`
-	ForbiddenRoots          []string            `json:"forbidden_roots,omitempty"`
-	InstallationID          *string             `json:"installation_id,omitempty"`
-	OriginMetadataSupported *bool               `json:"origin_metadata_supported,omitempty"`
-	ProviderExtraFiles      map[string][]string `json:"provider_extra_files,omitempty"`
+	CodexHomeRoots          map[string]RemotesyncCodexHomeRoots `json:"codex_home_roots,omitempty"`
+	CodexIndexFiles         map[string][]string                 `json:"codex_index_files,omitempty"`
+	Dirs                    map[string][]string                 `json:"dirs"`
+	ExtraFiles              []string                            `json:"extra_files,omitempty"`
+	Files                   map[string][]string                 `json:"files,omitempty"`
+	ForbiddenRoots          []string                            `json:"forbidden_roots,omitempty"`
+	InstallationID          *string                             `json:"installation_id,omitempty"`
+	OriginMetadataSupported *bool                               `json:"origin_metadata_supported,omitempty"`
+	ProviderExtraFiles      map[string][]string                 `json:"provider_extra_files,omitempty"`
+}
+
+func (r RemotesyncTargetSet) Validate() error {
+	var errors runtime.ValidationErrors
+	for k, v := range r.CodexHomeRoots {
+		if validator, ok := any(v).(runtime.Validator); ok {
+			if err := validator.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("CodexHomeRoots[%s]", k), err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
 }
 
 type ResolveSessionIDsResponse struct {

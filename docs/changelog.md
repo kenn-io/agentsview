@@ -76,6 +76,11 @@ The latest release is
   mirrors, S3 roots, or configured snapshots with
   `agentsview session materialize`. See
   [CLI Reference](/docs/commands/#agentsview-session).
+- Resume a Codex thread on a machine that never recorded it:
+  `agentsview session materialize <id> --cwd <checkout>` installs the thread's
+  original rollout files, including its earlier history pages, from configured
+  local, mirror, S3, or snapshot sources and prints a `codex resume` command.
+  See [CLI Reference](/docs/commands/#agentsview-session).
 - Follow a shared embedding server that lists AgentsView to enable **Search by
   meaning** automatically after restart where the built-in choice applies;
   **Settings > Search by meaning** displays the shared server's host and port.
