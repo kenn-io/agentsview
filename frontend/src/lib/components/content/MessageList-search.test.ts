@@ -110,6 +110,43 @@ afterEach(async () => {
 });
 
 describe("MessageList search visibility", () => {
+  it("finds and opens delegation messages while respecting the system filter", async () => {
+    messages.messages = [
+      message(0, "[Message] sender=agent content=needle first", { role: "user", is_system: true }),
+      message(1, "[Message] sender=agent content=needle follow-up", { role: "user", is_system: true }),
+    ];
+    messages.messageCount = 2;
+    ui.showAllBlocks();
+    ui.setTranscriptMode("normal");
+    component = mount(MessageList, { target: document.body });
+    await tick();
+    inSessionSearch.open();
+    inSessionSearch.query = "needle";
+    await tick();
+    await vi.advanceTimersByTimeAsync(200);
+    await tick();
+    expect(inSessionSearch.total).toBe(2);
+    const cards = document.querySelectorAll<HTMLDetailsElement>(".system-boundary details");
+    expect(cards[0]?.open).toBe(true);
+    expect(cards[1]?.open).toBe(false);
+    expect(cards[0]?.querySelector('[data-search-current="true"]')).not.toBeNull();
+    inSessionSearch.next();
+    await tick();
+    expect(cards[0]?.open).toBe(false);
+    expect(cards[1]?.open).toBe(true);
+    cards[1]?.querySelector("summary")?.click();
+    await tick();
+    expect(cards[1]?.open).toBe(false);
+    inSessionSearch.next();
+    await tick();
+    inSessionSearch.next();
+    await tick();
+    expect(cards[1]?.open).toBe(true);
+    ui.setBlockVisible("system", false);
+    await tick();
+    expect(inSessionSearch.total).toBe(0);
+  });
+
   it("respects block filters and focused mode while searching without changing preferences", async () => {
     component = mount(MessageList, { target: document.body });
     await tick();

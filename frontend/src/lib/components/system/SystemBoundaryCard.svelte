@@ -3,13 +3,25 @@
   import { m } from "../../i18n/index.js";
   import { ui } from "../../stores/ui.svelte.js";
   import { formatTimestamp } from "../../utils/format.js";
+  import { blockKey } from "../../search/block-text.js";
+  import { searchBlock } from "../../search/session-block.svelte.js";
+  import { searchCollapsed } from "../../search/component-state.js";
+  import { inSessionSearch } from "../../stores/inSessionSearch.svelte.js";
 
   interface Props {
     subtype: string;
     content: string;
     timestamp: string;
+    ordinal?: number;
   }
-  let { subtype, content, timestamp }: Props = $props();
+  let { subtype, content, timestamp, ordinal }: Props = $props();
+  let searchKey = $derived(subtype === "peer_message" && ordinal !== undefined ? blockKey(ordinal, "system", 0) : undefined);
+  let userCollapsed = $state(true);
+  let overrideSeq = $state(-1);
+  let collapsed = $derived(searchCollapsed(
+    userCollapsed, inSessionSearch.isCurrentBlock(searchKey),
+    inSessionSearch.navigationRevision, overrideSeq,
+  ));
 
   const LABELS: Record<string, string> = $derived({
     continuation: m.system_boundary_continuation(),
@@ -46,11 +58,14 @@
     </span>
   {/if}
   {#if preview}
-    <Disclosure variant="plain">
+    <Disclosure variant="plain" open={!collapsed} summaryAttributes={{ onclick: () => {
+      userCollapsed = !collapsed;
+      overrideSeq = inSessionSearch.navigationRevision;
+    } }}>
       {#snippet summary()}
         <span class="show-content">{m.system_boundary_show_content()}</span>
       {/snippet}
-      <pre {@attach overlayScrollbars({ axis: "x" })}>{content}</pre>
+      <pre {@attach searchBlock(searchKey)} {@attach overlayScrollbars({ axis: "x" })}>{content}</pre>
     </Disclosure>
   {/if}
 </div>

@@ -1131,6 +1131,7 @@
                 subtype={delegationSubtype(item.message)!}
                 content={item.message.content}
                 timestamp={item.message.timestamp}
+                ordinal={item.message.ordinal}
               />
             {:else}
               <MessageContent

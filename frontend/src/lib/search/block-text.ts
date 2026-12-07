@@ -12,6 +12,7 @@ export { resolveToolInputText } from "./tool-input.js";
 
 export type SearchBlockKind =
   | "text"
+  | "system"
   | "thinking"
   | "code"
   | "skill"
@@ -64,6 +65,17 @@ export function collectSearchBlocks(
   const blocks: SearchBlock[] = [];
   cache.set(message, blocks);
   const subtype = delegationSubtype(message);
+  if (message.is_system && !message.is_compact_boundary && subtype === "peer_message") {
+    if (message.content.trim()) {
+      blocks.push({
+        key: blockKey(message.ordinal, "system", 0),
+        ordinal: message.ordinal,
+        kind: "system",
+        text: message.content,
+      });
+    }
+    return blocks;
+  }
   if (
     isSystemMessage(message) ||
     message.is_compact_boundary ||
