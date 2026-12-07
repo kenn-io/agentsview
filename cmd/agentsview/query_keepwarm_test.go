@@ -145,7 +145,7 @@ func TestQueryReturnsWhileKeepWarmIsBlocked(t *testing.T) {
 			require.NoError(t, got.err)
 			assert.Equal(t, [][]float32{{1}}, got.vectors)
 		default:
-			t.Fatal("query waited for the blocked warm check")
+			require.Fail(t, "query waited for the blocked warm check")
 		}
 	})
 }
