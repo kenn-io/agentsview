@@ -20,12 +20,10 @@ import (
 var queryKeepWarmInterval = 4 * time.Minute
 
 type warmQuery struct {
-	identity  warmIdentity
-	armed     bool
-	checking  bool
-	override  bool
-	successes uint64
-	forcedAt  uint64
+	identity warmIdentity
+	armed    bool
+	checked  bool
+	short    bool
 }
 
 type warmIdentity struct {
@@ -43,31 +41,11 @@ type queryWarmer struct {
 	stopped   bool
 }
 
-var warmers = struct {
-	sync.Mutex
-	active map[*queryWarmer]struct{}
-}{active: make(map[*queryWarmer]struct{})}
-
 func newQueryWarmer(ctx context.Context) *queryWarmer {
-	w := &queryWarmer{ctx: ctx}
-	warmers.Lock()
-	warmers.active[w] = struct{}{}
-	warmers.Unlock()
-	return w
-}
-
-func embeddingSucceeded(identity warmIdentity, role embedconfig.Role) {
-	warmers.Lock()
-	defer warmers.Unlock()
-	for w := range warmers.active {
-		w.embeddingSucceeded(identity, role)
-	}
+	return &queryWarmer{ctx: ctx}
 }
 
 func (w *queryWarmer) wait() {
-	warmers.Lock()
-	delete(warmers.active, w)
-	warmers.Unlock()
 	w.mu.Lock()
 	w.stopped = true
 	scheduler := w.scheduler
@@ -156,28 +134,14 @@ func (w *queryWarmer) querySucceeded(current *warmQuery, endpoint string) {
 		return
 	}
 	first := !current.armed || current.identity.endpoint != endpoint
-	if current.identity.endpoint != endpoint {
+	if current.identity.endpoint != endpoint || current.short {
 		current.identity.endpoint = endpoint
-		current.override = false
+		current.checked = false
+		current.short = false
 	}
 	current.armed = true
-	current.successes++
 	w.startLocked()
-	if first || current.override && !current.checking {
-		w.signalLocked()
-	}
-}
-
-func (w *queryWarmer) embeddingSucceeded(identity warmIdentity, role embedconfig.Role) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	current := w.current
-	if w.stopped || current == nil || !current.armed || (current.identity.endpoint != identity.endpoint || !sameOllamaModel(current.identity.model, identity.model)) || w.ctx.Err() != nil {
-		return
-	}
-	current.successes++
-	w.startLocked()
-	if !current.checking && (role == embedconfig.RoleDocument || current.override) {
+	if first || !current.checked {
 		w.signalLocked()
 	}
 }
@@ -185,39 +149,21 @@ func (w *queryWarmer) embeddingSucceeded(identity warmIdentity, role embedconfig
 func (w *queryWarmer) run(ctx context.Context) error {
 	w.mu.Lock()
 	current := w.current
-	if current != nil && (!current.armed || current.checking) {
-		current = nil
-	}
-	var through uint64
-	var identity warmIdentity
-	if current != nil {
-		current.checking = true
-		through = current.successes
-		identity = current.identity
-	}
-	w.mu.Unlock()
-	if current == nil {
+	if current == nil || !current.armed || current.short {
+		w.mu.Unlock()
 		return nil
 	}
+	identity := current.identity
+	fresh := !current.checked
+	w.mu.Unlock()
+
 	attempt, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	override, known := warmOllama(attempt, identity.endpoint, identity.model, identity.key)
+	short, known := warmOllama(attempt, identity.endpoint, identity.model, identity.key, fresh)
 	w.mu.Lock()
-	if w.current == current {
-		current.checking = false
-		if known && current.identity == identity {
-			if override {
-				current.override = true
-				current.forcedAt = current.successes
-			} else if current.override && through > current.forcedAt && current.successes == through {
-				// A fresh embedding after the last explicit refresh proves
-				// the server's default retention is sufficient.
-				current.override = false
-			}
-		}
-		if current.successes > through {
-			w.signalLocked()
-		}
+	if known && w.current == current && current.identity == identity {
+		current.checked = true
+		current.short = short
 	}
 	w.mu.Unlock()
 	return nil
@@ -225,33 +171,28 @@ func (w *queryWarmer) run(ctx context.Context) error {
 
 var ollamaWarmClient = &http.Client{}
 
-// warmOllama checks the current expiry each tick and preserves longer retention.
-func warmOllama(ctx context.Context, endpoint, model, key string) (bool, bool) {
+// warmOllama leaves a short or absent model alone after an embedding. On a
+// later tick it refreshes a loaded model using the server's own retention.
+func warmOllama(ctx context.Context, endpoint, model, key string, fresh bool) (bool, bool) {
 	u, err := url.Parse(endpoint)
 	if err != nil || !isLoopbackHost(u.Hostname()) || !strings.HasSuffix(strings.TrimSuffix(u.Path, "/"), "/v1") {
 		return false, false
 	}
 	base := strings.TrimSuffix(strings.TrimSuffix(u.Path, "/"), "/v1")
 	u.RawPath = ""
-	for _, keepAlive := range []string{"", "5m"} {
-		u.Path = base + "/api/ps"
-		expiry, ok := ollamaExpiry(ctx, u.String(), model, key)
-		if !ok {
-			return false, false
-		}
-		if expiry != nil && (expiry.IsZero() || time.Until(*expiry) > queryKeepWarmInterval+30*time.Second) {
-			return false, true
-		}
-		u.Path = base + "/api/embed"
-		if keepAlive == "5m" {
-			ollamaRefresh(ctx, u.String(), model, key, keepAlive)
-			return true, true
-		}
-		if !ollamaRefresh(ctx, u.String(), model, key, keepAlive) {
-			return false, false
-		}
+	u.Path = base + "/api/ps"
+	expiry, ok := ollamaExpiry(ctx, u.String(), model, key)
+	if !ok {
+		return false, false
 	}
-	return false, false
+	if fresh {
+		return expiry == nil || !expiry.IsZero() && time.Until(*expiry).Round(time.Second) < 5*time.Minute, true
+	}
+	if expiry == nil || expiry.IsZero() || time.Until(*expiry) > queryKeepWarmInterval+30*time.Second {
+		return false, true
+	}
+	u.Path = base + "/api/embed"
+	return false, ollamaRefresh(ctx, u.String(), model, key)
 }
 
 func ollamaExpiry(ctx context.Context, endpoint, model, key string) (*time.Time, bool) {
@@ -273,12 +214,11 @@ func ollamaExpiry(ctx context.Context, endpoint, model, key string) (*time.Time,
 	return nil, true
 }
 
-func ollamaRefresh(ctx context.Context, endpoint, model, key, keepAlive string) bool {
+func ollamaRefresh(ctx context.Context, endpoint, model, key string) bool {
 	body := struct {
-		Model     string `json:"model"`
-		Input     string `json:"input"`
-		KeepAlive string `json:"keep_alive,omitzero"`
-	}{Model: model, KeepAlive: keepAlive}
+		Model string `json:"model"`
+		Input string `json:"input"`
+	}{Model: model}
 	return ollamaJSON(ctx, http.MethodPost, endpoint, key, body, nil)
 }
 
