@@ -1009,6 +1009,20 @@ describe("UsagePage refresh behavior", () => {
     expect(firstMark()?.getAttribute("fill")).toBe("var(--accent-blue)");
     expect(firstDot()?.style.background).toBe("var(--accent-blue)");
 
+    const root = document.documentElement;
+    const previousName = root.getAttribute("data-kit-theme");
+    root.style.setProperty("--accent-blue", "#3b82f6");
+    root.setAttribute("data-kit-theme", "quiet");
+    await flushEffects();
+    const quietFill = firstMark()?.getAttribute("fill");
+    root.style.setProperty("--accent-blue", "#a855f7");
+    root.setAttribute("data-kit-theme", "manila");
+    await flushEffects();
+    expect(firstMark()?.getAttribute("fill")).not.toBe(quietFill);
+    root.style.removeProperty("--accent-blue");
+    if (previousName === null) root.removeAttribute("data-kit-theme");
+    else root.setAttribute("data-kit-theme", previousName);
+
     settings.chartPalette = "matplotlib";
     await tick();
 

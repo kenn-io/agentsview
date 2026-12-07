@@ -76,6 +76,7 @@
   // reading the theme here re-runs the resolution when the theme changes.
   function resolveColor(color: string): string {
     void ui.theme;
+    void ui.kitTheme;
     void ui.highContrast;
     return resolveRootColor(color);
   }
