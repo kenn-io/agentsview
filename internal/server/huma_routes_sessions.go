@@ -2169,7 +2169,7 @@ func (s *Server) humaResumeWithOpener(ctx context.Context,
 			},
 		}, nil
 	}
-	proc := launchResumeInOpener(context.WithoutCancel(ctx), *opener, cmd, openerCwd)
+	proc := launchResumeInOpener(context.WithoutCancel(ctx), *opener, session.Agent, cmd, openerCwd)
 	if proc == nil {
 		return &jsonOutput[resumeResponse]{
 			Body: resumeResponse{

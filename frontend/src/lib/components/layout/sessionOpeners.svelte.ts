@@ -23,6 +23,12 @@ interface SessionDirectoryResponse {
   path: string;
 }
 
+function resumeFallbackFailure(agent: string): string {
+  return agent === "antigravity-cli"
+    ? m.session_breadcrumb_failed()
+    : m.session_breadcrumb_not_supported();
+}
+
 /**
  * State and actions behind the session header's Resume/Open menu: the
  * openers this machine offers, the session's directory, and the feedback
@@ -165,7 +171,7 @@ export class SessionOpeners {
         ok ? "success" : "error",
       );
     } else {
-      this.showFeedback(m.session_breadcrumb_not_supported(), "error");
+      this.showFeedback(resumeFallbackFailure(session.agent), "error");
     }
   }
 
