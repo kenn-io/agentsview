@@ -163,7 +163,6 @@ func TestPreparedSearchBoundaryTie(t *testing.T) {
 	ctx := t.Context()
 	_, err := ix.Build(ctx, threeDocSearchSource(), fakeSearchEncoder(), fakeGeneration("fake-model"), BuildOptions{})
 	require.NoError(t, err)
-	ix.windowWidth = 2
 	want, exhausted, err := ix.SearchPage(ctx, fakeSearchEncoder(), "alpha", 2)
 	require.NoError(t, err)
 	active, _, err := ix.ActiveFingerprint(ctx)
@@ -176,14 +175,14 @@ func TestPreparedSearchBoundaryTie(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEqual(t, want, plain)
 	var scans []int
-	ix.onScan = func(limit int, wide bool) {
+	onScan := func(limit int, wide bool) {
 		if wide {
 			scans = append(scans, -limit)
 		} else {
 			scans = append(scans, limit)
 		}
 	}
-	search, err := ix.PrepareSearch(ctx, fakeSearchEncoder(), "alpha")
+	search, err := ix.prepareSearch(ctx, fakeSearchEncoder(), "alpha", 2, onScan, nil)
 	require.NoError(t, err)
 	_, _, err = search(ctx, 1)
 	require.NoError(t, err)
@@ -202,7 +201,6 @@ func TestPreparedSearchWindowParity(t *testing.T) {
 	for _, mutation := range []string{"clean", "stale", "deleted", "short"} {
 		t.Run(mutation, func(t *testing.T) {
 			ix := openTestIndex(t)
-			ix.windowWidth = 3
 			ctx := t.Context()
 			src := &fakeUnitSource{}
 			count := 6
@@ -250,14 +248,14 @@ func TestPreparedSearchWindowParity(t *testing.T) {
 				require.NoError(t, err)
 			}
 			var scans []int
-			ix.onScan = func(limit int, wide bool) {
+			onScan := func(limit int, wide bool) {
 				if wide {
 					scans = append(scans, -limit)
 				} else {
 					scans = append(scans, limit)
 				}
 			}
-			search, err := ix.PrepareSearch(ctx, enc, "doc-0")
+			search, err := ix.prepareSearch(ctx, enc, "doc-0", 3, onScan, nil)
 			require.NoError(t, err)
 			for i := range want {
 				hits, exhausted, err := search(ctx, i+1)
@@ -266,6 +264,8 @@ func TestPreparedSearchWindowParity(t *testing.T) {
 			}
 			if mutation == "clean" {
 				require.Equal(t, []int{1, -3, 4}, scans)
+			} else if mutation == "short" {
+				require.Equal(t, []int{1, 2, 3, 4}, scans)
 			} else {
 				require.Equal(t, []int{1, -3, 2, 3, 4}, scans)
 			}
@@ -277,7 +277,6 @@ func TestPreparedSearchSkipsWindowForTiedFirstPage(t *testing.T) {
 	for _, count := range []int{6, 10} {
 		t.Run(fmt.Sprint(count), func(t *testing.T) {
 			ix := openTestIndex(t)
-			ix.windowWidth = 6
 			ctx := t.Context()
 			src := &fakeUnitSource{}
 			for i := range count {
@@ -288,14 +287,14 @@ func TestPreparedSearchSkipsWindowForTiedFirstPage(t *testing.T) {
 			active, _, err := ix.ActiveFingerprint(ctx)
 			require.NoError(t, err)
 			var scans []int
-			ix.onScan = func(limit int, wide bool) {
+			onScan := func(limit int, wide bool) {
 				if wide {
 					scans = append(scans, -limit)
 				} else {
 					scans = append(scans, limit)
 				}
 			}
-			search, err := ix.PrepareSearch(ctx, fakeSearchEncoder(), "alpha")
+			search, err := ix.prepareSearch(ctx, fakeSearchEncoder(), "alpha", 6, onScan, nil)
 			require.NoError(t, err)
 			for _, limit := range []int{2, 4, 8} {
 				raw, err := ix.store.QueryGeneration(ctx, active, kitvec.Vector{1, 0, 0}, limit)
@@ -317,7 +316,6 @@ func TestPreparedSearchSkipsWindowForTiedFirstPage(t *testing.T) {
 
 func TestPreparedSearchInvalidatesWindowAfterRefresh(t *testing.T) {
 	ix := openTestIndex(t)
-	ix.windowWidth = 3
 	ctx := t.Context()
 	src := &fakeUnitSource{}
 	for i := range 6 {
@@ -335,14 +333,14 @@ func TestPreparedSearchInvalidatesWindowAfterRefresh(t *testing.T) {
 	_, err := ix.Build(ctx, src, enc, fakeGeneration("fake-model"), BuildOptions{})
 	require.NoError(t, err)
 	var scans []int
-	ix.onScan = func(limit int, wide bool) {
+	onScan := func(limit int, wide bool) {
 		if wide {
 			scans = append(scans, -limit)
 		} else {
 			scans = append(scans, limit)
 		}
 	}
-	search, err := ix.PrepareSearch(ctx, enc, "doc-0")
+	search, err := ix.prepareSearch(ctx, enc, "doc-0", 3, onScan, nil)
 	require.NoError(t, err)
 	_, _, err = search(ctx, 1)
 	require.NoError(t, err)
@@ -372,16 +370,17 @@ func TestPreparedSearchFallsBackWhenWindowFails(t *testing.T) {
 	ctx := t.Context()
 	_, err := ix.Build(ctx, threeDocSearchSource(), fakeSearchEncoder(), fakeGeneration("fake-model"), BuildOptions{})
 	require.NoError(t, err)
-	ix.windowWidth = MaxKNNCandidates
 	var scans []int
-	ix.onScan = func(limit int, wide bool) {
+	onScan := func(limit int, wide bool) {
 		if wide {
 			scans = append(scans, -limit)
 		} else {
 			scans = append(scans, limit)
 		}
 	}
-	search, err := ix.PrepareSearch(ctx, fakeSearchEncoder(), "alpha")
+	search, err := ix.prepareSearch(ctx, fakeSearchEncoder(), "alpha", 2, onScan, func(ctx context.Context, generation string, v kitvec.Vector, _ int) (sqlitevec.Window[string], error) {
+		return ix.store.QueryGenerationWindow(ctx, generation, v, MaxKNNCandidates)
+	})
 	require.NoError(t, err)
 	_, _, err = search(ctx, 1)
 	require.NoError(t, err)
@@ -391,7 +390,7 @@ func TestPreparedSearchFallsBackWhenWindowFails(t *testing.T) {
 	require.False(t, exhausted)
 	_, _, err = search(ctx, 3)
 	require.NoError(t, err)
-	require.Equal(t, []int{1, -MaxKNNCandidates, 2, 3}, scans)
+	require.Equal(t, []int{1, -2, 2, 3}, scans)
 }
 
 func TestSearchRejectsCandidateCountAboveEngineKMax(t *testing.T) {

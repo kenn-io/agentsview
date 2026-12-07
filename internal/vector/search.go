@@ -121,6 +121,16 @@ func (ix *Index) SearchPage(
 func (ix *Index) PrepareSearch(
 	ctx context.Context, enc kitvec.EncodeFunc, query string,
 ) (func(context.Context, int) ([]Hit, bool, error), error) {
+	return ix.prepareSearch(ctx, enc, query, MaxKNNCandidates-1, nil, nil)
+}
+
+func (ix *Index) prepareSearch(
+	ctx context.Context, enc kitvec.EncodeFunc, query string, width int, onScan func(int, bool),
+	queryWindow func(context.Context, string, kitvec.Vector, int) (sqlitevec.Window[string], error),
+) (func(context.Context, int) ([]Hit, bool, error), error) {
+	if queryWindow == nil {
+		queryWindow = ix.store.QueryGenerationWindow
+	}
 	if ix.versionMismatch {
 		return nil, ErrMirrorVersionMismatch
 	}
@@ -148,16 +158,26 @@ func (ix *Index) PrepareSearch(
 			return nil, false, err
 		}
 		calls++
-		if calls > 1 && !windowReady && !fallback && limit > 0 && limit <= ix.windowWidth {
+		if calls > 1 && !windowReady && !fallback && limit > 0 && limit <= width {
+			candidateQuery, err := ix.store.BuildCandidateQuery(ctx, ix.changeDB, active, queryVector, sqlitevec.CandidateQuery{CandidateLimit: width + 1})
+			if err != nil {
+				fallback = true
+			} else {
+				var full bool
+				full, err = candidateQuery.RawWindow(ctx, ix.changeDB)
+				fallback = err != nil || !full
+			}
+		}
+		if calls > 1 && !windowReady && !fallback && limit > 0 && limit <= width {
 			var before int64
 			if err := ix.changeDB.QueryRowContext(ctx, "PRAGMA data_version").Scan(&before); err != nil {
 				return nil, false, fmt.Errorf("search: read vector version: %w", err)
 			}
-			if ix.onScan != nil {
-				ix.onScan(ix.windowWidth, true)
+			if onScan != nil {
+				onScan(width, true)
 			}
 			var err error
-			window, err = ix.store.QueryGenerationWindow(ctx, active, queryVector, ix.windowWidth)
+			window, err = queryWindow(ctx, active, queryVector, width)
 			if err != nil {
 				fallback = true
 			} else {
@@ -178,14 +198,14 @@ func (ix *Index) PrepareSearch(
 			}
 		}
 		for {
-			hits, ok := windowPrefix(window, limit, ix.windowWidth)
+			hits, ok := windowPrefix(window, limit, width)
 			ok = ok && windowReady
 			if !ok {
 				if windowReady {
 					windowReady, fallback = false, true
 				}
-				if ix.onScan != nil {
-					ix.onScan(limit, false)
+				if onScan != nil {
+					onScan(limit, false)
 				}
 				var err error
 				hits, err = ix.store.QueryGeneration(ctx, active, queryVector, limit)
