@@ -486,7 +486,6 @@ func TestHydrateHitsRequiresMatchingRevision(t *testing.T) {
 		revision any
 		want     int
 	}{
-		{"bytes", []byte(contentHash(content)), 1},
 		{"changed", "old", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
