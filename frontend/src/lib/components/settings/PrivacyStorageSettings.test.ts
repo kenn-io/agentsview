@@ -203,7 +203,7 @@ describe("PrivacyStorageSettings", () => {
   });
 
   it("notes that only structured results are left out under Full content", async () => {
-    const hint = "Agents may repeat the text in messages.";
+    const hint = "agents may repeat their text.";
     const { container, getByRole } = render(PrivacyStorageSettings);
     expect(container.textContent).toContain(hint);
 
