@@ -11,6 +11,12 @@ The latest release is
 
 **New features**
 
+- Resume local sessions in [Rex](https://www.superlogical.com/rex) from the
+  **Resume** menu on macOS. When a Rex pane already runs the session,
+  AgentsView focuses that pane instead of opening a duplicate; otherwise it
+  starts the session in a new tab. Enable **Remote Control** in Rex under
+  **Settings > General > Client Info** so Rex switches to that tab
+  automatically. See [Resuming in Rex](/docs/usage/#resuming-in-rex).
 - Hermes sessions can now reach hosted archives through native raw sync. Set
   `hermes_sessions_dirs` to existing homes or profiles roots, then run
   `agentsview source raw backfill --provider hermes` and
@@ -83,6 +89,14 @@ The latest release is
 
 **New features**
 
+- Freebuff Desktop sessions now sync under their own `freebuff-desktop` agent
+  with transcripts, thinking, tool activity, and per-turn token counts. Set
+  `FREEBUFF_DESKTOP_DIR` or `agents.freebuff-desktop.dirs` if the app stores
+  projects outside `~/.config/freebuff-desktop/projects/`. Tool results exist
+  only for each thread's recent window, so older tool calls can appear without
+  output. Opaque gateway model keys (`m-<hex>`) are reported verbatim and can be
+  grouped or priced through `[model_aliases]` and `[custom_model_pricing]` in
+  `config.toml`.
 - CodeBuddy CLI and CodeBuddy IDE 5.x conversations now sync alongside 4.x
   history under the existing `codebuddy` agent, including nested subagents,
   persisted tool outputs, token usage, and optional `codebuddy.db` titles and

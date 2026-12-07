@@ -885,6 +885,17 @@ func (b *httpBackend) SearchContent(
 	ctx context.Context, req service.ContentSearchRequest,
 ) (*service.ContentSearchResult, error) {
 	q := &apiclient.GetAPIV1SearchContentQuery{}
+	if req.FailedOnly || req.Tool != "" {
+		if err := b.requireAPIVersion(ctx, service.ToolSearchFilterAPIVersion, "failed or tool search filters"); err != nil {
+			return nil, err
+		}
+		if req.FailedOnly {
+			q.FailedOnly = new(true)
+		}
+		if req.Tool != "" {
+			q.Tool = new(req.Tool)
+		}
+	}
 	if req.KeywordFallback {
 		q.AllowKeywordFallback = new(true)
 	}

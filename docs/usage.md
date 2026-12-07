@@ -1200,6 +1200,9 @@ stored thread. Local Claude sessions add **Open in Claude Code**, which opens a
 new Code session for the stored working directory; when the native Claude
 Desktop opener is detected, it stays available as a separate resume target.
 
+On macOS, detected terminals include [Rex](#resuming-in-rex), which focuses an
+already-open session pane when it finds one or starts the session in a new tab.
+
 ![Session resume menu](/docs/assets/generated/screenshots/session-resume-menu.png)
 
 For supported remote sessions, choose **Copy command** and paste the resume
@@ -1218,6 +1221,70 @@ the project directory.
 
 Choose **Copy link to message** in a message's controls to copy a link that
 opens that message.
+
+#### Resuming in Rex
+
+On macOS, when [Rex](https://www.superlogical.com/rex) is installed, **Rex**
+appears in the **Resume** menu for supported local sessions. AgentsView drives
+Rex through the [`rex` CLI](https://www.superlogical.com/rex/docs/automate/cli),
+checking `rex` on `PATH` first and then the CLI bundled inside
+`/Applications/Rex.app`.
+
+What **Resume > Rex** does depends on the session state:
+
+- **Already open in Rex.** AgentsView checks open Rex panes for a recorded
+  resume command matching the session ID, focuses that pane, and brings Rex to
+  the front. Clicking **Rex** again returns to the running pane without
+  starting a duplicate session.
+- **Not open in Rex.** AgentsView runs the resume command in a new Rex tab in
+  the session's working directory and brings Rex to the front. It passes
+  `--interactive` so Rex loads your shell startup files and finds the agent on
+  `PATH`.
+- **Forked session.** Passing `fork_session: true` with `opener_id: "rex"` to
+  [`POST /api/v1/sessions/{id}/resume`](/docs/session-api/#post-apiv1sessionsidresume)
+  always opens a new tab, even when the parent session is open.
+
+If a `rex` command fails, AgentsView reports the launch error and copies the
+resume command to your clipboard.
+
+Configure two things in Rex for the full workflow:
+
+- **Automatic tab switching.** By default, the `rex` CLI updates focus on the
+  Rex server while the macOS app stays on its current tab. To let AgentsView
+  switch Rex to the session's tab, turn on **Remote Control** in Rex under
+  **Settings > General > Client Info**, documented in
+  [Rex macOS settings](https://www.superlogical.com/rex/docs/reference/mac-settings#setting-client-info-remote-control).
+  This setting belongs to Rex and is separate from Claude Code's Remote
+  Control. When it is off, Rex still focuses or starts the session and comes to
+  the front, and you select that tab by hand.
+- **Detecting already-open sessions.** Focusing an existing pane works only
+  when the running agent reports its resume command through Rex's
+  [Program Resume Protocol](https://www.superlogical.com/rex/docs/build/program-resume).
+  For Claude Code, Rex installs this hook during onboarding; you can also
+  install or update it from Rex's command palette with **Install Rex for
+  Agents** via `Cmd+Shift+P`, or by running `rex skill setup`. See
+  [Rex Agent Setup](https://www.superlogical.com/rex/docs/automate/agent-skill#agent-setup)
+  for setup options, and check
+  [Programs That Resume](https://www.superlogical.com/rex/docs/features/session-restore#programs-that-resume)
+  for which agents currently report resume commands. If an agent does not
+  report its session ID, or if the hook is missing, AgentsView opens a new tab.
+
+Keep these limits in mind:
+
+- **macOS and local sessions only.** Rex appears in the Resume menu only on
+  macOS and only for local sessions. Remote sessions use **Copy command**, as
+  described in [Session resume menu](#session-resume-menu).
+- **Multiple Rex sessions.** Rex groups tabs into sessions, covered in the
+  [Rex CLI taxonomy](https://www.superlogical.com/rex/docs/automate/cli#taxonomy).
+  When more than one Rex session exists, AgentsView opens new tabs in the first
+  Rex session listed by the CLI.
+- **Tab closes on exit.** AgentsView runs the agent directly as the tab's
+  program with `rex run --interactive`, so the tab closes when the agent exits.
+- **Default terminal setting.** Choosing **Default terminal** uses the terminal
+  configured in [Settings > General](#settings) under `[terminal]` in
+  `config.toml`. To focus an existing Rex pane or open a tab through the `rex`
+  CLI, pick **Rex** in the **Resume** menu or pass `opener_id: "rex"` to
+  [`POST /api/v1/sessions/{id}/resume`](/docs/session-api/#post-apiv1sessionsidresume).
 
 ### The agentsview:// URL scheme
 
@@ -1402,7 +1469,7 @@ into three groups:
 | Group       | Section            | What You Can Configure                                                                                                                                    |
 | ----------- | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Preferences | Appearance         | Theme (Match device, light, or dark), high-contrast mode, chart colors, message colors, message layout, reading width, zoom, always show year, block visibility |
-| Preferences | General            | Interface language (Azerbaijani, English, French, Japanese, Korean, Spanish, Simplified Chinese, or Traditional Chinese), browser-local **Link date ranges across pages** toggle, and default terminal emulator for session resume |
+| Preferences | General            | Interface language (Azerbaijani, English, French, Japanese, Korean, Spanish, Simplified Chinese, or Traditional Chinese), browser-local **Link date ranges across pages** toggle, and default terminal emulator for [session resume](#session-resume-menu) |
 | Data        | Session providers  | Enable session providers, edit primary scan folders (or reset with **Use defaults**), inspect read-only environment or `session_sources` folders, and add alternate agent homes |
 | Data        | Sync               | Choose sync intervals **While open** and **When nobody is watching** without editing `config.toml` or restarting                                          |
 | Data        | Tool-result images | Choose whether future imports keep, drop, or offload tool-result images; preview and **Move to files**, **Remove** stored images, or run **Compact archive** to reclaim space |

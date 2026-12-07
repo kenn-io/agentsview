@@ -52,7 +52,7 @@ func TestHostedSemanticUnavailableGuidance(t *testing.T) {
 			cfg.Vector = tc.vector
 			cfg.Vector.Enabled = tc.enabled
 			cfg.DeploymentEmbeddings = tc.server
-			require.NoError(t, wireReplicaVectorSearch(t.Context(), cfg, pgReplica{}, store, "hosted"))
+			require.NoError(t, wireReplicaVectorSearch(t.Context(), cfg, pgReplica{}, store, "hosted", nil))
 			_, err := store.SearchContent(t.Context(), db.ContentSearchFilter{Pattern: "hello", Mode: "semantic"})
 			require.ErrorIs(t, err, db.ErrSemanticUnavailable)
 			assert.Contains(t, err.Error(), tc.want)

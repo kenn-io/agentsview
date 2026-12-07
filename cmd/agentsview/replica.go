@@ -587,6 +587,7 @@ func loadReplicaServeConfig(cmd *cobra.Command) (config.Config, string, error) {
 type replicaServeStartup struct {
 	cfg                  config.Config
 	ctx                  context.Context
+	warmer               *queryWarmer
 	rtOpts               serveRuntimeOptions
 	srv                  *server.Server
 	cleanup              func()
@@ -645,6 +646,7 @@ func prepareReplicaServeImpl(
 	if len(appCfg.CustomModelPricing) > 0 {
 		store.SetCustomPricing(appCfg.CustomModelPricing)
 	}
+	warmer := newQueryWarmer(ctx)
 	// Defer store background work (schema maintenance, concurrent index
 	// builds, and usage warm-up) until after HTTP binds and passes readiness.
 	var startStoreBackground func()
@@ -656,6 +658,7 @@ func prepareReplicaServeImpl(
 	var listener net.Listener
 	cleanup := func() {
 		stop()
+		warmer.wait()
 		// The server closes the listener when it shuts down; this covers a
 		// startup that fails before serving.
 		if listener != nil {
@@ -670,7 +673,7 @@ func prepareReplicaServeImpl(
 		}
 		cleanupStore()
 	}
-	if err := wireReplicaVectorSearch(ctx, appCfg, backend, store, name+" serve"); err != nil {
+	if err := wireReplicaVectorSearch(ctx, appCfg, backend, store, name+" serve", warmer); err != nil {
 		cleanup()
 		return replicaServeStartup{}, fmt.Errorf("%s serve: %w", name, err)
 	}
@@ -712,7 +715,7 @@ func prepareReplicaServeImpl(
 		opts = append(opts, server.WithBasePath(rtOpts.BasePath))
 	}
 	startup := replicaServeStartup{
-		cfg: appCfg, ctx: ctx, rtOpts: rtOpts,
+		cfg: appCfg, ctx: ctx, warmer: warmer, rtOpts: rtOpts,
 		srv: server.New(appCfg, store, nil, opts...), cleanup: cleanup,
 		startStoreBackground: startStoreBackground,
 	}

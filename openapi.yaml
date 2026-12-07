@@ -20782,6 +20782,20 @@ paths:
           schema:
             description: Exclude system messages
             type: boolean
+        - description: Search only tool results recorded as failed
+          explode: false
+          in: query
+          name: failed_only
+          schema:
+            description: Search only tool results recorded as failed
+            type: boolean
+        - description: Search only tool inputs and results of calls with this exact tool name
+          explode: false
+          in: query
+          name: tool
+          schema:
+            description: Search only tool inputs and results of calls with this exact tool name
+            type: string
         - description: Return unredacted secret matches for localhost callers
           explode: false
           in: query

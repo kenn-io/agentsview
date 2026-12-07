@@ -201,6 +201,10 @@ type ContentSearchRequest struct {
 	// match (0 = off, max 10). See directBackend.SearchContent.
 	Context int `json:"context,omitempty"`
 
+	// FailedOnly and Tool narrow tool sources; see db.ContentSearchFilter.
+	FailedOnly bool   `json:"failed_only,omitempty"`
+	Tool       string `json:"tool,omitempty"`
+
 	Project, ExcludeProject, Machine, Agent           string
 	SessionID, GitBranchExact                         string
 	Date, DateFrom, DateTo, Timezone, ActiveSince     string
@@ -450,6 +454,10 @@ const RecallTimeBoundsAPIVersion = 21
 // RawSessionLookupAPIVersion is the first daemon API that protects trashed
 // exact IDs during raw-suffix lookup.
 const RawSessionLookupAPIVersion = 29
+
+// ToolSearchFilterAPIVersion is the first daemon API that applies the
+// failed_only and tool content-search filters; older daemons ignore them.
+const ToolSearchFilterAPIVersion = 55
 
 // CommitOriginAPIVersion is the first daemon API that filters commit lookups by
 // repository origin; older daemons ignore the origin field.

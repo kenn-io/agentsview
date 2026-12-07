@@ -606,11 +606,18 @@ func newVectorEncoder(
 	if err != nil {
 		return vectorEncoder{}, fmt.Errorf("[vector.embeddings.servers.%s] %w", name, err)
 	}
+	var warmClient *http.Client
+	if !server.Local && server.EmbedDeployment().API != embedconfig.APIKit {
+		if endpoint, endpointErr := server.EmbedDeployment().Canonical(); endpointErr == nil {
+			warmClient = warmEmbeddingClient(endpoint, c.Model, transport.ApplyDefaults().Timeout)
+		}
+	}
 	enc, err := vector.NewEncoder(vector.EncoderConfig{
 		Model:               c.EmbedModel(),
 		Roles:               c.EmbedRoles(),
 		Deployment:          server.EmbedDeployment(),
 		Transport:           transport,
+		HTTP:                warmClient,
 		APIKey:              apiKey,
 		OllamaMetalRecovery: server.OllamaCPUFallback,
 		MaxRetries:          server.MaxRetries,

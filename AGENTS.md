@@ -97,6 +97,19 @@ for project facts, setup, and commands.
   [usage cache backfill](docs/agents/background-work.md#usage-cache-backfill));
   bound detached work and comment why. Because `make lint` compiles only
   `fts5` files, review `pgtest`, `chtest`, and `s3test` files by hand.
+- **Provider parsers**: parse what the producer writes. Read the producer's
+  source, shipped bundle, or a recorded artifact before handling a field: a
+  NOT NULL column needs no NULL handling, a field the producer always sets
+  needs no fallback, and an enum needs only the values the producer emits. Add
+  a fallback, default, clamp, or skip only for a state that evidence shows the
+  producer writes, and cite it in the provider's
+  [format provenance](docs/internal/session-format-sources.md) entry.
+- **Session and event IDs**: treat session, thread, message, and event IDs as
+  unique. Coding agents mint them as UUIDs or other random IDs, so one ID
+  names one conversation or event across every store a provider reads. Declare
+  `SharedSessionIDs` or add ID-collision handling only when producer source
+  shows two stores holding the same ID, and record that source in the
+  provenance entry.
 
 ## Operational Safety
 

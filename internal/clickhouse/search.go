@@ -81,6 +81,38 @@ func imageTextResultBranches(f db.ContentSearchFilter, scopeWhere, callPredicate
 const toolCallWithoutEvents = `NOT (tc.tool_use_id <> '' AND (tc.session_id, tc.tool_use_id) IN (
 				SELECT session_id, tool_use_id FROM tool_result_events))`
 
+// chImageTextSearched mirrors SQLite: image text records no result status.
+// Tool filters apply through the owning call or event.
+func chImageTextSearched(f db.ContentSearchFilter) bool {
+	return !f.FailedOnly
+}
+
+// chToolCallFilter narrows a branch over tool_calls aliased tc. Its argument
+// follows every placeholder before it in the branch.
+func chToolCallFilter(f db.ContentSearchFilter) (string, []any) {
+	if f.Tool == "" {
+		return "", nil
+	}
+	return " AND tc.tool_name = ?", []any{f.Tool}
+}
+
+// chToolEventFilter narrows a branch over tool_result_events aliased tre. An
+// event names its tool only through its call, found by position: tool_use_id
+// can be empty or reused within a session.
+func chToolEventFilter(f db.ContentSearchFilter) (string, []any) {
+	sql := ""
+	var args []any
+	if f.FailedOnly {
+		sql += " AND tre.status = 'errored'"
+	}
+	if f.Tool != "" {
+		sql += " AND (tre.session_id, tre.tool_call_message_ordinal, tre.call_index) IN (" +
+			"SELECT session_id, message_ordinal, call_index FROM tool_calls WHERE tool_name = ?)"
+		args = append(args, f.Tool)
+	}
+	return sql, args
+}
+
 func (s *Store) Search(ctx context.Context, f db.SearchFilter) (db.SearchPage, error) {
 	if f.Query == "" {
 		return db.SearchPage{}, nil
@@ -354,6 +386,9 @@ func (s *Store) SearchContent(ctx context.Context, f db.ContentSearchFilter) (db
 	if f.Pattern == "" {
 		return db.ContentSearchPage{}, nil
 	}
+	if err := db.ApplyToolFilters(&f); err != nil {
+		return db.ContentSearchPage{}, err
+	}
 	if f.Mode == "semantic" || f.Mode == "hybrid" {
 		// Invalid input returns the same 400 on every backend before the
 		// capability gate reports 501 (backend parity, see AGENTS.md).
@@ -457,6 +492,8 @@ func (s *Store) collectContentSubstringPass(
 	eventAnchorJoin := db.LexicalEventAnchorJoinSQL(f.Scope)
 
 	scopeWhere, scopeArgs := contentScope(f)
+	callSQL, callArgs := chToolCallFilter(f)
+	eventSQL, eventArgs := chToolEventFilter(f)
 	var branches []string
 	var args []any
 	addSearchArgs := func(column string) string {
@@ -528,10 +565,12 @@ func (s *Store) collectContentSubstringPass(
 				FROM tool_calls tc JOIN sessions s ON s.id = tc.session_id
 				`+toolCallMessageJoin+`
 				WHERE `+inputPred+`
-					AND tc.session_id IN (SELECT id FROM sessions WHERE `+scopeWhere+`) AND `+db.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect()))
+					AND tc.session_id IN (SELECT id FROM sessions WHERE `+scopeWhere+`) AND `+db.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect())+callSQL)
+			args = append(args, callArgs...)
 		case "tool_result":
-			contentPred := addSearchArgs("tc.result_content")
-			branches = append(branches, `
+			if !f.FailedOnly {
+				contentPred := addSearchArgs("tc.result_content")
+				branches = append(branches, `
 				SELECT tc.session_id AS session_id, s.project AS project, s.agent AS agent,
 					'tool_result' AS location, 'assistant' AS role, tc.tool_name AS tool_name,
 					m.ordinal AS ordinal,
@@ -544,7 +583,9 @@ func (s *Store) collectContentSubstringPass(
 				`+toolCallMessageJoin+`
 				WHERE `+contentPred+`
 					AND `+toolCallWithoutEvents+`
-					AND tc.session_id IN (SELECT id FROM sessions WHERE `+scopeWhere+`) AND `+db.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect()))
+					AND tc.session_id IN (SELECT id FROM sessions WHERE `+scopeWhere+`) AND `+db.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect())+callSQL)
+				args = append(args, callArgs...)
+			}
 			eventPred := addSearchArgs("tre.content")
 			branches = append(branches, `
 				SELECT tre.session_id AS session_id, s.project AS project, s.agent AS agent,
@@ -559,12 +600,17 @@ func (s *Store) collectContentSubstringPass(
 				FROM tool_result_events tre JOIN sessions s ON s.id = tre.session_id
 				`+eventAnchorJoin+`
 				WHERE `+eventPred+`
-					AND tre.session_id IN (SELECT id FROM sessions WHERE `+scopeWhere+`) AND `+db.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect()))
-			args = append(args, scopeArgs...)
-			callImagePred := " AND " + contentSearchPredicate("it.text", f, &args)
-			args = append(args, scopeArgs...)
-			eventImagePred := " AND " + contentSearchPredicate("it.text", f, &args)
-			branches = append(branches, imageTextResultBranches(f, scopeWhere, callImagePred, eventImagePred, "")...)
+					AND tre.session_id IN (SELECT id FROM sessions WHERE `+scopeWhere+`) AND `+db.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect())+eventSQL)
+			args = append(args, eventArgs...)
+			if chImageTextSearched(f) {
+				args = append(args, scopeArgs...)
+				callImagePred := " AND " + contentSearchPredicate("it.text", f, &args) + callSQL
+				args = append(args, callArgs...)
+				args = append(args, scopeArgs...)
+				eventImagePred := " AND " + contentSearchPredicate("it.text", f, &args) + eventSQL
+				args = append(args, eventArgs...)
+				branches = append(branches, imageTextResultBranches(f, scopeWhere, callImagePred, eventImagePred, "")...)
+			}
 		default:
 			return nil, &db.SearchInputError{Msg: fmt.Sprintf("search: unknown source %q", source)}
 		}
@@ -729,20 +775,21 @@ func (s *Store) collectContentSource(
 			FROM tool_calls tc JOIN sessions s ON s.id = tc.session_id
 			` + toolCallMessageJoin + `
 			WHERE tc.session_id IN (SELECT id FROM sessions WHERE ` + scopeWhere + `) AND ` + db.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect()) +
-			prefixFilter("tc.input_json") + `
+			prefixFilter("tc.input_json")
+		callSQL, callArgs := chToolCallFilter(f)
+		query += callSQL + `
 			ORDER BY tc.session_id, m.ordinal, tc.message_id, tc.call_index`
+		args = append(args, callArgs...)
 	case "tool_result":
-		resultFilter := prefixFilter("tc.result_content")
-		args = append(args, scopeArgs...)
-		eventFilter := prefixFilter("tre.content")
-		args = append(args, scopeArgs...)
-		callImageFilter := prefixFilter("it.text")
-		args = append(args, scopeArgs...)
-		eventImageFilter := prefixFilter("it.text")
-		images := imageTextResultBranches(f, scopeWhere, callImageFilter, eventImageFilter, ", false AS legacy_thinking")
-		query = `SELECT session_id, project, agent, location, role,
-			tool_name, ordinal, ts, body, sort_ts, src, row_id, call_index, event_index, legacy_thinking
-			FROM (
+		// Each branch repeats the scope, so its arguments restart from it.
+		args = nil
+		var parts []string
+		if !f.FailedOnly {
+			args = append(args, scopeArgs...)
+			resultFilter := prefixFilter("tc.result_content")
+			callSQL, callArgs := chToolCallFilter(f)
+			args = append(args, callArgs...)
+			parts = append(parts, `
 				SELECT tc.session_id AS session_id, s.project AS project, s.agent AS agent,
 					'tool_result' AS location, 'assistant' AS role, tc.tool_name AS tool_name,
 					m.ordinal AS ordinal, m.timestamp AS ts,
@@ -751,10 +798,15 @@ func (s *Store) collectContentSource(
 					2 AS src, tc.message_id AS row_id,
 					tc.call_index AS call_index, 0 AS event_index, false AS legacy_thinking
 				FROM tool_calls tc JOIN sessions s ON s.id = tc.session_id
-				` + toolCallMessageJoin + `
-				WHERE tc.session_id IN (SELECT id FROM sessions WHERE ` + scopeWhere + `) AND ` + db.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect()) + `
-					AND ` + toolCallWithoutEvents + resultFilter + `
-				UNION ALL
+				`+toolCallMessageJoin+`
+				WHERE tc.session_id IN (SELECT id FROM sessions WHERE `+scopeWhere+`) AND `+db.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect())+`
+					AND `+toolCallWithoutEvents+resultFilter+callSQL)
+		}
+		args = append(args, scopeArgs...)
+		eventFilter := prefixFilter("tre.content")
+		eventSQL, eventArgs := chToolEventFilter(f)
+		args = append(args, eventArgs...)
+		parts = append(parts, `
 				SELECT tre.session_id AS session_id, s.project AS project, s.agent AS agent,
 					'tool_result' AS location, 'assistant' AS role, '' AS tool_name,
 					tre.tool_call_message_ordinal AS ordinal, tre.timestamp AS ts,
@@ -763,10 +815,22 @@ func (s *Store) collectContentSource(
 					3 AS src, 0 AS row_id,
 					tre.call_index AS call_index, tre.event_index AS event_index, false AS legacy_thinking
 				FROM tool_result_events tre JOIN sessions s ON s.id = tre.session_id
-				` + eventAnchorJoin + `
-				WHERE tre.session_id IN (SELECT id FROM sessions WHERE ` + scopeWhere + `) AND ` + db.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect()) + eventFilter + `
-				UNION ALL` + images[0] + `
-				UNION ALL` + images[1] + `
+				`+eventAnchorJoin+`
+				WHERE tre.session_id IN (SELECT id FROM sessions WHERE `+scopeWhere+`) AND `+db.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect())+eventFilter+eventSQL)
+		if chImageTextSearched(f) {
+			callSQL, callArgs := chToolCallFilter(f)
+			args = append(args, scopeArgs...)
+			callImageFilter := prefixFilter("it.text") + callSQL
+			args = append(args, callArgs...)
+			args = append(args, scopeArgs...)
+			eventImageFilter := prefixFilter("it.text") + eventSQL
+			args = append(args, eventArgs...)
+			parts = append(parts, imageTextResultBranches(f, scopeWhere, callImageFilter, eventImageFilter, ", false AS legacy_thinking")...)
+		}
+		query = `SELECT session_id, project, agent, location, role,
+			tool_name, ordinal, ts, body, sort_ts, src, row_id, call_index, event_index, legacy_thinking
+			FROM (` + strings.Join(parts, `
+				UNION ALL`) + `
 			) AS results
 			ORDER BY session_id, ordinal, src, row_id, call_index, event_index`
 	default:
