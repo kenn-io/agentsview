@@ -37,7 +37,9 @@ func TestScopedConfigPGVectorConsumersAdoptDeploymentRecipe(t *testing.T) {
 			stubPGReadStore(t, store)
 			orig := wireReplicaReadVectorSearchFn
 			var adopted config.Config
-			wireReplicaReadVectorSearchFn = func(_ context.Context, cfg config.Config, backend storage.Replica, got db.Store) {
+			var warmer *queryWarmer
+			wireReplicaReadVectorSearchFn = func(_ context.Context, cfg config.Config, backend storage.Replica, got db.Store, gotWarmer *queryWarmer) {
+				warmer = gotWarmer
 				assert.Same(t, db.Store(store), got)
 				assert.Equal(t, "pg", backend.Name())
 				require.NotNil(t, cfg.DeploymentEmbeddings, "PG vector reads need the deployment embeddings transport")
@@ -48,6 +50,7 @@ func TestScopedConfigPGVectorConsumersAdoptDeploymentRecipe(t *testing.T) {
 			}
 			t.Cleanup(func() { wireReplicaReadVectorSearchFn = orig })
 			cmd := parseCommand(t, args)
+			cmd.SetContext(t.Context())
 			resolve := resolveService
 			if args[0] == "mcp" {
 				resolve = resolveMCPService
@@ -60,7 +63,15 @@ func TestScopedConfigPGVectorConsumersAdoptDeploymentRecipe(t *testing.T) {
 				_, cleanup, err = resolve(cmd)
 			}
 			require.NoError(t, err)
-			t.Cleanup(cleanup)
+			if args[0] == "mcp" {
+				require.NotNil(t, warmer)
+				require.NoError(t, warmer.ctx.Err())
+				cleanup()
+				require.ErrorIs(t, warmer.ctx.Err(), context.Canceled)
+			} else {
+				assert.Nil(t, warmer)
+				cleanup()
+			}
 			assert.True(t, adopted.Vector.Enabled)
 			assert.Equal(t, publishedRecipe().Fingerprint, vectorGeneration(adopted.Vector.Embeddings).Fingerprint())
 			assert.Equal(t, "http://127.0.0.1:30000/v1", adopted.Vector.Embeddings.Servers["deployment"].Endpoint)
@@ -169,7 +180,7 @@ func TestNewPGReadServiceRunsVectorWiring(t *testing.T) {
 	var gotBackend storage.Replica
 	calls := 0
 	orig := wireReplicaReadVectorSearchFn
-	wireReplicaReadVectorSearchFn = func(_ context.Context, cfg config.Config, backend storage.Replica, store db.Store) {
+	wireReplicaReadVectorSearchFn = func(_ context.Context, cfg config.Config, backend storage.Replica, store db.Store, _ *queryWarmer) {
 		calls++
 		gotCfg = cfg
 		gotBackend = backend
@@ -182,7 +193,7 @@ func TestNewPGReadServiceRunsVectorWiring(t *testing.T) {
 	svc, cleanup, err := newPGReadService(t.Context(), cfg, config.PGConfig{
 		URL:    "postgres://example.test/agentsview",
 		Schema: "agentsview",
-	})
+	}, false)
 	require.NoError(t, err)
 	require.NotNil(t, svc)
 	t.Cleanup(cleanup)
@@ -204,6 +215,6 @@ func TestWireReplicaReadVectorSearchIgnoresNonReplicaStore(t *testing.T) {
 	cfg.Vector.Enabled = true
 
 	require.NotPanics(t, func() {
-		wireReplicaReadVectorSearch(t.Context(), cfg, pgReplica{}, fakeStore)
+		wireReplicaReadVectorSearch(t.Context(), cfg, pgReplica{}, fakeStore, nil)
 	})
 }

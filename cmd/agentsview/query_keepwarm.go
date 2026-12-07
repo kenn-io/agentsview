@@ -103,12 +103,12 @@ func (w *queryWarmer) run() {
 }
 
 func warmQueryEndpoint(ctx context.Context, endpoint, model, key string) bool {
-	release, ok := vector.TryWarmEndpoint(endpoint)
+	warmCtx, release, ok := vector.TryWarmEndpoint(ctx, endpoint)
 	if !ok {
 		return true
 	}
 	defer release()
-	return warmOllama(ctx, endpoint, model, key)
+	return warmOllama(warmCtx, endpoint, model, key)
 }
 
 var ollamaWarmClient = &http.Client{
@@ -130,11 +130,11 @@ func warmOllama(ctx context.Context, endpoint, model, key string) bool {
 		return eligible
 	}
 	margin := queryKeepWarmInterval + 30*time.Second
-	if time.Until(expiry) > margin {
+	if expiry != nil && (expiry.IsZero() || time.Until(*expiry) > margin) {
 		return true
 	}
 	u.Path = base + "/api/embed"
-	if expiry.IsZero() {
+	if expiry == nil {
 		ollamaRefresh(ctx, u.String(), model, key, "5m")
 		return true
 	}
@@ -143,24 +143,24 @@ func warmOllama(ctx context.Context, endpoint, model, key string) bool {
 	}
 	u.Path = base + "/api/ps"
 	expiry, valid, eligible = ollamaExpiry(ctx, u.String(), model, key)
-	if valid && eligible && time.Until(expiry) <= margin {
+	if valid && eligible && (expiry == nil || (!expiry.IsZero() && time.Until(*expiry) <= margin)) {
 		u.Path = base + "/api/embed"
 		ollamaRefresh(ctx, u.String(), model, key, "5m")
 	}
 	return eligible
 }
 
-func ollamaExpiry(ctx context.Context, endpoint, model, key string) (time.Time, bool, bool) {
+func ollamaExpiry(ctx context.Context, endpoint, model, key string) (*time.Time, bool, bool) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return time.Time{}, false, false
+		return nil, false, false
 	}
 	if key != "" {
 		req.Header.Set("Authorization", "Bearer "+key)
 	}
 	resp, err := ollamaWarmClient.Do(req)
 	if err != nil {
-		return time.Time{}, false, true
+		return nil, false, true
 	}
 	defer resp.Body.Close()
 	var processes struct {
@@ -172,17 +172,17 @@ func ollamaExpiry(ctx context.Context, endpoint, model, key string) (time.Time, 
 	}
 	err = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&processes)
 	if resp.StatusCode == http.StatusNotFound || (resp.StatusCode == http.StatusOK && (err != nil || processes.Models == nil)) {
-		return time.Time{}, false, false
+		return nil, false, false
 	}
 	if err != nil || resp.StatusCode != http.StatusOK {
-		return time.Time{}, false, true
+		return nil, false, true
 	}
 	for _, running := range processes.Models {
 		if sameOllamaModel(model, running.Name) || sameOllamaModel(model, running.Model) {
-			return running.ExpiresAt, true, true
+			return &running.ExpiresAt, true, true
 		}
 	}
-	return time.Time{}, true, true
+	return nil, true, true
 }
 
 func ollamaRefresh(ctx context.Context, endpoint, model, key, keepAlive string) bool {

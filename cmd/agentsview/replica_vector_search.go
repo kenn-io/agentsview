@@ -162,14 +162,14 @@ func blockHostedReplicaRead(cfg config.Config, store storage.ReplicaStore) bool 
 }
 
 func wireReplicaReadVectorSearch(
-	ctx context.Context, cfg config.Config, backend storage.Replica, store db.Store,
+	ctx context.Context, cfg config.Config, backend storage.Replica, store db.Store, warmer *queryWarmer,
 ) {
 	replicaStore, ok := store.(storage.ReplicaStore)
 	if !ok || blockHostedReplicaRead(cfg, replicaStore) {
 		return
 	}
 	if err := wireReplicaVectorSearch(
-		ctx, cfg, backend, replicaStore, backend.Name()+" read", nil,
+		ctx, cfg, backend, replicaStore, backend.Name()+" read", warmer,
 	); err != nil {
 		log.Printf(
 			"warning: wiring %s semantic search: %v; continuing without semantic search",

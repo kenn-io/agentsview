@@ -72,6 +72,21 @@ func TestWarmOllamaRetention(t *testing.T) {
 	}
 }
 
+func TestWarmOllamaKeepsIndefiniteModel(t *testing.T) {
+	var embeds atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/ps":
+			fmt.Fprint(w, `{"models":[{"name":"model-a:latest","expires_at":"0001-01-01T00:00:00Z"}]}`)
+		case "/api/embed":
+			embeds.Add(1)
+		}
+	}))
+	t.Cleanup(server.Close)
+	assert.True(t, warmOllama(t.Context(), server.URL+"/v1", "model-a", ""))
+	assert.Zero(t, embeds.Load())
+}
+
 type warmTestTransport func(*http.Request) (*http.Response, error)
 
 func (f warmTestTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
@@ -192,6 +207,41 @@ func TestQueryKeepWarmSkipsActiveDocumentEncode(t *testing.T) {
 	require.NoError(t, <-done)
 	assert.True(t, warmQueryEndpoint(t.Context(), endpoint, "model-a", ""))
 	assert.EqualValues(t, 1, probes.Load())
+}
+
+func TestQueryCancelsBlockedWarmProbe(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	probeStarted := make(chan struct{})
+	probeCanceled := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/ps":
+			close(probeStarted)
+			<-r.Context().Done()
+			close(probeCanceled)
+		case "/v1/embeddings":
+			fmt.Fprint(w, `{"data":[{"index":0,"embedding":[1,0,0]}]}`)
+		}
+	}))
+	t.Cleanup(server.Close)
+	endpoint := server.URL + "/v1"
+	enc, err := vector.NewEncoder(vector.EncoderConfig{
+		Model:      embedconfig.Model{Name: "model-a", Dimensions: 3, Metric: embedconfig.MetricCosine, Normalization: embedconfig.NormalizationNone},
+		Deployment: embedconfig.Deployment{BaseURL: endpoint},
+	}, embedconfig.RoleQuery)
+	require.NoError(t, err)
+	warmDone := make(chan struct{})
+	go func() { defer close(warmDone); warmQueryEndpoint(ctx, endpoint, "model-a", "") }()
+	select {
+	case <-probeStarted:
+	case <-ctx.Done():
+		require.FailNow(t, "warm probe did not start")
+	}
+	_, err = enc(ctx, []string{"query"})
+	require.NoError(t, err)
+	<-probeCanceled
+	<-warmDone
 }
 
 func TestQueryKeepWarmAllowsConcurrentQueries(t *testing.T) {

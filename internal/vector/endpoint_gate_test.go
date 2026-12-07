@@ -27,11 +27,11 @@ func TestEndpointGateCoordinatesEncodesAndWarming(t *testing.T) {
 		}
 		<-started
 		<-started
-		_, ok := TryWarmEndpoint(endpoint)
+		_, _, ok := TryWarmEndpoint(t.Context(), endpoint)
 		assert.False(t, ok)
 		close(release)
 		synctest.Wait()
-		stopWarm, ok := TryWarmEndpoint(endpoint)
+		_, stopWarm, ok := TryWarmEndpoint(t.Context(), endpoint)
 		require.True(t, ok)
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
