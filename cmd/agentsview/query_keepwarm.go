@@ -24,6 +24,7 @@ type warmQuery struct {
 	armed    bool
 	checked  bool
 	short    bool
+	queried  time.Time
 }
 
 type warmIdentity struct {
@@ -71,9 +72,10 @@ func (w *queryWarmer) wrap(enc vectorEncoder, cfg config.VectorEmbeddingsConfig)
 	return func(ctx context.Context, texts []string) ([][]float32, error) {
 		vectors, err := enc.Encode(ctx, texts)
 		if err == nil {
+			queried := time.Now()
 			endpoint, endpointErr := enc.Endpoint(ctx)
 			if endpointErr == nil {
-				w.querySucceeded(current, endpoint)
+				w.querySucceeded(current, endpoint, queried)
 			}
 		}
 		return vectors, err
@@ -127,7 +129,7 @@ func (w *queryWarmer) signalLocked() {
 	}
 }
 
-func (w *queryWarmer) querySucceeded(current *warmQuery, endpoint string) {
+func (w *queryWarmer) querySucceeded(current *warmQuery, endpoint string, queried time.Time) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.stopped || w.current != current || w.ctx.Err() != nil {
@@ -140,6 +142,9 @@ func (w *queryWarmer) querySucceeded(current *warmQuery, endpoint string) {
 		current.short = false
 	}
 	current.armed = true
+	if !current.checked {
+		current.queried = queried
+	}
 	w.startLocked()
 	if first || !current.checked {
 		w.signalLocked()
@@ -154,14 +159,17 @@ func (w *queryWarmer) run(ctx context.Context) error {
 		return nil
 	}
 	identity := current.identity
-	fresh := !current.checked
+	var queried time.Time
+	if !current.checked {
+		queried = current.queried
+	}
 	w.mu.Unlock()
 
 	attempt, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	short, known := warmOllama(attempt, identity.endpoint, identity.model, identity.key, fresh)
+	short, known := warmOllama(attempt, identity.endpoint, identity.model, identity.key, queried)
 	w.mu.Lock()
-	if known && w.current == current && current.identity == identity {
+	if known && w.current == current && current.identity == identity && (queried.IsZero() || current.queried == queried) {
 		current.checked = true
 		current.short = short
 	}
@@ -173,7 +181,7 @@ var ollamaWarmClient = &http.Client{}
 
 // warmOllama leaves a short or absent model alone after an embedding. On a
 // later tick it refreshes a loaded model using the server's own retention.
-func warmOllama(ctx context.Context, endpoint, model, key string, fresh bool) (bool, bool) {
+func warmOllama(ctx context.Context, endpoint, model, key string, queried time.Time) (bool, bool) {
 	u, err := url.Parse(endpoint)
 	if err != nil || !isLoopbackHost(u.Hostname()) || !strings.HasSuffix(strings.TrimSuffix(u.Path, "/"), "/v1") {
 		return false, false
@@ -185,8 +193,8 @@ func warmOllama(ctx context.Context, endpoint, model, key string, fresh bool) (b
 	if !ok {
 		return false, false
 	}
-	if fresh {
-		return expiry == nil || !expiry.IsZero() && time.Until(*expiry).Round(time.Second) < 5*time.Minute, true
+	if !queried.IsZero() && (expiry == nil || !expiry.IsZero() && expiry.Sub(queried).Round(time.Second) < 5*time.Minute) {
+		return true, true
 	}
 	if expiry == nil || expiry.IsZero() || time.Until(*expiry) > queryKeepWarmInterval+30*time.Second {
 		return false, true

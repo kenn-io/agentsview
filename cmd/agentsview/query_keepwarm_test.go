@@ -56,7 +56,11 @@ func TestWarmOllamaRetention(t *testing.T) {
 				}
 			}))
 			t.Cleanup(server.Close)
-			short, known := warmOllama(t.Context(), server.URL+"/v1", "model-a", "", tc.fresh)
+			var queried time.Time
+			if tc.fresh {
+				queried = time.Now()
+			}
+			short, known := warmOllama(t.Context(), server.URL+"/v1", "model-a", "", queried)
 			assert.True(t, known)
 			assert.Equal(t, tc.wantShort, short)
 			assert.Equal(t, tc.wantRefresh, posts.Load() == 1)
@@ -376,7 +380,7 @@ func TestWarmOllamaSkipsNonLoopback(t *testing.T) {
 		calls.Add(1)
 		return nil, context.Canceled
 	})}
-	warmOllama(t.Context(), "http://192.0.2.1:11434/v1", "model-a", "", true)
+	warmOllama(t.Context(), "http://192.0.2.1:11434/v1", "model-a", "", time.Now())
 	assert.Zero(t, calls.Load())
 }
 
@@ -434,4 +438,35 @@ func TestQueryKeepWarmDiscoversAutomaticServer(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		require.FailNow(t, "no warm request after query")
 	}
+}
+
+func TestQueryKeepWarmRetriesFailedInitialProbe(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		var probes, posts int
+		expiry := time.Now().Add(5 * time.Minute)
+		setWarmTransport(t, func(r *http.Request) (*http.Response, error) {
+			if r.URL.Path == "/api/embed" {
+				posts++
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{}`)), Header: make(http.Header)}, nil
+			}
+			probes++
+			if probes == 1 {
+				return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: io.NopCloser(strings.NewReader(`{}`)), Header: make(http.Header)}, nil
+			}
+			body := fmt.Sprintf(`{"models":[{"name":"model-a","expires_at":%q}]}`, expiry.Format(time.RFC3339Nano))
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+		})
+		warmer := newQueryWarmer(ctx)
+		defer func() { cancel(); warmer.wait() }()
+		query := warmTestQuery(warmer, "http://127.0.0.1:11434/v1")
+		_, err := query(ctx, []string{"query"})
+		require.NoError(t, err)
+		synctest.Wait()
+		require.Equal(t, 1, probes)
+		time.Sleep(queryKeepWarmInterval)
+		synctest.Wait()
+		assert.Equal(t, 2, probes)
+		assert.Equal(t, 1, posts)
+	})
 }
