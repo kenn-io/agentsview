@@ -23,6 +23,7 @@ type warmQuery struct {
 	identity warmIdentity
 	armed    bool
 	checked  bool
+	checking bool
 	short    bool
 }
 
@@ -134,7 +135,7 @@ func (w *queryWarmer) querySucceeded(current *warmQuery, endpoint string) {
 		return
 	}
 	first := !current.armed || current.identity.endpoint != endpoint
-	if current.identity.endpoint != endpoint || current.short {
+	if current.identity.endpoint != endpoint || current.short || current.checking {
 		current.identity.endpoint = endpoint
 		current.checked = false
 		current.short = false
@@ -157,13 +158,15 @@ func (w *queryWarmer) run(ctx context.Context) error {
 	fresh := !current.checked
 	// A failed first probe must not classify an aged expiry on a later tick.
 	current.checked = true
+	current.checking = fresh
 	w.mu.Unlock()
 
 	attempt, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	short, known := warmOllama(attempt, identity.endpoint, identity.model, identity.key, fresh)
 	w.mu.Lock()
-	if known && w.current == current && current.identity == identity {
+	current.checking = false
+	if fresh && known && w.current == current && current.identity == identity && current.checked {
 		current.short = short
 	}
 	w.mu.Unlock()
