@@ -12,11 +12,11 @@ import {
 import { msg } from "./test-messages.js";
 
 describe("delegation messages", () => {
-  const envelope = "[Message] sender=agent content=hello";
+  const envelope = "[Message] sender=agent priority=normal content=hello";
 
   it("shows each system delegation and follow-up as a boundary", () => {
-    const rows = [envelope, "  [Message] sender=peer content=follow-up  "].map((content) =>
-      msg({ is_system: true, source_subtype: "", content }),
+    const rows = [envelope, "  [Message] sender=peer priority=normal content=follow-up  "].map(
+      (content) => msg({ is_system: true, source_subtype: "", content }),
     );
     for (const row of rows) {
       expect(delegationSubtype(row)).toBe("peer_message");
@@ -26,7 +26,7 @@ describe("delegation messages", () => {
   });
 
   it("keeps unrelated system messages hidden", () => {
-    const row = msg({ is_system: true, content: "[Message] sender=agent" });
+    const row = msg({ is_system: true, content: "[Message] sender=agent priority=normal" });
     expect(isSystemMessage(row)).toBe(true);
     expect(isSystemBoundaryMessage(row)).toBe(false);
   });

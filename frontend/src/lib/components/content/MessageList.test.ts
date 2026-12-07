@@ -1210,7 +1210,7 @@ describe("MessageList follow cancellation", () => {
       {
         ...makeMessage(1),
         role: "user",
-        content: "[Message] sender=agent content=hello",
+        content: "[Message] sender=agent priority=normal content=hello",
         is_system: true,
       },
     ];
