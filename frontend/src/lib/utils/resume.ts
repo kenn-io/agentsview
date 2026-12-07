@@ -92,11 +92,21 @@ export function supportsResume(agent: string): boolean {
   return Object.hasOwn(RESUME_AGENTS, agent) || SERVER_ONLY_RESUME.has(agent);
 }
 
-export function canResumeSession(session: { agent: string; id: string }): boolean {
+type ResumeSession = {
+  agent: string;
+  id: string;
+  cwd?: string | null;
+};
+
+function isImplicitAntigravitySession(id: string): boolean {
+  const rawId = stripIdPrefix(stripHostPrefix(id), "antigravity-cli");
+  return rawId.startsWith("implicit-") || id.includes("antigravity-cli:implicit-");
+}
+
+export function canResumeSession(session: ResumeSession): boolean {
   if (!supportsResume(session.agent)) return false;
   if (session.agent !== "antigravity-cli") return true;
-  const rawId = stripIdPrefix(stripHostPrefix(session.id), session.agent);
-  return !rawId.startsWith("implicit-") && !session.id.includes("antigravity-cli:implicit-");
+  return !!session.cwd && !isImplicitAntigravitySession(session.id);
 }
 
 /**

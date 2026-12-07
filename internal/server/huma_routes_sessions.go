@@ -1948,8 +1948,8 @@ func (s *Server) humaResumeSession(
 			return nil, internalError("resume identity", err)
 		}
 	}
-	if session.Agent == "antigravity-cli" && parser.IsAntigravityCLIImplicitID(rawID) {
-		return nil, apiError(http.StatusBadRequest, "implicit Antigravity CLI sessions do not support resume")
+	if err := antigravityResumeError(session, host, rawID); err != nil {
+		return nil, err
 	}
 	if s.db.ReadOnly() && !req.CommandOnly {
 		return nil, apiError(http.StatusNotImplemented,
@@ -2073,6 +2073,19 @@ func (s *Server) humaResumeSession(
 			Cwd:      launchDir,
 		},
 	}, nil
+}
+
+func antigravityResumeError(session *db.Session, host, rawID string) error {
+	if session.Agent != "antigravity-cli" {
+		return nil
+	}
+	if parser.IsAntigravityCLIImplicitID(rawID) {
+		return apiError(http.StatusBadRequest, "implicit Antigravity CLI sessions do not support resume")
+	}
+	if host == "" && !isDir(session.Cwd) {
+		return apiError(http.StatusConflict, "session workspace is unavailable")
+	}
+	return nil
 }
 
 func (s *Server) humaResumeWithOpener(ctx context.Context,

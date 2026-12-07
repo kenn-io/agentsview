@@ -1044,10 +1044,10 @@ describe("SessionBreadcrumb", () => {
     await flushPromises();
     await tick();
     const trigger = document.querySelector<HTMLButtonElement>(".resume-btn");
-    expect(trigger?.textContent).not.toContain("Resume");
+    expect(trigger?.textContent ?? "").not.toContain("Resume");
     trigger?.click();
     await tick();
-    expect(document.querySelector(".open-menu")?.textContent).not.toContain("Copy command");
+    expect(document.querySelector(".open-menu")?.textContent ?? "").not.toContain("Copy command");
     await unmount(component);
   });
 

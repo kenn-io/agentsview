@@ -151,7 +151,7 @@ describe("buildResumeCommand", () => {
     ["host~antigravity-cli:implicit-abc", false],
     ["antigravity-cli:implicit-abc~cohort", false],
   ])("checks Antigravity session %s", (id, expected) => {
-    expect(canResumeSession({ agent: "antigravity-cli", id })).toBe(expected);
+    expect(canResumeSession({ agent: "antigravity-cli", id, cwd: "/work" })).toBe(expected);
   });
 
   it("returns null for cursor (server-only resume)", () => {
