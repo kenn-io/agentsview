@@ -658,7 +658,6 @@ func prepareReplicaServeImpl(
 	var listener net.Listener
 	cleanup := func() {
 		stop()
-		warmer.wg.Wait()
 		// The server closes the listener when it shuts down; this covers a
 		// startup that fails before serving.
 		if listener != nil {

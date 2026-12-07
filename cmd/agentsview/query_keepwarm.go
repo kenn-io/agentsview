@@ -5,75 +5,111 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"strings"
 	"sync"
 	"time"
 
+	"golang.org/x/sync/semaphore"
+
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/kit/embedconfig"
 	kitvec "go.kenn.io/kit/vector"
 )
 
-const queryKeepWarmInterval = 4 * time.Minute
+var queryKeepWarmInterval = 4 * time.Minute
 
-func isOllamaEndpoint(endpoint string, cpuFallback bool) bool {
-	u, err := url.Parse(endpoint)
-	return (err == nil && u.Port() == "11434") || cpuFallback
+type warmQuery struct {
+	enc        vectorEncoder
+	model, key string
+	armed      bool
 }
 
-// queryWarmer owns the warmers for a serving instance, including encoders
-// installed later after a replica push.
+// queryWarmer follows the current serving encoder across replica rewires.
 type queryWarmer struct {
-	ctx context.Context
-	wg  sync.WaitGroup
+	ctx     context.Context
+	mu      sync.Mutex
+	current *warmQuery
+	wake    chan struct{}
+	gate    *semaphore.Weighted
 }
 
 func (w *queryWarmer) wrap(enc vectorEncoder, cfg config.VectorEmbeddingsConfig) kitvec.EncodeFunc {
 	_, server, err := cfg.Server("")
-	if err != nil || server.Local || server.EmbedDeployment().API == embedconfig.APIKit {
+	var current *warmQuery
+	if err == nil && !server.Local && server.EmbedDeployment().API != embedconfig.APIKit {
+		if key, err := server.APIKey(); err == nil {
+			current = &warmQuery{enc: enc, model: cfg.Model, key: key}
+		}
+	}
+	w.mu.Lock()
+	w.current = current
+	if w.wake == nil {
+		w.wake = make(chan struct{}, 1)
+		w.gate = semaphore.NewWeighted(math.MaxInt64)
+		go w.run()
+	}
+	w.mu.Unlock()
+	if current == nil {
 		return enc.Encode
 	}
-	key, err := server.APIKey()
-	if err != nil {
-		return enc.Encode
-	}
-	signal := make(chan struct{}, 1)
-	w.wg.Go(func() {
-		ticker := time.NewTicker(queryKeepWarmInterval)
-		defer ticker.Stop()
-		searched := false
-		var excludedEndpoint string
-		for {
-			select {
-			case <-w.ctx.Done():
-				return
-			case <-signal:
-				searched = true
-			case <-ticker.C:
-				if !searched {
-					continue
+	return func(ctx context.Context, texts []string) ([][]float32, error) {
+		if err := w.gate.Acquire(ctx, 1); err != nil {
+			return nil, err
+		}
+		vectors, err := enc.Encode(ctx, texts)
+		w.gate.Release(1)
+		if err == nil {
+			w.mu.Lock()
+			if w.current == current && !current.armed {
+				current.armed = true
+				select {
+				case w.wake <- struct{}{}:
+				default:
 				}
 			}
-			attempt, cancel := context.WithTimeout(w.ctx, 30*time.Second)
-			if endpoint, err := enc.Endpoint(attempt); err == nil && endpoint != excludedEndpoint {
-				if !warmOllama(attempt, endpoint, cfg.Model, key) {
+			w.mu.Unlock()
+		}
+		return vectors, err
+	}
+}
+
+func (w *queryWarmer) run() {
+	ticker := time.NewTicker(queryKeepWarmInterval)
+	defer ticker.Stop()
+	var excludedEndpoint string
+	var previous *warmQuery
+	for {
+		select {
+		case <-w.ctx.Done():
+			return
+		case <-w.wake:
+		case <-ticker.C:
+		}
+		w.mu.Lock()
+		current := w.current
+		if current != nil && !current.armed {
+			current = nil
+		}
+		w.mu.Unlock()
+		if current == nil {
+			continue
+		}
+		if current != previous {
+			previous, excludedEndpoint = current, ""
+		}
+		attempt, cancel := context.WithTimeout(w.ctx, 30*time.Second)
+		if w.gate.Acquire(attempt, math.MaxInt64) == nil {
+			if endpoint, err := current.enc.Endpoint(attempt); err == nil && endpoint != excludedEndpoint {
+				if !warmOllama(attempt, endpoint, current.model, current.key) {
 					excludedEndpoint = endpoint
 				}
 			}
-			cancel()
+			w.gate.Release(math.MaxInt64)
 		}
-	})
-	return func(ctx context.Context, texts []string) ([][]float32, error) {
-		vectors, err := enc.Encode(ctx, texts)
-		if err == nil {
-			select {
-			case signal <- struct{}{}:
-			default:
-			}
-		}
-		return vectors, err
+		cancel()
 	}
 }
 
@@ -82,8 +118,7 @@ var ollamaWarmClient = &http.Client{
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 }
 
-// warmOllama returns false only when the endpoint is ineligible, so temporary
-// failures can be retried without repeatedly probing other local servers.
+// warmOllama returns false for ineligible endpoints; temporary failures retry.
 func warmOllama(ctx context.Context, endpoint, model, key string) bool {
 	u, err := url.Parse(endpoint)
 	if err != nil || !isLoopbackHost(u.Hostname()) || !strings.HasSuffix(strings.TrimSuffix(u.Path, "/"), "/v1") {
@@ -92,17 +127,44 @@ func warmOllama(ctx context.Context, endpoint, model, key string) bool {
 	base := strings.TrimSuffix(strings.TrimSuffix(u.Path, "/"), "/v1")
 	u.Path = base + "/api/ps"
 	u.RawPath = ""
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	expiry, valid, eligible := ollamaExpiry(ctx, u.String(), model, key)
+	if !valid || !eligible {
+		return eligible
+	}
+	margin := queryKeepWarmInterval + 30*time.Second
+	if time.Until(expiry) > margin {
+		return true
+	}
+	u.Path = base + "/api/embed"
+	if expiry.IsZero() {
+		ollamaRefresh(ctx, u.String(), model, key, "5m")
+		return true
+	}
+	if !ollamaRefresh(ctx, u.String(), model, key, "") {
+		return true
+	}
+	u.Path = base + "/api/ps"
+	expiry, valid, eligible = ollamaExpiry(ctx, u.String(), model, key)
+	if valid && eligible && time.Until(expiry) <= margin {
+		u.Path = base + "/api/embed"
+		ollamaRefresh(ctx, u.String(), model, key, "5m")
+	}
+	return eligible
+}
+
+func ollamaExpiry(ctx context.Context, endpoint, model, key string) (time.Time, bool, bool) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return false
+		return time.Time{}, false, false
 	}
 	if key != "" {
 		req.Header.Set("Authorization", "Bearer "+key)
 	}
 	resp, err := ollamaWarmClient.Do(req)
 	if err != nil {
-		return true
+		return time.Time{}, false, true
 	}
+	defer resp.Body.Close()
 	var processes struct {
 		Models []struct {
 			Name      string    `json:"name"`
@@ -111,35 +173,43 @@ func warmOllama(ctx context.Context, endpoint, model, key string) bool {
 		} `json:"models"`
 	}
 	err = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&processes)
-	resp.Body.Close()
 	if resp.StatusCode == http.StatusNotFound || (resp.StatusCode == http.StatusOK && (err != nil || processes.Models == nil)) {
-		return false
+		return time.Time{}, false, false
 	}
 	if err != nil || resp.StatusCode != http.StatusOK {
-		return true
+		return time.Time{}, false, true
 	}
 	for _, running := range processes.Models {
-		if (sameOllamaModel(model, running.Name) || sameOllamaModel(model, running.Model)) && time.Until(running.ExpiresAt) > 5*time.Minute {
-			return true
+		if sameOllamaModel(model, running.Name) || sameOllamaModel(model, running.Model) {
+			return running.ExpiresAt, true, true
 		}
 	}
-	u.Path = base + "/api/embed"
-	body, err := json.Marshal(map[string]string{"model": model, "input": "", "keep_alive": "5m"})
-	if err != nil {
-		return true
+	return time.Time{}, true, true
+}
+
+func ollamaRefresh(ctx context.Context, endpoint, model, key, keepAlive string) bool {
+	body := map[string]string{"model": model, "input": ""}
+	if keepAlive != "" {
+		body["keep_alive"] = keepAlive
 	}
-	req, err = http.NewRequestWithContext(ctx, http.MethodPost, u.String(), bytes.NewReader(body))
+	payload, err := json.Marshal(body)
 	if err != nil {
-		return true
+		return false
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
+	if err != nil {
+		return false
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if key != "" {
 		req.Header.Set("Authorization", "Bearer "+key)
 	}
-	if resp, err := ollamaWarmClient.Do(req); err == nil {
-		resp.Body.Close()
+	resp, err := ollamaWarmClient.Do(req)
+	if err != nil {
+		return false
 	}
-	return true
+	resp.Body.Close()
+	return resp.StatusCode >= 200 && resp.StatusCode < 300
 }
 
 func sameOllamaModel(a, b string) bool {

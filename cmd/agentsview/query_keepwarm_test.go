@@ -5,10 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -16,76 +20,119 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 )
 
-func TestWarmOllama(t *testing.T) {
+func TestWarmOllamaRetention(t *testing.T) {
 	for _, tc := range []struct {
-		name    string
-		expires time.Duration
-		want    bool
+		name               string
+		initial, refreshed time.Duration
+		want               []string
 	}{
-		{"short retention", 90 * time.Second, true},
-		{"long retention", 24 * time.Hour, false},
+		{"aged hour", 4 * time.Minute, time.Hour, []string{""}},
+		{"default", 4 * time.Minute, 5 * time.Minute, []string{""}},
+		{"one minute", time.Minute, time.Minute, []string{"", "5m"}},
+		{"zero", 0, 0, []string{"5m"}},
+		{"still warm", time.Hour, time.Hour, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var embeds atomic.Int32
+			var mu sync.Mutex
+			var posts []string
+			calls := 0
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				defer mu.Unlock()
 				switch r.URL.Path {
 				case "/api/ps":
-					fmt.Fprintf(w, `{"models":[{"name":"model-a:latest","expires_at":%q}]}`, time.Now().Add(tc.expires).Format(time.RFC3339Nano))
+					expiry := tc.initial
+					if calls > 0 {
+						expiry = tc.refreshed
+					}
+					calls++
+					if expiry == 0 {
+						fmt.Fprint(w, `{"models":[]}`)
+						return
+					}
+					fmt.Fprintf(w, `{"models":[{"name":"model-a:latest","expires_at":%q}]}`, time.Now().Add(expiry).Format(time.RFC3339Nano))
 				case "/api/embed":
-					embeds.Add(1)
 					var body map[string]string
-					require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
-					assert.Equal(t, map[string]string{"model": "model-a", "input": "", "keep_alive": "5m"}, body)
-				default:
-					t.Errorf("unexpected path: %s", r.URL.Path)
+					if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+						t.Error(err)
+						return
+					}
+					assert.Equal(t, "model-a", body["model"])
+					assert.Empty(t, body["input"])
+					posts = append(posts, body["keep_alive"])
 				}
 			}))
 			t.Cleanup(server.Close)
 			assert.True(t, warmOllama(t.Context(), server.URL+"/v1", "model-a", ""))
-			if tc.want {
-				assert.EqualValues(t, 1, embeds.Load())
-			} else {
-				assert.Zero(t, embeds.Load())
-			}
+			mu.Lock()
+			defer mu.Unlock()
+			assert.Equal(t, tc.want, posts)
 		})
 	}
 }
 
-func TestQueryKeepWarmAfterSearch(t *testing.T) {
-	requests := make(chan struct{}, 1)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/api/ps":
-			fmt.Fprint(w, `{"models":[]}`)
-		case "/api/embed":
-			requests <- struct{}{}
+type warmTestTransport func(*http.Request) (*http.Response, error)
+
+func (f warmTestTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestQueryKeepWarmLifecycle(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		original := ollamaWarmClient
+		t.Cleanup(func() { ollamaWarmClient = original })
+		var mu sync.Mutex
+		var calls []string
+		ollamaWarmClient = &http.Client{Transport: warmTestTransport(func(r *http.Request) (*http.Response, error) {
+			mu.Lock()
+			calls = append(calls, r.URL.Host)
+			mu.Unlock()
+			body := fmt.Sprintf(`{"models":[{"name":"model-a","expires_at":%q}]}`, time.Now().Add(time.Hour).Format(time.RFC3339Nano))
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+		})}
+		warmer := &queryWarmer{ctx: ctx}
+		makeQuery := func(endpoint string) func(context.Context, []string) ([][]float32, error) {
+			return warmer.wrap(vectorEncoder{
+				Endpoint: func(context.Context) (string, error) { return endpoint, nil },
+				Encode:   func(context.Context, []string) ([][]float32, error) { return [][]float32{{1}}, nil },
+			}, config.VectorEmbeddingsConfig{Model: "model-a", Servers: map[string]config.VectorEmbeddingsServerConfig{"local": {}}})
 		}
-	}))
-	t.Cleanup(server.Close)
-	ctx, cancel := context.WithCancel(t.Context())
-	warmer := &queryWarmer{ctx: ctx}
-	t.Cleanup(func() { cancel(); warmer.wg.Wait() })
-	query := warmer.wrap(vectorEncoder{
-		Endpoint: func(context.Context) (string, error) { return server.URL + "/v1", nil },
-		Encode:   func(context.Context, []string) ([][]float32, error) { return [][]float32{{1}}, nil },
-	}, config.VectorEmbeddingsConfig{Model: "model-a", Servers: map[string]config.VectorEmbeddingsServerConfig{"local": {Endpoint: server.URL + "/v1"}}})
-	_, err := query(ctx, []string{"query"})
-	require.NoError(t, err)
-	select {
-	case <-requests:
-	case <-time.After(5 * time.Second):
-		t.Fatal("no keep-alive after successful query")
-	}
-	cancel()
-	warmer.wg.Wait()
+		query := makeQuery("http://127.0.0.1:1111/v1")
+		time.Sleep(queryKeepWarmInterval)
+		synctest.Wait()
+		assert.Empty(t, calls)
+		_, err := query(ctx, []string{"query"})
+		require.NoError(t, err)
+		synctest.Wait()
+		assert.Equal(t, []string{"127.0.0.1:1111"}, calls)
+		for range 5 {
+			_, err = query(ctx, []string{"query"})
+			require.NoError(t, err)
+		}
+		synctest.Wait()
+		assert.Len(t, calls, 1)
+		time.Sleep(queryKeepWarmInterval)
+		synctest.Wait()
+		assert.Len(t, calls, 2)
+		query2 := makeQuery("http://127.0.0.1:2222/v1")
+		_, err = query2(ctx, []string{"query"})
+		require.NoError(t, err)
+		synctest.Wait()
+		assert.Equal(t, "127.0.0.1:2222", calls[len(calls)-1])
+		time.Sleep(queryKeepWarmInterval)
+		synctest.Wait()
+		assert.Equal(t, []string{"127.0.0.1:1111", "127.0.0.1:1111", "127.0.0.1:2222", "127.0.0.1:2222"}, calls)
+		cancel()
+		synctest.Wait()
+		time.Sleep(queryKeepWarmInterval)
+		synctest.Wait()
+		assert.Len(t, calls, 4)
+	})
 }
 
 func TestWarmOllamaExcludesOtherEndpoints(t *testing.T) {
 	var requests atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		requests.Add(1)
-		http.NotFound(w, nil)
-	}))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { requests.Add(1); http.NotFound(w, nil) }))
 	t.Cleanup(server.Close)
 	assert.False(t, warmOllama(t.Context(), server.URL+"/v1", "model-a", ""))
 	assert.False(t, warmOllama(t.Context(), "http://192.0.2.1:11434/v1", "model-a", ""))
@@ -94,35 +141,79 @@ func TestWarmOllamaExcludesOtherEndpoints(t *testing.T) {
 
 func TestQueryKeepWarmFailedSearch(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
 	warmer := &queryWarmer{ctx: ctx}
 	var endpointCalls atomic.Int32
 	query := warmer.wrap(vectorEncoder{
-		Endpoint: func(context.Context) (string, error) {
-			endpointCalls.Add(1)
-			return "http://localhost:11434/v1", nil
-		},
-		Encode: func(context.Context, []string) ([][]float32, error) { return nil, errors.New("unavailable") },
+		Endpoint: func(context.Context) (string, error) { endpointCalls.Add(1); return "http://localhost:11434/v1", nil },
+		Encode:   func(context.Context, []string) ([][]float32, error) { return nil, errors.New("unavailable") },
 	}, config.VectorEmbeddingsConfig{Model: "model-a", Servers: map[string]config.VectorEmbeddingsServerConfig{"local": {}}})
 	_, err := query(ctx, []string{"query"})
 	require.Error(t, err)
-	cancel()
-	warmer.wg.Wait()
 	assert.Zero(t, endpointCalls.Load())
 }
 
-func TestQueryKeepWarmSkipsKitServer(t *testing.T) {
-	for _, server := range []config.VectorEmbeddingsServerConfig{{Local: true}, {API: "kit"}} {
+func TestQueryKeepWarmWaitsForQueryRecovery(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		original := ollamaWarmClient
+		t.Cleanup(func() { ollamaWarmClient = original })
+		var requests atomic.Int32
+		ollamaWarmClient = &http.Client{Transport: warmTestTransport(func(*http.Request) (*http.Response, error) {
+			requests.Add(1)
+			body := fmt.Sprintf(`{"models":[{"name":"model-a","expires_at":%q}]}`, time.Now().Add(time.Hour).Format(time.RFC3339Nano))
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+		})}
+		started, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+		var calls atomic.Int32
 		warmer := &queryWarmer{ctx: ctx}
-		var endpointCalls atomic.Int32
 		query := warmer.wrap(vectorEncoder{
-			Endpoint: func(context.Context) (string, error) { endpointCalls.Add(1); return "", nil },
-			Encode:   func(context.Context, []string) ([][]float32, error) { return [][]float32{{1}}, nil },
-		}, config.VectorEmbeddingsConfig{Model: "model-a", Servers: map[string]config.VectorEmbeddingsServerConfig{"local": server}})
-		_, err := query(ctx, []string{"query"})
+			Endpoint: func(context.Context) (string, error) { return "http://127.0.0.1:11434/v1", nil },
+			Encode: func(context.Context, []string) ([][]float32, error) {
+				if calls.Add(1) == 2 {
+					close(started)
+					<-release
+				}
+				return [][]float32{{1}}, nil
+			},
+		}, config.VectorEmbeddingsConfig{Model: "model-a", Servers: map[string]config.VectorEmbeddingsServerConfig{"local": {}}})
+		_, err := query(ctx, []string{"first"})
 		require.NoError(t, err)
-		cancel()
-		warmer.wg.Wait()
-		assert.Zero(t, endpointCalls.Load())
-	}
+		synctest.Wait()
+		assert.EqualValues(t, 1, requests.Load())
+		go func() { defer close(done); _, _ = query(ctx, []string{"recovery"}) }()
+		<-started
+		time.Sleep(queryKeepWarmInterval)
+		synctest.Wait()
+		assert.EqualValues(t, 1, requests.Load())
+		close(release)
+		<-done
+		synctest.Wait()
+		assert.EqualValues(t, 2, requests.Load())
+	})
+}
+
+func TestQueryKeepWarmAllowsConcurrentQueries(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		warmer := &queryWarmer{ctx: ctx}
+		var calls atomic.Int32
+		release := make(chan struct{})
+		query := warmer.wrap(vectorEncoder{
+			Endpoint: func(context.Context) (string, error) { return "", nil },
+			Encode: func(context.Context, []string) ([][]float32, error) {
+				calls.Add(1)
+				<-release
+				return [][]float32{{1}}, nil
+			},
+		}, config.VectorEmbeddingsConfig{Model: "model-a", Servers: map[string]config.VectorEmbeddingsServerConfig{"local": {}}})
+		for range 2 {
+			go func() { _, _ = query(ctx, []string{"query"}) }()
+		}
+		synctest.Wait()
+		assert.EqualValues(t, 2, calls.Load())
+		close(release)
+	})
 }

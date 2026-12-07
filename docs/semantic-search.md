@@ -568,10 +568,6 @@ ollama pull nomic-embed-text
 
 For `max_input_chars` guidance, see [Enabling `[vector]`](#enabling-vector).
 
-After the first search, AgentsView keeps a loopback Ollama model loaded while
-it serves searches. It extends the model's expiry to five minutes when needed,
-including when `OLLAMA_KEEP_ALIVE` is shorter; longer settings remain in effect.
-
 ```toml
 [vector]
 enabled = true
@@ -585,6 +581,11 @@ max_input_chars = 4000
 endpoint = "http://localhost:11434/v1"
 ollama_cpu_fallback = true
 ```
+
+After the first search, AgentsView checks the loopback Ollama model every four
+minutes and keeps it loaded while serving searches. A longer `OLLAMA_KEEP_ALIVE`
+stays in effect; a shorter setting, including `0s`, is extended to five minutes.
+With a shorter setting, the model unloads within five minutes after AgentsView exits.
 
 The encoder POSTs `{"model": ..., "input": [...]}` to `<endpoint>/embeddings`
 and expects `{"data": [{"index": 0, "embedding": [...]}]}` in response. That

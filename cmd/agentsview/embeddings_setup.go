@@ -477,7 +477,7 @@ func embeddingsSetupStatus(ctx context.Context, status server.EmbeddingsSetupSta
 	status.Provider = "built-in"
 	if deployment.Endpoint != "" {
 		status.Provider = "configured"
-		if isOllamaEndpoint(deployment.Endpoint, deployment.OllamaCPUFallback) {
+		if u, err := url.Parse(deployment.Endpoint); (err == nil && u.Port() == "11434") || deployment.OllamaCPUFallback {
 			status.Provider = "ollama"
 		}
 		return status, nil
