@@ -28,13 +28,13 @@ async function openSettledSettings(page: Page) {
   await expect(page.locator(".settings-loading")).toHaveCount(0);
 }
 
-// The ingest policy lives in the Tool-result images section, above the
-// cleanup of images already stored.
+// The image policy and the content, tool-kind, and folder settings share
+// the Privacy & storage panel and its one restart notice.
 async function openArchiveContent(page: Page) {
   await openSettledSettings(page);
   const nav = page.getByRole("navigation", { name: "Settings" });
-  await nav.locator("button", { hasText: "Tool-result images" }).click();
-  await expect(page.getByRole("heading", { name: "Tool-result images" })).toBeVisible();
+  await nav.locator("button", { hasText: "Privacy & storage" }).click();
+  await expect(page.getByRole("heading", { name: "Privacy & storage" })).toBeVisible();
 }
 
 // The chromium and webkit projects share one daemon and run this file
@@ -52,7 +52,8 @@ async function stubSettingsWrite(page: Page) {
       body: JSON.stringify({
         ...current,
         ...patch,
-        restart_required: patch.tool_result_images === "drop",
+        restart_required:
+          patch.tool_result_images === "drop" || patch.sync_include_cwd_prefixes !== undefined,
       }),
     });
   });
@@ -70,7 +71,7 @@ test.describe("Settings archive content", () => {
       "aria-checked",
       "false",
     );
-    await expect(page.locator(".archive-content-settings").getByRole("status")).toHaveCount(0);
+    await expect(page.locator(".privacy-storage").getByRole("status")).toHaveCount(0);
   });
 
   test("selecting Drop issues PUT and shows restart notice", async ({ page }) => {
@@ -93,7 +94,39 @@ test.describe("Settings archive content", () => {
     expect(JSON.parse(putBody!)).toMatchObject({ tool_result_images: "drop" });
 
     await expect(page.getByRole("radio", { name: "Drop" })).toHaveAttribute("aria-checked", "true");
-    await expect(page.locator(".archive-content-settings").getByRole("status")).toBeVisible();
+    await expect(page.locator(".privacy-storage").getByRole("status")).toContainText(
+      "Saved changes apply after AgentsView restarts.",
+    );
+  });
+
+  test("limiting folders explains the change, then saves only the folder list", async ({
+    page,
+  }) => {
+    await stubSettingsWrite(page);
+    await openArchiveContent(page);
+
+    let putBody: string | null = null;
+    page.on("request", (req) => {
+      if (req.method() === "PUT" && new URL(req.url()).pathname === "/api/v1/settings") {
+        putBody = req.postData();
+      }
+    });
+
+    await page.getByRole("radio", { name: "Chosen folders" }).click();
+    const save = page.getByRole("button", { name: "Save", exact: true });
+    await expect(save).toBeDisabled();
+    await page.getByRole("textbox", { name: "Folder to add" }).fill("/work/project-a");
+    await page.getByRole("button", { name: "Add", exact: true }).click();
+    await expect(page.locator(".pending")).toContainText(
+      "Sessions already stored from other folders stay but stop updating.",
+    );
+    expect(putBody).toBeNull();
+
+    await save.click();
+    await expect.poll(() => putBody).not.toBeNull();
+    expect(JSON.parse(putBody!)).toEqual({ sync_include_cwd_prefixes: ["/work/project-a"] });
+    await expect(page.locator(".pending")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Restart now" })).toBeVisible();
   });
 
   test.describe("persistence", () => {
@@ -136,7 +169,7 @@ test.describe("Settings archive content", () => {
 
       await openSettledSettings(page);
       const nav = page.getByRole("navigation", { name: "Settings" });
-      await nav.locator("button", { hasText: "Tool-result images" }).click();
+      await nav.locator("button", { hasText: "Privacy & storage" }).click();
 
       await expect(page.getByRole("radio", { name: "Offload" })).toHaveAttribute(
         "aria-checked",

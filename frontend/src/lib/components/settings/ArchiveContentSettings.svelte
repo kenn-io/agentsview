@@ -1,7 +1,6 @@
 <script lang="ts">
   import { SegmentedControl } from "@kenn-io/kit-ui";
   import { m } from "../../i18n/index.js";
-  import RestartAction from "./RestartAction.svelte";
   import {
     settings,
     type ToolResultImagesPolicy,
@@ -31,14 +30,11 @@
           if (value !== "keep" && value !== "drop" && value !== "offload") return;
           if (value === settings.toolResultImages) return;
           // The server reports whether the saved policy still waits for a
-          // restart, so the notice survives a reload.
+          // restart; the panel shows the one restart notice.
           await settings.save({ tool_result_images: value });
         }}
       />
       <p class="setting-hint">{m.settings_tool_result_images_hint()}</p>
-      {#if settings.restartRequired}
-        <RestartAction notice={m.settings_tool_result_images_restart_notice()} />
-      {/if}
     </div>
   </div>
 </div>
