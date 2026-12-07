@@ -11,6 +11,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/agentsview/internal/db"
 )
 
 func newDeferredPushFixture(t *testing.T) (resumeFixture, string) {
@@ -61,7 +63,7 @@ func TestPushDefersContentIndexes(t *testing.T) {
 func TestPushDeferredIndexesAfterInterruption(t *testing.T) {
 	for _, rebuild := range []string{"serve", "resume", "last_batch"} {
 		t.Run(rebuild, func(t *testing.T) {
-			f, _ := newDeferredPushFixture(t)
+			f, pgURL := newDeferredPushFixture(t)
 			s := f.sync()
 			s.schemaDone = false
 			ctx, cancel := context.WithCancel(t.Context())
@@ -76,12 +78,24 @@ func TestPushDeferredIndexesAfterInterruption(t *testing.T) {
 			_, err := s.Push(ctx, false, nil)
 			require.ErrorIs(t, err, context.Canceled)
 			checkDeferredIndexes(t, f, false)
-			var count int
-			require.NoError(t, f.pg.QueryRowContext(t.Context(), `SELECT count(*) FROM messages WHERE content LIKE '%new%'`).Scan(&count))
-			assert.Equal(t, 1, count)
 			if rebuild == "serve" {
-				require.NoError(t, createServeTrigramIndexesPG(t.Context(), f.pg, f.schema))
+				base, err := EnsureServeBaseSchema(t.Context(), f.pg, f.schema)
+				require.NoError(t, err)
+				checkDeferredIndexes(t, f, false)
+				store, err := NewStore(t.Context(), pgURL, f.schema, true)
+				require.NoError(t, err)
+				t.Cleanup(func() { assert.NoError(t, store.Close()) })
+				search := func() {
+					t.Helper()
+					page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{Pattern: "new", Mode: "substring", Sources: []string{"messages"}, IncludeOneShot: true})
+					require.NoError(t, err)
+					require.Len(t, page.Matches, 1)
+					assert.Equal(t, "new", page.Matches[0].SessionID)
+				}
+				search()
+				require.NoError(t, RunServeMaintenance(t.Context(), f.pg, f.schema, base))
 				checkDeferredIndexes(t, f, true)
+				search()
 			}
 			_, err = f.sync().Push(t.Context(), false, nil)
 			require.NoError(t, err)
