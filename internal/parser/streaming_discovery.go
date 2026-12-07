@@ -37,8 +37,13 @@ type discoveryIncompleteError struct {
 }
 
 func (err discoveryIncompleteError) Error() string { return err.incomplete.Error() }
+
 func (err discoveryIncompleteError) Unwrap() []error {
 	return []error{err.incomplete, err.cause}
+}
+
+func (err discoveryIncompleteError) incompleteDiscoveryCause() (DiscoveryIncompleteError, error) {
+	return err.incomplete, err.cause
 }
 
 type discoveryYieldError struct{ cause error }

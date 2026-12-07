@@ -77,8 +77,8 @@ func TestSplitDiscoveryPermissionErrors(t *testing.T) {
 		t.Parallel()
 		scopes, gotPerm, gotOther := SplitDiscoveryPermissionErrors(permErr)
 		assert.Equal(t, []DiscoveryScope{permScope}, scopes)
-		assert.Error(t, gotPerm)
-		assert.NoError(t, gotOther)
+		require.Error(t, gotPerm)
+		require.NoError(t, gotOther)
 	})
 
 	t.Run("mixed joined error", func(t *testing.T) {
@@ -86,8 +86,8 @@ func TestSplitDiscoveryPermissionErrors(t *testing.T) {
 		joined := errors.Join(permErr, otherErr)
 		scopes, gotPerm, gotOther := SplitDiscoveryPermissionErrors(joined)
 		assert.Equal(t, []DiscoveryScope{permScope}, scopes)
-		assert.Error(t, gotPerm)
-		assert.Error(t, gotOther)
+		require.Error(t, gotPerm)
+		require.Error(t, gotOther)
 		otherScopes, ok := IncompleteDiscoveryScopes(gotOther)
 		require.True(t, ok)
 		assert.Equal(t, []DiscoveryScope{otherScope}, otherScopes)
@@ -121,8 +121,8 @@ func TestSplitDiscoveryPermissionErrors(t *testing.T) {
 			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()
 				_, gotPerm, gotOther := SplitDiscoveryPermissionErrors(tc.err)
-				assert.ErrorIs(t, gotPerm, os.ErrPermission)
-				assert.ErrorIs(t, gotOther, syscall.ENOTDIR)
+				require.ErrorIs(t, gotPerm, os.ErrPermission)
+				require.ErrorIs(t, gotOther, syscall.ENOTDIR)
 				assert.False(t, IsPermissionError(gotOther))
 			})
 		}
@@ -133,8 +133,8 @@ func TestSplitDiscoveryPermissionErrors(t *testing.T) {
 		err := errors.New("provider database unavailable")
 		scopes, gotPerm, gotOther := SplitDiscoveryPermissionErrors(err)
 		assert.Empty(t, scopes)
-		assert.NoError(t, gotPerm)
-		assert.ErrorIs(t, gotOther, err)
+		require.NoError(t, gotPerm)
+		require.ErrorIs(t, gotOther, err)
 	})
 }
 
@@ -203,8 +203,8 @@ func TestDBBackedDiscoverEachContinuesPastUnreadableRoot(t *testing.T) {
 	assert.Contains(t, got[0].Key, "conv-healthy")
 
 	scopes, permErr, otherErr := SplitDiscoveryPermissionErrors(err)
-	assert.NoError(t, otherErr)
-	assert.Error(t, permErr)
+	require.NoError(t, otherErr)
+	require.Error(t, permErr)
 	assert.Equal(t, []DiscoveryScope{{Root: badRoot, Path: badDB, Subtree: true}}, scopes)
 }
 
@@ -226,7 +226,7 @@ func TestWarpDiscoverRealUnreadableFileReportsPermissionScope(t *testing.T) {
 	err := discoverer.DiscoverEach(t.Context(), func(SourceRef) error { return nil })
 	require.Error(t, err)
 	scopes, permErr, otherErr := SplitDiscoveryPermissionErrors(err)
-	assert.NoError(t, otherErr)
-	assert.Error(t, permErr)
+	require.NoError(t, otherErr)
+	require.Error(t, permErr)
 	assert.Equal(t, []DiscoveryScope{{Root: badRoot, Path: badDB, Subtree: true}}, scopes)
 }

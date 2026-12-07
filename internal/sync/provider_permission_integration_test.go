@@ -76,12 +76,9 @@ func TestPermissionDeniedWarpRootCompletesUpgradeAndPreservesSessions(t *testing
 	require.True(t, seedStats.ProcessingComplete())
 	require.NoError(t, deniedWarp.db.Close())
 
-	// Deny reads on the first Warp DB, add a new conversation to the healthy
-	// sibling Warp DB (testing baseline flush while sibling is denied), and
-	// remove the control Claude file.
+	// Deny reads on the first Warp DB and remove the control Claude file.
 	require.NoError(t, os.Chmod(deniedWarp.path, 0o000))
 	t.Cleanup(func() { _ = os.Chmod(deniedWarp.path, 0o600) })
-	healthyWarp.addConversation(t, "conv-added-while-denied", "2026-06-01 12:05:00", "added while sibling denied")
 	require.NoError(t, os.Remove(removedClaudeFile))
 
 	// Seed a pending scoped upgrade (simulating 0.48 -> 0.50).
@@ -128,10 +125,6 @@ func TestPermissionDeniedWarpRootCompletesUpgradeAndPreservesSessions(t *testing
 	require.NoError(t, err)
 	require.NotNil(t, claudeSess, "healthy providers must still sync")
 
-	addedWarpSess, err := database.GetSessionFull(ctx, "warp:conv-added-while-denied")
-	require.NoError(t, err)
-	require.NotNil(t, addedWarpSess, "healthy sibling Warp DB must still sync while another Warp root is denied")
-
 	// Audit / watch-root reconciliation must succeed, preserve the denied DB's
 	// session, and mark the removed Claude control session as source-missing.
 	err = engine.ReconcileWatchRoots(ctx, []string{deniedRoot, healthyRoot, claudeRoot}, false)
@@ -147,15 +140,41 @@ func TestPermissionDeniedWarpRootCompletesUpgradeAndPreservesSessions(t *testing
 	require.NotNil(t, removedClaude)
 	assert.NotNil(t, removedClaude.SourceMissingAt, "positive control: removed Claude session must be marked source_missing_at")
 
-	// Running SyncAll and ReconcileWatchRoots again must not spam debug.log.
-	_ = engine.SyncAll(ctx, nil)
+	// Add a new conversation to the healthy sibling Warp DB after the upgrade
+	// has finished, import it via a plain SyncAll while deniedRoot is still
+	// unreadable, and verify its ownership baseline is flushed immediately
+	// before any ReconcileWatchRoots runs.
+	healthyWarp.addConversation(t, "conv-added-while-denied", "2026-06-01 12:05:00", "added while sibling denied")
+	repeatStats := engine.SyncAll(ctx, nil)
+	assert.Zero(t, repeatStats.Failed)
+	assert.True(t, repeatStats.ProcessingComplete())
+
+	addedWarpSess, err := database.GetSessionFull(ctx, "warp:conv-added-while-denied")
+	require.NoError(t, err)
+	require.NotNil(t, addedWarpSess, "healthy sibling Warp DB must still sync while another Warp root is denied")
+	ownership, err := database.ListActiveSessionSourceOwnershipScopesPage(
+		ctx, "local", string(parser.AgentWarp),
+		[]db.StoredSourcePathHintScope{{Path: healthyRoot}},
+		db.SessionSourceCursor{},
+	)
+	require.NoError(t, err)
+	expectedAddedPath := parser.VirtualSourcePath(healthyWarp.path, "conv-added-while-denied")
+	foundBaseline := false
+	for _, row := range ownership {
+		if row.FilePath == expectedAddedPath {
+			foundBaseline = true
+			break
+		}
+	}
+	assert.True(t, foundBaseline, "SyncAll must flush healthy sibling ownership baseline even when another Warp root is denied")
+
+	// Running ReconcileWatchRoots again must not spam debug.log.
 	require.NoError(t, engine.ReconcileWatchRoots(ctx, []string{deniedRoot, healthyRoot, claudeRoot}, false))
 	assert.Equal(t, 1, strings.Count(logBuf.String(), "skipping warp"),
 		"permission-denied warning must be logged once per root per engine")
 
 	// Restore read permissions on deniedRoot and delete the conversation that
-	// was synced while deniedRoot was unreadable: its baseline must have been
-	// flushed during the denied pass so removal now marks source_missing_at.
+	// was synced while deniedRoot was unreadable: removal now marks source_missing_at.
 	require.NoError(t, os.Chmod(deniedWarp.path, 0o600))
 	_, err = healthyWarp.db.ExecContext(ctx, `DELETE FROM ai_queries WHERE conversation_id = 'conv-added-while-denied'`)
 	require.NoError(t, err)

@@ -22,6 +22,9 @@ type scopedDiscoveryError struct {
 func (err scopedDiscoveryError) Error() string                   { return err.cause.Error() }
 func (err scopedDiscoveryError) Unwrap() error                   { return err.cause }
 func (err scopedDiscoveryError) incompleteScope() DiscoveryScope { return err.scope }
+func (err scopedDiscoveryError) incompleteScopeCause() (DiscoveryScope, error) {
+	return err.scope, err.cause
+}
 
 func incompleteDiscoveryScope(
 	provider AgentType, scope DiscoveryScope, reason string, cause error,
@@ -108,19 +111,23 @@ func SplitDiscoveryPermissionErrors(err error) (permScopes []DiscoveryScope, per
 		if cur == nil {
 			return
 		}
-		if scoped, ok := cur.(scopedDiscoveryError); ok {
-			scope := scoped.scope
-			if discoveryErrorHasMultiChild(scoped.cause) {
-				walk(scoped.cause, &scope, inheritedIncomplete)
+		if scoped, ok := cur.(interface {
+			incompleteScopeCause() (DiscoveryScope, error)
+		}); ok {
+			scope, cause := scoped.incompleteScopeCause()
+			if discoveryErrorHasMultiChild(cause) {
+				walk(cause, &scope, inheritedIncomplete)
 				return
 			}
 			classifyDiscoveryLeaf(cur, &scope, inheritedIncomplete, &permScopes, &permErr, &otherErr)
 			return
 		}
-		if inc, ok := cur.(discoveryIncompleteError); ok {
-			marker := inc.incomplete
-			if discoveryErrorHasMultiChild(inc.cause) {
-				walk(inc.cause, inheritedScope, &marker)
+		if inc, ok := cur.(interface {
+			incompleteDiscoveryCause() (DiscoveryIncompleteError, error)
+		}); ok {
+			marker, cause := inc.incompleteDiscoveryCause()
+			if discoveryErrorHasMultiChild(cause) {
+				walk(cause, inheritedScope, &marker)
 				return
 			}
 			classifyDiscoveryLeaf(cur, inheritedScope, nil, &permScopes, &permErr, &otherErr)
@@ -153,24 +160,25 @@ func SplitDiscoveryPermissionErrors(err error) (permScopes []DiscoveryScope, per
 // scopedDiscoveryError anywhere in its unwrap chain.
 func discoveryErrorHasMultiChild(err error) bool {
 	for cur := err; cur != nil; {
-		switch typed := cur.(type) {
-		case scopedDiscoveryError:
+		if _, ok := cur.(interface {
+			incompleteScopeCause() (DiscoveryScope, error)
+		}); ok {
 			return true
-		case discoveryIncompleteError:
-			cur = typed.cause
-		default:
-			if joined, ok := cur.(interface{ Unwrap() []error }); ok {
-				if len(joined.Unwrap()) > 0 {
-					return true
-				}
-				return false
-			}
-			if wrapped, ok := cur.(interface{ Unwrap() error }); ok {
-				cur = wrapped.Unwrap()
-				continue
-			}
-			return false
 		}
+		if inc, ok := cur.(interface {
+			incompleteDiscoveryCause() (DiscoveryIncompleteError, error)
+		}); ok {
+			_, cur = inc.incompleteDiscoveryCause()
+			continue
+		}
+		if joined, ok := cur.(interface{ Unwrap() []error }); ok {
+			return len(joined.Unwrap()) > 0
+		}
+		if wrapped, ok := cur.(interface{ Unwrap() error }); ok {
+			cur = wrapped.Unwrap()
+			continue
+		}
+		return false
 	}
 	return false
 }

@@ -5655,6 +5655,15 @@ func (e *Engine) streamReconciliationCandidates(
 						failedRoots, failures, permWarnings, discoveryErr, ctx.Err()
 				}
 				permScopes, permErr, otherErr := parser.SplitDiscoveryPermissionErrors(err)
+				if permErr != nil && otherErr == nil && len(discoveryRoots) > 1 && !scopeProvider.Capabilities().Sync.PartialDiscovery {
+					if _, incomplete := errors.AsType[parser.DiscoveryIncompleteError](permErr); !incomplete {
+						// A multi-root provider (such as Kiro) aborted before
+						// visiting sibling roots; keep discovery incomplete so
+						// skipped roots are retried rather than reported clean.
+						otherErr = permErr
+						permErr = nil
+					}
+				}
 				if permErr != nil {
 					e.warnPermissionDeniedOnce(agent, permScopes, permErr)
 					permWarnings = append(permWarnings, formatProviderPermissionWarning(agent, permScopes, permErr))
