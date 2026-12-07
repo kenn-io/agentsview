@@ -1484,7 +1484,10 @@ Report token usage and estimated cost grouped by local-time day, covering the
 last 30 days by default. For full reporting behavior and agent coverage, see
 [Token Usage & Costs](/docs/token-usage/).
 
-This report reads committed archive data. If it starts the daemon, session sync
+This report reads the configured [default remote](/docs/configuration/#default-remote-reads),
+or the local archive when no remote is configured. Pass `--local`, `--server`,
+`--server-token-file`, or `--pg` to select a target. `--offline` uses the local
+archive unless a remote target is explicit. If it starts the local daemon, session sync
 runs in the background; to include fresh source changes right away, run
 `agentsview source sync` first. When an older archive needs reparsing, the
 daemon upgrades it before serving and prints startup progress in your terminal.
@@ -1507,18 +1510,22 @@ upgrade, run `agentsview daemon restart` and wait before retrying.
 agentsview report usage daily [flags]
 ```
 
-| Flag          | Default       | Description                                                              |
-| ------------- | ------------- | ------------------------------------------------------------------------ |
-| `--format`    | `human`       | Output format: `human` or `json`                                         |
-| `--json`      | `false`       | Alias for `--format json`                                                |
-| `--since`     | `30 days ago` | Start of window, a duration like `28d` or a `YYYY-MM-DD` date, inclusive |
-| `--until`     |               | End of window, a duration like `28d` or a `YYYY-MM-DD` date, inclusive   |
-| `--all`       | `false`       | Scan all history; overrides the default 30-day window                    |
-| `--agent`     |               | Filter by agent name                                                     |
-| `--breakdown` | `false`       | Show per-model rows and populate detailed JSON breakdown arrays          |
-| `--offline`   | `false`       | Read the archive directly without sync or pricing fetches                |
-| `--no-sync`   | `false`       | Skip source refresh; daemon may collect in the background                |
-| `--timezone`  | system        | IANA timezone name for date bucketing                                    |
+| Flag                  | Default       | Description                                                              |
+| --------------------- | ------------- | ------------------------------------------------------------------------ |
+| `--format`            | `human`       | Output format: `human` or `json`                                         |
+| `--json`              | `false`       | Alias for `--format json`                                                |
+| `--since`             | `30 days ago` | Start of window, a duration like `28d` or a `YYYY-MM-DD` date, inclusive |
+| `--until`             |               | End of window, a duration like `28d` or a `YYYY-MM-DD` date, inclusive   |
+| `--all`               | `false`       | Scan all history; overrides the default 30-day window                    |
+| `--agent`             |               | Filter by agent name                                                     |
+| `--breakdown`         | `false`       | Show per-model rows and populate detailed JSON breakdown arrays          |
+| `--offline`           | `false`       | Read the local archive without sync or pricing fetches                   |
+| `--no-sync`           | `false`       | Skip source refresh; daemon may collect in the background                |
+| `--timezone`          | system        | IANA timezone name for date bucketing                                    |
+| `--local`             | `false`       | Read the local archive instead of the saved remote                       |
+| `--server`            |               | Remote daemon URL                                                        |
+| `--server-token-file` |               | File containing bearer token for explicit `--server` requests            |
+| `--pg`                | `false`       | Read session data from configured PostgreSQL                             |
 
 When the window includes Codex Cloud sessions that have only plan usage, the
 report leaves them out of the totals and prints "note: N sessions billed as plan
@@ -1549,13 +1556,21 @@ status lines.
 agentsview report usage statusline [flags]
 ```
 
-| Flag        | Default | Description                                      |
-| ----------- | ------- | ------------------------------------------------ |
-| `--format`  | `human` | Output format: `human` or `json`                 |
-| `--json`    | `false` | Alias for `--format json`                        |
-| `--agent`   |         | Filter by agent name                             |
-| `--offline` | `false` | Read the archive without sync or pricing fetches |
-| `--no-sync` | `false` | Skip source refresh                              |
+| Flag                  | Default | Description                                                   |
+| --------------------- | ------- | ------------------------------------------------------------- |
+| `--format`            | `human` | Output format: `human` or `json`                              |
+| `--json`              | `false` | Alias for `--format json`                                     |
+| `--agent`             |         | Filter by agent name                                          |
+| `--offline`           | `false` | Read local archive; no sync or pricing fetches                |
+| `--no-sync`           | `false` | Skip source refresh                                           |
+| `--local`             | `false` | Read the local archive instead of the saved remote            |
+| `--server`            |         | Remote daemon URL                                             |
+| `--server-token-file` |         | File containing bearer token for explicit `--server` requests |
+| `--pg`                | `false` | Read session data from configured PostgreSQL                  |
+
+With a saved [default remote](/docs/configuration/#default-remote-reads),
+`--offline` reads the local archive instead of the hub and prints a note to
+stderr.
 
 **Example:**
 
@@ -1635,21 +1650,25 @@ a resolved date range, using the same report model as the web UI's
 agentsview report activity [flags]
 ```
 
-| Flag         | Default   | Description                                           |
-| ------------ | --------- | ----------------------------------------------------- |
-| `--preset`   |           | Range preset: `day`, `week`, `month`, or `custom`     |
-| `--date`     | today     | Anchor date for day/week/month presets (`YYYY-MM-DD`) |
-| `--from`     |           | Start instant for custom range (RFC3339)              |
-| `--to`       |           | End instant for custom range (RFC3339)                |
-| `--timezone` | system    | IANA timezone for range bucketing                     |
-| `--bucket`   | automatic | Bucket size: `5m`, `15m`, `1h`, `1d`, or `1w`         |
-| `--project`  |           | Filter by project                                     |
-| `--agent`    |           | Filter by agent name                                  |
-| `--machine`  |           | ID, alias, ID/alias list, or unique display name      |
-| `--format`   | `human`   | Output format: `human` or `json`                      |
-| `--json`     | `false`   | Alias for `--format json`                             |
-| `--no-sync`  | `false`   | Skip on-demand sync before querying                   |
-| `--offline`  | `false`   | Use fallback pricing only                             |
+| Flag                  | Default   | Description                                                   |
+| --------------------- | --------- | ------------------------------------------------------------- |
+| `--preset`            |           | Range preset: `day`, `week`, `month`, or `custom`             |
+| `--date`              | today     | Anchor date for day/week/month presets (`YYYY-MM-DD`)         |
+| `--from`              |           | Start instant for custom range (RFC3339)                      |
+| `--to`                |           | End instant for custom range (RFC3339)                        |
+| `--timezone`          | system    | IANA timezone for range bucketing                             |
+| `--bucket`            | automatic | Bucket size: `5m`, `15m`, `1h`, `1d`, or `1w`                 |
+| `--project`           |           | Filter by project                                             |
+| `--agent`             |           | Filter by agent name                                          |
+| `--machine`           |           | ID, alias, ID/alias list, or unique display name              |
+| `--format`            | `human`   | Output format: `human` or `json`                              |
+| `--json`              | `false`   | Alias for `--format json`                                     |
+| `--no-sync`           | `false`   | Skip on-demand sync before querying                           |
+| `--offline`           | `false`   | Read the local archive with fallback pricing                  |
+| `--local`             | `false`   | Read the local archive instead of the saved remote            |
+| `--server`            |           | Remote daemon URL                                             |
+| `--server-token-file` |           | File containing bearer token for explicit `--server` requests |
+| `--pg`                | `false`   | Read session data from configured PostgreSQL                  |
 
 **Examples:**
 
@@ -1958,16 +1977,21 @@ ______________________________________________________________________
 
 ### `agentsview project list`
 
-List all projects in the local database with their session counts.
+List all projects in the selected archive with their session counts. Without a
+target flag, the command follows the configured default remote.
 
 ```bash
 agentsview project list [flags]
 ```
 
-| Flag       | Default | Description                      |
-| ---------- | ------- | -------------------------------- |
-| `--format` | `human` | Output format: `human` or `json` |
-| `--json`   | `false` | Alias for `--format json`        |
+| Flag                  | Default | Description                                                   |
+| --------------------- | ------- | ------------------------------------------------------------- |
+| `--format`            | `human` | Output format: `human` or `json`                              |
+| `--json`              | `false` | Alias for `--format json`                                     |
+| `--local`             | `false` | Read the local archive instead of the saved remote            |
+| `--server`            |         | Remote daemon URL                                             |
+| `--server-token-file` |         | File containing bearer token for explicit `--server` requests |
+| `--pg`                | `false` | Read session data from configured PostgreSQL                  |
 
 **Examples:**
 
@@ -2011,11 +2035,15 @@ model.
 agentsview session health [session-id] [flags]
 ```
 
-| Flag       | Default | Description                                            |
-| ---------- | ------- | ------------------------------------------------------ |
-| `--format` | `human` | Output format: `human` or `json`                       |
-| `--json`   | `false` | Alias for `--format json`                              |
-| `--limit`  | `20`    | Number of sessions to list when no session ID is given |
+| Flag                  | Default | Description                                                   |
+| --------------------- | ------- | ------------------------------------------------------------- |
+| `--format`            | `human` | Output format: `human` or `json`                              |
+| `--json`              | `false` | Alias for `--format json`                                     |
+| `--limit`             | `20`    | Number of sessions to list when no session ID is given        |
+| `--local`             | `false` | Read the local archive instead of the saved remote            |
+| `--server`            |         | Remote daemon URL                                             |
+| `--server-token-file` |         | File containing bearer token for explicit `--server` requests |
+| `--pg`                | `false` | Read session data from configured PostgreSQL                  |
 
 **Examples:**
 
@@ -2037,22 +2065,29 @@ ______________________________________________________________________
 ### `agentsview report stats`
 
 View experimental, window-scoped workspace analytics across sessions and git
-activity. For the full write-up, see [Stats](/docs/stats/).
+activity. It follows the configured default remote; use `--local`, `--server`,
+`--server-token-file`, or `--pg` to select a target. PostgreSQL and servers
+without session stats cannot serve this report. For details, see
+[Stats](/docs/stats/).
 
 ```bash
 agentsview report stats [flags]
 ```
 
-| Flag                | Default | Description                                                           |
-| ------------------- | ------- | --------------------------------------------------------------------- |
-| `--format`          | `human` | Output format: `human` or `json`                                      |
-| `--json`            | `false` | Alias for `--format json`                                             |
-| `--since`           | `28d`   | Start of window, either `YYYY-MM-DD` or a compact duration like `28d` |
-| `--until`           |         | End of window as `YYYY-MM-DD`                                         |
-| `--agent`           | `all`   | Restrict to one agent or use `all`                                    |
-| `--include-project` |         | Repeatable project allowlist                                          |
-| `--exclude-project` |         | Repeatable project blocklist                                          |
-| `--timezone`        | local   | Timezone used for temporal reporting                                  |
+| Flag                  | Default | Description                                                           |
+| --------------------- | ------- | --------------------------------------------------------------------- |
+| `--format`            | `human` | Output format: `human` or `json`                                      |
+| `--json`              | `false` | Alias for `--format json`                                             |
+| `--since`             | `28d`   | Start of window, either `YYYY-MM-DD` or a compact duration like `28d` |
+| `--until`             |         | End of window as `YYYY-MM-DD`                                         |
+| `--agent`             | `all`   | Restrict to one agent or use `all`                                    |
+| `--include-project`   |         | Repeatable project allowlist                                          |
+| `--exclude-project`   |         | Repeatable project blocklist                                          |
+| `--timezone`          | local   | Timezone used for temporal reporting                                  |
+| `--local`             | `false` | Read the local archive instead of the saved remote                    |
+| `--server`            |         | Remote daemon URL                                                     |
+| `--server-token-file` |         | File containing bearer token for explicit `--server` requests         |
+| `--pg`                | `false` | Refused: stats are not available from PostgreSQL                      |
 
 **Examples:**
 

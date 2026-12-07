@@ -658,17 +658,9 @@ func appendDaemonCompatibilityHint(tr transport, err error) error {
 func newPGReadService(
 	ctx context.Context, cfg config.Config, pgCfg config.PGConfig, keepWarm bool,
 ) (service.SessionService, func(), error) {
-	store, cleanup, err := openPGReadStore(ctx, cfg, pgCfg)
+	store, cleanup, err := openPricedPGReadStore(ctx, cfg, pgCfg)
 	if err != nil {
-		if cleanup != nil {
-			cleanup()
-		}
-		return nil, nil, fmt.Errorf("opening pg store: %w", err)
-	}
-	if len(cfg.CustomModelPricing) > 0 {
-		if priced, ok := store.(customPricingStore); ok {
-			priced.SetCustomPricing(cfg.CustomModelPricing)
-		}
+		return nil, nil, err
 	}
 	var warmer *queryWarmer
 	if keepWarm {
@@ -682,4 +674,24 @@ func newPGReadService(
 		store, service.WithModelGroups(service.NewModelGroups(cfg.ModelAliases)),
 		service.WithConfiguredDocbank(cfg),
 	), cleanup, nil
+}
+
+// openPricedPGReadStore opens the configured PostgreSQL read store with the
+// configured custom model pricing. Session reads and reports share it.
+func openPricedPGReadStore(
+	ctx context.Context, cfg config.Config, pgCfg config.PGConfig,
+) (db.Store, func(), error) {
+	store, cleanup, err := openPGReadStore(ctx, cfg, pgCfg)
+	if err != nil {
+		if cleanup != nil {
+			cleanup()
+		}
+		return nil, nil, fmt.Errorf("opening pg store: %w", err)
+	}
+	if len(cfg.CustomModelPricing) > 0 {
+		if priced, ok := store.(customPricingStore); ok {
+			priced.SetCustomPricing(cfg.CustomModelPricing)
+		}
+	}
+	return store, cleanup, nil
 }

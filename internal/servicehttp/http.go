@@ -113,9 +113,10 @@ const recallNonRecordingAPIVersion = 4
 // HTTPServerCapabilities is the subset of version metadata needed to expose
 // client features safely for an explicitly selected daemon.
 type HTTPServerCapabilities struct {
-	ReadOnly           bool `json:"read_only"`
-	APIVersion         int  `json:"api_version"`
-	NonRecordingRecall bool
+	SessionStatsAvailable bool
+	ReadOnly              bool `json:"read_only"`
+	APIVersion            int  `json:"api_version"`
+	NonRecordingRecall    bool
 	// FrictionReadable is set when the server's store serves friction reads.
 	FrictionReadable bool
 	DocbankEnabled   bool `json:"docbank_enabled"`
@@ -246,7 +247,7 @@ func probeHTTPServerCapabilities(ctx context.Context, api *apiclient.Client) (HT
 		return HTTPServerCapabilities{},
 			fmt.Errorf("probing server capabilities: %w", err)
 	}
-	return HTTPServerCapabilities{DocbankEnabled: response.JSON200.DocbankEnabled != nil && *response.JSON200.DocbankEnabled, ReadOnly: response.JSON200.ReadOnly != nil && *response.JSON200.ReadOnly, APIVersion: int(response.JSON200.APIVersion), NonRecordingRecall: response.HTTPResponse.Header.Get("X-Agentsview-Recall-Queries") == "non-recording", FrictionReadable: response.JSON200.FrictionReadable != nil && *response.JSON200.FrictionReadable}, nil
+	return HTTPServerCapabilities{SessionStatsAvailable: response.JSON200.SessionStatsAvailable, DocbankEnabled: response.JSON200.DocbankEnabled != nil && *response.JSON200.DocbankEnabled, ReadOnly: response.JSON200.ReadOnly != nil && *response.JSON200.ReadOnly, APIVersion: int(response.JSON200.APIVersion), NonRecordingRecall: response.HTTPResponse.Header.Get("X-Agentsview-Recall-Queries") == "non-recording", FrictionReadable: response.JSON200.FrictionReadable != nil && *response.JSON200.FrictionReadable}, nil
 }
 
 func (b *httpBackend) SupportsRecallQueries() bool { return b.recallQueries }
@@ -1932,6 +1933,11 @@ func IsRequestRejected(err error) bool {
 	}
 	statusErr, ok := errors.AsType[*httpStatusError](err)
 	return ok && statusErr.statusCode >= 400 && statusErr.statusCode < 500
+}
+
+// ResponseError maps an HTTP response to the service error contract.
+func ResponseError(response *http.Response, body []byte, err error) error {
+	return serviceResponseError(response, body, err)
 }
 
 func serviceResponseError(response *http.Response, body []byte, err error) error {

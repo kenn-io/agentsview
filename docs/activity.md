@@ -14,6 +14,10 @@ AgentsView builds the report from timestamped session activity and usage rows.
 By default, it includes one-shot and automated sessions, and you can narrow the
 results with the page controls.
 
+The CLI report follows the configured [default remote](/docs/configuration/#default-remote-reads).
+Use `--local`, `--server`, `--server-token-file`, or `--pg` to select a target.
+`--offline` selects the local archive unless a remote target is explicit.
+
 On a local archive, reopening an ended range reuses its finished report while
 later sessions sync. Changes to report sessions, matching Claude usage, pricing,
 or project identity cause the next open to rebuild it. For a range that includes

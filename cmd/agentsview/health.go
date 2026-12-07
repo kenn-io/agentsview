@@ -29,6 +29,9 @@ const (
 )
 
 func runHealth(cmd *cobra.Command, args []string, cfg HealthConfig) error {
+	if err := applySavedRemote(cmd); err != nil {
+		return err
+	}
 	svc, cleanup, err := resolveService(cmd)
 	if err != nil {
 		return fmt.Errorf("resolving service: %w", err)

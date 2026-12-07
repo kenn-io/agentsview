@@ -142,9 +142,9 @@ The latest release is
   without a custom build, because it now includes an SSH client. See
   [SSH hosts from a container](/docs/configuration/#ssh-hosts-from-a-container)
   for mounting a dedicated key.
-- Save a default remote server for session, recall, insight and MCP reads,
-  with `--local` available for workstation reads. An explicit
-  memory session-start --mode hosted-reader now also takes its read target,
+- Save a default remote server for session, recall, insight, MCP and report
+  reads, with `--local` available for workstation reads. An explicit
+  `memory session-start --mode hosted-reader` also takes its read target,
   including a named PostgreSQL target, from the memory environment variables.
 - A PostgreSQL push watcher that owns the archive now collects scheduled remote
   hosts before its first push and on their intervals. Manual hosts remain manual.

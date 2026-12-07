@@ -55,7 +55,9 @@ func resolveTestArchiveQueryBackend(
 	backend, cleanup, err := resolveArchiveQueryBackend(t.Context(), policy)
 	require.NoError(t, err)
 	t.Cleanup(cleanup)
-	return backend
+	queryBackend, ok := backend.(archiveQueryBackend)
+	require.True(t, ok)
+	return queryBackend
 }
 
 // testDataDir creates an isolated data directory, exports it via

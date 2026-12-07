@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/doordash-oss/oapi-codegen-dd/v3/pkg/runtime"
+	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -25,6 +26,7 @@ import (
 	"go.kenn.io/agentsview/internal/pricing"
 	"go.kenn.io/agentsview/internal/pricingrefresh"
 	"go.kenn.io/agentsview/internal/service"
+	"go.kenn.io/agentsview/internal/servicehttp"
 	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/timeutil"
 )
@@ -63,6 +65,7 @@ func defaultUsageDateRange(
 }
 
 type UsageDailyConfig struct {
+	cmd          *cobra.Command
 	JSON         bool
 	Since        string
 	Until        string
@@ -184,6 +187,7 @@ func runUsageDailyResult(ctx context.Context, cfg UsageDailyConfig) error {
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt)
 	defer stop()
 	backend, cleanup, err := resolveArchiveQueryBackend(ctx, archiveQueryPolicy{
+		Command:              cfg.cmd,
 		Offline:              cfg.Offline,
 		NoSync:               cfg.NoSync,
 		AutoStart:            true,
@@ -295,6 +299,7 @@ func noTokenDataNote(agent string, totals db.UsageTotals) string {
 }
 
 type UsageStatuslineConfig struct {
+	cmd          *cobra.Command
 	JSON         bool
 	Agent        string
 	Offline      bool
@@ -343,6 +348,7 @@ func runUsageStatuslineResult(ctx context.Context, cfg UsageStatuslineConfig) er
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	backend, cleanup, err := resolveArchiveQueryBackend(ctx, archiveQueryPolicy{
+		Command:              cfg.cmd,
 		Offline:              cfg.Offline,
 		NoSync:               cfg.NoSync,
 		AutoStart:            true,
@@ -694,7 +700,7 @@ func fetchHTTPDailyUsage(
 	if filter.MinUserMessages > 0 {
 		q.MinUserMessages = new(int64(filter.MinUserMessages))
 	}
-	api, err := apiclient.NewHTTPClient(tr.URL, authToken, &http.Client{Timeout: 0})
+	api, err := transportAPIClient(ctx, tr, authToken, &http.Client{Timeout: 0})
 	if err != nil {
 		return dailyUsageReport{}, err
 	}
@@ -717,7 +723,7 @@ func fetchHTTPDailyUsage(
 		resp, payload = response.HTTPResponse, response.Body
 		if response.StatusCode == http.StatusOK {
 			if requestErr != nil {
-				return dailyUsageReport{}, requestErr
+				return dailyUsageReport{}, savedReportError(ctx, requestErr, savedReportUnreadable)
 			}
 			if len(response.Body) == 0 {
 				return dailyUsageReport{}, io.ErrUnexpectedEOF
@@ -727,6 +733,9 @@ func fetchHTTPDailyUsage(
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
+		if apiclient.SameOriginResponse(resp) {
+			return dailyUsageReport{}, servicehttp.ResponseError(resp, payload, nil)
+		}
 		body := payload
 		return dailyUsageReport{}, fmt.Errorf(
 			"usage summary: HTTP %d: %s",
@@ -735,16 +744,21 @@ func fetchHTTPDailyUsage(
 	}
 	if query.Progress != nil {
 		if !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
-			return dailyUsageReport{}, fmt.Errorf("usage summary: expected a progress stream, received %q", resp.Header.Get("Content-Type"))
+			return dailyUsageReport{}, savedReportError(ctx, fmt.Errorf("usage summary: expected a progress stream, received %q", resp.Header.Get("Content-Type")), savedReportUnreadable)
 		}
+		_, saved := savedRemoteFromContext(ctx)
 		data, err := consumeDaemonPushEvents[apiclient.UsageSummaryResponse](stream, func(p struct {
 			Detail string `json:"detail"`
 		},
 		) {
+			// A saved hub's progress text is its own; show a local label.
+			if saved {
+				p.Detail = savedUsageProgress
+			}
 			query.Progress(p.Detail)
 		})
 		if err != nil {
-			return dailyUsageReport{}, fmt.Errorf("usage summary: %w", err)
+			return dailyUsageReport{}, savedReportError(ctx, fmt.Errorf("usage summary: %w", err), savedReportStreamFailed)
 		}
 		out = data
 	}
@@ -754,6 +768,9 @@ func fetchHTTPDailyUsage(
 	schemaVersion := 0
 	if out.SchemaVersion != nil {
 		schemaVersion = int(*out.SchemaVersion)
+	}
+	if err := rejectNewerSavedReport(ctx, schemaVersion, export.UsageDailySchemaVersion); err != nil {
+		return dailyUsageReport{}, err
 	}
 	report := dailyUsageReport{
 		SchemaVersion: schemaVersion,
@@ -771,6 +788,9 @@ func fetchHTTPDailyUsage(
 	}
 	return report, nil
 }
+
+// savedUsageProgress replaces a saved hub's usage progress text.
+const savedUsageProgress = "Waiting for the remote usage report"
 
 func newUsageProgressPrinter(w io.Writer) (func(string), func()) {
 	started := time.Now()
