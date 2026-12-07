@@ -13,7 +13,6 @@ import (
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/poller"
-	"go.kenn.io/agentsview/internal/vector"
 	"go.kenn.io/kit/embedconfig"
 	kitvec "go.kenn.io/kit/vector"
 )
@@ -44,11 +43,31 @@ type queryWarmer struct {
 	stopped   bool
 }
 
+var warmers = struct {
+	sync.Mutex
+	active map[*queryWarmer]struct{}
+}{active: make(map[*queryWarmer]struct{})}
+
 func newQueryWarmer(ctx context.Context) *queryWarmer {
-	return &queryWarmer{ctx: ctx}
+	w := &queryWarmer{ctx: ctx}
+	warmers.Lock()
+	warmers.active[w] = struct{}{}
+	warmers.Unlock()
+	return w
+}
+
+func embeddingSucceeded(identity warmIdentity, role embedconfig.Role) {
+	warmers.Lock()
+	defer warmers.Unlock()
+	for w := range warmers.active {
+		w.embeddingSucceeded(identity, role)
+	}
 }
 
 func (w *queryWarmer) wait() {
+	warmers.Lock()
+	delete(warmers.active, w)
+	warmers.Unlock()
 	w.mu.Lock()
 	w.stopped = true
 	scheduler := w.scheduler
@@ -102,40 +121,6 @@ func warmIdentityFor(cfg config.VectorEmbeddingsConfig, name string) (warmIdenti
 	return warmIdentity{model: cfg.Model, endpoint: endpoint, key: key}, true
 }
 
-// wrapDocumentEncoders tracks builds that can change the serving model's
-// retention. A different server or model cannot affect the query encoder.
-func (w *queryWarmer) wrapDocumentEncoders(
-	encoders vector.EncoderSet, cfg config.VectorEmbeddingsConfig,
-) vector.EncoderSet {
-	wrapped := vector.EncoderSet{Default: encoders.Default, ByName: make(map[string]vector.ManagedEncoder, len(encoders.ByName))}
-	for name, managed := range encoders.ByName {
-		identity, ok := warmIdentityFor(cfg, name)
-		if !ok {
-			wrapped.ByName[name] = managed
-			continue
-		}
-		encode := managed.Encode
-		managed.Encode = func(ctx context.Context, texts []string) ([][]float32, error) {
-			vectors, err := encode(ctx, texts)
-			if err == nil {
-				resolved := identity
-				if managed.Endpoint != nil {
-					endpoint, endpointErr := managed.Endpoint(ctx)
-					if endpointErr == nil {
-						resolved.endpoint = endpoint
-						w.documentSucceeded(resolved)
-					}
-				} else {
-					w.documentSucceeded(resolved)
-				}
-			}
-			return vectors, err
-		}
-		wrapped.ByName[name] = managed
-	}
-	return wrapped
-}
-
 func (w *queryWarmer) startLocked() {
 	if w.scheduler != nil {
 		return
@@ -183,16 +168,16 @@ func (w *queryWarmer) querySucceeded(current *warmQuery, endpoint string) {
 	}
 }
 
-func (w *queryWarmer) documentSucceeded(identity warmIdentity) {
+func (w *queryWarmer) embeddingSucceeded(identity warmIdentity, role embedconfig.Role) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	current := w.current
-	if w.stopped || current == nil || !current.armed || current.identity != identity || w.ctx.Err() != nil {
+	if w.stopped || current == nil || !current.armed || (current.identity.endpoint != identity.endpoint || !sameOllamaModel(current.identity.model, identity.model)) || w.ctx.Err() != nil {
 		return
 	}
 	current.successes++
 	w.startLocked()
-	if !current.checking {
+	if !current.checking && (role == embedconfig.RoleDocument || current.override) {
 		w.signalLocked()
 	}
 }

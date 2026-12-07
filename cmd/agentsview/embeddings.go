@@ -619,7 +619,18 @@ func newVectorEncoder(
 	if err != nil {
 		return vectorEncoder{}, fmt.Errorf("[vector.embeddings.servers.%s] %w", name, err)
 	}
-	return vectorEncoder{Encode: enc, Endpoint: func(context.Context) (string, error) { return server.EmbedDeployment().Canonical() }}, nil
+	endpoint, err := server.EmbedDeployment().Canonical()
+	if err != nil {
+		return vectorEncoder{}, err
+	}
+	identity, notify := warmIdentityFor(c, name)
+	return vectorEncoder{Encode: func(ctx context.Context, texts []string) ([][]float32, error) {
+		vectors, err := enc(ctx, texts)
+		if err == nil && notify {
+			embeddingSucceeded(identity, role)
+		}
+		return vectors, err
+	}, Endpoint: func(context.Context) (string, error) { return endpoint, nil }}, nil
 }
 
 // newVectorQueryEncoder builds the default or named server encoder used only
