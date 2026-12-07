@@ -192,6 +192,10 @@ func (ix *Index) PrepareSearch(
 				if err != nil {
 					return nil, false, fmt.Errorf("search: %w", err)
 				}
+				// A tie at the first boundary is likely to force fresh scans on expansion.
+				if calls == 1 && len(hits) >= 2 && hits[len(hits)-1].Score == hits[len(hits)-2].Score {
+					fallback = true
+				}
 			}
 			exhausted := len(hits) < limit
 			hits, err := kitvec.RollupByDocument(hits)

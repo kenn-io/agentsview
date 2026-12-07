@@ -273,6 +273,48 @@ func TestPreparedSearchWindowParity(t *testing.T) {
 	}
 }
 
+func TestPreparedSearchSkipsWindowForTiedFirstPage(t *testing.T) {
+	for _, count := range []int{6, 10} {
+		t.Run(fmt.Sprint(count), func(t *testing.T) {
+			ix := openTestIndex(t)
+			ix.windowWidth = 6
+			ctx := t.Context()
+			src := &fakeUnitSource{}
+			for i := range count {
+				src.rows = append(src.rows, fakeUnit{unit: userDoc("s1", fmt.Sprintf("u%d", i), i, "alpha"), endedAt: "2024-01-01T00:00:00Z"})
+			}
+			_, err := ix.Build(ctx, src, fakeSearchEncoder(), fakeGeneration("fake-model"), BuildOptions{})
+			require.NoError(t, err)
+			active, _, err := ix.ActiveFingerprint(ctx)
+			require.NoError(t, err)
+			var scans []int
+			ix.onScan = func(limit int, wide bool) {
+				if wide {
+					scans = append(scans, -limit)
+				} else {
+					scans = append(scans, limit)
+				}
+			}
+			search, err := ix.PrepareSearch(ctx, fakeSearchEncoder(), "alpha")
+			require.NoError(t, err)
+			for _, limit := range []int{2, 4, 8} {
+				raw, err := ix.store.QueryGeneration(ctx, active, kitvec.Vector{1, 0, 0}, limit)
+				require.NoError(t, err)
+				wantExhausted := len(raw) < limit
+				raw, err = kitvec.RollupByDocument(raw)
+				require.NoError(t, err)
+				want, err := ix.hydrateHits(ctx, raw)
+				require.NoError(t, err)
+				got, exhausted, err := search(ctx, limit)
+				require.NoError(t, err)
+				require.Equal(t, want, got)
+				require.Equal(t, wantExhausted, exhausted)
+			}
+			require.Equal(t, []int{2, 4, 8}, scans)
+		})
+	}
+}
+
 func TestPreparedSearchInvalidatesWindowAfterRefresh(t *testing.T) {
 	ix := openTestIndex(t)
 	ix.windowWidth = 3
