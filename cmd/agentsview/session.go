@@ -52,6 +52,7 @@ func newSessionCommand() *cobra.Command {
 		"pg", false,
 		"Read session data from configured PostgreSQL",
 	)
+	addLocalReadFlag(cmd, cmd.PersistentFlags())
 
 	cmd.AddCommand(newSessionMaterializeCommand())
 	cmd.AddCommand(newSessionGetCommand())
@@ -89,7 +90,7 @@ func resolveService(
 		if err != nil {
 			return nil, nil, err
 		}
-		return servicehttp.NewHTTPBackend(remote, token, false, ""),
+		return servicehttp.NewHTTPBackend(remote, token, false, "", savedRemoteOptions(cmd.Context())...),
 			func() {}, nil
 	}
 	scope := config.ScopeLocal
@@ -257,6 +258,9 @@ func pgReadRequested(cmd *cobra.Command) bool {
 func explicitServerToken(cmd *cobra.Command) (string, error) {
 	if cmd == nil {
 		return "", nil
+	}
+	if remote, ok := savedRemote(cmd); ok {
+		return remote.ReadToken()
 	}
 	path, err := cmd.Flags().GetString("server-token-file")
 	if err == nil && strings.TrimSpace(path) != "" {

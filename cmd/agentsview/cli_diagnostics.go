@@ -293,6 +293,10 @@ func recoveryCommandName(cmd *cobra.Command) string {
 }
 
 func applyCLIRecovery(cmd *cobra.Command, err error, d *cliDiagnosticError) {
+	if d.kind == "usage" && localSelectorConflict(cmd) {
+		d.display, d.hint = localSelectorConflictText, "choose one read target"
+		return
+	}
 	if _, ok := errors.AsType[toml.ParseError](err); ok {
 		d.hint = configRecoveryHint
 		return
@@ -330,6 +334,9 @@ func applyCLIRecovery(cmd *cobra.Command, err error, d *cliDiagnosticError) {
 		if cmd != nil && cmd.CommandPath() == "agentsview session search" {
 			d.hint += "; use --fts or --regex while semantic search is unavailable"
 		}
+		return
+	}
+	if savedRemoteSelected(cmd) && applySavedRemoteRecovery(cmd, err, d) {
 		return
 	}
 	if status, message, ok := servicehttp.HTTPErrorDetails(err); ok {

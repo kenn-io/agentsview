@@ -1679,12 +1679,20 @@ func embeddingResponseError(status int, body []byte, err error) error {
 // daemonErrorMessage extracts the {"error": "..."} message huma's error
 // responses carry, falling back to a generic "HTTP <status>: <body>" when
 // the body isn't in that shape.
-func daemonErrorMessage(status int, body []byte) string {
+// daemonAPIErrorField returns the API's {"error": "..."} field, or "".
+func daemonAPIErrorField(body []byte) string {
 	var apiErr struct {
 		Error string `json:"error"`
 	}
-	if json.Unmarshal(body, &apiErr) == nil && apiErr.Error != "" {
-		return apiErr.Error
+	if json.Unmarshal(body, &apiErr) != nil {
+		return ""
+	}
+	return apiErr.Error
+}
+
+func daemonErrorMessage(status int, body []byte) string {
+	if message := daemonAPIErrorField(body); message != "" {
+		return message
 	}
 	return fmt.Sprintf("HTTP %d: %s", status, strings.TrimSpace(string(body)))
 }

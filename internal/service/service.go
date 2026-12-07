@@ -45,6 +45,11 @@ var ErrAroundMutuallyExclusive = errors.New(
 // is set without Around. The HTTP handler maps it to a 400 response.
 var ErrBeforeAfterRequireAround = errors.New("before/after require around")
 
+// APIVersion is the HTTP API version this build serves and understands;
+// server.APIVersion aliases it. Bump it when a client-visible contract cannot
+// be decoded safely by an older CLI or daemon.
+const APIVersion = 57
+
 // CompactionAPIVersion is the first daemon version with flat session reads.
 const CompactionAPIVersion = 20
 

@@ -96,7 +96,11 @@ func newMemorySessionStartCommand() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			err := runMemorySessionStartCommand(cmd, pluginRoot, hook)
 			if hook && err != nil {
-				fmt.Fprintf(cmd.ErrOrStderr(), "agentsview memory hook: %v\n", err)
+				message := err.Error()
+				if savedRemoteSelected(cmd) {
+					message = "hosted reader endpoint: " + presentCLIError(cmd, err)
+				}
+				fmt.Fprintf(cmd.ErrOrStderr(), "agentsview memory hook: %s\n", message)
 				return nil
 			}
 			return err
@@ -127,6 +131,11 @@ func runMemorySessionStartCommand(
 		return err
 	}
 	mode, _ := cmd.Flags().GetString("mode")
+	if memorySessionStartMode(strings.TrimSpace(mode)) == memoryModeHostedReader {
+		if err := applySavedRemote(cmd); err != nil {
+			return err
+		}
+	}
 	target, _ := cmd.Flags().GetString("target")
 	server, _ := cmd.Flags().GetString("server")
 	serverTokenFile, _ := cmd.Flags().GetString("server-token-file")
@@ -176,19 +185,27 @@ func runMemorySessionStartCommand(
 }
 
 func applyMemorySessionEnv(cmd *cobra.Command) error {
-	for _, name := range []string{"mode", "target", "server", "server-token-file", "pg"} {
+	for _, name := range []string{"target", "server", "server-token-file", "pg"} {
 		if cmd.Flags().Changed(name) {
 			return nil
 		}
 	}
-	for _, item := range []struct{ flag, env string }{
-		{"mode", "AGENTSVIEW_MEMORY_MODE"},
-		{"target", "AGENTSVIEW_MEMORY_TARGET"},
-	} {
-		if value := strings.TrimSpace(os.Getenv(item.env)); value != "" {
-			if err := cmd.Flags().Set(item.flag, value); err != nil {
-				return fmt.Errorf("memory session-start: invalid %s: %w", item.env, err)
+	type envFlag struct{ flag, env string }
+	set := func(items ...envFlag) error {
+		for _, item := range items {
+			if value := strings.TrimSpace(os.Getenv(item.env)); value != "" {
+				if err := cmd.Flags().Set(item.flag, value); err != nil {
+					return fmt.Errorf("memory session-start: invalid %s: %w", item.env, err)
+				}
 			}
+		}
+		return nil
+	}
+	target := envFlag{"target", "AGENTSVIEW_MEMORY_TARGET"}
+	explicitMode := cmd.Flags().Changed("mode")
+	if !explicitMode {
+		if err := set(envFlag{"mode", "AGENTSVIEW_MEMORY_MODE"}, target); err != nil {
+			return err
 		}
 	}
 	mode, err := cmd.Flags().GetString("mode")
@@ -201,18 +218,18 @@ func applyMemorySessionEnv(cmd *cobra.Command) error {
 	if memorySessionStartMode(strings.TrimSpace(mode)) != memoryModeHostedReader {
 		return nil
 	}
-	for _, item := range []struct{ flag, env string }{
+	readTargets := []envFlag{
 		{"server", "AGENTSVIEW_MEMORY_SERVER"},
 		{"server-token-file", "AGENTSVIEW_MEMORY_SERVER_TOKEN_FILE"},
 		{"pg", "AGENTSVIEW_MEMORY_PG"},
-	} {
-		if value := strings.TrimSpace(os.Getenv(item.env)); value != "" {
-			if err := cmd.Flags().Set(item.flag, value); err != nil {
-				return fmt.Errorf("memory session-start: invalid %s: %w", item.env, err)
-			}
-		}
 	}
-	return nil
+	// An explicit --mode hosted-reader without target flags still takes its
+	// whole read target, including a named PostgreSQL target, from the memory
+	// environment before the saved [remote] default.
+	if explicitMode {
+		readTargets = append(readTargets, target)
+	}
+	return set(readTargets...)
 }
 
 func reportMemoryPluginConflicts(ctx context.Context, out io.Writer, pluginRoot string) {
@@ -378,7 +395,7 @@ func resolveMemoryPGTarget(
 }
 
 func probeHostedReaderHTTP(ctx context.Context, server, token string) error {
-	_, err := servicehttp.ProbeHTTPServerCapabilities(ctx, server, token)
+	_, err := servicehttp.ProbeHTTPServerCapabilities(ctx, server, token, savedRemoteOptions(ctx)...)
 	return err
 }
 

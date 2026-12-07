@@ -30,7 +30,9 @@ type insightListResponse struct {
 // the server's normal daemon error text.
 type insightHTTPError struct {
 	status int
-	err    error
+	// apiMessage is the response's JSON error field, empty for other bodies.
+	apiMessage string
+	err        error
 }
 
 func (e *insightHTTPError) Error() string { return e.err.Error() }
@@ -60,6 +62,7 @@ func newInsightCommand() *cobra.Command {
 		"server-token-file", "",
 		"File containing bearer token for explicit --server requests",
 	)
+	addLocalReadFlag(cmd, cmd.PersistentFlags())
 
 	cmd.AddCommand(newInsightListCommand())
 	cmd.AddCommand(newInsightGetCommand())
@@ -78,6 +81,9 @@ func newInsightListCommand() *cobra.Command {
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := applySavedRemote(cmd); err != nil {
+				return err
+			}
 			tr, token, err := resolveInsightTransport(cmd)
 			if err != nil {
 				return err
@@ -105,8 +111,8 @@ func newInsightListCommand() *cobra.Command {
 			defer resp.Body.Close()
 
 			var result insightListResponse
-			if err := json.UnmarshalRead(resp.Body, &result); err != nil {
-				return fmt.Errorf("decoding insight list: %w", err)
+			if err := decodeInsightResponse(cmd.Context(), resp.Body, "insight list", &result); err != nil {
+				return err
 			}
 			if result.Insights == nil {
 				result.Insights = []db.Insight{}
@@ -137,6 +143,9 @@ func newInsightGetCommand() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("invalid insight ID %q: %w", args[0], err)
 			}
+			if err := applySavedRemote(cmd); err != nil {
+				return err
+			}
 			tr, token, err := resolveInsightTransport(cmd)
 			if err != nil {
 				return err
@@ -156,8 +165,8 @@ func newInsightGetCommand() *cobra.Command {
 			defer resp.Body.Close()
 
 			var result db.Insight
-			if err := json.UnmarshalRead(resp.Body, &result); err != nil {
-				return fmt.Errorf("decoding insight: %w", err)
+			if err := decodeInsightResponse(cmd.Context(), resp.Body, "insight", &result); err != nil {
+				return err
 			}
 			return printInsight(cmd, &result)
 		},
@@ -284,7 +293,11 @@ func doInsightRequest(
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
-	client, err := requestsign.ClientFromEnvironment(baseURL, &http.Client{Timeout: 0})
+	httpClient := &http.Client{Timeout: 0}
+	if _, saved := savedRemoteFromContext(ctx); saved {
+		httpClient = apiclient.SameOriginClient(baseURL, httpClient)
+	}
+	client, err := requestsign.ClientFromEnvironment(baseURL, httpClient)
 	if err != nil {
 		return nil, err
 	}
@@ -297,11 +310,44 @@ func doInsightRequest(
 		responseBody, _ := io.ReadAll(resp.Body)
 		_ = resp.Body.Close()
 		return nil, &insightHTTPError{
-			status: resp.StatusCode,
-			err:    errors.New(daemonErrorMessage(resp.StatusCode, responseBody)),
+			status:     resp.StatusCode,
+			apiMessage: daemonAPIErrorField(responseBody),
+			err:        errors.New(daemonErrorMessage(resp.StatusCode, responseBody)),
 		}
 	}
 	return resp, nil
+}
+
+// insightDecodeError replaces the text of a saved target's undecodable 200
+// answer, whose JSON path can name a key of the response. The decoder's error
+// stays reachable through errors.As and errors.Is.
+type insightDecodeError struct {
+	what string
+	err  error
+}
+
+func (e *insightDecodeError) Error() string {
+	return "decoding " + e.what + ": response could not be decoded"
+}
+
+func (e *insightDecodeError) Unwrap() error { return e.err }
+
+// decodeInsightResponse decodes a 200 insight response into v. Read failures,
+// including cancellation, keep their own text; only a decoder rejection of the
+// body is reduced when the target is a saved remote.
+func decodeInsightResponse(ctx context.Context, body io.Reader, what string, v any) error {
+	err := json.UnmarshalRead(body, v)
+	if err == nil {
+		return nil
+	}
+	if _, saved := savedRemoteFromContext(ctx); saved {
+		_, syntax := errors.AsType[*jsontext.SyntacticError](err)
+		_, semantic := errors.AsType[*json.SemanticError](err)
+		if syntax || semantic {
+			return &insightDecodeError{what: what, err: err}
+		}
+	}
+	return fmt.Errorf("decoding %s: %w", what, err)
 }
 
 func insightRequestBaseURL(raw string) string {

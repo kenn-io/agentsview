@@ -65,7 +65,7 @@ func (b *httpBackend) annotationClient(
 ) (*apiclient.Client, error) {
 	if b.readOnly {
 		return nil, fmt.Errorf("%s: daemon at %s is read-only: %w",
-			op, b.baseURL, db.ErrReadOnly)
+			op, b.errorEndpoint(), db.ErrReadOnly)
 	}
 	version, feature := service.SessionAnnotationsAPIVersion, "session labels, parent links, or their filters"
 	if _, ok := service.LauncherStart(ctx); op == "parent" && ok {

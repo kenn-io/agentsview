@@ -608,7 +608,7 @@ func runRecallExtractPreview(
 	if strings.TrimSpace(sessionID) == "" {
 		return errors.New("recall extract preview requires --session")
 	}
-	svc, cleanup, err := resolveRecallEntryService(cmd)
+	svc, cleanup, err := resolveExplicitRecallEntryService(cmd)
 	if err != nil {
 		return err
 	}
