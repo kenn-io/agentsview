@@ -42,6 +42,12 @@ The latest release is
 
 **Bug fixes**
 
+- Claude.ai chats now show the tools Claude ran and their output, including
+  failed runs. Cowork's agentic work now happens in ordinary Claude.ai chats,
+  and those chats used to import as prose only. Chats already in the archive
+  gain their tool calls when you import a new Claude.ai export, or when you
+  run **Full Resync** and then Sync; see
+  [Sync Claude.ai chats](/docs/chat-import/#sync-claudeai-chats).
 - PostgreSQL vector sync and semantic search now accept pgvector extension
   versions with extra numeric revision components (such as `0.8.1.3` on Alibaba
   Cloud RDS) while still requiring pgvector 0.8.0 or later.

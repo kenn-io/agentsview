@@ -32,11 +32,19 @@ type claudeAIMessage struct {
 
 // claudeAIBlock represents a content block within a message.
 // Block types: text, thinking, tool_use, tool_result,
-// voice_note, token_budget.
+// voice_note, token_budget. Tool blocks carry the Messages API
+// fields: tool_use has id, name, and input; tool_result has
+// tool_use_id, is_error, and content.
 type claudeAIBlock struct {
-	Type     string `json:"type"`
-	Text     string `json:"text"`
-	Thinking string `json:"thinking"`
+	Type      string         `json:"type"`
+	Text      string         `json:"text"`
+	Thinking  string         `json:"thinking"`
+	ID        string         `json:"id"`
+	Name      string         `json:"name"`
+	Input     jsontext.Value `json:"input"`
+	ToolUseID string         `json:"tool_use_id"`
+	IsError   bool           `json:"is_error"`
+	Content   jsontext.Value `json:"content"`
 }
 
 // ClaudeAIExportParser is implemented by the Claude.ai import-only provider to
@@ -122,15 +130,18 @@ func ParseClaudeAIDetail(data []byte) (ParseResult, error) {
 
 // assembleClaudeAIContent builds message content from content
 // blocks. Falls back to the top-level text field when no
-// content blocks have usable text.
+// content blocks have usable text. Each tool_use block becomes a
+// tool call whose rendering is inlined at its position in the
+// content, and each tool_result block becomes a result event on
+// the call it answers.
 func assembleClaudeAIContent(
 	m claudeAIMessage,
-) (content string, hasThinking bool) {
+) (content string, hasThinking bool, calls []ParsedToolCall) {
 	attachmentParts := buildClaudeAttachmentText(m.Attachments)
 
 	if len(m.Content) == 0 {
 		if len(attachmentParts) == 0 {
-			return m.Text, false
+			return m.Text, false, nil
 		}
 
 		contentParts := make([]string, 0, 1+len(attachmentParts))
@@ -138,39 +149,94 @@ func assembleClaudeAIContent(
 			contentParts = append(contentParts, m.Text)
 		}
 		contentParts = append(contentParts, attachmentParts...)
-		return strings.Join(contentParts, "\n\n"), false
+		return strings.Join(contentParts, "\n\n"), false, nil
 	}
 
-	var contentParts []string
+	var (
+		contentParts []string
+		hasProse     bool
+	)
 	for _, b := range m.Content {
 		switch b.Type {
 		case "text":
 			if b.Text != "" {
+				hasProse = true
 				contentParts = append(contentParts, b.Text)
 			}
 		case "thinking":
 			if b.Thinking != "" {
+				hasProse = true
 				hasThinking = true
 				contentParts = append(contentParts,
 					"[Thinking]\n"+b.Thinking+"\n[/Thinking]")
 			}
-			// tool_use, tool_result, voice_note, token_budget
-			// are metadata blocks — skip for display content.
+		case "tool_use":
+			if call, ok := claudeAIToolCall(b); ok {
+				calls = append(calls, call)
+				contentParts = append(contentParts, call.Rendering)
+			}
+		case "tool_result":
+			attachClaudeAIToolResult(calls, b)
+			// voice_note and token_budget are metadata blocks — skip
+			// for display content.
 		}
 	}
 
+	if !hasProse && m.Text != "" {
+		contentParts = append([]string{m.Text}, contentParts...)
+	}
 	if len(contentParts) == 0 {
-		if len(attachmentParts) == 0 {
-			return m.Text, hasThinking
-		}
-		if m.Text != "" {
-			contentParts = append(contentParts, m.Text)
-		}
+		return m.Text, hasThinking, calls
 	}
 
 	contentParts = append(contentParts, attachmentParts...)
 
-	return strings.Join(contentParts, "\n\n"), hasThinking
+	return strings.Join(contentParts, "\n\n"), hasThinking, calls
+}
+
+// claudeAIToolCall converts a tool_use block. A block without a name
+// cannot be rendered or categorized, so it is skipped.
+func claudeAIToolCall(b claudeAIBlock) (ParsedToolCall, bool) {
+	if b.Name == "" {
+		return ParsedToolCall{}, false
+	}
+	input := strings.TrimSpace(string(b.Input))
+	if input == "" || input == "null" {
+		input = "{}"
+	}
+	return ParsedToolCall{
+		ToolUseID: b.ID,
+		ToolName:  b.Name,
+		Category:  NormalizeToolCategory(b.Name),
+		InputJSON: input,
+		Rendering: ToolUseRendering(b.Name, input),
+	}, true
+}
+
+// attachClaudeAIToolResult records a tool_result block as a result event
+// on the call with its tool_use_id. Claude.ai keeps a call and its result
+// in the same assistant message, so only calls seen earlier in that
+// message are candidates. A result with no matching call is dropped.
+func attachClaudeAIToolResult(calls []ParsedToolCall, b claudeAIBlock) {
+	if b.ToolUseID == "" {
+		return
+	}
+	for i := len(calls) - 1; i >= 0; i-- {
+		if calls[i].ToolUseID != b.ToolUseID {
+			continue
+		}
+		status := ""
+		if b.IsError {
+			status = "errored"
+		}
+		calls[i].ResultEvents = append(calls[i].ResultEvents, ParsedToolResultEvent{
+			ToolUseID: b.ToolUseID,
+			Source:    "tool_result",
+			Status:    status,
+			Content:   DecodeContent(string(b.Content)),
+		})
+		return
+	}
 }
 
 func buildClaudeAttachmentText(
@@ -248,7 +314,7 @@ func convertClaudeAIConversation(
 	)
 
 	for i, m := range conv.Messages {
-		content, hasThinking := assembleClaudeAIContent(m)
+		content, hasThinking, calls := assembleClaudeAIContent(m)
 
 		role := RoleAssistant
 		if m.Sender == "human" {
@@ -267,7 +333,9 @@ func convertClaudeAIConversation(
 			Content:       content,
 			Timestamp:     ts,
 			HasThinking:   hasThinking,
+			HasToolUse:    len(calls) > 0,
 			ContentLength: len(content),
+			ToolCalls:     calls,
 		})
 	}
 

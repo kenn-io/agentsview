@@ -1097,3 +1097,48 @@ func TestSyncClaudeAIOrganizationAllowlist(t *testing.T) {
 		})
 	}
 }
+
+// A chat synced before tool blocks were parsed keeps its cached freshness,
+// so an ordinary Sync does not refetch it; after a Resync clears freshness,
+// the next Sync stores its tool calls.
+func TestSyncClaudeAIResyncAddsToolCalls(t *testing.T) {
+	const id = "claude-ai:22222222-2222-4222-8222-222222222222"
+	d := testDB(t)
+	withTools := strings.Replace(syncDetail,
+		`{"type":"text","text":"Chosen reply"}`,
+		`{"type":"text","text":"Chosen reply"},`+
+			`{"type":"tool_use","id":"cblk_one","name":"Bash","input":{"command":"ls"}},`+
+			`{"type":"tool_result","tool_use_id":"cblk_one","is_error":false,"content":[{"type":"text","text":"hello2.txt"}]}`,
+		1)
+	require.NotEqual(t, syncDetail, withTools)
+	detail := syncDetail
+	details := 0
+	fetch := syncOneFetch(t, syncSummary, func() (BrowserResponse, error) {
+		details++
+		return BrowserResponse{Status: 200, Body: []byte(detail)}, nil
+	})
+
+	_, err := syncClaudeAI(t.Context(), d, fetch, BrowserSyncOptions{}, nil)
+	require.NoError(t, err)
+	require.Equal(t, 1, details)
+
+	detail = withTools
+	_, err = syncClaudeAI(t.Context(), d, fetch, BrowserSyncOptions{}, nil)
+	require.NoError(t, err)
+	require.Equal(t, 1, details)
+	before, err := d.GetAllMessages(t.Context(), id)
+	require.NoError(t, err)
+	require.Len(t, before, 2)
+	require.Empty(t, before[1].ToolCalls)
+
+	require.NoError(t, d.ResetAllMtimes(t.Context()))
+	_, err = syncClaudeAI(t.Context(), d, fetch, BrowserSyncOptions{}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 2, details)
+	after, err := d.GetAllMessages(t.Context(), id)
+	require.NoError(t, err)
+	require.Len(t, after, 2)
+	assert.Equal(t, "Chosen reply\n\n[Bash]\n$ ls", after[1].Content)
+	require.Len(t, after[1].ToolCalls, 1)
+	assert.Equal(t, "hello2.txt", after[1].ToolCalls[0].ResultContent)
+}

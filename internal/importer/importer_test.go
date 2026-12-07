@@ -2172,3 +2172,66 @@ func TestImportClaudeAIFailedMessageWrite(t *testing.T) {
 		})
 	}
 }
+
+func claudeAIToolChatExport(withTools bool) string {
+	content := `[{"type": "text", "text": "Renaming it now."}]`
+	if withTools {
+		content = `[
+          {"type": "text", "text": "Renaming it now."},
+          {"type": "tool_use", "id": "cblk_one", "name": "Bash",
+           "input": {"command": "mv hello.txt hello2.txt"}},
+          {"type": "tool_result", "tool_use_id": "cblk_one", "is_error": true,
+           "content": [{"type": "text", "text": "No such file"}]}
+        ]`
+	}
+	return `[{
+      "uuid": "agentic-chat",
+      "name": "Rename a file",
+      "created_at": "2026-12-01T09:00:00Z",
+      "updated_at": "2026-12-01T09:01:00Z",
+      "chat_messages": [
+        {"uuid": "q1", "sender": "human", "created_at": "2026-12-01T09:00:00Z",
+         "content": [{"type": "text", "text": "Rename hello.txt"}]},
+        {"uuid": "a1", "sender": "assistant", "created_at": "2026-12-01T09:00:30Z",
+         "content": ` + content + `}
+      ]
+    }]`
+}
+
+// A chat archived before tool blocks were parsed gains its tool calls when
+// it is imported again, with the result text and errored status stored.
+func TestImportClaudeAIStoresToolCalls(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	const id = "claude-ai:agentic-chat"
+
+	stats, err := ImportClaudeAI(ctx, d, strings.NewReader(claudeAIToolChatExport(false)), nil)
+	require.NoError(t, err)
+	require.Equal(t, 1, stats.Imported)
+	before, err := d.GetAllMessages(ctx, id)
+	require.NoError(t, err)
+	require.Len(t, before, 2)
+	require.Empty(t, before[1].ToolCalls)
+
+	stats, err = ImportClaudeAI(ctx, d, strings.NewReader(claudeAIToolChatExport(true)), nil)
+	require.NoError(t, err)
+	assert.Zero(t, stats.Errors)
+	assert.Equal(t, 1, stats.Updated)
+
+	after, err := d.GetAllMessages(ctx, id)
+	require.NoError(t, err)
+	require.Len(t, after, 2)
+	asst := after[1]
+	assert.Equal(t, "Renaming it now.\n\n[Bash]\n$ mv hello.txt hello2.txt", asst.Content)
+	assert.True(t, asst.HasToolUse)
+	require.Len(t, asst.ToolCalls, 1)
+	call := asst.ToolCalls[0]
+	assert.Equal(t, "Bash", call.ToolName)
+	assert.Equal(t, "Bash", call.Category)
+	assert.Equal(t, "cblk_one", call.ToolUseID)
+	assert.JSONEq(t, `{"command": "mv hello.txt hello2.txt"}`, call.InputJSON)
+	assert.Equal(t, "No such file", call.ResultContent)
+	require.Len(t, call.ResultEvents, 1)
+	assert.Equal(t, "errored", call.ResultEvents[0].Status)
+	assert.Equal(t, "No such file", call.ResultEvents[0].Content)
+}
