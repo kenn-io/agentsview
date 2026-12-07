@@ -143,7 +143,7 @@ func TestPreparedSearchWindowParity(t *testing.T) {
 	require.NoError(t, err)
 	search, err := ix.PrepareSearch(ctx, fakeSearchEncoder(), "alpha")
 	require.NoError(t, err)
-	for _, limit := range []int{1, 2, 3, 4} {
+	for _, limit := range []int{1, 2, 3, 4, MaxKNNCandidates} {
 		want, wantExhausted, err := ix.SearchPage(ctx, fakeSearchEncoder(), "alpha", limit)
 		require.NoError(t, err)
 		got, exhausted, err := search(ctx, limit)
@@ -189,35 +189,6 @@ func TestPreparedSearchInvalidatesWindowAfterRefresh(t *testing.T) {
 	require.Equal(t, want, got)
 	require.Equal(t, wantExhausted, exhausted)
 	require.Equal(t, 5, got[0].Ordinal)
-}
-
-func TestPreparedSearchCeilingParity(t *testing.T) {
-	ix := openTestIndex(t)
-	ctx := t.Context()
-	src := &fakeUnitSource{}
-	for i := range MaxKNNCandidates {
-		src.rows = append(src.rows, fakeUnit{unit: userDoc("s1", fmt.Sprintf("u%d", i), i, fmt.Sprintf("doc-%d", min(i, MaxKNNCandidates-2))), endedAt: "2024-01-01T00:00:00Z"})
-	}
-	enc := func(_ context.Context, texts []string) ([][]float32, error) {
-		out := make([][]float32, len(texts))
-		for i, text := range texts {
-			var n int
-			fmt.Sscanf(text, "doc-%d", &n)
-			out[i] = []float32{1, float32(n) / MaxKNNCandidates, 0}
-		}
-		return out, nil
-	}
-	_, err := ix.Build(ctx, src, enc, fakeGeneration("fake-model"), BuildOptions{})
-	require.NoError(t, err)
-	search, err := ix.PrepareSearch(ctx, enc, "doc-0")
-	require.NoError(t, err)
-	got, exhausted, err := search(ctx, MaxKNNCandidates)
-	require.NoError(t, err)
-	want, wantExhausted, err := ix.SearchPage(ctx, enc, "doc-0", MaxKNNCandidates)
-	require.NoError(t, err)
-	require.Len(t, got, MaxKNNCandidates)
-	assert.Equal(t, want, got)
-	assert.Equal(t, wantExhausted, exhausted)
 }
 
 func TestSearchRejectsCandidateCountAboveEngineKMax(t *testing.T) {
