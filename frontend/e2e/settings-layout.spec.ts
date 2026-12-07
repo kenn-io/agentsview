@@ -212,7 +212,9 @@ test.describe("Settings layout", () => {
 
     await openPanel("Privacy & storage");
     // The ingest policy and the cleanup filters share one control edge.
-    expect(await leftOf(".archive-content-settings .setting-row > .control-stack")).toEqual([column]);
+    expect(await leftOf(".archive-content-settings .setting-row > .control-stack")).toEqual([
+      column,
+    ]);
     expect(await leftOf(".setting-row > .kit-text-input")).toEqual([column, column]);
     expect(await leftOf(".action-row .kit-button")).toEqual([column]);
     expect(new Set(await rowControlHeights())).toEqual(new Set([28]));
@@ -253,9 +255,7 @@ test.describe("Settings layout", () => {
 
     const nav = page.getByRole("navigation", { name: "Configuración" });
     await nav.locator("button", { hasText: "Privacidad y almacenamiento" }).click();
-    await expect(
-      page.getByRole("heading", { name: "Privacidad y almacenamiento" }),
-    ).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Privacidad y almacenamiento" })).toBeVisible();
 
     const row = page.locator(".archive-content-settings .setting-row.option-row");
     await expect(row.locator(".setting-label")).toHaveText("Imágenes de resultados de herramienta");
