@@ -1771,6 +1771,9 @@ func openFreshIsolated(ctx context.Context, path, writerDSN, readerDSN string) (
 		_, err = d.getWriter().ExecContext(ctx, toolsGenerationSchemaSQL)
 	}
 	if err == nil {
+		_, err = d.getWriter().ExecContext(ctx, sessionPRLinksTriggersSQL)
+	}
+	if err == nil {
 		_, err = d.getWriter().ExecContext(ctx, sessionClassificationJournalTriggerSQL)
 	}
 	if err == nil {
@@ -2744,7 +2747,13 @@ func checkReadOnlySchemaCompatibility(ctx context.Context, conn *sql.DB) error {
 		return err
 	}
 	if version < sessionPRLinksDataVersion {
-		return &SchemaUpgradeRequiredError{DataVersion: sessionPRLinksDataVersion}
+		var ready bool
+		if err := conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM stats WHERE key = ? AND value = 1)`, sessionPRLinksReadyKey).Scan(&ready); err != nil {
+			return fmt.Errorf("checking session PR link index: %w", err)
+		}
+		if !ready {
+			return &SchemaUpgradeRequiredError{DataVersion: sessionPRLinksDataVersion}
+		}
 	}
 	return nil
 }

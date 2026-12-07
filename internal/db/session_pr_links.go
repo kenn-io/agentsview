@@ -21,6 +21,10 @@ type PRLink = parser.PRLink
 
 const sessionPRLinksDataVersion = 211
 
+// Full rebuilds retain the source version, so read-only workers use this
+// transactional marker to distinguish a backfilled index from an empty one.
+const sessionPRLinksReadyKey = "session_pr_links_index_ready"
+
 // Install these after column migrations, since old archives may lack pr_links.
 const sessionPRLinksTriggersSQL = `
 CREATE TRIGGER IF NOT EXISTS session_pr_links_insert AFTER INSERT ON sessions BEGIN
@@ -56,6 +60,9 @@ func backfillSessionPRLinksTx(ctx context.Context, tx *sql.Tx) error {
 		FROM sessions, json_each(CASE WHEN json_valid(sessions.pr_links) THEN CASE WHEN json_type(sessions.pr_links) = 'array' THEN sessions.pr_links ELSE '[]' END ELSE '[]' END) link
 		WHERE link.type = 'object'`); err != nil {
 		return fmt.Errorf("backfilling session PR links: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO stats(key, value) VALUES (?, 1)`, sessionPRLinksReadyKey); err != nil {
+		return fmt.Errorf("marking session PR links ready: %w", err)
 	}
 	return nil
 }
