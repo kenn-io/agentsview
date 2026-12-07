@@ -191,13 +191,6 @@ func commandWithDir(cmd, dir string) string {
 	return fmt.Sprintf("cd %s && %s", shellQuote(dir), cmd)
 }
 
-func commandInWorkspace(cmd, dir string) string {
-	if len(dir) >= 3 && ((dir[0] >= 'A' && dir[0] <= 'Z') || (dir[0] >= 'a' && dir[0] <= 'z')) && dir[1] == ':' && (dir[2] == '\\' || dir[2] == '/') || strings.HasPrefix(dir, `\\`) {
-		return fmt.Sprintf("Set-Location -LiteralPath %s -ErrorAction Stop; %s", shellquote.PowerShell(dir), cmd)
-	}
-	return commandWithDir(cmd, dir)
-}
-
 func commandWithCleanup(cmd, cleanupPath string) string {
 	if cleanupPath == "" {
 		return cmd
@@ -583,10 +576,7 @@ func resolveCursorResumePaths(
 
 func resolveResumePaths(session *db.Session) (launchDir, workspaceDir string) {
 	if session.Agent == "antigravity-cli" {
-		if isDir(session.Cwd) {
-			return session.Cwd, ""
-		}
-		return "", ""
+		return session.Cwd, ""
 	}
 	if session.Agent != "cursor" {
 		return resolveSessionDir(session), ""
@@ -830,7 +820,7 @@ func launchResumeDarwin(ctx context.Context,
 	// that enters the requested directory and then runs the resume
 	// command. The caller passes the raw resume command without a
 	// leading `cd` so terminal-specific launchers only add it once.
-	shellCmd := commandWithCwd(cmd, cwd)
+	shellCmd := commandWithDir(cmd, cwd)
 	safe := escapeForAppleScript(shellCmd)
 
 	switch o.ID {

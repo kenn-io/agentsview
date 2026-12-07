@@ -11,7 +11,7 @@ import {
   type DbSessionTiming,
   type SessionToolSequencesResponse,
 } from "../../api/generated/index";
-import { ApiError, TransportError } from "../../api/runtime.js";
+import { ApiError } from "../../api/runtime.js";
 import { messages } from "../../stores/messages.svelte.js";
 import { sessionTiming } from "../../stores/sessionTiming.svelte.js";
 import { sessions } from "../../stores/sessions.svelte.js";
@@ -738,9 +738,7 @@ describe("SessionBreadcrumb", () => {
     messages.sessionId = "run:123456789abcdef";
     messages.messages = [makeAssistantMessage("claude sonnet")];
     messages.historyComplete = true;
-    sessionsService.postApiV1SessionsByIdResume.mockRejectedValue(
-      new TransportError(new TypeError("backend unavailable")),
-    );
+    sessionsService.postApiV1SessionsByIdResume.mockRejectedValue(new Error("backend unavailable"));
 
     const component = mount(SessionBreadcrumb, {
       target: document.body,
@@ -791,7 +789,7 @@ describe("SessionBreadcrumb", () => {
     messages.historyComplete = true;
     component.$set({ session: makeSession("claude", { id: "run:other" }) });
     await flushPromises();
-    resume.reject(new TransportError(new TypeError("backend unavailable")));
+    resume.reject(new Error("backend unavailable"));
 
     await vi.waitFor(() => {
       expect(copyToClipboard).toHaveBeenCalledWith("claude --resume 'run:123456789abcdef'");
@@ -807,9 +805,7 @@ describe("SessionBreadcrumb", () => {
     messages.messages = [makeAssistantMessage("claude sonnet")];
     messages.historyComplete = false;
     messages.hasOlder = true;
-    sessionsService.postApiV1SessionsByIdResume.mockRejectedValue(
-      new TransportError(new TypeError("backend unavailable")),
-    );
+    sessionsService.postApiV1SessionsByIdResume.mockRejectedValue(new Error("backend unavailable"));
 
     const component = mount(SessionBreadcrumb, {
       target: document.body,
@@ -848,9 +844,7 @@ describe("SessionBreadcrumb", () => {
     });
     await messages.loadSession(session.id);
     messages.loading = true;
-    sessionsService.postApiV1SessionsByIdResume.mockRejectedValue(
-      new TransportError(new TypeError("backend unavailable")),
-    );
+    sessionsService.postApiV1SessionsByIdResume.mockRejectedValue(new Error("backend unavailable"));
 
     const component = mount(SessionBreadcrumb, {
       target: document.body,
@@ -891,9 +885,7 @@ describe("SessionBreadcrumb", () => {
         },
       ],
     });
-    sessionsService.postApiV1SessionsByIdResume.mockRejectedValue(
-      new TransportError(new TypeError("backend unavailable")),
-    );
+    sessionsService.postApiV1SessionsByIdResume.mockRejectedValue(new Error("backend unavailable"));
 
     const component = mount(SessionBreadcrumb, {
       target: document.body,
@@ -978,9 +970,7 @@ describe("SessionBreadcrumb", () => {
     messages.sessionId = "run:123456789abcdef";
     messages.messages = [makeAssistantMessage("claude sonnet")];
     messages.historyComplete = true;
-    sessionsService.postApiV1SessionsByIdResume.mockRejectedValue(
-      new TransportError(new TypeError("backend unavailable")),
-    );
+    sessionsService.postApiV1SessionsByIdResume.mockRejectedValue(new Error("backend unavailable"));
 
     const component = mount(SessionBreadcrumb, {
       target: document.body,
@@ -1040,37 +1030,39 @@ describe("SessionBreadcrumb", () => {
     messages.clear();
   });
 
-  it.each([
-    new TransportError(new TypeError("backend unavailable")),
-    new ApiError(503, "unavailable"),
-  ])("does not build an Antigravity command when the backend is unavailable", async (error) => {
-    sessionsService.postApiV1SessionsByIdResume.mockRejectedValue(error);
-    const component = mount(SessionBreadcrumb, {
-      target: document.body,
-      props: {
-        session: makeSession("antigravity-cli", {
-          id: "antigravity-cli:abc",
-          cwd: "/work/project",
-        }),
-        onBack: () => {},
-      },
-    });
-    await tick();
-    document.querySelector<HTMLButtonElement>(".resume-btn")?.click();
-    await tick();
-    const copy = Array.from(document.querySelectorAll<HTMLButtonElement>(".open-menu-item")).find(
-      (button) => button.textContent?.includes("Copy command"),
-    );
-    copy?.click();
-    await vi.waitFor(() =>
-      expect(document.querySelector(".resume-btn")?.textContent).toContain("Failed"),
-    );
-    expect(copyToClipboard).not.toHaveBeenCalled();
-    await unmount(component);
-  });
+  it.each([new Error("backend unavailable"), new ApiError(503, "unavailable")])(
+    "does not build an Antigravity command when the backend is unavailable",
+    async (error) => {
+      sessionsService.postApiV1SessionsByIdResume.mockRejectedValue(error);
+      const component = mount(SessionBreadcrumb, {
+        target: document.body,
+        props: {
+          session: makeSession("antigravity-cli", {
+            id: "antigravity-cli:abc",
+            cwd: "/work/project",
+          }),
+          onBack: () => {},
+        },
+      });
+      await tick();
+      document.querySelector<HTMLButtonElement>(".resume-btn")?.click();
+      await tick();
+      const copy = Array.from(document.querySelectorAll<HTMLButtonElement>(".open-menu-item")).find(
+        (button) => button.textContent?.includes("Copy command"),
+      );
+      copy?.click();
+      await vi.waitFor(() =>
+        expect(document.querySelector(".resume-btn")?.textContent).toContain("Failed"),
+      );
+      expect(copyToClipboard).not.toHaveBeenCalled();
+      await unmount(component);
+    },
+  );
 
   it("copies an Antigravity command when the workspace is missing", async () => {
-    sessionsService.postApiV1SessionsByIdResume.mockResolvedValue({ command: "agy --conversation abc" });
+    sessionsService.postApiV1SessionsByIdResume.mockResolvedValue({
+      command: "agy --conversation abc",
+    });
     const component = mount(SessionBreadcrumb, {
       target: document.body,
       props: {
@@ -1108,7 +1100,9 @@ describe("SessionBreadcrumb", () => {
     Array.from(document.querySelectorAll<HTMLButtonElement>(".open-menu-item"))
       .find((button) => button.textContent?.includes("Copy command"))
       ?.click();
-    await vi.waitFor(() => expect(copyToClipboard).toHaveBeenCalledWith("claude --resume resume-id"));
+    await vi.waitFor(() =>
+      expect(copyToClipboard).toHaveBeenCalledWith("claude --resume resume-id"),
+    );
     await unmount(component);
   });
 
@@ -1873,7 +1867,7 @@ describe("SessionBreadcrumb", () => {
     async (fallback) => {
       const resume = vi.mocked(SessionsService.postApiV1SessionsByIdResume);
       const command = "cd '/home/user/project' && claude --resume abc-123";
-      if (fallback) resume.mockRejectedValueOnce(new TransportError(new TypeError("offline")));
+      if (fallback) resume.mockRejectedValueOnce(new Error("offline"));
       else resume.mockResolvedValueOnce({ launched: false, command, cwd: "/home/user/project" });
       openersService.getApiV1Openers.mockResolvedValue({
         openers: [

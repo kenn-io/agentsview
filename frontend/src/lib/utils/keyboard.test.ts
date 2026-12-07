@@ -8,7 +8,7 @@ import { router } from "../stores/router.svelte.js";
 import { messages } from "../stores/messages.svelte.js";
 import { sync } from "../stores/sync.svelte.js";
 import { inSessionSearch } from "../stores/inSessionSearch.svelte.js";
-import { ApiError, TransportError } from "../api/runtime.js";
+import { ApiError } from "../api/runtime.js";
 import { SessionsService, SyncService } from "../api/generated/index";
 import { copyToClipboard } from "../utils/clipboard.js";
 import AppHeader from "../components/layout/AppHeader.svelte";
@@ -146,7 +146,7 @@ describe("registerShortcuts", () => {
       ];
       sessions.activeSessionId = id;
       const resume = vi.spyOn(SessionsService, "postApiV1SessionsByIdResume");
-      if (fallback) resume.mockRejectedValue(new TransportError(new TypeError("offline")));
+      if (fallback) resume.mockRejectedValue(new Error("offline"));
       else
         resume.mockResolvedValue({
           launched: false,
@@ -167,7 +167,7 @@ describe("registerShortcuts", () => {
   });
 
   it.each([
-    new TransportError(new TypeError("offline")),
+    new Error("offline"),
     new ApiError(503, "unavailable"),
     new ApiError(409, "workspace unavailable"),
   ])("does not build an Antigravity command after a failed request", async (error) => {
@@ -185,9 +185,7 @@ describe("registerShortcuts", () => {
 
   it("keeps the local Claude fallback after a terminal error", async () => {
     const id = "claude:resume-id";
-    sessions.sessions = [
-      { id, agent: "claude" } as (typeof sessions.sessions)[number],
-    ];
+    sessions.sessions = [{ id, agent: "claude" } as (typeof sessions.sessions)[number]];
     sessions.activeSessionId = id;
     vi.spyOn(SessionsService, "postApiV1SessionsByIdResume").mockRejectedValue(
       new ApiError(400, "opener not found"),
@@ -876,7 +874,7 @@ describe("registerShortcuts", () => {
       },
     ];
     vi.spyOn(SessionsService, "postApiV1SessionsByIdResume").mockRejectedValue(
-      new TransportError(new TypeError("backend unavailable")),
+      new Error("backend unavailable"),
     );
 
     fireKey("c");
@@ -1009,7 +1007,7 @@ describe("registerShortcuts", () => {
     ];
     messages.hasOlder = true;
     vi.spyOn(SessionsService, "postApiV1SessionsByIdResume").mockRejectedValue(
-      new TransportError(new TypeError("backend unavailable")),
+      new Error("backend unavailable"),
     );
 
     fireKey("c");
@@ -1081,7 +1079,7 @@ describe("registerShortcuts", () => {
     messages.loading = true;
     expect(messages.mainModel).toBe("claude sonnet");
     vi.spyOn(SessionsService, "postApiV1SessionsByIdResume").mockRejectedValue(
-      new TransportError(new TypeError("backend unavailable")),
+      new Error("backend unavailable"),
     );
 
     fireKey("c");

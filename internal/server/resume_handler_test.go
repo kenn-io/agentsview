@@ -41,6 +41,12 @@ type resumeCountsOnlyStore struct {
 	readOnlyTestStore
 }
 
+type resumeIdentityStore struct{ readOnlyTestStore }
+
+func (resumeIdentityStore) GetProviderResumeID(context.Context, string) (string, error) {
+	return "implicit-abc", nil
+}
+
 func (resumeCountsOnlyStore) GetAllMessages(
 	context.Context, string,
 ) ([]db.Message, error) {
@@ -77,19 +83,6 @@ func assertSamePath(t *testing.T, label, got, want string) {
 		return
 	}
 	assert.Fail(t, "path mismatch", "%s = %q, want %q", label, got, want)
-}
-
-func antigravityResumeSource(t *testing.T, id, history string) string {
-	t.Helper()
-	root := t.TempDir()
-	conversationDir := filepath.Join(root, "conversations")
-	require.NoError(t, os.MkdirAll(conversationDir, 0o755))
-	sourcePath := filepath.Join(conversationDir, id+".db")
-	require.NoError(t, os.WriteFile(sourcePath, []byte("synthetic conversation source"), 0o600))
-	require.NoError(t, os.WriteFile(
-		filepath.Join(root, "history.jsonl"), []byte(history), 0o600,
-	))
-	return sourcePath
 }
 
 func messagePointPromptGlob(t *testing.T, sessionID string, ordinal int) string {
@@ -209,7 +202,6 @@ func TestAntigravityResume(t *testing.T) {
 	te := setup(t)
 	for _, tc := range []struct{ id, cwd string }{
 		{"antigravity-cli:empty", ""},
-		{"antigravity-cli:missing", filepath.Join(t.TempDir(), "missing")},
 		{"host~antigravity-cli:empty", ""},
 	} {
 		t.Run(tc.id, func(t *testing.T) {
@@ -226,6 +218,34 @@ func TestAntigravityResume(t *testing.T) {
 			assert.Empty(t, resp.Cwd)
 		})
 	}
+	t.Run("missing recorded workspace", func(t *testing.T) {
+		workspace := filepath.Join(t.TempDir(), "missing")
+		te.seedSession(t, "antigravity-cli:missing", "project", 1, func(s *db.Session) { s.Agent = "antigravity-cli"; s.Cwd = workspace })
+		w := te.post(t, "/api/v1/sessions/antigravity-cli:missing/resume", `{"command_only":true}`)
+		assertStatus(t, w, http.StatusOK)
+		var resp struct {
+			Command string `json:"command"`
+			Cwd     string `json:"cwd"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+		assert.Contains(t, resp.Command, workspace)
+		assert.Equal(t, workspace, resp.Cwd)
+		if runtime.GOOS == "linux" {
+			w = te.post(t, "/api/v1/config/terminal", `{"mode":"custom","custom_bin":"/bin/true"}`)
+			assertStatus(t, w, http.StatusOK)
+			w = te.post(t, "/api/v1/sessions/antigravity-cli:missing/resume", `{}`)
+			assertStatus(t, w, http.StatusOK)
+			var launch struct {
+				Launched bool   `json:"launched"`
+				Command  string `json:"command"`
+				Error    string `json:"error"`
+			}
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &launch))
+			assert.False(t, launch.Launched)
+			assert.Contains(t, launch.Command, workspace)
+			assert.Equal(t, "terminal_launch_failed", launch.Error)
+		}
+	})
 	for _, id := range []string{"implicit-abc", "antigravity-cli:implicit-abc", "host~antigravity-cli:implicit-abc"} {
 		t.Run(id, func(t *testing.T) {
 			te.seedSession(t, id, "project", 1, func(s *db.Session) { s.Agent = "antigravity-cli" })
@@ -244,13 +264,9 @@ func TestAntigravityResume(t *testing.T) {
 		bin := t.TempDir()
 		require.NoError(t, os.WriteFile(filepath.Join(bin, "agy"), []byte("#!/bin/sh\npwd\nprintf '%s\\n' \"$@\"\n"), 0o755))
 		id := "11111111-2222-4333-8444-555555555555"
-		sourcePath := antigravityResumeSource(t, id,
-			fmt.Sprintf(`{"conversationId":%q,"workspace":%q}`, id, workspace),
-		)
 		te.seedSession(t, "antigravity-cli:"+id, "project", 1, func(s *db.Session) {
 			s.Agent = "antigravity-cli"
 			s.Cwd = workspace
-			s.FilePath = &sourcePath
 		})
 		w := te.post(t, "/api/v1/sessions/antigravity-cli:"+id+"/resume", `{"command_only":true}`)
 		assertStatus(t, w, http.StatusOK)
@@ -280,45 +296,15 @@ func TestAntigravityResume(t *testing.T) {
 	})
 }
 
-func TestAntigravityResumeUsesRecordedWorkspace(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		history func(id, workspace string) string
-	}{
-		{
-			name: "history row has no conversation id",
-			history: func(_ string, workspace string) string {
-				return fmt.Sprintf(`{"display":"same prompt","timestamp":1779000000000,"workspace":%q}`, workspace)
-			},
-		},
-		{
-			name: "conversation id maps to another workspace",
-			history: func(id, workspace string) string {
-				return fmt.Sprintf(`{"conversationId":%q,"workspace":%q}`, id, workspace)
-			},
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			te := setup(t)
-			id := "22222222-3333-4444-8555-666666666666"
-			recordedWorkspace := t.TempDir()
-			mappedWorkspace := t.TempDir()
-			sourcePath := antigravityResumeSource(t, id, tc.history(id, mappedWorkspace))
-			te.seedSession(t, "antigravity-cli:"+id, "project", 1, func(s *db.Session) {
-				s.Agent = "antigravity-cli"
-				s.Cwd = recordedWorkspace
-				s.FilePath = &sourcePath
-			})
-			w := te.post(t, "/api/v1/sessions/antigravity-cli:"+id+"/resume", `{"command_only":true}`)
-			assertStatus(t, w, http.StatusOK)
-			var resp struct {
-				Command string `json:"command"`
-			}
-			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-			assert.Contains(t, resp.Command, recordedWorkspace)
-			assert.Contains(t, resp.Command, "agy --conversation "+id)
-		})
-	}
+func TestAntigravityResumeHostedImplicitVariant(t *testing.T) {
+	te := setup(t)
+	id := "antigravity-cli:implicit-abc~cohort"
+	te.seedSession(t, id, "project", 1, func(s *db.Session) { s.Agent = "antigravity-cli" })
+	cfg := config.Config{Host: "127.0.0.1", DataDir: te.dataDir, WriteTimeout: 30 * time.Second}
+	srv := server.New(cfg, resumeIdentityStore{readOnlyTestStore{Store: te.db}}, nil)
+	te.handler = wrapTestHandler(cfg, srv.Handler())
+	w := te.post(t, "/api/v1/sessions/"+id+"/resume", `{"command_only":true}`)
+	assertStatus(t, w, http.StatusBadRequest)
 }
 
 func TestResumeSession(t *testing.T) {
@@ -533,13 +519,9 @@ func TestResumeSession(t *testing.T) {
 	t.Run("antigravity cli command only", func(t *testing.T) {
 		projectDir := t.TempDir()
 		id := "33333333-4444-4555-8666-777777777777"
-		sourcePath := antigravityResumeSource(t, id,
-			fmt.Sprintf(`{"conversationId":%q,"workspace":%q}`, id, projectDir),
-		)
 		te.seedSession(t, "antigravity-cli:"+id, "project", 3, func(s *db.Session) {
 			s.Agent = "antigravity-cli"
 			s.Cwd = projectDir
-			s.FilePath = &sourcePath
 		})
 		w := te.post(t, "/api/v1/sessions/antigravity-cli:"+id+"/resume", `{"command_only":true}`)
 		assertStatus(t, w, http.StatusOK)

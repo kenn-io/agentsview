@@ -1,6 +1,7 @@
 package server
 
 import (
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -9,6 +10,15 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestLaunchResumeDarwinMissingWorkspace(t *testing.T) {
+	workspace := filepath.Join(t.TempDir(), "missing")
+	for _, id := range []string{"iterm2", "terminal"} {
+		proc := launchResumeDarwin(t.Context(), Opener{ID: id}, "agy --conversation abc", workspace)
+		require.NotNil(t, proc)
+		assert.Contains(t, proc.Args[2], workspace)
+	}
+}
 
 func TestLaunchResumeDarwinGhosttyDirectCli(t *testing.T) {
 	cwd := t.TempDir()

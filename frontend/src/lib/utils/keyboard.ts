@@ -248,23 +248,15 @@ export function registerShortcuts(opts: ShortcutOptions): () => void {
             .then((resp) => {
               const cmd =
                 formatResumeResponseCommand(session.agent, resp) ||
-                buildResumeCommand(
-                  session.agent,
-                  session.id,
-                  {
-                    model: activeResumeModel(session.id),
-                  },
-                );
+                buildResumeCommand(session.agent, session.id, {
+                  model: activeResumeModel(session.id),
+                });
               if (cmd) void copyToClipboard(cmd);
             })
             .catch(() => {
-              const cmd = buildResumeCommand(
-                session.agent,
-                session.id,
-                {
-                  model: activeResumeModel(session.id),
-                },
-              );
+              const cmd = buildResumeCommand(session.agent, session.id, {
+                model: activeResumeModel(session.id),
+              });
               if (cmd) void copyToClipboard(cmd);
             });
         }

@@ -151,13 +151,15 @@ describe("buildResumeCommand", () => {
     expect(canResumeSession({ agent: "antigravity-cli", id: "abc" })).toBe(true);
   });
 
-  it.each(["implicit-abc", "antigravity-cli:implicit-abc", "host~antigravity-cli:implicit-abc"])(
-    "rejects implicit Antigravity session %s",
-    (id) => {
-      expect(canResumeSession({ agent: "antigravity-cli", id })).toBe(false);
-      expect(buildResumeCommand("antigravity-cli", id)).toBeNull();
-    },
-  );
+  it.each([
+    "implicit-abc",
+    "antigravity-cli:implicit-abc",
+    "host~antigravity-cli:implicit-abc",
+    "antigravity-cli:implicit-abc~cohort",
+  ])("rejects implicit Antigravity session %s", (id) => {
+    expect(canResumeSession({ agent: "antigravity-cli", id })).toBe(false);
+    expect(buildResumeCommand("antigravity-cli", id)).toBeNull();
+  });
 
   it("returns null for cursor (server-only resume)", () => {
     expect(buildResumeCommand("cursor", "cursor:chat-7")).toBeNull();

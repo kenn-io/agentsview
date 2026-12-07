@@ -92,14 +92,11 @@ export function supportsResume(agent: string): boolean {
   return Object.hasOwn(RESUME_AGENTS, agent) || SERVER_ONLY_RESUME.has(agent);
 }
 
-export function canResumeSession(session: {
-  agent: string;
-  id: string;
-}): boolean {
+export function canResumeSession(session: { agent: string; id: string }): boolean {
   if (!supportsResume(session.agent)) return false;
   if (session.agent !== "antigravity-cli") return true;
   const rawId = stripIdPrefix(stripHostPrefix(session.id), session.agent);
-  return !rawId.startsWith("implicit-");
+  return !rawId.startsWith("implicit-") && !session.id.includes("antigravity-cli:implicit-");
 }
 
 /**
@@ -115,7 +112,6 @@ export function buildResumeCommand(
   sessionId: string,
   flags?: ClaudeResumeFlags,
 ): string | null {
-  if (!canResumeSession({ agent, id: sessionId })) return null;
   if (SERVER_ONLY_RESUME.has(agent)) return null;
   const builder = RESUME_AGENTS[agent];
   if (!builder) return null;

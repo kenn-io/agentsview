@@ -160,13 +160,9 @@ export class SessionOpeners {
       return;
     }
     if (!canResumeSession(session)) return;
-    const cmd = buildResumeCommand(
-      session.agent,
-      session.id,
-      {
-        model: messagesStore.resumeModelFor(session.id),
-      },
-    );
+    const cmd = buildResumeCommand(session.agent, session.id, {
+      model: messagesStore.resumeModelFor(session.id),
+    });
     if (cmd) {
       const ok = await copyToClipboard(cmd);
       this.showFeedback(

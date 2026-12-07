@@ -1811,9 +1811,6 @@ func (s *Server) humaResumeSession(
 	}
 	req := in.Body
 	host, rawID := parser.StripHostPrefix(in.ID)
-	if session.Agent == "antigravity-cli" && parser.IsAntigravityCLIImplicitID(rawID) {
-		return nil, apiError(http.StatusBadRequest, "implicit Antigravity CLI sessions do not support resume")
-	}
 	if host != "" && (!req.CommandOnly || req.FromOrdinal != nil) {
 		return nil, apiError(http.StatusBadRequest, "cannot resume remote session")
 	}
@@ -1951,6 +1948,9 @@ func (s *Server) humaResumeSession(
 			return nil, internalError("resume identity", err)
 		}
 	}
+	if session.Agent == "antigravity-cli" && parser.IsAntigravityCLIImplicitID(rawID) {
+		return nil, apiError(http.StatusBadRequest, "implicit Antigravity CLI sessions do not support resume")
+	}
 	if s.db.ReadOnly() && !req.CommandOnly {
 		return nil, apiError(http.StatusNotImplemented,
 			"session launch not available in remote mode")
@@ -1992,7 +1992,7 @@ func (s *Server) humaResumeSession(
 	responseCmd := cmd
 	switch session.Agent {
 	case "antigravity-cli":
-		responseCmd = commandInWorkspace(cmd, launchDir)
+		responseCmd = commandWithDir(cmd, launchDir)
 	case "claude", "kiro", "pi":
 		if host != "" {
 			responseCmd = commandWithDir(cmd, launchDir)
