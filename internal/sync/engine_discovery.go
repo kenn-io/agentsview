@@ -203,10 +203,11 @@ func (e *Engine) discoverProviderSources(
 		}
 		if err != nil {
 			permScopes, permErr, otherErr := parser.SplitDiscoveryPermissionErrors(err)
-			if permErr != nil && otherErr == nil && len(providerRoots) > 1 && !provider.Capabilities().Sync.PartialDiscovery {
-				// Multi-root providers without PartialDiscovery do not
-				// guarantee that every sibling root was enumerated when one
-				// root fails; keep discovery incomplete so readable roots are
+			if permErr != nil && otherErr == nil && !provider.Capabilities().Sync.PartialDiscovery &&
+				(len(providerRoots) > 1 || !discoveryPermissionCoversWholeRoot(permScopes)) {
+				// Without PartialDiscovery, Discover() discards already-collected
+				// sources on error; only degrade when the whole single root is
+				// unreadable so readable sibling roots or subdirectories are
 				// never skipped silently.
 				otherErr = permErr
 				permErr = nil
@@ -473,4 +474,21 @@ func (e *Engine) visualStudioCopilotCurrentPollSource(
 		return parser.SourceRef{}, false
 	}
 	return current, ok
+}
+
+// discoveryPermissionCoversWholeRoot reports whether every localised
+// permission-denied scope covers its entire configured root (rather than only
+// a subdirectory inside a partially readable root). Unscoped errors (empty
+// scopes) return true because they represent a whole-root or whole-DB open
+// failure.
+func discoveryPermissionCoversWholeRoot(scopes []parser.DiscoveryScope) bool {
+	for _, scope := range scopes {
+		if scope.Root == "" || scope.Path == "" {
+			return false
+		}
+		if !sameReconciliationSourcePath(scope.Path, scope.Root) {
+			return false
+		}
+	}
+	return true
 }

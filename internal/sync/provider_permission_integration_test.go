@@ -275,4 +275,35 @@ func TestPermissionDeniedNonPartialMultiRootFailsClosed(t *testing.T) {
 	singleStats := singleEngine.SyncAll(ctx, nil)
 	assert.Zero(t, singleStats.Failed)
 	assert.True(t, singleStats.ProcessingComplete(), "single permission-denied root must degrade cleanly")
+
+	// Single root with one readable subdirectory and one denied subdirectory
+	// must fail closed because non-PartialDiscovery Discover() (such as Pi)
+	// discards the readable subdirectory's sessions on error.
+	partialRoot := t.TempDir()
+	goodSub := filepath.Join(partialRoot, "--work-good--")
+	badSub := filepath.Join(partialRoot, "--work-denied--")
+	require.NoError(t, os.MkdirAll(goodSub, 0o755))
+	require.NoError(t, os.MkdirAll(badSub, 0o755))
+	piJSONL := strings.Join([]string{
+		`{"type":"session","id":"sess-sub","timestamp":"2026-06-01T10:00:00Z","cwd":"/work/good"}`,
+		`{"type":"message","id":"m1","timestamp":"2026-06-01T10:00:01Z","message":{"role":"user","content":[{"type":"text","text":"hello"}]}}`,
+	}, "\n") + "\n"
+	require.NoError(t, os.WriteFile(filepath.Join(goodSub, "2026-06-01T10-00-00Z_sess-sub.jsonl"), []byte(piJSONL), 0o644))
+	require.NoError(t, os.Chmod(badSub, 0o000))
+	t.Cleanup(func() { _ = os.Chmod(badSub, 0o700) })
+
+	partialDB, err := db.Open(ctx, filepath.Join(t.TempDir(), "partial.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = partialDB.Close() })
+	partialEngine := sync.NewEngine(ctx, partialDB, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{
+			parser.AgentPi: {partialRoot},
+		},
+		Machine: "local",
+	})
+	t.Cleanup(partialEngine.Close)
+
+	partialStats := partialEngine.SyncAll(ctx, nil)
+	assert.Positive(t, partialStats.Failed)
+	assert.False(t, partialStats.ProcessingComplete(), "partially unreadable single root must fail closed rather than dropping readable subdirectories")
 }
