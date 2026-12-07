@@ -107,7 +107,9 @@ it("shows setup instructions when disconnected", async () => {
     ),
   ).toBeTruthy();
   expect(screen.getByText("Terminal")).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Copy command: agentsview source chrome setup" })).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: "Copy command: agentsview source chrome setup" }),
+  ).toBeTruthy();
   expect(screen.getByText(m.import_sync_setup_load({ url: "chrome://extensions" }))).toBeTruthy();
 });
 
@@ -155,7 +157,9 @@ it("uses Chrome for ChatGPT in the desktop app and polls its status", async () =
   expect(screen.getByText("Chrome")).toBeTruthy();
   expect(screen.queryByText("Account")).toBeNull();
   expect(screen.queryByText(m.import_claude_desktop_note())).toBeNull();
-  expect(screen.getByRole("button", { name: "Copy command: agentsview source chrome setup" })).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: "Copy command: agentsview source chrome setup" }),
+  ).toBeTruthy();
   expect(syncButton().disabled).toBe(true);
   chromeStatus.mockResolvedValue(ready);
   await fireEvent.focus(window);
@@ -391,7 +395,9 @@ it.each(["browser_sync_auth_required", "chrome_host_update_required"])(
       await fireEvent.focus(window);
       await tick();
       expect(screen.getByText("Restart AgentsView if you upgraded it.")).toBeTruthy();
-      expect(screen.getByRole("button", { name: "Copy command: agentsview source chrome setup" })).toBeTruthy();
+      expect(
+        screen.getByRole("button", { name: "Copy command: agentsview source chrome setup" }),
+      ).toBeTruthy();
     }
     expect(syncButton().disabled).toBe(false);
     await clickSync();

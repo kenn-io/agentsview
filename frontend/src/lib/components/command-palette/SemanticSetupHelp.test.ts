@@ -112,7 +112,10 @@ describe("SemanticSetupHelp", () => {
     embeddingsService.postApiV1EmbeddingsSetup.mockReset();
     writeText.mockReset();
     writeText.mockResolvedValue(undefined);
-    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
   });
 
   afterEach(() => {

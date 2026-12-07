@@ -58,7 +58,10 @@ describe("RemoteSettings", () => {
   it("reports whether copying the auth token succeeds", async () => {
     settings.requireAuth = true;
     settings.authToken = "example-token";
-    const writeText = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("denied"));
+    const writeText = vi
+      .fn()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error("denied"));
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
     const { getByRole } = render(RemoteSettings);
     const button = getByRole("button", { name: "Copy auth token" });
