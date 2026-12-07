@@ -11,6 +11,7 @@ import (
 	"go.kenn.io/agentsview/internal/stringutil"
 	"go.kenn.io/kit/embedmodel"
 	kitvec "go.kenn.io/kit/vector"
+	"go.kenn.io/kit/vector/sqlitevec"
 )
 
 // snippetMaxRunes bounds the length of a Hit's Snippet; longer chunks are
@@ -115,7 +116,8 @@ func (ix *Index) SearchPage(
 	return search(ctx, limit)
 }
 
-// PrepareSearch pins the active generation and encodes once for candidate expansion within a request.
+// PrepareSearch pins the active generation and encodes once for candidate expansion.
+// Its returned page is for one request and must not be called concurrently.
 func (ix *Index) PrepareSearch(
 	ctx context.Context, enc kitvec.EncodeFunc, query string,
 ) (func(context.Context, int) ([]Hit, bool, error), error) {
@@ -136,13 +138,36 @@ func (ix *Index) PrepareSearch(
 		return nil, &QueryEncodeError{Err: err}
 	}
 
+	var window sqlitevec.Window[string]
+	var windowErr error
+	windowFetched := false
 	return func(ctx context.Context, limit int) ([]Hit, bool, error) {
-		hits, err := ix.store.QueryGeneration(ctx, active, queryVector, limit)
-		if err != nil {
-			return nil, false, fmt.Errorf("search: %w", err)
+		if err := ctx.Err(); err != nil {
+			return nil, false, err
+		}
+		if !windowFetched && limit > 0 && limit <= ix.windowWidth {
+			if ix.onScan != nil {
+				ix.onScan(ix.windowWidth, true)
+			}
+			window, windowErr = ix.store.QueryGenerationWindow(ctx, active, queryVector, ix.windowWidth)
+			windowFetched = true
+		}
+		if windowErr != nil && limit > 0 && limit <= ix.windowWidth {
+			return nil, false, fmt.Errorf("search: %w", windowErr)
+		}
+		hits, ok := windowPrefix(window, limit, ix.windowWidth)
+		if !ok {
+			if ix.onScan != nil {
+				ix.onScan(limit, false)
+			}
+			var err error
+			hits, err = ix.store.QueryGeneration(ctx, active, queryVector, limit)
+			if err != nil {
+				return nil, false, fmt.Errorf("search: %w", err)
+			}
 		}
 		exhausted := len(hits) < limit
-		hits, err = kitvec.RollupByDocument(hits)
+		hits, err := kitvec.RollupByDocument(hits)
 		if err != nil {
 			return nil, false, fmt.Errorf("search: %w", err)
 		}
@@ -153,6 +178,20 @@ func (ix *Index) PrepareSearch(
 		hydrated, err := ix.hydrateHits(ctx, hits)
 		return hydrated, exhausted, err
 	}, nil
+}
+
+func windowPrefix(w sqlitevec.Window[string], k, width int) ([]kitvec.Hit[string], bool) {
+	if k <= 0 || k > width || !w.HasProbe || len(w.Hits) != width {
+		return nil, false
+	}
+	next := w.ProbeScore
+	if k < width {
+		next = w.Hits[k].Score
+	}
+	if w.Hits[k-1].Score == next {
+		return nil, false
+	}
+	return w.Hits[:k], true
 }
 
 // MaxSearchCandidates reports the largest KNN candidate count accepted by

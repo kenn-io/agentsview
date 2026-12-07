@@ -3,6 +3,7 @@ package vector
 import (
 	"context"
 	"encoding/json/v2"
+	"fmt"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -128,6 +129,146 @@ func TestSearchPageExhaustionUsesChunkCandidatesBeforeDocumentRollup(t *testing.
 	require.NoError(t, err)
 	assert.True(t, exhausted)
 	assert.Equal(t, 1, encodes)
+}
+
+func TestWindowPrefix(t *testing.T) {
+	hits := []kitvec.Hit[string]{{Score: 1}, {Score: 0.9}, {Score: 0.8}}
+	for _, tc := range []struct {
+		name   string
+		window sqlitevec.Window[string]
+		k      int
+		ok     bool
+	}{
+		{"certified", sqlitevec.Window[string]{Hits: hits, HasProbe: true, ProbeScore: 0.7}, 2, true},
+		{"no probe", sqlitevec.Window[string]{Hits: hits}, 2, false},
+		{"short", sqlitevec.Window[string]{Hits: hits[:2], HasProbe: true}, 2, false},
+		{"tie inside", sqlitevec.Window[string]{Hits: []kitvec.Hit[string]{{Score: 1}, {Score: 1}, {Score: 0.8}}, HasProbe: true}, 2, true},
+		{"tie at boundary", sqlitevec.Window[string]{Hits: []kitvec.Hit[string]{{Score: 1}, {Score: 0.8}, {Score: 0.8}}, HasProbe: true}, 2, false},
+		{"tie at probe", sqlitevec.Window[string]{Hits: hits, HasProbe: true, ProbeScore: 0.8}, 3, false},
+		{"zero", sqlitevec.Window[string]{Hits: hits, HasProbe: true}, 0, false},
+		{"above width", sqlitevec.Window[string]{Hits: hits, HasProbe: true}, 4, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := windowPrefix(tc.window, tc.k, 3)
+			require.Equal(t, tc.ok, ok)
+			if ok {
+				require.Equal(t, tc.window.Hits[:tc.k], got)
+			}
+		})
+	}
+}
+
+func TestPreparedSearchBoundaryTie(t *testing.T) {
+	ix := openTestIndex(t)
+	ctx := t.Context()
+	_, err := ix.Build(ctx, threeDocSearchSource(), fakeSearchEncoder(), fakeGeneration("fake-model"), BuildOptions{})
+	require.NoError(t, err)
+	ix.windowWidth = 2
+	want, exhausted, err := ix.SearchPage(ctx, fakeSearchEncoder(), "alpha", 2)
+	require.NoError(t, err)
+	active, _, err := ix.ActiveFingerprint(ctx)
+	require.NoError(t, err)
+	wide, err := ix.store.QueryGeneration(ctx, active, kitvec.Vector{1, 0, 0}, 3)
+	require.NoError(t, err)
+	rolled, err := kitvec.RollupByDocument(wide[:2])
+	require.NoError(t, err)
+	plain, err := ix.hydrateHits(ctx, rolled)
+	require.NoError(t, err)
+	require.NotEqual(t, want, plain)
+	var scans []int
+	ix.onScan = func(limit int, wide bool) {
+		if wide {
+			scans = append(scans, -limit)
+		} else {
+			scans = append(scans, limit)
+		}
+	}
+	search, err := ix.PrepareSearch(ctx, fakeSearchEncoder(), "alpha")
+	require.NoError(t, err)
+	got, gotExhausted, err := search(ctx, 2)
+	require.NoError(t, err)
+	require.Equal(t, want, got)
+	require.Equal(t, exhausted, gotExhausted)
+	require.Equal(t, []int{-2, 2}, scans)
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	_, _, err = search(canceled, 1)
+	require.ErrorIs(t, err, context.Canceled)
+}
+
+func TestPreparedSearchWindowParity(t *testing.T) {
+	for _, mutation := range []string{"clean", "stale", "deleted", "short"} {
+		t.Run(mutation, func(t *testing.T) {
+			ix := openTestIndex(t)
+			ix.windowWidth = 3
+			ctx := t.Context()
+			src := &fakeUnitSource{}
+			count := 6
+			if mutation == "short" {
+				count = 2
+			}
+			for i := range count {
+				src.rows = append(src.rows, fakeUnit{unit: userDoc("s1", fmt.Sprintf("u%d", i), i, fmt.Sprintf("doc-%d", i)), endedAt: "2024-01-01T00:00:00Z"})
+			}
+			enc := func(_ context.Context, texts []string) ([][]float32, error) {
+				out := make([][]float32, len(texts))
+				for i, text := range texts {
+					var n int
+					fmt.Sscanf(text, "doc-%d", &n)
+					out[i] = []float32{1, float32(n) / 4, 0}
+				}
+				return out, nil
+			}
+			_, err := ix.Build(ctx, src, enc, fakeGeneration("fake-model"), BuildOptions{})
+			require.NoError(t, err)
+			if mutation == "stale" || mutation == "deleted" {
+				key := unitDocKey(src.rows[0].unit, map[string]int{})
+				if mutation == "stale" {
+					_, err = ix.db.ExecContext(ctx, "UPDATE vector_messages SET content_hash = 'changed' WHERE doc_key = ?", key)
+				} else {
+					_, err = ix.db.ExecContext(ctx, "DELETE FROM vector_messages WHERE doc_key = ?", key)
+				}
+				require.NoError(t, err)
+			}
+			type result struct {
+				hits      []Hit
+				exhausted bool
+			}
+			want := make([]result, 4)
+			active, _, err := ix.ActiveFingerprint(ctx)
+			require.NoError(t, err)
+			for i := range want {
+				var raw []kitvec.Hit[string]
+				raw, err = ix.store.QueryGeneration(ctx, active, kitvec.Vector{1, 0, 0}, i+1)
+				require.NoError(t, err)
+				want[i].exhausted = len(raw) < i+1
+				raw, err = kitvec.RollupByDocument(raw)
+				require.NoError(t, err)
+				want[i].hits, err = ix.hydrateHits(ctx, raw)
+				require.NoError(t, err)
+			}
+			var scans []int
+			ix.onScan = func(limit int, wide bool) {
+				if wide {
+					scans = append(scans, -limit)
+				} else {
+					scans = append(scans, limit)
+				}
+			}
+			search, err := ix.PrepareSearch(ctx, enc, "doc-0")
+			require.NoError(t, err)
+			for i := range want {
+				hits, exhausted, err := search(ctx, i+1)
+				require.NoError(t, err)
+				require.Equal(t, want[i], result{hits, exhausted})
+			}
+			if mutation == "clean" {
+				require.Equal(t, []int{-3, 4}, scans)
+			} else {
+				require.Equal(t, []int{-3, 1, 2, 3, 4}, scans)
+			}
+		})
+	}
 }
 
 func TestSearchRejectsCandidateCountAboveEngineKMax(t *testing.T) {

@@ -196,8 +196,10 @@ var ErrMirrorVersionMismatch = errors.New(
 // plus kit's sqlitevec store, which owns the generation and vec0 tables
 // derived from spec's VectorsPrefix.
 type Index struct {
-	db    *sql.DB
-	store *sqlitevec.Store[string, string]
+	db          *sql.DB
+	store       *sqlitevec.Store[string, string]
+	windowWidth int
+	onScan      func(int, bool)
 	// Snapshots use a separate read-only pool: the cgo driver applies
 	// _txlock even when BeginTx requests a read-only transaction.
 	readDB    *sql.DB
@@ -391,6 +393,7 @@ CREATE TABLE IF NOT EXISTS `+spec.repairQueueTable()+` (
 	return &Index{
 		db:              db,
 		store:           store,
+		windowWidth:     MaxKNNCandidates - 1,
 		readDB:          readDB,
 		readStore:       readStore,
 		spec:            spec,
