@@ -782,10 +782,11 @@ const (
 	walCheckpointAttempts    = 3
 	walCheckpointRetryDelay  = 250 * time.Millisecond
 	sqliteCacheSizeKiB       = -8 * 1024
-	readerMaxOpenConns       = 8
 	bulkReadSlots            = 3
 	quickReadReserve         = 2
-	ftsSearchSlots           = readerMaxOpenConns - bulkReadSlots - quickReadReserve
+	ftsSearchSlots           = 3
+	contentScanSlots         = 3
+	readerMaxOpenConns       = bulkReadSlots + ftsSearchSlots + contentScanSlots + quickReadReserve
 	usageCacheReaderConns    = 4
 	readerConnMaxIdleTime    = 5 * time.Minute
 )
@@ -1124,8 +1125,9 @@ type DB struct {
 
 	cjkFTSUnavailableLog sync.Once
 
-	bulkReads   readerLane
-	ftsSearches readerLane
+	bulkReads    readerLane
+	ftsSearches  readerLane
+	contentScans readerLane
 
 	// memberFreshnessPages counts ListVirtualContainerMemberFreshnessPage
 	// calls so tests can pin how many pages a sync pass reads. Serving readers
@@ -1623,6 +1625,10 @@ func (db *DB) acquireBulkRead(ctx context.Context) (func(), error) {
 
 func (db *DB) acquireFTSLane(ctx context.Context) (func(), error) {
 	return db.ftsSearches.acquire(ctx, ftsSearchSlots, false)
+}
+
+func (db *DB) acquireContentScanLane(ctx context.Context) (func(), error) {
+	return db.contentScans.acquire(ctx, contentScanSlots, false)
 }
 
 // Open creates or opens a SQLite database at the given path.
