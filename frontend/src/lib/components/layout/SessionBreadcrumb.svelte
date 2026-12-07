@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { overlayScrollbars } from "@kenn-io/kit-ui";
+  import { CopyValue, overlayScrollbars } from "@kenn-io/kit-ui";
   import DocbankStatus from "../content/DocbankStatus.svelte";
   import {
     ChartColumnIcon,
@@ -51,7 +51,6 @@
   }
 
   let { session, onBack }: Props = $props();
-  let copiedSessionId = $state("");
   let menuOpen = $state(false);
   let renaming = $state(false);
   let renameValue = $state("");
@@ -97,18 +96,6 @@
   const gradeStyle = $derived(
     getGradeStyle(session?.health_grade),
   );
-
-  async function copySessionId(
-    rawId: string,
-    sessionId: string,
-  ) {
-    const ok = await copyToClipboard(rawId);
-    if (!ok) return;
-    copiedSessionId = sessionId;
-    setTimeout(() => {
-      if (copiedSessionId === sessionId) copiedSessionId = "";
-    }, 1500);
-  }
 
   let copiedLinkId = $state("");
   let copiedLinkTimer: ReturnType<typeof setTimeout> | undefined;
@@ -500,15 +487,10 @@
             {/if}
             {#if session.id}
               {@const rawId = sessionDisplayId(session.id)}
-              <button
-                class="session-id"
-                title={m.session_breadcrumb_copy_session_id_value({ id: rawId })}
-                onclick={() => copySessionId(rawId, session.id)}
-              >
-                {copiedSessionId === session.id
-                  ? m.session_breadcrumb_copied()
-                  : rawId.slice(0, 8)}
-              </button>
+              {@const copyLabel = m.session_breadcrumb_copy_session_id_value({ id: rawId })}
+              <span class="session-id">
+                <CopyValue value={rawId} label={copyLabel} ariaLabel={copyLabel} copiedLabel={m.session_breadcrumb_copied()} failedLabel={m.common_copy_failed()} />
+              </span>
             {/if}
           </span>
         {/if}
@@ -689,8 +671,7 @@
      1px away, and an overlap would shrink both targets. The side borders
      match the top so they cannot read as a stripe. The outer radii keep
      the chip's own corner radius. */
-  .grade-badge,
-  .session-id {
+  .grade-badge {
     display: inline-flex;
     align-items: center;
     margin: -1px -1px -5px;
@@ -709,8 +690,7 @@
     flex-shrink: 0;
   }
 
-  .grade-badge:hover,
-  .session-id:hover {
+  .grade-badge:hover {
     background-color: var(--bg-surface-hover);
   }
 
@@ -803,15 +783,17 @@
     color: color-mix(in srgb, var(--grade-ink) 50%, var(--text-primary));
   }
 
+  /* kit-ui's CopyValue shows the first eight characters and copies the
+     whole ID; the negative block margin keeps the header row's height. */
   .session-id {
-    font-family: var(--font-mono);
-    color: var(--text-muted);
-    cursor: pointer;
-    transition: color 0.15s, background 0.15s;
+    display: inline-flex;
+    flex-shrink: 0;
+    margin-block: -1px -5px;
   }
 
-  .session-id:hover {
-    color: var(--text-secondary);
+  .session-id :global(.kit-copy-value__value) {
+    max-width: 8ch;
+    text-overflow: clip;
   }
 
   .model-badge {
