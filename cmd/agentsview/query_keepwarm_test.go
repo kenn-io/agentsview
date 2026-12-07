@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/vector"
+	"go.kenn.io/kit/embedlocal"
 )
 
 func TestWarmOllamaRetention(t *testing.T) {
@@ -624,5 +625,76 @@ func TestQueryKeepWarmSkipsKitAndLocal(t *testing.T) {
 				assert.Zero(t, calls.Load())
 			})
 		})
+	}
+}
+
+func TestQueryKeepWarmAutomaticEndpoint(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		var probes atomic.Int32
+		setWarmTransport(t, func(r *http.Request) (*http.Response, error) {
+			if r.URL.Path == "/api/ps" {
+				probes.Add(1)
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"models":[]}`)), Header: make(http.Header)}, nil
+			}
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{}`)), Header: make(http.Header)}, nil
+		})
+		cfg := config.VectorEmbeddingsConfig{Model: "nomic-embed-text"}
+		warmer := newQueryWarmer(ctx)
+		defer func() { cancel(); warmer.wait() }()
+		endpoint := func(context.Context) (string, error) { return "http://127.0.0.1:11434/v1", nil }
+		encode := func(context.Context, []string) ([][]float32, error) { return [][]float32{{1}}, nil }
+		query := warmer.wrap(vectorEncoder{Encode: encode, Endpoint: endpoint}, cfg)
+		documents := warmer.wrapDocumentEncoders(vector.EncoderSet{
+			Default: "automatic", ByName: map[string]vector.ManagedEncoder{
+				"automatic": {Encode: encode, Endpoint: endpoint},
+			},
+		}, cfg)
+		_, err := query(ctx, []string{"query"})
+		require.NoError(t, err)
+		synctest.Wait()
+		require.EqualValues(t, 2, probes.Load())
+		_, err = documents.ByName["automatic"].Encode(ctx, []string{"document"})
+		require.NoError(t, err)
+		synctest.Wait()
+		assert.EqualValues(t, 4, probes.Load())
+	})
+}
+
+func TestQueryKeepWarmDiscoversAutomaticServer(t *testing.T) {
+	server := newEmbeddingsStubServer(t, 3)
+	original := localEmbeddingEndpoint
+	t.Cleanup(func() { localEmbeddingEndpoint = original })
+	localEmbeddingEndpoint = func(context.Context, embedlocal.Options) (string, error) { return server.URL + "/v1", nil }
+	probes := make(chan struct{}, 2)
+	setWarmTransport(t, func(r *http.Request) (*http.Response, error) {
+		probes <- struct{}{}
+		body := fmt.Sprintf(`{"models":[{"name":"nomic-embed-text","expires_at":%q}]}`, time.Now().Add(time.Hour).Format(time.RFC3339Nano))
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+	})
+	cfg := config.VectorEmbeddingsConfig{Model: "nomic-embed-text", Dimension: 3}
+	queryEncoder, err := newVectorQueryEncoder(cfg, "")
+	require.NoError(t, err)
+	documents, err := vectorDocumentEncoderSet(cfg)
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(t.Context())
+	warmer := newQueryWarmer(ctx)
+	defer func() { cancel(); warmer.wait() }()
+	query := warmer.wrap(queryEncoder, cfg)
+	documents = warmer.wrapDocumentEncoders(documents, cfg)
+	_, err = query(ctx, []string{"query"})
+	require.NoError(t, err)
+	select {
+	case <-probes:
+	case <-time.After(10 * time.Second):
+		t.Fatal("no warm request after query")
+	}
+	_, err = documents.ByName["automatic"].Encode(ctx, []string{"document"})
+	require.NoError(t, err)
+	select {
+	case <-probes:
+	case <-time.After(10 * time.Second):
+		t.Fatal("no warm request after document")
 	}
 }

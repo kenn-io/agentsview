@@ -656,12 +656,13 @@ func vectorDocumentEncoderSet(c config.VectorEmbeddingsConfig) (vector.EncoderSe
 		if err != nil {
 			return vector.EncoderSet{}, err
 		}
-		enc, err := newVectorDocumentEncoder(c, name)
+		enc, err := newVectorEncoder(c, name, embedconfig.RoleDocument, true)
 		if err != nil {
 			return vector.EncoderSet{}, err
 		}
 		set.ByName[name] = vector.ManagedEncoder{
-			Encode: enc,
+			Encode:   enc.Encode,
+			Endpoint: enc.Endpoint,
 			Settings: vector.EncodeSettings{
 				BatchSize:          server.BatchSize,
 				ModelContextTokens: c.ModelContextTokens,

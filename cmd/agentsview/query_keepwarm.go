@@ -74,7 +74,10 @@ func (w *queryWarmer) wrap(enc vectorEncoder, cfg config.VectorEmbeddingsConfig)
 	return func(ctx context.Context, texts []string) ([][]float32, error) {
 		vectors, err := enc.Encode(ctx, texts)
 		if err == nil {
-			w.querySucceeded(current)
+			endpoint, endpointErr := enc.Endpoint(ctx)
+			if endpointErr == nil {
+				w.querySucceeded(current, endpoint)
+			}
 		}
 		return vectors, err
 	}
@@ -85,9 +88,12 @@ func warmIdentityFor(cfg config.VectorEmbeddingsConfig, name string) (warmIdenti
 	if err != nil || server.Local || server.EmbedDeployment().API == embedconfig.APIKit {
 		return warmIdentity{}, false
 	}
-	endpoint, err := server.EmbedDeployment().Canonical()
-	if err != nil {
-		return warmIdentity{}, false
+	var endpoint string
+	if server.Endpoint != "" {
+		endpoint, err = server.EmbedDeployment().Canonical()
+		if err != nil {
+			return warmIdentity{}, false
+		}
 	}
 	key, err := server.APIKey()
 	if err != nil {
@@ -112,7 +118,15 @@ func (w *queryWarmer) wrapDocumentEncoders(
 		managed.Encode = func(ctx context.Context, texts []string) ([][]float32, error) {
 			vectors, err := encode(ctx, texts)
 			if err == nil {
-				w.documentSucceeded(identity)
+				resolved := identity
+				if managed.Endpoint != nil {
+					endpoint, endpointErr := managed.Endpoint(ctx)
+					if endpointErr != nil {
+						return vectors, err
+					}
+					resolved.endpoint = endpoint
+				}
+				w.documentSucceeded(resolved)
 			}
 			return vectors, err
 		}
@@ -149,13 +163,17 @@ func (w *queryWarmer) signalLocked() {
 	}
 }
 
-func (w *queryWarmer) querySucceeded(current *warmQuery) {
+func (w *queryWarmer) querySucceeded(current *warmQuery, endpoint string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.stopped || w.current != current || w.ctx.Err() != nil {
 		return
 	}
-	first := !current.armed
+	first := !current.armed || current.identity.endpoint != endpoint
+	if current.identity.endpoint != endpoint {
+		current.identity.endpoint = endpoint
+		current.override = false
+	}
 	current.armed = true
 	current.successes++
 	w.startLocked()
@@ -185,9 +203,11 @@ func (w *queryWarmer) run(ctx context.Context) error {
 		current = nil
 	}
 	var through uint64
+	var identity warmIdentity
 	if current != nil {
 		current.checking = true
 		through = current.successes
+		identity = current.identity
 	}
 	w.mu.Unlock()
 	if current == nil {
@@ -195,11 +215,11 @@ func (w *queryWarmer) run(ctx context.Context) error {
 	}
 	attempt, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	override, known := warmOllama(attempt, current.identity.endpoint, current.identity.model, current.identity.key)
+	override, known := warmOllama(attempt, identity.endpoint, identity.model, identity.key)
 	w.mu.Lock()
 	if w.current == current {
 		current.checking = false
-		if known {
+		if known && current.identity == identity {
 			if override {
 				current.override = true
 				current.forcedAt = current.successes

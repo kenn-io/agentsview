@@ -200,6 +200,7 @@ type EncodeSettings struct {
 // settings tuned for that server.
 type ManagedEncoder struct {
 	Encode   kitvec.EncodeFunc
+	Endpoint func(context.Context) (string, error)
 	Settings EncodeSettings
 }
 
