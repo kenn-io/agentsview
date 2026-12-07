@@ -7,7 +7,6 @@ import (
 	"log"
 	"net/http"
 	"reflect"
-	"slices"
 	"strings"
 	"time"
 
@@ -319,8 +318,7 @@ func (s *Server) syncEngineForLocal(ctx context.Context, local *db.DB) *syncpkg.
 	if s.onDemandEngine != nil {
 		return s.onDemandEngine
 	}
-	cfg := s.cfg
-	cfg.DisabledAgents = slices.Clone(s.activeDisabledAgents)
+	cfg := s.ingestionConfigLocked()
 	var emitter syncpkg.Emitter
 	if s.broadcaster != nil {
 		emitter = s.broadcaster

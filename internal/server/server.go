@@ -414,6 +414,11 @@ func (s *Server) insightDefaultAgent() string {
 func (s *Server) ingestionConfig() config.Config {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	return s.ingestionConfigLocked()
+}
+
+// ingestionConfigLocked returns the running settings while s.mu is held.
+func (s *Server) ingestionConfigLocked() config.Config {
 	cfg := s.cfg
 	cfg.ArchiveContent = s.activeArchiveContent
 	cfg.SyncIncludeCwdPrefixes = append([]string(nil), s.activeCwdPrefixes...)

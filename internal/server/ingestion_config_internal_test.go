@@ -3,7 +3,10 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -12,9 +15,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
 func TestIngestionConfigReadsOneReloadedSnapshot(t *testing.T) {
@@ -233,4 +238,41 @@ func TestIngestionConfigKeepsPrivacySettingsUntilRestart(t *testing.T) {
 	again := s.ingestionConfig()
 	assert.Equal(t, startup.SyncIncludeCwdPrefixes, again.SyncIncludeCwdPrefixes)
 	assert.Equal(t, startup.ResultContentBlockedCategories, again.ResultContentBlockedCategories)
+}
+
+func TestFirstOnDemandSyncKeepsPrivacySettingsUntilRestart(t *testing.T) {
+	dataDir, root, project, other := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
+	const sessionID = "019eb791-cf7d-75c1-8439-9ed74c1229e1"
+	path := filepath.Join(root, "2026", "08", "31", "rollout-2026-08-31T10-00-00-"+sessionID+".jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(t, os.WriteFile(path, []byte(testjsonl.JoinJSONL(
+		testjsonl.CodexSessionMetaJSON(sessionID, project, "codex_cli_rs", "2026-08-31T10:00:00Z"),
+		testjsonl.CodexMsgJSON("user", "example prompt", "2026-08-31T10:00:01Z"),
+		testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "call-1", map[string]any{"cmd": "echo example"}, "2026-08-31T10:00:02Z"),
+		testjsonl.CodexFunctionCallOutputJSON("call-1", "example output", "2026-08-31T10:00:03Z"),
+	)), 0o600))
+	database := dbtest.OpenTestDB(t)
+	s := New(config.Config{DataDir: dataDir, AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, ArchiveContent: config.ArchiveContentFull, SyncIncludeCwdPrefixes: []string{project}, ResultContentBlockedCategories: []string{"Bash"}}, database, nil)
+	content, folders, categories := "usage", []string{other}, []string{}
+	_, err := s.humaUpdateSettings(t.Context(), &settingsInput{Body: settingsUpdateRequest{ArchiveContent: &content, SyncIncludeCwdPrefixes: &folders, ResultContentBlockedCategories: &categories}})
+	require.NoError(t, err)
+	engine := s.syncEngineForLocal(t.Context(), database)
+	t.Cleanup(engine.Close)
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+	page, err := database.ListSessions(t.Context(), db.SessionFilter{Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, page.Sessions, 1)
+	messages, err := database.GetAllMessages(t.Context(), page.Sessions[0].ID)
+	require.NoError(t, err)
+	var promptFound, blockedResultFound bool
+	for _, msg := range messages {
+		promptFound = promptFound || strings.Contains(msg.Content, "example prompt")
+		for _, call := range msg.ToolCalls {
+			if call.ToolName == "exec_command" {
+				blockedResultFound = call.ResultContent == "" && call.ResultContentLength > 0
+			}
+		}
+	}
+	assert.True(t, promptFound)
+	assert.True(t, blockedResultFound)
 }
