@@ -142,6 +142,8 @@ The latest release is
   without a custom build, because it now includes an SSH client. See
   [SSH hosts from a container](/docs/configuration/#ssh-hosts-from-a-container)
   for mounting a dedicated key.
+- A PostgreSQL push watcher that owns the archive now collects scheduled remote
+  hosts before its first push and on their intervals. Manual hosts remain manual.
 
 **Bug fixes**
 

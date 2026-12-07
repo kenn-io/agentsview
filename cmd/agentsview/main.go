@@ -4053,10 +4053,28 @@ func remoteHostSyncFunc(
 		if runner == nil {
 			return 0, errors.New("scheduled remote sync missing exclusive runner")
 		}
-		stats, err := httpRemoteCleanupRegistry.Run(func() (remotesync.SyncStats, error) {
+		stats, err := httpRemoteCleanupRegistry.RunCtx(ctx, func() (remotesync.SyncStats, error) {
 			return runRemote(sync.WithWriteTurn(ctx, runner.HoldExclusiveCtx), cfg, database, rh, false)
 		})
-		return stats.SessionsSynced, err
+		if stats.ChangedArchive() {
+			return 1, err
+		}
+		return 0, err
+	}
+}
+
+// boundedRemoteRun starts the host budget once the caller has been admitted to
+// the HTTP cleanup registry. Scheduled pulls take archive write turns inside
+// the attempt, so those waits count against the budget.
+func boundedRemoteRun(run remoteSyncRunner) remoteSyncRunner {
+	return func(ctx context.Context, cfg config.Config, database *db.DB, host config.RemoteHost, full bool) (remotesync.SyncStats, error) {
+		attempt, release := startRemoteAttempt(ctx, host)
+		defer release()
+		stats, err := run(attempt, cfg, database, host, full)
+		if ctx.Err() == nil && errors.Is(context.Cause(attempt), context.DeadlineExceeded) {
+			return stats, &remotesync.AttemptDeadlineError{Err: errors.Join(err, context.DeadlineExceeded)}
+		}
+		return stats, err
 	}
 }
 

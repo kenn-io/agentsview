@@ -15,6 +15,16 @@ import (
 	"go.kenn.io/agentsview/internal/httputil"
 )
 
+// AttemptDeadlineError identifies a host attempt that exceeded its work budget.
+type AttemptDeadlineError struct{ Err error }
+
+func (e *AttemptDeadlineError) Error() string       { return e.Err.Error() }
+func (e *AttemptDeadlineError) Unwrap() error       { return e.Err }
+func (*AttemptDeadlineError) HostUnavailable() bool { return false }
+func (*AttemptDeadlineError) FailureSummary() string {
+	return "exceeded its time limit; raise sync_timeout or full_sync_timeout for this host"
+}
+
 // Transports outside this package classify their own errors through these
 // interfaces; remotesync cannot import them.
 type hostAvailabilityError interface {
