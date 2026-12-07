@@ -55,8 +55,7 @@ func TestWarmOllamaRetention(t *testing.T) {
 					fmt.Fprintf(w, `{"models":[{"name":"model-a:latest","expires_at":%q}]}`, time.Now().Add(expiry).Format(time.RFC3339Nano))
 				case "/api/embed":
 					var body map[string]string
-					if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-						t.Error(err)
+					if !assert.NoError(t, json.NewDecoder(r.Body).Decode(&body)) {
 						return
 					}
 					assert.Equal(t, "model-a", body["model"])
@@ -95,7 +94,7 @@ func TestQueryKeepWarmLifecycle(t *testing.T) {
 			calls = append(calls, r.URL.Host)
 			mu.Unlock()
 			body := fmt.Sprintf(`{"models":[{"name":"model-a","expires_at":%q}]}`, time.Now().Add(time.Hour).Format(time.RFC3339Nano))
-			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
 		})}
 		warmer := &queryWarmer{ctx: ctx}
 		makeQuery := func(endpoint string) func(context.Context, []string) ([][]float32, error) {

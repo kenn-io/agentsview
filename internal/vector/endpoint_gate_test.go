@@ -47,7 +47,7 @@ func TestEndpointGateCoordinatesEncodesAndWarming(t *testing.T) {
 		synctest.Wait()
 		select {
 		case <-resumed:
-			t.Fatal("encode started while warming")
+			require.FailNow(t, "encode started while warming")
 		default:
 		}
 		stopWarm()
