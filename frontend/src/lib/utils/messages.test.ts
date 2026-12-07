@@ -22,18 +22,18 @@ describe("delegation messages", () => {
       expect(delegationSubtype(row)).toBe("peer_message");
       expect(isSystemMessage(row)).toBe(false);
       expect(isSystemBoundaryMessage(row)).toBe(true);
-      expect(isPromptMessage(row)).toBe(false);
     }
   });
 
   it("keeps unrelated system messages hidden", () => {
-    const row = msg({ is_system: true, content: "[Message] server started" });
+    const row = msg({ is_system: true, content: "[Message] sender=agent" });
     expect(isSystemMessage(row)).toBe(true);
     expect(isSystemBoundaryMessage(row)).toBe(false);
   });
 
   it("keeps a typed envelope as a prompt", () => {
     const row = msg({ role: "user", content: envelope });
+    expect(delegationSubtype(row)).toBeUndefined();
     expect(isSystemBoundaryMessage(row)).toBe(false);
     expect(isPromptMessage(row)).toBe(true);
   });

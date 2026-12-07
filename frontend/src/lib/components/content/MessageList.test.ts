@@ -1207,18 +1207,28 @@ describe("MessageList follow cancellation", () => {
         is_system: true,
         source_subtype: "task_notification",
       },
+      {
+        ...makeMessage(1),
+        role: "user",
+        content: "[Message] sender=agent content=hello",
+        is_system: true,
+      },
     ];
-    messages.messageCount = 1;
-    setVirtualRows(1);
+    messages.messageCount = 2;
+    setVirtualRows(2);
 
     component = mount(MessageList, { target: document.body });
     await tick();
-    expect(document.querySelector(".system-boundary")).not.toBeNull();
+    const cards = document.querySelectorAll(".system-boundary");
+    expect(cards).toHaveLength(2);
+    expect(cards[1]?.querySelector(".label")?.textContent?.trim()).toBe(
+      "Message from another session",
+    );
 
     ui.setBlockVisible("system", false);
     await tick();
 
-    expect(document.querySelector(".system-boundary")).toBeNull();
+    expect(document.querySelectorAll(".system-boundary")).toHaveLength(0);
   });
 
   it("shows a standalone skill invocation row as a collapsed skill block with its own label", async () => {
