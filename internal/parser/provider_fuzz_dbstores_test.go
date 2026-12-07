@@ -17,6 +17,13 @@ import (
 
 func init() {
 	registerProviderFuzzTarget(providerFuzzTarget{
+		agent: AgentFreebuffDesktop,
+		place: placeFreebuffDesktopFuzzInput,
+		seeds: []providerFuzzSeed{
+			{file: "freebuff-desktop/parts.json", want: "List the notes."},
+		},
+	})
+	registerProviderFuzzTarget(providerFuzzTarget{
 		agent: AgentGoose,
 		place: placeGooseFuzzInput,
 		seeds: []providerFuzzSeed{
@@ -326,4 +333,16 @@ func placeKiroIDEFuzzInput(t *testing.T, root string, data []byte) {
 		"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.chat"), data)
 	writeProviderFuzzFile(t, filepath.Join(root,
 		"workspace-sessions", "encoded-workspace", "0e4ba1a2-6f43-4c47-9c35-4d1f2c3b8a10.json"), data)
+}
+
+func FuzzProviderFreebuffDesktop(f *testing.F) { fuzzProvider(f, AgentFreebuffDesktop) }
+
+func placeFreebuffDesktopFuzzInput(t *testing.T, root string, data []byte) {
+	t.Helper()
+	newFreebuffDesktopTestStore(t, root, "demo").write(t, freebuffDesktopTestThread{
+		ID: "demo-thread", CreatedAt: freebuffDesktopTestTS, UpdatedAt: freebuffDesktopTestTS,
+		Messages: []freebuffDesktopTestMessage{{
+			Role: "user", Parts: string(data), TS: freebuffDesktopTestTS,
+		}},
+	})
 }

@@ -76,6 +76,14 @@ The latest release is
 
 **New features**
 
+- Freebuff Desktop sessions now sync under their own `freebuff-desktop` agent
+  with transcripts, thinking, tool activity, and per-turn token counts. Set
+  `FREEBUFF_DESKTOP_DIR` or `agents.freebuff-desktop.dirs` if the app stores
+  projects outside `~/.config/freebuff-desktop/projects/`. Tool results exist
+  only for each thread's recent window, so older tool calls can appear without
+  output. Opaque gateway model keys (`m-<hex>`) are reported verbatim and can be
+  grouped or priced through `[model_aliases]` and `[custom_model_pricing]` in
+  `config.toml`.
 - CodeBuddy CLI and CodeBuddy IDE 5.x conversations now sync alongside 4.x
   history under the existing `codebuddy` agent, including nested subagents,
   persisted tool outputs, token usage, and optional `codebuddy.db` titles and
