@@ -58,7 +58,8 @@
     </span>
   {/if}
   {#if preview}
-    <Disclosure variant="plain" open={!collapsed} summaryAttributes={{ onclick: () => {
+    <Disclosure variant="plain" open={!collapsed} summaryAttributes={{ onclick: (event) => {
+      event.preventDefault();
       userCollapsed = !collapsed;
       overrideSeq = inSessionSearch.navigationRevision;
     } }}>
