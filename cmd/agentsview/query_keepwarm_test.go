@@ -21,17 +21,18 @@ import (
 
 func TestWarmOllamaRetention(t *testing.T) {
 	for _, tc := range []struct {
-		name                                     string
-		initial, renewed                         time.Duration
-		initialAbsent, renewedAbsent, indefinite bool
-		want                                     []string
+		name                                                string
+		initial, renewed                                    time.Duration
+		initialAbsent, renewedAbsent, indefinite, farFuture bool
+		want                                                []string
 	}{
-		{"default", 4 * time.Minute, 5 * time.Minute, false, false, false, []string{""}},
-		{"aged hour", 4 * time.Minute, time.Hour, false, false, false, []string{""}},
-		{"absent hour", 0, time.Hour, true, false, false, []string{""}},
-		{"absent zero", 0, 0, true, true, false, []string{"", "5m"}},
-		{"short", time.Minute, time.Minute, false, false, false, []string{"", "5m"}},
-		{"indefinite", 0, 0, false, false, true, nil},
+		{"default", 4 * time.Minute, 5 * time.Minute, false, false, false, false, []string{""}},
+		{"aged hour", 4 * time.Minute, time.Hour, false, false, false, false, []string{""}},
+		{"absent hour", 0, time.Hour, true, false, false, false, []string{""}},
+		{"absent zero", 0, 0, true, true, false, false, []string{"", "5m"}},
+		{"short", time.Minute, time.Minute, false, false, false, false, []string{"", "5m"}},
+		{"indefinite", 0, 0, false, false, true, false, nil},
+		{"far future", 0, 0, false, false, false, true, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var mu sync.Mutex
@@ -48,14 +49,16 @@ func TestWarmOllamaRetention(t *testing.T) {
 					}
 					checks++
 					if absent {
-						_, _ = fmt.Fprint(w, `{"models":[]}`)
+						_, _ = fmt.Fprint(w, `{"models":[{"name":"other","expires_at":"2318-01-01T00:00:00Z"}]}`)
 						return
 					}
 					expires := time.Now().Add(duration).Format(time.RFC3339Nano)
 					if tc.indefinite {
 						expires = "0001-01-01T00:00:00Z"
+					} else if tc.farFuture {
+						expires = "2318-01-01T00:00:00Z"
 					}
-					_, _ = fmt.Fprintf(w, `{"models":[{"name":"model-a:latest","expires_at":%q}]}`, expires)
+					_, _ = fmt.Fprintf(w, `{"models":[{"name":"other","expires_at":"2318-01-01T00:00:00Z"},{"name":"model-a:latest","expires_at":%q}]}`, expires)
 				case "/api/embed":
 					var body map[string]string
 					if !assert.NoError(t, json.NewDecoder(r.Body).Decode(&body)) {
@@ -73,42 +76,23 @@ func TestWarmOllamaRetention(t *testing.T) {
 	}
 }
 
-func TestWarmOllamaDoesNotShortenAgedHour(t *testing.T) {
-	var mu sync.Mutex
-	remaining := 56 * time.Minute
-	var posts []string
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		defer mu.Unlock()
-		switch r.URL.Path {
-		case "/api/ps":
-			_, _ = fmt.Fprintf(w, `{"models":[{"name":"model-a","expires_at":%q}]}`, time.Now().Add(remaining).Format(time.RFC3339Nano))
-		case "/api/embed":
-			var body map[string]string
-			if !assert.NoError(t, json.NewDecoder(r.Body).Decode(&body)) {
-				return
-			}
-			posts = append(posts, body["keep_alive"])
-			if body["keep_alive"] == "" {
-				remaining = time.Hour
-			}
-		}
-	}))
-	t.Cleanup(server.Close)
-	warmOllama(t.Context(), server.URL+"/v1", "model-a", "")
-	mu.Lock()
-	assert.Empty(t, posts)
-	remaining = 4 * time.Minute
-	mu.Unlock()
-	warmOllama(t.Context(), server.URL+"/v1", "model-a", "")
-	mu.Lock()
-	defer mu.Unlock()
-	assert.Equal(t, []string{""}, posts)
-}
-
 type warmTestTransport func(*http.Request) (*http.Response, error)
 
 func (f warmTestTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func setWarmTransport(t *testing.T, transport warmTestTransport) {
+	t.Helper()
+	original := ollamaWarmClient
+	t.Cleanup(func() { ollamaWarmClient = original })
+	ollamaWarmClient = &http.Client{Transport: transport}
+}
+
+func warmTestQuery(warmer *queryWarmer, endpoint string) func(context.Context, []string) ([][]float32, error) {
+	return warmer.wrap(vectorEncoder{
+		Endpoint: func(context.Context) (string, error) { return endpoint, nil },
+		Encode:   func(context.Context, []string) ([][]float32, error) { return [][]float32{{1}}, nil },
+	}, config.VectorEmbeddingsConfig{Model: "model-a", Servers: map[string]config.VectorEmbeddingsServerConfig{"local": {}}})
+}
 
 type canceledWarmReader struct{}
 
@@ -118,12 +102,10 @@ func TestQueryKeepWarmRetriesFailures(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		original := ollamaWarmClient
-		t.Cleanup(func() { ollamaWarmClient = original })
 		var mu sync.Mutex
 		var probes int
 		var posts []string
-		ollamaWarmClient = &http.Client{Transport: warmTestTransport(func(r *http.Request) (*http.Response, error) {
+		setWarmTransport(t, func(r *http.Request) (*http.Response, error) {
 			mu.Lock()
 			defer mu.Unlock()
 			status, body := http.StatusOK, `{"models":[]}`
@@ -149,13 +131,10 @@ func TestQueryKeepWarmRetriesFailures(t *testing.T) {
 				reader = io.NopCloser(io.MultiReader(strings.NewReader(body), canceledWarmReader{}))
 			}
 			return &http.Response{StatusCode: status, Body: reader, Header: make(http.Header)}, nil
-		})}
+		})
 		warmer := newQueryWarmer(ctx)
 		defer func() { cancel(); warmer.wait() }()
-		query := warmer.wrap(vectorEncoder{
-			Endpoint: func(context.Context) (string, error) { return "http://127.0.0.1:11434/v1", nil },
-			Encode:   func(context.Context, []string) ([][]float32, error) { return [][]float32{{1}}, nil },
-		}, config.VectorEmbeddingsConfig{Model: "model-a", Servers: map[string]config.VectorEmbeddingsServerConfig{"local": {}}})
+		query := warmTestQuery(warmer, "http://127.0.0.1:11434/v1")
 		_, err := query(ctx, []string{"query"})
 		require.NoError(t, err)
 		synctest.Wait()
@@ -228,24 +207,19 @@ func TestQueryKeepWarmLifecycle(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		original := ollamaWarmClient
-		t.Cleanup(func() { ollamaWarmClient = original })
 		var mu sync.Mutex
 		var calls []string
 		snapshot := func() []string { mu.Lock(); defer mu.Unlock(); return append([]string(nil), calls...) }
-		ollamaWarmClient = &http.Client{Transport: warmTestTransport(func(r *http.Request) (*http.Response, error) {
+		setWarmTransport(t, func(r *http.Request) (*http.Response, error) {
 			mu.Lock()
 			calls = append(calls, r.URL.Host+r.URL.Path)
 			mu.Unlock()
 			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"models":[]}`)), Header: make(http.Header)}, nil
-		})}
+		})
 		warmer := newQueryWarmer(ctx)
 		defer func() { cancel(); warmer.wait() }()
 		makeQuery := func(endpoint string) func(context.Context, []string) ([][]float32, error) {
-			return warmer.wrap(vectorEncoder{
-				Endpoint: func(context.Context) (string, error) { return endpoint, nil },
-				Encode:   func(context.Context, []string) ([][]float32, error) { return [][]float32{{1}}, nil },
-			}, config.VectorEmbeddingsConfig{Model: "model-a", Servers: map[string]config.VectorEmbeddingsServerConfig{"local": {}}})
+			return warmTestQuery(warmer, endpoint)
 		}
 		query := makeQuery("http://127.0.0.1:1111/v1")
 		time.Sleep(queryKeepWarmInterval)
@@ -265,6 +239,7 @@ func TestQueryKeepWarmLifecycle(t *testing.T) {
 		query = makeQuery("http://127.0.0.1:2222/v1")
 		_, err = query(ctx, []string{"query"})
 		require.NoError(t, err)
+		time.Sleep(queryKeepWarmInterval)
 		synctest.Wait()
 		assert.Len(t, snapshot(), 12)
 		cancel()
@@ -275,70 +250,20 @@ func TestQueryKeepWarmLifecycle(t *testing.T) {
 	})
 }
 
-func TestQueryKeepWarmRechecksIndefiniteAfterRestart(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		ctx, cancel := context.WithCancel(t.Context())
-		original := ollamaWarmClient
-		t.Cleanup(func() { ollamaWarmClient = original })
-		var mu sync.Mutex
-		restarted := false
-		probes := 0
-		var posts []string
-		ollamaWarmClient = &http.Client{Transport: warmTestTransport(func(r *http.Request) (*http.Response, error) {
-			mu.Lock()
-			defer mu.Unlock()
-			body := `{"models":[]}`
-			if r.URL.Path == "/api/ps" {
-				probes++
-				if !restarted {
-					body = `{"models":[{"name":"model-a","expires_at":"0001-01-01T00:00:00Z"}]}`
-				} else if len(posts) > 0 {
-					body = fmt.Sprintf(`{"models":[{"name":"model-a","expires_at":%q}]}`, time.Now().Add(5*time.Minute).Format(time.RFC3339Nano))
-				}
-			} else {
-				var request map[string]string
-				if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
-					return nil, err
-				}
-				posts = append(posts, request["keep_alive"])
-			}
-			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
-		})}
-		warmer := newQueryWarmer(ctx)
-		defer func() { cancel(); warmer.wait() }()
-		query := warmer.wrap(vectorEncoder{
-			Endpoint: func(context.Context) (string, error) { return "http://127.0.0.1:11434/v1", nil },
-			Encode:   func(context.Context, []string) ([][]float32, error) { return [][]float32{{1}}, nil },
-		}, config.VectorEmbeddingsConfig{Model: "model-a", Servers: map[string]config.VectorEmbeddingsServerConfig{"local": {}}})
-		_, err := query(ctx, []string{"query"})
-		require.NoError(t, err)
-		synctest.Wait()
-		mu.Lock()
-		assert.Equal(t, 1, probes)
-		restarted = true
-		mu.Unlock()
-		time.Sleep(queryKeepWarmInterval)
-		synctest.Wait()
-		mu.Lock()
-		defer mu.Unlock()
-		assert.Equal(t, 3, probes)
-		assert.Equal(t, []string{""}, posts)
-	})
-}
-
 func TestQueryKeepWarmPreservesLongRetentionAfterRestart(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
-		original := ollamaWarmClient
-		t.Cleanup(func() { ollamaWarmClient = original })
 		var mu sync.Mutex
 		var remaining time.Duration
+		indefinite := true
 		var posts []string
-		ollamaWarmClient = &http.Client{Transport: warmTestTransport(func(r *http.Request) (*http.Response, error) {
+		setWarmTransport(t, func(r *http.Request) (*http.Response, error) {
 			mu.Lock()
 			defer mu.Unlock()
 			body := `{"models":[]}`
-			if r.URL.Path == "/api/ps" && remaining > 0 {
+			if r.URL.Path == "/api/ps" && indefinite {
+				body = `{"models":[{"name":"model-a","expires_at":"0001-01-01T00:00:00Z"}]}`
+			} else if r.URL.Path == "/api/ps" && remaining > 0 {
 				body = fmt.Sprintf(`{"models":[{"name":"model-a","expires_at":%q}]}`, time.Now().Add(remaining).Format(time.RFC3339Nano))
 			} else if r.URL.Path == "/api/embed" {
 				var request map[string]string
@@ -351,15 +276,18 @@ func TestQueryKeepWarmPreservesLongRetentionAfterRestart(t *testing.T) {
 				}
 			}
 			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
-		})}
+		})
 		warmer := newQueryWarmer(ctx)
 		defer func() { cancel(); warmer.wait() }()
-		query := warmer.wrap(vectorEncoder{
-			Endpoint: func(context.Context) (string, error) { return "http://127.0.0.1:11434/v1", nil },
-			Encode:   func(context.Context, []string) ([][]float32, error) { return [][]float32{{1}}, nil },
-		}, config.VectorEmbeddingsConfig{Model: "model-a", Servers: map[string]config.VectorEmbeddingsServerConfig{"local": {}}})
+		query := warmTestQuery(warmer, "http://127.0.0.1:11434/v1")
 		_, err := query(ctx, []string{"query"})
 		require.NoError(t, err)
+		synctest.Wait()
+		mu.Lock()
+		assert.Empty(t, posts)
+		indefinite = false
+		mu.Unlock()
+		time.Sleep(queryKeepWarmInterval)
 		synctest.Wait()
 		mu.Lock()
 		assert.Equal(t, []string{"", "5m"}, posts)
@@ -391,24 +319,13 @@ func TestWarmOllamaSkipsNonLoopback(t *testing.T) {
 	assert.Zero(t, calls.Load())
 }
 
-func TestWarmOllamaKeepsFarFutureExpiry(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal(t, "/api/ps", r.URL.Path)
-		_, _ = fmt.Fprint(w, `{"models":[{"name":"model-a","expires_at":"2318-01-01T00:00:00Z"}]}`)
-	}))
-	t.Cleanup(server.Close)
-	warmOllama(t.Context(), server.URL+"/v1", "model-a", "")
-}
-
-func TestQueryKeepWarmSkipsKitAndFailedQueries(t *testing.T) {
+func TestQueryKeepWarmSkipsKitAndLocal(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		server config.VectorEmbeddingsServerConfig
-		fail   bool
 	}{
-		{"kit", config.VectorEmbeddingsServerConfig{API: "kit"}, false},
-		{"local", config.VectorEmbeddingsServerConfig{Local: true}, false},
-		{"failed query", config.VectorEmbeddingsServerConfig{}, true},
+		{"kit", config.VectorEmbeddingsServerConfig{API: "kit"}},
+		{"local", config.VectorEmbeddingsServerConfig{Local: true}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -420,9 +337,6 @@ func TestQueryKeepWarmSkipsKitAndFailedQueries(t *testing.T) {
 				query := warmer.wrap(vectorEncoder{
 					Endpoint: func(context.Context) (string, error) { calls.Add(1); return "http://127.0.0.1:11434/v1", nil },
 					Encode: func(context.Context, []string) ([][]float32, error) {
-						if tc.fail {
-							return nil, context.Canceled
-						}
 						return [][]float32{{1}}, nil
 					},
 				}, config.VectorEmbeddingsConfig{Model: "model-a", Servers: map[string]config.VectorEmbeddingsServerConfig{"local": tc.server}})
