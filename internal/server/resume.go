@@ -192,6 +192,7 @@ func commandWithDir(cmd, dir string) string {
 }
 
 func commandInWorkspace(cmd, dir string) string {
+	// This includes UNC paths; looksWindowsDrivePath only recognizes drive paths.
 	if len(dir) >= 3 && ((dir[0] >= 'A' && dir[0] <= 'Z') || (dir[0] >= 'a' && dir[0] <= 'z')) && dir[1] == ':' && (dir[2] == '\\' || dir[2] == '/') || strings.HasPrefix(dir, `\\`) {
 		return fmt.Sprintf("Set-Location -LiteralPath %s -ErrorAction Stop; %s", shellquote.PowerShell(dir), cmd)
 	}

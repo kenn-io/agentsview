@@ -1199,7 +1199,7 @@ Antigravity CLI conversations use `agy --conversation` from the recorded
 workspace, which is required to resume. Local workspaces must exist; remote
 paths are used without checking them locally. Implicit-source sessions cannot be
 resumed. AgentsView cannot build the command when the server is unavailable.
-Windows paths use PowerShell syntax.
+Commands for Windows workspaces require PowerShell.
 
 Local Codex sessions add **Open in Codex Desktop**, which deep-links to the
 stored thread. Local Claude sessions add **Open in Claude Code**, which opens a
