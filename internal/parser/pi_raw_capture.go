@@ -157,52 +157,6 @@ func (p *piProvider) RawCaptureSourcesForChangedPath(ctx context.Context, req Ch
 	return confined, nil
 }
 
-// sameCaseInsensitivePathAlias reports whether two differently cased paths
-// resolve through one directory entry at every differing component. Requiring
-// one matching entry keeps distinct POSIX names separate even when they are
-// hard links to the same file.
-func sameCaseInsensitivePathAlias(root, firstRel, secondRel string) bool {
-	firstRel = filepath.ToSlash(firstRel)
-	secondRel = filepath.ToSlash(secondRel)
-	if rawpath.Validate(firstRel, rawpath.DefaultMaxBytes) != nil ||
-		rawpath.Validate(secondRel, rawpath.DefaultMaxBytes) != nil {
-		return false
-	}
-	if firstRel == secondRel || !strings.EqualFold(firstRel, secondRel) {
-		return false
-	}
-	firstParts := strings.Split(firstRel, "/")
-	secondParts := strings.Split(secondRel, "/")
-	if len(firstParts) != len(secondParts) {
-		return false
-	}
-	current := root
-	for i, firstPart := range firstParts {
-		secondPart := secondParts[i]
-		if firstPart == secondPart {
-			current = filepath.Join(current, firstPart)
-			continue
-		}
-		entries, err := os.ReadDir(current)
-		if err != nil {
-			return false
-		}
-		matchedName := ""
-		matches := 0
-		for _, entry := range entries {
-			if strings.EqualFold(entry.Name(), firstPart) && strings.EqualFold(entry.Name(), secondPart) {
-				matchedName = entry.Name()
-				matches++
-			}
-		}
-		if matches != 1 {
-			return false
-		}
-		current = filepath.Join(current, matchedName)
-	}
-	return true
-}
-
 // piRootRelative is relUnder for a path that must lie below root. Windows
 // compares path elements without regard to case, so a directory on a
 // case-sensitive volume that differs from root only by case would otherwise
@@ -294,30 +248,44 @@ func piRawCaptureCaseRootRelative(root, candidate string) (string, bool) {
 	}
 }
 
-// piUploadedEntry reports whether path names a file below one of roots by its
-// exact spelling. Hosted replay materializes each manifest entry at the path
-// the client recorded, so every component below the root must match a
-// directory entry byte for byte. Hosted lineage reads go through this one
-// check: a case-insensitive server would otherwise open a differently cased
-// spelling that the client never read, and a case-sensitive server would not,
-// so replay would depend on the server's filesystem instead of the manifest.
-func piUploadedEntry(path string, roots ...string) bool {
-	for _, root := range roots {
-		rel, ok := relUnder(root, path)
-		if !ok {
+// uploadedEntry reports whether path is a manifest entry by the exact path the
+// client recorded. Hosted replay reads only such entries: a materialized path
+// rewrites to its stable manifest key and resolves back to itself, while any
+// other spelling, including one a case-insensitive server would open, does
+// not. Replay therefore depends on the manifest, never on how the server's
+// filesystem compares letter case.
+func (p *piProvider) uploadedEntry(path string) bool {
+	if p.Config.PathRewriter == nil || p.Config.StoredPathResolver == nil {
+		return false
+	}
+	local, ok := p.Config.StoredPathResolver(p.Config.PathRewriter(path))
+	return ok && filepath.Clean(local) == filepath.Clean(path)
+}
+
+// claimPiEntry claims logical beside the entries a plan already holds. Beyond
+// rawpath.ClaimEntry's collisions, a directory spelled differently from the
+// same directory of an earlier entry is rejected: a case-insensitive server
+// would merge the two directories, a case-sensitive one would not. The maps
+// change only when the claim succeeds.
+func claimPiEntry(logical string, filePaths, directoryPaths, directorySpellings map[string]string) bool {
+	var directories []string
+	for i := range len(logical) {
+		if logical[i] != '/' {
 			continue
 		}
-		current := root
-		for part := range strings.SplitSeq(rel, string(filepath.Separator)) {
-			entries, err := os.ReadDir(current)
-			if err != nil || !slices.ContainsFunc(entries, func(entry os.DirEntry) bool { return entry.Name() == part }) {
-				return false
-			}
-			current = filepath.Join(current, part)
+		directory := logical[:i]
+		if spelling, ok := directorySpellings[rawpath.PlatformKey(directory)]; ok && spelling != directory {
+			return false
 		}
-		return true
+		directories = append(directories, directory)
 	}
-	return false
+	if rawpath.ClaimEntry(logical, filePaths, directoryPaths) != nil {
+		return false
+	}
+	for _, directory := range directories {
+		directorySpellings[rawpath.PlatformKey(directory)] = directory
+	}
+	return true
 }
 
 func (p *piProvider) PlanRawCapture(ctx context.Context, source SourceRef) (RawCapturePlan, error) {
@@ -343,7 +311,13 @@ func (p *piProvider) PlanRawCapture(ctx context.Context, source SourceRef) (RawC
 	defer directory.Close()
 	plan := RawCapturePlan{ConfiguredRoot: src.Root, CaptureRoot: src.Root, SourceKey: source.Key}
 	seen := map[string]bool{}
-	filePaths, directoryPaths := map[string]string{}, map[string]string{}
+	filePaths, directoryPaths, directorySpellings := map[string]string{}, map[string]string{}, map[string]string{}
+	// A readable candidate that cannot be recorded beside the claimed entries
+	// ends the lineage lookup. Replay would skip it and could resolve a
+	// lower-priority candidate that local parsing never reached, so no later
+	// candidate is captured and the parent stays unresolved in hosted replay.
+	// The primary is always kept.
+	unrecordable := false
 	structuralParentPath := ""
 	switch p.Def.Type {
 	case AgentOMP:
@@ -359,11 +333,6 @@ func (p *piProvider) PlanRawCapture(ctx context.Context, source SourceRef) (RawC
 	if rel, ok := relUnder(src.Root, structuralParentPath); ok {
 		structuralParentLogical = filepath.ToSlash(rel)
 	}
-	type capturedFile struct {
-		path string
-		info os.FileInfo
-	}
-	var capturedFiles []capturedFile
 	var readErr error
 	structuralConflict := false
 	// OMP reads its structural parent first and never reaches this conflict.
@@ -394,7 +363,7 @@ func (p *piProvider) PlanRawCapture(ctx context.Context, source SourceRef) (RawC
 		info, err := os.Stat(path)
 		// Replay rebuilds the plan from uploaded entries by their recorded
 		// spelling only, so the plan matches the manifest on any server.
-		if err == nil && p.Config.PathRewriter != nil && !piUploadedEntry(path, src.Root, root) {
+		if err == nil && p.Config.PathRewriter != nil && !p.uploadedEntry(path) {
 			err = fs.ErrNotExist
 		}
 		// Hosted replay derives a delegated run from an entry at the structural
@@ -466,57 +435,40 @@ func (p *piProvider) PlanRawCapture(ctx context.Context, source SourceRef) (RawC
 			}
 			return "", false
 		}
-		duplicate := -1
+		// An entry already claimed under this exact spelling is read again.
 		if !seen[logical] {
-			for i, captured := range capturedFiles {
-				if rawpath.PlatformKey(captured.path) == rawpath.PlatformKey(logical) &&
-					os.SameFile(captured.info, info) && sameCaseInsensitivePathAlias(root, captured.path, logical) {
-					duplicate = i
-					break
-				}
+			if unrecordable {
+				return "", false
 			}
-		}
-		// Only a captured dependency can require alternate replay roots. A
-		// file already captured under another spelling is redundant: hosted
-		// replay recovers it from that entry without the alternate root.
-		redundantAlias := seen[logical] || duplicate >= 0
-		needsAlias := len(plan.Entries) > 0 && alias != "" && alias != filepath.Clean(src.Root) &&
-			!redundantAlias && !slices.Contains(plan.RootAliases, alias)
-		// A dependency that cannot be represented beside the entries already
-		// claimed (a distinct file under the same platform key, or a file that
-		// is also a parent directory of another entry, or a path the raw manifest
-		// contract rejects, or an alternate root spelling the manifest cannot
-		// carry) is omitted like any other unmappable dependency. This must
-		// precede alias registration and claim nothing. The primary is validated
-		// downstream.
-		if !seen[logical] && duplicate < 0 {
+			// Only a captured dependency can require alternate replay roots. A
+			// file already captured under this spelling needs none.
+			needsAlias := len(plan.Entries) > 0 && alias != "" && alias != filepath.Clean(src.Root) &&
+				!slices.Contains(plan.RootAliases, alias)
+			// A path the raw manifest contract rejects, or an alternate root
+			// spelling the manifest cannot carry, is omitted like any other
+			// unmappable dependency, and lineage continues. This precedes alias
+			// registration and claims nothing. The primary is validated downstream.
 			if len(plan.Entries) > 0 && rawpath.Validate(logical, rawpath.DefaultMaxBytes) != nil {
 				return "", false
 			}
 			if needsAlias && rawpath.ValidateRootAlias(alias) != nil {
 				return "", false
 			}
-			if rawpath.ClaimEntry(logical, filePaths, directoryPaths) != nil {
+			// A file whose path collides with a claimed entry or its directories
+			// only by letter case, or that doubles as a claimed directory, cannot
+			// be recorded alike on every server. It ends the lookup.
+			if !claimPiEntry(logical, filePaths, directoryPaths, directorySpellings) {
+				unrecordable = true
 				return "", false
 			}
-		}
-		if needsAlias {
-			plan.RootAliases = append(plan.RootAliases, alias)
-		}
-		if !seen[logical] {
-			if duplicate >= 0 {
-				// Keep the first manifest spelling. It is the path the local
-				// lineage lookup proved, and replay must preserve it when a
-				// generated structural lookup finds the same physical file.
-				seen[logical] = true
-			} else {
-				seen[logical] = true
-				// The manifest name is the lexical path replay resolves a stored
-				// reference to. The bytes are the confined file the lineage lookup
-				// read, so a "link/.." reference captures the file the OS resolved.
-				plan.Entries = append(plan.Entries, RawCaptureEntry{Path: logical, LocalPath: resolved, Appendable: true})
-				capturedFiles = append(capturedFiles, capturedFile{path: logical, info: info})
+			if needsAlias {
+				plan.RootAliases = append(plan.RootAliases, alias)
 			}
+			seen[logical] = true
+			// The manifest name is the lexical path replay resolves a stored
+			// reference to. The bytes are the confined file the lineage lookup
+			// read, so a "link/.." reference captures the file the OS resolved.
+			plan.Entries = append(plan.Entries, RawCaptureEntry{Path: logical, LocalPath: resolved, Appendable: true})
 		}
 		// os.Root rejects absolute symlink targets. Open the already validated
 		// target beneath the root, retaining the original logical entry name.
@@ -572,7 +524,7 @@ func (p *piProvider) parentHeaderLookup(resolve func(string) (string, bool)) piH
 			if !ok {
 				continue
 			}
-			if !piUploadedEntry(path, root) {
+			if !p.uploadedEntry(path) {
 				return "", false
 			}
 			directory, err := os.OpenRoot(root)

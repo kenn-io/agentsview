@@ -714,10 +714,12 @@ hosted parsing on `main`. The client captures the original JSONL and parent
 files inside the configured root. It omits a parent outside that root or one
 whose path would make the primary transcript ambiguous; a parent outside that
 root may leave a dangling link until multi-root capture is supported. It also
-omits a parent that is a different file from an already captured one and whose
-path differs from it only by letter case, because the server rejects such
-manifests. That omission may also leave a dangling link, and multi-root capture
-does not change it. An ambiguous parent filename that differs only by letter
+omits a parent whose path, or a directory on that path, differs from an
+already captured file or directory only by letter case, because servers that
+compare case and servers that ignore it would read such a manifest
+differently. That parent ends the lookup: capture records no other candidate
+in its place, so the child uploads without a hosted parent link, and
+multi-root capture does not change it. An ambiguous parent filename that differs only by letter
 case may likewise have no hosted parent link. Hosted parsing uses the captured
 files and derives project and skill names without reading the client working
 directory. It finds a captured file only by the exact path the client

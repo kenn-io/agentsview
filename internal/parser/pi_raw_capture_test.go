@@ -796,30 +796,6 @@ func TestPiRootRelative(t *testing.T) {
 	}
 }
 
-// Hosted reads accept a path only when every component below the root is an
-// entry spelled exactly that way, whatever the test host's filesystem folds.
-func TestPiUploadedEntry(t *testing.T) {
-	root := t.TempDir()
-	writePiRawFixture(t, filepath.Join(root, "project", "Parent.jsonl"), `{"type":"session","id":"parent"}`+"\n")
-	for _, tc := range []struct {
-		name string
-		path string
-		want bool
-	}{
-		{"recorded spelling", filepath.Join(root, "project", "Parent.jsonl"), true},
-		{"unclean recorded spelling", filepath.Join(root, "project") + string(filepath.Separator) + "." + string(filepath.Separator) + "Parent.jsonl", true},
-		{"file case differs", filepath.Join(root, "project", "parent.jsonl"), false},
-		{"directory case differs", filepath.Join(root, "Project", "Parent.jsonl"), false},
-		{"missing file", filepath.Join(root, "project", "other.jsonl"), false},
-		{"root itself", root, false},
-		{"outside the root", filepath.Join(filepath.Dir(root), "Parent.jsonl"), false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, piUploadedEntry(tc.path, root))
-		})
-	}
-}
-
 // A root alias may be the filesystem or drive root, which ValidateRootAlias
 // accepts, so the ancestor walk tests it before stopping.
 func TestPiRawCaptureProjectedAliasWalksToFilesystemRoot(t *testing.T) {

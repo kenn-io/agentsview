@@ -3872,9 +3872,13 @@ schemas keep their existing ordering behavior.
   persisted path. Hosted replay and plan reconstruction match a captured file
   only by the exact spelling recorded in the manifest, never through the
   server filesystem's case folding, so a case-sensitive and a
-  case-insensitive server replay one manifest alike.
-  Capture collapses case variants only when filesystem identity confirms they
-  refer to the same file, retaining the structural path. The manifest cannot
+  case-insensitive server replay one manifest alike. A readable parent
+  candidate whose path collides with an entry already in the plan, or with a
+  directory of one, only by letter case (or that doubles as such a directory)
+  cannot be recorded alike on every server: it ends the lineage lookup, no
+  lower-priority candidate is captured, and the child still uploads with that
+  parent unresolved in hosted replay. Capture never fails for letter case.
+  The manifest cannot
   tell a verified case-insensitive alias from a case-sensitive client whose
   case-different reference names nothing, so hosted replay never treats an
   unresolved case-only reference as the structural parent: an OMP parent stays
@@ -3919,8 +3923,8 @@ schemas keep their existing ordering behavior.
   `TestProviderParserHostedPiCaptureOversizedParentMatchesLocalIdentity`,
   `TestPiRawCaptureCarriesParentProbedAfterOversizedSibling`,
   `TestPiParentExactSiblingBeatsCaseFoldedPersistedPath`,
-  `TestPiUploadedEntry`,
   `TestProviderParserHostedParentMatchesRecordedSpellingOnly`,
+  `TestProviderParserHostedUnrecordableParentEndsLookup`,
   `TestPiRawCaptureCaseOnlyRootSpelling`,
   `TestPiRawCaptureCaseDistinctRootIsOutside`,
   `TestPiRawCaptureCaseDistinctRootIsOutsideOnCaseSensitiveWindowsDirectory`,

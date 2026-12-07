@@ -352,6 +352,85 @@ func TestProviderParserHostedParentMatchesRecordedSpellingOnly(t *testing.T) {
 	}
 }
 
+// A readable parent candidate that capture cannot record beside the entries it
+// already holds ends the lineage lookup, and the child still uploads. A
+// candidate whose directory differs from the child's only by letter case would
+// merge with it on a case-insensitive server and stay apart on a
+// case-sensitive one. A sibling whose name differs from the child's only by
+// letter case exists only on a case-sensitive client and cannot share a
+// manifest with it. Capturing a lower-priority candidate instead would hand
+// replay a parent local parsing never chose, so replay rebuilds the uploaded
+// plan and keeps the reference's filename identity on every server.
+func TestProviderParserHostedUnrecordableParentEndsLookup(t *testing.T) {
+	const parentBody = `{"type":"session","id":"parent-header"}`
+	for _, tc := range []struct {
+		name             string
+		agent            parser.AgentType
+		child, reference string
+		// files are written after the child, in order.
+		files         [][2]string
+		caseSensitive bool
+		want          string // hosted parent without the provider prefix
+		rel           parser.RelationshipType
+	}{
+		{
+			name: "Pi parent directory differs by case", agent: parser.AgentPi,
+			child: "A/x/child.jsonl", reference: "a/parent.jsonl",
+			files: [][2]string{{"a/parent.jsonl", parentBody}}, want: "parent", rel: parser.RelFork,
+		},
+		{
+			name: "OMP parent directory differs by case", agent: parser.AgentOMP,
+			child: "A/child.jsonl", reference: "a/parent.jsonl",
+			files: [][2]string{{"a/parent.jsonl", parentBody}},
+		},
+		{
+			name: "Pi sibling differs from the child by case", agent: parser.AgentPi,
+			child: "project/child.jsonl", reference: "other/CHILD.jsonl",
+			files: [][2]string{
+				{"project/CHILD.jsonl", `{"type":"session","id":"sibling-header"}`},
+				{"other/CHILD.jsonl", parentBody},
+			},
+			caseSensitive: true, want: "CHILD", rel: parser.RelFork,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			child := filepath.Join(root, filepath.FromSlash(tc.child))
+			reference := filepath.Join(root, filepath.FromSlash(tc.reference))
+			writePiDeriveFixture(t, child, `{"type":"session","id":"child","parentSession":`+strconv.Quote(reference)+"}\n")
+			if tc.caseSensitive {
+				if _, err := os.Stat(filepath.Join(filepath.Dir(child), strings.ToUpper(filepath.Base(child)))); err == nil {
+					t.Skip("requires a case-sensitive filesystem")
+				}
+			}
+			for _, file := range tc.files {
+				writePiDeriveFixture(t, filepath.Join(root, filepath.FromSlash(file[0])), file[1]+"\n")
+			}
+			provider, ok := parser.NewProvider(tc.agent, parser.ProviderConfig{Roots: []string{root}})
+			require.True(t, ok)
+			sources, err := parser.RawCaptureSourcesForChangedPath(t.Context(), provider, parser.ChangedPathRequest{Path: child})
+			require.NoError(t, err)
+			require.Len(t, sources, 1)
+			manifest, objects := manifestFromCapturePlan(t, tc.agent, provider, sources[0])
+			var paths []string
+			for _, entry := range manifest.Manifest.Entries {
+				paths = append(paths, entry.Path)
+			}
+			assert.Equal(t, []string{tc.child}, paths)
+			require.NoError(t, os.RemoveAll(root))
+			hosted := derivePiManifest(t, manifest, objects)
+			require.Len(t, hosted.Outcome.Results, 1)
+			got := hosted.Outcome.Results[0].Result.Session
+			want := ""
+			if tc.want != "" {
+				want = provider.Definition().IDPrefix + tc.want
+			}
+			assert.Equal(t, want, got.ParentSessionID)
+			assert.Equal(t, tc.rel, got.RelationshipType)
+		})
+	}
+}
+
 // A client's filesystem decides what capture ships for a reference that
 // differs from the structural parent only by letter case, and replay cannot ask
 // that filesystem again. Local parsing keeps what the client could verify.
