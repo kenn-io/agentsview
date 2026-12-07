@@ -78,7 +78,7 @@ type VersionInfo struct {
 // Bump it when a client-visible contract cannot be decoded safely by an older
 // CLI or daemon.
 const (
-	APIVersion = 55
+	APIVersion = 56
 	// SyncPendingAPIVersion reports catch-up in sync status.
 	SyncPendingAPIVersion = 15
 	// UsageWaitAPIVersion supports bounded usage waits and safe refresh retries.
@@ -116,11 +116,14 @@ const (
 
 // Server is the HTTP server that serves the SPA and REST API.
 type Server struct {
-	instanceID           uuid.UUID
-	modelGroups          service.ModelGroups
-	mu                   gosync.RWMutex
-	cfg                  config.Config
-	activeDisabledAgents []parser.AgentType
+	instanceID              uuid.UUID
+	modelGroups             service.ModelGroups
+	mu                      gosync.RWMutex
+	cfg                     config.Config
+	activeDisabledAgents    []parser.AgentType
+	activeArchiveContent    config.ArchiveContent
+	activeCwdPrefixes       []string
+	activeBlockedCategories []string
 	// ingestionReloader applies saved provider settings to the running
 	// daemon; settingsApplyMu keeps saves and their reloads in order.
 	ingestionReloader IngestionReloader
@@ -319,6 +322,9 @@ func New(
 		cfg:                       cfg,
 		modelGroups:               modelGroups,
 		activeDisabledAgents:      append([]parser.AgentType(nil), cfg.DisabledAgents...),
+		activeArchiveContent:      cfg.ArchiveContent,
+		activeCwdPrefixes:         append([]string{}, cfg.SyncIncludeCwdPrefixes...),
+		activeBlockedCategories:   append([]string{}, cfg.ResultContentBlockedCategories...),
 		db:                        database,
 		activityReports:           newActivityReportCache(),
 		activityReportFlights:     &kept.Flights[activity.CandidateArtifacts]{},

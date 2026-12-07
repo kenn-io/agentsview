@@ -190,8 +190,8 @@ the SQLite file are separate steps.
 | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Keep images outside SQLite                   | Set `tool_result_images = "offload"` for future imports. Move stored images in Settings or with `db migrate --images`. Back up `assets/`.         |
 | Keep image descriptions without image access | Set `tool_result_images = "drop"` for future imports. Run `db strip --images` for stored results. Neither deletes asset files.                    |
-| Omit results from selected tool categories   | Set `result_content_blocked_categories`, then run `sync --full`. This needs the source files.                                                     |
-| Keep transcripts or reporting metadata only  | Set `archive_content`, restart the daemon, then run `sync --full`. The rebuild also applies the policy to copied sessions whose sources are gone. |
+| Omit results from selected tool categories   | Choose tool categories in **Settings > Privacy & storage**, restart, then run `sync --full`. This needs the source files.                                                     |
+| Keep transcripts or reporting metadata only  | Choose a content level in **Settings > Privacy & storage**, restart the daemon, then run `sync --full`. The rebuild also applies the policy to copied sessions whose sources are gone. |
 | Reclaim SQLite free space after cleanup      | Use **Compact archive** in Settings or run `db compact`. It keeps stored sessions and messages and does not change retention settings.            |
 
 Change these settings in `config.toml`, or choose the image policy in **Settings

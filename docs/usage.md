@@ -1472,7 +1472,7 @@ into three groups:
 | Preferences | General            | Interface language (Azerbaijani, English, French, Japanese, Korean, Spanish, Simplified Chinese, or Traditional Chinese), browser-local **Link date ranges across pages** toggle, and default terminal emulator for [session resume](#session-resume-menu) |
 | Data        | Session providers  | Enable session providers, edit primary scan folders (or reset with **Use defaults**), inspect read-only environment or `session_sources` folders, and add alternate agent homes |
 | Data        | Sync               | Choose sync intervals **While open** and **When nobody is watching** without editing `config.toml` or restarting                                          |
-| Data        | Tool-result images | Choose whether future imports keep, drop, or offload tool-result images; preview and **Move to files**, **Remove** stored images, or run **Compact archive** to reclaim space |
+| Data        | Privacy & storage | Choose stored content, project folders, and blocked tool results; manage tool-result images and compact the archive |
 | Data        | Search by meaning  | Turn on local semantic search, inspect current build phase, progress, throughput, ETA, last result, and local generations                                 |
 | Connections | GitHub             | Personal access token for Gist publishing                                                                                                                 |
 | Connections | Remote access      | Remote connections toggle (`require_auth`), auth token, and connecting the frontend to another AgentsView server                                          |

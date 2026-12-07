@@ -10,6 +10,7 @@ import (
 	"maps"
 	"net/http"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -143,21 +144,27 @@ func (s *Server) humaGetSettings(
 			CustomBin:  tc.CustomBin,
 			CustomArgs: tc.CustomArgs,
 		},
-		Host:                s.cfg.Host,
-		Port:                s.cfg.Port,
-		ChartPalette:        s.cfg.ResolvedChartPalette(),
-		ZoomLevel:           s.cfg.ZoomLevel,
-		ToolResultImages:    toolResultImagesValue(s.cfg.ToolResultImages),
-		InsightDefaultAgent: resolvedInsightDefaultAgent(s.cfg),
-		RequireAuth:         s.cfg.RequireAuth,
-		ReadOnly:            s.db.ReadOnly(),
-		RestartSupported:    s.restartSupported(),
+		Host:                           s.cfg.Host,
+		Port:                           s.cfg.Port,
+		ChartPalette:                   s.cfg.ResolvedChartPalette(),
+		ZoomLevel:                      s.cfg.ZoomLevel,
+		ArchiveContent:                 string(archiveContentValue(s.cfg.ArchiveContent)),
+		SyncIncludeCwdPrefixes:         append([]string{}, s.cfg.SyncIncludeCwdPrefixes...),
+		ResultContentBlockedCategories: append([]string{}, s.cfg.ResultContentBlockedCategories...),
+		ToolResultImages:               toolResultImagesValue(s.cfg.ToolResultImages),
+		InsightDefaultAgent:            resolvedInsightDefaultAgent(s.cfg),
+		RequireAuth:                    s.cfg.RequireAuth,
+		ReadOnly:                       s.db.ReadOnly(),
+		RestartSupported:               s.restartSupported(),
 	}
 	if active, ok := s.db.(interface {
 		ToolResultImages() config.ToolResultImages
 	}); ok {
 		resp.RestartRequired = toolResultImagesValue(s.cfg.ToolResultImages) != toolResultImagesValue(active.ToolResultImages())
 	}
+	resp.RestartRequired = resp.RestartRequired || archiveContentValue(s.cfg.ArchiveContent) != archiveContentValue(s.activeArchiveContent) ||
+		!slices.Equal(s.cfg.SyncIncludeCwdPrefixes, s.activeCwdPrefixes) ||
+		!slices.Equal(slices.Sorted(slices.Values(s.cfg.ResultContentBlockedCategories)), slices.Sorted(slices.Values(s.activeBlockedCategories)))
 	if isLocalhostContext(ctx) {
 		resp.AuthToken = s.cfg.AuthToken
 	}
@@ -209,6 +216,23 @@ func (s *Server) humaUpdateSettings(
 	}
 	if in.Body.ZoomLevel != nil {
 		patch["zoom_level"] = *in.Body.ZoomLevel
+	}
+	if in.Body.ArchiveContent != nil {
+		patch["archive_content"] = config.ArchiveContent(*in.Body.ArchiveContent)
+	}
+	if in.Body.SyncIncludeCwdPrefixes != nil {
+		dirs := make([]string, 0, len(*in.Body.SyncIncludeCwdPrefixes))
+		for _, dir := range *in.Body.SyncIncludeCwdPrefixes {
+			expanded, err := pathutil.ExpandHome(dir)
+			if err != nil || !filepath.IsAbs(expanded) {
+				return nil, apiError(http.StatusBadRequest, "project folder must be absolute")
+			}
+			dirs = append(dirs, expanded)
+		}
+		patch["sync_include_cwd_prefixes"] = dirs
+	}
+	if in.Body.ResultContentBlockedCategories != nil {
+		patch["result_content_blocked_categories"] = append([]string{}, (*in.Body.ResultContentBlockedCategories)...)
 	}
 	if in.Body.ToolResultImages != nil {
 		// SaveSettings revalidates values for callers that bypass the HTTP enum.
@@ -773,4 +797,11 @@ func stringValueOrEmpty(value *string) string {
 		return ""
 	}
 	return *value
+}
+
+func archiveContentValue(value config.ArchiveContent) config.ArchiveContent {
+	if value == "" {
+		return config.ArchiveContentFull
+	}
+	return value
 }

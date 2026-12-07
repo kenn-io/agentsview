@@ -3701,6 +3701,9 @@ func TestReadOnlySettingsAcceptDisplayPreferences(t *testing.T) {
 		{"zoom level", `{"zoom_level":125}`, http.StatusOK},
 		{"disabled agents", `{"disabled_agents":["codex"]}`, http.StatusNotImplemented},
 		{"tool result images", `{"tool_result_images":"drop"}`, http.StatusNotImplemented},
+		{"archive content", `{"archive_content":"usage"}`, http.StatusNotImplemented},
+		{"project folders", `{"sync_include_cwd_prefixes":[]}`, http.StatusNotImplemented},
+		{"blocked categories", `{"result_content_blocked_categories":[]}`, http.StatusNotImplemented},
 		{"require auth", `{"require_auth":true}`, http.StatusNotImplemented},
 		{"display mixed with ingestion", `{"chart_palette":"matplotlib","disabled_agents":["codex"]}`, http.StatusNotImplemented},
 	}
@@ -6391,4 +6394,56 @@ func TestFrictionEnableCapability(t *testing.T) {
 		_, err := os.Stat(filepath.Join(te.dataDir, "config.toml"))
 		assert.True(t, os.IsNotExist(err))
 	})
+}
+
+func TestPrivacyStorageSettingsRoundTrip(t *testing.T) {
+	t.Parallel()
+	te := setup(t)
+	type privacySettings struct {
+		ArchiveContent                 string   `json:"archive_content"`
+		SyncIncludeCwdPrefixes         []string `json:"sync_include_cwd_prefixes"`
+		ResultContentBlockedCategories []string `json:"result_content_blocked_categories"`
+		RestartRequired                bool     `json:"restart_required"`
+	}
+	put := func(body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/v1/settings", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", "http://127.0.0.1:0")
+		w := httptest.NewRecorder()
+		te.handler.ServeHTTP(w, req)
+		return w
+	}
+	initial := decode[privacySettings](t, te.get(t, "/api/v1/settings"))
+	assert.Equal(t, "full", initial.ArchiveContent)
+	assert.NotNil(t, initial.SyncIncludeCwdPrefixes)
+	assert.NotNil(t, initial.ResultContentBlockedCategories)
+	folder := filepath.Join(t.TempDir(), "project")
+	body, err := json.Marshal(map[string]any{"archive_content": "transcripts", "sync_include_cwd_prefixes": []string{folder}, "result_content_blocked_categories": []string{}})
+	require.NoError(t, err)
+	w := put(string(body))
+	assertStatus(t, w, http.StatusOK)
+	updated := decode[privacySettings](t, w)
+	assert.Equal(t, "transcripts", updated.ArchiveContent)
+	assert.Equal(t, []string{folder}, updated.SyncIncludeCwdPrefixes)
+	assert.Empty(t, updated.ResultContentBlockedCategories)
+	assert.True(t, updated.RestartRequired)
+	assert.Equal(t, updated, decode[privacySettings](t, te.get(t, "/api/v1/settings")))
+	body, err = json.Marshal(map[string]any{"archive_content": initial.ArchiveContent, "sync_include_cwd_prefixes": initial.SyncIncludeCwdPrefixes, "result_content_blocked_categories": initial.ResultContentBlockedCategories})
+	require.NoError(t, err)
+	bodyInitial := body
+	w = put(string(bodyInitial))
+	assertStatus(t, w, http.StatusOK)
+	assert.False(t, decode[privacySettings](t, w).RestartRequired)
+	folderBody, err := json.Marshal(map[string]any{"sync_include_cwd_prefixes": []string{folder}})
+	require.NoError(t, err)
+	for _, body := range []string{`{"archive_content":"usage"}`, string(folderBody), `{"result_content_blocked_categories":["Bash"]}`} {
+		w = put(body)
+		assertStatus(t, w, http.StatusOK)
+		assert.True(t, decode[privacySettings](t, w).RestartRequired)
+		w = put(string(bodyInitial))
+		assertStatus(t, w, http.StatusOK)
+		assert.False(t, decode[privacySettings](t, w).RestartRequired)
+	}
+	assertStatus(t, put(`{"sync_include_cwd_prefixes":["relative"]}`), http.StatusBadRequest)
+	assertStatus(t, put(`{"sync_include_cwd_prefixes":[""]}`), http.StatusBadRequest)
 }

@@ -85,8 +85,8 @@ database into its archive or push it to PostgreSQL.
 
 ### Archive content
 
-Set `archive_content` in `config.toml` to control how much of each session the
-archive keeps:
+Choose **Settings > Privacy & storage** to control how much of each session the
+archive keeps, or set `archive_content` in `config.toml`:
 
 ```toml
 # "full" (default), "transcripts", or "usage"
@@ -106,7 +106,7 @@ policy to an existing archive:
 
 1. Back up the archive first. You cannot restore dropped content without the
    original source files.
-1. Set `archive_content` in `config.toml`.
+1. Choose a content level in **Settings > Privacy & storage**, or set `archive_content` in `config.toml`.
 1. Restart the daemon with `agentsview daemon restart`.
 1. Run `agentsview source sync --full`.
 
@@ -171,7 +171,7 @@ writes keep inline content, and archives that omit tool content write no assets.
 See [image storage](/docs/data/#ingest-time-image-offload) for retries, backups,
 and remote-backend limits.
 
-You can also pick **Offload** under **Settings > Tool-result images**. After you
+You can also pick **Offload** under **Settings > Privacy & storage**. After you
 save a changed policy, click **Restart now** in the notice to apply it.
 
 ![Tool-result image policy in Settings](/docs/assets/generated/screenshots/settings-archive-content.png)
@@ -331,7 +331,7 @@ syncing while idle, set `sync_idle_after` to `"0"` and restart the server.
 | `resolve_push_links` | Look up GitHub pull requests for pushed branches in full-content archives (default `false`); sends repository and branch names to GitHub using GitHub CLI 2.48 or later. See [pull request links](/docs/session-api/#pull-request-links). |
 | `github_token`                      | Optional saved GitHub token for Gist publishing                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `result_content_blocked_categories` | Tool categories whose result content is not stored (default: `["Read", "Glob"]`). Changes apply to new ingestion and full rebuilds; see [storage maintenance](/docs/data/#storage-maintenance) for existing source-backed sessions.                                                                                                                                                                                                                                              |
-| `tool_result_images`                | Retain supported inline tool-result image blocks with `"keep"` (default), or store readable `agentsview_image` placeholders with `"drop"`, or move supported images to the local asset store with `"offload"`. The setting affects future ingestion and full resyncs; move existing images, remove them, or compact the archive in **Settings > Tool-result images** (or use `db migrate --images`, `db strip --images`, and `db compact`). Policy changes require a daemon restart. |
+| `tool_result_images`                | Retain supported inline tool-result image blocks with `"keep"` (default), or store readable `agentsview_image` placeholders with `"drop"`, or move supported images to the local asset store with `"offload"`. The setting affects future ingestion and full resyncs; move existing images, remove them, or compact the archive in **Settings > Privacy & storage** (or use `db migrate --images`, `db strip --images`, and `db compact`). Policy changes require a daemon restart. |
 | `archive_content`                   | How much of each session the archive stores: `"full"` (default), `"transcripts"`, or `"usage"`; changes require a daemon restart — see [Archive content](#archive-content)                                                                                                                                                                                                                                                                                                       |
 | `host`                              | Interface the server binds to (default `127.0.0.1`); non-loopback values require `require_auth = true`                                                                                                                                                                                                                                                                                                                                                                           |
 | `require_auth`                      | Require bearer-token authentication for API access                                                                                                                                                                                                                                                                                                                                                                                                                               |
@@ -2695,7 +2695,7 @@ See [Hosted Raw Sync](/docs/hosted-raw-sync/).
 By default, AgentsView ingests every discovered session. To limit the archive to
 sessions from specific workspaces, for example on a machine shared across
 clients where transcripts from one workspace must stay separate from another,
-set `sync_include_cwd_prefixes` in `~/.agentsview/config.toml`:
+choose folders in **Settings > Privacy & storage**, or set `sync_include_cwd_prefixes` in `~/.agentsview/config.toml`:
 
 ```toml
 sync_include_cwd_prefixes = [
@@ -2712,7 +2712,7 @@ not match `/home/me/oss`. Matching is path-boundary aware (`/home/me/oss` matche
 `/home/me/oss/repo` but not `/home/me/oss-other`), case-sensitive, and uses your
 operating system's path separator (on Linux and macOS, a backslash is an
 ordinary filename character rather than a directory boundary). Use absolute
-paths because `~` is not expanded.
+paths in the config file; it does not expand `~`. Settings expands `~` when you save a folder.
 
 Keep these details in mind:
 
