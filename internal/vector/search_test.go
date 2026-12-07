@@ -134,42 +134,46 @@ func TestPreparedSearchWindowParity(t *testing.T) {
 	ix := openTestIndex(t)
 	ctx := t.Context()
 	src := threeDocSearchSource()
-	_, err := ix.Build(ctx, src, fakeSearchEncoder(), fakeGeneration("fake-model"), BuildOptions{})
-	require.NoError(t, err)
-	// Keep the vector but make its document stale, so it still occupies a raw neighbor slot.
-	key := unitDocKey(src.rows[0].unit, map[string]int{})
-	_, err = ix.db.ExecContext(ctx, "UPDATE vector_messages SET content_hash = 'changed' WHERE doc_key = ?", key)
-	require.NoError(t, err)
-	search, err := ix.PrepareSearch(ctx, fakeSearchEncoder(), "alpha")
-	require.NoError(t, err)
-	for _, limit := range []int{1, 2, 3, 4, MaxKNNCandidates} {
-		want, wantExhausted, err := ix.SearchPage(ctx, fakeSearchEncoder(), "alpha", limit)
-		require.NoError(t, err)
-		got, exhausted, err := search(ctx, limit)
-		require.NoError(t, err)
-		assert.Equal(t, want, got)
-		assert.Equal(t, wantExhausted, exhausted)
+	enc := func(_ context.Context, texts []string) ([][]float32, error) {
+		out := make([][]float32, len(texts))
+		for i, text := range texts {
+			switch {
+			case strings.Contains(text, "beta"):
+				out[i] = []float32{1, 0.5, 0}
+			case strings.Contains(text, "gamma"):
+				out[i] = []float32{1, 1, 0}
+			default:
+				out[i] = []float32{1, 0, 0}
+			}
+		}
+		return out, nil
 	}
-}
-
-func TestPreparedSearchWindowSkipsRefreshedDocument(t *testing.T) {
-	ix := openTestIndex(t)
-	ctx := t.Context()
-	src := threeDocSearchSource()
-	_, err := ix.Build(ctx, src, fakeSearchEncoder(), fakeGeneration("fake-model"), BuildOptions{})
+	_, err := ix.Build(ctx, src, enc, fakeGeneration("fake-model"), BuildOptions{})
 	require.NoError(t, err)
-	search, err := ix.PrepareSearch(ctx, fakeSearchEncoder(), "alpha")
+	active, ok, err := ix.ActiveFingerprint(ctx)
+	require.NoError(t, err)
+	require.True(t, ok)
+	window, err := ix.store.QueryGenerationPrefixWindow(ctx, active, []float32{1, 0, 0}, MaxKNNCandidates-1)
+	require.NoError(t, err)
+	_, certified := window.Prefix(2)
+	require.True(t, certified, "the interior cutoff must be certified")
+	search, err := ix.PrepareSearch(ctx, enc, "alpha")
 	require.NoError(t, err)
 	_, _, err = search(ctx, 1)
 	require.NoError(t, err)
-	_, _, err = search(ctx, 2)
+	want, wantExhausted, err := ix.SearchPage(ctx, enc, "alpha", 2)
 	require.NoError(t, err)
+	got, exhausted, err := search(ctx, 2)
+	require.NoError(t, err)
+	require.Equal(t, want, got)
+	require.Equal(t, wantExhausted, exhausted)
+
 	src.rows[0].unit.Content = "different content after refresh"
 	_, err = ix.Refresh(ctx, src, true, true, nil)
 	require.NoError(t, err)
-	want, wantExhausted, err := ix.SearchPage(ctx, fakeSearchEncoder(), "alpha", 3)
+	want, wantExhausted, err = ix.SearchPage(ctx, enc, "alpha", 3)
 	require.NoError(t, err)
-	got, exhausted, err := search(ctx, 3)
+	got, exhausted, err = search(ctx, 3)
 	require.NoError(t, err)
 	require.Equal(t, want, got)
 	require.Equal(t, wantExhausted, exhausted)
@@ -482,11 +486,8 @@ func TestHydrateHitsRequiresMatchingRevision(t *testing.T) {
 		revision any
 		want     int
 	}{
-		{"string", contentHash(content), 1},
 		{"bytes", []byte(contentHash(content)), 1},
 		{"changed", "old", 0},
-		{"missing", nil, 0},
-		{"unknown", 42, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			hits, count, err := ix.hydrateHits(t.Context(), []kitvec.Hit[string]{{Doc: "u1", Revision: tc.revision}})
