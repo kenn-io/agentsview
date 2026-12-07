@@ -240,13 +240,16 @@ func (ix *Index) hydrateHits(ctx context.Context, hits []kitvec.Hit[string]) ([]
 		return nil, 0, err
 	}
 	fresh := hits[:0]
+	count := 0
 	for _, h := range hits {
 		doc, ok := docs[h.Doc]
 		if ok && matchingRevision(h.Revision, doc.revision) {
-			fresh = append(fresh, h)
+			count++
+			if doc.ordinal >= 0 {
+				fresh = append(fresh, h)
+			}
 		}
 	}
-	count := len(fresh)
 	rolled, err := kitvec.RollupByDocument(fresh)
 	if err != nil {
 		return nil, 0, fmt.Errorf("search: %w", err)
@@ -398,8 +401,7 @@ func anchorMemberIndex(offsets []db.UnitOffset, start, end int) int {
 // (large limit * over-fetch factor) can carry thousands of doc keys, well
 // past what a single IN (...) clause can bind. A key with no matching row is
 // simply absent from the result. Rows parked at a negative sentinel ordinal
-// by a concurrent Refresh (see evictSlotOccupant) are excluded the same way:
-// mid-refresh state must never hydrate into a hit with a negative ordinal.
+// by a concurrent Refresh retain their candidate slot but are not hydrated.
 func (ix *Index) lookupMirrorDocs(ctx context.Context, docKeys []string) (map[string]mirrorDoc, error) {
 	docs := make(map[string]mirrorDoc, len(docKeys))
 	err := chunkKeys(docKeys, func(chunk []string) error {
@@ -407,7 +409,7 @@ func (ix *Index) lookupMirrorDocs(ctx context.Context, docKeys []string) (map[st
 		rows, err := ix.db.QueryContext(ctx, `
 SELECT doc_key, session_id, ordinal, ordinal_end, subordinate, offsets, content, content_hash
   FROM `+ix.spec.DocsTable+`
- WHERE ordinal >= 0 AND doc_key IN `+placeholders, args...)
+ WHERE doc_key IN `+placeholders, args...)
 		if err != nil {
 			return fmt.Errorf("look up search hit documents: %w", err)
 		}
@@ -420,9 +422,11 @@ SELECT doc_key, session_id, ordinal, ordinal_end, subordinate, offsets, content,
 				rows.Close()
 				return fmt.Errorf("scan search hit document: %w", err)
 			}
-			if err := json.Unmarshal([]byte(offsets), &doc.offsets); err != nil {
-				rows.Close()
-				return fmt.Errorf("parse offsets for search hit %s: %w", key, err)
+			if doc.ordinal >= 0 {
+				if err := json.Unmarshal([]byte(offsets), &doc.offsets); err != nil {
+					rows.Close()
+					return fmt.Errorf("parse offsets for search hit %s: %w", key, err)
+				}
 			}
 			docs[key] = doc
 		}

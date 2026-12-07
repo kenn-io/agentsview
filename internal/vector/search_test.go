@@ -812,11 +812,12 @@ func TestHydrateHitsIgnoresParkedRows(t *testing.T) {
 		Content: "still visible",
 	})
 
-	hits, _, err := ix.hydrateHits(ctx, []kitvec.Hit[string]{
+	hits, count, err := ix.hydrateHits(ctx, []kitvec.Hit[string]{
 		{Doc: "u-parked", Revision: contentHash("parked mid-refresh"), ChunkIndex: 0, Score: 0.9},
 		{Doc: "u-valid", Revision: contentHash("still visible"), ChunkIndex: 0, Score: 0.8},
 	})
 	require.NoError(t, err)
+	assert.Equal(t, 2, count, "the parked row still occupies a candidate slot")
 	require.Len(t, hits, 1, "the parked row's hit must be dropped")
 	assert.Equal(t, 6, hits[0].Ordinal)
 	assert.Equal(t, "still visible", hits[0].Snippet)
