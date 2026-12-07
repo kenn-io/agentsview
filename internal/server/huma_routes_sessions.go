@@ -1811,7 +1811,7 @@ func (s *Server) humaResumeSession(
 	}
 	req := in.Body
 	host, rawID := parser.StripHostPrefix(in.ID)
-	if session.Agent == "antigravity-cli" && strings.HasPrefix(strings.TrimPrefix(rawID, "antigravity-cli:"), "implicit-") {
+	if session.Agent == "antigravity-cli" && parser.IsAntigravityCLIImplicitID(rawID) {
 		return nil, apiError(http.StatusBadRequest, "implicit Antigravity CLI sessions do not support resume")
 	}
 	if host != "" && (!req.CommandOnly || req.FromOrdinal != nil) {
@@ -1986,12 +1986,17 @@ func (s *Server) humaResumeSession(
 	} else {
 		launchDir, workspaceDir = resolveResumePaths(session)
 	}
+	if session.Agent == "antigravity-cli" && launchDir == "" {
+		return nil, apiError(http.StatusConflict, "session workspace is unavailable")
+	}
 	if session.Agent == "cursor" && workspaceDir != "" {
 		cmd += " --workspace " + shellQuote(workspaceDir)
 	}
 	responseCmd := cmd
 	switch session.Agent {
-	case "claude", "kiro", "pi", "antigravity-cli":
+	case "antigravity-cli":
+		responseCmd = commandInWorkspace(cmd, launchDir)
+	case "claude", "kiro", "pi":
 		if host != "" {
 			responseCmd = commandWithDir(cmd, launchDir)
 		} else {

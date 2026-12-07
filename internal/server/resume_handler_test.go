@@ -194,6 +194,23 @@ func TestResumeRemoteCommandOnly(t *testing.T) {
 
 func TestAntigravityResume(t *testing.T) {
 	te := setup(t)
+	for _, tc := range []struct{ id, cwd string }{
+		{"antigravity-cli:empty", ""},
+		{"antigravity-cli:missing", filepath.Join(t.TempDir(), "missing")},
+		{"host~antigravity-cli:empty", ""},
+	} {
+		t.Run(tc.id, func(t *testing.T) {
+			te.seedSession(t, tc.id, "project", 1, func(s *db.Session) { s.Agent = "antigravity-cli"; s.Cwd = tc.cwd })
+			bodies := []string{`{"command_only":true}`}
+			if !strings.Contains(tc.id, "~") {
+				bodies = append(bodies, `{}`)
+			}
+			for _, body := range bodies {
+				w := te.post(t, "/api/v1/sessions/"+tc.id+"/resume", body)
+				assertStatus(t, w, http.StatusConflict)
+			}
+		})
+	}
 	for _, id := range []string{"implicit-abc", "antigravity-cli:implicit-abc", "host~antigravity-cli:implicit-abc"} {
 		t.Run(id, func(t *testing.T) {
 			te.seedSession(t, id, "project", 1, func(s *db.Session) { s.Agent = "antigravity-cli" })

@@ -114,6 +114,16 @@ func TestResumeCommandCodexRevertPage(t *testing.T) {
 	}
 }
 
+func TestCommandInWorkspace(t *testing.T) {
+	for _, tc := range []struct{ dir, want string }{
+		{"/work/it's", `cd '/work/it'"'"'s' && agy`},
+		{`C:\Users\a b\it's`, `Set-Location -LiteralPath 'C:\Users\a b\it''s' -ErrorAction Stop; agy`},
+		{`\\server\share`, `Set-Location -LiteralPath '\\server\share' -ErrorAction Stop; agy`},
+	} {
+		assert.Equal(t, tc.want, commandInWorkspace("agy", tc.dir))
+	}
+}
+
 func TestCommandWithCleanup(t *testing.T) {
 	assert.Equal(t,
 		"claude < prompt.txt; rm -f -- 'prompt.txt'",

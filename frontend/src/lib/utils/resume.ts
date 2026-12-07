@@ -69,6 +69,13 @@ function commandWithCwd(cmd: string, cwd?: string): string {
   return `cd ${shellQuote(cwd)} && ${cmd}`;
 }
 
+function commandInWorkspace(cmd: string, cwd: string): string {
+  if (/^(?:[a-z]:[\\/]|\\\\)/i.test(cwd)) {
+    return `Set-Location -LiteralPath '${cwd.replace(/'/g, "''")}' -ErrorAction Stop; ${cmd}`;
+  }
+  return commandWithCwd(cmd, cwd);
+}
+
 /**
  * Strip the agent-type prefix from a compound session ID, but only
  * when the prefix matches a known agent. Raw IDs that happen to
@@ -89,12 +96,19 @@ function stripHostPrefix(id: string): string {
 /**
  * Returns true if the given agent supports CLI session resumption.
  */
-export function supportsResume(agent: string, sessionId?: string): boolean {
-  const rawId = sessionId ? stripIdPrefix(stripHostPrefix(sessionId), agent) : "";
-  return (
-    Object.hasOwn(RESUME_AGENTS, agent) &&
-    !(agent === "antigravity-cli" && rawId.startsWith("implicit-"))
-  );
+export function supportsResume(agent: string): boolean {
+  return Object.hasOwn(RESUME_AGENTS, agent);
+}
+
+export function canResumeSession(session: {
+  agent: string;
+  id: string;
+  cwd?: string | null;
+}): boolean {
+  if (!supportsResume(session.agent)) return false;
+  if (session.agent !== "antigravity-cli") return true;
+  const rawId = stripIdPrefix(stripHostPrefix(session.id), session.agent);
+  return !!session.cwd && !rawId.startsWith("implicit-");
 }
 
 /**
@@ -111,7 +125,7 @@ export function buildResumeCommand(
   flags?: ClaudeResumeFlags,
   cwd?: string,
 ): string | null {
-  if (!supportsResume(agent, sessionId)) return null;
+  if (!canResumeSession({ agent, id: sessionId, cwd })) return null;
   if (SERVER_ONLY_RESUME.has(agent)) return null;
   const builder = RESUME_AGENTS[agent];
   if (!builder) return null;
@@ -133,7 +147,7 @@ export function buildResumeCommand(
     if (flags.print) cmd += " --print";
   }
 
-  if (agent === "antigravity-cli") return cwd ? commandWithCwd(cmd, cwd) : null;
+  if (agent === "antigravity-cli") return commandInWorkspace(cmd, cwd!);
   return cmd;
 }
 

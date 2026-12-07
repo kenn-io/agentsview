@@ -8,6 +8,7 @@ import { router } from "../stores/router.svelte.js";
 import { messages } from "../stores/messages.svelte.js";
 import { sync } from "../stores/sync.svelte.js";
 import { inSessionSearch } from "../stores/inSessionSearch.svelte.js";
+import { ApiError, TransportError } from "../api/runtime.js";
 import { SessionsService, SyncService } from "../api/generated/index";
 import { copyToClipboard } from "../utils/clipboard.js";
 import AppHeader from "../components/layout/AppHeader.svelte";
@@ -145,7 +146,7 @@ describe("registerShortcuts", () => {
       ];
       sessions.activeSessionId = id;
       const resume = vi.spyOn(SessionsService, "postApiV1SessionsByIdResume");
-      if (fallback) resume.mockRejectedValue(new Error("offline"));
+      if (fallback) resume.mockRejectedValue(new TransportError(new TypeError("offline")));
       else
         resume.mockResolvedValue({
           launched: false,
@@ -163,6 +164,25 @@ describe("registerShortcuts", () => {
       if (expected) expect(copyToClipboard).toHaveBeenCalledExactlyOnceWith(expected);
       else expect(copyToClipboard).not.toHaveBeenCalled();
     });
+  });
+
+  it.each([
+    [new TransportError(new TypeError("offline")), true],
+    [new ApiError(503, "unavailable"), true],
+    [new ApiError(409, "workspace unavailable"), false],
+  ])("copies Antigravity on transient errors only", async (error, copies) => {
+    const id = "antigravity-cli:abc";
+    sessions.sessions = [
+      { id, agent: "antigravity-cli", cwd: "/work/project" } as (typeof sessions.sessions)[number],
+    ];
+    sessions.activeSessionId = id;
+    vi.spyOn(SessionsService, "postApiV1SessionsByIdResume").mockRejectedValue(error);
+    fireKey("c");
+    await vi.waitFor(() => expect(SessionsService.postApiV1SessionsByIdResume).toHaveBeenCalled());
+    await Promise.resolve();
+    if (copies)
+      expect(copyToClipboard).toHaveBeenCalledWith("cd '/work/project' && agy --conversation abc");
+    else expect(copyToClipboard).not.toHaveBeenCalled();
   });
 
   describe("Cmd+K modal toggle", () => {
@@ -843,7 +863,7 @@ describe("registerShortcuts", () => {
       },
     ];
     vi.spyOn(SessionsService, "postApiV1SessionsByIdResume").mockRejectedValue(
-      new Error("backend unavailable"),
+      new TransportError(new TypeError("backend unavailable")),
     );
 
     fireKey("c");
@@ -976,7 +996,7 @@ describe("registerShortcuts", () => {
     ];
     messages.hasOlder = true;
     vi.spyOn(SessionsService, "postApiV1SessionsByIdResume").mockRejectedValue(
-      new Error("backend unavailable"),
+      new TransportError(new TypeError("backend unavailable")),
     );
 
     fireKey("c");
@@ -1048,7 +1068,7 @@ describe("registerShortcuts", () => {
     messages.loading = true;
     expect(messages.mainModel).toBe("claude sonnet");
     vi.spyOn(SessionsService, "postApiV1SessionsByIdResume").mockRejectedValue(
-      new Error("backend unavailable"),
+      new TransportError(new TypeError("backend unavailable")),
     );
 
     fireKey("c");

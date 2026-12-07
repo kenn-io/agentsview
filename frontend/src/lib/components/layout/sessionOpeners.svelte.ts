@@ -5,7 +5,7 @@ import {
   type Opener,
   type ResumeRequest,
 } from "../../api/generated/index";
-import { isAbortError } from "../../api/runtime.js";
+import { isAbortError, isTransient } from "../../api/runtime.js";
 import { m } from "../../i18n/index.js";
 import { messages as messagesStore } from "../../stores/messages.svelte.js";
 import { sync } from "../../stores/sync.svelte.js";
@@ -16,7 +16,7 @@ import { LatestRead } from "../../utils/latest-read.js";
 import {
   buildResumeCommand,
   formatResumeResponseCommand,
-  supportsResume,
+  canResumeSession,
 } from "../../utils/resume.js";
 
 interface SessionDirectoryResponse {
@@ -61,7 +61,7 @@ export class SessionOpeners {
   readonly isLocal = $derived(!this.session?.id.includes("~"));
 
   readonly canLaunch = $derived(
-    this.session ? supportsResume(this.session.agent, this.session.id) && this.isLocal : false,
+    this.session ? canResumeSession(this.session) && this.isLocal : false,
   );
 
   readonly codexLink = $derived(
@@ -72,9 +72,7 @@ export class SessionOpeners {
     this.session?.agent === "claude" && this.isLocal ? claudeCodeLink(this.sessionDir) : null,
   );
 
-  readonly canCopyCommand = $derived(
-    this.session ? supportsResume(this.session.agent, this.session.id) : false,
-  );
+  readonly canCopyCommand = $derived(this.session ? canResumeSession(this.session) : false);
 
   readonly terminalOpeners = $derived(this.openers.filter((o) => o.kind === "terminal"));
 
@@ -157,6 +155,7 @@ export class SessionOpeners {
   // could neither launch nor return one. The model comes from the session
   // the request was for, even if another session opened while it ran.
   private async copyLocalResumeCommand(session: Session) {
+    if (!canResumeSession(session)) return;
     const cmd = buildResumeCommand(
       session.agent,
       session.id,
@@ -202,8 +201,11 @@ export class SessionOpeners {
         );
         return;
       }
-    } catch {
-      // Fall back to local command build.
+    } catch (error) {
+      if (!isTransient(error)) {
+        this.showFeedback(m.session_breadcrumb_failed(), "error");
+        return;
+      }
     }
     await this.copyLocalResumeCommand(session);
   }
@@ -225,8 +227,11 @@ export class SessionOpeners {
         );
         return;
       }
-    } catch {
-      // Fall back to local build.
+    } catch (error) {
+      if (!isTransient(error)) {
+        this.showFeedback(m.session_breadcrumb_failed(), "error");
+        return;
+      }
     }
     await this.copyLocalResumeCommand(session);
   }
@@ -283,8 +288,11 @@ export class SessionOpeners {
         );
         return;
       }
-    } catch {
-      // Fall back to local command build.
+    } catch (error) {
+      if (!isTransient(error)) {
+        this.showFeedback(m.session_breadcrumb_failed(), "error");
+        return;
+      }
     }
     await this.copyLocalResumeCommand(session);
   }

@@ -9,7 +9,8 @@ import { openPromptPicker } from "../components/layout/prompt-picker.js";
 import { messages } from "../stores/messages.svelte.js";
 import { getExportUrl } from "../api/client.js";
 import { SessionsService, type ResumeRequest } from "../api/generated/index";
-import { supportsResume, buildResumeCommand, formatResumeResponseCommand } from "./resume.js";
+import { canResumeSession, buildResumeCommand, formatResumeResponseCommand } from "./resume.js";
+import { isTransient } from "../api/runtime.js";
 import { copyToClipboard } from "./clipboard.js";
 import { reportTelemetry } from "./telemetry.js";
 import { toggleSidebarWithFocus } from "./sidebar-toggle.js";
@@ -239,7 +240,7 @@ export function registerShortcuts(opts: ShortcutOptions): () => void {
       },
       c: () => {
         const session = sync.hostSessionActionsAvailable && sessions.activeSession;
-        if (session && supportsResume(session.agent, session.id)) {
+        if (session && canResumeSession(session)) {
           // Copy a runnable resume command. Cursor needs the backend cwd
           // applied client-side so the copied command is self-contained.
           SessionsService.postApiV1SessionsByIdResume({ id: session.id }, {
@@ -258,7 +259,8 @@ export function registerShortcuts(opts: ShortcutOptions): () => void {
                 );
               if (cmd) void copyToClipboard(cmd);
             })
-            .catch(() => {
+            .catch((error: unknown) => {
+              if (!isTransient(error)) return;
               const cmd = buildResumeCommand(
                 session.agent,
                 session.id,

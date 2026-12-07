@@ -11,7 +11,7 @@ import {
   type DbSessionTiming,
   type SessionToolSequencesResponse,
 } from "../../api/generated/index";
-import { ApiError } from "../../api/runtime.js";
+import { ApiError, TransportError } from "../../api/runtime.js";
 import { messages } from "../../stores/messages.svelte.js";
 import { sessionTiming } from "../../stores/sessionTiming.svelte.js";
 import { sessions } from "../../stores/sessions.svelte.js";
@@ -738,7 +738,9 @@ describe("SessionBreadcrumb", () => {
     messages.sessionId = "run:123456789abcdef";
     messages.messages = [makeAssistantMessage("claude sonnet")];
     messages.historyComplete = true;
-    sessionsService.postApiV1SessionsByIdResume.mockRejectedValue(new Error("backend unavailable"));
+    sessionsService.postApiV1SessionsByIdResume.mockRejectedValue(
+      new TransportError(new TypeError("backend unavailable")),
+    );
 
     const component = mount(SessionBreadcrumb, {
       target: document.body,
@@ -789,7 +791,7 @@ describe("SessionBreadcrumb", () => {
     messages.historyComplete = true;
     component.$set({ session: makeSession("claude", { id: "run:other" }) });
     await flushPromises();
-    resume.reject(new Error("backend unavailable"));
+    resume.reject(new TransportError(new TypeError("backend unavailable")));
 
     await vi.waitFor(() => {
       expect(copyToClipboard).toHaveBeenCalledWith("claude --resume 'run:123456789abcdef'");
@@ -805,7 +807,9 @@ describe("SessionBreadcrumb", () => {
     messages.messages = [makeAssistantMessage("claude sonnet")];
     messages.historyComplete = false;
     messages.hasOlder = true;
-    sessionsService.postApiV1SessionsByIdResume.mockRejectedValue(new Error("backend unavailable"));
+    sessionsService.postApiV1SessionsByIdResume.mockRejectedValue(
+      new TransportError(new TypeError("backend unavailable")),
+    );
 
     const component = mount(SessionBreadcrumb, {
       target: document.body,
@@ -844,7 +848,9 @@ describe("SessionBreadcrumb", () => {
     });
     await messages.loadSession(session.id);
     messages.loading = true;
-    sessionsService.postApiV1SessionsByIdResume.mockRejectedValue(new Error("backend unavailable"));
+    sessionsService.postApiV1SessionsByIdResume.mockRejectedValue(
+      new TransportError(new TypeError("backend unavailable")),
+    );
 
     const component = mount(SessionBreadcrumb, {
       target: document.body,
@@ -885,7 +891,9 @@ describe("SessionBreadcrumb", () => {
         },
       ],
     });
-    sessionsService.postApiV1SessionsByIdResume.mockRejectedValue(new Error("backend unavailable"));
+    sessionsService.postApiV1SessionsByIdResume.mockRejectedValue(
+      new TransportError(new TypeError("backend unavailable")),
+    );
 
     const component = mount(SessionBreadcrumb, {
       target: document.body,
@@ -970,7 +978,9 @@ describe("SessionBreadcrumb", () => {
     messages.sessionId = "run:123456789abcdef";
     messages.messages = [makeAssistantMessage("claude sonnet")];
     messages.historyComplete = true;
-    sessionsService.postApiV1SessionsByIdResume.mockRejectedValue(new Error("backend unavailable"));
+    sessionsService.postApiV1SessionsByIdResume.mockRejectedValue(
+      new TransportError(new TypeError("backend unavailable")),
+    );
 
     const component = mount(SessionBreadcrumb, {
       target: document.body,
@@ -1030,8 +1040,11 @@ describe("SessionBreadcrumb", () => {
     messages.clear();
   });
 
-  it("copies the Antigravity workspace when the backend is unavailable", async () => {
-    sessionsService.postApiV1SessionsByIdResume.mockRejectedValue(new Error("backend unavailable"));
+  it.each([
+    new TransportError(new TypeError("backend unavailable")),
+    new ApiError(503, "unavailable"),
+  ])("copies the Antigravity workspace when the backend is unavailable", async (error) => {
+    sessionsService.postApiV1SessionsByIdResume.mockRejectedValue(error);
     const component = mount(SessionBreadcrumb, {
       target: document.body,
       props: {
@@ -1055,6 +1068,33 @@ describe("SessionBreadcrumb", () => {
     await unmount(component);
   });
 
+  it("shows failure and does not copy when the Antigravity workspace is unavailable", async () => {
+    sessionsService.postApiV1SessionsByIdResume.mockRejectedValue(
+      new ApiError(409, "workspace unavailable"),
+    );
+    const component = mount(SessionBreadcrumb, {
+      target: document.body,
+      props: {
+        session: makeSession("antigravity-cli", {
+          id: "antigravity-cli:abc",
+          cwd: "/work/project",
+        }),
+        onBack: () => {},
+      },
+    });
+    await tick();
+    document.querySelector<HTMLButtonElement>(".resume-btn")?.click();
+    await tick();
+    Array.from(document.querySelectorAll<HTMLButtonElement>(".open-menu-item"))
+      .find((button) => button.textContent?.includes("Copy command"))
+      ?.click();
+    await vi.waitFor(() =>
+      expect(document.querySelector(".resume-btn")?.textContent).toContain("Failed"),
+    );
+    expect(copyToClipboard).not.toHaveBeenCalled();
+    await unmount(component);
+  });
+
   it("keeps file actions for an implicit Antigravity session without resume actions", async () => {
     sessionsService.getApiV1SessionsByIdDirectory.mockResolvedValue({ path: "/work/project" });
     const component = mount(SessionBreadcrumb, {
@@ -1062,6 +1102,7 @@ describe("SessionBreadcrumb", () => {
       props: {
         session: makeSession("antigravity-cli", {
           id: "antigravity-cli:implicit-abc",
+          cwd: "/work/project",
           file_path: "/work/project/session.jsonl",
         }),
         onBack: () => {},
@@ -1815,7 +1856,7 @@ describe("SessionBreadcrumb", () => {
     async (fallback) => {
       const resume = vi.mocked(SessionsService.postApiV1SessionsByIdResume);
       const command = "cd '/home/user/project' && claude --resume abc-123";
-      if (fallback) resume.mockRejectedValueOnce(new Error("offline"));
+      if (fallback) resume.mockRejectedValueOnce(new TransportError(new TypeError("offline")));
       else resume.mockResolvedValueOnce({ launched: false, command, cwd: "/home/user/project" });
       openersService.getApiV1Openers.mockResolvedValue({
         openers: [

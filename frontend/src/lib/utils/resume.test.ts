@@ -1,5 +1,10 @@
 import { describe, it, expect } from "vite-plus/test";
-import { buildResumeCommand, formatResumeResponseCommand, supportsResume } from "./resume.js";
+import {
+  buildResumeCommand,
+  canResumeSession,
+  formatResumeResponseCommand,
+  supportsResume,
+} from "./resume.js";
 
 describe("supportsResume", () => {
   it("returns true for supported agents", () => {
@@ -153,12 +158,19 @@ describe("buildResumeCommand", () => {
       ),
     ).toBe(`cd '/work/a'"'"'b' && agy --conversation 'id with spaces'`);
     expect(buildResumeCommand("antigravity-cli", "antigravity-cli:abc-123")).toBeNull();
+    expect(canResumeSession({ agent: "antigravity-cli", id: "abc", cwd: "" })).toBe(false);
+    expect(buildResumeCommand("antigravity-cli", "abc", undefined, "C:\\Users\\it's")).toBe(
+      "Set-Location -LiteralPath 'C:\\Users\\it''s' -ErrorAction Stop; agy --conversation abc",
+    );
+    expect(buildResumeCommand("antigravity-cli", "abc", undefined, "\\\\server\\share")).toBe(
+      "Set-Location -LiteralPath '\\\\server\\share' -ErrorAction Stop; agy --conversation abc",
+    );
   });
 
   it.each(["implicit-abc", "antigravity-cli:implicit-abc", "host~antigravity-cli:implicit-abc"])(
     "rejects implicit Antigravity session %s",
     (id) => {
-      expect(supportsResume("antigravity-cli", id)).toBe(false);
+      expect(canResumeSession({ agent: "antigravity-cli", id, cwd: "/work" })).toBe(false);
       expect(buildResumeCommand("antigravity-cli", id, undefined, "/work")).toBeNull();
     },
   );
