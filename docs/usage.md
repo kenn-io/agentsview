@@ -1195,14 +1195,10 @@ you can paste the complete command into a shell. Augure Code sessions use
 `augure resume`, and Open Interpreter sessions use `interpreter resume`. Copying
 a session's directory path works even if that directory has been deleted.
 
-Antigravity CLI conversations use `agy --conversation` from the session's
-workspace. AgentsView builds the command only when the conversation ID maps to
-that same workspace in its local source files. A recorded but inferred workspace
-may still show **Resume**, but the server rejects it without a command if it
-can't verify the mapping. AgentsView also won't guess a command when the server
-is unavailable. Implicit-source sessions and remote Antigravity sessions cannot
-be resumed without a verified local source mapping. Windows paths use PowerShell
-syntax.
+Antigravity CLI conversations use `agy --conversation` from the recorded
+workspace. Implicit-source sessions and sessions without a workspace cannot be
+resumed. AgentsView cannot build the command when the server is unavailable.
+Windows paths use PowerShell syntax.
 
 Local Codex sessions add **Open in Codex Desktop**, which deep-links to the
 stored thread. Local Claude sessions add **Open in Claude Code**, which opens a

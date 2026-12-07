@@ -1827,14 +1827,6 @@ func (s *Server) humaResumeSession(
 		if launchDir == "" {
 			return nil, apiError(http.StatusConflict, "session workspace is unavailable")
 		}
-		if session.FilePath == nil || !parser.AntigravityCLIWorkspaceMatchesSource(
-			*session.FilePath,
-			strings.TrimPrefix(rawID, session.Agent+":"),
-			launchDir,
-		) {
-			return nil, apiError(http.StatusConflict,
-				"session workspace could not be verified for this conversation")
-		}
 	}
 	tmpl, ok := resumeAgents[session.Agent]
 	if !ok {

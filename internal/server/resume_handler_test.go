@@ -266,16 +266,19 @@ func TestAntigravityResume(t *testing.T) {
 		assertSamePath(t, "working directory", lines[0], workspace)
 		assert.Equal(t, []string{"--conversation", id}, lines[1:])
 	})
-	t.Run("remote command without local workspace evidence is rejected", func(t *testing.T) {
+	t.Run("remote command uses recorded workspace", func(t *testing.T) {
 		te.seedSession(t, "host~antigravity-cli:abc-456", "project", 1, func(s *db.Session) { s.Agent = "antigravity-cli"; s.Cwd = "/remote/work" })
 		w := te.post(t, "/api/v1/sessions/host~antigravity-cli:abc-456/resume", `{"command_only":true}`)
-		assertStatus(t, w, http.StatusConflict)
-		assert.Contains(t, w.Body.String(), "session workspace could not be verified")
-		assert.NotContains(t, w.Body.String(), "agy --conversation")
+		assertStatus(t, w, http.StatusOK)
+		var resp struct {
+			Command string `json:"command"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+		assert.Equal(t, "cd '/remote/work' && agy --conversation abc-456", resp.Command)
 	})
 }
 
-func TestAntigravityResumeRejectsInferredOrMismatchedWorkspace(t *testing.T) {
+func TestAntigravityResumeUsesRecordedWorkspace(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		history func(id, workspace string) string
@@ -305,9 +308,13 @@ func TestAntigravityResumeRejectsInferredOrMismatchedWorkspace(t *testing.T) {
 				s.FilePath = &sourcePath
 			})
 			w := te.post(t, "/api/v1/sessions/antigravity-cli:"+id+"/resume", `{"command_only":true}`)
-			assertStatus(t, w, http.StatusConflict)
-			assert.Contains(t, w.Body.String(), "session workspace could not be verified")
-			assert.NotContains(t, w.Body.String(), "agy --conversation")
+			assertStatus(t, w, http.StatusOK)
+			var resp struct {
+				Command string `json:"command"`
+			}
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+			assert.Contains(t, resp.Command, recordedWorkspace)
+			assert.Contains(t, resp.Command, "agy --conversation "+id)
 		})
 	}
 }
