@@ -396,27 +396,46 @@ func (s dbBackedSourceSet) Discover(ctx context.Context) ([]SourceRef, error) {
 func (s dbBackedSourceSet) DiscoverEach(
 	ctx context.Context, yield func(SourceRef) error,
 ) error {
-	// Capture every root before enumeration, and publish only after the whole
-	// pass succeeds. Rows written during discovery remain visible to watchers.
+	// Capture each root's watermark before enumeration and publish only the
+	// roots that finished cleanly so rows written during discovery stay
+	// visible to watchers while one unreadable root cannot hide sibling roots.
 	var watermarks []sqliteDiscoveryWatermark
-	if s.tracker != nil {
-		for _, root := range s.roots {
-			if dbPath := s.spec.findDB(root); dbPath != "" {
-				state, err := s.tracker.read(ctx, dbPath, s.stableSnapshot)
-				if err != nil {
-					return err
-				}
-				watermarks = append(watermarks, sqliteDiscoveryWatermark{dbPath: dbPath, state: state})
-			}
-		}
-	}
+	var incomplete error
 	for _, root := range s.roots {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		dbPath := s.spec.findDB(root)
 		if dbPath == "" {
+			if s.spec.dbName != "" {
+				candidate := filepath.Join(root, s.spec.dbName)
+				if _, statErr := os.Stat(candidate); IsPermissionError(statErr) {
+					incomplete = errors.Join(incomplete, incompleteDiscoveryScope(
+						s.spec.agent,
+						DiscoveryScope{Root: root, Path: root, Subtree: true},
+						"stat "+s.spec.dbName,
+						statErr,
+					))
+				}
+			}
 			continue
+		}
+		var watermark *sqliteDiscoveryWatermark
+		if s.tracker != nil {
+			state, err := s.tracker.read(ctx, dbPath, s.stableSnapshot)
+			if err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				incomplete = errors.Join(incomplete, incompleteDiscoveryScope(
+					s.spec.agent,
+					DiscoveryScope{Root: root, Path: dbPath, Subtree: true},
+					"read "+s.spec.dbName,
+					err,
+				))
+				continue
+			}
+			watermark = &sqliteDiscoveryWatermark{dbPath: dbPath, state: state}
 		}
 		err := s.spec.streamMeta(ctx, dbPath, func(meta dbBackedSessionMeta) error {
 			ref := s.newSourceRef(root, dbPath, meta.SessionID, meta.VirtualPath)
@@ -426,16 +445,34 @@ func (s dbBackedSourceSet) DiscoverEach(
 			// on-disk existence. Ordering metadata only: skip-cache and
 			// data-version freshness still resolve through Fingerprint.
 			ref.DiscoveryMTimeNS = meta.FileMtime
-			return yield(ref)
+			if err := yield(ref); err != nil {
+				return discoveryYieldError{cause: err}
+			}
+			return nil
 		})
 		if err != nil {
-			return err
+			if yieldErr, ok := discoveryYieldCause(err); ok {
+				return yieldErr
+			}
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			incomplete = errors.Join(incomplete, incompleteDiscoveryScope(
+				s.spec.agent,
+				DiscoveryScope{Root: root, Path: dbPath, Subtree: true},
+				"list "+s.spec.dbName,
+				err,
+			))
+			continue
+		}
+		if watermark != nil {
+			watermarks = append(watermarks, *watermark)
 		}
 	}
-	if s.tracker != nil {
+	if s.tracker != nil && len(watermarks) > 0 {
 		s.tracker.storeDiscoveryWatermarks(watermarks)
 	}
-	return nil
+	return incomplete
 }
 
 func (s dbBackedSourceSet) WatchPlan(context.Context) (WatchPlan, error) {

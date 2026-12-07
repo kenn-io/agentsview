@@ -1,6 +1,9 @@
 package parser
 
-import "path/filepath"
+import (
+	"errors"
+	"path/filepath"
+)
 
 // DiscoveryScope identifies an unexamined part of a filesystem discovery.
 // Root is the original configured root, not a replacement root for Path.
@@ -87,4 +90,62 @@ func IncompleteDiscoveryScopes(err error) ([]DiscoveryScope, bool) {
 		return nil, false
 	}
 	return scopes, len(scopes) > 0
+}
+
+// SplitDiscoveryPermissionErrors partitions err into permission-denied
+// discovery failures and all other discovery failures. When a discovery pass
+// joins multiple per-root errors, permission-denied roots are returned in
+// permScopes/permErr while unrelated failures stay in otherErr so callers can
+// withhold absence authority for permission-denied roots without treating them
+// as retryable transient failures.
+func SplitDiscoveryPermissionErrors(err error) (permScopes []DiscoveryScope, permErr, otherErr error) {
+	if err == nil {
+		return nil, nil, nil
+	}
+	var walk func(error)
+	walk = func(cur error) {
+		if cur == nil {
+			return
+		}
+		if joined, ok := cur.(interface{ Unwrap() []error }); ok {
+			if _, isIncomplete := cur.(discoveryIncompleteError); !isIncomplete {
+				children := joined.Unwrap()
+				if len(children) > 0 {
+					for _, child := range children {
+						walk(child)
+					}
+					return
+				}
+			}
+		}
+		if scoped, ok := errors.AsType[scopedDiscoveryError](cur); ok {
+			if IsPermissionError(cur) {
+				permScopes = appendUniqueDiscoveryScope(permScopes, scoped.scope)
+				permErr = errors.Join(permErr, cur)
+			} else {
+				otherErr = errors.Join(otherErr, cur)
+			}
+			return
+		}
+		if IsPermissionError(cur) {
+			permErr = errors.Join(permErr, cur)
+			return
+		}
+		otherErr = errors.Join(otherErr, cur)
+	}
+	walk(err)
+	return permScopes, permErr, otherErr
+}
+
+func appendUniqueDiscoveryScope(scopes []DiscoveryScope, scope DiscoveryScope) []DiscoveryScope {
+	if scope.Path == "" {
+		return scopes
+	}
+	scope.Path = filepath.Clean(scope.Path)
+	for _, existing := range scopes {
+		if samePath(existing.Root, scope.Root) && samePath(existing.Path, scope.Path) && existing.Subtree == scope.Subtree {
+			return scopes
+		}
+	}
+	return append(scopes, scope)
 }

@@ -2,9 +2,35 @@ package parser
 
 import (
 	"database/sql"
+	"errors"
+	"os"
 	"strconv"
 	"strings"
+	"syscall"
+
+	"github.com/mattn/go-sqlite3"
 )
+
+// IsPermissionError reports whether err represents an OS permission denial
+// (EPERM or EACCES), including SQLite open failures whose underlying
+// SystemErrno is EPERM or EACCES (such as macOS TCC blocking a Group Container).
+func IsPermissionError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, os.ErrPermission) {
+		return true
+	}
+	if sqliteErr, ok := errors.AsType[sqlite3.Error](err); ok {
+		return sqliteErr.SystemErrno == syscall.EPERM ||
+			sqliteErr.SystemErrno == syscall.EACCES
+	}
+	if sqliteErrPtr, ok := errors.AsType[*sqlite3.Error](err); ok && sqliteErrPtr != nil {
+		return sqliteErrPtr.SystemErrno == syscall.EPERM ||
+			sqliteErrPtr.SystemErrno == syscall.EACCES
+	}
+	return false
+}
 
 type sqliteReadOptions struct {
 	// Only archive copies that cannot change may skip SQLite locking and WAL reads.
