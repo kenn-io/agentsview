@@ -20,7 +20,7 @@ before waiting for another bulk reader or doing host git/GitHub lookups.
 
 `DB.Search` and archive-wide content searches in FTS or hybrid mode share an FTS
 lane capped at three concurrent searches. Archive-wide substring, terms, and
-regex content scans use a separate lane capped at three concurrent scans. The
+regex content scans share a separate lane capped at three concurrent scans. The
 three FTS slots, three content-scan slots, and three bulk-read slots leave two
 of the eleven reader connections available for quick reads.
 

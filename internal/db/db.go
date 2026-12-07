@@ -1628,7 +1628,7 @@ func (db *DB) acquireFTSLane(ctx context.Context) (func(), error) {
 }
 
 func (db *DB) acquireContentScanLane(ctx context.Context) (func(), error) {
-	return db.contentScans.acquire(ctx, contentScanSlots, false)
+	return db.contentScans.acquire(ctx, contentScanSlots, true)
 }
 
 // Open creates or opens a SQLite database at the given path.

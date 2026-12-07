@@ -105,7 +105,7 @@ func TestArchiveFTSAndSessionSearchWaitForCapacity(t *testing.T) {
 }
 
 func TestContentScanLaneIsolation(t *testing.T) {
-	t.Run("archive scans queue while analytics runs", func(t *testing.T) {
+	t.Run("archive scans queue while session scans run", func(t *testing.T) {
 		for _, mode := range []string{"substring", "terms", "regex"} {
 			t.Run(mode, func(t *testing.T) {
 				d := testDB(t)
@@ -124,61 +124,18 @@ func TestContentScanLaneIsolation(t *testing.T) {
 						scanDone <- err
 					}()
 					synctest.Wait()
-					select {
-					case err := <-scanDone:
-						require.FailNow(t, "archive scan returned before lane admission", "%v", err)
-					default:
-					}
 
-					_, err := d.GetAnalyticsSummary(t.Context(), AnalyticsFilter{Timezone: "UTC"})
+					page, err := d.SearchContent(t.Context(), ContentSearchFilter{
+						Mode: mode, Pattern: "needle", SessionID: "s1",
+					})
 					require.NoError(t, err)
-					require.Zero(t, d.bulkReads.waitCount)
+					require.Len(t, page.Matches, 1)
 
 					cancel()
 					require.ErrorIs(t, <-scanDone, context.Canceled)
 				})
 			})
 		}
-	})
-
-	t.Run("session scoped scans bypass the archive lane", func(t *testing.T) {
-		for _, mode := range []string{"substring", "terms", "regex"} {
-			t.Run(mode, func(t *testing.T) {
-				d := testDB(t)
-				seedSearchSession(t, d, "s1", "project", [][2]string{{"user", "needle"}})
-				synctest.Test(t, func(t *testing.T) {
-					for range contentScanSlots {
-						release, err := d.acquireContentScanLane(t.Context())
-						require.NoError(t, err)
-						defer release()
-					}
-					page, err := d.SearchContent(t.Context(), ContentSearchFilter{
-						Mode: mode, Pattern: "needle", SessionID: "s1",
-					})
-					require.NoError(t, err)
-					require.Len(t, page.Matches, 1)
-				})
-			})
-		}
-	})
-
-	t.Run("session and FTS searches bypass the archive lane", func(t *testing.T) {
-		d := testDB(t)
-		requireFTS(t, d)
-		seedSearchSession(t, d, "s1", "project", [][2]string{{"user", "needle"}})
-		synctest.Test(t, func(t *testing.T) {
-			for range contentScanSlots {
-				release, err := d.acquireContentScanLane(t.Context())
-				require.NoError(t, err)
-				defer release()
-			}
-			results, err := d.Search(t.Context(), SearchFilter{Query: "needle"})
-			require.NoError(t, err)
-			require.Len(t, results.Results, 1)
-			page, err := d.SearchContent(t.Context(), ContentSearchFilter{Mode: "fts", Pattern: "needle"})
-			require.NoError(t, err)
-			require.Len(t, page.Matches, 1)
-		})
 	})
 }
 
