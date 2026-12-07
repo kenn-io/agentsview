@@ -430,11 +430,11 @@ func TestQueryKeepWarmPreservesLongRetention(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		expiry := time.Now().Add(time.Hour)
 		var posts atomic.Int32
+		var request map[string]string
+		var decodeErr error
 		setWarmTransport(t, func(r *http.Request) (*http.Response, error) {
 			if r.URL.Path == "/api/embed" {
-				var request map[string]string
-				assert.NoError(t, json.UnmarshalRead(r.Body, &request))
-				assert.NotContains(t, request, "keep_alive")
+				decodeErr = json.UnmarshalRead(r.Body, &request)
 				posts.Add(1)
 				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{}`)), Header: make(http.Header)}, nil
 			}
@@ -454,7 +454,9 @@ func TestQueryKeepWarmPreservesLongRetention(t *testing.T) {
 		assert.Zero(t, posts.Load())
 		time.Sleep(queryKeepWarmInterval)
 		synctest.Wait()
-		assert.EqualValues(t, 1, posts.Load())
+		require.EqualValues(t, 1, posts.Load())
+		require.NoError(t, decodeErr)
+		assert.NotContains(t, request, "keep_alive")
 	})
 }
 
