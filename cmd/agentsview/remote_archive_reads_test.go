@@ -267,9 +267,9 @@ func TestRemoteReportPostgresSetupUsesReportContext(t *testing.T) {
 	database := seedExportSessionsArchiveAt(t, filepath.Join(t.TempDir(), "sessions.db"))
 	orig := openPGReadStore
 	t.Cleanup(func() { openPGReadStore = orig })
-	var opened context.Context
+	opened, setupContext := false, any(nil)
 	openPGReadStore = func(ctx context.Context, _ config.Config, _ config.PGConfig) (db.Store, func(), error) {
-		opened = ctx
+		opened, setupContext = true, ctx.Value(reportContextKey{})
 		return database, func() {}, nil
 	}
 	cmd := newUsageDailyCommand()
@@ -279,8 +279,8 @@ func TestRemoteReportPostgresSetupUsesReportContext(t *testing.T) {
 	_, cleanup, err := resolveArchiveQueryBackend(reportCtx, archiveQueryPolicy{Command: cmd})
 	require.NoError(t, err)
 	defer cleanup()
-	require.NotNil(t, opened)
-	assert.Equal(t, "report", opened.Value(reportContextKey{}), "setup runs under the report's context")
+	require.True(t, opened)
+	assert.Equal(t, "report", setupContext, "setup runs under the report's context")
 }
 
 // A report command takes its target from the same selector as the session
