@@ -118,7 +118,7 @@ test.describe("Settings archive content", () => {
     await page.getByRole("textbox", { name: "Folder to add" }).fill("/work/project-a");
     await page.getByRole("button", { name: "Add", exact: true }).click();
     await expect(page.locator(".pending")).toContainText(
-      "Sessions already stored from other folders stay but stop updating.",
+      "Sessions outside allowed folders stay but stop updating.",
     );
     expect(putBody).toBeNull();
 

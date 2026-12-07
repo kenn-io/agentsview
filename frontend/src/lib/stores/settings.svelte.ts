@@ -237,7 +237,10 @@ class SettingsStore {
     // it, reads as the default keep policy instead of failing the load.
     this.archiveContent = data.archive_content ?? "full";
     this.syncIncludeCwdPrefixes = data.sync_include_cwd_prefixes ?? [];
-    this.resultContentBlockedCategories = data.result_content_blocked_categories ?? ["Read", "Glob"];
+    this.resultContentBlockedCategories = data.result_content_blocked_categories ?? [
+      "Read",
+      "Glob",
+    ];
     this.toolResultImages =
       data.tool_result_images === "drop" || data.tool_result_images === "offload"
         ? data.tool_result_images

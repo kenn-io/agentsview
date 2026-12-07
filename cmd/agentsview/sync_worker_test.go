@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -319,6 +320,46 @@ func TestSyncWorkerResyncBuildModeBuildsReplacement(t *testing.T) {
 	assert.Equal(t, 3, result.Synced)
 	assert.FileExists(t, cfg.DBPath+"-resync",
 		"worker must leave the built replacement for the daemon to swap")
+}
+
+func TestSyncWorkerResyncUsesRunningPrivacyPolicy(t *testing.T) {
+	cfg := testConfigWithClaudeFixture(t)
+	database, err := db.Open(t.Context(), cfg.DBPath)
+	require.NoError(t, err)
+	engine := sync.NewEngine(t.Context(), database, workerEngineConfig(cfg))
+	require.Equal(t, 3, engine.SyncAll(t.Context(), nil).Synced)
+	engine.Close()
+	require.NoError(t, database.Close())
+	require.NoError(t, cfg.SaveSettings(map[string]any{"archive_content": config.ArchiveContentUsage}))
+	privacy, err := json.Marshal(syncWorkerPrivacy{ArchiveContent: config.ArchiveContentFull})
+	require.NoError(t, err)
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestSyncWorkerMainHelperProcess$", "--", "sync-worker", "--mode", "resync-build")
+	home := t.TempDir()
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "USERPROFILE=" + home,
+		"AGENTSVIEW_SYNC_WORKER_MAIN_HELPER=1", "AGENTSVIEW_DATA_DIR=" + cfg.DataDir,
+		"CLAUDE_PROJECTS_DIR=" + cfg.AgentDirs[parser.AgentClaude][0], syncWorkerPrivacyEnvVar + "=" + string(privacy)}
+	cmd.Env = append(cmd.Env, testRuntimeRootEnv()...)
+	for _, key := range []string{"SYSTEMROOT", "TEMP", "TMP"} {
+		if value := os.Getenv(key); value != "" {
+			cmd.Env = append(cmd.Env, key+"="+value)
+		}
+	}
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	require.NoError(t, cmd.Run(), stderr.String())
+	require.Equal(t, "ok", decodeSingleResult(t, &stdout).Status)
+	rebuilt, err := db.OpenReadOnly(t.Context(), cfg.DBPath+"-resync")
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, rebuilt.Close()) })
+	page, err := rebuilt.ListSessions(t.Context(), db.SessionFilter{Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, page.Sessions, 3)
+	for _, session := range page.Sessions {
+		messages, err := rebuilt.GetAllMessages(t.Context(), session.ID)
+		require.NoError(t, err)
+		require.NotEmpty(t, messages)
+		assert.Equal(t, "hello", messages[0].Content)
+	}
 }
 
 func TestSyncWorkerResyncBuildUsesConfiguredImagePolicy(t *testing.T) {

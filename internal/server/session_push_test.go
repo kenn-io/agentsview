@@ -81,6 +81,37 @@ func TestSessionPushReceiverInsertAndRetry(t *testing.T) {
 	assert.Equal(t, "claude", stored.Agent)
 }
 
+func TestSessionPushFiltersBlockedResults(t *testing.T) {
+	source := testServer(t, 30*time.Second).db.(*db.DB)
+	session := db.Session{ID: "source", Agent: "claude", Machine: "source", MessageCount: 1}
+	message := db.Message{SessionID: session.ID, Role: "assistant", ToolCalls: []db.ToolCall{
+		{ToolName: "Bash", Category: "Bash", ResultContent: "shell output", ResultEvents: []db.ToolResultEvent{{Source: "tool", Content: "shell output"}}},
+		{ToolName: "Read", Category: "Read", ResultContent: "file content"},
+	}}
+	_, err := source.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{{Session: session, Messages: []db.Message{message}, ReplaceMessages: true}})
+	require.NoError(t, err)
+	payload, _, err := artifact.EncodeSessionPush(t.Context(), source, session.ID, "")
+	require.NoError(t, err)
+	receiver := testServer(t, 30*time.Second)
+	receiver.cfg.AcceptSessionPush, receiver.cfg.RequireAuth, receiver.cfg.AuthToken = true, true, "secret"
+	receiver.activeBlockedCategories = []string{"bash"}
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, sessionPushPath, bytes.NewReader(payload))
+	r.Header.Set("Authorization", "Bearer secret")
+	r.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	receiver.Handler().ServeHTTP(w, r)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	messages, err := receiver.db.(*db.DB).GetAllMessages(t.Context(), session.ID)
+	require.NoError(t, err)
+	require.Len(t, messages, 1)
+	require.Len(t, messages[0].ToolCalls, 2)
+	assert.Empty(t, messages[0].ToolCalls[0].ResultContent)
+	assert.Equal(t, len("shell output"), messages[0].ToolCalls[0].ResultContentLength)
+	require.Len(t, messages[0].ToolCalls[0].ResultEvents, 1)
+	assert.Empty(t, messages[0].ToolCalls[0].ResultEvents[0].Content)
+	assert.Equal(t, "file content", messages[0].ToolCalls[1].ResultContent)
+}
+
 func TestSessionPushCannotClaimReceiverOrigin(t *testing.T) {
 	source := testServer(t, 30*time.Second).db.(*db.DB)
 	require.NoError(t, source.UpsertSession(t.Context(), db.Session{ID: "selected", Agent: "claude", Machine: "source"}))

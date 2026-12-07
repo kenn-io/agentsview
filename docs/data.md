@@ -195,7 +195,7 @@ the SQLite file are separate steps.
 | Reclaim SQLite free space after cleanup      | Use **Compact archive** in Settings or run `db compact`. It keeps stored sessions and messages and does not change retention settings.            |
 
 Change these settings in `config.toml`, or choose the image policy in **Settings
-\> Tool-result images**. Restart the daemon to apply a changed policy to new
+\> Privacy & storage**. Restart the daemon to apply a changed policy to new
 imports. Existing rows stay as they are until you resync or run the matching
 maintenance command. See [Archive content](/docs/configuration/#archive-content)
 for what each policy retains and which source files are needed to recover
@@ -203,7 +203,7 @@ removed content.
 
 ### Remove archived images
 
-Use the image cleanup control in **Settings > Tool-result images** to preview
+Use the image cleanup control in **Settings > Privacy & storage** to preview
 and remove images from stored tool results. You can filter by project or a
 cutoff date. The date uses each session's end time, falling back to its start
 time and then its creation time when earlier fields are missing. Selected
@@ -245,7 +245,7 @@ malformed data stay inline, and archives that omit tool content write no image
 assets.
 
 To move images already in the archive, choose **Move to files** in
-**Settings > Tool-result images**, preview the selection, then select
+**Settings > Privacy & storage**, preview the selection, then select
 **Move images**. This needs a local archive the window can write to and runs
 through the daemon without stopping it. Only PNG, JPEG, WebP, and GIF images
 move; inline images in other formats stay in their tool results. The daemon
@@ -296,7 +296,7 @@ policy. Evicting a cache entry never changes the durable asset or its backup.
 
 Image cleanup reports stored-content and decoded-image byte counts. Those are
 content measurements, not reclaimed disk space. Afterward, select
-**Compact archive** in **Settings > Tool-result images** on a local archive
+**Compact archive** in **Settings > Privacy & storage** on a local archive
 the window can write to, or run
 [`agentsview db compact`](/docs/commands/#agentsview-db-compact) for headless
 use, to reclaim free SQLite pages and truncate the write-ahead log (WAL).

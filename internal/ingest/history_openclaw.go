@@ -27,7 +27,7 @@ func reconcileOpenClawSQLiteArchive(
 		return result, ctx.Err()
 	}
 
-	filteredPrior, blockedChanged := applyOpenClawBlockedResultCategories(
+	filteredPrior, blockedChanged := ApplyBlockedResultCategories(
 		prior.Messages, options.BlockedResultCategories,
 	)
 	filteredPrior, imageChanged := dropOpenClawToolResultImages(
@@ -289,7 +289,8 @@ func openClawResultEventsCoverStored(cur, stored []db.ToolResultEvent) bool {
 	return true
 }
 
-func applyOpenClawBlockedResultCategories(
+// ApplyBlockedResultCategories removes result text while retaining its length.
+func ApplyBlockedResultCategories(
 	messages []db.Message, blocked map[string]bool,
 ) ([]db.Message, bool) {
 	if len(messages) == 0 {

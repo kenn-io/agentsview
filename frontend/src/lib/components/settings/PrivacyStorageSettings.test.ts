@@ -162,22 +162,22 @@ describe("PrivacyStorageSettings", () => {
     expect(getByText("This content setting stores no tool results.")).toBeTruthy();
   });
 
-  it("explains narrowed and widened folders", async () => {
+  it("explains changes to folders", async () => {
     setSaved({ sync_include_cwd_prefixes: ["/work/a"] });
     const { container, getByRole } = render(PrivacyStorageSettings);
 
     await fireEvent.click(getByRole("radio", { name: "All folders" }));
-    expect(pendingText(container)).toContain("newly allowed folders are collected after restart");
-    expect(pendingText(container)).not.toContain("stop updating");
+    expect(pendingText(container)).toContain("Newly allowed folders are collected after restart");
 
     await fireEvent.click(getByRole("radio", { name: "Chosen folders" }));
     expect(container.querySelector(".pending")).toBeNull();
 
     await fireEvent.click(getByRole("button", { name: "Remove /work/a" }));
     const add = getByRole("textbox", { name: "Folder to add" });
-    await fireEvent.input(add, { target: { value: "/work/a/sub" } });
-    expect(pendingText(container)).toContain("other folders stay but stop updating");
-    expect(pendingText(container)).not.toContain("newly allowed folders");
+    await fireEvent.input(add, { target: { value: "/work/a/../b" } });
+    expect(pendingText(container)).toContain(
+      "Sessions outside allowed folders stay but stop updating",
+    );
   });
 
   it("blocks Save while Chosen folders has no folder", async () => {

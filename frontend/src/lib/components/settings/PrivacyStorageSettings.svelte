@@ -106,14 +106,6 @@
     draft = equal(next, saved) ? null : next;
   }
 
-  /** A path is covered by a list entry equal to it or one of its parents. */
-  function covered(path: string, list: string[]): boolean {
-    return list.some((entry) => {
-      const base = entry.replace(/[/\\]+$/, "");
-      return path === entry || path.startsWith(`${base}/`) || path.startsWith(`${base}\\`);
-    });
-  }
-
   const savedFolders = $derived(effectiveFolders(saved));
   const draftFolders = $derived(effectiveFolders(shown));
   const missingFolders = $derived(shown.mode === "chosen" && draftFolders.length === 0);
@@ -145,14 +137,7 @@
       if (saved.blocked.some((c) => !shown.blocked.includes(c)))
         out.push(m.settings_privacy_categories_removed());
     }
-    const narrowed =
-      draftFolders.length > 0 &&
-      (savedFolders.length === 0 || savedFolders.some((f) => !covered(f, draftFolders)));
-    const widened =
-      savedFolders.length > 0 &&
-      (draftFolders.length === 0 || draftFolders.some((f) => !covered(f, savedFolders)));
-    if (narrowed) out.push(m.settings_privacy_folders_narrowed());
-    if (widened) out.push(m.settings_privacy_folders_widened());
+    if (!sameSet(draftFolders, savedFolders)) out.push(m.settings_privacy_folders_changed());
     return out;
   });
 

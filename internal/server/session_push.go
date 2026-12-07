@@ -8,10 +8,12 @@ import (
 	"mime"
 	"net/http"
 	"reflect"
+	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
 	"go.kenn.io/agentsview/internal/artifact"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/ingest"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
 )
 
@@ -128,6 +130,18 @@ func (s *Server) handleSessionPush(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid normalized session payload", http.StatusBadRequest)
 		return
 	}
+	blocked := make(map[string]bool)
+	for _, message := range write.Messages {
+		for _, call := range message.ToolCalls {
+			for _, category := range s.activeBlockedCategories {
+				if strings.TrimSpace(category) != "" && strings.EqualFold(strings.TrimSpace(category), call.Category) {
+					blocked[call.Category] = true
+					break
+				}
+			}
+		}
+	}
+	write.Messages, _ = ingest.ApplyBlockedResultCategories(write.Messages, blocked)
 	var created bool
 	err = s.tryArchiveWrite(r.Context(), func() error {
 		var applyErr error
