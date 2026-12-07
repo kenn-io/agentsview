@@ -940,4 +940,66 @@ test.describe("Named kit-ui themes", () => {
     await page.evaluate(() => document.documentElement.classList.add("kit-type-touch"));
     await expect(body).toHaveCSS("font-size", "16px");
   });
+
+  for (const theme of ["quiet", "slate", "manila"]) {
+    test(`${theme} dark group headers are no darker than the sidebar`, async ({ page }) => {
+      await page.addInitScript((name) => {
+        localStorage.setItem("theme", "dark");
+        localStorage.setItem("theme-name", name);
+        localStorage.setItem("agentsview-group-mode", "agent");
+      }, theme);
+      await page.goto("/");
+      const header = page.locator(".group-header").first();
+      await expect(header).toBeVisible();
+      const sidebar = page.locator(".sidebar");
+      expect(luminance(await resolvedColor(header, "background-color"))).toBeGreaterThanOrEqual(
+        luminance(await resolvedColor(sidebar, "background-color")),
+      );
+    });
+  }
+
+  test("the host can push a theme with its own tokens", async ({ page }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem("theme", "dark");
+      const host = globalThis as typeof globalThis & {
+        __KIT_UI_HOST_THEME_CHOICE__: { subscribe: (run: (value: unknown) => void) => () => void };
+        __pushHostTheme: () => void;
+      };
+      let listener = (_value: unknown) => {};
+      host.__KIT_UI_HOST_THEME_CHOICE__ = {
+        subscribe(run) {
+          listener = run;
+          run("quiet");
+          return () => {};
+        },
+      };
+      host.__pushHostTheme = () =>
+        listener({
+          name: "custom-host",
+          tokens: {
+            light: {
+              "--bg-primary": "#faf0e0",
+              "--accent-blue": "#123456",
+              "--accent-teal": "#111111",
+              "--accent-orange": "#222222",
+            },
+            dark: {
+              "--bg-primary": "#1a2530",
+              "--accent-blue": "#abcdef",
+              "--accent-teal": "#333333",
+              "--accent-orange": "#444444",
+            },
+          },
+        });
+    });
+    await new SessionsPage(page).goto();
+    await page.evaluate(() =>
+      (globalThis as typeof globalThis & { __pushHostTheme: () => void }).__pushHostTheme(),
+    );
+    await expect(page.locator("html")).toHaveAttribute("data-kit-theme", "custom-host");
+    await expect(page.locator("body")).toHaveCSS("background-color", "rgb(26, 37, 48)");
+    expect(await rootToken(page, "--accent-blue")).toBe("#abcdef");
+    expect(await rootToken(page, "--accent-teal")).toBe("#2dd4bf");
+    expect(await rootToken(page, "--accent-orange")).toBe("#f0a050");
+  });
 });

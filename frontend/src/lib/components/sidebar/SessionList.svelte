@@ -834,6 +834,10 @@
     user-select: none;
   }
 
+  :global(:root[data-kit-theme]) .group-header:not(:hover) {
+    background: var(--bg-sidebar, var(--bg-surface));
+  }
+
   .group-header:hover {
     color: var(--text-secondary);
     background: var(--bg-surface-hover);
