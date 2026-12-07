@@ -218,21 +218,19 @@ func Redact(text string) string {
 // block's "\n" escapes fail the PEM body check. maskableSpans also scans a
 // copy of text where each "\n", "\r", and "\t" escape is whitespace, so the
 // mask covers those secrets too. Scan does not, so findings are unchanged.
+//
+// Both scans also run maskOnlyRules, the shapes Redact masks and Scan does not
+// report.
 func maskableSpans(text string) []Match {
-	raw := scanRaw(text)
+	raw := scanMaskable(text)
 	if shadow, ok := unescapeWhitespace(text); ok {
-		for _, m := range scanRaw(shadow) {
+		for _, m := range scanMaskable(shadow) {
 			// Mask the original bytes, so a mask that keeps a span's ends
 			// never writes the copy's real newline into escaped text.
 			m.Redacted = ruleMask(m.Rule, text[m.Start:m.End])
 			raw = append(raw, m)
 		}
-		sort.Slice(raw, func(i, j int) bool {
-			if raw[i].Start != raw[j].Start {
-				return raw[i].Start < raw[j].Start
-			}
-			return raw[i].End > raw[j].End
-		})
+		sortMatches(raw)
 	}
 	kept := raw[:0]
 	for _, m := range raw {
@@ -246,9 +244,11 @@ func maskableSpans(text string) []Match {
 // ruleMask masks span with the mask of the rule named name. Rule names are
 // unique.
 func ruleMask(name, span string) string {
-	for i := range rules {
-		if rules[i].name == name {
-			return rules[i].mask(span)
+	for _, rs := range [][]rule{rules, maskOnlyRules} {
+		for i := range rs {
+			if rs[i].name == name {
+				return rs[i].mask(span)
+			}
 		}
 	}
 	return maskKeepEnds(span, 0, 4)
