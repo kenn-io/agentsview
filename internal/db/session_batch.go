@@ -72,8 +72,21 @@ func (db *DB) projectSessionBatchMessages(write SessionBatchWrite) []Message {
 	if write.ToolResultImages != nil {
 		policy = *write.ToolResultImages
 	}
-	projected, _ := db.ProjectToolResultImagesWithPolicy(write.Messages, policy)
+	projected, _ := db.ProjectToolResultImagesWithPolicy(db.FilterBlockedResults(write.Messages), policy)
 	return projected
+}
+
+// SetBlockedResultFilter sets the startup policy for result content.
+func (db *DB) SetBlockedResultFilter(filter func([]Message) []Message) {
+	db.blockedResultFilter = filter
+}
+
+// FilterBlockedResults applies the configured result filter to messages.
+func (db *DB) FilterBlockedResults(messages []Message) []Message {
+	if db.blockedResultFilter == nil {
+		return messages
+	}
+	return db.blockedResultFilter(messages)
 }
 
 // storageSessionBatchWrite applies the archive's image, content, and usage-only policies to a sanitized write before the transaction writes it.

@@ -27,6 +27,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
@@ -9436,7 +9437,7 @@ func TestBlockedCategorySet(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			m := blockedCategorySet(tt.input)
+			m := ingest.BlockedCategorySet(tt.input)
 			got := m[tt.check]
 			assert.Equal(t, tt.want, got,
 				"blockedCategorySet(%v)[%q]", tt.input, tt.check)

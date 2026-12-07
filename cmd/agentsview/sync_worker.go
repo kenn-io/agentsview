@@ -27,9 +27,10 @@ const syncWorkerChildEnvVar = "AGENTSVIEW_SYNC_WORKER"
 const syncWorkerPrivacyEnvVar = "AGENTSVIEW_SYNC_WORKER_PRIVACY"
 
 type syncWorkerPrivacy struct {
-	ArchiveContent config.ArchiveContent
-	Folders        []string
-	Blocked        []string
+	ArchiveContent   config.ArchiveContent
+	Folders          []string
+	Blocked          []string
+	ToolResultImages config.ToolResultImages
 }
 
 // runningAsSyncWorker reports whether this process is a sync-worker child
@@ -107,6 +108,7 @@ func newSyncWorkerCommand() *cobra.Command {
 				cfg.ArchiveContent = privacy.ArchiveContent
 				cfg.SyncIncludeCwdPrefixes = privacy.Folders
 				cfg.ResultContentBlockedCategories = privacy.Blocked
+				cfg.ToolResultImages = privacy.ToolResultImages
 			}
 			// Route log output to debug.log like every other subcommand.
 			// The daemon passes its own stderr to this child, so engine

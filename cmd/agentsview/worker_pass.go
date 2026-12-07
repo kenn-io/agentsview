@@ -414,7 +414,7 @@ func launchSyncWorkerProcess(
 	// the worker marker and the resolved data dir. syncWorkerChildArgs forwards
 	// the parent's serve config flags so CLI overrides also reach the child.
 	cmd.Env = append(os.Environ(), syncWorkerChildEnvVar+"=1")
-	privacy, err := json.Marshal(syncWorkerPrivacy{cfg.ArchiveContent, cfg.SyncIncludeCwdPrefixes, cfg.ResultContentBlockedCategories})
+	privacy, err := json.Marshal(syncWorkerPrivacy{cfg.ArchiveContent, cfg.SyncIncludeCwdPrefixes, cfg.ResultContentBlockedCategories, cfg.ToolResultImages})
 	if err != nil {
 		return workerResult{}, fmt.Errorf("%w: encoding running privacy policy: %w", errWorkerSpawn, err)
 	}

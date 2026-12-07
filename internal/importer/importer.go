@@ -594,7 +594,7 @@ func canonicalChatGPTMessages(
 	db.ValidateAndSanitize(&sess, out, nil)
 	if localDB, ok := store.(*db.DB); ok {
 		out, _ = localDB.ProjectToolResultImagesWithPolicy(
-			out, localDB.ToolResultImages(),
+			localDB.FilterBlockedResults(out), localDB.ToolResultImages(),
 		)
 	}
 	_, out = db.ProjectSessionForStoragePolicy(sess, out, policy)

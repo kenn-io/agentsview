@@ -1068,6 +1068,7 @@ type DB struct {
 	readOnly              bool
 	scopedUpgradeReadable bool
 	toolResultImages      config.ToolResultImages
+	blockedResultFilter   func([]Message) []Message
 	assetsDir             string
 	// archiveContent indexes archiveContentRanks; see SetArchiveContent.
 	archiveContent atomic.Int32

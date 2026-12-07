@@ -324,14 +324,24 @@ func TestSyncWorkerResyncBuildModeBuildsReplacement(t *testing.T) {
 
 func TestSyncWorkerResyncUsesRunningPrivacyPolicy(t *testing.T) {
 	cfg := testConfigWithClaudeFixture(t)
+	cfg.ToolResultImages = config.ToolResultImagesKeep
 	database, err := db.Open(t.Context(), cfg.DBPath)
 	require.NoError(t, err)
 	engine := sync.NewEngine(t.Context(), database, workerEngineConfig(cfg))
 	require.Equal(t, 3, engine.SyncAll(t.Context(), nil).Synced)
 	engine.Close()
+	database.SetToolResultImages(config.ToolResultImagesKeep)
+	_, err = database.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{{
+		Session: db.Session{ID: "orphan", Agent: "claude", Machine: "local", MessageCount: 1},
+		Messages: []db.Message{{SessionID: "orphan", Role: "assistant", Content: "hello", ToolCalls: []db.ToolCall{{
+			ToolUseID: "call-image", ToolName: "Read", Category: "Read",
+			ResultContent: `[{"type":"input_image","image_url":"data:image/png;base64,AAEC"}]`,
+		}}}}, ReplaceMessages: true,
+	}})
+	require.NoError(t, err)
 	require.NoError(t, database.Close())
-	require.NoError(t, cfg.SaveSettings(map[string]any{"archive_content": config.ArchiveContentUsage}))
-	privacy, err := json.Marshal(syncWorkerPrivacy{ArchiveContent: config.ArchiveContentFull})
+	require.NoError(t, cfg.SaveSettings(map[string]any{"archive_content": config.ArchiveContentUsage, "tool_result_images": config.ToolResultImagesDrop}))
+	privacy, err := json.Marshal(syncWorkerPrivacy{ArchiveContent: config.ArchiveContentFull, ToolResultImages: config.ToolResultImagesKeep})
 	require.NoError(t, err)
 	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestSyncWorkerMainHelperProcess$", "--", "sync-worker", "--mode", "resync-build")
 	home := t.TempDir()
@@ -353,13 +363,23 @@ func TestSyncWorkerResyncUsesRunningPrivacyPolicy(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, rebuilt.Close()) })
 	page, err := rebuilt.ListSessions(t.Context(), db.SessionFilter{Limit: 10})
 	require.NoError(t, err)
-	require.Len(t, page.Sessions, 3)
+	require.Len(t, page.Sessions, 4)
+	var foundImage bool
 	for _, session := range page.Sessions {
 		messages, err := rebuilt.GetAllMessages(t.Context(), session.ID)
 		require.NoError(t, err)
 		require.NotEmpty(t, messages)
 		assert.Equal(t, "hello", messages[0].Content)
+		for _, message := range messages {
+			for _, call := range message.ToolCalls {
+				if call.ToolUseID == "call-image" {
+					foundImage = true
+					assert.Contains(t, call.ResultContent, "data:image")
+				}
+			}
+		}
 	}
+	assert.True(t, foundImage)
 }
 
 func TestSyncWorkerResyncBuildUsesConfiguredImagePolicy(t *testing.T) {

@@ -18,6 +18,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
@@ -1079,6 +1080,34 @@ func TestSyncChatGPTUpdatesArchivedToolCalls(t *testing.T) {
 			assert.Equal(t, 1, pins[0].Ordinal)
 		})
 	}
+}
+
+func TestSyncChatGPTBlockedResultsStayUnchanged(t *testing.T) {
+	d := testDB(t)
+	d.SetBlockedResultFilter(ingest.BlockedResultFilter([]string{"bash"}))
+	body := strings.ReplaceAll(chatGPTToolRunConv("private output", false), "cg-tool", chatGPTSyncID)
+	body = strings.TrimSuffix(strings.TrimPrefix(body, "["), "]")
+	details := 0
+	for i := range 2 {
+		if i == 1 {
+			require.NoError(t, d.UpsertProviderStatHash(t.Context(), parser.AgentChatGPT, "chatgpt:"+chatGPTSyncID, 0))
+		}
+		stats, err := syncChatGPT(t.Context(), d, chatGPTSyncFetch(t, "1706745710", body, &details), BrowserSyncOptions{}, nil)
+		require.NoError(t, err)
+		assert.Zero(t, stats.Errors)
+		if i == 1 {
+			assert.Zero(t, stats.Updated)
+		}
+		messages, err := d.GetAllMessages(t.Context(), "chatgpt:"+chatGPTSyncID)
+		require.NoError(t, err)
+		require.Len(t, messages, 2)
+		require.Len(t, messages[1].ToolCalls, 1)
+		assert.Empty(t, messages[1].ToolCalls[0].ResultContent)
+		for _, event := range messages[1].ToolCalls[0].ResultEvents {
+			assert.Empty(t, event.Content)
+		}
+	}
+	assert.Equal(t, 2, details)
 }
 
 func TestSyncChatGPTUpdatesToolResultLengthsUnderTranscriptsPolicy(t *testing.T) {

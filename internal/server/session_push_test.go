@@ -93,8 +93,10 @@ func TestSessionPushFiltersBlockedResults(t *testing.T) {
 	payload, _, err := artifact.EncodeSessionPush(t.Context(), source, session.ID, "")
 	require.NoError(t, err)
 	receiver := testServer(t, 30*time.Second)
-	receiver.cfg.AcceptSessionPush, receiver.cfg.RequireAuth, receiver.cfg.AuthToken = true, true, "secret"
-	receiver.activeBlockedCategories = []string{"bash"}
+	cfg := receiver.cfg
+	cfg.AcceptSessionPush, cfg.RequireAuth, cfg.AuthToken = true, true, "secret"
+	cfg.ResultContentBlockedCategories = []string{"bash"}
+	receiver = New(cfg, receiver.db, nil)
 	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, sessionPushPath, bytes.NewReader(payload))
 	r.Header.Set("Authorization", "Bearer secret")
 	r.Header.Set("Content-Type", "application/json")

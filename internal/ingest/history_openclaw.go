@@ -394,3 +394,31 @@ func projectOpenClawToolResultImagesForComparison(
 	)
 	return projected, stats.Payloads > 0
 }
+
+// BlockedCategorySet converts a slice of category names into a
+// set for O(1) lookup. Returns nil when the slice is empty.
+// Entries are trimmed and title-cased to match parser categories.
+func BlockedCategorySet(cats []string) map[string]bool {
+	if len(cats) == 0 {
+		return nil
+	}
+	m := make(map[string]bool, len(cats))
+	for _, c := range cats {
+		c = strings.TrimSpace(c)
+		if c == "" {
+			continue
+		}
+		c = strings.ToUpper(c[:1]) + strings.ToLower(c[1:])
+		m[c] = true
+	}
+	return m
+}
+
+// BlockedResultFilter creates a filter for the configured categories.
+func BlockedResultFilter(categories []string) func([]db.Message) []db.Message {
+	blocked := BlockedCategorySet(categories)
+	return func(messages []db.Message) []db.Message {
+		filtered, _ := ApplyBlockedResultCategories(messages, blocked)
+		return filtered
+	}
+}
