@@ -1030,10 +1030,7 @@ describe("SessionBreadcrumb", () => {
     messages.clear();
   });
 
-  it("copies an Antigravity command when the workspace is missing", async () => {
-    sessionsService.postApiV1SessionsByIdResume.mockResolvedValue({
-      command: "agy --conversation abc",
-    });
+  it("hides Resume when the Antigravity workspace is missing", async () => {
     const component = mount(SessionBreadcrumb, {
       target: document.body,
       props: {
@@ -1044,13 +1041,13 @@ describe("SessionBreadcrumb", () => {
         onBack: () => {},
       },
     });
+    await flushPromises();
     await tick();
-    document.querySelector<HTMLButtonElement>(".resume-btn")?.click();
+    const trigger = document.querySelector<HTMLButtonElement>(".resume-btn");
+    expect(trigger?.textContent).not.toContain("Resume");
+    trigger?.click();
     await tick();
-    Array.from(document.querySelectorAll<HTMLButtonElement>(".open-menu-item"))
-      .find((button) => button.textContent?.includes("Copy command"))
-      ?.click();
-    await vi.waitFor(() => expect(copyToClipboard).toHaveBeenCalledWith("agy --conversation abc"));
+    expect(document.querySelector(".open-menu")?.textContent).not.toContain("Copy command");
     await unmount(component);
   });
 

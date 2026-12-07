@@ -200,51 +200,24 @@ func TestResumeRemoteCommandOnly(t *testing.T) {
 
 func TestAntigravityResume(t *testing.T) {
 	te := setup(t)
-	for _, tc := range []struct{ id, cwd string }{
-		{"antigravity-cli:empty", ""},
+	w := te.post(t, "/api/v1/config/terminal", `{"mode":"custom","custom_bin":"agentsview-test-terminal-missing"}`)
+	assertStatus(t, w, http.StatusOK)
+	for _, tc := range []struct{ name, cwd string }{
+		{"empty", ""},
+		{"deleted", filepath.Join(t.TempDir(), "deleted")},
 	} {
-		t.Run(tc.id, func(t *testing.T) {
-			te.seedSession(t, tc.id, "project", 1, func(s *db.Session) { s.Agent = "antigravity-cli"; s.Cwd = tc.cwd })
-			w := te.post(t, "/api/v1/sessions/"+tc.id+"/resume", `{"command_only":true}`)
-			assertStatus(t, w, http.StatusOK)
-			var resp struct {
-				Command string `json:"command"`
-				Cwd     string `json:"cwd"`
-			}
-			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-			id := strings.TrimPrefix(strings.TrimPrefix(tc.id, "host~"), "antigravity-cli:")
-			assert.Equal(t, "agy --conversation "+id, resp.Command)
-			assert.Empty(t, resp.Cwd)
-		})
+		for _, request := range []struct{ name, body string }{
+			{"command", `{"command_only":true}`},
+			{"launch", `{}`},
+		} {
+			t.Run(tc.name+"/"+request.name, func(t *testing.T) {
+				id := "antigravity-cli:" + tc.name + "-" + request.name
+				te.seedSession(t, id, "project", 1, func(s *db.Session) { s.Agent = "antigravity-cli"; s.Cwd = tc.cwd })
+				w := te.post(t, "/api/v1/sessions/"+id+"/resume", request.body)
+				assertStatus(t, w, http.StatusConflict)
+			})
+		}
 	}
-	t.Run("missing recorded workspace", func(t *testing.T) {
-		workspace := filepath.Join(t.TempDir(), "missing")
-		te.seedSession(t, "antigravity-cli:missing", "project", 1, func(s *db.Session) { s.Agent = "antigravity-cli"; s.Cwd = workspace })
-		w := te.post(t, "/api/v1/sessions/antigravity-cli:missing/resume", `{"command_only":true}`)
-		assertStatus(t, w, http.StatusOK)
-		var resp struct {
-			Command string `json:"command"`
-			Cwd     string `json:"cwd"`
-		}
-		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-		assert.Contains(t, resp.Command, workspace)
-		assert.Equal(t, workspace, resp.Cwd)
-		if runtime.GOOS == "linux" {
-			w = te.post(t, "/api/v1/config/terminal", `{"mode":"custom","custom_bin":"/bin/true"}`)
-			assertStatus(t, w, http.StatusOK)
-			w = te.post(t, "/api/v1/sessions/antigravity-cli:missing/resume", `{}`)
-			assertStatus(t, w, http.StatusOK)
-			var launch struct {
-				Launched bool   `json:"launched"`
-				Command  string `json:"command"`
-				Error    string `json:"error"`
-			}
-			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &launch))
-			assert.False(t, launch.Launched)
-			assert.Contains(t, launch.Command, workspace)
-			assert.Equal(t, "terminal_launch_failed", launch.Error)
-		}
-	})
 	for _, id := range []string{"antigravity-cli:implicit-abc", "host~antigravity-cli:implicit-abc"} {
 		t.Run(id, func(t *testing.T) {
 			te.seedSession(t, id, "project", 1, func(s *db.Session) { s.Agent = "antigravity-cli" })
