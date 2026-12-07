@@ -756,9 +756,14 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // in place; source and session identities are unchanged.)
 // (207: preserve Cursor conversation keys when exporting usage.)
 // (208: prevent older binaries from writing archives with pushed sessions.)
+// (209: keep matching Codex token_count mirrors after foreground remote
+// compaction or legacy-session resume when thread_token_usage and
+// token_count.total_token_usage diverge. Re-parse Codex-format sessions whose
+// transcripts contain token_usage_record in place; source and session
+// identities are unchanged.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = SessionPushDataVersion
+	dataVersion                         = 209
 )
 
 const archiveOnlyVersionBase = 1 << 20

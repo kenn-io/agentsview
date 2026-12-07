@@ -3460,3 +3460,38 @@ func TestResolvePushLinksConfig(t *testing.T) {
 	require.NoError(t, cfg.applyConfigTOML("resolve_push_links = true"))
 	assert.True(t, cfg.ResolvePushLinks)
 }
+
+func TestCursorMaxTranscriptMBSetsParserCap(t *testing.T) {
+	t.Cleanup(func() { parser.SetCursorMaxTranscriptMB(0) })
+	tests := []struct {
+		name    string
+		value   any
+		want    int64
+		wantErr string
+	}{
+		{name: "omitted keeps default", want: parser.DefaultCursorMaxTranscriptMB << 20},
+		{name: "raised", value: 64, want: 64 << 20},
+		{name: "upper bound", value: 4096, want: 4096 << 20},
+		{name: "negative", value: -1, wantErr: "cursor_max_transcript_mb must be between 1 and 4096, got -1"},
+		{name: "too large", value: 4097, wantErr: "cursor_max_transcript_mb must be between 1 and 4096, got 4097"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			parser.SetCursorMaxTranscriptMB(1)
+			dir := setupTestEnv(t)
+			data := map[string]any{}
+			if tt.value != nil {
+				data["cursor_max_transcript_mb"] = tt.value
+			}
+			writeConfig(t, dir, data)
+			_, err := loadConfigFromFlags(t)
+			if tt.wantErr != "" {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, parser.CursorMaxTranscriptBytes())
+		})
+	}
+}

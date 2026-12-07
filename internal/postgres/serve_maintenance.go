@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
+
 	"go.kenn.io/agentsview/internal/db"
 )
 
@@ -577,19 +579,20 @@ func ensureConcurrentIndexPG(ctx context.Context, conn *sql.Conn, schema, quoted
 	return err
 }
 
+var errPGTrgmUnavailable = errors.New("pg_trgm extension unavailable")
+
 func createContentSearchIndexesConcurrentPG(ctx context.Context, conn *sql.Conn, schema, quotedSchema string) error {
 	if _, err := conn.ExecContext(ctx, `CREATE EXTENSION IF NOT EXISTS pg_trgm`); err != nil {
+		if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && (pgErr.Code == "58P01" || pgErr.Code == "0A000") {
+			return errors.Join(errPGTrgmUnavailable, err)
+		}
 		return err
 	}
 	quotedExt, err := pgTrgmSchema(ctx, conn)
 	if err != nil {
 		return err
 	}
-	for _, index := range []struct{ name, expression string }{
-		{"idx_messages_content_trgm", "content"},
-		{"idx_messages_dialogue_trgm", "(COALESCE(dialogue_text, content))"},
-		{"idx_messages_thinking_trgm", "thinking_text"},
-	} {
+	for _, index := range contentSearchIndexesPG {
 		createSQL := fmt.Sprintf(
 			`CREATE INDEX CONCURRENTLY IF NOT EXISTS %s ON %s.messages USING gin (%s %s.gin_trgm_ops) WITH (fastupdate = off)`,
 			index.name, quotedSchema, index.expression, quotedExt,

@@ -1239,6 +1239,11 @@ type Config struct {
 	// key, read by ResolveCursorAdminAPIKey.
 	CursorAdminAPIKeyFile string `json:"-" toml:"cursor_admin_api_key_file"`
 
+	// CursorMaxTranscriptMB is the largest Cursor agent transcript, in MiB,
+	// that sync imports. A larger transcript is skipped with a warning.
+	// Zero means parser.DefaultCursorMaxTranscriptMB.
+	CursorMaxTranscriptMB int `json:"-" toml:"cursor_max_transcript_mb"`
+
 	// AgentDirs maps each AgentType to its configured
 	// directories. Single-dir agents store a one-element
 	// slice; unconfigured agents use nil.
@@ -2112,6 +2117,7 @@ func (c *Config) applyConfigTOML(data string) error {
 		CursorAdminAPIKeyFile          string                 `toml:"cursor_admin_api_key_file"`
 		CursorAdminEmail               string                 `toml:"cursor_admin_email"`
 		CursorAdminUserID              string                 `toml:"cursor_admin_user_id"`
+		CursorMaxTranscriptMB          int                    `toml:"cursor_max_transcript_mb"`
 		Host                           string                 `toml:"host"`
 		Port                           int                    `toml:"port"`
 		ChartPalette                   ChartPalette           `toml:"chart_palette"`
@@ -2244,6 +2250,9 @@ func (c *Config) applyConfigTOML(data string) error {
 	}
 	if file.CursorAdminUserID != "" && c.CursorAdminUserID == "" {
 		c.CursorAdminUserID = file.CursorAdminUserID
+	}
+	if file.CursorMaxTranscriptMB != 0 {
+		c.CursorMaxTranscriptMB = file.CursorMaxTranscriptMB
 	}
 	if file.Host != "" {
 		c.Host = file.Host

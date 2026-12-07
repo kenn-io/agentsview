@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"log"
+	"strings"
 
 	"go.kenn.io/agentsview/internal/storage"
 	"golang.org/x/mod/semver"
@@ -97,10 +98,55 @@ func vectorUnavailableReason(hasHalfvec bool, version string) string {
 	if !hasHalfvec {
 		return fmt.Sprintf("pgvector %s lacks the halfvec type; upgrade to pgvector 0.8.0+", version)
 	}
-	if !semver.IsValid("v"+version) || semver.Compare("v"+version, "v0.8.0") < 0 {
+	v, ok := pgvectorSemver(version)
+	if !ok || semver.Compare(v, "v0.8.0") < 0 {
 		return fmt.Sprintf("pgvector %s lacks iterative scan; upgrade to pgvector 0.8.0+", version)
 	}
 	return ""
+}
+
+// pgvectorSemver normalizes a pg_extension.extversion string into a valid
+// semver string (prefixed with "v") for comparison. Already-valid SemVer
+// strings (including 2-part versions, prereleases, and +build metadata) pass
+// through unchanged. Vendor builds that append extra dot-separated numeric
+// revision components after MAJOR.MINOR.PATCH (such as Alibaba Cloud RDS's
+// "0.8.1.3") drop the extra numeric components while preserving any trailing
+// SemVer prerelease or build-metadata suffix so prerelease ordering and SemVer
+// validation stay intact.
+func pgvectorSemver(version string) (string, bool) {
+	if semver.IsValid("v" + version) {
+		return "v" + version, true
+	}
+	core, suffix := version, ""
+	if idx := strings.IndexAny(version, "-+"); idx >= 0 {
+		core, suffix = version[:idx], version[idx:]
+	}
+	parts := strings.Split(core, ".")
+	if len(parts) < 4 {
+		return "", false
+	}
+	for _, part := range parts {
+		if !isASCIIDigits(part) {
+			return "", false
+		}
+	}
+	candidate := "v" + parts[0] + "." + parts[1] + "." + parts[2] + suffix
+	if !semver.IsValid(candidate) {
+		return "", false
+	}
+	return candidate, true
+}
+
+func isASCIIDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := range len(s) {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // ensureVectorBaseSchemaPG best-effort-installs pgvector and creates the

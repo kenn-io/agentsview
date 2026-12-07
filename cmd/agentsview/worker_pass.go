@@ -280,7 +280,7 @@ func workerWritePassLocked(
 		)
 	}
 
-	request := syncWorkerRequest{Mode: mode, LinksPending: engine.PendingSubagentLinksExclusive()}
+	request := syncWorkerRequest{Mode: mode, Startup: mode == "sync" && !engine.StartupReconciled(), LinksPending: engine.PendingSubagentLinksExclusive()}
 	result, workerErr := launchSyncWorker(ctx, cfg, request, func(line workerLine) {
 		if line.SessionsChanged {
 			engine.NotifySessionsChanged()
@@ -533,6 +533,9 @@ func readWorkerResult(
 // normalizes every value to an unambiguous --name=value form.
 func syncWorkerChildArgs(parentArgs []string, request syncWorkerRequest) []string {
 	args := []string{"sync-worker", "--mode", request.Mode}
+	if request.Startup {
+		args = append(args, "--startup")
+	}
 	if request.LinksPending {
 		args = append(args, "--links-pending")
 	}

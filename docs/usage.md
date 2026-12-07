@@ -8,11 +8,16 @@ agent sessions. This guide walks you through each part of the interface.
 
 ## Dashboard
 
-When your archive is empty, use **Import a ChatGPT export**, **Import a Claude.ai
-export**, or **Sync ChatGPT or Claude.ai from your browser** to bring in conversations. Claude Code and
-Codex sessions in watched folders appear automatically after use when their
-providers are enabled. The page names providers with watched folders while
-collection runs. Configure folders under **Settings > Session providers**.
+When your archive is empty, the page lists the enabled agents whose session
+folders exist on the computer running AgentsView, or says that none were found.
+Sessions in those folders appear automatically. **Choose folders** opens
+**Settings > Session providers**, **Sync now** scans the folders again, and
+**Folders AgentsView checks** lists every folder it looks in. To bring in chat
+history, use **Import a ChatGPT export**, **Import a Claude.ai export**, or
+**Sync ChatGPT or Claude.ai from your browser**. When you open AgentsView on the
+computer that runs it, **Copy prompt** under **Set up with your coding agent**
+copies a prompt that asks a coding agent to check that AgentsView finds your
+agents' session folders and to run `agentsview agent setup`.
 
 Once your archive has sessions and none is selected, AgentsView shows the
 analytics dashboard. It gives you an overview of your agent activity across all

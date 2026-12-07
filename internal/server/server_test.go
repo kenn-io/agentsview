@@ -4107,6 +4107,53 @@ func TestSettingsDisabledProvidersDefaultToEmptyArray(t *testing.T) {
 	assert.JSONEq(t, `[]`, string(got.DisabledAgents))
 }
 
+func TestSettingsReportsFoundProviderDirs(t *testing.T) {
+	root := t.TempDir()
+	claudeDir := filepath.Join(root, "claude")
+	require.NoError(t, os.Mkdir(claudeDir, 0o755))
+	missing := filepath.Join(root, "missing")
+	// A plain file is not a Claude root, while Hermes accepts its database
+	// file as a root.
+	notes := filepath.Join(root, "notes.txt")
+	require.NoError(t, os.WriteFile(notes, []byte("x"), 0o600))
+	hermesDB := filepath.Join(root, "state.db")
+	require.NoError(t, os.WriteFile(hermesDB, []byte("x"), 0o600))
+	unreadable := filepath.Join(root, "codex")
+	require.NoError(t, os.Mkdir(unreadable, 0o755))
+	codexWant := []string{unreadable}
+	if runtime.GOOS != "windows" && os.Geteuid() != 0 {
+		require.NoError(t, os.Chmod(unreadable, 0))
+		t.Cleanup(func() { _ = os.Chmod(unreadable, 0o755) })
+		codexWant = []string{}
+	}
+	te := setup(t, func(cfg *config.Config) {
+		cfg.AgentDirs = map[parser.AgentType][]string{
+			parser.AgentClaude: {missing, notes, claudeDir},
+			parser.AgentCodex:  {unreadable},
+			parser.AgentGemini: {"s3://bucket/gemini"},
+			parser.AgentHermes: {hermesDB},
+		}
+	})
+
+	w := te.get(t, "/api/v1/settings")
+	assertStatus(t, w, http.StatusOK)
+	var got struct {
+		SessionProviders []struct {
+			ID        parser.AgentType `json:"id"`
+			FoundDirs []string         `json:"found_dirs"`
+		} `json:"session_providers"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
+	found := map[parser.AgentType][]string{}
+	for _, provider := range got.SessionProviders {
+		found[provider.ID] = provider.FoundDirs
+	}
+	assert.Equal(t, []string{claudeDir}, found[parser.AgentClaude])
+	assert.Equal(t, codexWant, found[parser.AgentCodex])
+	assert.Equal(t, []string{}, found[parser.AgentGemini])
+	assert.Equal(t, []string{hermesDB}, found[parser.AgentHermes])
+}
+
 func TestSettingsRejectInvalidDisabledProviderWithoutMutation(t *testing.T) {
 	t.Parallel()
 	te := setup(t)

@@ -104,13 +104,16 @@ var dataVersionScopes = map[int][]parser.AgentType{
 	206:                    {parser.AgentAntigravity, parser.AgentAntigravityCLI},
 	207:                    {}, // Older binaries export Cursor conversation keys whole; nothing to reparse.
 	SessionPushDataVersion: {}, // Older binaries cannot preserve pushed receipts; nothing to reparse.
+	209:                    {parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter},
 }
 
 // dataVersionSessionScopes optionally narrows a scoped version to sessions
 // matching a SQL condition. A regression test must prove that sessions outside
 // the condition cannot change. transcriptContains only narrows supported
 // single-file sources; sources with other parser inputs stay eligible to reparse.
-var dataVersionSessionScopes = map[int]string{}
+var dataVersionSessionScopes = map[int]string{
+	209: transcriptContains("token_usage_record"),
+}
 
 // dataVersionUsageOnlyScopes limits projection upgrades to usage-only archives.
 var dataVersionUsageOnlyScopes = map[int]bool{codexUsageClassificationDataVersion: true}

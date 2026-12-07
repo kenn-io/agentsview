@@ -3,6 +3,7 @@ import { getApiV1Version } from "./generated/metadata/metadata.js";
 import {
   ApiError,
   TransportError,
+  isLoopbackHostname,
   isTransient,
   orvalFetch,
   getServerUrl,
@@ -179,5 +180,33 @@ describe("API errors", () => {
     const error = await orvalFetch("/api/v1/search", {}).catch((err: unknown) => err);
     expect(error).toBeInstanceOf(TransportError);
     expect(isTransient(error)).toBe(true);
+  });
+});
+
+describe("isLoopbackHostname", () => {
+  it.each([
+    "localhost",
+    "LOCALHOST",
+    "localhost.",
+    "tauri.localhost",
+    "127.0.0.1",
+    "127.0.1.1",
+    "::1",
+    "[::1]",
+  ])("recognizes %s as loopback", (hostname) => {
+    expect(isLoopbackHostname(hostname)).toBe(true);
+  });
+
+  it.each([
+    "",
+    "192.0.2.10",
+    "198.51.100.5",
+    "agentsview.example.com",
+    "127.0.0.1.example.com",
+    "127.0.0.256",
+    "localhost.example.com",
+    "[2001:db8::1]",
+  ])("treats %s as non-loopback", (hostname) => {
+    expect(isLoopbackHostname(hostname)).toBe(false);
   });
 });

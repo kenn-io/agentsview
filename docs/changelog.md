@@ -35,11 +35,23 @@ The latest release is
   [Keep repository identities](/docs/filesystem-sync/#keep-repository-identities).
 - Resume a Claude session in a local checkout by installing its original files
   from configured sources with `agentsview session materialize`.
+- A new installation's empty Sessions page lists the coding agents whose
+  session folders exist on this computer, or says none were found, with
+  **Choose folders** and **Sync now**. It also offers a prompt to copy into a
+  coding agent and links to setup docs. See [Usage Guide](/docs/usage/).
 
 **Bug fixes**
 
+- PostgreSQL vector sync and semantic search now accept pgvector extension
+  versions with extra numeric revision components (such as `0.8.1.3` on Alibaba
+  Cloud RDS) while still requiring pgvector 0.8.0 or later.
 - Launcher links that cannot be written wait up to seven days for a running
   writable daemon; setting or clearing the parent cancels the waiting link.
+- A Cursor agent transcript larger than 10 MiB no longer makes the whole local
+  sync report failed. Sync skips it with a warning, keeps any session already
+  archived from it, and imports everything else. To import larger
+  transcripts, raise `cursor_max_transcript_mb` and restart the daemon; see
+  [Config File](/docs/configuration/#config-file).
 
 ## 0.50.0
 

@@ -597,11 +597,15 @@ func (e *Engine) parseMaterializedS3Source(
 	// session but excludes its ID), and the caller needs those IDs to drop the
 	// previously-archived row on resync. ForceReplace must survive too.
 	res := processResult{
+		// An oversized source holds nothing this pass can ingest. Treat it
+		// as a skip so the first pass counts it and the skip cache keeps
+		// the object from being fetched again while it is unchanged.
+		skip:                     outcome.SkipReason == parser.SkipOversized && !outcome.ForceReplace,
 		results:                  parseOutcomeResults(outcome.Results),
 		excludedSessionIDs:       append([]string(nil), outcome.ExcludedSessionIDs...),
 		forceReplace:             outcome.ForceReplace,
 		retrySessionIDs:          retrySessionIDs,
-		suppressPresenceSweep:    !outcome.ResultSetComplete,
+		suppressPresenceSweep:    skipSuppressesPresenceSweep(outcome.SkipReason) || !outcome.ResultSetComplete,
 		providerFailureCount:     providerFailureCount,
 		providerWideFailureCount: providerWideFailureCount,
 		noCacheSkip:              !providerOutcomeAllowsCleanSkipCache(outcome),

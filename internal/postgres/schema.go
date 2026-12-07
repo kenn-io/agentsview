@@ -1165,15 +1165,24 @@ func migrateAccountUsageCountersPG(ctx context.Context, db pgProjectIdentityExec
 func EnsureSchema(
 	ctx context.Context, db *sql.DB, schema string,
 ) error {
-	_, err := ensureSchemaPG(ctx, db, schema)
+	_, err := ensureSchemaPG(ctx, db, schema, nil)
 	return err
+}
+
+func deferContentIndexesPG(ctx context.Context, db *sql.DB) (bool, error) {
+	version, err := sessionVersionColumnPG(ctx, db)
+	if err != nil || version == "crdb_internal_mvcc_timestamp" {
+		return false, err
+	}
+	hasRows, err := pgTableHasRows(ctx, db, "messages")
+	return !hasRows, err
 }
 
 // ensureSchemaPG is EnsureSchema that also reports whether every optional
 // setup step succeeded. A step that failed, for example for lack of a
 // privilege, may succeed on a later push.
 func ensureSchemaPG(
-	ctx context.Context, db *sql.DB, schema string,
+	ctx context.Context, db *sql.DB, schema string, deferred *bool,
 ) (optional bool, err error) {
 	start := time.Now()
 	optional = true
@@ -1322,9 +1331,17 @@ func ensureSchemaPG(
 		time.Since(step).Round(time.Millisecond),
 	)
 	step = time.Now()
-	if err := createContentSearchIndexesPG(ctx, db); err != nil {
-		optional = false
-		log.Printf("pg schema: content search indexes unavailable, search will scan: %v", err)
+	if deferred != nil {
+		*deferred, err = deferContentIndexesPG(ctx, db)
+		if err != nil {
+			return false, err
+		}
+	}
+	if deferred == nil || !*deferred {
+		if err := createContentSearchIndexesPG(ctx, db); err != nil {
+			optional = false
+			log.Printf("pg schema: content search indexes unavailable, search will scan: %v", err)
+		}
 	}
 	log.Printf(
 		"pg schema: content search index step completed in %s",
@@ -1454,6 +1471,12 @@ func pgTrgmSchema(ctx context.Context, pg hostedQuerier) (string, error) {
 	return quoteIdentifier(schema)
 }
 
+var contentSearchIndexesPG = []struct{ name, expression string }{
+	{"idx_messages_content_trgm", "content"},
+	{"idx_messages_dialogue_trgm", "(COALESCE(dialogue_text, content))"},
+	{"idx_messages_thinking_trgm", "thinking_text"},
+}
+
 // createContentSearchIndexesPG accelerates content, dialogue, and thinking
 // substring searches. Callers decide whether unavailable pg_trgm is fatal.
 // The opclass is qualified because the extension can live outside search_path.
@@ -1470,11 +1493,7 @@ func createContentSearchIndexesPG(ctx context.Context, pg interface {
 		return err
 	}
 	// Disable the pending list so continuous ingest cannot grow it unbounded.
-	for _, index := range []struct{ name, expression string }{
-		{"idx_messages_content_trgm", "content"},
-		{"idx_messages_dialogue_trgm", "(COALESCE(dialogue_text, content))"},
-		{"idx_messages_thinking_trgm", "thinking_text"},
-	} {
+	for _, index := range contentSearchIndexesPG {
 		if _, err := pg.ExecContext(ctx, fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON messages USING gin (%s %s.gin_trgm_ops) WITH (fastupdate = off)`, index.name, index.expression, quotedExt)); err != nil {
 			return err
 		}

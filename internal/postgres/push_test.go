@@ -191,6 +191,11 @@ func (c *pushAliasRoutingConn) QueryContext(
 			columns: []string{"exists"},
 			values:  [][]driver.Value{{1}},
 		}, nil
+	case strings.Contains(normalized, "from pg_index i"):
+		return &pushAliasRoutingRows{
+			columns: []string{"indisvalid"},
+			values:  [][]driver.Value{{true}},
+		}, nil
 	case strings.Contains(normalized, "select exists ("):
 		return &pushAliasRoutingRows{
 			columns: []string{"exists"},
