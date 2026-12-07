@@ -76,12 +76,14 @@ export function isSkillInvocationMessage(m: Message): boolean {
  * rows on role "user" so analytics do not count them as assistant replies,
  * so the role alone cannot tell them apart.
  */
-export function isSystemBoundaryMessage(m: Message): boolean {
-  if (m.is_compact_boundary) return false;
-  if (!m.is_system) return false;
-  if (isSkillInvocationMessage(m)) return false;
+export function systemBoundarySubtype(m: Message): string | undefined {
+  if (m.is_compact_boundary || !m.is_system || isSkillInvocationMessage(m)) return undefined;
   const subtype = delegationSubtype(m);
-  return !!subtype && subtype !== "compact_boundary";
+  return subtype && subtype !== "compact_boundary" ? subtype : undefined;
+}
+
+export function isSystemBoundaryMessage(m: Message): boolean {
+  return systemBoundarySubtype(m) !== undefined;
 }
 
 /** Reports whether the message carries imported hook output. */

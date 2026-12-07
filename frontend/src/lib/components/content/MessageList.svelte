@@ -21,9 +21,8 @@
   import type { DbMessage as Message } from "../../api/generated/index.js";
   import { primaryOrdinal, type DisplayItem } from "../../utils/display-items.js";
   import {
-    delegationSubtype,
-    isSystemBoundaryMessage,
     isSystemMessage,
+    systemBoundarySubtype,
   } from "../../utils/messages.js";
   import { resolveMessageLayout } from "../../utils/message-layout.js";
   import { inSessionSearch, linkedOrdinal } from "../../stores/inSessionSearch.svelte.js";
@@ -1089,6 +1088,7 @@
       {#each virtualizer.instance?.getVirtualItems() ?? [] as row (row.key)}
         {@const item = itemAt(row.index)}
         {#if item}
+          {@const boundarySubtype = item.kind === "message" ? systemBoundarySubtype(item.message) : undefined}
           <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions (pointer shortcut for message selection; keyboard users select with j/k and the arrow keys, so a tab stop per message would add nothing) -->
           <div
             class="virtual-row"
@@ -1126,9 +1126,9 @@
               />
             {:else if item.message.is_compact_boundary}
               <CompactBoundaryDivider message={item.message} />
-            {:else if isSystemBoundaryMessage(item.message)}
+            {:else if boundarySubtype}
               <SystemBoundaryCard
-                subtype={delegationSubtype(item.message)!}
+                subtype={boundarySubtype}
                 content={item.message.content}
                 timestamp={item.message.timestamp}
                 ordinal={item.message.ordinal}
