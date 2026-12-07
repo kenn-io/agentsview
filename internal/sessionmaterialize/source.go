@@ -220,9 +220,9 @@ func readMirrorSource(ctx context.Context, root, remotePath, id string) (files [
 	return readLocalSource(ctx, root, name, id, maxSourceBytes)
 }
 
-// rootMachine returns the machine that owns a configured Claude root.
-func rootMachine(cfg config.Config, root string) string {
-	if machine := cfg.SourceMachines[parser.AgentClaude][root]; machine != "" {
+// rootMachine returns the machine that owns a configured root.
+func rootMachine(cfg config.Config, agent parser.AgentType, root string) string {
+	if machine := cfg.SourceMachines[agent][root]; machine != "" {
 		return machine
 	}
 	return cfg.LocalSessionMachine()
@@ -244,59 +244,56 @@ func isLocalSessionMachine(cfg config.Config, machine string) bool {
 	return machine == "" || machine == "local" || machine == cfg.LocalSessionMachine() || (cfg.LocalMachineName != "" && machine == cfg.LocalMachineName)
 }
 
-func configuredRoots(cfg config.Config, session *db.Session, agent parser.AgentType) []string {
-	var roots []string
-	for _, root := range slices.DeleteFunc(cfg.ResolveDirs(agent), func(root string) bool {
-		return strings.HasPrefix(root, "s3://")
-	}) {
-		machine := cfg.SourceMachines[agent][root]
-		if machine == "" {
-			machine = cfg.InstallationID
-		}
-		if machine == session.Machine || (session.Machine == cfg.LocalMachineName && machine == cfg.InstallationID) {
-			roots = append(roots, root)
-		}
-	}
-	return roots
-}
-
-func readConfiguredLocal(ctx context.Context, cfg config.Config, session *db.Session, stored, id string) ([]sourceFile, string, error) {
+// findLocalSource selects the session's transcript under the local roots its
+// machine owns, using the same ownership rules as ingestion, and returns the
+// directory reads must stay within.
+func findLocalSource(ctx context.Context, cfg config.Config, session *db.Session, agent parser.AgentType, stored string, match func(string) (bool, error)) (name, boundary string, err error) {
 	localMachine := cfg.LocalSessionMachine()
 	var roots []string
-	for _, root := range cfg.ResolveDirs(parser.AgentClaude) {
+	for _, root := range cfg.ResolveDirs(agent) {
 		if strings.HasPrefix(root, "s3://") {
 			continue
 		}
-		if machine := rootMachine(cfg, root); machine == session.Machine || (machine == localMachine && isLocalSessionMachine(cfg, session.Machine)) {
+		if machine := rootMachine(cfg, agent, root); machine == session.Machine || (machine == localMachine && isLocalSessionMachine(cfg, session.Machine)) {
 			roots = append(roots, root)
 		}
 	}
-	provider, ok := parser.NewProvider(parser.AgentClaude, parser.ProviderConfig{Roots: roots, Machine: localMachine, SourceMachines: cfg.SourceMachines[parser.AgentClaude]})
+	provider, ok := parser.NewProvider(agent, parser.ProviderConfig{Roots: roots, Machine: localMachine, SourceMachines: cfg.SourceMachines[agent]})
 	if !ok {
-		return nil, "", errors.New("native source provider unavailable")
+		return "", "", errors.New("native source provider unavailable")
 	}
-	name, err := uniqueLocalSource(ctx, provider, stored, id)
+	name, err = uniqueLocalSource(ctx, provider, stored, match)
 	if err != nil {
-		return nil, "", err
+		return "", "", err
 	}
 	// Preserve the configured-root boundary for sources inside it. External
 	// linked projects are confined to the provider-selected project instead.
-	boundary := filepath.Dir(name)
+	boundary = filepath.Dir(name)
 	for _, root := range roots {
 		if within(root, name) {
 			boundary = root
 			break
 		}
 	}
+	return name, boundary, nil
+}
+
+func readConfiguredLocal(ctx context.Context, cfg config.Config, session *db.Session, stored, id string) ([]sourceFile, string, error) {
+	name, boundary, err := findLocalSource(ctx, cfg, session, parser.AgentClaude, stored, func(name string) (bool, error) {
+		return filepath.Base(name) == id+".jsonl", nil
+	})
+	if err != nil {
+		return nil, "", err
+	}
 	files, err := readLocalSource(ctx, boundary, name, id, maxSourceBytes)
 	return files, name, err
 }
 
 // uniqueLocalSource keeps an archived path that still resolves exactly.
-// Otherwise it discovers id's transcript under the provider's roots;
+// Otherwise it discovers the transcript match accepts under the provider's roots;
 // incomplete discovery or a second physical file fails instead of guessing,
 // and aliases of one file, such as overlapping roots or symlinks, count once.
-func uniqueLocalSource(ctx context.Context, provider parser.Provider, stored, id string) (string, error) {
+func uniqueLocalSource(ctx context.Context, provider parser.Provider, stored string, match func(string) (bool, error)) (string, error) {
 	if ref, found, err := provider.FindSource(ctx, parser.FindSourceRequest{StoredFilePath: stored}); err != nil || found {
 		return ref.DisplayPath, err
 	}
@@ -304,28 +301,28 @@ func uniqueLocalSource(ctx context.Context, provider parser.Provider, stored, id
 	if !ok {
 		return "", errors.New("native source provider unavailable")
 	}
-	var match string
-	var matchInfo os.FileInfo
+	var found string
+	var foundInfo os.FileInfo
 	err := discoverer.DiscoverEach(ctx, func(ref parser.SourceRef) error {
 		name := filepath.Clean(ref.DisplayPath)
-		if filepath.Base(name) != id+".jsonl" {
-			return nil
+		if ok, err := match(name); err != nil || !ok {
+			return err
 		}
 		info, err := os.Stat(name)
 		if err != nil {
 			return err
 		}
-		if matchInfo == nil {
-			match, matchInfo = name, info
-		} else if !os.SameFile(matchInfo, info) {
-			return fmt.Errorf("ambiguous native transcript: %s and %s", match, name)
+		if foundInfo == nil {
+			found, foundInfo = name, info
+		} else if !os.SameFile(foundInfo, info) {
+			return fmt.Errorf("ambiguous native transcript: %s and %s", found, name)
 		}
 		return nil
 	})
-	if err == nil && matchInfo == nil {
+	if err == nil && foundInfo == nil {
 		err = errSourceUnavailable
 	}
-	return match, err
+	return found, err
 }
 
 func within(root, name string) bool {
@@ -451,7 +448,7 @@ func readS3Source(ctx context.Context, cfg config.Config, machine, uri, id strin
 		}
 		m := parser.S3MachineFromRoot(root, parser.AgentClaude)
 		if m == "" {
-			m = rootMachine(cfg, root)
+			m = rootMachine(cfg, parser.AgentClaude, root)
 		}
 		return m == machine && path.Clean(rel) == rel && scan.Keep(rel, strings.Split(rel, "/"))
 	})

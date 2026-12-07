@@ -2,7 +2,9 @@ package sessionmaterialize
 
 import (
 	"bytes"
+	"cmp"
 	"context"
+	"crypto/sha256"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -79,7 +81,14 @@ func materializePi(ctx context.Context, cfg config.Config, session *db.Session, 
 	if err != nil {
 		return Result{}, err
 	}
-	dest, err := piDestination(cwd, filepath.Base(name))
+	basename := filepath.Base(name)
+	if !strings.HasSuffix(basename, "_"+id+".jsonl") {
+		if strings.Trim(id, ".") != id || !filepath.IsLocal(id+".jsonl") {
+			return Result{}, errors.New("native Pi session identity cannot be used as a filename")
+		}
+		basename = id + ".jsonl"
+	}
+	dest, err := piDestination(ctx, cwd, basename)
 	if err != nil {
 		return Result{}, err
 	}
@@ -95,60 +104,23 @@ func materializePi(ctx context.Context, cfg config.Config, session *db.Session, 
 }
 
 func findPiSource(ctx context.Context, cfg config.Config, session *db.Session, stored, id string) (string, []byte, error) {
-	roots := configuredRoots(cfg, session, parser.AgentPi)
-	provider, ok := parser.NewProvider(parser.AgentPi, parser.ProviderConfig{Roots: roots, Machine: cfg.InstallationID, SourceMachines: cfg.SourceMachines[parser.AgentPi]})
-	if !ok {
-		return "", nil, errors.New("pi source provider unavailable")
-	}
-	if ref, found, err := provider.FindSource(ctx, parser.FindSourceRequest{StoredFilePath: stored}); err != nil {
-		return "", nil, err
-	} else if found {
-		for _, root := range roots {
-			if within(root, ref.DisplayPath) {
-				if data, err := readPiFile(ctx, root, ref.DisplayPath, id); err == nil {
-					return ref.DisplayPath, data, nil
-				}
-			}
+	name, boundary, err := findLocalSource(ctx, cfg, session, parser.AgentPi, stored, func(name string) (bool, error) {
+		if !strings.HasSuffix(name, ".jsonl") {
+			return false, nil
 		}
-	}
-	discoverer, ok := provider.(parser.StreamingDiscoverer)
-	if !ok {
-		return "", nil, errors.New("pi source discovery unavailable")
-	}
-	var name string
-	var data []byte
-	var foundInfo os.FileInfo
-	err := discoverer.DiscoverEach(ctx, func(ref parser.SourceRef) error {
-		for _, root := range roots {
-			if !within(root, ref.DisplayPath) {
-				continue
-			}
-			candidate, err := readPiFile(ctx, root, ref.DisplayPath, id)
-			if err != nil {
-				if ctx.Err() != nil {
-					return ctx.Err()
-				}
-				continue
-			}
-			info, err := os.Stat(ref.DisplayPath)
-			if err != nil {
-				return err
-			}
-			if foundInfo != nil && !os.SameFile(foundInfo, info) {
-				return errors.New("ambiguous native Pi transcript")
-			}
-			name, data, foundInfo = ref.DisplayPath, candidate, info
-			break
+		data, _, err := readFile(ctx, name, maxSourceBytes)
+		if err != nil {
+			// Unreadable candidates cannot be this session; only cancellation stops discovery.
+			return false, ctx.Err()
 		}
-		return nil
+		_, err = relocatePiHeader(data, id, filepath.Base(name), "")
+		return err == nil, nil
 	})
 	if err != nil {
 		return "", nil, err
 	}
-	if foundInfo == nil {
-		return "", nil, errors.New("native Pi transcript is unavailable from configured sources")
-	}
-	return name, data, nil
+	data, err := readPiFile(ctx, boundary, name, id)
+	return name, data, err
 }
 
 func readPiFile(ctx context.Context, root, name, id string) ([]byte, error) {
@@ -172,113 +144,179 @@ func readPiFile(ctx context.Context, root, name, id string) ([]byte, error) {
 	return data, nil
 }
 
-// relocatePiHeader changes only the cwd value, keeping the rest of the JSONL byte-for-byte.
+type piHeaderEdit struct {
+	start, end int
+	text       []byte
+}
+
+// relocatePiHeader checks that data's header belongs to native session id.
+// With a cwd it rewrites only the header's cwd value and an id that is
+// missing, empty, or not a string, keeping every other byte.
 func relocatePiHeader(data []byte, id, basename, cwd string) ([]byte, error) {
 	if data == nil {
 		return nil, errors.New("invalid Pi session header")
 	}
-	line, _, ok := bytes.Cut(data, []byte{'\n'})
-	if !ok {
-		line = data
+	// Discovery and parsing skip whitespace-only lines before the header.
+	offset := 0
+	var line []byte
+	for {
+		next, _, found := bytes.Cut(data[offset:], []byte{'\n'})
+		if len(bytes.TrimSpace(next)) != 0 {
+			line = next
+			break
+		}
+		if !found {
+			return nil, errors.New("invalid Pi session header")
+		}
+		offset += len(next) + 1
 	}
-	if len(line) == 0 {
+	opts := []jsontext.Options{jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true)}
+	if !jsontext.Value(line).IsValid(opts...) {
 		return nil, errors.New("invalid Pi session header")
 	}
-	if cwd != "" && bytes.Count(line, []byte(`"cwd"`)) != 1 {
-		return nil, errors.New("pi session header requires one cwd")
-	}
-	var header struct {
-		Type string `json:"type"`
-		ID   string `json:"id"`
-	}
-	if err := json.Unmarshal(line, &header); err != nil || header.Type != "session" {
+	decoder := jsontext.NewDecoder(bytes.NewReader(line), opts...)
+	if tok, err := decoder.ReadToken(); err != nil || tok.Kind() != '{' {
 		return nil, errors.New("invalid Pi session header")
 	}
-	if (header.ID != "" && header.ID != id) || (header.ID == "" && strings.TrimSuffix(basename, ".jsonl") != id) {
-		return nil, errors.New("pi session identity differs")
-	}
-	if cwd == "" {
-		return data, nil
-	}
-	decoder := jsontext.NewDecoder(bytes.NewReader(line))
-	if _, err := decoder.ReadToken(); err != nil {
-		return nil, err
-	}
-	start, end, count := -1, -1, 0
+	var typ, headerID string
+	cwdStart, cwdEnd, cwds := -1, -1, 0
+	idStart, idEnd, ids := -1, -1, 0
 	for decoder.PeekKind() != '}' {
 		key, err := decoder.ReadToken()
 		if err != nil {
 			return nil, err
 		}
-		keyName := key.String()
-		offset := int(decoder.InputOffset())
-		if _, err := decoder.ReadValue(); err != nil {
+		name := key.String() // ReadValue voids key.
+		value, err := decoder.ReadValue()
+		if err != nil {
 			return nil, err
 		}
-		if keyName == "cwd" {
-			count++
-			colon := bytes.IndexByte(line[offset:], ':')
-			if colon < 0 {
-				return nil, errors.New("invalid Pi session header")
-			}
-			start = offset + colon + 1
-			for start < len(line) && (line[start] == ' ' || line[start] == '\t' || line[start] == '\r') {
-				start++
-			}
-			end = int(decoder.InputOffset())
+		end := int(decoder.InputOffset())
+		switch name {
+		case "type":
+			typ = ""
+			_ = json.Unmarshal(value, &typ, opts[1])
+		case "cwd":
+			cwds++
+			cwdStart, cwdEnd = end-len(value), end
+		case "id":
+			ids++
+			idStart, idEnd = end-len(value), end
+			// Like the parser, a non-string id leaves the filename identity.
+			headerID = ""
+			_ = json.Unmarshal(value, &headerID, opts[1])
 		}
 	}
-	if count != 1 {
+	if typ != "session" {
+		return nil, errors.New("invalid Pi session header")
+	}
+	if ids > 1 {
+		return nil, errors.New("pi session header has more than one id")
+	}
+	if (headerID != "" && headerID != id) || (headerID == "" && strings.TrimSuffix(basename, ".jsonl") != id) {
+		return nil, errors.New("pi session identity differs")
+	}
+	if cwd == "" {
+		return data, nil
+	}
+	if cwds != 1 {
 		return nil, errors.New("pi session header requires one cwd")
 	}
-	encoded, err := json.Marshal(cwd)
+	encodedCwd, err := json.Marshal(cwd)
 	if err != nil {
 		return nil, err
 	}
-	result := make([]byte, 0, len(data)+len(encoded)-(end-start))
-	result = append(result, data[:start]...)
-	result = append(result, encoded...)
-	result = append(result, data[end:]...)
-	return result, nil
+	edits := []piHeaderEdit{{cwdStart, cwdEnd, encodedCwd}}
+	if headerID == "" {
+		encodedID, err := json.Marshal(id)
+		if err != nil {
+			return nil, err
+		}
+		if idStart < 0 {
+			edits = append(edits, piHeaderEdit{cwdEnd, cwdEnd, slices.Concat([]byte(`,"id":`), encodedID)})
+		} else {
+			edits = append(edits, piHeaderEdit{idStart, idEnd, encodedID})
+		}
+	}
+	slices.SortFunc(edits, func(a, b piHeaderEdit) int { return a.start - b.start })
+	result := make([]byte, 0, len(data)+len(encodedCwd)+len(id)+8)
+	pos := 0
+	for _, edit := range edits {
+		result = append(result, data[pos:offset+edit.start]...)
+		result = append(result, edit.text...)
+		pos = offset + edit.end
+	}
+	return append(result, data[pos:]...), nil
 }
 
-func piDestination(cwd, basename string) (string, error) {
+func piDestination(ctx context.Context, cwd, basename string) (string, error) {
 	if basename == "." || basename == "" || filepath.Base(basename) != basename {
 		return "", errors.New("invalid Pi source filename")
 	}
-	dir := os.Getenv("PI_CODING_AGENT_SESSION_DIR")
-	if dir != "" {
-		expanded, err := pathutil.ExpandHome(dir)
-		if err != nil {
-			return "", err
-		}
-		dir, err = filepath.Abs(expanded)
-		if err != nil {
-			return "", err
-		}
-	} else {
-		dir = os.Getenv("PI_CODING_AGENT_DIR")
-		if dir == "" {
-			home, err := os.UserHomeDir()
-			if err != nil {
-				return "", err
-			}
-			dir = filepath.Join(home, ".pi", "agent")
-		}
-		expanded, err := pathutil.ExpandHome(dir)
-		if err != nil {
-			return "", err
-		}
-		dir, err = filepath.Abs(expanded)
-		if err != nil {
-			return "", err
-		}
-		encoded := cwd
-		if strings.HasPrefix(encoded, "/") || strings.HasPrefix(encoded, `\`) {
-			encoded = encoded[1:]
-		}
-		encoded = strings.NewReplacer("/", "-", `\`, "-", ":", "-").Replace(encoded)
-		dir = filepath.Join(dir, "sessions", "--"+encoded+"--")
+	agentDir, err := piResolveDir(cwd, cmp.Or(os.Getenv("PI_CODING_AGENT_DIR"), filepath.Join("~", ".pi", "agent")))
+	if err != nil {
+		return "", err
 	}
-	return filepath.Join(dir, basename), nil
+	dir := os.Getenv("PI_CODING_AGENT_SESSION_DIR")
+	if dir == "" {
+		if dir, err = piSettingsSessionDir(ctx, agentDir, cwd); err != nil {
+			return "", err
+		}
+	}
+	if dir != "" {
+		if dir, err = piResolveDir(cwd, dir); err != nil {
+			return "", err
+		}
+		return filepath.Join(dir, basename), nil
+	}
+	encoded := cwd
+	if strings.HasPrefix(encoded, "/") || strings.HasPrefix(encoded, `\`) {
+		encoded = encoded[1:]
+	}
+	encoded = strings.NewReplacer("/", "-", `\`, "-", ":", "-").Replace(encoded)
+	component := "--" + encoded + "--"
+	if len(component) > 255 {
+		// Filesystems cap a name at 255 bytes; Pi's all-sessions list still finds it.
+		hash := sha256.Sum256([]byte(cwd))
+		component = fmt.Sprintf("--%x--", hash[:16])
+	}
+	return filepath.Join(agentDir, "sessions", component, basename), nil
+}
+
+// piSettingsSessionDir returns Pi's sessionDir setting; project settings
+// override global ones, as Pi merges them.
+func piSettingsSessionDir(ctx context.Context, agentDir, cwd string) (string, error) {
+	var configured string
+	for _, name := range []string{filepath.Join(agentDir, "settings.json"), filepath.Join(cwd, ".pi", "settings.json")} {
+		data, _, err := readFile(ctx, name, 8<<20)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return "", fmt.Errorf("read Pi settings: %w", err)
+		}
+		var settings map[string]jsontext.Value
+		if err := json.Unmarshal(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf")), &settings, jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true)); err != nil {
+			continue // Pi ignores unreadable settings files.
+		}
+		if value, ok := settings["sessionDir"]; ok {
+			configured = ""
+			if err := json.Unmarshal(value, &configured, jsontext.AllowInvalidUTF8(true)); err != nil {
+				return "", errors.New("native Pi settings sessionDir must be a string")
+			}
+		}
+	}
+	return configured, nil
+}
+
+// piResolveDir resolves a Pi directory as Pi does when launched in cwd.
+func piResolveDir(cwd, dir string) (string, error) {
+	expanded, err := pathutil.ExpandHome(dir)
+	if err != nil {
+		return "", err
+	}
+	if !filepath.IsAbs(expanded) {
+		expanded = filepath.Join(cwd, expanded)
+	}
+	return filepath.Clean(expanded), nil
 }

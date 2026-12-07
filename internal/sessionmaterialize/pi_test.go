@@ -1,9 +1,12 @@
 package sessionmaterialize
 
 import (
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -86,9 +89,13 @@ func TestPiSourceFallbackAndIdentity(t *testing.T) {
 func TestPiHeaderIdentityAndDestination(t *testing.T) {
 	for _, tc := range []struct{ header, id, basename, want string }{
 		{`{"type":"session","id":"other","cwd":"/old"}`, "id", "id.jsonl", "identity"},
+		{`{"type":"session","cwd":"/old"}`, "id", "time_id.jsonl", "identity"},
 		{`{"type":"session","id":"id","cwd":"/a","cwd":"/b"}`, "id", "id.jsonl", "one cwd"},
+		{`{"type":"session","id":"id","c\u0077d":"/a","cwd":"/b"}`, "id", "id.jsonl", "one cwd"},
 		{`{"type":"session","id":"id"}`, "id", "id.jsonl", "one cwd"},
+		{`{"type":"session","id":"id","id":"id","cwd":"/old"}`, "id", "id.jsonl", "more than one id"},
 		{`{"type":"message","id":"id","cwd":"/old"}`, "id", "id.jsonl", "header"},
+		{"\n \n", "id", "id.jsonl", "header"},
 	} {
 		t.Run(tc.want+tc.header, func(t *testing.T) {
 			_, err := relocatePiHeader([]byte(tc.header), tc.id, tc.basename, "/new")
@@ -99,9 +106,117 @@ func TestPiHeaderIdentityAndDestination(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("PI_CODING_AGENT_DIR", home)
 	cwd := filepath.Join(string(filepath.Separator), "work", "project")
-	dest, err := piDestination(cwd, "file.jsonl")
+	dest, err := piDestination(t.Context(), cwd, "file.jsonl")
 	require.NoError(t, err)
 	assert.Equal(t, filepath.Join(home, "sessions", "--work-project--", "file.jsonl"), dest)
+}
+
+func TestRelocatePiHeaderRewritesOnlyCwdAndID(t *testing.T) {
+	const rest = "\n" + `{"type":"message","id":"m","cwd":"/old"}` + "\n"
+	for _, tc := range []struct{ name, header, basename, want string }{
+		{"leading blank lines", "\n \t\r\n" + `{"type":"session","id":"id","cwd":"/old"}`, "x.jsonl", "\n \t\r\n" + `{"type":"session","id":"id","cwd":"/new"}`},
+		{"title named cwd", `{"type":"session","title":"cwd","id":"id","cwd" : "/old"}`, "x.jsonl", `{"type":"session","title":"cwd","id":"id","cwd" : "/new"}`},
+		{"missing id", `{"type":"session", "cwd":"/old", "v":3}`, "id.jsonl", `{"type":"session", "cwd":"/new","id":"id", "v":3}`},
+		{"null id before cwd", `{"id": null,"type":"session","cwd":"/old"}`, "id.jsonl", `{"id": "id","type":"session","cwd":"/new"}`},
+		{"empty id", `{"type":"session","cwd":"/old","id":""}`, "id.jsonl", `{"type":"session","cwd":"/new","id":"id"}`},
+		{"numeric id", `{"type":"session","cwd":"/old","id":7}`, "id.jsonl", `{"type":"session","cwd":"/new","id":"id"}`},
+		{"boolean id", `{"type":"session","cwd":"/old","id":true}`, "id.jsonl", `{"type":"session","cwd":"/new","id":"id"}`},
+		{"object id", `{"type":"session","cwd":"/old","id":{"a":[1]}}`, "id.jsonl", `{"type":"session","cwd":"/new","id":"id"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := relocatePiHeader([]byte(tc.header+rest), "id", tc.basename, "/new")
+			require.NoError(t, err)
+			assert.Equal(t, tc.want+rest, string(got))
+		})
+	}
+}
+
+func TestPiDestinationDirectories(t *testing.T) {
+	cwd, agent, env := t.TempDir(), t.TempDir(), t.TempDir()
+	t.Setenv("PI_CODING_AGENT_DIR", agent)
+	t.Setenv("PI_CODING_AGENT_SESSION_DIR", "")
+	long := filepath.Join(string(filepath.Separator), strings.Repeat("d", 200), strings.Repeat("e", 100))
+	dest, err := piDestination(t.Context(), long, "f.jsonl")
+	require.NoError(t, err)
+	sum := sha256.Sum256([]byte(long))
+	assert.Equal(t, filepath.Join(agent, "sessions", fmt.Sprintf("--%x--", sum[:16]), "f.jsonl"), dest)
+
+	require.NoError(t, os.WriteFile(filepath.Join(agent, "settings.json"), []byte(`{"sessionDir":"global"}`), 0o600))
+	dest, err = piDestination(t.Context(), cwd, "f.jsonl")
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(cwd, "global", "f.jsonl"), dest, "global setting resolves from the checkout")
+	project := filepath.Join(t.TempDir(), "project-sessions")
+	require.NoError(t, os.MkdirAll(filepath.Join(cwd, ".pi"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(cwd, ".pi", "settings.json"), []byte(`{"sessionDir":`+string(mustJSON(t, project))+`}`), 0o600))
+	dest, err = piDestination(t.Context(), cwd, "f.jsonl")
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(project, "f.jsonl"), dest, "project setting overrides global")
+	t.Setenv("PI_CODING_AGENT_SESSION_DIR", env)
+	dest, err = piDestination(t.Context(), cwd, "f.jsonl")
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(env, "f.jsonl"), dest, "environment overrides settings")
+}
+
+func TestMaterializePiLocalOwnership(t *testing.T) {
+	for _, tc := range []struct{ name, rootOwner, sessionMachine, wantErr string }{
+		{name: "reporting machine owns unlabeled root", sessionMachine: "reported"},
+		{name: "local alias", sessionMachine: "local"},
+		{name: "machine name alias", sessionMachine: "laptop"},
+		{name: "peer root needs exact owner", rootOwner: "peer", sessionMachine: "laptop", wantErr: "unavailable"},
+		{name: "peer root exact owner", rootOwner: "peer", sessionMachine: "peer"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			t.Setenv("PI_CODING_AGENT_SESSION_DIR", t.TempDir())
+			cfg := config.Config{InstallationID: "install", ReportingMachineID: "reported", LocalMachineName: "laptop", AgentDirs: map[parser.AgentType][]string{parser.AgentPi: {root}}}
+			if tc.rootOwner != "" {
+				cfg.SourceMachines = map[parser.AgentType]map[string]string{parser.AgentPi: {root: tc.rootOwner}}
+			}
+			name := writePiSession(t, filepath.Join(root, "--proj--", "time_own.jsonl"), "own")
+			s := &db.Session{ID: "pi:own", Agent: "pi", Machine: tc.sessionMachine, FilePath: &name}
+			_, err := Materialize(t.Context(), cfg, nil, s, t.TempDir())
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}
+
+func TestMaterializePiLinkedProjectAndSubagents(t *testing.T) {
+	root, outside, dest, cwd := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
+	t.Setenv("PI_CODING_AGENT_SESSION_DIR", dest)
+	cfg := config.Config{InstallationID: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentPi: {root}}}
+	writePiSession(t, filepath.Join(outside, "time_linked.jsonl"), "linked")
+	if err := os.Symlink(outside, filepath.Join(root, "--proj--")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	linked := filepath.Join(root, "--proj--", "time_linked.jsonl")
+	stale := filepath.Join(root, "gone.jsonl")
+	for _, stored := range []string{linked, stale} {
+		s := &db.Session{ID: "pi:linked", Agent: "pi", Machine: "local", FilePath: &stored}
+		result, err := Materialize(t.Context(), cfg, nil, s, cwd)
+		require.NoError(t, err, stored)
+		assert.Equal(t, linked, result.Source)
+		assert.Equal(t, []string{filepath.Join(dest, "time_linked.jsonl")}, result.Paths)
+	}
+
+	for _, child := range []string{"child-a", "child-b"} {
+		name := writePiSession(t, filepath.Join(root, "--proj--", "time_linked", child+"-run", "run-0", "session.jsonl"), child)
+		s := &db.Session{ID: "pi:" + child, Agent: "pi", Machine: "local", FilePath: &name}
+		result, err := Materialize(t.Context(), cfg, nil, s, cwd)
+		require.NoError(t, err, child)
+		assert.Equal(t, "installed", result.Status)
+		assert.Equal(t, []string{filepath.Join(dest, child+".jsonl")}, result.Paths)
+	}
+}
+
+func writePiSession(t *testing.T, name, id string) string {
+	t.Helper()
+	require.NoError(t, os.MkdirAll(filepath.Dir(name), 0o700))
+	require.NoError(t, os.WriteFile(name, []byte(`{"type":"session","id":"`+id+`","cwd":"/old"}`+"\n"), 0o600))
+	return name
 }
 
 func mustJSON(t *testing.T, value string) []byte {
