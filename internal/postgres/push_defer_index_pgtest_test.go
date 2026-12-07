@@ -269,7 +269,7 @@ func TestPushDeferredIndexesUnavailableExtension(t *testing.T) {
 				require.NoError(t, err)
 			}
 			_, err := s.Push(t.Context(), false, nil)
-			if tc.tag == "CREATE EXTENSION" && tc.code == "58P01" {
+			if tc.tag == "CREATE EXTENSION" && (tc.code == "58P01" || tc.code == "0A000") {
 				require.NoError(t, err)
 			} else {
 				require.ErrorContains(t, err, "building content search indexes")

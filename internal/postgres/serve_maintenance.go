@@ -583,7 +583,7 @@ var errPGTrgmUnavailable = errors.New("pg_trgm extension unavailable")
 
 func createContentSearchIndexesConcurrentPG(ctx context.Context, conn *sql.Conn, schema, quotedSchema string) error {
 	if _, err := conn.ExecContext(ctx, `CREATE EXTENSION IF NOT EXISTS pg_trgm`); err != nil {
-		if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.Code == "58P01" {
+		if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && (pgErr.Code == "58P01" || pgErr.Code == "0A000") {
 			return errors.Join(errPGTrgmUnavailable, err)
 		}
 		return err
