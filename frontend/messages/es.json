@@ -2254,7 +2254,7 @@
   "settings_remote_security_warning": "Advertencia: las conexiones remotas usan HTTP sin cifrar. Usa un túnel seguro (Tailscale, un túnel SSH o un proxy inverso con TLS) para proteger tus datos en tránsito.",
   "settings_remote_auth_token": "Token de autenticación",
   "settings_remote_copied": "Copiado",
-  "settings_remote_copy_token": "Copiar token de autenticación",
+  "settings_remote_copy_token": "Copiar token de autenticación: {token}",
   "settings_remote_server": "Servidor",
   "settings_remote_listening_all": "Escuchando en todas las interfaces (puerto {port}). Conéctate usando la dirección IP o el nombre de host de tu equipo.",
   "settings_remote_remote_connection": "Conexión remota",

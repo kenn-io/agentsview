@@ -2239,7 +2239,7 @@
   "settings_remote_security_warning": "Xəbərdarlıq: Uzaq əlaqələr şifrələnməmiş HTTP-dən istifadə edir. Ötürülən məlumatlarınızı qorumaq üçün təhlükəsiz tuneldən (Tailscale, SSH tuneli və ya TLS ilə əks proksi) istifadə edin.",
   "settings_remote_auth_token": "Kimliyi təsdiqləmə tokeni",
   "settings_remote_copied": "Kopyalandı",
-  "settings_remote_copy_token": "Autentifikasiya tokenini kopyala",
+  "settings_remote_copy_token": "Autentifikasiya tokenini kopyala: {token}",
   "settings_remote_server": "Server",
   "settings_remote_listening_all": "Bütün interfeyslərdə dinlənilir (port {port}). Kompüterinizin IP ünvanından və ya şəbəkə adından istifadə edərək qoşulun.",
   "settings_remote_remote_connection": "Uzaq əlaqə",

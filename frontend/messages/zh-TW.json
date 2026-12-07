@@ -2150,7 +2150,7 @@
   "settings_remote_security_warning": "警告：遠端連線使用未加密的 HTTP。請使用安全隧道（Tailscale、SSH 隧道或帶 TLS 的反向代理）以保護傳輸中的資料。",
   "settings_remote_auth_token": "認證 token",
   "settings_remote_copied": "已複製",
-  "settings_remote_copy_token": "複製驗證權杖",
+  "settings_remote_copy_token": "複製驗證權杖: {token}",
   "settings_remote_server": "伺服器",
   "settings_remote_listening_all": "正在所有網路介面上監聽（埠 {port}）。請使用本機 IP 地址或主機名連線。",
   "settings_remote_remote_connection": "遠端連線",

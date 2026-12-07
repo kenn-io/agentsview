@@ -62,14 +62,20 @@ describe("RemoteSettings", () => {
       .fn()
       .mockResolvedValueOnce(undefined)
       .mockRejectedValueOnce(new Error("denied"));
+    const clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, "clipboard");
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
-    const { getByRole } = render(RemoteSettings);
-    const button = getByRole("button", { name: "Copy auth token" });
-    await fireEvent.click(button);
-    await waitFor(() => expect(getByRole("status").textContent).toBe("Copied"));
-    expect(writeText).toHaveBeenCalledWith("example-token");
-    await fireEvent.click(button);
-    await waitFor(() => expect(getByRole("status").textContent).toBe("Couldn't copy"));
+    try {
+      const { getByRole } = render(RemoteSettings);
+      const button = getByRole("button", { name: "Copy auth token: example-token" });
+      await fireEvent.click(button);
+      await waitFor(() => expect(getByRole("status").textContent).toBe("Copied"));
+      expect(writeText).toHaveBeenCalledWith("example-token");
+      await fireEvent.click(button);
+      await waitFor(() => expect(getByRole("status").textContent).toBe("Couldn't copy"));
+    } finally {
+      if (clipboardDescriptor) Object.defineProperty(navigator, "clipboard", clipboardDescriptor);
+      else Reflect.deleteProperty(navigator, "clipboard");
+    }
   });
 
   it("shows the auth notice without a restart button", () => {

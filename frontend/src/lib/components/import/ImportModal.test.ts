@@ -113,6 +113,30 @@ it("shows setup instructions when disconnected", async () => {
   expect(screen.getByText(m.import_sync_setup_load({ url: "chrome://extensions" }))).toBeTruthy();
 });
 
+it("copies the Chrome setup command and reports a failed copy", async () => {
+  chromeStatus.mockResolvedValue({ connected: false });
+  const clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  const writeText = vi
+    .fn()
+    .mockResolvedValueOnce(undefined)
+    .mockRejectedValueOnce(new Error("denied"));
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  try {
+    render(ImportModal, props());
+    await waitFor(() => expect(screen.getByText("Not connected")).toBeTruthy());
+    const command = screen.getByRole("button", {
+      name: "Copy command: agentsview source chrome setup",
+    });
+    await fireEvent.click(command);
+    expect(writeText).toHaveBeenCalledWith("agentsview source chrome setup");
+    await fireEvent.click(command);
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Couldn't copy"));
+  } finally {
+    if (clipboardDescriptor) Object.defineProperty(navigator, "clipboard", clipboardDescriptor);
+    else Reflect.deleteProperty(navigator, "clipboard");
+  }
+});
+
 it("syncs ChatGPT through Chrome above the ZIP upload and opens ChatGPT sign-in after auth failure", async () => {
   syncBrowser.mockRejectedValueOnce(
     new ApiError(0, "Server auth text", "browser_sync_auth_required"),

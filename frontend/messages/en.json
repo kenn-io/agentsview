@@ -2250,7 +2250,7 @@
   "settings_remote_security_warning": "Warning: Remote connections use unencrypted HTTP. Use a secure tunnel (Tailscale, SSH tunnel, or a reverse proxy with TLS) to protect your data in transit.",
   "settings_remote_auth_token": "Auth token",
   "settings_remote_copied": "Copied",
-  "settings_remote_copy_token": "Copy auth token",
+  "settings_remote_copy_token": "Copy auth token: {token}",
   "settings_remote_server": "Server",
   "settings_remote_listening_all": "Listening on all interfaces (port {port}). Connect using your machine's IP address or hostname.",
   "settings_remote_remote_connection": "Remote connection",

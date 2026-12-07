@@ -2150,7 +2150,7 @@
   "settings_remote_security_warning": "警告：远程连接使用未加密的 HTTP。请使用安全隧道（Tailscale、SSH 隧道或带 TLS 的反向代理）以保护传输中的数据。",
   "settings_remote_auth_token": "鉴权令牌",
   "settings_remote_copied": "已复制",
-  "settings_remote_copy_token": "复制身份验证令牌",
+  "settings_remote_copy_token": "复制身份验证令牌: {token}",
   "settings_remote_server": "服务器",
   "settings_remote_listening_all": "正在所有网络接口上监听（端口 {port}）。请使用本机 IP 地址或主机名连接。",
   "settings_remote_remote_connection": "远程连接",

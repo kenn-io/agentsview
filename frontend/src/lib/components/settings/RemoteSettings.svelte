@@ -139,7 +139,7 @@
 
         <div class="setting-row">
           <span class="setting-label">{m.settings_remote_auth_token()}</span>
-          <CopyValue value={settings.authToken} label={m.settings_remote_auth_token()} ariaLabel={m.settings_remote_copy_token()} copiedLabel={m.settings_remote_copied()} failedLabel={m.common_copy_failed()} />
+          <CopyValue value={settings.authToken} label={m.settings_remote_auth_token()} ariaLabel={m.settings_remote_copy_token({ token: settings.authToken })} copiedLabel={m.settings_remote_copied()} failedLabel={m.common_copy_failed()} />
         </div>
 
         <div class="setting-row">
