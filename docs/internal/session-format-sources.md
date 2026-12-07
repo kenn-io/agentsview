@@ -890,23 +890,47 @@ fixtures retain this field; missing identities remain source-local.
   `TestCodexFidelityAppendMatchesFullParse`, and
   `TestCodexTranscriptFidelityUpgradeReparsesInPlace`.
 
-- **Unmirrored usage records:** The parser counts `token_usage_record` and skips
-  the next `token_count` in the same turn when its per-response counters match
-  and its cumulative total equals the record's
-  `thread_token_usage.total_tokens`. A larger total means a separate response,
-  so both count. A record without a thread total falls back to the previous
-  `token_count`: the cumulative total may grow by no more than the records
-  counted since then. With neither total, matching counters are a mirror. The
-  parser skips an unchanged `token_count` repeat and leaves a pending record
-  in place. Repeated records use the counters and `response_id` when present,
-  so distinct responses with equal counters can still count. The parser stores
+- **Unmirrored usage records (rechecked 2026-12-06 at
+  `57a86aa4a619b4df16421777106c529f88d16776`):** The parser counts
+  `token_usage_record` and skips the next `token_count` in the same turn when
+  its per-response counters match and its cumulative total fits the records
+  counted since the previous `token_count` (growth at most the sum of counted
+  records since that `token_count`). Before the first `token_count` in a file
+  (such as a fresh session, fork, or revert page), the record's
+  `thread_token_usage.total_tokens` bounds the mirror
+  (`total_token_usage <= thread_token_usage`). A larger total means a separate
+  response, so both count. The parser does not read `history_base` ancestors,
+  so on a revert page or referenced fork that starts after a compaction, a
+  separate count-only response whose counters equal an unmirrored record's
+  before the page's first `token_count` counts once. Checking the
+  `token_count` delta first keeps matching mirrors after foreground remote
+  compaction, where
+  [compact_remote_v2.rs](https://github.com/openai/codex/blob/57a86aa4a619b4df16421777106c529f88d16776/codex-rs/core/src/compact_remote_v2.rs#L534-L543)
+  calls `record_observed_response_completed` (advancing
+  `thread_token_usage`) without calling `update_token_usage_info`, and
+  [recompute_token_usage](https://github.com/openai/codex/blob/57a86aa4a619b4df16421777106c529f88d16776/codex-rs/core/src/session/mod.rs#L6364-L6407)
+  later emits a zero-counter `token_count` with the unchanged cumulative
+  total; it also handles resumed legacy sessions whose `thread_token_usage`
+  starts at zero behind `total_token_usage`
+  ([session.rs](https://github.com/openai/codex/blob/57a86aa4a619b4df16421777106c529f88d16776/codex-rs/core/src/state/session.rs#L279-L285)).
+  With neither total, matching counters are a mirror. The parser skips an
+  unchanged `token_count` repeat and leaves a pending record in place.
+  Repeated records use the counters and `response_id` when present, so
+  distinct responses with equal counters can still count. The parser stores
   `reasoning_output_tokens` separately. `output_tokens` already includes those
-  tokens, so billing counts them once. Checkpoint version 9 retains this state
+  tokens, so billing counts them once. A `compacted` record removes an
+  unmirrored compaction record's tokens from the pending `token_count` delta
+  budget so missing `recompute_token_usage` snapshots cannot inflate mirror
+  limits, and suppressed fork-replay usage records, `compacted` lines, and
+  `token_count` events seed the cumulative baseline for the child's first turn
+  without affecting dedup keys. Checkpoint version 10 retains this state
   across appends. Data version 201 reparses Codex, TraeX, Augure Code, and
-  Open Interpreter. `TestCodexTokenUsageRecordAndMirror` covers mirrored,
-  unmirrored, and repeated usage records.
-  `TestCodexRecordMirrorUsesRecordThreadTotal` covers a first record and a
-  thread total that includes history the file does not contain.
+  Open Interpreter. Data version 209 reparses Codex-family sessions whose
+  transcripts contain `token_usage_record` in place.
+  `TestCodexTokenUsageRecordAndMirror`,
+  `TestCodexRecordMirrorUsesRecordThreadTotal`,
+  `TestCodexRecordMirrorAfterCompactionCountsEachResponseOnce`, and
+  `TestCodexPostCompactionIncrementalMatchesFullParse` cover these cases.
 
 - **Archived shell argv:** Older Codex shell calls record `command` as an
   argument array, including `bash -lc` scripts. Commit links read these arrays
@@ -5086,14 +5110,15 @@ schemas keep their existing ordering behavior.
   [hermes_state_dbfile.py](https://github.com/NousResearch/hermes-agent/blob/489c1ac298f8ed13ccd688c97e4097f161046c0b/hermes_state_dbfile.py),
   and
   [hermes_state_wal.py](https://github.com/NousResearch/hermes-agent/blob/489c1ac298f8ed13ccd688c97e4097f161046c0b/hermes_state_wal.py).
-  The database lives at `get_hermes_home()/state.db`; a replaced database can
-  fall back to appending `HERMES_HOME/sessions/<id>.jsonl`. WAL/SHM belong to the
-  live database generation. AgentsView captures a standalone online backup with
-  committed WAL content and the JSONL/legacy JSON companions its parser reads.
-  Each configured home/profile keeps its own source identity, including homes
-  temporarily lacking a database. Hosted snapshots preserve omitted archived
-  members. See [Hermes raw capture](../hosted-raw-sync.md#hermes-homes-and-profiles)
-  for root availability, retention and timezone limits.
+  The database lives at `get_hermes_home()/state.db`; a replaced database
+  can fall back to appending `HERMES_HOME/sessions/<id>.jsonl`. WAL/SHM belong
+  to the live database generation. AgentsView captures a standalone online
+  backup with committed WAL content and the JSONL/legacy JSON companions its
+  parser reads. Each configured home/profile keeps its own source identity,
+  including homes temporarily lacking a database. Hosted snapshots preserve
+  omitted archived members. See
+  [Hermes raw capture](../hosted-raw-sync.md#hermes-homes-and-profiles) for
+  root availability, retention and timezone limits.
 - **Profiles and backfill check (2026-11-03):** Reverified the pinned
   [profiles guide](https://github.com/NousResearch/hermes-agent/blob/c4b2beea778ceca1462b91282589338b5e80781f/website/docs/user-guide/profiles.md)
   and
@@ -5104,13 +5129,14 @@ schemas keep their existing ordering behavior.
   directory is a dynamic container, so a configured symlink to that container
   must retain its container role after raw backfill canonicalizes and resumes
   saved roots.
-- **Configured sessions path check (2026-11-04, revised 2026-11-28):** A
-  Hermes home keeps `state.db` beside its `sessions/` directory, so raw capture
-  takes a root's role from its configured spelling rather than from link
-  targets or current contents. See
+- **Configured sessions path check (2026-11-04, revised 2026-11-28):** A Hermes
+  home keeps `state.db` beside its `sessions/` directory, so raw capture takes
+  a root's role from its configured spelling rather than from link targets or
+  current contents. See
   [Hermes homes and profiles](../hosted-raw-sync.md#hermes-homes-and-profiles).
 - **Raw capture limit check (2026-11-28):** Reverified the
   [profiles guide](https://github.com/NousResearch/hermes-agent/blob/aca4f1df/website/docs/user-guide/profiles.md),
+  the
   [session-storage guide](https://github.com/NousResearch/hermes-agent/blob/aca4f1df/website/docs/developer-guide/session-storage.md)
   and
   [hermes_state.py](https://github.com/NousResearch/hermes-agent/blob/aca4f1df/hermes_state.py)
@@ -5118,14 +5144,14 @@ schemas keep their existing ordering behavior.
   earlier per-session JSONL files. `divert_session_transcript_jsonl` still
   appends `HERMES_HOME/sessions/<id>.jsonl`, but only when `state.db` was
   replaced under a live process, and nothing at this revision writes
-  `session_*.json`. Transcript files in a home therefore come mostly from older
-  releases. Named profiles are directories under `~/.hermes/profiles/`; clones
-  are staged beside that container and published with one rename, and the guide
-  describes no symlinked profile directories. Raw capture skips symlinks and
-  files directly inside the container, as local parsing does, and counts
-  `state.db` plus each transcript against the 4,096-entry manifest limit per
-  home. Upstream recognizes a profile only when it has identity files;
-  AgentsView still treats every child directory as a profile. See
+  `session_*.json`. Transcript files in a home therefore come mostly from
+  older releases. Named profiles are directories under `~/.hermes/profiles/`;
+  clones are staged beside that container and published with one rename, and
+  the guide describes no symlinked profile directories. Raw capture skips
+  symlinks and files directly inside the container, as local parsing does, and
+  counts `state.db` plus each transcript against the 4,096-entry manifest
+  limit per home. Upstream recognizes a profile only when it has identity
+  files; AgentsView still treats every child directory as a profile. See
   [Hermes home size limits](../hosted-raw-sync.md#hermes-home-size-limits).
 - **Model usage check (2026-10-22):**
   [hermes_state_usage.py](https://github.com/NousResearch/hermes-agent/blob/3ba2b0787ed3a73ec3b08085ed0137f235209cf4/hermes_state_usage.py)
