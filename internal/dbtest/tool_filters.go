@@ -37,13 +37,20 @@ func SeedToolFilters(t *testing.T, d *db.DB) {
 	bashOK.ResultEvents = event("bash-ok", "completed", "notes mention TS2322 bash ok")
 	readFailed := call("Read", "read-failed", `{"path":"a.ts"}`)
 	readFailed.ResultEvents = event("read-failed", "errored", "TS2322 read failed")
+	emptyID := call("Bash", "", `{"command":"npm test"}`)
+	emptyID.ResultEvents = event("", "errored", "TS2322 bash empty id")
+	// Codex can reuse a call ID; the event belongs to the Read call.
+	reusedEdit := call("Edit", "reused", `{"note":"other"}`)
+	reusedRead := call("Read", "reused", `{"path":"b.ts"}`)
+	reusedRead.ResultEvents = event("reused", "errored", "TS2322 read reused id")
 	legacy := call("Bash", "bash-legacy", `{"command":"make"}`)
 	legacy.ResultContent = "TS2322 bash legacy result"
 	legacy.ResultContentLength = len(legacy.ResultContent)
 	require.NoError(t, d.ReplaceSessionMessages(t.Context(), id, []db.Message{
 		{SessionID: id, Ordinal: 0, Role: "user", Content: "fix the build"},
 		{SessionID: id, Ordinal: 1, Role: "assistant", Content: "trying", HasToolUse: true, ToolCalls: []db.ToolCall{
-			bashFailed, bashOK, readFailed, legacy, call("Edit", "edit", `{"note":"TS2322 edit input"}`),
+			bashFailed, bashOK, readFailed, emptyID, reusedEdit, reusedRead, legacy,
+			call("Edit", "edit", `{"note":"TS2322 edit input"}`),
 		}},
 		{SessionID: id, Ordinal: 2, Role: "user", Content: "thanks"},
 	}))
@@ -69,20 +76,28 @@ func AssertToolFilters(t *testing.T, store db.Store) {
 					return got
 				}
 				assert.Equal(t, []string{
+					"tool_result: bash empty id",
 					"tool_result: bash failed",
 					"tool_result: read failed",
+					"tool_result: read reused id",
 				}, search(db.ContentSearchFilter{FailedOnly: true}), "successful and statusless results are not failed")
 				assert.Equal(t, []string{
+					"tool_result: bash empty id",
 					"tool_result: bash failed",
 				}, search(db.ContentSearchFilter{FailedOnly: true, Tool: "Bash"}))
 				assert.Equal(t, []string{
+					"tool_result: bash empty id",
 					"tool_result: bash failed",
 					"tool_result: bash legacy result",
 					"tool_result: bash ok",
 				}, search(db.ContentSearchFilter{Tool: "Bash"}))
 				assert.Equal(t, []string{
 					"tool_input: edit input\"}",
-				}, search(db.ContentSearchFilter{Tool: "Edit"}))
+				}, search(db.ContentSearchFilter{Tool: "Edit"}), "a reused call ID does not lend its result to another tool")
+				assert.Equal(t, []string{
+					"tool_result: read failed",
+					"tool_result: read reused id",
+				}, search(db.ContentSearchFilter{Tool: "Read"}))
 			})
 		}
 	}

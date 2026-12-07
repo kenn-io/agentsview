@@ -118,16 +118,17 @@ func pgToolCallFilter(f db.ContentSearchFilter, pb *paramBuilder) string {
 }
 
 // pgToolEventFilter narrows a branch over tool_result_events aliased tre. An
-// event names its tool only through its call's tool_use_id.
+// event names its tool only through its call, found by position: tool_use_id
+// can be empty or reused within a session.
 func pgToolEventFilter(f db.ContentSearchFilter, pb *paramBuilder) string {
 	sql := ""
 	if f.FailedOnly {
 		sql += " AND tre.status = 'errored'"
 	}
 	if f.Tool != "" {
-		sql += " AND tre.tool_use_id <> '' AND EXISTS (SELECT 1 FROM tool_calls ttc" +
-			" WHERE ttc.session_id = tre.session_id AND ttc.tool_use_id = tre.tool_use_id" +
-			" AND ttc.tool_name = " + pb.add(f.Tool) + ")"
+		sql += " AND EXISTS (SELECT 1 FROM tool_calls ttc" +
+			" WHERE ttc.session_id = tre.session_id AND ttc.message_ordinal = tre.tool_call_message_ordinal" +
+			" AND ttc.call_index = tre.call_index AND ttc.tool_name = " + pb.add(f.Tool) + ")"
 	}
 	return sql
 }

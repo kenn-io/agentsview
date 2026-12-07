@@ -97,7 +97,8 @@ func chToolCallFilter(f db.ContentSearchFilter) (string, []any) {
 }
 
 // chToolEventFilter narrows a branch over tool_result_events aliased tre. An
-// event names its tool only through its call's tool_use_id.
+// event names its tool only through its call, found by position: tool_use_id
+// can be empty or reused within a session.
 func chToolEventFilter(f db.ContentSearchFilter) (string, []any) {
 	sql := ""
 	var args []any
@@ -105,8 +106,8 @@ func chToolEventFilter(f db.ContentSearchFilter) (string, []any) {
 		sql += " AND tre.status = 'errored'"
 	}
 	if f.Tool != "" {
-		sql += " AND tre.tool_use_id <> '' AND (tre.session_id, tre.tool_use_id) IN (" +
-			"SELECT session_id, tool_use_id FROM tool_calls WHERE tool_name = ?)"
+		sql += " AND (tre.session_id, tre.tool_call_message_ordinal, tre.call_index) IN (" +
+			"SELECT session_id, message_ordinal, call_index FROM tool_calls WHERE tool_name = ?)"
 		args = append(args, f.Tool)
 	}
 	return sql, args
