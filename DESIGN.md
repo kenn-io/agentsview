@@ -66,9 +66,9 @@ Most shared controls come from the `@kenn-io/kit-ui` library (imported as
 CopyValue, EmptyState, FilterDropdown, FindBar, IconButton, KbdBadge, Modal,
 PageHeader, RangePicker, RefreshControl, SegmentedControl, Spinner, StatusBar,
 StatusDot, SettingsLayout/SettingsSection, Table/TableHeaderCell,
-TextInput/SearchInput, Tooltip, TopBar, and Typeahead. Shared components take pre-translated strings as
-props — call `m.*()` at the call site (or in a thin app wrapper) and pass the
-result.
+TextInput/SearchInput, Tooltip, TopBar, and Typeahead. Shared components take
+pre-translated strings as props — call `m.*()` at the call site (or in a thin
+app wrapper) and pass the result.
 
 App-level glue that remains local:
 

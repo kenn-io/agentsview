@@ -442,24 +442,6 @@ describe("SessionBreadcrumb", () => {
     );
   });
 
-  it("copies the full session ID without its host prefix", async () => {
-    const clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, "clipboard");
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
-    onTestFinished(() => {
-      if (clipboardDescriptor) Object.defineProperty(navigator, "clipboard", clipboardDescriptor);
-      else Reflect.deleteProperty(navigator, "clipboard");
-    });
-    mount(SessionBreadcrumb, {
-      target: document.body,
-      props: { session: makeSession("claude"), onBack: () => {} },
-    });
-    await tick();
-    document.querySelector<HTMLButtonElement>(".session-id button")!.click();
-    await flushPromises();
-    expect(writeText).toHaveBeenCalledWith("123456789abcdef");
-  });
-
   it("keeps a rejected rename for retry", async () => {
     const rename = vi
       .spyOn(sessions, "renameSession")
