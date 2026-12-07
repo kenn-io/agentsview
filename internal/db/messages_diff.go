@@ -570,15 +570,43 @@ func IsTextExtension(stored, incoming string) bool {
 // asset store.
 var chatGPTImageLink = regexp.MustCompile(`!\[image\]\(asset://[^)]*\)`)
 
+// chatGPTImageSlot matches a stored image link or the placeholder for an
+// image the import could not store.
+var chatGPTImageSlot = regexp.MustCompile(
+	chatGPTImageLink.String() + `|` + regexp.QuoteMeta(parser.ImageUnavailable),
+)
+
 // RestoresImages reports whether incoming is stored with at least one
 // parser.ImageUnavailable placeholder replaced by a stored image link and no
-// other change. An import that could not store an image when it archived the
+// other change: the text around every image is the same, and every image
+// slot holds the same link or placeholder, or a link in place of a
+// placeholder. An import that could not store an image when it archived the
 // row may restore it later.
 func RestoresImages(stored, incoming string) bool {
-	return strings.Count(incoming, parser.ImageUnavailable) <
-		strings.Count(stored, parser.ImageUnavailable) &&
-		chatGPTImageLink.ReplaceAllLiteralString(incoming, parser.ImageUnavailable) ==
-			chatGPTImageLink.ReplaceAllLiteralString(stored, parser.ImageUnavailable)
+	storedSlots := chatGPTImageSlot.FindAllStringIndex(stored, -1)
+	incomingSlots := chatGPTImageSlot.FindAllStringIndex(incoming, -1)
+	if len(storedSlots) != len(incomingSlots) {
+		return false
+	}
+	restored := false
+	storedAt, incomingAt := 0, 0
+	for i, s := range storedSlots {
+		in := incomingSlots[i]
+		if stored[storedAt:s[0]] != incoming[incomingAt:in[0]] {
+			return false
+		}
+		storedSlot, incomingSlot := stored[s[0]:s[1]], incoming[in[0]:in[1]]
+		switch {
+		case storedSlot == incomingSlot:
+		case storedSlot == parser.ImageUnavailable &&
+			incomingSlot != parser.ImageUnavailable:
+			restored = true
+		default:
+			return false
+		}
+		storedAt, incomingAt = s[1], in[1]
+	}
+	return restored && stored[storedAt:] == incoming[incomingAt:]
 }
 
 // CompletesText reports whether incoming text completes the stored text of

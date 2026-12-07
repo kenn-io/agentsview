@@ -437,6 +437,11 @@ func TestRestoresImages(t *testing.T) {
 		{"text also changed", "look\n" + missing, "changed\n" + link, false},
 		{"loses an image", "look\n" + link, "look\n" + missing, false},
 		{"not an asset link", "look\n" + missing, "look\n![image](https://example.com/a.png)", false},
+		{"restores one and loses another", missing + "\n" + link, link + "\n" + missing, false},
+		{"changes a stored link", link + "\n" + missing, "![image](asset://4567.png)\n" + link, false},
+		{"moves text across an image", "a" + missing + "b", "ab" + link, false},
+		{"adds an image", missing, link + "\n" + link, false},
+		{"text after the last image changed", missing + " end", link + " fin", false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			assert.Equal(t, tt.want, RestoresImages(tt.stored, tt.incoming))
