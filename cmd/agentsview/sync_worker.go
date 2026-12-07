@@ -105,7 +105,7 @@ func newSyncWorkerCommand() *cobra.Command {
 	)
 	cmd.Flags().BoolVar(&request.LinksPending, "links-pending", false,
 		"finish parent linking retained by the daemon")
-	cmd.Flags().BoolVar(&request.Startup, "startup", false, "run the rebuild as startup work")
+	cmd.Flags().BoolVar(&request.Startup, "startup", false, "run as startup work")
 	if err := cmd.MarkFlagRequired("mode"); err != nil {
 		panic(err)
 	}

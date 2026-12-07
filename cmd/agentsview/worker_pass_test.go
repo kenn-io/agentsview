@@ -343,11 +343,11 @@ func TestRunWorkerWritePassRetriesReacquireUntilLockFree(t *testing.T) {
 	assert.NoError(t, writeOneSession(t.Context(), database), "writer reopened after recovery")
 }
 
-// TestRunWorkerSyncPassRecordsBookkeepingAndStartup pins SyncThenRun parity for the
+// TestRunWorkerSyncPassRecordsSyncBookkeeping pins SyncThenRun parity for the
 // worker-backed foreground sync: the full SyncStats payload reaches the
 // caller, last-sync state feeds /sync/status, startup is reconciled, and the
 // "sync" event is emitted for subscribers.
-func TestRunWorkerSyncPassRecordsBookkeepingAndStartup(t *testing.T) {
+func TestRunWorkerSyncPassRecordsSyncBookkeeping(t *testing.T) {
 	cfg := testConfigWithClaudeFixture(t)
 	database, lock := openTestWriteDB(t, cfg)
 	em := &scopedEmitter{scopes: make(chan string, 4)}
@@ -360,11 +360,12 @@ func TestRunWorkerSyncPassRecordsBookkeepingAndStartup(t *testing.T) {
 		OrphanedCopied: 2,
 		Warnings:       []string{"one warning"},
 	}
-	var requestReceived syncWorkerRequest
 	restore := stubLaunchSyncWorker(t, func(
 		_ context.Context, _ config.Config, request syncWorkerRequest, _ func(workerLine),
 	) (workerResult, error) {
-		requestReceived = request
+		mode := request.Mode
+		assert.Equal(t, "sync", mode)
+		assert.True(t, request.Startup)
 		return workerResult{
 			Status: "ok", Synced: 3, DiscoveryComplete: true,
 			Stats: &workerStats,
@@ -377,8 +378,6 @@ func TestRunWorkerSyncPassRecordsBookkeepingAndStartup(t *testing.T) {
 	)
 	require.NoError(t, err)
 	assert.True(t, ran)
-	assert.Equal(t, "sync", requestReceived.Mode)
-	assert.True(t, requestReceived.Startup)
 	assert.Equal(t, 5, stats.TotalSessions,
 		"the full SyncStats payload must survive the worker protocol")
 	assert.Equal(t, 2, stats.OrphanedCopied)
@@ -500,7 +499,7 @@ func TestRunForegroundWorkerSyncPassPublishesAndClearsWorkerProgress(
 		"completed worker pass must clear daemon-visible progress")
 }
 
-func TestRunWorkerResyncBuildHonorsRequiredOnlyOutsideStartup(t *testing.T) {
+func TestRunWorkerResyncBuildHonorsRequiredOnly(t *testing.T) {
 	for _, tc := range []struct {
 		name                string
 		stale, full, launch bool
