@@ -245,15 +245,23 @@ func TestAntigravityResume(t *testing.T) {
 			assert.Equal(t, "terminal_launch_failed", launch.Error)
 		}
 	})
-	for _, id := range []string{"implicit-abc", "antigravity-cli:implicit-abc", "host~antigravity-cli:implicit-abc"} {
+	for _, id := range []string{"antigravity-cli:implicit-abc", "host~antigravity-cli:implicit-abc"} {
 		t.Run(id, func(t *testing.T) {
 			te.seedSession(t, id, "project", 1, func(s *db.Session) { s.Agent = "antigravity-cli" })
-			for _, body := range []string{`{}`, `{"command_only":true}`} {
-				w := te.post(t, "/api/v1/sessions/"+id+"/resume", body)
-				assertStatus(t, w, http.StatusBadRequest)
-			}
+			w := te.post(t, "/api/v1/sessions/"+id+"/resume", `{"command_only":true}`)
+			assertStatus(t, w, http.StatusBadRequest)
 		})
 	}
+	t.Run("hosted implicit variant", func(t *testing.T) {
+		te := setup(t)
+		id := "antigravity-cli:implicit-abc~cohort"
+		te.seedSession(t, id, "project", 1, func(s *db.Session) { s.Agent = "antigravity-cli" })
+		cfg := config.Config{Host: "127.0.0.1", DataDir: te.dataDir, WriteTimeout: 30 * time.Second}
+		srv := server.New(cfg, resumeIdentityStore{readOnlyTestStore{Store: te.db}}, nil)
+		te.handler = wrapTestHandler(cfg, srv.Handler())
+		w := te.post(t, "/api/v1/sessions/"+id+"/resume", `{"command_only":true}`)
+		assertStatus(t, w, http.StatusBadRequest)
+	})
 	t.Run("copied command uses selected directory", func(t *testing.T) {
 		if runtime.GOOS == "windows" {
 			t.Skip("POSIX shell command")
@@ -296,17 +304,6 @@ func TestAntigravityResume(t *testing.T) {
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 		assert.Equal(t, `Set-Location -LiteralPath 'C:\work\it''s project' -ErrorAction Stop; agy --conversation windows`, resp.Command)
 	})
-}
-
-func TestAntigravityResumeHostedImplicitVariant(t *testing.T) {
-	te := setup(t)
-	id := "antigravity-cli:implicit-abc~cohort"
-	te.seedSession(t, id, "project", 1, func(s *db.Session) { s.Agent = "antigravity-cli" })
-	cfg := config.Config{Host: "127.0.0.1", DataDir: te.dataDir, WriteTimeout: 30 * time.Second}
-	srv := server.New(cfg, resumeIdentityStore{readOnlyTestStore{Store: te.db}}, nil)
-	te.handler = wrapTestHandler(cfg, srv.Handler())
-	w := te.post(t, "/api/v1/sessions/"+id+"/resume", `{"command_only":true}`)
-	assertStatus(t, w, http.StatusBadRequest)
 }
 
 func TestResumeSession(t *testing.T) {

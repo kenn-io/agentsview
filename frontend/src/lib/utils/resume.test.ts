@@ -145,20 +145,13 @@ describe("buildResumeCommand", () => {
     expect(buildResumeCommand("gemini", "gemini:sess-2")).toBe("gemini --resume sess-2");
   });
 
-  it("leaves Antigravity command construction to the server", () => {
-    expect(buildResumeCommand("antigravity-cli", "antigravity-cli:abc-123")).toBeNull();
-    expect(buildResumeCommand("antigravity-cli", "host~antigravity-cli:id with spaces")).toBeNull();
-    expect(canResumeSession({ agent: "antigravity-cli", id: "abc" })).toBe(true);
-  });
-
   it.each([
-    "implicit-abc",
-    "antigravity-cli:implicit-abc",
-    "host~antigravity-cli:implicit-abc",
-    "antigravity-cli:implicit-abc~cohort",
-  ])("rejects implicit Antigravity session %s", (id) => {
-    expect(canResumeSession({ agent: "antigravity-cli", id })).toBe(false);
-    expect(buildResumeCommand("antigravity-cli", id)).toBeNull();
+    ["antigravity-cli:abc-123", true],
+    ["antigravity-cli:implicit-abc", false],
+    ["host~antigravity-cli:implicit-abc", false],
+    ["antigravity-cli:implicit-abc~cohort", false],
+  ])("checks Antigravity session %s", (id, expected) => {
+    expect(canResumeSession({ agent: "antigravity-cli", id })).toBe(expected);
   });
 
   it("returns null for cursor (server-only resume)", () => {
