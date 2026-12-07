@@ -279,7 +279,7 @@ func TestPreparedSearchInvalidatesWindowAfterRefresh(t *testing.T) {
 	ctx := t.Context()
 	src := &fakeUnitSource{}
 	for i := range 6 {
-		src.rows = append(src.rows, fakeUnit{unit: userDoc("s1", fmt.Sprintf("u%d", i), i, fmt.Sprintf("doc-%d", i)), endedAt: "2024-01-01T00:00:00Z"})
+		src.rows = append(src.rows, fakeUnit{unit: userDoc("s1", fmt.Sprintf("u%d", i), i, fmt.Sprintf("doc-%d", i+1)), endedAt: "2024-01-01T00:00:00Z"})
 	}
 	enc := func(_ context.Context, texts []string) ([][]float32, error) {
 		out := make([][]float32, len(texts))
@@ -306,8 +306,8 @@ func TestPreparedSearchInvalidatesWindowAfterRefresh(t *testing.T) {
 	require.NoError(t, err)
 	_, _, err = search(ctx, 2)
 	require.NoError(t, err)
-	key := unitDocKey(src.rows[0].unit, map[string]int{})
-	_, err = ix.db.ExecContext(ctx, "UPDATE vector_messages SET content_hash = 'changed', content = 'changed' WHERE doc_key = ?", key)
+	src.rows = append(src.rows, fakeUnit{unit: userDoc("s1", "new", 6, "doc-0"), endedAt: "2024-01-02T00:00:00Z"})
+	_, err = ix.Build(ctx, src, enc, fakeGeneration("fake-model"), BuildOptions{})
 	require.NoError(t, err)
 	hits, exhausted, err := search(ctx, 3)
 	require.NoError(t, err)
@@ -322,6 +322,34 @@ func TestPreparedSearchInvalidatesWindowAfterRefresh(t *testing.T) {
 	want, err := ix.hydrateHits(ctx, raw)
 	require.NoError(t, err)
 	require.Equal(t, want, hits)
+	require.Equal(t, 6, hits[0].Ordinal)
+}
+
+func TestPreparedSearchFallsBackWhenWindowFails(t *testing.T) {
+	ix := openTestIndex(t)
+	ctx := t.Context()
+	_, err := ix.Build(ctx, threeDocSearchSource(), fakeSearchEncoder(), fakeGeneration("fake-model"), BuildOptions{})
+	require.NoError(t, err)
+	ix.windowWidth = MaxKNNCandidates
+	var scans []int
+	ix.onScan = func(limit int, wide bool) {
+		if wide {
+			scans = append(scans, -limit)
+		} else {
+			scans = append(scans, limit)
+		}
+	}
+	search, err := ix.PrepareSearch(ctx, fakeSearchEncoder(), "alpha")
+	require.NoError(t, err)
+	_, _, err = search(ctx, 1)
+	require.NoError(t, err)
+	hits, exhausted, err := search(ctx, 2)
+	require.NoError(t, err)
+	require.Len(t, hits, 2)
+	require.False(t, exhausted)
+	_, _, err = search(ctx, 3)
+	require.NoError(t, err)
+	require.Equal(t, []int{1, -MaxKNNCandidates, 2, 3}, scans)
 }
 
 func TestSearchRejectsCandidateCountAboveEngineKMax(t *testing.T) {

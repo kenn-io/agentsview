@@ -159,13 +159,14 @@ func (ix *Index) PrepareSearch(
 			var err error
 			window, err = ix.store.QueryGenerationWindow(ctx, active, queryVector, ix.windowWidth)
 			if err != nil {
-				return nil, false, fmt.Errorf("search: %w", err)
+				fallback = true
+			} else {
+				if err := ix.changeDB.QueryRowContext(ctx, "PRAGMA data_version").Scan(&version); err != nil {
+					return nil, false, fmt.Errorf("search: read vector version: %w", err)
+				}
+				windowReady = before == version
+				fallback = !windowReady
 			}
-			if err := ix.changeDB.QueryRowContext(ctx, "PRAGMA data_version").Scan(&version); err != nil {
-				return nil, false, fmt.Errorf("search: read vector version: %w", err)
-			}
-			windowReady = before == version
-			fallback = !windowReady
 		}
 		if windowReady {
 			var current int64
@@ -176,32 +177,44 @@ func (ix *Index) PrepareSearch(
 				windowReady, fallback = false, true
 			}
 		}
-		hits, ok := windowPrefix(window, limit, ix.windowWidth)
-		ok = ok && windowReady
-		if !ok {
-			if windowReady {
-				windowReady, fallback = false, true
+		for {
+			hits, ok := windowPrefix(window, limit, ix.windowWidth)
+			ok = ok && windowReady
+			if !ok {
+				if windowReady {
+					windowReady, fallback = false, true
+				}
+				if ix.onScan != nil {
+					ix.onScan(limit, false)
+				}
+				var err error
+				hits, err = ix.store.QueryGeneration(ctx, active, queryVector, limit)
+				if err != nil {
+					return nil, false, fmt.Errorf("search: %w", err)
+				}
 			}
-			if ix.onScan != nil {
-				ix.onScan(limit, false)
-			}
-			var err error
-			hits, err = ix.store.QueryGeneration(ctx, active, queryVector, limit)
+			exhausted := len(hits) < limit
+			hits, err := kitvec.RollupByDocument(hits)
 			if err != nil {
 				return nil, false, fmt.Errorf("search: %w", err)
 			}
-		}
-		exhausted := len(hits) < limit
-		hits, err := kitvec.RollupByDocument(hits)
-		if err != nil {
-			return nil, false, fmt.Errorf("search: %w", err)
-		}
-		if len(hits) > limit {
-			hits = hits[:limit]
-		}
+			if len(hits) > limit {
+				hits = hits[:limit]
+			}
 
-		hydrated, err := ix.hydrateHits(ctx, hits)
-		return hydrated, exhausted, err
+			hydrated, err := ix.hydrateHits(ctx, hits)
+			if err == nil && ok {
+				var current int64
+				if err := ix.changeDB.QueryRowContext(ctx, "PRAGMA data_version").Scan(&current); err != nil {
+					return nil, false, fmt.Errorf("search: read vector version: %w", err)
+				}
+				if current != version {
+					windowReady, fallback = false, true
+					continue
+				}
+			}
+			return hydrated, exhausted, err
+		}
 	}, nil
 }
 
