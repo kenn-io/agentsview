@@ -152,6 +152,28 @@ func TestPreparedSearchWindowParity(t *testing.T) {
 	}
 }
 
+func TestPreparedSearchWindowSkipsRefreshedDocument(t *testing.T) {
+	ix := openTestIndex(t)
+	ctx := t.Context()
+	src := threeDocSearchSource()
+	_, err := ix.Build(ctx, src, fakeSearchEncoder(), fakeGeneration("fake-model"), BuildOptions{})
+	require.NoError(t, err)
+	search, err := ix.PrepareSearch(ctx, fakeSearchEncoder(), "alpha")
+	require.NoError(t, err)
+	_, _, err = search(ctx, 1)
+	require.NoError(t, err)
+	_, _, err = search(ctx, 2)
+	require.NoError(t, err)
+	src.rows[0].unit.Content = "different content after refresh"
+	_, err = ix.Refresh(ctx, src, true, true, nil)
+	require.NoError(t, err)
+	want, _, err := ix.SearchPage(ctx, fakeSearchEncoder(), "alpha", 3)
+	require.NoError(t, err)
+	got, _, err := search(ctx, 3)
+	require.NoError(t, err)
+	require.Equal(t, want, got)
+}
+
 func TestSearchRejectsCandidateCountAboveEngineKMax(t *testing.T) {
 	ix := openTestIndex(t)
 	ctx := t.Context()

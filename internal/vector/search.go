@@ -226,14 +226,14 @@ type mirrorDoc struct {
 	subordinate bool
 	offsets     []db.UnitOffset
 	content     string
+	revision    string
 }
 
 // hydrateHits maps kit's doc-key-level hits to agentsview Hits: it looks up
 // each doc_key's mirror row in one query, anchors run hits to a member
 // ordinal, and computes a snippet by re-splitting content. Hits whose
-// doc_key vanished from the mirror mid-flight (a concurrent Refresh
-// reconciled it away) are dropped rather than erroring, since the search
-// itself still succeeded.
+// doc_key vanished or changed since its vector was indexed are dropped,
+// since the search itself still succeeded.
 func (ix *Index) hydrateHits(ctx context.Context, hits []kitvec.Hit[string]) ([]Hit, error) {
 	if len(hits) == 0 {
 		return nil, nil
@@ -251,7 +251,7 @@ func (ix *Index) hydrateHits(ctx context.Context, hits []kitvec.Hit[string]) ([]
 	out := make([]Hit, 0, len(hits))
 	for _, h := range hits {
 		doc, ok := docs[h.Doc]
-		if !ok {
+		if !ok || (h.Revision != nil && h.Revision != doc.revision) {
 			continue
 		}
 		out = append(out, ix.resolveHit(h, doc))
@@ -395,7 +395,7 @@ func (ix *Index) lookupMirrorDocs(ctx context.Context, docKeys []string) (map[st
 	err := chunkKeys(docKeys, func(chunk []string) error {
 		placeholders, args := inPlaceholders(chunk)
 		rows, err := ix.db.QueryContext(ctx, `
-SELECT doc_key, session_id, ordinal, ordinal_end, subordinate, offsets, content
+SELECT doc_key, session_id, ordinal, ordinal_end, subordinate, offsets, content, content_hash
   FROM `+ix.spec.DocsTable+`
  WHERE ordinal >= 0 AND doc_key IN `+placeholders, args...)
 		if err != nil {
@@ -406,7 +406,7 @@ SELECT doc_key, session_id, ordinal, ordinal_end, subordinate, offsets, content
 			var key, offsets string
 			var doc mirrorDoc
 			if err := rows.Scan(&key, &doc.sessionID, &doc.ordinal,
-				&doc.ordinalEnd, &doc.subordinate, &offsets, &doc.content); err != nil {
+				&doc.ordinalEnd, &doc.subordinate, &offsets, &doc.content, &doc.revision); err != nil {
 				rows.Close()
 				return fmt.Errorf("scan search hit document: %w", err)
 			}
