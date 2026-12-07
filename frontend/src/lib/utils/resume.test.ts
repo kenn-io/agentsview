@@ -11,6 +11,7 @@ describe("supportsResume", () => {
     expect(supportsResume("copilot")).toBe(true);
     expect(supportsResume("cursor")).toBe(true);
     expect(supportsResume("gemini")).toBe(true);
+    expect(supportsResume("antigravity-cli")).toBe(true);
     expect(supportsResume("opencode")).toBe(true);
     expect(supportsResume("amp")).toBe(true);
     expect(supportsResume("kiro")).toBe(true);
@@ -137,6 +138,15 @@ describe("buildResumeCommand", () => {
 
   it("generates gemini resume command", () => {
     expect(buildResumeCommand("gemini", "gemini:sess-2")).toBe("gemini --resume sess-2");
+  });
+
+  it("generates an Antigravity CLI resume command", () => {
+    expect(buildResumeCommand("antigravity-cli", "antigravity-cli:abc-123")).toBe(
+      "agy --conversation abc-123",
+    );
+    expect(buildResumeCommand("antigravity-cli", "host~antigravity-cli:id with spaces")).toBe(
+      "agy --conversation 'id with spaces'",
+    );
   });
 
   it("returns null for cursor (server-only resume)", () => {

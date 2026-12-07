@@ -26,6 +26,7 @@ RESUME_AGENTS["open-interpreter"] = (id) => `interpreter resume ${shellQuote(cod
 RESUME_AGENTS["copilot"] = (id) => `copilot --resume=${shellQuote(id)}`;
 RESUME_AGENTS["cursor"] = (id) => `cursor agent --resume ${shellQuote(id)}`;
 RESUME_AGENTS["gemini"] = (id) => `gemini --resume ${shellQuote(id)}`;
+RESUME_AGENTS["antigravity-cli"] = (id) => `agy --conversation ${shellQuote(id)}`;
 RESUME_AGENTS["opencode"] = (id) => `opencode --session ${shellQuote(id)}`;
 RESUME_AGENTS["amp"] = (id) => `amp --resume ${shellQuote(id)}`;
 RESUME_AGENTS["kiro"] = (id) => `kiro-cli chat --resume-id ${shellQuote(id)}`;

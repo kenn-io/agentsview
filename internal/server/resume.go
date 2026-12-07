@@ -56,6 +56,7 @@ var resumeAgents = map[string]string{
 	"copilot":          "copilot --resume=%s",
 	"cursor":           "cursor agent --resume %s",
 	"gemini":           "gemini --resume %s",
+	"antigravity-cli":  "agy --conversation %s",
 	"opencode":         "opencode --session %s",
 	"amp":              "amp --resume %s",
 	"kiro":             "kiro-cli chat --resume-id %s",

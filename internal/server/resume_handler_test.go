@@ -401,6 +401,25 @@ func TestResumeSession(t *testing.T) {
 		assertStatus(t, w, http.StatusNotFound)
 	})
 
+	t.Run("antigravity cli command only", func(t *testing.T) {
+		projectDir := t.TempDir()
+		te.seedSession(t, "antigravity-cli:abc-123", "project", 3, func(s *db.Session) {
+			s.Agent = "antigravity-cli"
+			s.Cwd = projectDir
+		})
+		w := te.post(t, "/api/v1/sessions/antigravity-cli:abc-123/resume", `{"command_only":true}`)
+		assertStatus(t, w, http.StatusOK)
+		var resp struct {
+			Launched bool   `json:"launched"`
+			Command  string `json:"command"`
+			Cwd      string `json:"cwd"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+		assert.False(t, resp.Launched)
+		assert.Contains(t, resp.Command, "agy --conversation abc-123")
+		assertSamePath(t, "cwd", resp.Cwd, projectDir)
+	})
+
 	t.Run("copilot command only", func(t *testing.T) {
 		projectDir := t.TempDir()
 		// Use a prefixed ID to exercise the agent-prefix stripping
