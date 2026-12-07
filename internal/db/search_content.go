@@ -515,7 +515,7 @@ func (db *DB) searchContentSubstring(
 ) (ContentSearchPage, error) {
 	f, q, words := routeContentWords(f)
 	if f.SessionID == "" {
-		release, err := db.acquireBulkRead(ctx)
+		release, err := db.acquireContentScanLane(ctx)
 		if err != nil {
 			return ContentSearchPage{}, err
 		}
@@ -801,7 +801,7 @@ func (db *DB) searchContentTerms(
 		return ContentSearchPage{}, nil
 	}
 	if f.SessionID == "" {
-		release, err := db.acquireBulkRead(ctx)
+		release, err := db.acquireContentScanLane(ctx)
 		if err != nil {
 			return ContentSearchPage{}, err
 		}
@@ -884,7 +884,7 @@ func (db *DB) searchContentRegex(
 		return ContentSearchPage{}, searchInputErrorf("search: invalid regex: %v", err)
 	}
 	if f.SessionID == "" {
-		release, err := db.acquireBulkRead(ctx)
+		release, err := db.acquireContentScanLane(ctx)
 		if err != nil {
 			return ContentSearchPage{}, err
 		}

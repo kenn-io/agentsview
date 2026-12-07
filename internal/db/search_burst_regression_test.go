@@ -104,6 +104,41 @@ func TestArchiveFTSAndSessionSearchWaitForCapacity(t *testing.T) {
 	}
 }
 
+func TestContentScanLaneIsolation(t *testing.T) {
+	t.Run("archive scans queue while session scans run", func(t *testing.T) {
+		for _, mode := range []string{"substring", "terms", "regex"} {
+			t.Run(mode, func(t *testing.T) {
+				d := testDB(t)
+				seedSearchSession(t, d, "s1", "project", [][2]string{{"user", "needle"}})
+				synctest.Test(t, func(t *testing.T) {
+					for range contentScanSlots {
+						release, err := d.acquireContentScanLane(t.Context())
+						require.NoError(t, err)
+						defer release()
+					}
+					ctx, cancel := context.WithCancel(t.Context())
+					defer cancel()
+					scanDone := make(chan error, 1)
+					go func() {
+						_, err := d.SearchContent(ctx, ContentSearchFilter{Mode: mode, Pattern: "needle"})
+						scanDone <- err
+					}()
+					synctest.Wait()
+
+					page, err := d.SearchContent(t.Context(), ContentSearchFilter{
+						Mode: mode, Pattern: "needle", SessionID: "s1",
+					})
+					require.NoError(t, err)
+					require.Len(t, page.Matches, 1)
+
+					cancel()
+					require.ErrorIs(t, <-scanDone, context.Canceled)
+				})
+			})
+		}
+	})
+}
+
 func TestSearchEmptyFTSQueryDoesNotWaitForCapacity(t *testing.T) {
 	d := testDB(t)
 	requireFTS(t, d)

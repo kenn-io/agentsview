@@ -117,7 +117,11 @@ func TestQuickReadKeepsAReaderWhileAnalyticsFillThePool(t *testing.T) {
 	for _, lane := range []struct {
 		slots   int
 		acquire func(context.Context) (func(), error)
-	}{{bulkReadSlots, database.acquireBulkRead}, {ftsSearchSlots, database.acquireFTSLane}} {
+	}{
+		{bulkReadSlots, database.acquireBulkRead},
+		{ftsSearchSlots, database.acquireFTSLane},
+		{contentScanSlots, database.acquireContentScanLane},
+	} {
 		for range lane.slots {
 			release, err := lane.acquire(t.Context())
 			require.NoError(t, err)

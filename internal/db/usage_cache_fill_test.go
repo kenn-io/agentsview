@@ -128,22 +128,6 @@ func testBulkReadEntryPoints(t *testing.T, blocked bool) {
 			_, err := database.GetSessionStats(ctx, StatsFilter{Since: "2026-08-01", Until: "2026-08-21", Timezone: "UTC"})
 			return err
 		}, nil, false},
-		{"archive regex search", func(ctx context.Context) error {
-			_, err := database.SearchContent(ctx, ContentSearchFilter{Pattern: `[a-z]+ call`, Mode: "regex"})
-			return err
-		}, nil, false},
-		{"prefixed regex search", func(ctx context.Context) error {
-			_, err := database.SearchContent(ctx, ContentSearchFilter{Pattern: "skill", Mode: "regex"})
-			return err
-		}, nil, false},
-		{"substring search", func(ctx context.Context) error {
-			_, err := database.SearchContent(ctx, ContentSearchFilter{Pattern: "skill", Mode: "substring"})
-			return err
-		}, nil, false},
-		{"terms search", func(ctx context.Context) error {
-			_, err := database.SearchContent(ctx, ContentSearchFilter{Pattern: "question", Mode: "terms", IncludeOneShot: true})
-			return err
-		}, nil, false},
 		{"embeddable units", func(ctx context.Context) error {
 			var units []EmbeddableUnit
 			_, err := database.ScanEmbeddableUnits(ctx, "", false, nil, UncappedRunRunes, func(unit EmbeddableUnit) error {
