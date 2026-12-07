@@ -12741,6 +12741,18 @@ func TestDBBackedProcessingFailureCountsWithoutLosingDiscovery(t *testing.T) {
 	require.False(t, stats.AuthoritativeDiscoveryComplete())
 }
 
+func TestChunkHasRealUserPromptCodex(t *testing.T) {
+	row := parser.ParsedMessage{Role: parser.RoleUser, Content: "orphan result", SourceSubtype: parser.SourceSubtypeToolResult}
+	assert.False(t, chunkHasRealUserPrompt(parser.AgentCodex, []parser.ParsedMessage{row}))
+	row.SourceSubtype = ""
+	row.Content = "<system-reminder>context</system-reminder>"
+	assert.True(t, chunkHasRealUserPrompt(parser.AgentCodex, []parser.ParsedMessage{row}))
+	row.CodexImported = true
+	assert.False(t, chunkHasRealUserPrompt(parser.AgentCodex, []parser.ParsedMessage{row}))
+	row.Content += " repair"
+	assert.True(t, chunkHasRealUserPrompt(parser.AgentCodex, []parser.ParsedMessage{row}))
+}
+
 func TestStartupFallbackRecovery(t *testing.T) {
 	t.Parallel()
 	for _, fault := range []string{"none", "missing source mark", "recovery page", "recovered deferred", "second vanish"} {

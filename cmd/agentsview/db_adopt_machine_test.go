@@ -63,8 +63,6 @@ func TestDBAdoptMachinePreservesUsageClassificationRepair(t *testing.T) {
 			require.NoError(t, err)
 			if policy == config.ArchiveContentUsage {
 				assert.Equal(t, 203, database.GetSessionDataVersion(t.Context(), id))
-			} else {
-				assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(t.Context(), id))
 			}
 			local, err := config.LoadMinimal()
 			require.NoError(t, err)

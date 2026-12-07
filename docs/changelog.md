@@ -59,6 +59,13 @@ The latest release is
   transcripts, raise `cursor_max_transcript_mb` and restart the daemon; see
   [Config File](/docs/configuration/#config-file).
 
+- Codex sessions that Codex imported from Claude Code now show their first real
+  prompt as the title. Before, a session that opened with a slash command such
+  as `/model` showed raw `<command-name>` text in the session lists and in Top
+  Sessions. Leading markup is also removed when the prompt follows it in the
+  same message. The transcript is unchanged. The next sync reparses Codex, TraeX,
+  Augure Code, and Open Interpreter sessions in place.
+
 ## 0.50.0
 
 <small>2026-12-05</small>

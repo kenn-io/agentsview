@@ -761,9 +761,13 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // token_count.total_token_usage diverge. Re-parse Codex-format sessions whose
 // transcripts contain token_usage_record in place; source and session
 // identities are unchanged.)
+// (210: remove leading control wrappers and injected text from imported Codex
+// session titles.
+// Re-parse Codex, TraeX, Augure Code, and Open Interpreter sources in place;
+// source and session identities are unchanged.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 209
+	dataVersion                         = 210
 )
 
 const archiveOnlyVersionBase = 1 << 20

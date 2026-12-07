@@ -4361,3 +4361,119 @@ func TestCodexStartCwdFirstOwnerRecord(t *testing.T) {
 		})
 	}
 }
+
+func TestParseCodexSession_SlashCommandEnvelopes(t *testing.T) {
+	const (
+		model         = "<command-name>/model</command-name>\n            <command-message>model</command-message>\n            <command-args></command-args>"
+		modelWithArgs = "<command-name>/model</command-name>\n<command-message>model</command-message>\n<command-args>gpt-5.5 high</command-args>"
+		modelOutput   = "<local-command-stdout>Set model to gpt-5.5</local-command-stdout>"
+		prompt        = "fix the failing build"
+	)
+	tests := []struct {
+		name          string
+		userTexts     []string
+		wantFirst     string
+		wantContents  []string
+		wantUserCount int
+	}{
+		{
+			name:          "command with empty args before a prompt",
+			userTexts:     []string{model, prompt},
+			wantFirst:     prompt,
+			wantContents:  []string{model, prompt},
+			wantUserCount: 2,
+		},
+		{
+			name:          "command with args before a prompt",
+			userTexts:     []string{modelWithArgs, prompt},
+			wantFirst:     prompt,
+			wantContents:  []string{modelWithArgs, prompt},
+			wantUserCount: 2,
+		},
+		{
+			name:          "command and its output before a prompt",
+			userTexts:     []string{model, modelOutput, prompt},
+			wantFirst:     prompt,
+			wantContents:  []string{model, modelOutput, prompt},
+			wantUserCount: 3,
+		},
+		{
+			name:          "only a command and its output",
+			userTexts:     []string{model, modelOutput},
+			wantFirst:     "",
+			wantContents:  []string{model, modelOutput},
+			wantUserCount: 2,
+		},
+		{
+			name: "prose that mentions command tags", userTexts: []string{"Why does <command-name>/model</command-name> show up as the session title?"},
+			wantFirst: "Why does <command-name>/model</command-name> show up as the session title?", wantContents: []string{"Why does <command-name>/model</command-name> show up as the session title?"}, wantUserCount: 1,
+		},
+		{
+			name:          "only a command",
+			userTexts:     []string{model},
+			wantFirst:     "",
+			wantContents:  []string{model},
+			wantUserCount: 1,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			lines := []string{testjsonl.CodexSessionMetaJSON("cmd", "/tmp", "user", tsEarly), `{"type":"event_msg","payload":{"type":"task_started","turn_id":"external-import-turn-1"}}`}
+			for i, text := range tt.userTexts {
+				ts := fmt.Sprintf("2024-01-01T10:00:%02dZ", i+1)
+				lines = append(lines, testjsonl.CodexMsgJSON("user", text, ts))
+			}
+			sess, msgs := runCodexParserTest(t, "test.jsonl", testjsonl.JoinJSONL(lines...), false)
+			require.NotNil(t, sess)
+			assert.Equal(t, tt.wantFirst, sess.FirstMessage)
+			assert.Equal(t, tt.wantUserCount, sess.UserMessageCount)
+			contents := make([]string, 0, len(msgs))
+			for _, msg := range msgs {
+				contents = append(contents, msg.Content)
+			}
+			assert.Equal(t, tt.wantContents, contents)
+		})
+	}
+}
+
+func TestCodexPreviewText(t *testing.T) {
+	for _, tag := range []string{"command-message", "command-name", "command-args", "local-command-caveat", "local-command-stderr", "local-command-stdout", "task-notification", "system-reminder", "ide_opened_file", "ide_selection"} {
+		t.Run(tag, func(t *testing.T) {
+			assert.Equal(t, "repair", CodexPreviewText("<"+tag+">context</"+tag+"> repair", true))
+		})
+	}
+	assert.Equal(t, "repair", CodexPreviewText("<command-name>x</command-name><system-reminder>y</system-reminder> repair", true))
+	assert.Equal(t, "repair", CodexPreviewText("<system-reminder>outer <system-reminder>inner</system-reminder> outer</system-reminder> repair", true))
+	assert.Equal(t, "repair", CodexPreviewText("<system-reminder>outer <ide_selection>inner</ide_selection> outer</system-reminder> repair", true))
+	assert.Equal(t, "repair", CodexPreviewText("<system-reminder>1 < 2</system-reminder> repair", true))
+	assert.Equal(t, "<system-reminder>outer <ide_selection>inner</system-reminder> repair", CodexPreviewText("<system-reminder>outer <ide_selection>inner</system-reminder> repair", true))
+	assert.Equal(t, "<system-reminder>outer <system-reminder>inner</system-reminder> repair", CodexPreviewText("<system-reminder>outer <system-reminder>inner</system-reminder> repair", true))
+	assert.Equal(t, "<command-name>unclosed", CodexPreviewText("<command-name>unclosed", true))
+	assert.Equal(t, "<system-reminder>unclosed", CodexPreviewText("<command-name>x</command-name> <system-reminder>unclosed", true))
+	assert.Equal(t, "Explain <command-name>x</command-name>", CodexPreviewText("Explain <command-name>x</command-name>", true))
+	assert.Equal(t, "/tmp is full, find out why", CodexPreviewText("/tmp is full, find out why", true))
+	assert.Equal(t, "then explain the change", CodexPreviewText("<command-name>/model</command-name> then explain the change", true))
+	assert.Empty(t, CodexPreviewText("This session is being continued", true))
+	assert.Equal(t, "<command-name>x</command-name>", CodexPreviewText("<command-name>x</command-name>", false))
+}
+
+func TestCodexNativePreviewAfterImport(t *testing.T) {
+	for _, prompt := range []string{"This session is being continued"} {
+		t.Run(prompt, func(t *testing.T) {
+			lines := testjsonl.JoinJSONL(
+				testjsonl.CodexSessionMetaJSON("native", "/work/project", "user", tsEarly),
+				`{"type":"event_msg","payload":{"type":"task_started","turn_id":"external-import-turn-1"}}`,
+				testjsonl.CodexMsgJSON("user", "<command-name>/model</command-name>", tsEarlyS1),
+				testjsonl.CodexTurnContextWithIDJSON("gpt-5", "native-turn", tsEarlyS5),
+				testjsonl.CodexMsgJSON("user", prompt, tsEarlyS5),
+			)
+			session, messages := runCodexParserTest(t, "test.jsonl", lines, false)
+			require.NotNil(t, session)
+			assert.Equal(t, prompt, session.FirstMessage)
+			require.Len(t, messages, 2)
+			assert.True(t, messages[0].CodexImported)
+			assert.False(t, messages[1].CodexImported)
+			assert.Equal(t, prompt, messages[1].Content)
+		})
+	}
+}
