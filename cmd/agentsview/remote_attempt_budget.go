@@ -26,7 +26,9 @@ func reportRemoteImportScope(ctx context.Context) func(bool) {
 // resolution and the manifest comparison, the attempt is held to the larger of
 // sync_timeout and full_sync_timeout. The report then applies its own budget,
 // still counted from admission, and expires at once if that has elapsed. An
-// expiry cancels the returned context with context.DeadlineExceeded as cause.
+// expiry cancels the returned context with a remotesync.AttemptDeadlineError
+// cause wrapping context.DeadlineExceeded, so the pull records a timeout
+// rather than a cancellation.
 func startRemoteAttempt(
 	parent context.Context, host config.RemoteHost,
 ) (context.Context, func()) {
@@ -38,7 +40,8 @@ func startRemoteAttempt(
 		full = time.Hour
 	}
 	started := time.Now()
-	capped, stopCap := context.WithTimeout(parent, max(incremental, full))
+	expired := &remotesync.AttemptDeadlineError{Err: context.DeadlineExceeded}
+	capped, stopCap := context.WithTimeoutCause(parent, max(incremental, full), expired)
 	ctx, cancel := context.WithCancelCause(capped)
 	var once sync.Once
 	var timer *time.Timer
@@ -50,11 +53,11 @@ func startRemoteAttempt(
 			}
 			remaining := budget - time.Since(started)
 			if remaining <= 0 {
-				cancel(context.DeadlineExceeded)
+				cancel(expired)
 				return
 			}
 			timer = time.AfterFunc(remaining, func() {
-				cancel(context.DeadlineExceeded)
+				cancel(expired)
 			})
 		})
 	}
