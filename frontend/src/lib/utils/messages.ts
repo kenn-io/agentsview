@@ -82,10 +82,6 @@ export function systemBoundarySubtype(m: Message): string | undefined {
   return subtype && subtype !== "compact_boundary" ? subtype : undefined;
 }
 
-export function isSystemBoundaryMessage(m: Message): boolean {
-  return systemBoundarySubtype(m) !== undefined;
-}
-
 /** Reports whether the message carries imported hook output. */
 export function isHookSuccessMessage(m: Message): boolean {
   return (
@@ -108,11 +104,9 @@ export function isHookSuccessMessage(m: Message): boolean {
  * kept visible here. Hook output rows are system-flagged too and are
  * rendered as their own card, so they stay visible as well.
  */
-export function isSystemMessage(
-  m: Message,
-  subtype: string | null | undefined = delegationSubtype(m),
-): boolean {
+export function isSystemMessage(m: Message): boolean {
   if (m.is_compact_boundary) return false;
+  const subtype = delegationSubtype(m);
   if (subtype && VISIBLE_SYSTEM_SUBTYPES.has(subtype)) {
     return false;
   }
@@ -233,7 +227,7 @@ export function isPromptMessage(m: Message): boolean {
   if (m.role !== "user" || m.is_compact_boundary || m.is_system) return false;
   if (m.source_subtype === "tool_result") return false;
   if (SHELL_OUTPUT_START_RE.test(stripLeadingReminderEnvelopes(m.content))) return false;
-  return !isSystemMessage(m) && !isSystemBoundaryMessage(m);
+  return !isSystemMessage(m);
 }
 
 /** Plain-text variant of `previewMessage` for non-visual callers

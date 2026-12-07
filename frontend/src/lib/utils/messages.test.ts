@@ -4,7 +4,7 @@ import {
   delegationSubtype,
   isPromptMessage,
   isSkillInvocationMessage,
-  isSystemBoundaryMessage,
+  systemBoundarySubtype,
   isSystemMessage,
   normalizeMessagePreview,
   previewMessage,
@@ -23,7 +23,7 @@ describe("delegation messages", () => {
     for (const row of rows) {
       expect(delegationSubtype(row)).toBe("peer_message");
       expect(isSystemMessage(row)).toBe(false);
-      expect(isSystemBoundaryMessage(row)).toBe(true);
+      expect(systemBoundarySubtype(row)).toBe("peer_message");
     }
   });
 
@@ -34,13 +34,13 @@ describe("delegation messages", () => {
         "[Message] timestamp=2026-12-02T20:40:34Z sender=agent priority=MESSAGE_PRIORITY_HIGH",
     });
     expect(isSystemMessage(row)).toBe(true);
-    expect(isSystemBoundaryMessage(row)).toBe(false);
+    expect(systemBoundarySubtype(row)).toBeUndefined();
   });
 
   it("keeps a typed envelope as a prompt", () => {
     const row = msg({ role: "user", content: envelope });
     expect(delegationSubtype(row)).toBeUndefined();
-    expect(isSystemBoundaryMessage(row)).toBe(false);
+    expect(systemBoundarySubtype(row)).toBeUndefined();
     expect(isPromptMessage(row)).toBe(true);
   });
 
@@ -60,7 +60,7 @@ describe("delegation messages", () => {
     });
     expect(delegationSubtype(row)).toBe("peer_message");
     expect(isSystemMessage(row)).toBe(false);
-    expect(isSystemBoundaryMessage(row)).toBe(true);
+    expect(systemBoundarySubtype(row)).toBe("peer_message");
     expect(isPromptMessage(row)).toBe(false);
     expect(delegationSubtype(msg({ ...row, source_subtype: "RUNNING" }))).toBe("peer_message");
     expect(delegationSubtype(msg({ ...row, source_type: "OTHER" }))).toBe("DONE");
@@ -349,7 +349,7 @@ describe("skill invocation rows", () => {
   it("is visible, not a boundary card, and not a prompt", () => {
     expect(isSkillInvocationMessage(skillRow)).toBe(true);
     expect(isSystemMessage(skillRow)).toBe(false);
-    expect(isSystemBoundaryMessage(skillRow)).toBe(false);
+    expect(systemBoundarySubtype(skillRow)).toBeUndefined();
     expect(isPromptMessage(skillRow)).toBe(false);
   });
 

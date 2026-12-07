@@ -65,7 +65,7 @@ export function collectSearchBlocks(
   const blocks: SearchBlock[] = [];
   cache.set(message, blocks);
   const subtype = delegationSubtype(message);
-  if (isSystemMessage(message, subtype ?? null) || message.is_compact_boundary) return blocks;
+  if (isSystemMessage(message) || message.is_compact_boundary) return blocks;
   if (message.is_system) {
     if (subtype === "peer_message" && message.content.trim()) {
       blocks.push({

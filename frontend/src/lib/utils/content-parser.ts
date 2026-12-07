@@ -6,7 +6,7 @@ import { bashCommandText } from "./tool-params.js";
 import {
   isHookSuccessMessage,
   isSkillInvocationMessage,
-  isSystemBoundaryMessage,
+  systemBoundarySubtype,
 } from "./messages.js";
 
 export type SegmentType = "text" | "thinking" | "tool" | "code" | "skill";
@@ -565,7 +565,7 @@ export function hasVisibleSegments(msg: Message, isVisible: (type: BlockType) =>
   // segments of its body, so its own block type owns its visibility. Parsing
   // the body here would let an unrelated toggle hide the card, and would tie
   // every boundary card to the "user" role it carries for analytics.
-  if (isSystemBoundaryMessage(msg)) return isVisible("system");
+  if (systemBoundarySubtype(msg)) return isVisible("system");
   // A skill expansion is a system row, so the system toggle owns it rather
   // than the user toggle its role would otherwise select.
   if (isSkillInvocationMessage(msg)) return isVisible("system");
