@@ -91,6 +91,66 @@ type warmTestTransport func(*http.Request) (*http.Response, error)
 
 func (f warmTestTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
+type interruptedWarmBody struct {
+	ctx     context.Context
+	started chan struct{}
+	partial bool
+}
+
+func (b *interruptedWarmBody) Read(p []byte) (int, error) {
+	if !b.partial {
+		b.partial = true
+		return copy(p, `{"models":[`), nil
+	}
+	close(b.started)
+	<-b.ctx.Done()
+	return 0, b.ctx.Err()
+}
+
+func (b *interruptedWarmBody) Close() error { return nil }
+
+func TestWarmOllamaRetriesCanceledPartialBody(t *testing.T) {
+	original := ollamaWarmClient
+	t.Cleanup(func() { ollamaWarmClient = original })
+	started := make(chan struct{})
+	var probes atomic.Int32
+	ollamaWarmClient = &http.Client{Transport: warmTestTransport(func(r *http.Request) (*http.Response, error) {
+		body := io.NopCloser(strings.NewReader(`{"models":[]}`))
+		if r.URL.Path == "/api/ps" && probes.Add(1) == 1 {
+			body = &interruptedWarmBody{ctx: r.Context(), started: started}
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: body, Header: make(http.Header)}, nil
+	})}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	done := make(chan bool, 1)
+	go func() { done <- warmOllama(ctx, "http://127.0.0.1:11434/v1", "model-a", "") }()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		require.FailNow(t, "partial response was not read")
+	}
+	cancel()
+	assert.True(t, <-done, "a canceled partial response must remain eligible")
+	assert.True(t, warmOllama(t.Context(), "http://127.0.0.1:11434/v1", "model-a", ""))
+	assert.EqualValues(t, 2, probes.Load())
+}
+
+func TestWarmOllamaRetriesPartialResponse(t *testing.T) {
+	var probes atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/ps" && probes.Add(1) == 1 {
+			_, _ = fmt.Fprint(w, `{"models":[`)
+			return
+		}
+		_, _ = fmt.Fprint(w, `{"models":[]}`)
+	}))
+	t.Cleanup(server.Close)
+	assert.True(t, warmOllama(t.Context(), server.URL+"/v1", "model-a", ""))
+	assert.True(t, warmOllama(t.Context(), server.URL+"/v1", "model-a", ""))
+	assert.EqualValues(t, 2, probes.Load())
+}
+
 func TestQueryKeepWarmLifecycle(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
@@ -242,6 +302,58 @@ func TestQueryCancelsBlockedWarmProbe(t *testing.T) {
 	require.NoError(t, err)
 	<-probeCanceled
 	<-warmDone
+}
+
+func TestQueryKeepWarmRetriesInterruptedProbe(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	first, second := make(chan struct{}), make(chan struct{})
+	var probes atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/ps":
+			if probes.Add(1) == 1 {
+				_, _ = fmt.Fprint(w, `{"models":[`)
+				w.(http.Flusher).Flush()
+				close(first)
+				<-r.Context().Done()
+				return
+			}
+			close(second)
+			_, _ = fmt.Fprint(w, `{"models":[]}`)
+		case "/api/embed":
+			_, _ = fmt.Fprint(w, `{"embeddings":[]}`)
+		case "/v1/embeddings":
+			_, _ = fmt.Fprint(w, `{"data":[{"index":0,"embedding":[1,0,0]}]}`)
+		}
+	}))
+	t.Cleanup(server.Close)
+	endpoint := server.URL + "/v1"
+	enc, err := vector.NewEncoder(vector.EncoderConfig{
+		Model:      embedconfig.Model{Name: "model-a", Dimensions: 3, Metric: embedconfig.MetricCosine, Normalization: embedconfig.NormalizationNone},
+		Deployment: embedconfig.Deployment{BaseURL: endpoint},
+	}, embedconfig.RoleQuery)
+	require.NoError(t, err)
+	warmer := &queryWarmer{ctx: ctx}
+	query := warmer.wrap(vectorEncoder{
+		Endpoint: func(context.Context) (string, error) { return endpoint, nil },
+		Encode:   enc,
+	}, config.VectorEmbeddingsConfig{Model: "model-a", Servers: map[string]config.VectorEmbeddingsServerConfig{"local": {Endpoint: endpoint}}})
+	_, err = query(ctx, []string{"first"})
+	require.NoError(t, err)
+	select {
+	case <-first:
+	case <-ctx.Done():
+		require.FailNow(t, "first probe did not start")
+	}
+	_, err = query(ctx, []string{"second"})
+	require.NoError(t, err)
+	warmer.wake <- struct{}{}
+	select {
+	case <-second:
+	case <-ctx.Done():
+		require.FailNow(t, "interrupted probe was not retried")
+	}
 }
 
 func TestQueryKeepWarmAllowsConcurrentQueries(t *testing.T) {
