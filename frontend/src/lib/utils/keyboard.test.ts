@@ -173,7 +173,7 @@ describe("registerShortcuts", () => {
     sessions.activeSessionId = id;
     const resume = vi
       .spyOn(SessionsService, "postApiV1SessionsByIdResume")
-      .mockResolvedValue({ command: "" });
+      .mockResolvedValue({ launched: false, command: "" });
     fireKey("c");
     await Promise.resolve();
     expect(resume).not.toHaveBeenCalled();
