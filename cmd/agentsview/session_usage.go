@@ -501,6 +501,9 @@ func httpSessionSyncStatus(
 	}
 	response, err := api.GetAPIV1SyncStatusWithResponse(ctx)
 	if err != nil {
+		if response != nil {
+			err = apiclient.RedactSameOriginDecode(response.HTTPResponse, err)
+		}
 		return false, false, false, false, nil, err
 	}
 	if response == nil {

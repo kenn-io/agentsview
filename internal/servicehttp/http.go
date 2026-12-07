@@ -75,20 +75,6 @@ func (e *httpStatusError) Error() string {
 	)
 }
 
-// sameOriginDecodeError replaces the text of a saved target's undecodable 200
-// answer, which names the response's content and the decoder's offsets. The
-// wrapped *runtime.ResponseDecodeError stays reachable for errors.Is and
-// errors.As.
-type sameOriginDecodeError struct {
-	method string
-	err    error
-}
-
-func (e *sameOriginDecodeError) Error() string {
-	return e.method + " request: HTTP 200: response could not be decoded"
-}
-func (e *sameOriginDecodeError) Unwrap() error { return e.err }
-
 func (e *httpStatusError) message() string {
 	return notImplementedMessage(e.body)
 }
@@ -1587,6 +1573,14 @@ func (b *httpBackend) QueryRecallEntries(
 	requestedMode := mode
 	returnedMode := db.NormalizeRecallQuery(db.RecallQuery{Mode: out.Mode}).Mode
 	if returnedMode != requestedMode {
+		if b.sameOrigin {
+			// A saved target's mode is server-supplied text; name only the
+			// requested mode.
+			return nil, fmt.Errorf(
+				"recall query: requested recall mode %s but daemon returned a different mode",
+				requestedMode,
+			)
+		}
 		return nil, fmt.Errorf(
 			"recall query: requested recall mode %s but daemon returned %s",
 			requestedMode, returnedMode,
@@ -1947,11 +1941,8 @@ func serviceResponseError(response *http.Response, body []byte, err error) error
 	case http.StatusNotImplemented:
 		return &notImplementedBodyError{message: notImplementedMessage(body)}
 	case http.StatusOK:
-		if _, decode := errors.AsType[*runtime.ResponseDecodeError](err); decode && apiclient.SameOriginResponse(response) {
-			return &sameOriginDecodeError{method: response.Request.Method, err: err}
-		}
 		if err != nil {
-			return err
+			return apiclient.RedactSameOriginDecode(response, err)
 		}
 		if len(body) == 0 {
 			return io.ErrUnexpectedEOF

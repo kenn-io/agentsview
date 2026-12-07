@@ -32,15 +32,16 @@ func TestSameOriginHTTPClientRedirects(t *testing.T) {
 		_, _ = w.Write([]byte(`{"api_version":1}`))
 	}))
 	t.Cleanup(other.Close)
-	otherScheme := httptest.NewTLSServer(http.NotFoundHandler())
-	t.Cleanup(otherScheme.Close)
 	for _, tc := range []struct {
-		name, location string
-		follow         bool
+		name string
+		// location builds the redirect target from the hub's own host:port.
+		location func(hubHost string) string
+		follow   bool
 	}{
-		{name: "same origin", location: "/hub/api/v1/moved", follow: true},
-		{name: "other host", location: other.URL + "/api/v1/version"},
-		{name: "other scheme", location: "https://" + strings.TrimPrefix(otherScheme.URL, "https://") + "/api/v1/version"},
+		{name: "same origin", location: func(string) string { return "/hub/api/v1/moved" }, follow: true},
+		{name: "other host", location: func(string) string { return other.URL + "/api/v1/version" }},
+		// Same host and port, only the scheme differs.
+		{name: "other scheme", location: func(hubHost string) string { return "https://" + hubHost + "/api/v1/version" }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var followed int
@@ -51,7 +52,7 @@ func TestSameOriginHTTPClientRedirects(t *testing.T) {
 					_, _ = w.Write([]byte(`{"api_version":1}`))
 					return
 				}
-				http.Redirect(w, r, tc.location, http.StatusFound)
+				http.Redirect(w, r, tc.location(r.Host), http.StatusFound)
 			}))
 			t.Cleanup(hub.Close)
 			api, err := NewSameOriginHTTPClient(hub.URL+"/hub", "secret", &http.Client{})

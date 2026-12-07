@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	oapiruntime "github.com/doordash-oss/oapi-codegen-dd/v3/pkg/runtime"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
@@ -689,3 +690,31 @@ func TestDecodeInsightResponseKeepsReadFailures(t *testing.T) {
 type failingReader struct{ err error }
 
 func (r failingReader) Read([]byte) (int, error) { return 0, r.err }
+
+// TestSavedRemoteSyncStatusMalformedOKHidesResponseText polls sync status, as
+// session usage --wait does, against a 200 answer the generated client cannot
+// decode. A saved target's error names neither the response's key nor the
+// decoder's detail and keeps the typed decode error; an explicit target keeps
+// the decoder's full text.
+func TestSavedRemoteSyncStatusMalformedOKHidesResponseText(t *testing.T) {
+	t.Setenv("AGENTSVIEW_SIGNING_URL", "")
+	const key = "private-key"
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"startup_pending":"` + key + `"}`))
+	}))
+	t.Cleanup(hub.Close)
+	base := hub.URL + "/private-path"
+
+	saved := context.WithValue(t.Context(), savedRemoteKey{}, config.RemoteConfig{URL: base})
+	_, _, _, _, _, err := httpSessionSyncStatus(saved, base, "")
+	require.Error(t, err)
+	assert.Equal(t, "GET request: HTTP 200: response could not be decoded", err.Error())
+	decode, ok := errors.AsType[*oapiruntime.ResponseDecodeError](err)
+	require.True(t, ok, "typed decode error survives wrapping")
+	assert.Equal(t, http.StatusOK, decode.StatusCode)
+
+	_, _, _, _, _, err = httpSessionSyncStatus(t.Context(), base, "")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "startup_pending", "explicit targets keep the decoder's text")
+}

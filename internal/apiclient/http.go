@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync/atomic"
 
@@ -73,6 +74,31 @@ func SameOriginResponse(response *http.Response) bool {
 	marked, _ := response.Request.Context().Value(sameOriginKey{}).(bool)
 	return marked
 }
+
+// RedactSameOriginDecode replaces the text of a saved target's undecodable
+// answer, which names the response's content and the decoder's offsets, with
+// the request method and status. The wrapped *runtime.ResponseDecodeError stays
+// reachable for errors.Is and errors.As. Other errors, and decode errors from
+// explicitly selected targets, are returned unchanged.
+func RedactSameOriginDecode(response *http.Response, err error) error {
+	decode, ok := errors.AsType[*runtime.ResponseDecodeError](err)
+	if !ok || !SameOriginResponse(response) {
+		return err
+	}
+	return &sameOriginDecodeError{method: response.Request.Method, status: decode.StatusCode, err: err}
+}
+
+type sameOriginDecodeError struct {
+	method string
+	status int
+	err    error
+}
+
+func (e *sameOriginDecodeError) Error() string {
+	return e.method + " request: HTTP " + strconv.Itoa(e.status) + ": response could not be decoded"
+}
+
+func (e *sameOriginDecodeError) Unwrap() error { return e.err }
 
 // originError names only the target's origin. The wrapped error keeps its
 // identity and cause for errors.Is and errors.As, but its text, which can carry

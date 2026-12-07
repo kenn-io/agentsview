@@ -234,3 +234,26 @@ func TestSameOriginMalformedOKResponseHidesResponseText(t *testing.T) {
 		})
 	}
 }
+
+// TestSameOriginRecallModeMismatchHidesReturnedMode answers a recall query with
+// a mode other than the one requested. Both targets refuse the answer; a saved
+// target's error does not repeat the server-supplied mode, while an explicit
+// target names it.
+func TestSameOriginRecallModeMismatchHidesReturnedMode(t *testing.T) {
+	t.Setenv("AGENTSVIEW_SIGNING_URL", "")
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"mode":"private-response","recall_entries":[]}`))
+	}))
+	t.Cleanup(hub.Close)
+	query := service.RecallQuery{Query: "needle", Mode: db.RecallQueryModeLexical}
+
+	_, err := NewHTTPBackend(hub.URL, "", false, "", WithSameOrigin()).QueryRecallEntries(t.Context(), query)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "daemon returned a different mode")
+	assert.NotContains(t, err.Error(), "private-response")
+
+	_, err = NewHTTPBackend(hub.URL, "", false, "").QueryRecallEntries(t.Context(), query)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "private-response", "explicit targets name the returned mode")
+}
