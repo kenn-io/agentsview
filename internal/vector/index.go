@@ -202,6 +202,7 @@ type Index struct {
 	// _txlock even when BeginTx requests a read-only transaction.
 	readDB    *sql.DB
 	readStore *sqlitevec.Store[string, string]
+	changeDB  *sql.Conn
 	spec      IndexSpec
 	split     kitvec.SplitOptions
 	readOnly  bool
@@ -387,12 +388,21 @@ CREATE TABLE IF NOT EXISTS `+spec.repairQueueTable()+` (
 			return nil, err
 		}
 	}
+	changeDB, err := readDB.Conn(ctx)
+	if err != nil {
+		if readDB != db {
+			readDB.Close()
+		}
+		db.Close()
+		return nil, fmt.Errorf("opening vectors.db change connection: %w", err)
+	}
 	overlap := ChunkOverlap(maxInputChars)
 	return &Index{
 		db:              db,
 		store:           store,
 		readDB:          readDB,
 		readStore:       readStore,
+		changeDB:        changeDB,
 		spec:            spec,
 		split:           kitvec.SplitOptions{MaxRunes: maxInputChars, Overlap: overlap},
 		readOnly:        readOnly,
@@ -530,10 +540,11 @@ ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
 
 // Close closes the underlying vectors.db connection.
 func (ix *Index) Close() error {
+	changeErr := ix.changeDB.Close()
 	if ix.readDB != nil && ix.readDB != ix.db {
-		return errors.Join(ix.readDB.Close(), ix.db.Close())
+		return errors.Join(changeErr, ix.readDB.Close(), ix.db.Close())
 	}
-	return ix.db.Close()
+	return errors.Join(changeErr, ix.db.Close())
 }
 
 // requireWritable rejects generation-mutating calls on an Index opened

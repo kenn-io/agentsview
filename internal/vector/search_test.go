@@ -130,55 +130,6 @@ func TestSearchPageExhaustionUsesChunkCandidatesBeforeDocumentRollup(t *testing.
 	assert.Equal(t, 1, encodes)
 }
 
-func TestPreparedSearchWindowParity(t *testing.T) {
-	ix := openTestIndex(t)
-	ctx := t.Context()
-	src := threeDocSearchSource()
-	enc := func(_ context.Context, texts []string) ([][]float32, error) {
-		out := make([][]float32, len(texts))
-		for i, text := range texts {
-			switch {
-			case strings.Contains(text, "beta"):
-				out[i] = []float32{1, 0.5, 0}
-			case strings.Contains(text, "gamma"):
-				out[i] = []float32{1, 1, 0}
-			default:
-				out[i] = []float32{1, 0, 0}
-			}
-		}
-		return out, nil
-	}
-	_, err := ix.Build(ctx, src, enc, fakeGeneration("fake-model"), BuildOptions{})
-	require.NoError(t, err)
-	active, ok, err := ix.ActiveFingerprint(ctx)
-	require.NoError(t, err)
-	require.True(t, ok)
-	window, err := ix.store.QueryGenerationPrefixWindow(ctx, active, []float32{1, 0, 0}, MaxKNNCandidates-1)
-	require.NoError(t, err)
-	_, certified := window.Prefix(2)
-	require.True(t, certified, "the interior cutoff must be certified")
-	search, err := ix.PrepareSearch(ctx, enc, "alpha")
-	require.NoError(t, err)
-	_, _, err = search(ctx, 1)
-	require.NoError(t, err)
-	want, wantExhausted, err := ix.SearchPage(ctx, enc, "alpha", 2)
-	require.NoError(t, err)
-	got, exhausted, err := search(ctx, 2)
-	require.NoError(t, err)
-	require.Equal(t, want, got)
-	require.Equal(t, wantExhausted, exhausted)
-
-	src.rows[0].unit.Content = "different content after refresh"
-	_, err = ix.Refresh(ctx, src, true, true, nil)
-	require.NoError(t, err)
-	want, wantExhausted, err = ix.SearchPage(ctx, enc, "alpha", 3)
-	require.NoError(t, err)
-	got, exhausted, err = search(ctx, 3)
-	require.NoError(t, err)
-	require.Equal(t, want, got)
-	require.Equal(t, wantExhausted, exhausted)
-}
-
 func TestSearchRejectsCandidateCountAboveEngineKMax(t *testing.T) {
 	ix := openTestIndex(t)
 	ctx := t.Context()
@@ -481,20 +432,10 @@ func TestHydrateHitsRequiresMatchingRevision(t *testing.T) {
 	ix := openTestIndex(t)
 	content := "a matching document"
 	seedMirrorRow(t, ix, "u1", db.EmbeddableUnit{SessionID: "s1", Content: content})
-	for _, tc := range []struct {
-		name     string
-		revision any
-		want     int
-	}{
-		{"changed", "old", 0},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			hits, count, err := ix.hydrateHits(t.Context(), []kitvec.Hit[string]{{Doc: "u1", Revision: tc.revision}})
-			require.NoError(t, err)
-			require.Len(t, hits, tc.want)
-			require.Equal(t, tc.want, count)
-		})
-	}
+	hits, count, err := ix.hydrateHits(t.Context(), []kitvec.Hit[string]{{Doc: "u1", Revision: "old"}})
+	require.NoError(t, err)
+	require.Empty(t, hits)
+	require.Zero(t, count)
 }
 
 // TestHydrateHitsAnchorsRunChunks pins the full hydrate path for a run

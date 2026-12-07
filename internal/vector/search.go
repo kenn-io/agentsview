@@ -138,21 +138,13 @@ func (ix *Index) PrepareSearch(
 		return nil, &QueryEncodeError{Err: err}
 	}
 
-	var window sqlitevec.PrefixWindow[string]
-	first, built := true, false
+	w := &prefixWindow{ix: ix, active: active, query: queryVector}
+	first := true
 	return func(ctx context.Context, limit int) ([]Hit, bool, error) {
 		var hits []kitvec.Hit[string]
 		var ok bool
 		if !first && limit <= MaxKNNCandidates {
-			if !built {
-				var err error
-				window, err = ix.store.QueryGenerationPrefixWindow(ctx, active, queryVector, MaxKNNCandidates-1)
-				if err != nil {
-					return nil, false, fmt.Errorf("search: %w", err)
-				}
-				built = true
-			}
-			hits, ok = window.Prefix(limit)
+			hits, ok = w.prefix(ctx, limit)
 		}
 		first = false
 		if !ok {
@@ -165,6 +157,32 @@ func (ix *Index) PrepareSearch(
 		hydrated, count, err := ix.hydrateHits(ctx, hits)
 		return hydrated, count < limit, err
 	}, nil
+}
+
+// prefixWindow caches one KNN window for a prepared search and rebuilds it
+// when another connection has committed to vectors.db since it was built.
+type prefixWindow struct {
+	ix      *Index
+	active  string
+	query   []float32
+	window  sqlitevec.PrefixWindow[string]
+	version int64
+	built   bool
+}
+
+func (w *prefixWindow) prefix(ctx context.Context, limit int) ([]kitvec.Hit[string], bool) {
+	var version int64
+	if w.ix.changeDB.QueryRowContext(ctx, "PRAGMA data_version").Scan(&version) != nil {
+		return nil, false
+	}
+	if !w.built || version != w.version {
+		window, err := w.ix.store.QueryGenerationPrefixWindow(ctx, w.active, w.query, MaxKNNCandidates-1)
+		if err != nil {
+			return nil, false
+		}
+		w.window, w.version, w.built = window, version, true
+	}
+	return w.window.Prefix(limit)
 }
 
 // MaxSearchCandidates reports the largest KNN candidate count accepted by
