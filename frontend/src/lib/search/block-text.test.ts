@@ -225,6 +225,19 @@ describe("collectSearchBlocks", () => {
     expect(collectSearchBlocks(message("needle", overrides))).toEqual([]);
   });
 
+  it.each([
+    {
+      content: "[Message] sender=agent priority=MESSAGE_PRIORITY_HIGH content=needle",
+      subtype: undefined,
+    },
+    { content: "<cross-session-message>needle</cross-session-message>", subtype: "peer_message" },
+  ])("indexes delegation text with source metadata %j", ({ content, subtype }) => {
+    const blocks = collectSearchBlocks(
+      message(content, { role: "user", is_system: true, source_subtype: subtype }),
+    );
+    expect(blocks.map((block) => block.text)).toEqual([content]);
+  });
+
   it("caches by message identity and refreshes replaced tool output", () => {
     const original = message("", {
       tool_calls: [{ call_index: 0, category: "", tool_name: "Read", result_content: "first" }],

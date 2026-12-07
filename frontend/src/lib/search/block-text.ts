@@ -3,7 +3,7 @@ import type { DbMessage as Message, DbToolCall as ToolCall } from "../api/genera
 import { LRUCache } from "../utils/cache.js";
 import { enrichSegments, parseContent } from "../utils/content-parser.js";
 import { renderMarkdown, type MarkdownRenderOptions } from "../utils/markdown.js";
-import { isSystemMessage } from "../utils/messages.js";
+import { delegationSubtype, isSystemMessage } from "../utils/messages.js";
 import { displayToolResult } from "../utils/toolDisplay.js";
 import { domText } from "./dom-text.js";
 import { resolveToolInputText, toolMetaTags } from "./tool-input.js";
@@ -12,6 +12,7 @@ export { resolveToolInputText } from "./tool-input.js";
 
 export type SearchBlockKind =
   | "text"
+  | "system"
   | "thinking"
   | "code"
   | "skill"
@@ -63,13 +64,19 @@ export function collectSearchBlocks(
   if (cached) return cached;
   const blocks: SearchBlock[] = [];
   cache.set(message, blocks);
-  if (
-    isSystemMessage(message) ||
-    message.is_compact_boundary ||
-    (message.is_system && message.source_subtype && message.source_subtype !== "compact_boundary")
-  )
+  if (message.is_compact_boundary) return blocks;
+  if (message.is_system) {
+    if (delegationSubtype(message) === "peer_message") {
+      blocks.push({
+        key: blockKey(message.ordinal, "system", 0),
+        ordinal: message.ordinal,
+        kind: "system",
+        text: message.content,
+      });
+    }
     return blocks;
-
+  }
+  if (isSystemMessage(message)) return blocks;
   const segments = enrichSegments(
     parseContent(message.content, message.has_tool_use, message.id, message.content_length),
     message.tool_calls,

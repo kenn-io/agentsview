@@ -32,6 +32,20 @@ export const HOOK_SUBTYPES = new Set([
 /** Subtype of a Pi `/skill:NAME` expansion stored as its own system row. */
 export const SKILL_INVOCATION_SUBTYPE = "skill_invocation";
 
+export function delegationSubtype(m: Message): string | undefined {
+  if (m.source_subtype && m.source_type !== "SYSTEM_MESSAGE") return m.source_subtype;
+  if (!m.is_system) return m.source_subtype || undefined;
+  const content = m.content.trim();
+  if (
+    content.startsWith("[Message] ") &&
+    content.includes(" sender=") &&
+    content.includes(" content=")
+  ) {
+    return "peer_message";
+  }
+  return m.source_subtype || undefined;
+}
+
 // Subtypes the parsers promote into visible system messages. Most render via
 // SystemBoundaryCard; skill_invocation renders as an ordinary message row
 // (see isSkillInvocationMessage). These must pass through the MessageList
@@ -62,11 +76,10 @@ export function isSkillInvocationMessage(m: Message): boolean {
  * rows on role "user" so analytics do not count them as assistant replies,
  * so the role alone cannot tell them apart.
  */
-export function isSystemBoundaryMessage(m: Message): m is Message & { source_subtype: string } {
-  if (m.is_compact_boundary) return false;
-  if (!m.is_system) return false;
-  if (isSkillInvocationMessage(m)) return false;
-  return !!m.source_subtype && m.source_subtype !== "compact_boundary";
+export function systemBoundarySubtype(m: Message): string | undefined {
+  if (m.is_compact_boundary || !m.is_system || isSkillInvocationMessage(m)) return undefined;
+  const subtype = delegationSubtype(m);
+  return subtype && subtype !== "compact_boundary" ? subtype : undefined;
 }
 
 /** Reports whether the message carries imported hook output. */
@@ -93,7 +106,8 @@ export function isHookSuccessMessage(m: Message): boolean {
  */
 export function isSystemMessage(m: Message): boolean {
   if (m.is_compact_boundary) return false;
-  if (m.source_subtype && VISIBLE_SYSTEM_SUBTYPES.has(m.source_subtype)) {
+  const subtype = delegationSubtype(m);
+  if (subtype && VISIBLE_SYSTEM_SUBTYPES.has(subtype)) {
     return false;
   }
   if (m.is_system) return true;
@@ -213,7 +227,7 @@ export function isPromptMessage(m: Message): boolean {
   if (m.role !== "user" || m.is_compact_boundary || m.is_system) return false;
   if (m.source_subtype === "tool_result") return false;
   if (SHELL_OUTPUT_START_RE.test(stripLeadingReminderEnvelopes(m.content))) return false;
-  return !isSystemMessage(m) && !isSystemBoundaryMessage(m);
+  return !isSystemMessage(m);
 }
 
 /** Plain-text variant of `previewMessage` for non-visual callers

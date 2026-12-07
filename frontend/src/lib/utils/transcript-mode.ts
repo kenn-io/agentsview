@@ -1,6 +1,6 @@
 import type { DisplayItem, MessageItem } from "./display-items.js";
 import type { DbMessage as Message } from "../api/generated/index.js";
-import { HOOK_SUBTYPES } from "./messages.js";
+import { HOOK_SUBTYPES, systemBoundarySubtype } from "./messages.js";
 import { parseContent } from "./content-parser.js";
 
 // System rows that arrive while the assistant is still working on the
@@ -90,7 +90,7 @@ export function filterDisplayItemsByTranscriptMode(
       continue;
     }
 
-    if (item.message.role === "user") {
+    if (item.message.role === "user" || systemBoundarySubtype(item.message)) {
       if (pendingAssistant && !toolAfterPendingAssistant) {
         filtered.push(pendingAssistant);
       }

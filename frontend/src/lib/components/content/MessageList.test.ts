@@ -1207,13 +1207,24 @@ describe("MessageList follow cancellation", () => {
         is_system: true,
         source_subtype: "task_notification",
       },
+      {
+        ...makeMessage(1),
+        role: "user",
+        content:
+          "[Message] timestamp=2026-12-02T20:40:34Z sender=agent priority=MESSAGE_PRIORITY_HIGH content=hello",
+        is_system: true,
+      },
     ];
-    messages.messageCount = 1;
-    setVirtualRows(1);
+    messages.messageCount = 2;
+    setVirtualRows(2);
 
     component = mount(MessageList, { target: document.body });
     await tick();
-    expect(document.querySelector(".system-boundary")).not.toBeNull();
+    const cards = document.querySelectorAll(".system-boundary");
+    expect(cards).toHaveLength(2);
+    expect(cards[1]?.querySelector(".label")?.textContent?.trim()).toBe(
+      "Message from another session",
+    );
 
     ui.setBlockVisible("system", false);
     await tick();
