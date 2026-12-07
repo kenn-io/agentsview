@@ -218,6 +218,12 @@ func TestAntigravityResume(t *testing.T) {
 			})
 		}
 	}
+	t.Run("remote empty workspace", func(t *testing.T) {
+		id := "host~antigravity-cli:empty"
+		te.seedSession(t, id, "project", 1, func(s *db.Session) { s.Agent = "antigravity-cli"; s.Cwd = "" })
+		w := te.post(t, "/api/v1/sessions/"+id+"/resume", `{"command_only":true}`)
+		assertStatus(t, w, http.StatusConflict)
+	})
 	for _, id := range []string{"antigravity-cli:implicit-abc", "host~antigravity-cli:implicit-abc"} {
 		t.Run(id, func(t *testing.T) {
 			te.seedSession(t, id, "project", 1, func(s *db.Session) { s.Agent = "antigravity-cli" })
