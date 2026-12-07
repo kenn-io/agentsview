@@ -305,7 +305,7 @@ func TestUploadSessionPrivacyPolicy(t *testing.T) {
 		status  int
 	}{
 		{name: "full", content: config.ArchiveContentFull, status: http.StatusOK},
-		{name: "blocked category", content: config.ArchiveContentFull, blocked: []string{"Bash"}, status: http.StatusForbidden},
+		{name: "default categories", content: config.ArchiveContentFull, blocked: []string{"Read", "Glob"}, status: http.StatusOK},
 		{name: "transcripts", content: config.ArchiveContentTranscripts, status: http.StatusForbidden},
 		{name: "usage", content: config.ArchiveContentUsage, status: http.StatusForbidden},
 	} {
@@ -316,17 +316,36 @@ func TestUploadSessionPrivacyPolicy(t *testing.T) {
 			})
 			content := testjsonl.NewSessionBuilder().
 				AddClaudeUser("2024-01-01T10:00:00Z", "hello").
-				AddClaudeAssistant("2024-01-01T10:00:05Z", "hi").String()
-			w := te.upload(t, "incoming.jsonl", content, "project=myproj")
-			assertStatus(t, w, tc.status)
-			session, err := te.db.GetSessionFull(t.Context(), "incoming")
-			require.NoError(t, err)
-			if tc.status == http.StatusOK {
+				AddRaw(`{"type":"assistant","timestamp":"2024-01-01T10:00:01Z","message":{"content":[{"type":"tool_use","id":"call-1","name":"Read","input":{"file_path":"example"}}]}}`).
+				AddRaw(`{"type":"user","timestamp":"2024-01-01T10:00:02Z","message":{"content":[{"type":"tool_result","tool_use_id":"call-1","content":"private output"}]}}`).String()
+			for range 2 {
+				w := te.upload(t, "incoming.jsonl", content, "project=myproj")
+				assertStatus(t, w, tc.status)
+				session, err := te.db.GetSessionFull(t.Context(), "incoming")
+				require.NoError(t, err)
+				path := filepath.Join(te.dataDir, "uploads", "myproj", "incoming.jsonl")
+				if tc.status == http.StatusForbidden {
+					assert.Nil(t, session)
+					assert.NoDirExists(t, filepath.Join(te.dataDir, "uploads"))
+					continue
+				}
 				require.NotNil(t, session)
-				assert.FileExists(t, filepath.Join(te.dataDir, "uploads", "myproj", "incoming.jsonl"))
-			} else {
-				assert.Nil(t, session)
-				assert.NoDirExists(t, filepath.Join(te.dataDir, "uploads"))
+				require.NotNil(t, session.FilePath)
+				assert.Equal(t, path, *session.FilePath)
+				source, err := os.ReadFile(path)
+				require.NoError(t, err)
+				assert.Equal(t, content, string(source))
+				messages, err := te.db.GetAllMessages(t.Context(), "incoming")
+				require.NoError(t, err)
+				require.NotEmpty(t, messages)
+				if len(tc.blocked) > 0 {
+					for _, message := range messages {
+						assert.NotContains(t, message.Content, "private output")
+						for _, call := range message.ToolCalls {
+							assert.NotContains(t, call.ResultContent, "private output")
+						}
+					}
+				}
 			}
 		})
 	}

@@ -1677,9 +1677,9 @@ func (s *Server) humaUploadSession(
 		return nil, apiError(http.StatusNotImplemented,
 			"uploads are not available in read-only mode")
 	}
-	if archiveContentValue(s.activeArchiveContent) != config.ArchiveContentFull || len(s.activeBlockedCategories) > 0 {
+	if archiveContentValue(s.activeArchiveContent) != config.ArchiveContentFull {
 		return nil, apiError(http.StatusForbidden,
-			"uploads require full archive content with no blocked result categories")
+			"uploads require full archive content")
 	}
 	if err := s.requireSourceSync(ctx); err != nil {
 		return nil, err
