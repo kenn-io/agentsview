@@ -100,8 +100,10 @@ function completedResult(): VectorBuildStatus["last_result"] {
 
 describe("SemanticSetupHelp", () => {
   const writeText = vi.fn();
+  let clipboardDescriptor: PropertyDescriptor | undefined;
 
   beforeEach(() => {
+    clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, "clipboard");
     vi.useFakeTimers();
     // The one-auto-retry-per-build ledger is module-level, so isolate it.
     __resetResolvedBuildIds();
@@ -115,6 +117,8 @@ describe("SemanticSetupHelp", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    if (clipboardDescriptor) Object.defineProperty(navigator, "clipboard", clipboardDescriptor);
+    else Reflect.deleteProperty(navigator, "clipboard");
     vi.restoreAllMocks();
     document.body.innerHTML = "";
   });

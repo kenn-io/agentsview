@@ -2769,6 +2769,7 @@
   "import_sync_status_signed_out": "Sesión cerrada",
   "import_sync_status_update": "Actualización necesaria",
   "import_sync_stop": "Detener",
+  "import_sync_terminal": "Terminal",
   "import_sync_copy_command": "Copiar comando: {command}",
   "import_sync_setup_load": "Después, reinicia AgentsView, abre {url}, activa el Modo de desarrollador, elige Cargar descomprimida y selecciona la carpeta indicada.",
   "import_sync_open_chrome": "Abre Chrome con la extensión de AgentsView activada. Si ejecutaste la configuración después de iniciar AgentsView, reinicia AgentsView.",

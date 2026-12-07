@@ -2655,6 +2655,7 @@
   "import_sync_status_signed_out": "로그아웃됨",
   "import_sync_status_update": "업데이트 필요",
   "import_sync_stop": "중지",
+  "import_sync_terminal": "터미널",
   "import_sync_copy_command": "명령 복사: {command}",
   "import_sync_setup_load": "그런 다음 AgentsView를 다시 시작하고 {url}을 열고 개발자 모드를 켠 뒤 압축해제된 확장 프로그램을 로드합니다를 선택하고 표시된 폴더를 선택하세요.",
   "import_sync_open_chrome": "AgentsView 확장 프로그램을 사용 설정한 상태로 Chrome을 여세요. AgentsView를 시작한 후 설정을 실행했다면 AgentsView를 다시 시작하세요.",

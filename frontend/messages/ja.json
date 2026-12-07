@@ -2722,6 +2722,7 @@
   "import_sync_status_signed_out": "未ログイン",
   "import_sync_status_update": "更新が必要",
   "import_sync_stop": "停止",
+  "import_sync_terminal": "ターミナル",
   "import_sync_copy_command": "コマンドをコピー: {command}",
   "import_sync_setup_load": "次に AgentsView を再起動し、{url} を開き、デベロッパー モードをオンにして「パッケージ化されていない拡張機能を読み込む」を選び、表示されたフォルダーを選択してください。",
   "import_sync_open_chrome": "AgentsView 拡張機能を有効にした状態で Chrome を開いてください。AgentsView の起動後にセットアップを実行した場合は、AgentsView を再起動してください。",

@@ -2649,6 +2649,7 @@
   "import_sync_status_signed_out": "未登录",
   "import_sync_status_update": "需要更新",
   "import_sync_stop": "停止",
+  "import_sync_terminal": "终端",
   "import_sync_copy_command": "复制命令: {command}",
   "import_sync_setup_load": "然后重启 AgentsView，打开 {url}，开启开发者模式，选择加载已解压的扩展程序，再选择命令显示的文件夹。",
   "import_sync_open_chrome": "打开 Chrome 并启用 AgentsView 扩展程序。如果你在启动 AgentsView 之后运行了设置，请重启 AgentsView。",

@@ -2740,6 +2740,7 @@
   "import_sync_status_signed_out": "Hesabdan çıxılıb",
   "import_sync_status_update": "Yeniləmə lazımdır",
   "import_sync_stop": "Dayandır",
+  "import_sync_terminal": "Terminal",
   "import_sync_copy_command": "Əmri kopyala: {command}",
   "import_sync_setup_load": "Sonra AgentsView-u yenidən başladın, {url} ünvanını açın, Developer mode seçimini aktivləşdirin, Load unpacked seçin və göstərilən qovluğu seçin.",
   "import_sync_open_chrome": "AgentsView genişləndirməsi aktiv olan Chrome-u açın. Quraşdırmanı AgentsView-u başlatdıqdan sonra işlətmisinizsə, AgentsView-u yenidən başladın.",

@@ -106,6 +106,7 @@ it("shows setup instructions when disconnected", async () => {
       "Open Chrome with the AgentsView extension enabled. If you ran setup after starting AgentsView, restart AgentsView.",
     ),
   ).toBeTruthy();
+  expect(screen.getByText("Terminal")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Copy command: agentsview source chrome setup" })).toBeTruthy();
   expect(screen.getByText(m.import_sync_setup_load({ url: "chrome://extensions" }))).toBeTruthy();
 });
