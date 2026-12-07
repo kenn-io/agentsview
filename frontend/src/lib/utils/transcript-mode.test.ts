@@ -154,6 +154,29 @@ describe("filterDisplayItemsByTranscriptMode", () => {
     ).toEqual([0, 1, 2, 3, 4]);
   });
 
+  it("keeps system-role delegation cards between assistant messages", () => {
+    const delegation = msg({
+      ordinal: 2,
+      role: "system",
+      is_system: true,
+      source_type: "SYSTEM_MESSAGE",
+      source_subtype: "DONE",
+      content: "[Message] sender=agent content=review this",
+    });
+    const items = buildDisplayItems([
+      userMsg(0),
+      assistantMsg(1, "before"),
+      delegation,
+      assistantMsg(3, "after"),
+    ]);
+    expect(
+      filterDisplayItemsByTranscriptMode(items, "normal").flatMap((item) => item.ordinals),
+    ).toEqual([0, 1, 2, 3]);
+    expect(
+      filterDisplayItemsByTranscriptMode(items, "focused").flatMap((item) => item.ordinals),
+    ).toEqual([0, 1, 2, 3]);
+  });
+
   it("keeps the final assistant before the next user", () => {
     expect(
       ordinalsOf([

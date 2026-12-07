@@ -34,9 +34,9 @@ export const SKILL_INVOCATION_SUBTYPE = "skill_invocation";
 
 export function delegationSubtype(m: Message): string | undefined {
   if (m.source_subtype && m.source_type !== "SYSTEM_MESSAGE") return m.source_subtype;
+  if (!m.is_system) return m.source_subtype || undefined;
   const content = m.content.trim();
   if (
-    m.is_system &&
     content.startsWith("[Message] ") &&
     content.includes(" sender=") &&
     content.includes(" content=")
