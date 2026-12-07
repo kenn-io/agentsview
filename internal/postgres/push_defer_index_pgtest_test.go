@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/dbtest"
 )
 
 func newDeferredPushFixture(t *testing.T) (resumeFixture, string) {
@@ -153,6 +154,7 @@ func TestPushDeferredIndexesRestrictedWriter(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = writer.Close() })
 	s.pg = writer
+	dbtest.SeedRetainedCommitLink(t, f.local, "retained", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
 	result, err := s.Push(t.Context(), false, nil)
 	require.ErrorContains(t, err, "building content search indexes")
 	require.True(t, isInsufficientPrivilege(err))
@@ -161,6 +163,9 @@ func TestPushDeferredIndexesRestrictedWriter(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "1", marker)
 	assert.True(t, result.Vectors.Skipped)
+	var retained int
+	require.NoError(t, f.pg.QueryRowContext(t.Context(), `SELECT count(*) FROM retained_commit_links WHERE session_id = $1`, "retained").Scan(&retained))
+	assert.Equal(t, 1, retained)
 	checkDeferredIndexes(t, f, false)
 	result, err = f.sync().Push(t.Context(), false, nil)
 	require.NoError(t, err)

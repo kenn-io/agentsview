@@ -828,14 +828,12 @@ func (s *Sync) pushWithOptions(
 		if err != nil {
 			return result, err
 		}
-		if err := s.restoreContentSearchIndexes(ctx); err != nil {
-			return result, err
-		}
+		indexErr := s.restoreContentSearchIndexes(ctx)
 		if err := run.complete(ctx, result.Errors); err != nil {
-			return result, err
+			return result, errors.Join(indexErr, err)
 		}
 		result.Duration = time.Since(start)
-		return result, markCompletedDiagnosticPush(diagnosticErr)
+		return result, markCompletedDiagnosticPush(errors.Join(diagnosticErr, indexErr))
 	}
 
 	pushed := make([]db.Session, 0, len(sessions))
@@ -986,14 +984,12 @@ func (s *Sync) pushWithOptions(
 	if err != nil {
 		return result, err
 	}
-	if err := s.restoreContentSearchIndexes(ctx); err != nil {
-		return result, err
-	}
+	indexErr := s.restoreContentSearchIndexes(ctx)
 	if err := run.complete(ctx, result.Errors); err != nil {
-		return result, err
+		return result, errors.Join(indexErr, err)
 	}
 	result.Duration = time.Since(start)
-	return result, markCompletedDiagnosticPush(diagnosticErr)
+	return result, markCompletedDiagnosticPush(errors.Join(diagnosticErr, indexErr))
 }
 
 // runVectorPushPhase runs the vector push phase and wraps its error. With no
