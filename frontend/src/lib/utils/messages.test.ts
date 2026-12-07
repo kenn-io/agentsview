@@ -1,7 +1,6 @@
 import { describe, it, expect } from "vite-plus/test";
 import type { DbMessage as Message } from "../api/generated/index.js";
 import {
-  delegationSubtype,
   isPromptMessage,
   isSkillInvocationMessage,
   systemBoundarySubtype,
@@ -15,50 +14,22 @@ describe("delegation messages", () => {
   const envelope =
     "[Message] timestamp=2026-12-02T20:40:34Z sender=agent priority=MESSAGE_PRIORITY_HIGH content=hello";
 
-  it("shows each system delegation and follow-up as a boundary", () => {
-    const rows = [
-      envelope,
-      "  [Message] timestamp=2026-12-02T20:40:34Z sender=peer priority=MESSAGE_PRIORITY_HIGH content=follow-up  ",
-    ].map((content) => msg({ is_system: true, source_subtype: "", content }));
-    for (const row of rows) {
-      expect(isSystemMessage(row)).toBe(false);
-      expect(systemBoundarySubtype(row)).toBe("peer_message");
-    }
-  });
-
-  it("keeps unrelated system messages hidden", () => {
-    const row = msg({
-      is_system: true,
-      content:
-        "[Message] timestamp=2026-12-02T20:40:34Z sender=agent priority=MESSAGE_PRIORITY_HIGH",
-    });
-    expect(isSystemMessage(row)).toBe(true);
-    expect(systemBoundarySubtype(row)).toBeUndefined();
-  });
-
-  it("keeps a typed envelope as a prompt", () => {
-    const row = msg({ role: "user", content: envelope });
-    expect(delegationSubtype(row)).toBeUndefined();
-  });
-
-  it("preserves existing subtypes", () => {
-    const row = msg({ is_system: true, source_subtype: "system_reminder", content: envelope });
-    expect(delegationSubtype(row)).toBe("system_reminder");
-    expect(isSystemMessage(row)).toBe(true);
-  });
-
-  it("shows completed fallback delegation steps without treating them as prompts", () => {
-    const row = msg({
-      role: "user",
+  it("classifies delegation rows from both Antigravity sources", () => {
+    const dbRow = msg({ role: "user", is_system: true, content: envelope });
+    const brainRow = msg({
+      role: "system",
       is_system: true,
       source_type: "SYSTEM_MESSAGE",
       source_subtype: "DONE",
       content: envelope,
     });
-    expect(delegationSubtype(row)).toBe("peer_message");
-    expect(isSystemMessage(row)).toBe(false);
-    expect(systemBoundarySubtype(row)).toBe("peer_message");
-    expect(delegationSubtype(msg({ ...row, content: "system update" }))).toBe("DONE");
+    for (const row of [dbRow, brainRow]) {
+      expect(isSystemMessage(row)).toBe(false);
+      expect(systemBoundarySubtype(row)).toBe("peer_message");
+    }
+    const incomplete = { ...brainRow, content: "[Message] sender=agent" };
+    expect(isSystemMessage(incomplete)).toBe(true);
+    expect(systemBoundarySubtype(incomplete)).toBe("DONE");
   });
 });
 

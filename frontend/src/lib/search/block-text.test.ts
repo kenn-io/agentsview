@@ -225,14 +225,15 @@ describe("collectSearchBlocks", () => {
     expect(collectSearchBlocks(message("needle", overrides))).toEqual([]);
   });
 
-  it.each<Partial<Message>>([
-    {},
-    { source_type: "SYSTEM_MESSAGE", source_subtype: "DONE" },
-    { source_subtype: "peer_message" },
-  ])("indexes delegation text with source metadata %j", (overrides) => {
-    const content = "[Message] sender=agent priority=MESSAGE_PRIORITY_HIGH content=needle";
+  it.each([
+    {
+      content: "[Message] sender=agent priority=MESSAGE_PRIORITY_HIGH content=needle",
+      subtype: undefined,
+    },
+    { content: "<cross-session-message>needle</cross-session-message>", subtype: "peer_message" },
+  ])("indexes delegation text with source metadata %j", ({ content, subtype }) => {
     const blocks = collectSearchBlocks(
-      message(content, { role: "user", is_system: true, ...overrides }),
+      message(content, { role: "user", is_system: true, source_subtype: subtype }),
     );
     expect(blocks.map((block) => block.text)).toEqual([content]);
   });

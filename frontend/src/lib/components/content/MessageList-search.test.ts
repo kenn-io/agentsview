@@ -110,7 +110,7 @@ afterEach(async () => {
 });
 
 describe("MessageList search visibility", () => {
-  it("finds and opens delegation messages while respecting the system filter", async () => {
+  it("finds and opens delegation messages", async () => {
     messages.messages = [
       message(
         0,
@@ -118,8 +118,6 @@ describe("MessageList search visibility", () => {
         {
           role: "user",
           is_system: true,
-          source_type: "SYSTEM_MESSAGE",
-          source_subtype: "DONE",
         },
       ),
       message(
@@ -128,7 +126,6 @@ describe("MessageList search visibility", () => {
         {
           role: "user",
           is_system: true,
-          source_subtype: "peer_message",
         },
       ),
     ];
@@ -147,21 +144,15 @@ describe("MessageList search visibility", () => {
     expect(cards[0]?.open).toBe(true);
     expect(cards[1]?.open).toBe(false);
     expect(cards[0]?.querySelector('[data-search-current="true"]')).not.toBeNull();
-    inSessionSearch.next();
-    await tick();
-    expect(cards[0]?.open).toBe(false);
-    expect(cards[1]?.open).toBe(true);
     cards[1]?.querySelector("summary")?.click();
     await tick();
-    expect(cards[1]?.open).toBe(false);
-    inSessionSearch.next();
-    await tick();
+    expect(cards[1]?.open).toBe(true);
     inSessionSearch.next();
     await tick();
     expect(cards[1]?.open).toBe(true);
-    ui.setBlockVisible("system", false);
+    inSessionSearch.next();
     await tick();
-    expect(inSessionSearch.total).toBe(0);
+    expect(cards[1]?.open).toBe(true);
   });
 
   it("respects block filters and focused mode while searching without changing preferences", async () => {

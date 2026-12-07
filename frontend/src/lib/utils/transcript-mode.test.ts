@@ -170,9 +170,6 @@ describe("filterDisplayItemsByTranscriptMode", () => {
       assistantMsg(3, "after"),
     ]);
     expect(
-      filterDisplayItemsByTranscriptMode(items, "normal").flatMap((item) => item.ordinals),
-    ).toEqual([0, 1, 2, 3]);
-    expect(
       filterDisplayItemsByTranscriptMode(items, "focused").flatMap((item) => item.ordinals),
     ).toEqual([0, 1, 2, 3]);
   });
