@@ -832,15 +832,18 @@ func setupVectorServing(
 	}
 
 	gen := vectorGeneration(cfg.Vector.Embeddings)
+	_, deployment, _ := cfg.Vector.Embeddings.Server("")
+	warmCtx, stopWarm := context.WithCancel(ctx)
+	queryEncode, warmDone := keepQueryModelWarm(warmCtx, queryEnc, deployment.OllamaCPUFallback)
 	mgr := embeddingManager(ix, database, encoders, cfg, vector.MessageIndexSpec().Name, queryEnc.Endpoint)
 	recallMgr := embeddingManager(
 		recallIX, database, encoders, cfg, vector.RecallIndexSpec().Name, queryEnc.Endpoint,
 	)
 	database.SetVectorSearcher(newSearcherAdapter(
-		ix, queryEnc.Encode, vectorSpace(cfg.Vector.Embeddings, gen),
+		ix, queryEncode, vectorSpace(cfg.Vector.Embeddings, gen),
 	))
 	database.SetRecallVectorSearcher(recallSearcherAdapter{
-		ix: recallIX, enc: queryEnc.Encode, database: database, cfg: cfg,
+		ix: recallIX, enc: queryEncode, database: database, cfg: cfg,
 	})
 	scheduler := newEmbedScheduler(
 		mgr, embedDebounceInterval, backstop, cfg.Vector.IncludeAutomated, idle,
@@ -868,6 +871,8 @@ func setupVectorServing(
 		RecallScheduler:      recallScheduler,
 		RecallMutationNotify: recallMutationNotify,
 		Close: func() error {
+			stopWarm()
+			<-warmDone
 			// Shutdown, not Wait: a detached API build may be waiting out
 			// provider rate limits indefinitely and must be canceled for
 			// daemon shutdown to complete.

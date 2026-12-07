@@ -568,6 +568,11 @@ ollama pull nomic-embed-text
 
 For `max_input_chars` guidance, see [Enabling `[vector]`](#enabling-vector).
 
+After the first search, the daemon sends a small embedding request to a local
+Ollama every four minutes. A shorter `OLLAMA_KEEP_ALIVE` can still unload the
+model between requests; with Ollama's default, it unloads about five minutes
+after AgentsView exits.
+
 ```toml
 [vector]
 enabled = true
