@@ -555,6 +555,7 @@
                   class="item-id"
                   class:active={i === selectedIndex && activeColumn === 1}
                   aria-selected={i === selectedIndex && activeColumn === 1}
+                  aria-label={m.command_palette_copy_session_id_value({ id: shortId })}
                   style:--id-prefix="{result.session_id.length - displayId.length}ch"
                   onmousedown={(e) => e.preventDefault()}
                   onmouseenter={() => (selectedIndex = i)}

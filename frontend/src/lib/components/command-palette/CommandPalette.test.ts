@@ -472,6 +472,19 @@ describe("CommandPalette", () => {
     return id ? document.getElementById(id) : null;
   }
 
+  it("names the keyboard copy action on the active grid cell", async () => {
+    mockSearchStore.results = [makeSearchResult({ session_id: "codex:abc123def456" })];
+    const component = mount(CommandPalette, { target: document.body });
+    await enterSearchQuery();
+    await tickUntil(".item-id");
+    const input = document.querySelector<HTMLInputElement>(".palette-input")!;
+    input.setSelectionRange(input.value.length, input.value.length);
+    pressOnInput("ArrowRight");
+    await tick();
+    expect(activeCell()?.getAttribute("aria-label")).toBe("Copy session ID abc123de");
+    unmount(component);
+  });
+
   it("names the dialog and wires the input to the result grid", async () => {
     const component = mount(CommandPalette, { target: document.body });
     await tick();
