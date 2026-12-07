@@ -109,7 +109,7 @@ func resolveArchiveQueryBackend(
 			return backend, func() {}, nil
 		}
 		if pgReadRequested(cmd) {
-			store, cleanup, err := openReportPGStore(cmd)
+			store, cleanup, err := openReportPGStore(ctx, cmd)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -572,7 +572,9 @@ func rejectNewerSavedReport(ctx context.Context, got, current int) error {
 	}
 }
 
-func openReportPGStore(cmd *cobra.Command) (db.Store, func(), error) {
+// openReportPGStore opens the configured PostgreSQL store under ctx, so a
+// report's timeout and interrupt bound the connection setup too.
+func openReportPGStore(ctx context.Context, cmd *cobra.Command) (db.Store, func(), error) {
 	cfg, err := config.LoadPFlagsFor(cmd.Flags(), config.ScopeLocal)
 	if err != nil {
 		return nil, nil, err
@@ -581,7 +583,7 @@ func openReportPGStore(cmd *cobra.Command) (db.Store, func(), error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	return openPricedPGReadStore(cmd.Context(), cfg, pgCfg)
+	return openPricedPGReadStore(ctx, cfg, pgCfg)
 }
 
 type pgArchiveQueryBackend struct {

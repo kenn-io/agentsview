@@ -34,7 +34,7 @@ func readProjects(cmd *cobra.Command) ([]db.ProjectInfo, error) {
 		return fetchHTTPProjects(ctx, transport{URL: server}, token, false, false)
 	}
 	if pgReadRequested(cmd) {
-		store, cleanup, err := openReportPGStore(cmd)
+		store, cleanup, err := openReportPGStore(ctx, cmd)
 		if err != nil {
 			return nil, err
 		}

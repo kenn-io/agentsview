@@ -253,6 +253,36 @@ func TestRemoteReportsExplicitPostgres(t *testing.T) {
 	assert.NoFileExists(t, filepath.Join(dir, "sessions.db"))
 }
 
+type reportContextKey struct{}
+
+// TestRemoteReportPostgresSetupUsesReportContext proves a --pg report opens
+// its store under the report's context, so the statusline timeout and the
+// interrupt handler bound PostgreSQL setup, not only the reads after it.
+func TestRemoteReportPostgresSetupUsesReportContext(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("AGENTSVIEW_DATA_DIR", dir)
+	t.Setenv("AGENTSVIEW_PG_URL", "postgres://reader@localhost/archive")
+	isolateAgentHomes(t, dir)
+	database := seedExportSessionsArchiveAt(t, filepath.Join(t.TempDir(), "sessions.db"))
+	orig := openPGReadStore
+	t.Cleanup(func() { openPGReadStore = orig })
+	var opened context.Context
+	openPGReadStore = func(ctx context.Context, _ config.Config, _ config.PGConfig) (db.Store, func(), error) {
+		opened = ctx
+		return database, func() {}, nil
+	}
+	cmd := newUsageDailyCommand()
+	cmd.SetContext(t.Context())
+	require.NoError(t, cmd.Flags().Set("pg", "true"))
+	reportCtx := context.WithValue(t.Context(), reportContextKey{}, "report")
+	_, cleanup, err := resolveArchiveQueryBackend(reportCtx, archiveQueryPolicy{Command: cmd})
+	require.NoError(t, err)
+	defer cleanup()
+	require.NotNil(t, opened)
+	assert.Equal(t, "report", opened.Value(reportContextKey{}), "setup runs under the report's context")
+}
+
 // A report command takes its target from the same selector as the session
 // reads: a token file without --server is refused while a remote is saved,
 // even with --offline, an unused credential beside --local stays unread, and
