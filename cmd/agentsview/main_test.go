@@ -1470,6 +1470,10 @@ type scheduledLockOrderRunner struct {
 	held bool
 }
 
+func (r *scheduledLockOrderRunner) RunExclusiveCtx(_ context.Context, work func() error) error {
+	return r.RunExclusive(work)
+}
+
 func (r *scheduledLockOrderRunner) RunExclusive(work func() error) error {
 	if r.held {
 		return errors.New("engine lock acquired recursively")
@@ -1526,7 +1530,7 @@ func TestRemoteHostSyncFuncAcquiresHTTPCleanupBeforeEngine(t *testing.T) {
 		defer release()
 		assert.True(t, runner.held)
 		httpCalls++
-		return remotesync.SyncStats{SessionsSynced: 1}, nil
+		return remotesync.SyncStats{SessionsSynced: 1, ArchiveChanged: true}, nil
 	}
 	t.Cleanup(func() { runRemoteHostSync = originalHTTP })
 	database := dbtest.OpenTestDB(t)
@@ -1593,7 +1597,7 @@ func TestRemoteHostSyncFuncDispatchesHTTPTransport(t *testing.T) {
 	) (remotesync.SyncStats, error) {
 		called = rh
 		assert.False(t, full)
-		return remotesync.SyncStats{SessionsSynced: 1}, nil
+		return remotesync.SyncStats{SessionsSynced: 1, ArchiveChanged: true}, nil
 	})
 	defer restore()
 	syncFn := remoteHostSyncFunc(

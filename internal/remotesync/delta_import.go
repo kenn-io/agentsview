@@ -161,7 +161,7 @@ func (im Importer) PreparePending(
 		forceScope.FallbackProviders, request.ScopedProviders...,
 	)
 
-	full := request.Journal.FullImport || request.FullReason != "" || im.Full
+	full := importIsFull(request.Journal, request.FullReason, im.Full)
 	if err := serialize(ctx, func() error {
 		ensureVisualStudioCopilotRemoteSkipMigration(ctx, im.DB, im.Host)
 		return nil
@@ -247,6 +247,12 @@ func (im Importer) PreparePending(
 	}, nil
 }
 
+// importIsFull reports whether an import replays every session. Preparation
+// and the importer share it so budgets follow the work actually performed.
+func importIsFull(journal MirrorChangeJournal, reason FullImportReason, full bool) bool {
+	return journal.FullImport || reason != "" || full
+}
+
 func journalForcesFullParse(journal MirrorChangeJournal) bool {
 	for _, entry := range journal.Entries {
 		if entry.ForceFullParse {
@@ -310,6 +316,7 @@ func (pending *PreparedDeltaImport) Execute(
 	}
 	stats.ProcessingDuration = time.Since(processingStart)
 	stats.SessionsSynced = engineStats.Synced + engineStats.TitlesUpdated
+	stats.ArchiveChanged = engineStats.ChangedArchive()
 	stats.SessionsTotal = engineStats.TotalSessions
 	stats.Skipped = engineStats.Skipped
 	stats.Failed = engineStats.Failed

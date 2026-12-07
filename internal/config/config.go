@@ -1122,8 +1122,10 @@ type RemoteHost struct {
 	URL       string          `toml:"url,omitempty" json:"url,omitempty"`
 	Token     string          `toml:"token,omitempty" json:"-"`
 	// Destination is the ssh destination for ssh entries. Empty means Host.
-	Destination string        `toml:"destination,omitempty" json:"destination,omitempty"`
-	Interval    time.Duration `toml:"interval,omitempty" json:"interval,omitzero"`
+	Destination     string        `toml:"destination,omitempty" json:"destination,omitempty"`
+	Interval        time.Duration `toml:"interval,omitempty" json:"interval,omitzero"`
+	SyncTimeout     time.Duration `toml:"sync_timeout,omitempty" json:"-"`
+	FullSyncTimeout time.Duration `toml:"full_sync_timeout,omitempty" json:"-"`
 }
 
 // SSHDestination returns the argument passed to ssh for this entry.
@@ -1470,6 +1472,16 @@ func (c *Config) IsUserConfigured(
 // passed to remote sync. Returns an aggregated error naming every
 // offending entry, or nil when all entries are valid.
 func (c Config) ValidateRemoteHosts() error {
+	return c.validateRemoteHosts(false)
+}
+
+// ValidateAutomaticRemoteHosts validates identities for all hosts and transports
+// only for hosts selected for automatic collection.
+func (c Config) ValidateAutomaticRemoteHosts() error {
+	return c.validateRemoteHosts(true)
+}
+
+func (c Config) validateRemoteHosts(automaticOnly bool) error {
 	var problems []string
 	seen := make(map[string]int, len(c.RemoteHosts))
 	for i, h := range c.RemoteHosts {
@@ -1482,7 +1494,12 @@ func (c Config) ValidateRemoteHosts() error {
 				fmt.Sprintf("entry %d (%q): invalid interval %s",
 					i+1, h.Host, h.Interval))
 		}
-		problems = append(problems, validateRemoteTransport(i+1, h)...)
+		if h.SyncTimeout < 0 || h.FullSyncTimeout < 0 {
+			problems = append(problems, fmt.Sprintf("entry %d (%q): timeouts must not be negative", i+1, h.Host))
+		}
+		if !automaticOnly || h.Interval > 0 {
+			problems = append(problems, validateRemoteTransport(i+1, h)...)
+		}
 		// Remote sync namespaces sessions and cached state by host.
 		if h.Host != "" {
 			if first, ok := seen[h.Host]; ok {
@@ -2581,12 +2598,14 @@ func (c *Config) applyConfigTOML(data string) error {
 		hosts := make([]RemoteHost, len(file.RemoteHosts))
 		for i, h := range file.RemoteHosts {
 			hosts[i] = RemoteHost{
-				Host:        strings.TrimSpace(h.Host),
-				Transport:   RemoteTransport(strings.TrimSpace(string(h.Transport))),
-				URL:         strings.TrimSpace(h.URL),
-				Token:       strings.TrimSpace(h.Token),
-				Destination: strings.TrimSpace(h.Destination),
-				Interval:    h.Interval,
+				Host:            strings.TrimSpace(h.Host),
+				Transport:       RemoteTransport(strings.TrimSpace(string(h.Transport))),
+				URL:             strings.TrimSpace(h.URL),
+				Token:           strings.TrimSpace(h.Token),
+				Destination:     strings.TrimSpace(h.Destination),
+				Interval:        h.Interval,
+				SyncTimeout:     h.SyncTimeout,
+				FullSyncTimeout: h.FullSyncTimeout,
 			}
 		}
 		c.RemoteHosts = hosts

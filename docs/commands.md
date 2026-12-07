@@ -964,6 +964,10 @@ remote directly. Unknown host names are rejected, and ad hoc remotes are not
 supported. `--host` runs an entry with `transport = "ssh"` the same way as an
 HTTP entry; see [SSH Remote Sync](/docs/remote-access/#ssh-remote-sync).
 
+An archive-owning `agentsview replica pg push --watch` also collects hosts with
+a positive `interval` at startup and on schedule. Hosts with no interval stay
+manual. See [the push watcher](/docs/pg-sync/#automatic-push-watcher).
+
 Local sync can also read Claude, Codex, and Cursor roots from S3-compatible
 object storage. Add `s3://` entries to `agents.claude.dirs`,
 `agents.codex.dirs`, or `agents.cursor.dirs` in `~/.agentsview/config.toml`,
