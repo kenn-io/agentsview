@@ -17,17 +17,10 @@ type hybridTestSearcher struct {
 	ix    *Index
 	enc   kitvec.EncodeFunc
 	fresh bool
-	scans *[]int
 }
 
 func (s hybridTestSearcher) PrepareSemanticSearch(ctx context.Context, query string) (db.VectorSearchPage, int, error) {
-	search, err := s.ix.prepareSearch(ctx, s.enc, query, 400, func(limit int, wide bool) {
-		if wide {
-			*s.scans = append(*s.scans, -limit)
-		} else {
-			*s.scans = append(*s.scans, limit)
-		}
-	}, nil)
+	search, err := s.ix.PrepareSearch(ctx, s.enc, query)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -55,7 +48,7 @@ func (s hybridTestSearcher) ResolveMessageUnits(ctx context.Context, refs []db.M
 	return s.ix.ResolveMessageUnits(ctx, refs)
 }
 
-func TestHybridSearchReusesCertifiedWindow(t *testing.T) {
+func TestHybridSearchPreparedPageParity(t *testing.T) {
 	ctx := t.Context()
 	d := dbtest.OpenTestDB(t)
 	for _, f := range []struct {
@@ -86,14 +79,12 @@ func TestHybridSearchReusesCertifiedWindow(t *testing.T) {
 	_, err := ix.Build(ctx, d, enc, fakeGeneration("fake-model"), BuildOptions{})
 	require.NoError(t, err)
 	filter := db.ContentSearchFilter{Pattern: "topic", Mode: "hybrid", Limit: 3, ExcludeActiveSince: time.Date(2024, 6, 15, 11, 50, 0, 0, time.UTC)}
-	var scans []int
-	d.SetVectorSearcher(hybridTestSearcher{ix: ix, enc: enc, fresh: true, scans: &scans})
+	d.SetVectorSearcher(hybridTestSearcher{ix: ix, enc: enc, fresh: true})
 	want, err := d.SearchContent(ctx, filter)
 	require.NoError(t, err)
 	require.Len(t, want.Matches, 3)
-	d.SetVectorSearcher(hybridTestSearcher{ix: ix, enc: enc, scans: &scans})
+	d.SetVectorSearcher(hybridTestSearcher{ix: ix, enc: enc})
 	got, err := d.SearchContent(ctx, filter)
 	require.NoError(t, err)
 	require.Equal(t, want, got)
-	require.Equal(t, []int{200, -400}, scans)
 }

@@ -109,7 +109,7 @@ func (ix *Index) Search(
 func (ix *Index) SearchPage(
 	ctx context.Context, enc kitvec.EncodeFunc, query string, limit int,
 ) ([]Hit, bool, error) {
-	search, err := ix.PrepareSearch(ctx, enc, query)
+	search, err := ix.prepareSearch(ctx, enc, query, false)
 	if err != nil {
 		return nil, false, err
 	}
@@ -121,16 +121,12 @@ func (ix *Index) SearchPage(
 func (ix *Index) PrepareSearch(
 	ctx context.Context, enc kitvec.EncodeFunc, query string,
 ) (func(context.Context, int) ([]Hit, bool, error), error) {
-	return ix.prepareSearch(ctx, enc, query, MaxKNNCandidates-1, nil, nil)
+	return ix.prepareSearch(ctx, enc, query, true)
 }
 
 func (ix *Index) prepareSearch(
-	ctx context.Context, enc kitvec.EncodeFunc, query string, width int, onScan func(int, bool),
-	queryWindow func(context.Context, string, kitvec.Vector, int) (sqlitevec.Window[string], error),
+	ctx context.Context, enc kitvec.EncodeFunc, query string, useWindow bool,
 ) (func(context.Context, int) ([]Hit, bool, error), error) {
-	if queryWindow == nil {
-		queryWindow = ix.store.QueryGenerationWindow
-	}
 	if ix.versionMismatch {
 		return nil, ErrMirrorVersionMismatch
 	}
@@ -148,112 +144,54 @@ func (ix *Index) prepareSearch(
 		return nil, &QueryEncodeError{Err: err}
 	}
 
-	var window sqlitevec.Window[string]
+	var window sqlitevec.PrefixWindow[string]
 	var version int64
-	calls := 0
-	windowReady, fallback := false, false
-	// data_version is connection-local, so every check uses ix.changeDB.
+	windowReady := false
 	return func(ctx context.Context, limit int) ([]Hit, bool, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, false, err
 		}
-		calls++
-		if calls > 1 && !windowReady && !fallback && limit > 0 && limit <= width {
-			candidateQuery, err := ix.store.BuildCandidateQuery(ctx, ix.changeDB, active, queryVector, sqlitevec.CandidateQuery{CandidateLimit: width + 1})
-			if err != nil {
-				fallback = true
-			} else {
-				var full bool
-				full, err = candidateQuery.RawWindow(ctx, ix.changeDB)
-				fallback = err != nil || !full
-			}
-		}
-		if calls > 1 && !windowReady && !fallback && limit > 0 && limit <= width {
-			var before int64
-			if err := ix.changeDB.QueryRowContext(ctx, "PRAGMA data_version").Scan(&before); err != nil {
-				return nil, false, fmt.Errorf("search: read vector version: %w", err)
-			}
-			if onScan != nil {
-				onScan(width, true)
-			}
-			var err error
-			window, err = queryWindow(ctx, active, queryVector, width)
-			if err != nil {
-				fallback = true
-			} else {
-				if err := ix.changeDB.QueryRowContext(ctx, "PRAGMA data_version").Scan(&version); err != nil {
-					return nil, false, fmt.Errorf("search: read vector version: %w", err)
-				}
-				windowReady = before == version
-				fallback = !windowReady
-			}
-		}
-		if windowReady {
+		if useWindow {
 			var current int64
 			if err := ix.changeDB.QueryRowContext(ctx, "PRAGMA data_version").Scan(&current); err != nil {
 				return nil, false, fmt.Errorf("search: read vector version: %w", err)
 			}
-			if current != version {
-				windowReady, fallback = false, true
+			if windowReady && current != version {
+				windowReady = false
 			}
-		}
-		for {
-			hits, ok := windowPrefix(window, limit, width)
-			ok = ok && windowReady
-			if !ok {
-				if windowReady {
-					windowReady, fallback = false, true
-				}
-				if onScan != nil {
-					onScan(limit, false)
-				}
+			if !windowReady {
+				version = current
 				var err error
-				hits, err = ix.store.QueryGeneration(ctx, active, queryVector, limit)
+				window, err = ix.store.QueryGenerationPrefixWindow(ctx, active, queryVector, MaxKNNCandidates-1)
 				if err != nil {
 					return nil, false, fmt.Errorf("search: %w", err)
 				}
-				// A tie at the first boundary is likely to force fresh scans on expansion.
-				if calls == 1 && len(hits) >= 2 && hits[len(hits)-1].Score == hits[len(hits)-2].Score {
-					fallback = true
-				}
+				windowReady = true
 			}
-			exhausted := len(hits) < limit
-			hits, err := kitvec.RollupByDocument(hits)
+		}
+		var hits []kitvec.Hit[string]
+		var ok bool
+		if useWindow && limit <= MaxKNNCandidates {
+			hits, ok = window.Prefix(limit)
+		}
+		if !ok {
+			var err error
+			hits, err = ix.store.QueryGeneration(ctx, active, queryVector, limit)
 			if err != nil {
 				return nil, false, fmt.Errorf("search: %w", err)
 			}
-			if len(hits) > limit {
-				hits = hits[:limit]
-			}
-
-			hydrated, err := ix.hydrateHits(ctx, hits)
-			if err == nil && ok {
-				var current int64
-				if err := ix.changeDB.QueryRowContext(ctx, "PRAGMA data_version").Scan(&current); err != nil {
-					return nil, false, fmt.Errorf("search: read vector version: %w", err)
-				}
-				if current != version {
-					windowReady, fallback = false, true
-					continue
-				}
-			}
-			return hydrated, exhausted, err
 		}
+		exhausted := len(hits) < limit
+		hits, err := kitvec.RollupByDocument(hits)
+		if err != nil {
+			return nil, false, fmt.Errorf("search: %w", err)
+		}
+		if len(hits) > limit {
+			hits = hits[:limit]
+		}
+		hydrated, err := ix.hydrateHits(ctx, hits)
+		return hydrated, exhausted, err
 	}, nil
-}
-
-func windowPrefix(w sqlitevec.Window[string], k, width int) ([]kitvec.Hit[string], bool) {
-	if k <= 0 || k > width || !w.HasProbe || len(w.Hits) != width {
-		return nil, false
-	}
-	next := w.ProbeScore
-	if k < width {
-		next = w.Hits[k].Score
-	}
-	if w.Hits[k-1].Score == next {
-		return nil, false
-	}
-	return w.Hits[:k], true
 }
 
 // MaxSearchCandidates reports the largest KNN candidate count accepted by
