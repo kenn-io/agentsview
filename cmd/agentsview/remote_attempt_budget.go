@@ -69,11 +69,13 @@ func startRemoteAttempt(
 	return context.WithValue(ctx, remoteImportScopeKey{}, report), release
 }
 
-// remoteFullPulls owns which push-watcher hosts still need a full pull. A
-// forced full pass requests one for every host; only a successful full pull
-// of that host clears it. Startup and the scheduled workers share one set, so
-// a request that startup could not finish, through a host failure or retained
-// cleanup that interrupted it, is carried by the next scheduled pull.
+// remoteFullPulls owns which push-watcher hosts still need a full pull.
+// Startup requests one for every host before a --full or pending archive
+// rebuild can be installed; only a successful full pull of that host clears
+// it. No other code decides whether a host still owes a full pull. Startup
+// and the scheduled workers share one set, so a request that startup could
+// not finish, through deferred local processing, a host failure, or retained
+// cleanup, is carried by the next startup retry or scheduled pull.
 type remoteFullPulls struct {
 	mu      sync.Mutex
 	pending map[string]bool

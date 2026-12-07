@@ -703,16 +703,20 @@ func runConfiguredLocalAndRemotes(
 func pgWatchStartupSync(cfg config.Config, database *db.DB, hosts []config.RemoteHost, fullPulls *remoteFullPulls) func(context.Context, *sync.Engine, bool) (bool, error) {
 	return func(ctx context.Context, engine *sync.Engine, full bool) (bool, error) {
 		didResync := full || database.NeedsResync()
+		// Request every host's full pull before a rebuild can be installed. A
+		// rebuild that leaves local processing deferred returns before the
+		// remote pulls run, and the next attempt no longer sees full or a
+		// pending resync.
+		if didResync {
+			fullPulls.request(hosts)
+		}
 		var stats sync.SyncStats
 		var failures []remoteHostFailure
 		run := func() (remotesync.SyncStats, error) {
 			var err error
 			stats, err = engine.SyncThenRunWithRebuild(ctx, full, nil,
 				func() (sync.RebuildOptions, sync.RebuildCleanup, error) { return sync.RebuildOptions{}, nil, nil }, nil,
-				func(forceFull, rebuilt bool) error {
-					if forceFull {
-						fullPulls.request(hosts)
-					}
+				func(_, _ bool) error {
 					var blocked error
 					failures, blocked = runRemoteHosts(hosts, false, nil, func(host config.RemoteHost, _ bool) error {
 						_, err := fullPulls.run(boundedRemoteRun(runRemoteHostSync))(ctx, cfg, database, host, false)
