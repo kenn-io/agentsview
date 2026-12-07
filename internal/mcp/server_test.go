@@ -16,6 +16,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kit/mcptoolschema"
 
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/config"
@@ -67,6 +68,26 @@ func TestNewServer_RegistersReadOnlyTools(t *testing.T) {
 		require.NotNil(t, tl.Annotations, "tool %s missing annotations", tl.Name)
 		require.True(t, tl.Annotations.ReadOnlyHint,
 			"tool %s should be annotated read-only", tl.Name)
+	}
+}
+
+func TestNewServer_ToolSchemas(t *testing.T) {
+	for _, profile := range []Profile{ProfileFull, ProfileMemory} {
+		t.Run(string(profile), func(t *testing.T) {
+			d := dbtest.OpenTestDB(t)
+			svc := service.NewDirectBackend(d, nil, withTestDocbank())
+			if profile == ProfileFull {
+				require.True(t, service.SupportsRecallQueries(svc))
+				require.True(t, service.SupportsFileReferences(svc))
+				require.True(t, service.SupportsFriction(svc))
+			}
+			srv := newServer(ServeOptions{
+				Service: svc,
+				Profile: profile,
+				Now:     func() time.Time { return fixedNow },
+			})
+			require.NoError(t, mcptoolschema.Check(t.Context(), srv))
+		})
 	}
 }
 
