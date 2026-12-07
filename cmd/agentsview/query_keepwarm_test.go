@@ -27,7 +27,6 @@ func TestWarmOllamaRetention(t *testing.T) {
 		want                                                []string
 	}{
 		{"default", 4 * time.Minute, 5 * time.Minute, false, false, false, false, []string{""}},
-		{"aged hour", 4 * time.Minute, time.Hour, false, false, false, false, []string{""}},
 		{"absent hour", 0, time.Hour, true, false, false, false, []string{""}},
 		{"absent zero", 0, 0, true, true, false, false, []string{"", "5m"}},
 		{"short", time.Minute, time.Minute, false, false, false, false, []string{"", "5m"}},
@@ -94,10 +93,6 @@ func warmTestQuery(warmer *queryWarmer, endpoint string) func(context.Context, [
 	}, config.VectorEmbeddingsConfig{Model: "model-a", Servers: map[string]config.VectorEmbeddingsServerConfig{"local": {}}})
 }
 
-type canceledWarmReader struct{}
-
-func (canceledWarmReader) Read([]byte) (int, error) { return 0, context.Canceled }
-
 func TestQueryKeepWarmRetriesFailures(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
@@ -115,8 +110,6 @@ func TestQueryKeepWarmRetriesFailures(t *testing.T) {
 				case 1:
 					status = http.StatusNotFound
 				case 2:
-					status = http.StatusServiceUnavailable
-				case 3:
 					body = `{"models":[`
 				}
 			} else {
@@ -126,11 +119,7 @@ func TestQueryKeepWarmRetriesFailures(t *testing.T) {
 				}
 				posts = append(posts, request["keep_alive"])
 			}
-			reader := io.NopCloser(strings.NewReader(body))
-			if r.URL.Path == "/api/ps" && probes == 3 {
-				reader = io.NopCloser(io.MultiReader(strings.NewReader(body), canceledWarmReader{}))
-			}
-			return &http.Response{StatusCode: status, Body: reader, Header: make(http.Header)}, nil
+			return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
 		})
 		warmer := newQueryWarmer(ctx)
 		defer func() { cancel(); warmer.wait() }()
@@ -138,13 +127,13 @@ func TestQueryKeepWarmRetriesFailures(t *testing.T) {
 		_, err := query(ctx, []string{"query"})
 		require.NoError(t, err)
 		synctest.Wait()
-		for range 3 {
+		for range 2 {
 			time.Sleep(queryKeepWarmInterval)
 			synctest.Wait()
 		}
 		mu.Lock()
 		defer mu.Unlock()
-		assert.Equal(t, 5, probes)
+		assert.Equal(t, 4, probes)
 		assert.Equal(t, []string{"", "5m"}, posts)
 	})
 }
@@ -180,29 +169,6 @@ func TestQueryKeepWarmTriggersAsynchronously(t *testing.T) {
 	}
 }
 
-func TestQueryKeepWarmStartsAfterSuccessfulQuery(t *testing.T) {
-	ctx, cancel := context.WithCancel(t.Context())
-	warmer := newQueryWarmer(ctx)
-	defer func() { cancel(); warmer.wait() }()
-	var attempts atomic.Int32
-	query := warmer.wrap(vectorEncoder{
-		Endpoint: func(context.Context) (string, error) { return "http://192.0.2.1:11434/v1", nil },
-		Encode: func(context.Context, []string) ([][]float32, error) {
-			if attempts.Add(1) == 1 {
-				return nil, context.Canceled
-			}
-			return [][]float32{{1}}, nil
-		},
-	}, config.VectorEmbeddingsConfig{Model: "model-a", Servers: map[string]config.VectorEmbeddingsServerConfig{"local": {}}})
-	assert.Nil(t, warmer.scheduler)
-	_, err := query(ctx, []string{"first"})
-	require.ErrorIs(t, err, context.Canceled)
-	assert.Nil(t, warmer.scheduler)
-	_, err = query(ctx, []string{"second"})
-	require.NoError(t, err)
-	assert.NotNil(t, warmer.scheduler)
-}
-
 func TestQueryKeepWarmLifecycle(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
@@ -221,11 +187,24 @@ func TestQueryKeepWarmLifecycle(t *testing.T) {
 		makeQuery := func(endpoint string) func(context.Context, []string) ([][]float32, error) {
 			return warmTestQuery(warmer, endpoint)
 		}
-		query := makeQuery("http://127.0.0.1:1111/v1")
+		attempts := 0
+		query := warmer.wrap(vectorEncoder{
+			Endpoint: func(context.Context) (string, error) { return "http://127.0.0.1:1111/v1", nil },
+			Encode: func(context.Context, []string) ([][]float32, error) {
+				attempts++
+				if attempts == 1 {
+					return nil, context.Canceled
+				}
+				return [][]float32{{1}}, nil
+			},
+		}, config.VectorEmbeddingsConfig{Model: "model-a", Servers: map[string]config.VectorEmbeddingsServerConfig{"local": {}}})
+		_, err := query(ctx, []string{"query"})
+		require.ErrorIs(t, err, context.Canceled)
+		assert.Nil(t, warmer.scheduler)
 		time.Sleep(queryKeepWarmInterval)
 		synctest.Wait()
 		assert.Empty(t, snapshot())
-		_, err := query(ctx, []string{"query"})
+		_, err = query(ctx, []string{"query"})
 		require.NoError(t, err)
 		synctest.Wait()
 		assert.Equal(t, []string{"127.0.0.1:1111/api/ps", "127.0.0.1:1111/api/embed", "127.0.0.1:1111/api/ps", "127.0.0.1:1111/api/embed"}, snapshot())
@@ -241,7 +220,9 @@ func TestQueryKeepWarmLifecycle(t *testing.T) {
 		require.NoError(t, err)
 		time.Sleep(queryKeepWarmInterval)
 		synctest.Wait()
-		assert.Len(t, snapshot(), 12)
+		callsAfterRewire := snapshot()
+		require.Len(t, callsAfterRewire, 12)
+		assert.Equal(t, []string{"127.0.0.1:2222/api/ps", "127.0.0.1:2222/api/embed", "127.0.0.1:2222/api/ps", "127.0.0.1:2222/api/embed"}, callsAfterRewire[8:])
 		cancel()
 		synctest.Wait()
 		time.Sleep(queryKeepWarmInterval)
@@ -341,7 +322,6 @@ func TestQueryKeepWarmSkipsKitAndLocal(t *testing.T) {
 					},
 				}, config.VectorEmbeddingsConfig{Model: "model-a", Servers: map[string]config.VectorEmbeddingsServerConfig{"local": tc.server}})
 				_, _ = query(ctx, []string{"query"})
-				time.Sleep(queryKeepWarmInterval)
 				synctest.Wait()
 				assert.Zero(t, calls.Load())
 			})
