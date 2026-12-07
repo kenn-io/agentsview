@@ -942,7 +942,7 @@ test.describe("Named kit-ui themes", () => {
   });
 
   for (const theme of ["quiet", "slate", "manila"]) {
-    test(`host-selected ${theme} dark group headers are no darker than the sidebar`, async ({ page }) => {
+    test(`host-selected ${theme} dark group headers are lighter than the sidebar`, async ({ page }) => {
       await page.addInitScript((name) => {
         localStorage.setItem("theme", "dark");
         localStorage.setItem("agentsview-group-mode", "agent");
@@ -959,7 +959,7 @@ test.describe("Named kit-ui themes", () => {
       const header = page.locator(".group-header").first();
       await expect(header).toBeVisible();
       const sidebar = page.locator(".sidebar");
-      expect(luminance(await resolvedColor(header, "background-color"))).toBeGreaterThanOrEqual(
+      expect(luminance(await resolvedColor(header, "background-color"))).toBeGreaterThan(
         luminance(await resolvedColor(sidebar, "background-color")),
       );
     });

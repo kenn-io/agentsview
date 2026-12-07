@@ -835,7 +835,7 @@
   }
 
   :global(:root.dark[data-kit-theme]) .group-header:not(:hover) {
-    background: var(--bg-sidebar, var(--bg-surface));
+    background: color-mix(in srgb, var(--bg-sidebar, var(--bg-surface)) 85%, var(--bg-surface-hover));
   }
 
   .group-header:hover {
