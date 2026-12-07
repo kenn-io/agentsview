@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
@@ -20,6 +21,7 @@ import (
 	"go.kenn.io/agentsview/internal/remotesync"
 	"go.kenn.io/agentsview/internal/storage"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
 type collectionTestPusher struct{ push func(context.Context) }
@@ -452,4 +454,45 @@ func TestScheduledPullFinishesFullRequestStartupLeft(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"full=true", "full=true", "full=false"}, calls,
 		"the first scheduled pull finishes the full request; later pulls are incremental")
+}
+
+func TestWatchStartupDeferredRebuildKeepsFullPullRequest(t *testing.T) {
+	const parent = "11111111-1111-4111-8111-111111111111"
+	const child = "22222222-2222-4222-8222-222222222222"
+	const ts = "2026-09-01T10:00:00Z"
+	// A Codex fork whose parent rollout is missing keeps its local processing
+	// deferred, so the rebuild installs but returns before remote work.
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "rollout-2026-09-01T11-00-00-"+child+".jsonl"), []byte(testjsonl.JoinJSONL(
+		testjsonl.CodexForkedSessionMetaJSON(child, parent, "/work/project", "user", ts),
+		testjsonl.CodexTurnContextWithIDJSON("gpt-5", "parent-turn", ts),
+		testjsonl.CodexMsgJSON("assistant", "parent answer", ts),
+		testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", ts),
+		testjsonl.CodexMsgJSON("assistant", "child answer", ts),
+	)), 0o600))
+	database := dbtest.OpenTestDB(t)
+	cfg := config.Config{DataDir: t.TempDir(), DBPath: database.Path(), AgentDirs: map[parser.AgentType][]string{}}
+	host := config.RemoteHost{Host: "fixture", Transport: config.RemoteTransportSSH, Interval: time.Hour}
+	old := runRemoteHostSync
+	t.Cleanup(func() { runRemoteHostSync = old })
+	var calls []string
+	runRemoteHostSync = func(_ context.Context, _ config.Config, _ *db.DB, _ config.RemoteHost, full bool) (remotesync.SyncStats, error) {
+		calls = append(calls, fmt.Sprintf("full=%t", full))
+		return remotesync.SyncStats{}, nil
+	}
+	engine := syncpkg.NewEngine(t.Context(), database, syncpkg.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local", DisableFilesystemProjectDiscovery: true,
+	})
+	defer engine.Close()
+	fullPulls := new(remoteFullPulls)
+	_, err := pgWatchStartupSync(cfg, database, []config.RemoteHost{host}, fullPulls)(t.Context(), engine, true)
+	require.ErrorContains(t, err, "processing incomplete")
+	require.Empty(t, calls, "deferred local processing returns before remote pulls")
+	attempt := scheduledRemoteAttempt(t.Context(), cfg, database, engine, host, fullPulls)
+	_, err = attempt()
+	require.NoError(t, err)
+	_, err = attempt()
+	require.NoError(t, err)
+	assert.Equal(t, []string{"full=true", "full=false"}, calls,
+		"the --full request survives a rebuild installed with deferred processing")
 }
