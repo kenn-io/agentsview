@@ -207,6 +207,44 @@ func TestMaterializePiLocalOwnership(t *testing.T) {
 	}
 }
 
+func TestMaterializePiNestedRootOwnership(t *testing.T) {
+	// A project folder configured as its own root for another machine stays
+	// that machine's, even inside a root this machine owns, matching
+	// ingestion; the parent's other files stay reachable.
+	root := t.TempDir()
+	nested := filepath.Join(root, "--foreign--")
+	t.Setenv("PI_CODING_AGENT_DIR", "")
+	cfg := config.Config{
+		InstallationID:   "install",
+		LocalMachineName: "laptop",
+		AgentDirs:        map[parser.AgentType][]string{parser.AgentPi: {root, nested}},
+		SourceMachines:   map[parser.AgentType]map[string]string{parser.AgentPi: {root: "machine-a", nested: "machine-b"}},
+	}
+	foreign := writePiSession(t, filepath.Join(nested, "time_foreign.jsonl"), "foreign")
+	own := writePiSession(t, filepath.Join(root, "--own--", "time_own.jsonl"), "own")
+	stale := filepath.Join(root, "--own--", "time_gone.jsonl")
+	for _, tc := range []struct{ name, machine, id, stored, want string }{
+		{name: "stored path under foreign nested root", machine: "machine-a", id: "foreign", stored: foreign},
+		{name: "discovered under foreign nested root", machine: "machine-a", id: "foreign", stored: stale},
+		{name: "nested root owner", machine: "machine-b", id: "foreign", stored: foreign, want: foreign},
+		{name: "stored path under parent", machine: "machine-a", id: "own", stored: own, want: own},
+		{name: "discovered under parent", machine: "machine-a", id: "own", stored: stale, want: own},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("PI_CODING_AGENT_SESSION_DIR", t.TempDir())
+			stored := tc.stored
+			s := &db.Session{ID: "pi:" + tc.id, Agent: "pi", Machine: tc.machine, FilePath: &stored}
+			result, err := Materialize(t.Context(), cfg, nil, s, t.TempDir())
+			if tc.want == "" {
+				require.ErrorContains(t, err, "unavailable")
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, result.Source)
+		})
+	}
+}
+
 func TestMaterializePiLinkedProjectAndSubagents(t *testing.T) {
 	root, outside, dest, cwd := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
 	t.Setenv("PI_CODING_AGENT_SESSION_DIR", dest)

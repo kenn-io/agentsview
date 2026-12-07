@@ -249,20 +249,41 @@ func isLocalSessionMachine(cfg config.Config, machine string) bool {
 // directory reads must stay within.
 func findLocalSource(ctx context.Context, cfg config.Config, session *db.Session, agent parser.AgentType, stored string, match func(string) (bool, error)) (name, boundary string, err error) {
 	localMachine := cfg.LocalSessionMachine()
+	owns := func(root string) bool {
+		machine := rootMachine(cfg, agent, root)
+		return machine == session.Machine || (machine == localMachine && isLocalSessionMachine(cfg, session.Machine))
+	}
 	var roots []string
 	for _, root := range cfg.ResolveDirs(agent) {
-		if strings.HasPrefix(root, "s3://") {
-			continue
-		}
-		if machine := rootMachine(cfg, agent, root); machine == session.Machine || (machine == localMachine && isLocalSessionMachine(cfg, session.Machine)) {
+		if !strings.HasPrefix(root, "s3://") && owns(root) {
 			roots = append(roots, root)
 		}
+	}
+	// Ingestion attributes a file to the most specific configured root that
+	// contains it, so a nested root labeled for another machine keeps its
+	// files out of this session even under a root this machine owns.
+	owned := func(name string) bool {
+		best, bestLen := "", -1
+		for _, root := range cfg.ResolveDirs(agent) {
+			if strings.HasPrefix(root, "s3://") || !within(root, name) {
+				continue
+			}
+			if resolved, err := filepath.EvalSymlinks(root); err == nil && len(resolved) > bestLen {
+				best, bestLen = root, len(resolved)
+			}
+		}
+		return best == "" || owns(best)
 	}
 	provider, ok := parser.NewProvider(agent, parser.ProviderConfig{Roots: roots, Machine: localMachine, SourceMachines: cfg.SourceMachines[agent]})
 	if !ok {
 		return "", "", errors.New("native source provider unavailable")
 	}
-	name, err = uniqueLocalSource(ctx, provider, stored, match)
+	name, err = uniqueLocalSource(ctx, provider, stored, owned, func(name string) (bool, error) {
+		if !owned(name) {
+			return false, nil
+		}
+		return match(name)
+	})
 	if err != nil {
 		return "", "", err
 	}
@@ -293,8 +314,9 @@ func readConfiguredLocal(ctx context.Context, cfg config.Config, session *db.Ses
 // Otherwise it discovers the transcript match accepts under the provider's roots;
 // incomplete discovery or a second physical file fails instead of guessing,
 // and aliases of one file, such as overlapping roots or symlinks, count once.
-func uniqueLocalSource(ctx context.Context, provider parser.Provider, stored string, match func(string) (bool, error)) (string, error) {
-	if ref, found, err := provider.FindSource(ctx, parser.FindSourceRequest{StoredFilePath: stored}); err != nil || found {
+// An archived path that owned rejects falls back to discovery.
+func uniqueLocalSource(ctx context.Context, provider parser.Provider, stored string, owned func(string) bool, match func(string) (bool, error)) (string, error) {
+	if ref, found, err := provider.FindSource(ctx, parser.FindSourceRequest{StoredFilePath: stored}); err != nil || (found && owned(ref.DisplayPath)) {
 		return ref.DisplayPath, err
 	}
 	discoverer, ok := provider.(parser.StreamingDiscoverer)
