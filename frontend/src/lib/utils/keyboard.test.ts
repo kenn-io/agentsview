@@ -165,6 +165,21 @@ describe("registerShortcuts", () => {
     });
   });
 
+  it("does not request an Antigravity resume command without a workspace", async () => {
+    const id = "antigravity-cli:abc";
+    sessions.sessions = [
+      { id, agent: "antigravity-cli", cwd: "" } as (typeof sessions.sessions)[number],
+    ];
+    sessions.activeSessionId = id;
+    const resume = vi
+      .spyOn(SessionsService, "postApiV1SessionsByIdResume")
+      .mockResolvedValue({ command: "" });
+    fireKey("c");
+    await Promise.resolve();
+    expect(resume).not.toHaveBeenCalled();
+    expect(copyToClipboard).not.toHaveBeenCalled();
+  });
+
   describe("Cmd+K modal toggle", () => {
     it("should open command palette on Cmd+K", () => {
       fireKey("k", { metaKey: true });

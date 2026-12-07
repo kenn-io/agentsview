@@ -17,6 +17,14 @@ func TestLaunchResumeDarwinMissingWorkspace(t *testing.T) {
 	assert.Contains(t, proc.Args[2], workspace)
 }
 
+func TestLaunchResumeDarwinCursorMissingWorkspace(t *testing.T) {
+	workspace := "/__agentsview_test_missing__/work"
+	proc := launchResumeDarwin(t.Context(), Opener{ID: "terminal"}, "cursor agent --resume abc", workspace)
+	require.NotNil(t, proc)
+	assert.Contains(t, proc.Args[2], "cursor agent --resume abc")
+	assert.NotContains(t, proc.Args[2], workspace)
+}
+
 func TestLaunchResumeDarwinGhosttyDirectCli(t *testing.T) {
 	cwd := t.TempDir()
 	proc := launchResumeDarwin(t.Context(),
