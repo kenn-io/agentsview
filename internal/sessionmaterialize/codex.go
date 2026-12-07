@@ -186,6 +186,9 @@ func materializeCodex(ctx context.Context, cfg config.Config, database *db.DB, s
 			if root == "" {
 				return Result{}, errors.New("native Codex source outside configured roots")
 			}
+			if !ownsLocalFile(cfg, session, parser.AgentCodex, anchor) {
+				return Result{}, errors.New("native Codex source is in a configured root another machine owns")
+			}
 			roots, archiveRoots = codexConfiguredGroup(cfg, candidates, root, anchor)
 		}
 		if _, err := os.Lstat(anchor); err == nil {
@@ -213,7 +216,7 @@ func materializeCodex(ctx context.Context, cfg config.Config, database *db.DB, s
 			return Result{}, errors.New("native Codex source identity differs")
 		}
 		if err := discovery.DiscoverEach(ctx, func(ref parser.SourceRef) error {
-			if host == "" && codexForeignNested(cfg, session, ref.DisplayPath) {
+			if host == "" && !ownsLocalFile(cfg, session, parser.AgentCodex, ref.DisplayPath) {
 				return nil
 			}
 			name := filepath.ToSlash(ref.DisplayPath)
@@ -251,22 +254,6 @@ func materializeCodex(ctx context.Context, cfg config.Config, database *db.DB, s
 		return Result{}, fmt.Errorf("reading native Codex transcript: %w", err)
 	}
 	return installCodex(ctx, cwd, source, session.ID, thread, pages)
-}
-
-// codexForeignNested reports whether a discovered rollout lies in a configured
-// root that another machine owns, nested inside one this session's machine
-// owns. Its pages belong to that machine's threads, not this lineage.
-func codexForeignNested(cfg config.Config, session *db.Session, name string) bool {
-	var best string
-	for _, root := range cfg.ResolveDirs(parser.AgentCodex) {
-		if strings.HasPrefix(root, "s3://") || len(root) <= len(best) {
-			continue
-		}
-		if rel, err := filepath.Rel(root, name); err == nil && filepath.IsLocal(rel) {
-			best = root
-		}
-	}
-	return best != "" && !ownsRoot(cfg, session, parser.AgentCodex, best)
 }
 
 // codexConfiguredGroup includes anchor roots and proven native home partners.

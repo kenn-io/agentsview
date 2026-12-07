@@ -94,6 +94,11 @@ func TestMaterializeCodexConfigured(t *testing.T) {
 		last, err := os.ReadFile(got.Paths[1])
 		require.NoError(t, err)
 		assert.Equal(t, newPage, last)
+		// An archived path in the nested root another machine owns is refused.
+		fromForeign := selected
+		fromForeign.FilePath = &foreignPage
+		_, err = Materialize(t.Context(), scoped, nil, &fromForeign, cwd)
+		require.ErrorContains(t, err, "another machine owns")
 		// A machine that owns no configured root has no local source.
 		selected.Machine = "machine-c"
 		_, err = Materialize(t.Context(), scoped, nil, &selected, cwd)

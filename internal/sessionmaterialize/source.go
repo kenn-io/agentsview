@@ -300,6 +300,14 @@ func ownsMachine(cfg config.Config, session *db.Session, machine string) bool {
 	return machine == session.Machine || (machine == cfg.LocalSessionMachine() && isLocalSessionMachine(cfg, session.Machine))
 }
 
+// ownsLocalFile reports whether the session's machine owns a local file.
+// Like ingestion, it attributes the file by pathMachine, so a nested root
+// labeled for another machine keeps its files from this machine's sessions
+// even under a root this machine owns.
+func ownsLocalFile(cfg config.Config, session *db.Session, agent parser.AgentType, name string) bool {
+	return ownsMachine(cfg, session, pathMachine(cfg, agent, name))
+}
+
 // findLocalSource selects the session's transcript under the local roots its
 // machine owns, using the same ownership rules as ingestion, and returns the
 // directory reads must stay within.
@@ -309,10 +317,8 @@ func findLocalSource(ctx context.Context, cfg config.Config, session *db.Session
 	if !ok {
 		return "", "", errors.New("native source provider unavailable")
 	}
-	// A nested root labeled for another machine keeps its files out of this
-	// session even under a root this machine owns, as in ingestion.
 	name, err = uniqueLocalSource(ctx, provider, stored, func(name string) (bool, error) {
-		if !ownsMachine(cfg, session, pathMachine(cfg, agent, name)) {
+		if !ownsLocalFile(cfg, session, agent, name) {
 			return false, nil
 		}
 		return match(name)
