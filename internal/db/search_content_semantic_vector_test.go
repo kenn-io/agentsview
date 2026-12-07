@@ -62,48 +62,64 @@ func (s vectorIndexSearcher) PrepareSemanticSearch(
 }
 
 func TestSearchContentExpandedRealVectorPage(t *testing.T) {
-	ctx := t.Context()
-	d := dbtest.OpenTestDB(t)
-	for _, f := range []struct {
-		id, ended string
-		count     int
+	for _, tc := range []struct {
+		name      string
+		idleCount int
+		distinct  bool
 	}{
-		{"active", "2024-06-15T11:59:00Z", 210},
-		{"idle", "2024-06-15T10:00:00Z", 3},
+		{"tied", 3, false},
+		{"distinct", 195, true},
 	} {
-		msgs := make([]db.Message, f.count)
-		for i := range msgs {
-			msgs[i] = dbtest.UserMsg(f.id, i, fmt.Sprintf("%s topic %d", f.id, i))
-		}
-		dbtest.SeedSessionWithMessages(t, d, f.id, "project-a", msgs, dbtest.WithMessageCounts(f.count, f.count), func(s *db.Session) { s.EndedAt = &f.ended })
-	}
-	enc := func(_ context.Context, texts []string) ([][]float32, error) {
-		out := make([][]float32, len(texts))
-		for i, text := range texts {
-			if strings.Contains(text, "idle") {
-				out[i] = []float32{0, 1, 0}
-			} else {
-				out[i] = []float32{1, 0, 0}
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			d := dbtest.OpenTestDB(t)
+			for _, f := range []struct {
+				id, ended    string
+				start, count int
+			}{
+				{"active", "2024-06-15T11:59:00Z", 1, 210},
+				{"idle", "2024-06-15T10:00:00Z", 211, tc.idleCount},
+			} {
+				msgs := make([]db.Message, f.count)
+				for i := range msgs {
+					msgs[i] = dbtest.UserMsg(f.id, i, fmt.Sprintf("%s topic %d", f.id, f.start+i))
+				}
+				dbtest.SeedSessionWithMessages(t, d, f.id, "project-a", msgs, dbtest.WithMessageCounts(f.count, f.count), func(s *db.Session) { s.EndedAt = &f.ended })
 			}
-		}
-		return out, nil
-	}
-	ix, err := vector.Open(ctx, filepath.Join(t.TempDir(), "vectors.db"), false, 4000)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, ix.Close()) })
-	_, err = ix.Build(ctx, d, enc, kitvec.Generation{Model: "fake-model", Dimensions: 3}, vector.BuildOptions{})
-	require.NoError(t, err)
-	for _, mode := range []string{"semantic", "hybrid"} {
-		t.Run(mode, func(t *testing.T) {
-			filter := db.ContentSearchFilter{Pattern: "topic", Mode: mode, Limit: 3, ExcludeActiveSince: time.Date(2024, 6, 15, 11, 50, 0, 0, time.UTC)}
-			d.SetVectorSearcher(vectorIndexSearcher{ix: ix, enc: enc, fresh: true})
-			want, err := d.SearchContent(ctx, filter)
+			enc := func(_ context.Context, texts []string) ([][]float32, error) {
+				out := make([][]float32, len(texts))
+				for i, text := range texts {
+					if tc.distinct {
+						var id string
+						var n int
+						fmt.Sscanf(text, "%s topic %d", &id, &n)
+						out[i] = []float32{1, float32(n) / 1000, 0}
+					} else if strings.Contains(text, "idle") {
+						out[i] = []float32{0, 1, 0}
+					} else {
+						out[i] = []float32{1, 0, 0}
+					}
+				}
+				return out, nil
+			}
+			ix, err := vector.Open(ctx, filepath.Join(t.TempDir(), "vectors.db"), false, 4000)
 			require.NoError(t, err)
-			require.Len(t, want.Matches, 3)
-			d.SetVectorSearcher(vectorIndexSearcher{ix: ix, enc: enc})
-			got, err := d.SearchContent(ctx, filter)
+			t.Cleanup(func() { require.NoError(t, ix.Close()) })
+			_, err = ix.Build(ctx, d, enc, kitvec.Generation{Model: "fake-model", Dimensions: 3}, vector.BuildOptions{})
 			require.NoError(t, err)
-			assert.Equal(t, want, got)
+			for _, mode := range []string{"semantic", "hybrid"} {
+				t.Run(mode, func(t *testing.T) {
+					filter := db.ContentSearchFilter{Pattern: "topic", Mode: mode, Limit: 3, ExcludeActiveSince: time.Date(2024, 6, 15, 11, 50, 0, 0, time.UTC)}
+					d.SetVectorSearcher(vectorIndexSearcher{ix: ix, enc: enc, fresh: true})
+					want, err := d.SearchContent(ctx, filter)
+					require.NoError(t, err)
+					require.Len(t, want.Matches, 3)
+					d.SetVectorSearcher(vectorIndexSearcher{ix: ix, enc: enc})
+					got, err := d.SearchContent(ctx, filter)
+					require.NoError(t, err)
+					assert.Equal(t, want, got)
+				})
+			}
 		})
 	}
 }
