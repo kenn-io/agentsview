@@ -779,9 +779,9 @@ test.describe("Named kit-ui themes", () => {
       localStorage.setItem("theme", "light");
       // kit-ui's theme store restores the theme name from this key.
       localStorage.setItem("theme-name", "quiet");
+      localStorage.setItem("agentsview-group-mode", "agent");
     });
-    const sp = new SessionsPage(page);
-    await sp.goto();
+    await page.goto("/");
 
     expect(await kitTheme(page)).toBe("quiet");
     // Quiet's own surface, so themes.css is part of the bundle.
@@ -799,19 +799,29 @@ test.describe("Named kit-ui themes", () => {
     await expect(page.locator("html")).toHaveClass(/\bdark\b/);
     expect(await kitTheme(page)).toBe("quiet");
     expect(await rootToken(page, "--accent-teal")).toBe("#2dd4bf");
+    await page.mouse.move(1500, 850);
+    const header = page.locator(".group-header").first();
+    await expect(header).toBeVisible();
+    const inset = await resolvedColor(page.locator("html"), "--bg-inset");
+    await expect.poll(() => resolvedColor(header, "background-color")).toEqual(inset);
   });
 
   test("the host can select the quiet light theme", async ({ page }) => {
     await page.addInitScript(() => {
       localStorage.setItem("theme", "light");
+      localStorage.setItem("agentsview-group-mode", "agent");
       (globalThis as typeof globalThis & { __KIT_UI_HOST_THEME__: string }).__KIT_UI_HOST_THEME__ =
         "quiet";
     });
-    const sp = new SessionsPage(page);
-    await sp.goto();
+    await page.goto("/");
 
     expect(await kitTheme(page)).toBe("quiet");
     await expect(page.locator("body")).toHaveCSS("background-color", "rgb(247, 248, 250)");
+    const header = page.locator(".group-header").first();
+    await expect(header).toBeVisible();
+    expect(await resolvedColor(header, "background-color")).toEqual(
+      await resolvedColor(page.locator("html"), "--bg-inset"),
+    );
   });
 
   test("live host choice switches workspace themes while keeping bundled fonts and teal", async ({
@@ -941,41 +951,29 @@ test.describe("Named kit-ui themes", () => {
     await expect(body).toHaveCSS("font-size", "16px");
   });
 
-  for (const theme of ["quiet", "slate", "manila"]) {
-    test(`host-selected ${theme} dark group headers are lighter than the sidebar`, async ({ page }) => {
-      await page.addInitScript((name) => {
-        localStorage.setItem("theme", "dark");
-        localStorage.setItem("agentsview-group-mode", "agent");
-        (globalThis as typeof globalThis & {
+  test("host-selected dark group headers are lighter than the sidebar", async ({ page }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem("theme", "dark");
+      localStorage.setItem("agentsview-group-mode", "agent");
+      (
+        globalThis as typeof globalThis & {
           __KIT_UI_HOST_THEME_CHOICE__: { subscribe: (run: (theme: string) => void) => () => void };
-        }).__KIT_UI_HOST_THEME_CHOICE__ = {
-          subscribe(run) {
-            run(name);
-            return () => {};
-          },
-        };
-      }, theme);
-      await page.goto("/");
+        }
+      ).__KIT_UI_HOST_THEME_CHOICE__ = {
+        subscribe(run) {
+          run(new URLSearchParams(location.search).get("test-host-theme")!);
+          return () => {};
+        },
+      };
+    });
+    for (const theme of ["quiet", "slate", "manila"]) {
+      await page.goto(`/?test-host-theme=${theme}`);
       const header = page.locator(".group-header").first();
       await expect(header).toBeVisible();
       const sidebar = page.locator(".sidebar");
       expect(luminance(await resolvedColor(header, "background-color"))).toBeGreaterThan(
         luminance(await resolvedColor(sidebar, "background-color")),
       );
-    });
-  }
-
-  test("host-selected quiet keeps its light group header color", async ({ page }) => {
-    await page.addInitScript(() => {
-      localStorage.setItem("theme", "light");
-      (globalThis as typeof globalThis & { __KIT_UI_HOST_THEME__: string }).__KIT_UI_HOST_THEME__ = "quiet";
-      localStorage.setItem("agentsview-group-mode", "agent");
-    });
-    await page.goto("/");
-    const header = page.locator(".group-header").first();
-    await expect(header).toBeVisible();
-    expect(await resolvedColor(header, "background-color")).toEqual(
-      await resolvedColor(page.locator("html"), "--bg-inset"),
-    );
+    }
   });
 });

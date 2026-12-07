@@ -99,65 +99,46 @@ describe("Treemap", () => {
   });
 
   it("repaints mounted tiles when the theme changes", async () => {
-    const root = document.documentElement.style;
-    const startTheme = ui.theme;
-    if (ui.theme !== "light") ui.toggleTheme();
-    root.setProperty("--test-series-swap", "#a3e635");
-    const component = mount(Treemap, {
-      target: document.body,
-      props: {
-        items: [
-          {
-            id: "swap",
-            label: "Swap",
-            value: 1,
-            style: { color: "var(--test-series-swap)", fill: "solid" as const },
-          },
-        ],
-      },
-    });
-    await tick();
-    const tile = () => document.querySelector<SVGGElement>(".tile")!;
-    expect(tile().style.getPropertyValue("--tile-ink")).toBe("#ffffff");
-
-    // A theme switch changes what the variable resolves to; the same mounted
-    // items must pick up the new color without being replaced. Dark labels
-    // stay white, so navy keeps its exact series color.
-    root.setProperty("--test-series-swap", "#1f3a8a");
-    ui.toggleTheme();
-    await tick();
-    expect(tile().style.getPropertyValue("--tile-ink")).toBe("#ffffff");
-    expect(tile().style.getPropertyValue("--tile-fill")).toBe("#1f3a8a");
-
-    root.setProperty("--test-series-swap", "#a3e635");
-    ui.highContrast = !ui.highContrast;
-    await tick();
-    const lime = tile().style.getPropertyValue("--tile-fill");
-    expect(lime).not.toBe("#1f3a8a");
-    expect(lime).not.toBe("#a3e635");
-    expect(contrastRatio(lime, "#ffffff")).toBeGreaterThanOrEqual(4.5);
-
-    unmount(component);
-    ui.highContrast = !ui.highContrast;
-    if (ui.theme !== startTheme) ui.toggleTheme();
-    root.removeProperty("--test-series-swap");
-  });
-
-  it("repaints mounted tiles when the named theme changes", async () => {
     const root = document.documentElement;
     const previousName = root.getAttribute("data-kit-theme");
     const previousColor = root.style.getPropertyValue("--test-series-swap");
     const previousPriority = root.style.getPropertyPriority("--test-series-swap");
+    const startTheme = ui.theme;
+    const startContrast = ui.highContrast;
     let component: ReturnType<typeof mount> | undefined;
     try {
-      root.style.setProperty("--test-series-swap", "#1f3a8a");
+      if (ui.theme !== "light") ui.toggleTheme();
+      root.style.setProperty("--test-series-swap", "#a3e635");
       component = mount(Treemap, {
         target: document.body,
-        props: { items: [{ id: "swap", label: "Swap", value: 1, style: { color: "var(--test-series-swap)", fill: "solid" as const } }] },
+        props: {
+          items: [
+            {
+              id: "swap",
+              label: "Swap",
+              value: 1,
+              style: { color: "var(--test-series-swap)", fill: "solid" as const },
+            },
+          ],
+        },
       });
       await tick();
       const tile = () => document.querySelector<SVGGElement>(".tile")!;
+      expect(tile().style.getPropertyValue("--tile-ink")).toBe("#ffffff");
+
+      root.style.setProperty("--test-series-swap", "#1f3a8a");
+      ui.toggleTheme();
+      await tick();
+      expect(tile().style.getPropertyValue("--tile-ink")).toBe("#ffffff");
       expect(tile().style.getPropertyValue("--tile-fill")).toBe("#1f3a8a");
+
+      root.style.setProperty("--test-series-swap", "#a3e635");
+      ui.highContrast = !ui.highContrast;
+      await tick();
+      const lime = tile().style.getPropertyValue("--tile-fill");
+      expect(lime).not.toBe("#1f3a8a");
+      expect(lime).not.toBe("#a3e635");
+      expect(contrastRatio(lime, "#ffffff")).toBeGreaterThanOrEqual(4.5);
 
       root.style.setProperty("--test-series-swap", "#4c1d95");
       root.setAttribute("data-kit-theme", "manila");
@@ -167,7 +148,10 @@ describe("Treemap", () => {
       expect(tile().style.getPropertyValue("--tile-fill")).toBe("#4c1d95");
     } finally {
       if (component) unmount(component);
-      if (previousColor) root.style.setProperty("--test-series-swap", previousColor, previousPriority);
+      ui.highContrast = startContrast;
+      if (ui.theme !== startTheme) ui.toggleTheme();
+      if (previousColor)
+        root.style.setProperty("--test-series-swap", previousColor, previousPriority);
       else root.style.removeProperty("--test-series-swap");
       if (previousName === null) root.removeAttribute("data-kit-theme");
       else root.setAttribute("data-kit-theme", previousName);
