@@ -516,6 +516,7 @@ func TestQueryKeepWarmUsesTouchDuringProbe(t *testing.T) {
 		started, release := make(chan struct{}), make(chan struct{})
 		var releaseOnce sync.Once
 		var probes, posts atomic.Int32
+		var expiryMu sync.Mutex
 		expiry := time.Now().Add(time.Hour)
 		setWarmTransport(t, func(r *http.Request) (*http.Response, error) {
 			if r.URL.Path == "/api/embed" {
@@ -527,7 +528,9 @@ func TestQueryKeepWarmUsesTouchDuringProbe(t *testing.T) {
 				close(started)
 				<-release
 			}
+			expiryMu.Lock()
 			body := fmt.Sprintf(`{"models":[{"name":"model-a","expires_at":%q}]}`, expiry.Format(time.RFC3339Nano))
+			expiryMu.Unlock()
 			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
 		})
 		warmer := newQueryWarmer(ctx)
@@ -539,7 +542,9 @@ func TestQueryKeepWarmUsesTouchDuringProbe(t *testing.T) {
 		time.Sleep(queryKeepWarmInterval)
 		<-started
 		observeEmbeddingTouch(ctx, "http://127.0.0.1:11434/v1", "model-a", time.Now())
+		expiryMu.Lock()
 		expiry = time.Now().Add(4*time.Minute + 30*time.Second)
+		expiryMu.Unlock()
 		releaseOnce.Do(func() { close(release) })
 		synctest.Wait()
 		assert.Zero(t, posts.Load())
@@ -547,7 +552,9 @@ func TestQueryKeepWarmUsesTouchDuringProbe(t *testing.T) {
 		assert.True(t, warmer.current.checked)
 		assert.False(t, warmer.current.short)
 		warmer.mu.Unlock()
+		expiryMu.Lock()
 		expiry = time.Now().Add(5 * time.Minute)
+		expiryMu.Unlock()
 		time.Sleep(queryKeepWarmInterval)
 		synctest.Wait()
 		assert.EqualValues(t, 1, posts.Load())
