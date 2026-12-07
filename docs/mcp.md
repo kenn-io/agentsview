@@ -112,7 +112,6 @@ client sees these tools:
 | `search_docs`                 | Search the AgentsView guides bundled with this version                                                    |
 | `get_friction_digest`         | Read a dated Friction Log digest as Markdown or the summary object                                        |
 | `list_friction_patterns`      | List recurring friction patterns ranked by occurrences                                                    |
-| `lookup_friction_error`       | Find historical tool errors and their observed occurrences                                                |
 
 Every session tool accepts a plain UUID. Ambiguous IDs list up to five matches.
 A trashed exact ID is reported missing. Remote raw ID lookup requires server API
@@ -134,15 +133,6 @@ has not linked it in `filing`. Both tools report
 [Friction Log](/docs/configuration/#friction-log) heuristics rather than ground
 truth.
 
-Use `lookup_friction_error` with a case-sensitive literal substring of the
-stored error text in `text` and an optional exact `tool` name. Each result is
-one observed failure, with its stored text, session ID, message ordinal, and
-zero-based call index. Pass the session ID and failing ordinal to `get_messages`
-to inspect the original message. Lookup supports SQLite and ordinary PostgreSQL
-mirrors. A remote daemon must report API version 54 or later. When the archive
-holds no recorded tool errors, the tool returns an error saying so rather than
-an empty list; use `search_content` on tool results instead.
-
 With `list_sessions`, you can filter by `labels` (every listed label must match)
 and `pr` (`owner/repo`, `owner/repo#123`, or `github.com::owner/repo#123`). Each
 returned row includes the session's labels, pull request links, and parent
@@ -151,8 +141,8 @@ and [pull request links](/docs/session-api/#pull-request-links). Connection
 instructions use the `pr` filter before `search_content` finds references in
 tool results.
 
-With Docbank and every optional tool enabled, the full catalog lists 25 tools.
-`TestNewServer_CatalogFitsBudget` caps the full catalog at 99.5 KB.
+With Docbank and every optional tool enabled, the full tool list is about 97 KB.
+`TestNewServer_CatalogFitsBudget` fails if it grows past 98 KB.
 
 Call `agentsview_skills` with `{}` to list the bundled guides, or with
 `{"name":"agentsview-finding-history"}` to read the conversation-history
@@ -271,6 +261,11 @@ you already know the full ID and want a compact message preview, use
 `get_session_overview` instead. Remote bare UUID lookup requires AgentsView
 0.44.0 or later on the server, so use an exact full stored ID with older
 servers.
+
+Pass `failed: true` to `search_content` to match only tool results recorded as
+failed, and `tool` to match only one exact tool's inputs and results. Both work
+with substring and regex mode; a remote server must report API version 55 or
+later.
 
 By default, `search_sessions` and `search_content` exclude sessions active in
 the last ten minutes, including the current conversation. `search_content`

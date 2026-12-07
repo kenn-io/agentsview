@@ -24,7 +24,6 @@ type FrictionReader interface {
 	ListFrictionDigests(ctx context.Context, from, to string) ([]FrictionDigest, error)
 	ListFrictionFindings(ctx context.Context, f FrictionFindingFilter) ([]FrictionFinding, string, error)
 	ListFrictionPatterns(ctx context.Context, f FrictionPatternFilter) ([]FrictionPattern, string, error)
-	LookupFrictionErrors(ctx context.Context, q FrictionLookupQuery) (*FrictionLookupResult, error)
 }
 
 // FrictionPattern is one local recurrence row from friction_patterns.

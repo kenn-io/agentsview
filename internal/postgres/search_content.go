@@ -27,6 +27,9 @@ func (s *Store) SearchContent(
 	if f.Pattern == "" {
 		return db.ContentSearchPage{}, nil
 	}
+	if err := db.ApplyToolFilters(&f); err != nil {
+		return db.ContentSearchPage{}, err
+	}
 	if f.Cursor < 0 {
 		return db.ContentSearchPage{}, &db.SearchInputError{Msg: "search: cursor must not be negative"}
 	}
@@ -90,6 +93,35 @@ func (s *Store) SearchContent(
 // pgHasSource reports whether src is in f.Sources.
 func pgHasSource(f db.ContentSearchFilter, src string) bool {
 	return slices.Contains(f.Sources, src)
+}
+
+// pgImageTextSearched mirrors SQLite: image text records neither a result
+// status nor, for result events, a tool name, so either filter drops it.
+func pgImageTextSearched(f db.ContentSearchFilter) bool {
+	return !f.FailedOnly && f.Tool == ""
+}
+
+// pgToolCallFilter narrows a branch over tool_calls aliased tc.
+func pgToolCallFilter(f db.ContentSearchFilter, pb *paramBuilder) string {
+	if f.Tool == "" {
+		return ""
+	}
+	return " AND tc.tool_name = " + pb.add(f.Tool)
+}
+
+// pgToolEventFilter narrows a branch over tool_result_events aliased tre. An
+// event names its tool only through its call's tool_use_id.
+func pgToolEventFilter(f db.ContentSearchFilter, pb *paramBuilder) string {
+	sql := ""
+	if f.FailedOnly {
+		sql += " AND tre.status = 'errored'"
+	}
+	if f.Tool != "" {
+		sql += " AND tre.tool_use_id <> '' AND EXISTS (SELECT 1 FROM tool_calls ttc" +
+			" WHERE ttc.session_id = tre.session_id AND ttc.tool_use_id = tre.tool_use_id" +
+			" AND ttc.tool_name = " + pb.add(f.Tool) + ")"
+	}
+	return sql
 }
 
 // searchContentTermsPG runs the shared terms-mode query
@@ -185,13 +217,17 @@ func (s *Store) searchContentSubstringPG(
 		branches = append(branches, branch)
 	}
 	if pgHasSource(f, "tool_input") {
-		branches = append(branches, pgToolInputBranch(f, escapedPat, pb))
+		branches = append(branches, pgToolInputBranch(f, escapedPat, pb)+pgToolCallFilter(f, pb))
 	}
 	if pgHasSource(f, "tool_result") {
-		branches = append(branches, pgToolResultContentBranch(f, escapedPat, pb))
-		branches = append(branches, pgToolResultEventsBranch(f, escapedPat, pb))
-		predicate := fmt.Sprintf("it.text ILIKE '%%'||%s||'%%' ESCAPE E'\\\\'", pb.add("%"+escapedPat+"%"))
-		branches = append(branches, pgImageTextBranches(f, predicate, "snippet", "")...)
+		if !f.FailedOnly {
+			branches = append(branches, pgToolResultContentBranch(f, escapedPat, pb)+pgToolCallFilter(f, pb))
+		}
+		branches = append(branches, pgToolResultEventsBranch(f, escapedPat, pb)+pgToolEventFilter(f, pb))
+		if pgImageTextSearched(f) {
+			predicate := fmt.Sprintf("it.text ILIKE '%%'||%s||'%%' ESCAPE E'\\\\'", pb.add("%"+escapedPat+"%"))
+			branches = append(branches, pgImageTextBranches(f, predicate, "snippet", "")...)
+		}
 	}
 	if len(branches) == 0 {
 		return db.ContentSearchPage{}, nil
@@ -568,15 +604,19 @@ func (s *Store) pgRegexCandidateRows(
 		branches = append(branches, pgThinkingCandidateBranch(f, lit, pb))
 	}
 	if pgHasSource(f, "tool_input") {
-		branches = append(branches, pgToolInputCandidateBranch(f, lit, pb))
+		branches = append(branches, pgToolInputCandidateBranch(f, lit, pb)+pgToolCallFilter(f, pb))
 	}
 	if pgHasSource(f, "tool_result") {
+		if !f.FailedOnly {
+			branches = append(branches,
+				pgToolResultContentCandidateBranch(f, lit, pb)+pgToolCallFilter(f, pb))
+		}
 		branches = append(branches,
-			pgToolResultContentCandidateBranch(f, lit, pb))
-		branches = append(branches,
-			pgToolResultEventsCandidateBranch(f, lit, pb))
-		branches = append(branches, pgImageTextBranches(
-			f, pgPrefilterClause("it.text", lit, pb), "body", ", FALSE AS legacy_thinking")...)
+			pgToolResultEventsCandidateBranch(f, lit, pb)+pgToolEventFilter(f, pb))
+		if pgImageTextSearched(f) {
+			branches = append(branches, pgImageTextBranches(
+				f, pgPrefilterClause("it.text", lit, pb), "body", ", FALSE AS legacy_thinking")...)
+		}
 	}
 	if len(branches) == 0 {
 		q := "SELECT '' AS session_id, '' AS project, '' AS agent, " +

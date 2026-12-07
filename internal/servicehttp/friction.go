@@ -8,7 +8,6 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
@@ -19,10 +18,6 @@ import (
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/service"
 )
-
-func (b *httpBackend) SupportsFrictionLookup() bool {
-	return b.friction && (b.apiVersion == 0 || b.apiVersion >= service.FrictionLookupAPIVersion)
-}
 
 func (b *httpBackend) SupportsFriction() bool { return b.friction }
 
@@ -215,40 +210,6 @@ func (b *httpBackend) FrictionPatterns(
 		}
 	}
 	return &page, nil
-}
-
-func (b *httpBackend) LookupFrictionErrors(ctx context.Context, q db.FrictionLookupQuery) (*db.FrictionLookupResult, error) {
-	if err := q.Validate(); err != nil {
-		return nil, err
-	}
-	if err := b.requireAPIVersion(ctx, service.FrictionLookupAPIVersion, "friction error lookup"); err != nil {
-		return nil, err
-	}
-	api, err := b.apiClient(b.client)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := api.PostAPIV1FrictionLookupWithResponse(ctx, &apiclient.PostAPIV1FrictionLookupRequestOptions{Body: &q})
-	if resp == nil {
-		return nil, err
-	}
-	if resp.StatusCode == http.StatusConflict {
-		return nil, db.ErrNoFrictionErrors
-	}
-	if err := serviceResponseError(resp.HTTPResponse, resp.Body, err); err != nil {
-		return nil, fmt.Errorf("friction lookup: %w", err)
-	}
-	out := resp.JSON200
-	if out == nil {
-		return nil, errors.New("friction lookup: missing JSON response")
-	}
-	for i := range out.Occurrences {
-		o := &out.Occurrences[i]
-		if o.WebURL == "" {
-			o.WebURL = friction.SessionURL(b.browserPath(""), o.SessionID, &o.FailingOrdinal)
-		}
-	}
-	return out, nil
 }
 
 // optionalString maps an unset filter to an omitted query parameter.

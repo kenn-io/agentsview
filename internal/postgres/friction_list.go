@@ -82,11 +82,6 @@ func (s *Store) ListFrictionFindings(
 	return out, "", nil
 }
 
-// LookupFrictionErrors reads individual matching findings from the mirror.
-func (s *Store) LookupFrictionErrors(ctx context.Context, q db.FrictionLookupQuery) (*db.FrictionLookupResult, error) {
-	return db.QueryFrictionErrors(ctx, s.pg.QueryContext, db.PostgresQueryDialect(), q)
-}
-
 // ListFrictionDigests mirrors internal/db/friction_list.go.
 func (s *Store) ListFrictionDigests(
 	ctx context.Context, from, to string,

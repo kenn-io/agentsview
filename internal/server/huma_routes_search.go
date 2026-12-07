@@ -51,6 +51,8 @@ type contentSearchInput struct {
 	SearchIntent       string             `header:"X-AgentsView-Search-Intent" doc:"Required for semantic/hybrid GET searches"`
 	In                 string             `query:"in" doc:"Comma-separated content sources"`
 	ExcludeSystem      bool               `query:"exclude_system" doc:"Exclude system messages"`
+	FailedOnly         bool               `query:"failed_only" doc:"Search only tool results recorded as failed"`
+	Tool               string             `query:"tool" doc:"Search only tool inputs and results of calls with this exact tool name"`
 	Reveal             bool               `query:"reveal" doc:"Return unredacted secret matches for localhost callers"`
 	Project            string             `query:"project" doc:"Filter by project"`
 	ExcludeProject     string             `query:"exclude_project" doc:"Exclude a project"`
@@ -156,6 +158,8 @@ func (s *Server) humaSearchContent(
 		KeywordFallback:    in.KeywordFallback,
 		Sources:            sources,
 		ExcludeSystem:      in.ExcludeSystem,
+		FailedOnly:         in.FailedOnly,
+		Tool:               in.Tool,
 		Reveal:             in.Reveal,
 		Project:            in.Project,
 		ExcludeProject:     in.ExcludeProject,

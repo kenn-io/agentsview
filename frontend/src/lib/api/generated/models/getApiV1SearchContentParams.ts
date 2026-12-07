@@ -34,6 +34,14 @@ export type GetApiV1SearchContentParams = {
    */
   exclude_system?: boolean;
   /**
+   * Search only tool results recorded as failed
+   */
+  failed_only?: boolean;
+  /**
+   * Search only tool inputs and results of calls with this exact tool name
+   */
+  tool?: string;
+  /**
    * Return unredacted secret matches for localhost callers
    */
   reveal?: boolean;

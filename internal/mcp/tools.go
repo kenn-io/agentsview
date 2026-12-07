@@ -987,6 +987,8 @@ type searchContentIn struct {
 	Agent            string   `json:"agent,omitempty" jsonschema:"Restrict to one agent."`
 	SessionID        string   `json:"session_id,omitempty" jsonschema:"Full stored session ID or raw UUID matching one session. Without pattern or concepts, list its messages, ignoring mode and include flags and including active, one-shot, and automated sessions."`
 	GitBranch        string   `json:"git_branch,omitempty" jsonschema:"Restrict to one exact git branch."`
+	Failed           bool     `json:"failed,omitempty" jsonschema:"Only failed tool results."`
+	Tool             string   `json:"tool,omitempty" jsonschema:"Only calls to this exact tool."`
 	CurrentSessionID string   `json:"current_session_id,omitempty" jsonschema:"Exclude this full session ID or unique raw UUID instead of using recent activity. An unindexed ID is excluded as given."`
 	DateFrom         string   `json:"date_from,omitempty" jsonschema:"Only sessions on or after this date (YYYY-MM-DD)."`
 	DateTo           string   `json:"date_to,omitempty" jsonschema:"Only sessions on or before this date (YYYY-MM-DD)."`
@@ -1213,6 +1215,8 @@ func (t *toolset) searchContent(
 		Agent:              in.Agent,
 		SessionID:          in.SessionID,
 		GitBranchExact:     in.GitBranch,
+		FailedOnly:         in.Failed,
+		Tool:               in.Tool,
 		DateFrom:           in.DateFrom,
 		DateTo:             in.DateTo,
 		Limit:              limit,

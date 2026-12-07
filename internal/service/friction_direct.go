@@ -165,14 +165,6 @@ func (b *directBackend) FrictionPatterns(
 	return page, nil
 }
 
-func (b *directBackend) LookupFrictionErrors(ctx context.Context, q db.FrictionLookupQuery) (*db.FrictionLookupResult, error) {
-	fr, err := b.frictionReader()
-	if err != nil {
-		return nil, err
-	}
-	return fr.LookupFrictionErrors(ctx, q)
-}
-
 func frictionIssueView(l *db.FrictionIssueLink) *FrictionIssueView {
 	if l == nil {
 		return nil

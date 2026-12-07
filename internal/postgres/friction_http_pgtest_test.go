@@ -6,7 +6,6 @@ import (
 	"encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 
@@ -29,11 +28,11 @@ func TestFrictionRoutesOnPostgres(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	ctx := t.Context()
-	_, err = pg.ExecContext(ctx, `INSERT INTO sessions (id, machine, project, agent, first_message, message_count, user_message_count, friction_rules_version)
-		VALUES ('claude:s1', 'm', 'p', 'claude', 'x', 1, 0, 'friction-v1')`)
+	_, err = pg.ExecContext(ctx, `INSERT INTO sessions (id, machine, project, agent, first_message, message_count, user_message_count)
+		VALUES ('claude:s1', 'm', 'p', 'claude', 'x', 1, 0)`)
 	require.NoError(t, err)
-	_, err = pg.ExecContext(ctx, `INSERT INTO friction_findings (session_id, kind, detector, message_ordinal, call_index, tool_name, label, text, evidence, title, fingerprint, seq, rules_version)
-		VALUES ('claude:s1', 'error', 'error', 0, 0, 'Bash', '', 'boom', '', 't', 'fl1:x', 0, 'friction-v1')`)
+	_, err = pg.ExecContext(ctx, `INSERT INTO friction_findings (session_id, kind, detector, tool_name, label, text, evidence, title, fingerprint, seq, rules_version)
+		VALUES ('claude:s1', 'error', 'error', 'Bash', '', 'boom', '', 't', 'fl1:x', 0, 'friction-v1')`)
 	require.NoError(t, err)
 	snap := review.Snapshot{
 		Timezone: "UTC", RulesVersion: friction.RulesVersion,
@@ -79,15 +78,4 @@ func TestFrictionRoutesOnPostgres(t *testing.T) {
 	w = get("/api/v1/friction/digests/2026-09-14/md")
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	assert.Contains(t, w.Body.String(), "# Friction Log — 2026-09-14")
-
-	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "http://127.0.0.1:0/api/v1/friction/lookup", strings.NewReader(`{"text":"boom"}`))
-	req.RemoteAddr = "127.0.0.1:1234"
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Origin", "http://127.0.0.1:0")
-	w = httptest.NewRecorder()
-	handler.ServeHTTP(w, req)
-	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	var result db.FrictionLookupResult
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
-	assert.Equal(t, []db.FrictionErrorOccurrence{{SessionID: "claude:s1", ToolName: "Bash", Text: "boom"}}, result.Occurrences)
 }

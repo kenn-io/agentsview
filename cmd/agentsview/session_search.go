@@ -27,8 +27,8 @@ func newSessionSearchCommand() *cobra.Command {
 	var (
 		useRegex, useFTS, useSemantic, useHybrid bool
 		in, scope                                string
-		excludeSystem, reveal                    bool
-		project, excludeProject, agent           string
+		excludeSystem, reveal, failed            bool
+		project, excludeProject, agent, tool     string
 		machine, date, dateFrom, dateTo          string
 		activeSince, since                       string
 		includeChildren, includeAutomated        bool
@@ -48,6 +48,7 @@ func newSessionSearchCommand() *cobra.Command {
 			"--semantic needs an embedding index; without one, --hybrid returns keyword matches with a note on stderr. " +
 			"JSON returns a numeric next_cursor for further matches; repeat the query, search mode, backend, and filters when continuing.",
 		Example: "  agentsview session search 'connection reset' --since 14d --in messages,tool_result --json\n" +
+			"  agentsview session search 'error TS2322' --failed --tool Bash --json\n" +
 			"  agentsview session search '\"connection\" OR \"reset\"' --fts --json\n" +
 			"  agentsview session search 'why the build failed' --hybrid --scope top --json",
 		Args:         cobra.ExactArgs(1),
@@ -83,6 +84,8 @@ func newSessionSearchCommand() *cobra.Command {
 				KeywordFallback:   mode == "hybrid",
 				Sources:           sources,
 				ExcludeSystem:     excludeSystem,
+				FailedOnly:        failed,
+				Tool:              tool,
 				Reveal:            reveal,
 				Project:           project,
 				ExcludeProject:    excludeProject,
@@ -144,6 +147,10 @@ func newSessionSearchCommand() *cobra.Command {
 		"Comma-separated sources: messages,thinking,tool_input,tool_result (default all; thinking: SQLite, PostgreSQL, and ClickHouse substring/regex only)")
 	flags.BoolVar(&excludeSystem, "exclude-system", false,
 		"Exclude system messages (included by default)")
+	flags.BoolVar(&failed, "failed", false,
+		"Search only tool results recorded as failed (substring or regex; implies --in tool_result)")
+	flags.StringVar(&tool, "tool", "",
+		"Search only tool inputs and results of calls with this exact tool name (substring or regex)")
 	flags.BoolVar(&reveal, "reveal", false, "Show full secret values (unredacted)")
 	flags.StringVar(&project, "project", "", "Filter by project name")
 	flags.StringVar(&excludeProject, "exclude-project", "", "Exclude project")

@@ -67,7 +67,7 @@ func TestNewFrictionCommand_RegistersSubcommands(t *testing.T) {
 	cmd, _, err := root.Find([]string{"friction"})
 	require.NoError(t, err)
 	assert.Equal(t, "friction", cmd.Name())
-	for _, name := range []string{"run", "digest", "findings", "patterns", "lookup"} {
+	for _, name := range []string{"run", "digest", "findings", "patterns"} {
 		child, _, err := root.Find([]string{"friction", name})
 		require.NoError(t, err)
 		assert.Equal(t, name, child.Name())

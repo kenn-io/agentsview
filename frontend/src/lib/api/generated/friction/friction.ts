@@ -3,8 +3,6 @@
  */
 import type {
   DbDiagnosticEvent,
-  DbFrictionLookupQuery,
-  DbFrictionLookupResult,
   DeleteApiV1FrictionPatternsByFingerprintIssuePathParameters,
   DiagnosticAppendInputBody,
   FrictionDigestResponse,
@@ -160,44 +158,6 @@ export const getApiV1FrictionFindings = async (
   return orvalFetch<FrictionFindingsResponse>(getGetApiV1FrictionFindingsUrl(params), {
     ...options,
     method: "GET",
-  });
-};
-
-export const getPostApiV1FrictionLookupUrl = () => {
-  return `/api/v1/friction/lookup`;
-};
-
-/**
- * @summary Look up historical tool errors by literal text
- */
-export const postApiV1FrictionLookup = async (
-  dbFrictionLookupQuery: DbFrictionLookupQuery,
-  options?: Parameters<typeof orvalFetch>[1],
-): Promise<DbFrictionLookupResult> => {
-  const getHeaders = (
-    h?: NonNullable<RequestInit["headers"]>,
-  ): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(
-          h as Iterable<Iterable<string>>,
-          (entry) => Array.from(entry) as [string, string],
-        ),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-  return orvalFetch<DbFrictionLookupResult>(getPostApiV1FrictionLookupUrl(), {
-    ...options,
-    method: "POST",
-    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
-    body: JSON.stringify(dbFrictionLookupQuery),
   });
 };
 
