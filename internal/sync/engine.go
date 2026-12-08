@@ -477,7 +477,7 @@ type Engine struct {
 	providerWatchRoots      map[parser.AgentType][]parser.WatchRoot
 	projectIdentityMu       gosync.Mutex
 	projectIdentityCache    map[string]projectIdentityCacheEntry
-	projectIdentityWritten  map[string]struct{}
+	projectIdentityWritten  map[string]projectIdentityWrittenEntry
 	startupMaintenanceOnce  gosync.Once
 	startupMaintenanceReady chan struct{}
 	startupReconciledOnce   gosync.Once
@@ -879,7 +879,7 @@ func NewEngine(ctx context.Context,
 		digestVerifiedAt:        make(map[string]time.Time),
 		providerWatchRoots:      make(map[parser.AgentType][]parser.WatchRoot),
 		projectIdentityCache:    make(map[string]projectIdentityCacheEntry),
-		projectIdentityWritten:  make(map[string]struct{}),
+		projectIdentityWritten:  make(map[string]projectIdentityWrittenEntry),
 		startupMaintenanceReady: make(chan struct{}),
 		startupReconciledReady:  make(chan struct{}),
 		startupAttemptReady:     make(chan struct{}),

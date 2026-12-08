@@ -438,6 +438,12 @@ either case. A known repository never lends its identity to another session that
 lacks evidence. Resolution applies to the whole project key for that hour, even
 across different models or buckets.
 
+When a live checkout changes its configured remote on disk, AgentsView updates
+the stored sessions and repository touches that recorded the old remote on that
+checkout. Repository URLs that an agent wrote into its own transcript stay
+fixed, and version 8 reporting exports reconcile renamed-remote touches with
+untouched replies from the same checkout.
+
 Identities use the existing project identity fields: `key`, `kind`,
 `repository_key`, and, for `git_remote`, a credential-free `normalized_remote`.
 Machine-root identities keep opaque scoped keys and do not prove that a

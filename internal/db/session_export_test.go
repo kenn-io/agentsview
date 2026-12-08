@@ -302,6 +302,15 @@ func TestSessionSummaryExportKeepsFirstConclusiveProjectIdentity(t *testing.T) {
 	missingDirectoryRefresh.ObservedAt = first.ObservedAt.Add(time.Hour)
 	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, missingDirectoryRefresh))
 
+	afterMissing, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, afterMissing.Rows, 1)
+	require.NotNil(t, afterMissing.Rows[0].ProjectReference.Identity)
+	assert.Equal(t, "github.com/acme/project",
+		afterMissing.Rows[0].ProjectReference.Identity.NormalizedRemote,
+		"missing-directory refresh must not overwrite a resolved snapshot")
+
+	// A live checkout remote change on the same checkout adopts the new remote.
 	changedRemoteRefresh := first
 	changedRemoteRefresh.GitRemote = "https://gitlab.com/acme/other.git"
 	changedRemoteRefresh.ObservedAt = first.ObservedAt.Add(2 * time.Hour)
@@ -311,10 +320,10 @@ func TestSessionSummaryExportKeepsFirstConclusiveProjectIdentity(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, result.Rows, 1)
 	require.NotNil(t, result.Rows[0].ProjectReference.Identity)
-	assert.Equal(t, "github.com/acme/project",
+	assert.Equal(t, "gitlab.com/acme/other",
 		result.Rows[0].ProjectReference.Identity.NormalizedRemote)
 	assert.NotEmpty(t, result.Rows[0].ProjectReference.Identity.RootKey,
-		"session row retains its immutable machine-local root")
+		"session row retains its machine-local root")
 	assert.Equal(t, export.WorktreeMain,
 		result.Rows[0].ProjectReference.Worktree.Relationship)
 	assert.Equal(t, export.CheckoutBranch,
@@ -390,6 +399,22 @@ func TestSessionSummaryExportKeepsConclusiveMachineRootSnapshot(t *testing.T) {
 		ObservedAt:       time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC),
 	}
 	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, first))
+
+	// A subsequent unknown refresh does not discard a resolved machine_root snapshot.
+	missing := first
+	missing.RepositoryPath = ""
+	missing.RemoteResolution = export.ProjectResolutionUnknown
+	missing.ObservedAt = first.ObservedAt.Add(30 * time.Minute)
+	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, missing))
+	beforeRemote, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, beforeRemote.Rows, 1)
+	require.NotNil(t, beforeRemote.Rows[0].ProjectReference.Identity)
+	assert.Equal(t, export.ProjectKindMachineRoot,
+		beforeRemote.Rows[0].ProjectReference.Identity.Kind)
+	assert.Empty(t, beforeRemote.Rows[0].ProjectReference.Identity.NormalizedRemote)
+
+	// Adding a live remote to the same checkout promotes machine_root to git_remote.
 	changed := first
 	changed.GitRemote = "https://github.com/acme/local-app.git"
 	changed.ObservedAt = first.ObservedAt.Add(time.Hour)
@@ -399,9 +424,10 @@ func TestSessionSummaryExportKeepsConclusiveMachineRootSnapshot(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, result.Rows, 1)
 	require.NotNil(t, result.Rows[0].ProjectReference.Identity)
-	assert.Equal(t, export.ProjectKindMachineRoot,
+	assert.Equal(t, export.ProjectKindGitRemote,
 		result.Rows[0].ProjectReference.Identity.Kind)
-	assert.Empty(t, result.Rows[0].ProjectReference.Identity.NormalizedRemote)
+	assert.Equal(t, "github.com/acme/local-app",
+		result.Rows[0].ProjectReference.Identity.NormalizedRemote)
 }
 
 func TestSessionSummaryExportWithoutSnapshotDoesNotDeriveFromCWD(t *testing.T) {

@@ -914,6 +914,11 @@ func (db *DB) upsertProjectIdentityObservationWithSnapshotProjectTxContext(
 			return err
 		}
 	}
+	if stale, err := isStaleLiveCheckoutObservationTx(ctx, tx, normalized); err != nil {
+		return err
+	} else if stale {
+		return nil
+	}
 	if err := upsertProjectIdentityObservationExec(
 		ctx, tx,
 		func(ctx context.Context, query string, args ...any) rowScanner {
@@ -936,9 +941,56 @@ func (db *DB) upsertProjectIdentityObservationWithSnapshotProjectTxContext(
 	return nil
 }
 
+// isStaleLiveCheckoutObservationTx reports whether a verified live checkout
+// observation is strictly older than an already-stored live snapshot for the
+// same checkout carrying a different remote, preventing stale per-cwd cache
+// entries from reinserting superseded aggregates or reverting snapshots.
+func isStaleLiveCheckoutObservationTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	obs export.ProjectIdentityObservation,
+) (bool, error) {
+	if obs.SourceRecorded || obs.GitRemote == "" || obs.GitRemoteName == "" ||
+		obs.RemoteResolution != export.ProjectResolutionResolved ||
+		obs.ObservedAt.IsZero() || (obs.RootPath == "" && obs.RepositoryPath == "") {
+		return false, nil
+	}
+	rows, err := tx.QueryContext(ctx, `
+		SELECT snap.observed_at, snap.normalized_remote
+		FROM session_project_identity_snapshots snap
+		JOIN sessions s ON s.id = snap.session_id
+		WHERE s.deleted_at IS NULL
+		  AND snap.machine = ?
+		  AND snap.recorded_git_remote = ''
+		  AND snap.remote_resolution = ?
+		  AND snap.git_remote != ''
+		  AND snap.normalized_remote != ?
+		  AND ((? != '' AND snap.root_path = ?) OR (? != '' AND snap.repository_path = ?))`,
+		obs.Machine, export.ProjectResolutionResolved, obs.NormalizedRemote,
+		obs.RootPath, obs.RootPath, obs.RepositoryPath, obs.RepositoryPath,
+	)
+	if err != nil {
+		return false, fmt.Errorf("checking live checkout freshness: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var observedAtStr, normalizedRemote string
+		if err := rows.Scan(&observedAtStr, &normalizedRemote); err != nil {
+			return false, fmt.Errorf("scanning live checkout freshness: %w", err)
+		}
+		if t, parseErr := time.Parse(time.RFC3339Nano, observedAtStr); parseErr == nil && obs.ObservedAt.Before(t) {
+			return true, nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return false, fmt.Errorf("iterating live checkout freshness: %w", err)
+	}
+	return false, nil
+}
+
 func writeSessionProjectIdentitySnapshotExec(
 	ctx context.Context,
-	exec sqlContextExecer,
+	tx *sql.Tx,
 	queryRow contextQueryRow,
 	obs export.ProjectIdentityObservation,
 	snapshotProject string,
@@ -954,7 +1006,7 @@ func writeSessionProjectIdentitySnapshotExec(
 		if sessionID == "" {
 			return nil
 		}
-		if _, err := exec.ExecContext(ctx, `
+		if _, err := tx.ExecContext(ctx, `
 			DELETE FROM session_project_identity_snapshots
 			WHERE session_id = ?`, sessionID); err != nil {
 			return fmt.Errorf("deleting session project identity snapshot: %w", err)
@@ -968,7 +1020,7 @@ func writeSessionProjectIdentitySnapshotExec(
 		return err
 	}
 	return upsertSessionProjectIdentitySnapshotExec(
-		ctx, exec, queryRow, snapshot, allowProjectCorrection,
+		ctx, tx, queryRow, snapshot, allowProjectCorrection,
 	)
 }
 
@@ -1196,7 +1248,7 @@ func reconcileProjectIdentityAggregateKeyExec(
 
 func upsertSessionProjectIdentitySnapshotExec(
 	ctx context.Context,
-	exec sqlContextExecer,
+	tx *sql.Tx,
 	queryRow contextQueryRow,
 	obs export.ProjectIdentityObservation,
 	allowProjectCorrection bool,
@@ -1204,9 +1256,9 @@ func upsertSessionProjectIdentitySnapshotExec(
 	if obs.SessionID == "" {
 		return nil
 	}
-	var sessionProject string
-	if err := queryRow(ctx, `SELECT project FROM sessions WHERE id = ?`,
-		obs.SessionID).Scan(&sessionProject); err != nil {
+	var sessionProject, sessionCwd string
+	if err := queryRow(ctx, `SELECT project, cwd FROM sessions WHERE id = ?`,
+		obs.SessionID).Scan(&sessionProject, &sessionCwd); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
@@ -1216,21 +1268,53 @@ func upsertSessionProjectIdentitySnapshotExec(
 	var existingKey string
 	var existingProject string
 	var existingRemote string
-	var existingMachine, existingRoot string
+	var existingRecordedRemote string
+	var existingMachine, existingRoot, existingRepoPath, existingNormalizedRemote, existingObservedAtStr string
 	err := queryRow(ctx, `
-		SELECT remote_resolution, key, project, git_remote, machine, root_path
+		SELECT remote_resolution, key, project, git_remote, recorded_git_remote,
+			machine, root_path, repository_path, normalized_remote, observed_at
 		FROM session_project_identity_snapshots
 		WHERE session_id = ?`, obs.SessionID).Scan(
-		&existing, &existingKey, &existingProject, &existingRemote, &existingMachine, &existingRoot,
+		&existing, &existingKey, &existingProject, &existingRemote,
+		&existingRecordedRemote, &existingMachine, &existingRoot,
+		&existingRepoPath, &existingNormalizedRemote, &existingObservedAtStr,
 	)
+	liveRemoteUpdate := false
+	exactCheckout := false
 	if err == nil {
+		existingObservedAt, parseErr := time.Parse(time.RFC3339Nano, existingObservedAtStr)
+		hasExistingObservedAt := parseErr == nil
 		// A source-recorded repository URL repairs a checkout-derived
 		// snapshot that never had a remote, but never replaces one that did.
 		recordedRepair := obs.SourceRecorded && obs.GitRemote != "" &&
 			(existing == export.ProjectResolutionAmbiguous ||
 				(existing == export.ProjectResolutionResolved &&
 					strings.TrimSpace(existingRemote) == ""))
-		preserveExisting := !recordedRepair &&
+		// When a verified local checkout changes its remote on disk (for
+		// example after a repository rename or transfer), adopt the checkout's
+		// current remote so snapshots stay aligned with refreshed touches.
+		// Never match an ancestor root (such as after a nested .git disappears)
+		// or overwrite newer evidence with a stale cached observation.
+		normSessionCwd := strings.TrimRight(
+			strings.ReplaceAll(strings.TrimSpace(sessionCwd), "\\", "/"), "/",
+		)
+		exactCheckout = existingMachine == obs.Machine &&
+			((existingRoot != "" && existingRoot == obs.RootPath) ||
+				(existingRepoPath != "" && existingRepoPath == obs.RepositoryPath))
+		descendantCheckout := existingMachine == obs.Machine &&
+			existingRoot != "" && obs.RootPath != "" && obs.GitRemoteName != "" &&
+			strings.HasPrefix(obs.RootPath, existingRoot+"/") &&
+			(obs.RootPath == normSessionCwd || strings.HasPrefix(normSessionCwd, obs.RootPath+"/"))
+		notOlder := !hasExistingObservedAt || obs.ObservedAt.IsZero() || !obs.ObservedAt.Before(existingObservedAt)
+		liveRemoteUpdate = !obs.SourceRecorded &&
+			strings.TrimSpace(existingRecordedRemote) == "" &&
+			existing == export.ProjectResolutionResolved &&
+			obs.RemoteResolution == export.ProjectResolutionResolved &&
+			obs.GitRemote != "" &&
+			existingNormalizedRemote != obs.NormalizedRemote &&
+			notOlder &&
+			(exactCheckout || descendantCheckout)
+		preserveExisting := !recordedRepair && !liveRemoteUpdate &&
 			(existing == export.ProjectResolutionResolved ||
 				existing == export.ProjectResolutionAmbiguous ||
 				(obs.RemoteResolution == export.ProjectResolutionUnknown &&
@@ -1238,7 +1322,7 @@ func upsertSessionProjectIdentitySnapshotExec(
 		if preserveExisting {
 			// Keep parser evidence even when the historical identity wins.
 			if obs.SourceRecorded {
-				if _, err := exec.ExecContext(ctx, `
+				if _, err := tx.ExecContext(ctx, `
 					UPDATE session_project_identity_snapshots
 					SET recorded_git_remote = ? WHERE session_id = ?`,
 					obs.GitRemote, obs.SessionID); err != nil {
@@ -1246,7 +1330,7 @@ func upsertSessionProjectIdentitySnapshotExec(
 				}
 			}
 			if allowProjectCorrection && existingProject != obs.Project {
-				if _, err := exec.ExecContext(ctx, `
+				if _, err := tx.ExecContext(ctx, `
 					UPDATE session_project_identity_snapshots
 					SET project = ?
 					WHERE session_id = ?`, obs.Project, obs.SessionID); err != nil {
@@ -1257,6 +1341,9 @@ func upsertSessionProjectIdentitySnapshotExec(
 			}
 			return nil
 		}
+		if liveRemoteUpdate && !allowProjectCorrection && existingProject != "" {
+			obs.Project = existingProject
+		}
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("checking session project identity snapshot: %w", err)
 	}
@@ -1265,7 +1352,7 @@ func upsertSessionProjectIdentitySnapshotExec(
 	if obs.SourceRecorded {
 		recordedRemote = obs.GitRemote
 	}
-	_, err = exec.ExecContext(ctx, `
+	_, err = tx.ExecContext(ctx, `
 		INSERT INTO session_project_identity_snapshots (
 			session_id, project, machine, root_path, git_remote,
 			git_remote_name, recorded_git_remote, repository_path, worktree_name,
@@ -1307,13 +1394,210 @@ func upsertSessionProjectIdentitySnapshotExec(
 		// Reconcile the old evidence key across source and effective labels,
 		// even if the checkout disappeared and discovery now returns cwd.
 		if err := reconcileProjectIdentityAggregateKeyExec(
-			ctx, exec, existingMachine, existingRoot, "",
+			ctx, tx, existingMachine, existingRoot, "",
 			[]string{existingProject, obs.Project, sessionProject},
 		); err != nil {
 			return fmt.Errorf("reconciling recovered project identity root: %w", err)
 		}
 	}
+	if liveRemoteUpdate && existingMachine != "" {
+		// Propagate to sibling sessions only when the verified checkout root
+		// itself matches. When a nested child directory gains its own .git,
+		// sibling sessions in the parent repository must keep the parent remote.
+		if exactCheckout {
+			if err := reconcileSiblingCheckoutSnapshotsTx(
+				ctx, tx, obs, existingMachine, existingRoot, existingRepoPath,
+				existingNormalizedRemote,
+			); err != nil {
+				return fmt.Errorf("reconciling sibling checkout snapshots: %w", err)
+			}
+		}
+		if err := reconcileProjectIdentityAggregateKeyExec(
+			ctx, tx, existingMachine, existingRoot, existingRemote,
+			[]string{existingProject, obs.Project, sessionProject},
+		); err != nil {
+			return fmt.Errorf("reconciling updated checkout remote: %w", err)
+		}
+		if err := promoteLiveSnapshotRepositoryTouchesTx(ctx, tx, obs); err != nil {
+			return fmt.Errorf("promoting stored touches for updated checkout remote: %w", err)
+		}
+	}
 	return nil
+}
+
+// reconcileSiblingCheckoutSnapshotsTx updates other non-recorded session
+// snapshots on the same verified checkout when a live remote change is
+// observed, keeping aggregate evidence and stored touches consistent across
+// sessions sharing that checkout.
+func reconcileSiblingCheckoutSnapshotsTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	obs export.ProjectIdentityObservation,
+	existingMachine, existingRoot, existingRepoPath, existingNormalizedRemote string,
+) error {
+	if existingRoot == "" && existingRepoPath == "" {
+		return nil
+	}
+	rows, err := tx.QueryContext(ctx, `
+		SELECT snap.session_id, snap.project, snap.machine, snap.root_path,
+			snap.git_remote, snap.git_remote_name, snap.repository_path,
+			snap.worktree_name, snap.worktree_root_path,
+			snap.worktree_relationship, snap.checkout_state, snap.git_branch,
+			snap.remote_resolution, snap.remote_candidate_count,
+			snap.observed_at, snap.normalized_remote, snap.key_source, snap.key,
+			s.project
+		FROM session_project_identity_snapshots snap
+		JOIN sessions s ON s.id = snap.session_id
+		WHERE snap.session_id != ?
+		  AND snap.machine = ?
+		  AND snap.recorded_git_remote = ''
+		  AND snap.remote_resolution = ?
+		  AND ((? != '' AND snap.normalized_remote = ?) OR (? = '' AND snap.git_remote = ''))
+		  AND s.deleted_at IS NULL
+		  AND ((? != '' AND snap.root_path = ?) OR (? != '' AND snap.repository_path = ?))`,
+		obs.SessionID, existingMachine, export.ProjectResolutionResolved,
+		existingNormalizedRemote, existingNormalizedRemote, existingNormalizedRemote,
+		existingRoot, existingRoot, existingRepoPath, existingRepoPath,
+	)
+	if err != nil {
+		return fmt.Errorf("listing sibling checkout snapshots: %w", err)
+	}
+	defer rows.Close()
+
+	type siblingRow struct {
+		obs            export.ProjectIdentityObservation
+		sessionProject string
+	}
+	var siblings []siblingRow
+	for rows.Next() {
+		var row siblingRow
+		var observedAt string
+		if err := rows.Scan(
+			&row.obs.SessionID, &row.obs.Project, &row.obs.Machine, &row.obs.RootPath,
+			&row.obs.GitRemote, &row.obs.GitRemoteName, &row.obs.RepositoryPath,
+			&row.obs.WorktreeName, &row.obs.WorktreeRootPath,
+			&row.obs.WorktreeRelationship, &row.obs.CheckoutState, &row.obs.GitBranch,
+			&row.obs.RemoteResolution, &row.obs.RemoteCandidateCount, &observedAt,
+			&row.obs.NormalizedRemote, &row.obs.KeySource, &row.obs.Key,
+			&row.sessionProject,
+		); err != nil {
+			return fmt.Errorf("scanning sibling checkout snapshot: %w", err)
+		}
+		if t, parseErr := time.Parse(time.RFC3339Nano, observedAt); parseErr == nil {
+			row.obs.ObservedAt = t
+		}
+		siblings = append(siblings, row)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterating sibling checkout snapshots: %w", err)
+	}
+	if err := rows.Close(); err != nil {
+		return fmt.Errorf("closing sibling checkout snapshots: %w", err)
+	}
+	if len(siblings) == 0 {
+		return nil
+	}
+
+	type aggReconcile struct {
+		rootPath  string
+		gitRemote string
+		projects  []string
+	}
+	var oldAggs, newAggs []aggReconcile
+	for _, sib := range siblings {
+		updated := sib.obs
+		updated.GitRemote = obs.GitRemote
+		updated.GitRemoteName = obs.GitRemoteName
+		updated.NormalizedRemote = ""
+		updated.KeySource = ""
+		updated.Key = ""
+		if obs.ObservedAt.After(updated.ObservedAt) {
+			updated.ObservedAt = obs.ObservedAt
+		}
+		normalized, normErr := normalizeProjectIdentityObservation(updated)
+		if normErr != nil {
+			return normErr
+		}
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE session_project_identity_snapshots
+			SET git_remote = ?, git_remote_name = ?, observed_at = ?,
+				normalized_remote = ?, key_source = ?, key = ?
+			WHERE session_id = ?`,
+			normalized.GitRemote, normalized.GitRemoteName,
+			normalized.ObservedAt.UTC().Format(time.RFC3339Nano),
+			normalized.NormalizedRemote, normalized.KeySource, normalized.Key,
+			normalized.SessionID,
+		); err != nil {
+			return fmt.Errorf("updating sibling checkout snapshot %s: %w", normalized.SessionID, err)
+		}
+		if err := promoteLiveSnapshotRepositoryTouchesTx(ctx, tx, normalized); err != nil {
+			return fmt.Errorf("promoting sibling touches for %s: %w", normalized.SessionID, err)
+		}
+		projects := []string{sib.obs.Project, sib.sessionProject}
+		newAggs = append(newAggs, aggReconcile{
+			rootPath: normalized.RootPath, gitRemote: normalized.GitRemote, projects: projects,
+		})
+		oldAggs = append(oldAggs, aggReconcile{
+			rootPath: sib.obs.RootPath, gitRemote: sib.obs.GitRemote, projects: projects,
+		})
+	}
+	for _, agg := range append(newAggs, oldAggs...) {
+		if err := reconcileProjectIdentityAggregateKeyExec(
+			ctx, tx, existingMachine, agg.rootPath, agg.gitRemote, agg.projects,
+		); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// promoteLiveSnapshotRepositoryTouchesTx upgrades stored tool_calls touches on
+// the session's checkout root when a live checkout's remote changes on disk,
+// so an incremental append without new tool calls cannot leave older touches
+// overriding the newer snapshot remote. Independently captured touch labels
+// and LocalAncestorRootKeys are preserved.
+func promoteLiveSnapshotRepositoryTouchesTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	obs export.ProjectIdentityObservation,
+) error {
+	archiveID, archiveSalt, err := reportingArchiveScope(ctx, tx)
+	if errors.Is(err, ErrArchiveIDMissing) || errors.Is(err, ErrArchiveSaltMissing) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	scope := export.IdentityScope{ArchiveID: archiveID, ArchiveSalt: archiveSalt}
+	buildTouchRef := func(rootPath string) (export.ProjectReference, bool) {
+		candidate := obs
+		candidate.RootPath = rootPath
+		ref, ok := export.RepositoryTouchReference(candidate, scope)
+		if !ok || ref.Identity == nil || ref.Identity.Kind != export.ProjectKindGitRemote {
+			return export.ProjectReference{}, false
+		}
+		original := export.ResolveProjectReferenceFromObservation(candidate, scope)
+		if original.Identity == nil || original.Identity.RootKey == "" {
+			return export.ProjectReference{}, false
+		}
+		ref.Identity.RootKey = original.Identity.RootKey
+		return ref, true
+	}
+	var observed []export.ProjectReference
+	if obs.RootPath != "" {
+		if ref, ok := buildTouchRef(obs.RootPath); ok {
+			observed = append(observed, ref)
+		}
+	}
+	if obs.RepositoryPath != "" && obs.RepositoryPath != obs.RootPath {
+		if ref, ok := buildTouchRef(obs.RepositoryPath); ok {
+			observed = append(observed, ref)
+		}
+	}
+	if len(observed) == 0 {
+		return nil
+	}
+	return promoteSessionRepositoryTouches(tx, obs.SessionID, observed, true)
 }
 
 type contextQueryRow func(context.Context, string, ...any) rowScanner
@@ -1773,6 +2057,17 @@ func loadExportProjectReferences(
 	scope export.IdentityScope,
 	memo map[export.ProjectIdentityObservation]export.ProjectReference,
 ) (map[string]export.ProjectReference, error) {
+	return loadExportProjectReferencesWithRepoRoots(ctx, q, sessionIDs, scope, memo, nil)
+}
+
+func loadExportProjectReferencesWithRepoRoots(
+	ctx context.Context,
+	q sessionExportQuerier,
+	sessionIDs []string,
+	scope export.IdentityScope,
+	memo map[export.ProjectIdentityObservation]export.ProjectReference,
+	repoRootKeys map[string]string,
+) (map[string]export.ProjectReference, error) {
 	out := make(map[string]export.ProjectReference, len(sessionIDs))
 	if len(sessionIDs) == 0 {
 		return out, nil
@@ -1805,6 +2100,13 @@ func loadExportProjectReferences(
 				return fmt.Errorf("scanning session project identity snapshot: %w", err)
 			}
 			out[obs.SessionID] = resolveExportProjectRef(obs, scope, memo)
+			if repoRootKeys != nil && obs.RepositoryPath != "" && obs.RepositoryPath != obs.RootPath {
+				repoObs := obs
+				repoObs.RootPath = obs.RepositoryPath
+				if repoRef := resolveExportProjectRef(repoObs, scope, memo); repoRef.Identity != nil && repoRef.Identity.RootKey != "" {
+					repoRootKeys[obs.SessionID] = repoRef.Identity.RootKey
+				}
+			}
 		}
 		if err := rows.Err(); err != nil {
 			return fmt.Errorf("iterating session project identity snapshots: %w", err)
