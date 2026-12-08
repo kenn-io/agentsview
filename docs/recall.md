@@ -387,14 +387,14 @@ exclude_projects = ["scratch", "private-notes"]
 
 The filter only narrows eligibility, including for
 `recall extract run --session`. Automation, trash, and secret-scan gates still
-apply. Extraction checks the current project before each request carrying
-session text, including split requests and retries. If a session moves out of
-scope while a request is in flight, extraction stops sending its text and
-discards the pending output. Restart the daemon to apply a configuration change.
-Reconciliation removes unreviewed automatic entries and progress for newly
-excluded sessions, even if extraction is disabled. Human-reviewed and
-human-rejected entries stay as they are. The generation fingerprint stays the
-same, and activation checks coverage only for eligible sessions in scope.
+apply. Extraction checks the current project before each unit it sends to the
+model and again before saving the output. If a session moves out of scope
+mid-extraction, its remaining units are not sent and its pending output is
+discarded. Restart the daemon to apply a configuration change. Reconciliation
+removes unreviewed automatic entries and progress for newly excluded sessions,
+even if extraction is disabled. Human-reviewed and human-rejected entries stay
+as they are. The generation fingerprint stays the same, and activation checks
+coverage only for eligible sessions in scope.
 
 `recall extract status` counts sessions excluded solely by the project filter
 that would otherwise be eligible now (`project_excluded_sessions` in JSON).
