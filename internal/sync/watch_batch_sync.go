@@ -123,7 +123,9 @@ func watchBatchErrorWithReasons(err error, reasons WatchSyncReasons) error {
 		return err
 	}
 	retry.Reasons |= reasons
-	return &watchBatchApplyError{cause: err, retry: retry}
+	return &watchBatchApplyError{
+		cause: err, retry: retry, deferOnly: watchBatchDeferOnlyError(err),
+	}
 }
 
 func watchBatchDeferOnlyError(err error) bool {

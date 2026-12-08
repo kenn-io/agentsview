@@ -171,6 +171,19 @@ func TestWatchRetryReasonsPreserveErrorIdentity(t *testing.T) {
 	}, original.WatchRetryBatch())
 }
 
+func TestWatchRetryReasonsPreserveDeferOnlyClassification(t *testing.T) {
+	for _, deferOnly := range []bool{true, false} {
+		original := &watchBatchApplyError{cause: errors.New("source deferred"), retry: WatchBatch{
+			ReconcileRoots: []string{"/sessions"},
+		}, deferOnly: deferOnly}
+		err := watchBatchErrorWithReasons(original, watchReasonNativeRecovery)
+		assert.Equal(t, deferOnly, watchBatchDeferOnlyError(err))
+		retry, ok := callbackRetryBatch(err)
+		require.True(t, ok)
+		assert.Equal(t, watchReasonNativeRecovery, retry.Reasons)
+	}
+}
+
 func TestWatchReasonLabelsAreStableAndBounded(t *testing.T) {
 	for _, tc := range []struct {
 		reasons WatchSyncReasons
