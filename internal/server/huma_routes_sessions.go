@@ -1740,12 +1740,12 @@ func (s *Server) humaUploadSession(
 	if results[0].Session.ID != stem && parser.IsValidSessionID(results[0].Session.ID) {
 		upload.finalPath = filepath.Join(filepath.Dir(upload.finalPath), results[0].Session.ID+".jsonl")
 	}
+	for i := range results {
+		results[i].Session.File.Path = upload.finalPath
+	}
 	writes := make([]db.SessionBatchWrite, len(results))
 	for i, pr := range results {
-		pr.Session.File.Path = upload.finalPath
-		if writes[i], err = sessionBatchWriteFromParsed(ctx, pr.Session, pr.Messages); err != nil {
-			return nil, err
-		}
+		writes[i] = sessionBatchWriteFromParsed(pr.Session, pr.Messages)
 		writes[i].RejectMessageCountDecrease = !in.AllowShorter
 	}
 	var commitErr error

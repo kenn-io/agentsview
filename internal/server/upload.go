@@ -1,7 +1,6 @@
 package server
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -171,9 +170,9 @@ func cleanupCommittedUpload(upload committedUpload) {
 // sessionBatchWriteFromParsed maps parsed session and messages
 // to DB types for an upload transaction.
 func sessionBatchWriteFromParsed(
-	ctx context.Context, sess parser.ParsedSession,
+	sess parser.ParsedSession,
 	msgs []parser.ParsedMessage,
-) (db.SessionBatchWrite, error) {
+) db.SessionBatchWrite {
 	hasTotal, hasPeak := sess.TokenCoverage(msgs)
 	dbSess := db.Session{
 		ID:                   sess.ID,
@@ -205,23 +204,49 @@ func sessionBatchWriteFromParsed(
 		dbSess.EndedAt = timeutil.Ptr(sess.EndedAt)
 	}
 
-	dbMsgs, err := ingest.ConvertMessagesContext(ctx, sess.ID, sess.Agent, msgs, nil)
-	if err != nil {
-		return db.SessionBatchWrite{}, err
-	}
-	if err := ingest.ApplySessionMessageDerivedFieldsContext(ctx, &dbSess, dbMsgs, sess.CountsAuthoritative); err != nil {
-		return db.SessionBatchWrite{}, err
+	dbMsgs := make([]db.Message, len(msgs))
+	for i, m := range msgs {
+		hasCtx, hasOut := m.TokenPresence()
+		dbMsgs[i] = db.Message{
+			SessionID:         sess.ID,
+			Ordinal:           m.Ordinal,
+			Role:              string(m.Role),
+			Content:           m.Content,
+			Timestamp:         timeutil.Format(m.Timestamp),
+			HasThinking:       m.HasThinking,
+			HasToolUse:        m.HasToolUse,
+			ContentLength:     m.ContentLength,
+			IsSystem:          m.IsSystem,
+			IsCompactBoundary: m.IsCompactBoundary,
+			Model:             m.Model,
+			ReasoningEffort:   m.ReasoningEffort,
+			TokenUsage:        m.TokenUsage,
+			PromptSource:      m.PromptSource,
+			SourceType:        m.SourceType,
+			SourceSubtype:     m.SourceSubtype,
+			SourceUUID:        m.SourceUUID,
+			SourceParentUUID:  m.SourceParentUUID,
+			IsSidechain:       m.IsSidechain,
+			ContextTokens:     m.ContextTokens,
+			OutputTokens:      m.OutputTokens,
+			HasContextTokens:  hasCtx,
+			HasOutputTokens:   hasOut,
+		}
 	}
 
-	// Uploads omit sync-derived signals and findings. A full upload replaces
-	// the stored session total, including when the upload has none.
+	// Signals and Findings are intentionally not computed for uploads:
+	// the upload path does not run the sync engine's derived-data
+	// pipeline, so zero-valued signal columns and no findings rows are
+	// the expected state for freshly uploaded sessions.
+	// An upload is a full parse of the transcript, so its session total
+	// replaces the stored one, removing it when the upload has none.
 	return db.SessionBatchWrite{
 		Session:             dbSess,
 		Messages:            dbMsgs,
 		ReplaceMessages:     true,
 		SessionTotal:        ingest.ConvertSessionTotal(sess.SessionTotal),
 		ReplaceSessionTotal: true,
-	}, nil
+	}
 }
 
 // isSafeName rejects names containing path separators, "..",
