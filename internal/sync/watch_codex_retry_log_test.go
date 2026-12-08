@@ -71,6 +71,9 @@ func TestCodexRetryLogSyncAndRebuild(t *testing.T) {
 	// Neither a same-named file outside Codex home nor a logs-only event
 	// may parse a modified rollout or discover new transcript files.
 	unrelated := filepath.Join(t.TempDir(), parser.CodexRetryLogFilename)
+	unrelatedStore := openCodexRetryTestStore(t, unrelated)
+	createCodexRetryTestLogs(t, unrelatedStore)
+	addCodexRetryTestLog(t, unrelatedStore, checkpointTestUUID, "outside Codex home")
 	require.NoError(t, env.engine.SyncPathsContext(ctx, []string{unrelated}))
 	assert.Empty(t, list())
 	written := updated + testjsonl.CodexMsgJSON("user", "not read by log sync", "2024-01-01T10:02:00Z") + "\n"
@@ -122,6 +125,51 @@ func TestCodexRetryLogSyncAndRebuild(t *testing.T) {
 	appendLog(ts+3, capacity)
 	require.NoError(t, env.engine.SyncPathsContext(ctx, []string{logPath}))
 	assert.Empty(t, list(), "permanent deletion must survive a later provider log event")
+}
+
+func TestCodexRetryLogDisabledProvider(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	home := t.TempDir()
+	root := filepath.Join(home, "sessions")
+	require.NoError(t, os.MkdirAll(root, 0o700))
+	rollout := filepath.Join(root, "rollout-2024-01-01T10-00-00-"+checkpointTestUUID+".jsonl")
+	require.NoError(t, os.WriteFile(rollout, []byte(checkpointCodexInitial()), 0o600))
+	logPath := filepath.Join(home, parser.CodexRetryLogFilename)
+	store := openCodexRetryTestStore(t, logPath)
+	createCodexRetryTestLogs(t, store)
+	addCodexRetryTestLog(t, store, checkpointTestUUID, "historical warning")
+
+	archive := dbtest.OpenTestDB(t)
+	dirs := map[parser.AgentType][]string{parser.AgentCodex: {root}}
+	disabled := []parser.AgentType{parser.AgentCodex}
+	engine := sync.NewEngine(ctx, archive, sync.EngineConfig{
+		AgentDirs: dirs, DisabledAgents: disabled, Machine: "local",
+	})
+	t.Cleanup(engine.Close)
+	list := func() []db.CodexRetryEvent {
+		t.Helper()
+		events, err := archive.ListCodexRetryEvents(ctx, db.CodexRetryFilter{SessionID: "codex:" + checkpointTestUUID})
+		require.NoError(t, err)
+		return events
+	}
+
+	assert.Zero(t, engine.SyncAll(ctx, nil).Synced)
+	assert.Empty(t, list(), "an initially disabled provider must not collect warnings")
+
+	engine.ReconfigureSources(sync.SourceConfig{AgentDirs: dirs})
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+	history := list()
+	require.Len(t, history, 1)
+	assert.Equal(t, "historical warning", history[0].Reason)
+
+	engine.ReconfigureSources(sync.SourceConfig{AgentDirs: dirs, DisabledAgents: disabled})
+	addCodexRetryTestLog(t, store, checkpointTestUUID, "warning before WAL sync")
+	require.NoError(t, engine.SyncPathsContext(ctx, []string{logPath + "-wal"}))
+	assert.Equal(t, history, list(), "a disabled provider must leave archived warnings unchanged on a WAL event")
+	addCodexRetryTestLog(t, store, checkpointTestUUID, "warning before full sync")
+	assert.Zero(t, engine.SyncAll(ctx, nil).Synced)
+	assert.Equal(t, history, list(), "a disabled provider must leave archived warnings unchanged on full sync")
 }
 
 func TestCodexRetryLogWorkspaceAdmission(t *testing.T) {

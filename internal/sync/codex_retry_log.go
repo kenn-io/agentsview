@@ -15,9 +15,13 @@ func (e *Engine) codexRetryStores(scope *rootSyncScope) []string {
 	if !scope.matchesAgent(parser.AgentCodex) {
 		return nil
 	}
+	sources := e.sources()
+	if _, enabled := sources.providerFactories[parser.AgentCodex]; !enabled {
+		return nil
+	}
 	metadata := e.codexMetadata()
 	var stores []string
-	for _, root := range e.sources().agentDirs[parser.AgentCodex] {
+	for _, root := range sources.agentDirs[parser.AgentCodex] {
 		for _, store := range metadata.RetryLogFiles([]string{root}) {
 			if scope.includes(root) || scope.includes(filepath.Dir(store)) {
 				stores = watchAppendUniqueString(stores, cleanRootPath(store))
