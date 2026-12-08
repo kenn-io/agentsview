@@ -447,7 +447,7 @@ describe("CommandPalette", () => {
     expect(cell.querySelector(".kit-copy-value__value")?.textContent).toBe("codex:abc123def456");
     const copy = cell.querySelector<HTMLElement>('[role="button"]')!;
     expect(cell.closest(".palette-item")).toBeNull();
-    expect(copy.getAttribute("aria-label")).toBe("Copy session ID abc123de");
+    expect(copy.getAttribute("aria-label")).toBe("Copy session ID codex:abc123def456");
     expect(copy.tabIndex).toBe(-1);
     copy.click();
     await vi.waitFor(() =>
@@ -481,7 +481,7 @@ describe("CommandPalette", () => {
     input.setSelectionRange(input.value.length, input.value.length);
     pressOnInput("ArrowRight");
     await tick();
-    expect(activeCell()?.getAttribute("aria-label")).toBe("Copy session ID abc123de");
+    expect(activeCell()?.getAttribute("aria-label")).toBe("Copy session ID codex:abc123def456");
     unmount(component);
   });
 

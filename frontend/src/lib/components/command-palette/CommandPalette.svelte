@@ -508,7 +508,6 @@
           <div role="grid" id={gridId} aria-label={m.command_palette_search_results()}>
             {#each searchStore.results as result, i}
               {@const displayId = stripIdPrefix(result.session_id, result.agent)}
-              {@const shortId = displayId.slice(0, 8)}
               <div class="palette-row" role="row">
                 <button
                   type="button"
@@ -555,7 +554,7 @@
                   class="item-id"
                   class:active={i === selectedIndex && activeColumn === 1}
                   aria-selected={i === selectedIndex && activeColumn === 1}
-                  aria-label={m.command_palette_copy_session_id_value({ id: shortId })}
+                  aria-label={m.command_palette_copy_session_id_value({ id: result.session_id })}
                   style:--id-prefix="{result.session_id.length - displayId.length}ch"
                   onmousedown={(e) => e.preventDefault()}
                   onmouseenter={() => (selectedIndex = i)}
@@ -564,7 +563,7 @@
                   <CopyValue
                     value={result.session_id}
                     label={m.command_palette_copy_session_id()}
-                    ariaLabel={m.command_palette_copy_session_id_value({ id: shortId })}
+                    ariaLabel={m.command_palette_copy_session_id_value({ id: result.session_id })}
                     copiedLabel={m.common_copied()}
                     failedLabel={m.common_copy_failed()}
                   />
