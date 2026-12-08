@@ -54,15 +54,16 @@ type workerLine struct {
 // "ok" only when the pass completed and discovery was authoritative; the parent
 // treats anything else, or a missing/duplicate result, as a failed run.
 type workerResult struct {
-	Status            string          `json:"status"` // "ok" | "aborted" | "failed"
-	Synced            int             `json:"synced"`
-	Skipped           int             `json:"skipped"`
-	Failed            int             `json:"failed"`
-	Tombstoned        int             `json:"tombstoned,omitempty"`
-	DiscoveryComplete bool            `json:"discoveryComplete"`
-	Error             string          `json:"error,omitempty"`
-	Deferred          int             `json:"deferred,omitempty"`
-	DeferredRetry     sync.WatchBatch `json:"deferredRetry,omitempty"`
+	Status              string          `json:"status"` // "ok" | "aborted" | "failed"
+	Synced              int             `json:"synced"`
+	Skipped             int             `json:"skipped"`
+	Failed              int             `json:"failed"`
+	Tombstoned          int             `json:"tombstoned,omitempty"`
+	PlaceholdersDeleted int             `json:"placeholdersDeleted,omitempty"`
+	DiscoveryComplete   bool            `json:"discoveryComplete"`
+	Error               string          `json:"error,omitempty"`
+	Deferred            int             `json:"deferred,omitempty"`
+	DeferredRetry       sync.WatchBatch `json:"deferredRetry,omitempty"`
 	// Stats carries the complete public SyncStats payload so the daemon's
 	// /sync and /resync responses keep result parity with in-process passes
 	// (total sessions, orphan counts, warnings, anomalies). The summary
@@ -402,14 +403,15 @@ func resyncBuildResultFromStats(
 ) workerResult {
 	statsCopy := stats
 	result := workerResult{
-		Synced:            stats.Synced,
-		Skipped:           stats.Skipped,
-		Failed:            stats.Failed,
-		Tombstoned:        stats.Tombstoned,
-		DiscoveryComplete: stats.AuthoritativeDiscoveryComplete(),
-		Stats:             &statsCopy,
-		Deferred:          stats.Deferred,
-		DeferredRetry:     stats.DeferredRetryBatch(),
+		Synced:              stats.Synced,
+		Skipped:             stats.Skipped,
+		Failed:              stats.Failed,
+		Tombstoned:          stats.Tombstoned,
+		PlaceholdersDeleted: stats.PlaceholdersDeleted(),
+		DiscoveryComplete:   stats.AuthoritativeDiscoveryComplete(),
+		Stats:               &statsCopy,
+		Deferred:            stats.Deferred,
+		DeferredRetry:       stats.DeferredRetryBatch(),
 	}
 	switch {
 	case ctx.Err() != nil:
@@ -454,14 +456,15 @@ func workerResultFromStats(
 ) workerResult {
 	statsCopy := stats
 	result := workerResult{
-		Synced:            stats.Synced,
-		Skipped:           stats.Skipped,
-		Failed:            stats.Failed,
-		Tombstoned:        stats.Tombstoned,
-		DiscoveryComplete: stats.AuthoritativeDiscoveryComplete(),
-		Stats:             &statsCopy,
-		Deferred:          stats.Deferred,
-		DeferredRetry:     stats.DeferredRetryBatch(),
+		Synced:              stats.Synced,
+		Skipped:             stats.Skipped,
+		Failed:              stats.Failed,
+		Tombstoned:          stats.Tombstoned,
+		PlaceholdersDeleted: stats.PlaceholdersDeleted(),
+		DiscoveryComplete:   stats.AuthoritativeDiscoveryComplete(),
+		Stats:               &statsCopy,
+		Deferred:            stats.Deferred,
+		DeferredRetry:       stats.DeferredRetryBatch(),
 	}
 	switch {
 	case ctx.Err() != nil || stats.Aborted:

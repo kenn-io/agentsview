@@ -1539,6 +1539,170 @@ func TestUsageJournaledRepricesSavedZeroCostGemini4AfterUpgrade(t *testing.T) {
 	}
 }
 
+// TestUsageJournaledRepricesSavedZeroCostGemini31ProAfterUpgrade proves that
+// saved zero-cost SQLite rollups written under the previous zone pricing
+// identity for bare gemini-3.1-pro and Gemini 3.1 Pro display names reprice
+// against gemini-3.1-pro-preview with an unchanged catalog during both usage
+// reads and startup backfill, without rebuilding unrelated sessions.
+func TestUsageJournaledRepricesSavedZeroCostGemini31ProAfterUpgrade(t *testing.T) {
+	for _, mode := range []string{"usage read", "startup backfill"} {
+		t.Run(mode, func(t *testing.T) {
+			database := testDB(t)
+			previewGenAI := []byte(`[{
+				"id": "google",
+				"name": "Google",
+				"api_pattern": "https://example.invalid",
+				"model_match": {"contains": "gemini"},
+				"provider_match": {"or": [{"contains": "google"}, {"contains": "gemini"}]},
+				"models": [{
+					"id": "gemini-3.1-pro-preview",
+					"match": {"starts_with": "gemini-3.1-pro-preview"},
+					"prices": {"input_mtok": 2, "cache_read_mtok": 0.2, "output_mtok": 12}
+				}]
+			}]`)
+			parsedGenAI, err := pricingpkg.ParseGenAIPrices(previewGenAI)
+			require.NoError(t, err)
+			require.NoError(t, database.UpsertGenAIPricing(t.Context(), GenAIPricingDocument{
+				Version: parsedGenAI.Version(),
+				Source:  GenAIPricingSourceFetched,
+				Data:    previewGenAI,
+			}))
+			require.NoError(t, database.UpsertModelPricing([]ModelPricing{
+				{ModelPattern: "unrelated-model", InputPerMTok: money.MustParseDollars("1")},
+				{ModelPattern: "gemini-3.1-pro-preview", InputPerMTok: money.MustParseDollars("2"), OutputPerMTok: money.MustParseDollars("12"), CacheReadPerMTok: money.MustParseDollars("0.2")},
+				{ModelPattern: "deepinfra/google/gemini-3.1-pro", InputPerMTok: money.MustParseDollars("2"), OutputPerMTok: money.MustParseDollars("12")},
+			}))
+
+			insertSession(t, database, "unrelated", "project", func(s *Session) {
+				s.Agent = "codex"
+				s.StartedAt = new("2026-11-20T11:00:00Z")
+			})
+			require.NoError(t, database.InsertMessages(t.Context(), []Message{{
+				SessionID:  "unrelated",
+				Ordinal:    0,
+				Role:       "assistant",
+				Timestamp:  "2026-11-20T11:00:00Z",
+				Model:      "unrelated-model",
+				TokenUsage: []byte(`{"input_tokens":1000000}`),
+			}}))
+
+			insertSession(t, database, "bare-gemini31", "project", func(s *Session) {
+				s.Agent = "gemini"
+				s.StartedAt = new("2026-11-20T12:00:00Z")
+			})
+			require.NoError(t, database.InsertMessages(t.Context(), []Message{{
+				SessionID:  "bare-gemini31",
+				Ordinal:    0,
+				Role:       "assistant",
+				Timestamp:  "2026-11-20T12:00:00Z",
+				Model:      "gemini-3.1-pro",
+				TokenUsage: []byte(`{"input_tokens":1000000,"output_tokens":1000000}`),
+			}}))
+
+			insertSession(t, database, "display-gemini31", "project", func(s *Session) {
+				s.Agent = "antigravity-cli"
+				s.StartedAt = new("2026-11-20T13:00:00Z")
+			})
+			require.NoError(t, database.InsertMessages(t.Context(), []Message{{
+				SessionID:  "display-gemini31",
+				Ordinal:    0,
+				Role:       "assistant",
+				Timestamp:  "2026-11-20T13:00:00Z",
+				Model:      "Gemini 3.1 Pro (High)",
+				TokenUsage: []byte(`{"input_tokens":1000000}`),
+			}}))
+
+			filter := UsageFilter{From: "2026-11-20", To: "2026-11-20", Timezone: "UTC"}
+			cache := warmJournaledUsage(t, database, filter)
+
+			var unrelatedRevision int64
+			require.NoError(t, cache.db.QueryRowContext(t.Context(),
+				`SELECT install_revision FROM usage_rollup_installs WHERE session_id = 'unrelated'`,
+			).Scan(&unrelatedRevision))
+
+			// Simulate saved v2 unpriced rollups for bare gemini-3.1-pro and
+			// Gemini 3.1 Pro (High) against an empty catalog digest match.
+			unpricedIdentities := newUsagePricingIdentities(export.NewPricingResolver(nil))
+			bareInputs, bareOldHash, err := unpricedIdentities.forInputs([]usagePricingInput{{
+				ReportedModel: "gemini-3.1-pro", CanonicalModel: "gemini-3.1-pro",
+			}})
+			require.NoError(t, err)
+			displayInputs, displayOldHash, err := unpricedIdentities.forInputs([]usagePricingInput{{
+				ReportedModel: "Gemini 3.1 Pro (High)", CanonicalModel: "Gemini 3.1 Pro (High)",
+			}})
+			require.NoError(t, err)
+
+			currentPricing, err := database.UsagePricingDigest(t.Context())
+			require.NoError(t, err)
+			oldPricing := strings.TrimSuffix(currentPricing, usageZonePricingIdentityVersion) + "usage-zone-pricing-v2"
+			require.NotEqual(t, currentPricing, oldPricing)
+
+			_, err = cache.db.ExecContext(t.Context(), `UPDATE usage_rollup_timezones SET change_pricing = ?`, oldPricing)
+			require.NoError(t, err)
+			_, err = cache.db.ExecContext(t.Context(), `UPDATE usage_rollup_installs SET source_pricing = ?`, oldPricing)
+			require.NoError(t, err)
+			_, err = cache.db.ExecContext(t.Context(), `
+				UPDATE usage_rollup_installs
+				SET pricing_inputs = ?, pricing_hash = ?
+				WHERE session_id = 'bare-gemini31'`, bareInputs, bareOldHash)
+			require.NoError(t, err)
+			_, err = cache.db.ExecContext(t.Context(), `
+				UPDATE usage_rollup_installs
+				SET pricing_inputs = ?, pricing_hash = ?
+				WHERE session_id = 'display-gemini31'`, displayInputs, displayOldHash)
+			require.NoError(t, err)
+			_, err = cache.db.ExecContext(t.Context(), `
+				UPDATE usage_daily_rollups
+				SET priced_model = reported_model,
+				    matched_pattern = '',
+				    rate_ok = 0,
+				    estimated_cost_microdollars = 0,
+				    savings_microdollars = 0
+				WHERE reported_model IN ('gemini-3.1-pro', 'Gemini 3.1 Pro (High)')`)
+			require.NoError(t, err)
+			_, err = cache.db.ExecContext(t.Context(), `
+				UPDATE usage_day_totals
+				SET priced_model = reported_model,
+				    estimated_cost_microdollars = 0,
+				    savings_microdollars = 0
+				WHERE reported_model IN ('gemini-3.1-pro', 'Gemini 3.1 Pro (High)')`)
+			require.NoError(t, err)
+
+			if mode == "usage read" {
+				database.usageBackfillMu.Lock()
+				database.usageBackfillEnabled = false
+				database.usageBackfillMu.Unlock()
+				got, err := database.GetDailyUsage(t.Context(), filter)
+				require.NoError(t, err)
+				assert.EqualValues(t, 17_000_000, got.Totals.TotalCost.Microdollars)
+			} else {
+				require.NoError(t, database.StartUsageCacheBackfill(t.Context()))
+				t.Cleanup(database.StopUsageCacheBackfill)
+				require.NoError(t, database.WaitUsageCacheBackfill(t.Context()))
+				database.StopUsageCacheBackfill()
+				zone, err := readUsageZoneCoverage(t.Context(), cache.db, usageTimezoneIdentityFor(filter.Location(), nil).Key)
+				require.NoError(t, err)
+				assert.Equal(t, currentPricing, zone.pricing)
+				got, err := database.GetDailyUsage(t.Context(), filter)
+				require.NoError(t, err)
+				assert.EqualValues(t, 17_000_000, got.Totals.TotalCost.Microdollars)
+			}
+
+			var gotUnrelatedRevision int64
+			require.NoError(t, cache.db.QueryRowContext(t.Context(),
+				`SELECT install_revision FROM usage_rollup_installs WHERE session_id = 'unrelated'`,
+			).Scan(&gotUnrelatedRevision))
+			assert.Equal(t, unrelatedRevision, gotUnrelatedRevision, "unrelated session must not rebuild")
+
+			var rateOK int
+			require.NoError(t, cache.db.QueryRowContext(t.Context(),
+				`SELECT rate_ok FROM usage_daily_rollups WHERE reported_model = 'gemini-3.1-pro'`,
+			).Scan(&rateOK))
+			assert.Equal(t, 1, rateOK)
+		})
+	}
+}
+
 func replacementUsageMessages900Tokens() []Message {
 	return []Message{{
 		SessionID:  "session",

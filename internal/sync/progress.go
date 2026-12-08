@@ -167,10 +167,24 @@ type SyncStats struct {
 	// must account for all of filesOK before the resync abort guard
 	// treats a zero-write run as intentional.
 	cwdFilteredFiles int
+	// placeholdersDeleted counts committed empty-placeholder row deletions
+	// during in-place sync so cleanup-only passes still notify UI listeners.
+	placeholdersDeleted int
+}
+
+// PlaceholdersDeleted reports how many verified empty placeholder rows were
+// deleted during this sync pass.
+func (s *SyncStats) PlaceholdersDeleted() int {
+	return s.placeholdersDeleted
+}
+
+// SetPlaceholdersDeleted restores the worker-reported placeholder deletion count.
+func (s *SyncStats) SetPlaceholdersDeleted(n int) {
+	s.placeholdersDeleted = n
 }
 
 func (s *SyncStats) shouldEmitSync() bool {
-	return s.Tombstoned > 0 || s.LinksUpdated > 0 ||
+	return s.Tombstoned > 0 || s.LinksUpdated > 0 || s.placeholdersDeleted > 0 ||
 		(!s.Aborted && (s.hasSessionChanges() || s.ArchiveRebuilt))
 }
 
@@ -181,7 +195,7 @@ func (s *SyncStats) ChangedArchive() bool {
 }
 
 func (s *SyncStats) hasSessionChanges() bool {
-	return s.Synced > 0 || s.CwdUpdated > 0 || s.TitlesUpdated > 0 || s.Tombstoned > 0 || s.LinksUpdated > 0
+	return s.Synced > 0 || s.CwdUpdated > 0 || s.TitlesUpdated > 0 || s.Tombstoned > 0 || s.LinksUpdated > 0 || s.placeholdersDeleted > 0
 }
 
 // AnomalyStats aggregates parser-output anomaly signals observed during a

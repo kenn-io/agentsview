@@ -317,7 +317,7 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 	// Last resort for legacy .pb archives: AES decrypt via
 	// ANTIGRAVITY_KEY; the sidecar and history fallbacks above
 	// take precedence.
-	if ext == ".pb" && !hasTrajectory && hasAntigravityKey() {
+	if ext == ".pb" && !hasTrajectory && HasAntigravityKey() {
 		if extra, ok := decryptAntigravityCLITranscript(path); ok {
 			messages = append(messages, extra)
 		}
@@ -457,6 +457,12 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 		usageEvents[i].SessionID = sess.ID
 	}
 	if len(messages) == 0 {
+		// Encrypted implicit/*.pb files without a sidecar, brain docs, history
+		// prompts, decryption key, or usage events carry no recoverable session
+		// data; skip them instead of storing empty placeholder rows.
+		if len(usageEvents) == 0 && !sess.GenMetadataWithoutUsage && filepath.Base(filepath.Dir(path)) == "implicit" {
+			return nil, nil, nil, status, nil
+		}
 		// Usage events still flow for message-less parses (e.g. an
 		// undecodable DB with gen_metadata) so daily usage analytics
 		// match the event-derived session totals stamped above.

@@ -43,6 +43,11 @@ func validateProviderOutcome(
 			return err
 		}
 	}
+	for _, sessionID := range outcome.EmptyPlaceholderSessionIDs {
+		if err := validateProviderSessionID(def, sessionID, "empty placeholder session id"); err != nil {
+			return err
+		}
+	}
 	for _, sourceErr := range outcome.SourceErrors {
 		if err := validateProviderSessionID(def, sourceErr.SessionID, "diagnostic session id"); err != nil {
 			return err

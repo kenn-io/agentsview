@@ -21,6 +21,7 @@ func TestProviderSyncSemanticsDeclarations(t *testing.T) {
 		AgentAntigravityCLI: {
 			FingerprintHashInCacheKey:           true,
 			FingerprintHashRequiredForFreshness: true,
+			SkipCacheFreshWithoutStoredRow:      true,
 		},
 		AgentClaude: {
 			FingerprintHashInCacheKey:           true,

@@ -1287,6 +1287,9 @@ richest, in this order:
    decoding) before you start AgentsView so it can decrypt `.pb` payloads
    itself, mirroring the upstream Python tool
    [`antigravity_decryptor`](https://github.com/arashz/antigravity_decryptor).
+   When you first set `ANTIGRAVITY_KEY`, restart AgentsView so it retries the
+   `.pb` files it skipped. If you later change the key, restart AgentsView with
+   the new key, then run `agentsview sync --full`.
 1. **Plaintext summary mode.** Otherwise AgentsView reads only `history.jsonl`
    and the `brain/` summaries, which is enough for session metadata and a
    high-level transcript.
