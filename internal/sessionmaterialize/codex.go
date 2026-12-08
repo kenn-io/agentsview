@@ -188,9 +188,10 @@ func materializeCodex(ctx context.Context, cfg config.Config, database *db.DB, s
 				return Result{}, errors.New("native Codex source outside configured roots")
 			}
 			// Look the transcript up under the root as configured, as discovery
-			// reports it, rather than through the root's resolved symlinks.
+			// reports it, rather than through the root's resolved symlinks;
+			// ownership follows that path too, as ingestion attributes it.
 			lookup = filepath.Join(root, anchorRel)
-			if !ownsLocalFile(cfg, session, parser.AgentCodex, anchor) {
+			if !ownsLocalFile(cfg, session, parser.AgentCodex, lookup) {
 				return Result{}, errors.New("native Codex source is in a configured root another machine owns")
 			}
 			roots, archiveRoots = codexConfiguredGroup(cfg, candidates, root, anchor)
