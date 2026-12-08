@@ -384,11 +384,17 @@ func loadOpenCodeV2Messages(ctx context.Context, db *sql.DB, sessionID, cwd stri
 			}
 			pm.Content = strings.Join(texts, "\n")
 			applyOpenCodeTokenUsage(&pm, openCodeMessageData{ModelID: data.Model.ID}, raw, nil, true)
+			applyOpenCodeV2RecordedCost(&pm, raw)
 		case "system", "synthetic", "skill", "compaction":
 			pm.Role, pm.IsSystem, pm.Content = RoleUser, true, data.Text
 			if kind == "compaction" {
 				pm.IsCompactBoundary = data.Status == "completed" || data.Status == ""
 				pm.Content = data.Summary
+				// The summary request ran before the boundary it produced.
+				if usage, ok := openCodeV2CompactionUsage(pm, data, raw); ok {
+					parsed = append(parsed, usage)
+					pm.Ordinal = len(parsed)
+				}
 			}
 		case "shell":
 			pm.Role, pm.HasToolUse = RoleUser, true
@@ -426,6 +432,46 @@ func loadOpenCodeV2Messages(ctx context.Context, db *sql.DB, sessionID, cwd stri
 		parsed = append(parsed, pm)
 	}
 	return parsed, present, fmt.Sprintf("opencode-v2:%x", hash.Sum(nil)), rows.Err()
+}
+
+// applyOpenCodeV2RecordedCost keeps the cost an OpenCode v2 assistant row
+// records for its one model request: the provider's reported charge when the
+// endpoint sends one (a reported $0 included), else OpenCode's catalog
+// estimate, which is $0 for ChatGPT subscription models. Writers before the v2
+// runtime reached OpenCode's dev branch (v2.0.27), and Kilo's current v2
+// writer, publish a hardcoded cost of 0. Those writers never set time.streamed,
+// which every cost-computing writer stamps on a streamed step, so a $0 counts
+// only on a row that has it.
+func applyOpenCodeV2RecordedCost(pm *ParsedMessage, raw string) {
+	cost, ok := recordedCostDollars(gjson.Get(raw, "cost"))
+	if !ok {
+		return
+	}
+	if cost.Microdollars == 0 && !gjson.Get(raw, "time.streamed").Exists() {
+		return
+	}
+	pm.SetRecordedCost(cost)
+}
+
+// openCodeV2CompactionUsage returns a hidden usage row for the model request
+// a completed compaction made. OpenCode stores that request's model, tokens,
+// and cost on the compaction row and adds them to no assistant message. A
+// failed compaction names no model, so its usage cannot be priced or
+// attributed and is left out.
+func openCodeV2CompactionUsage(boundary ParsedMessage, data openCodeV2Message, raw string) (ParsedMessage, bool) {
+	if data.Status != "completed" || data.Model.ID == "" {
+		return ParsedMessage{}, false
+	}
+	usage := ParsedMessage{
+		Ordinal:    boundary.Ordinal,
+		Timestamp:  boundary.Timestamp,
+		SourceUUID: boundary.SourceUUID,
+	}
+	applyOpenCodeTokenUsage(&usage, openCodeMessageData{ModelID: data.Model.ID}, raw, nil, true)
+	if cost, ok := recordedCostDollars(gjson.Get(raw, "cost")); ok {
+		usage.SetRecordedCost(cost)
+	}
+	return usageOnlyMessage(usage)
 }
 
 func openCodeV2ToolCall(ctx context.Context, item openCodeV2Content, cwd string) (ParsedToolCall, error) {
