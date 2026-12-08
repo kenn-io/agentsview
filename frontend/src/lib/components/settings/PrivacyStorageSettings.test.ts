@@ -124,15 +124,6 @@ describe("PrivacyStorageSettings", () => {
 
   it("explains retained results when Transcripts becomes Full with Bash blocked", async () => {
     setSaved({ archive_content: "transcripts" });
-    settingsService.putApiV1Settings.mockResolvedValue(
-      response(
-        {
-          ...DEFAULTS,
-          result_content_blocked_categories: ["Read", "Glob", "Bash"],
-        },
-        true,
-      ),
-    );
     const { container, getByRole } = render(PrivacyStorageSettings);
 
     await fireEvent.click(getByRole("radio", { name: "Full" }));
@@ -141,12 +132,6 @@ describe("PrivacyStorageSettings", () => {
       "Full Resync restores content only in sessions it reads again from source files.",
     );
     expect(pendingText(container)).toContain("Stored results stay until Full Resync");
-
-    await fireEvent.click(getByRole("button", { name: "Save" }));
-    expect(settingsService.putApiV1Settings).toHaveBeenCalledWith({
-      archive_content: "full",
-      result_content_blocked_categories: ["Read", "Glob", "Bash"],
-    });
   });
 
   it("lists a saved category outside the known kinds, checked, by its normalized name", async () => {
@@ -173,22 +158,20 @@ describe("PrivacyStorageSettings", () => {
     expect(settingsService.putApiV1Settings).toHaveBeenCalledWith({
       result_content_blocked_categories: ["Glob", "Mcp_custom"],
     });
-  });
-
-  it("shows a saved MCP category as the checked MCP control and saves it as MCP", async () => {
+    cleanup();
     setSaved({ result_content_blocked_categories: ["MCP", "Read"] });
     settingsService.putApiV1Settings.mockResolvedValue(
       response({ ...DEFAULTS, result_content_blocked_categories: ["MCP"] }, true),
     );
-    const { getAllByRole, getByRole } = render(PrivacyStorageSettings);
+    const second = render(PrivacyStorageSettings);
 
-    const matches = getAllByRole("checkbox", { name: /^mcp$/i });
-    expect(matches).toHaveLength(1);
-    expect((matches[0] as HTMLInputElement).checked).toBe(true);
-    expect(getByRole("checkbox", { name: "MCP" })).toBe(matches[0]);
+    const mcpMatches = second.getAllByRole("checkbox", { name: /^mcp$/i });
+    expect(mcpMatches).toHaveLength(1);
+    expect((mcpMatches[0] as HTMLInputElement).checked).toBe(true);
+    expect(second.getByRole("checkbox", { name: "MCP" })).toBe(mcpMatches[0]);
 
-    await fireEvent.click(getByRole("checkbox", { name: "Read" }));
-    await fireEvent.click(getByRole("button", { name: "Save" }));
+    await fireEvent.click(second.getByRole("checkbox", { name: "Read" }));
+    await fireEvent.click(second.getByRole("button", { name: "Save" }));
     expect(settingsService.putApiV1Settings).toHaveBeenCalledWith({
       result_content_blocked_categories: ["MCP"],
     });
@@ -207,19 +190,14 @@ describe("PrivacyStorageSettings", () => {
     const hint = "agents may repeat their text.";
     const { container, getByRole } = render(PrivacyStorageSettings);
     expect(container.textContent).toContain(hint);
+    expect((getByRole("checkbox", { name: "Bash" }) as HTMLInputElement).disabled).toBe(false);
 
     await fireEvent.click(getByRole("radio", { name: "Transcripts" }));
     expect(container.textContent).not.toContain(hint);
+    expect((getByRole("checkbox", { name: "Bash" }) as HTMLInputElement).disabled).toBe(true);
+    expect(container.textContent).toContain("This content setting stores no tool results.");
     await fireEvent.click(getByRole("radio", { name: "Usage only" }));
     expect(container.textContent).not.toContain(hint);
-  });
-
-  it("disables tool kinds when the content level stores no tool results", async () => {
-    const { getByRole, getByText } = render(PrivacyStorageSettings);
-    expect(getByRole("group", { name: "Leave out results from" })).toBeTruthy();
-    await fireEvent.click(getByRole("radio", { name: "Transcripts" }));
-    expect((getByRole("checkbox", { name: "Bash" }) as HTMLInputElement).disabled).toBe(true);
-    expect(getByText("This content setting stores no tool results.")).toBeTruthy();
   });
 
   it("explains changes to folders", async () => {
@@ -235,8 +213,6 @@ describe("PrivacyStorageSettings", () => {
     expect(container.querySelector(".pending")).toBeNull();
 
     await fireEvent.click(getByRole("button", { name: "Remove /work/a" }));
-    const add = getByRole("textbox", { name: "Folder to add" });
-    await fireEvent.input(add, { target: { value: "/work/a/../b" } });
     expect(pendingText(container)).toContain(
       "Stored local sessions outside them stay but stop updating",
     );

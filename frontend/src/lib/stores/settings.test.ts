@@ -59,9 +59,9 @@ describe("SettingsStore.load mode handling", () => {
     settingsService.getApiV1Settings.mockResolvedValue({
       agent_dirs: {},
       chart_palette: "agentsview",
-      archive_content: "full",
-      result_content_blocked_categories: ["Read", "Glob"],
-      sync_include_cwd_prefixes: [],
+      archive_content: "usage",
+      result_content_blocked_categories: ["Bash"],
+      sync_include_cwd_prefixes: ["/work/a"],
       github_configured: false,
       host: "127.0.0.1",
       port: 8080,
@@ -73,6 +73,9 @@ describe("SettingsStore.load mode handling", () => {
     await settings.load();
 
     expect(settings.readOnly).toBe(true);
+    expect(settings.archiveContent).toBe("usage");
+    expect(settings.resultContentBlockedCategories).toEqual(["Bash"]);
+    expect(settings.syncIncludeCwdPrefixes).toEqual(["/work/a"]);
   });
 
   it("seeds the insight agent with the configured default", async () => {
