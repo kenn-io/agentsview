@@ -151,9 +151,11 @@ func ComputeSignalsFromToolRows(
 	contextPressure := signals.ComputeContextPressure(
 		contextTokens, session.PeakContextTokens, model,
 	)
-	compactionCount := contextPressure.CompactionCount
+	compactionCount := 0
 	if len(boundaries) > 0 {
 		compactionCount = len(boundaries)
+	} else if parser.AgentType(session.Agent).HasConversationContext() {
+		compactionCount = contextPressure.CompactionCount
 	}
 	ordinalRows := make([]signals.ToolCallOrdinal, 0, len(rows))
 	for _, row := range rows {

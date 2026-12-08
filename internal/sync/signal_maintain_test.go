@@ -434,6 +434,40 @@ func TestIncrementalMaintainerCompactionExplicitBoundaryParity(t *testing.T) {
 		assert.Equal(t, full.CompactionCount, delta.Update.CompactionCount,
 			"without a boundary the token drop must still be counted")
 	})
+
+	t.Run("direct-api suppresses token drop without boundary", func(t *testing.T) {
+		full := computeSignalsFromMessages(
+			db.Session{Agent: string(parser.AgentDirectAPI)},
+			[]db.Message{preCtx, drop},
+		)
+		require.Zero(t, full.CompactionCount)
+
+		state := signals.SeedIncrementalState(
+			nil, nil, "", "", nil, nil, 0, 1000, 1,
+		)
+		blob, err := state.MarshalBinary()
+		require.NoError(t, err)
+
+		m := newTestMaintainer("rev", secrets.DefiniteRulesVersion(), []db.Message{drop})
+		q := &fakeSignalQuery{
+			sess: &db.Session{
+				Agent:                string(parser.AgentDirectAPI),
+				QualitySignalVersion: db.CurrentQualitySignalVersion,
+			},
+			state: db.SessionSignalState{
+				State:              blob,
+				TranscriptRevision: "rev",
+				SignalVersion:      db.CurrentQualitySignalVersion,
+			},
+			hasState: true,
+			revision: "rev",
+		}
+		delta, err := m.MaintainTx(t.Context(), q)
+		require.NoError(t, err)
+		require.NotNil(t, delta)
+		assert.Equal(t, full.CompactionCount, delta.Update.CompactionCount,
+			"direct-api fold must match full compute and ignore token drops")
+	})
 }
 
 // TestIncrementalMaintainerDeclinesOutOfOrderLateUsage pins the guard for

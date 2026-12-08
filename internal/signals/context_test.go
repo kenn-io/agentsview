@@ -229,6 +229,18 @@ func TestLookupWindowSize(t *testing.T) {
 			"gpt-4o with date suffix",
 			"gpt-4o-2024-08-06", 128_000,
 		},
+		{"claude-opus-5.5", "claude-opus-5.5", 1_000_000},
+		{"claude-sonnet-5.5", "claude-sonnet-5.5", 1_000_000},
+		{"claude-haiku-5.5", "claude-haiku-5.5", 1_000_000},
+		{"claude-opus-4-7", "claude-opus-4-7", 1_000_000},
+		{"gpt-6.1-sol prefix", "gpt-6.1-sol", 1_050_000},
+		{"gpt-6-astra prefix", "gpt-6-astra", 1_050_000},
+		{"gpt-5.6-luna prefix", "gpt-5.6-luna", 1_050_000},
+		{"gpt-5.4-mini before gpt-5.4", "gpt-5.4-mini", 400_000},
+		{"gpt-5.3-codex before gpt-5.3", "gpt-5.3-codex", 400_000},
+		{"gpt-5.3", "gpt-5.3", 128_000},
+		{"gemini-4-argon prefix", "gemini-4-argon", 1_000_000},
+		{"gemini-3.7-flash prefix", "gemini-3.7-flash", 1_000_000},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
