@@ -365,12 +365,6 @@ func newPGRawReparseCommand() *cobra.Command {
 }
 
 func hostedRawProjectionOptions(app config.Config, tenant string, retry rawderive.RetryPolicy) postgres.RawProjectionOptions {
-	blocked := make(map[string]bool, len(app.ResultContentBlockedCategories))
-	for _, category := range app.ResultContentBlockedCategories {
-		category = strings.TrimSpace(category)
-		if category != "" {
-			blocked[strings.ToUpper(category[:1])+strings.ToLower(category[1:])] = true
-		}
-	}
+	blocked := ingest.BlockedCategorySet(app.ResultContentBlockedCategories)
 	return postgres.RawProjectionOptions{Tenant: tenant, RetryPolicy: retry, Content: ingest.ContentOptions{ArchiveContent: app.ArchiveContent, ToolResultImages: app.ToolResultImages, BlockedResultCategories: blocked}}
 }

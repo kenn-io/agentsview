@@ -20,9 +20,8 @@
   import SyncSettings from "./SyncSettings.svelte";
   import DateRangeSettings from "./DateRangeSettings.svelte";
   import TerminalSettings from "./TerminalSettings.svelte";
-  import ArchiveContentSettings from "./ArchiveContentSettings.svelte";
   import EmbeddingsSettings from "./EmbeddingsSettings.svelte";
-  import ToolImageCleanup from "./ToolImageCleanup.svelte";
+  import PrivacyStorageSettings from "./PrivacyStorageSettings.svelte";
   import GithubSettings from "./GithubSettings.svelte";
   import LanguageSettings from "./LanguageSettings.svelte";
   import RemoteSettings from "./RemoteSettings.svelte";
@@ -216,12 +215,7 @@
               {:else if meta.id === "sync"}
                 <SyncSettings />
               {:else if meta.id === "tool-result-images"}
-                <!-- What ingestion keeps from new tool results, then the
-                     cleanup of images already stored. -->
-                <div class="panel-stack">
-                  <ArchiveContentSettings />
-                  <ToolImageCleanup />
-                </div>
+                <PrivacyStorageSettings />
               {:else if meta.id === "embeddings"}
                 <EmbeddingsSettings />
               {:else if meta.id === "github"}
@@ -369,8 +363,8 @@
      space-between rows so controls start on a shared edge everywhere.
      Rows with a single child (checkboxes, notes) span both columns. */
   .settings-page :global(.kit-settings__panel) {
-    /* Panels with their own row grids (providers, remote access, tool-result
-       images) read the same label width. */
+    /* Panels with their own row grids (providers, remote access, privacy
+       and storage) read the same label width. */
     --setting-label-width: 222px;
     /* One control height for every settings control: buttons, inputs, and
        typeahead triggers read this through kit-ui. */

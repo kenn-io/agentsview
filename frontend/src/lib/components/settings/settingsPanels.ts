@@ -2,7 +2,7 @@ import type { Component } from "svelte";
 import { m } from "../../i18n/index.js";
 import {
   GlobeIcon,
-  ImageIcon,
+  LockIcon,
   PaletteIcon,
   PlugIcon,
   RefreshCwIcon,
@@ -103,12 +103,18 @@ export function settingsPanels(): SettingsPanelMeta[] {
     },
     {
       id: "tool-result-images",
-      icon: ImageIcon,
-      label: m.settings_tool_images_title(),
-      title: m.settings_tool_images_title(),
-      description: m.settings_tool_images_description(),
+      icon: LockIcon,
+      label: m.settings_privacy_storage_title(),
+      title: m.settings_privacy_storage_title(),
+      description: m.settings_privacy_storage_description(),
       group: data,
-      keywords: m.settings_search_keywords_tool_images(),
+      keywords: [
+        m.settings_search_keywords_privacy_storage(),
+        m.settings_privacy_content_label(),
+        m.settings_privacy_blocked_label(),
+        m.settings_privacy_collect_label(),
+        m.settings_tool_images_title(),
+      ].join(" "),
     },
     {
       id: "embeddings",
