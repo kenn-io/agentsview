@@ -3,7 +3,6 @@ package sync
 import (
 	"bytes"
 	"context"
-	"encoding/json/v2"
 	"errors"
 	"io"
 	"log"
@@ -172,16 +171,6 @@ func TestWatchRetryReasonsPreserveErrorIdentity(t *testing.T) {
 	}, original.WatchRetryBatch())
 }
 
-func TestWatchReasonsCrossJSONTransport(t *testing.T) {
-	batch := WatchBatch{FullSync: true, LostEvents: true, Reasons: watchReasonFallbackStarted | watchReasonStreamStart}
-	data, err := json.Marshal(batch)
-	require.NoError(t, err)
-	assert.JSONEq(t, `{"full_sync":true,"lost_events":true,"reasons":144}`, string(data))
-	var decoded WatchBatch
-	require.NoError(t, json.Unmarshal(data, &decoded))
-	assert.Equal(t, batch, decoded)
-}
-
 func TestWatchReasonLabelsAreStableAndBounded(t *testing.T) {
 	for _, tc := range []struct {
 		reasons WatchSyncReasons
@@ -189,10 +178,9 @@ func TestWatchReasonLabelsAreStableAndBounded(t *testing.T) {
 	}{
 		{0, "none"},
 		{watchReasonNativeRecovery | watchReasonCallbackRetry, "native_recovery,callback_retry"},
-		{WatchSyncReasons(1 << 10), "kqueue_start_failed"},
-		{WatchSyncReasons(1 << 14), "shallow_start_failed"},
+		{watchReasonShallowStart, "shallow_start_failed"},
 		{WatchSyncReasons(1 << 31), "unknown_reason"},
-		{^WatchSyncReasons(0), "pending_entries,pending_path_bytes,backend_event_loss,fallback_buffer_overflow,fallback_started,native_recovery,stream_create_failed,stream_start_failed,native_events_dropped,root_lifecycle,kqueue_start_failed,callback_retry,ambiguous_rename,caller_request,shallow_start_failed,unknown_reason"},
+		{^WatchSyncReasons(0), "pending_entries,pending_path_bytes,backend_event_loss,fallback_buffer_overflow,fallback_started,native_recovery,stream_create_failed,stream_start_failed,native_events_dropped,root_lifecycle,callback_retry,ambiguous_rename,caller_request,shallow_start_failed,unknown_reason"},
 	} {
 		assert.Equal(t, tc.want, tc.reasons.String())
 	}

@@ -19,6 +19,10 @@ The latest release is
 
 **New features**
 
+- The watcher log now reports why discovery was needed, including
+  backend event loss, fallback startup, native recovery and capacity limits.
+  The causes stay visible when no pending overflow occurred and across
+  callback retries.
 - Freebuff Desktop sessions now sync under their own `freebuff-desktop` agent
   with transcripts, thinking, tool activity, and per-turn token counts. Set
   `FREEBUFF_DESKTOP_DIR` or `agents.freebuff-desktop.dirs` if the app stores
@@ -221,10 +225,6 @@ The latest release is
   fork links. AgentsView discovers `~/.codebuddy/projects` by default and honors
   `CODEBUDDY_CONFIG_DIR`. See
   [Configuration](/docs/configuration/#session-discovery).
-- Watcher full-sync requests now report why discovery was needed, including
-  backend event loss, fallback startup, native recovery and capacity limits.
-  The causes stay visible when no pending overflow occurred and across
-  callback retries.
 - Edit each supported agent's primary scan folders under **Settings > Session
   providers** and configure **While open** and **When nobody is watching** sync
   intervals under **Settings > Sync** without editing `config.toml` or

@@ -5,7 +5,6 @@ import "strings"
 // WatchSyncReasons records diagnostic causes of watcher syncs and retries.
 type WatchSyncReasons uint32
 
-// Append new flags so existing serialized values keep their meaning.
 const (
 	watchReasonPendingEntries WatchSyncReasons = 1 << iota
 	watchReasonPendingBytes
@@ -17,7 +16,6 @@ const (
 	watchReasonStreamStart
 	watchReasonNativeDrop
 	watchReasonRootLifecycle
-	watchReasonKqueueStart
 	watchReasonCallbackRetry
 	watchReasonAmbiguousRename
 	watchReasonCallerRequest
@@ -38,7 +36,6 @@ var watchSyncReasonLabels = [...]struct {
 	{watchReasonStreamStart, "stream_start_failed"},
 	{watchReasonNativeDrop, "native_events_dropped"},
 	{watchReasonRootLifecycle, "root_lifecycle"},
-	{watchReasonKqueueStart, "kqueue_start_failed"},
 	{watchReasonCallbackRetry, "callback_retry"},
 	{watchReasonAmbiguousRename, "ambiguous_rename"},
 	{watchReasonCallerRequest, "caller_request"},

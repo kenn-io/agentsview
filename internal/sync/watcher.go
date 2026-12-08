@@ -64,12 +64,13 @@ type WatchRename struct {
 // LostEvents distinguishes overflow recovery from an ordinary authoritative
 // reconciliation so freshness shortcuts can be invalidated only when needed.
 type WatchBatch struct {
-	Paths          []string         `json:"paths,omitempty"`
-	Renames        []WatchRename    `json:"renames,omitempty"`
-	ReconcileRoots []string         `json:"reconcile_roots,omitempty"`
-	FullSync       bool             `json:"full_sync,omitzero"`
-	LostEvents     bool             `json:"lost_events,omitzero"`
-	Reasons        WatchSyncReasons `json:"reasons,omitzero" format:"int64" maximum:"4294967295"`
+	Paths          []string      `json:"paths,omitempty"`
+	Renames        []WatchRename `json:"renames,omitempty"`
+	ReconcileRoots []string      `json:"reconcile_roots,omitempty"`
+	FullSync       bool          `json:"full_sync,omitzero"`
+	LostEvents     bool          `json:"lost_events,omitzero"`
+	// Reasons are diagnostic and stay in-process; transport drops them.
+	Reasons WatchSyncReasons `json:"-"`
 	// StartupCatchup keeps a registration catch-up retry tied to its completion.
 	StartupCatchup  bool `json:"-"`
 	lifecycleTokens []backendLifecycleToken
@@ -1857,7 +1858,7 @@ func (w *Watcher) loop() {
 				}
 				retryRetained := false
 				if retry, ok := callbackRetryBatch(result.err); ok {
-					retry.Reasons |= result.batch.reconciliationReasons() | watchReasonCallbackRetry
+					retry.Reasons |= result.batch.Reasons | watchReasonCallbackRetry
 					if !deferOnly {
 						retry.lifecycleTokens = append(
 							[]backendLifecycleToken(nil), result.batch.lifecycleTokens...,
@@ -1872,7 +1873,7 @@ func (w *Watcher) loop() {
 							[]string(nil), result.batch.ReconcileRoots...,
 						),
 						LostEvents:     result.batch.LostEvents,
-						Reasons:        result.batch.reconciliationReasons() | watchReasonCallbackRetry,
+						Reasons:        result.batch.Reasons | watchReasonCallbackRetry,
 						StartupCatchup: true,
 					}
 					if !deferOnly {
@@ -1895,7 +1896,7 @@ func (w *Watcher) loop() {
 						w.eventSink.RetainRetry(WatchBatch{
 							FullSync:        true,
 							LostEvents:      result.batch.LostEvents,
-							Reasons:         result.batch.reconciliationReasons() | watchReasonCallbackRetry,
+							Reasons:         result.batch.Reasons | watchReasonCallbackRetry,
 							lifecycleTokens: lifecycleTokens,
 						})
 						retryRetained = true
