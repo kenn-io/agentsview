@@ -34,11 +34,14 @@
     /** Calls shown before the "show more" footer. The list owns it so a
      *  group scrolled out of the virtual window keeps its expansion. */
     shownCalls?: number;
+    /** The list follows the latest message and this group holds it. */
+    revealLatest?: boolean;
   }
 
   let {
     messages, timestamp, searchable = false, sortNewestFirst = false, divider,
     shownCalls = $bindable(TOOL_GROUP_PAGE_CALLS),
+    revealLatest = false,
   }: Props = $props();
   let copied = $state(false);
 
@@ -59,6 +62,23 @@
   let visibleCalls = $derived(visibleMessages.reduce((n, message) => n + messageToolCount(message), 0));
   let hiddenCalls = $derived(totalCalls - visibleCalls);
   let nextPageCalls = $derived(Math.min(TOOL_GROUP_PAGE_CALLS, hiddenCalls));
+  let firstPage = $derived(visibleToolGroupMessages(displayMessages, TOOL_GROUP_PAGE_CALLS));
+  let canShowFewer = $derived(!inSessionSearch.isActive && visibleMessages.length > firstPage.length);
+
+  // While the list follows the latest message, new calls must stay in view.
+  // The group opens for good rather than only while following, so it does
+  // not shrink under the reader when they scroll up and following stops.
+  $effect(() => {
+    if (revealLatest && shownCalls < totalCalls) shownCalls = totalCalls;
+  });
+
+  function showFewer() {
+    shownCalls = TOOL_GROUP_PAGE_CALLS;
+    // A selected call past the first page holds the group open; collapsing
+    // drops that selection so the group can close.
+    const selected = displayMessages.findIndex((message) => message.ordinal === ui.selectedOrdinal);
+    if (selected >= firstPage.length) ui.selectedOrdinal = null;
+  }
 
   function soloDurationLabel(
     ct: CallTiming | undefined,
@@ -160,20 +180,24 @@
       </div>
     {/each}
   </div>
-  {#if hiddenCalls > 0}
-    <div class="group-more">
-      <button type="button" class="group-more-btn" onclick={() => { shownCalls = visibleCalls + TOOL_GROUP_PAGE_CALLS; }}>
-        {m.tool_call_group_show_more({ count: nextPageCalls })}
-      </button>
-      <button type="button" class="group-more-btn" onclick={() => { shownCalls = totalCalls; }}>
-        {m.tool_call_group_show_all({ count: totalCalls })}
-      </button>
-    </div>
-  {:else if shownCalls > TOOL_GROUP_PAGE_CALLS && totalCalls > TOOL_GROUP_PAGE_CALLS && !inSessionSearch.isActive}
-    <div class="group-more">
-      <button type="button" class="group-more-btn" onclick={() => { shownCalls = TOOL_GROUP_PAGE_CALLS; }}>
-        {m.tool_call_group_show_fewer()}
-      </button>
+  {#if hiddenCalls > 0 || canShowFewer}
+    <!-- Paging only changes what this group shows, so it does not reach the
+         row's click handler and move the message selection. -->
+    <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+    <div class="group-more" onclick={(event) => event.stopPropagation()}>
+      {#if hiddenCalls > 0}
+        <button type="button" class="group-more-btn" onclick={() => { shownCalls = visibleCalls + TOOL_GROUP_PAGE_CALLS; }}>
+          {m.tool_call_group_show_more({ count: nextPageCalls })}
+        </button>
+        <button type="button" class="group-more-btn" onclick={() => { shownCalls = totalCalls; }}>
+          {m.tool_call_group_show_all({ count: totalCalls })}
+        </button>
+      {/if}
+      {#if canShowFewer}
+        <button type="button" class="group-more-btn" onclick={showFewer}>
+          {m.tool_call_group_show_fewer()}
+        </button>
+      {/if}
     </div>
   {/if}
 </div>

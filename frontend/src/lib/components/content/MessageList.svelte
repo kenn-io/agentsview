@@ -18,7 +18,7 @@
   import EmptyMessagesRow from "./EmptyMessagesRow.svelte";
   import SystemBoundaryCard from "../system/SystemBoundaryCard.svelte";
   import ToolCallGroup from "./ToolCallGroup.svelte";
-  import { TOOL_GROUP_PAGE_CALLS } from "../../utils/toolGroupVisibility.js";
+  import { savedShownCalls, TOOL_GROUP_PAGE_CALLS } from "../../utils/toolGroupVisibility.js";
   import type { DbMessage as Message } from "../../api/generated/index.js";
   import { primaryOrdinal, type DisplayItem } from "../../utils/display-items.js";
   import {
@@ -245,7 +245,7 @@
       // card per member, so only cards on screen count as read.
       const groupOrdinals = item.kind === "empty-group" && !emptyGroupOpen(item)
         ? item.ordinals
-        : visibleToolGroupOrdinals(row.index);
+        : visibleToolGroupOrdinals(row.index, item.ordinals);
       for (const ordinal of groupOrdinals) {
         visibleOrdinals.add(ordinal);
         maxVisibleOrdinal = maxVisibleOrdinal === null
@@ -302,6 +302,7 @@
 
   function visibleToolGroupOrdinals(
     rowIndex: number,
+    memberOrdinals: number[],
   ): number[] {
     if (!containerRef) return [];
     const row = containerRef.querySelector<HTMLElement>(
@@ -309,6 +310,10 @@
     );
     if (!row) return [];
     const rootRect = containerRef.getBoundingClientRect();
+    // A long tool group's "show more" footer stands for its hidden calls,
+    // as a closed empty row stands for its members.
+    const more = row.querySelector<HTMLElement>(".group-more")?.getBoundingClientRect();
+    if (more && more.bottom > rootRect.top && more.top < rootRect.bottom) return memberOrdinals;
     const ordinals: number[] = [];
     for (const node of row.querySelectorAll<HTMLElement>("[data-message-ordinal]")) {
       const ordinal = Number(node.dataset.messageOrdinal);
@@ -595,8 +600,9 @@
   // per session, so a session change closes every row.
   const openEmptyOrdinals = new SvelteSet<number>();
   // Calls shown in each long tool group, keyed by the group's first
-  // ordinal, which stays put while a live group grows. The list keeps it
-  // because the virtualizer unmounts groups scrolled out of view.
+  // ordinal, which stays put while a live group grows (see savedShownCalls
+  // for older loads). The list keeps it because the virtualizer unmounts
+  // groups scrolled out of view.
   const toolGroupShownCalls = new SvelteMap<number, number>();
   $effect(() => {
     void messages.sessionId;
@@ -613,16 +619,22 @@
     }
   }
 
+  function setToolGroupShownCalls(item: DisplayItem, calls: number) {
+    for (const ordinal of item.ordinals) toolGroupShownCalls.delete(ordinal);
+    toolGroupShownCalls.set(item.ordinals[0]!, calls);
+  }
+
   function emptyGroupOpen(item: DisplayItem): boolean {
     return item.ordinals.some((ordinal) => openEmptyOrdinals.has(ordinal));
   }
 
-  // A click on a card inside an open empty row selects that card's message.
-  function clickedEmptyMemberOrdinal(
+  // A click on a card inside an open empty row or a tool group selects that
+  // card's message, so opening a call a jump revealed keeps it selected.
+  function clickedMemberOrdinal(
     item: DisplayItem,
     target: EventTarget | null,
   ): number | undefined {
-    if (item.kind !== "empty-group" || !(target instanceof Element)) return undefined;
+    if (item.kind === "message" || !(target instanceof Element)) return undefined;
     const card = target.closest<HTMLElement>("[data-message-ordinal]");
     const ordinal = Number(card?.dataset.messageOrdinal);
     return item.ordinals.includes(ordinal) ? ordinal : undefined;
@@ -1108,7 +1120,7 @@
             onclick={(event) => {
               const sel = window.getSelection();
               if (sel && sel.toString().length > 0) return;
-              ui.selectOrdinal(clickedEmptyMemberOrdinal(item, event.target) ?? primaryOrdinal(item));
+              ui.selectOrdinal(clickedMemberOrdinal(item, event.target) ?? primaryOrdinal(item));
             }}
           >
             {#if item.kind !== "tool-group" && readProgressDivider !== null && item.ordinals.includes(readProgressDivider.ordinal)}
@@ -1119,9 +1131,12 @@
             {#if item.kind === "tool-group"}
               <ToolCallGroup
                 bind:shownCalls={
-                  () => toolGroupShownCalls.get(item.ordinals[0]!) ?? TOOL_GROUP_PAGE_CALLS,
-                  (calls) => toolGroupShownCalls.set(item.ordinals[0]!, calls)
+                  () => savedShownCalls(toolGroupShownCalls, item.messages, ui.sortNewestFirst)
+                    ?? TOOL_GROUP_PAGE_CALLS,
+                  (calls) => setToolGroupShownCalls(item, calls)
                 }
+                revealLatest={ui.followLatest && !ui.sortNewestFirst &&
+                  row.index === displayItemsAsc.length - 1}
                 messages={item.messages}
                 timestamp={item.timestamp}
                 searchable={true}

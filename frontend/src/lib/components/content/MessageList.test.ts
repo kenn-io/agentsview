@@ -334,6 +334,81 @@ describe("MessageList follow cancellation", () => {
     await vi.waitFor(() => expect(virtualizerMock.scrollToOffset).toHaveBeenCalledWith(320));
   });
 
+  describe("long tool groups", () => {
+    const toolMember = (ordinal: number) => ({
+      ...makeMessage(ordinal),
+      role: "assistant",
+      content: "",
+      content_length: 0,
+      has_tool_use: true,
+      tool_calls: [{ call_index: 0, category: "", tool_name: "Read" }],
+    });
+    const shown = () =>
+      [...document.querySelectorAll<HTMLElement>(".tool-group [data-message-ordinal]")].map((el) =>
+        Number(el.dataset.messageOrdinal),
+      );
+    const clickFooter = (label: string) =>
+      [...document.querySelectorAll<HTMLButtonElement>(".group-more button")]
+        .find((button) => button.textContent!.trim() === label)!
+        .click();
+
+    beforeEach(() => {
+      ui.followLatest = false;
+      // One user message, then a run of twelve single-call tool messages.
+      messages.messages = [
+        makeMessage(10),
+        ...Array.from({ length: 12 }, (_, i) => toolMember(11 + i)),
+      ];
+      setVirtualRows(2);
+    });
+
+    it("keeps an opened group open after the virtual row unmounts", async () => {
+      component = mount(MessageList, { target: document.body });
+      await flushScrollUpdates();
+      expect(shown()).toHaveLength(8);
+      clickFooter("show all 12 calls");
+      await flushScrollUpdates();
+      expect(shown()).toHaveLength(12);
+
+      setVirtualRows(1);
+      virtualizerMock.notify();
+      await flushScrollUpdates();
+      expect(document.querySelector(".tool-group")).toBeNull();
+      setVirtualRows(2);
+      virtualizerMock.notify();
+      await flushScrollUpdates();
+      expect(shown()).toHaveLength(12);
+    });
+
+    it("selects the clicked call's message, not the group's first", async () => {
+      ui.selectedOrdinal = 20;
+      component = mount(MessageList, { target: document.body });
+      await flushScrollUpdates();
+      expect(shown()).toContain(20);
+      document.querySelector<HTMLElement>('[data-message-ordinal="20"] .tool-header')!.click();
+      await flushScrollUpdates();
+      expect(ui.selectedOrdinal).toBe(20);
+      expect(shown()).toContain(20);
+    });
+
+    it("leaves the selection alone when paging", async () => {
+      ui.selectedOrdinal = 10;
+      component = mount(MessageList, { target: document.body });
+      await flushScrollUpdates();
+      clickFooter("show 4 more calls");
+      await flushScrollUpdates();
+      expect(ui.selectedOrdinal).toBe(10);
+      expect(shown()).toHaveLength(12);
+    });
+
+    it("shows every call of the last group while following the latest message", async () => {
+      ui.followLatest = true;
+      component = mount(MessageList, { target: document.body });
+      await flushScrollUpdates();
+      expect(shown()).toHaveLength(12);
+    });
+  });
+
   it("refreshes Docbank when the same transcript is remounted", async () => {
     const { fileReferences } = await import("../../stores/file-references.svelte.js");
     fileReferences.enabled = true;
