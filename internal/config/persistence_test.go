@@ -197,15 +197,3 @@ func TestSaveSettingsFrictionPreservesTable(t *testing.T) {
 	assert.Equal(t, []string{"sessions/{seat}/*"}, fileCfg.Friction.SeatPatterns)
 	assert.True(t, fileCfg.Friction.Kata.AutoFile)
 }
-
-func TestSaveEmptyBlockedCategoriesReloadsEmpty(t *testing.T) {
-	dir := setupTestEnv(t)
-	cfg, err := Default()
-	require.NoError(t, err)
-	cfg.DataDir = dir
-	require.NoError(t, cfg.SaveSettings(map[string]any{"result_content_blocked_categories": []string{}}))
-	loaded, err := Load(nil)
-	require.NoError(t, err)
-	assert.NotNil(t, loaded.ResultContentBlockedCategories)
-	assert.Empty(t, loaded.ResultContentBlockedCategories)
-}

@@ -134,12 +134,6 @@ describe("PrivacyStorageSettings", () => {
     expect(pendingText(container)).toContain("Stored results stay until Full Resync");
   });
 
-  it("lists a saved category outside the known kinds, checked, by its normalized name", async () => {
-    setSaved({ result_content_blocked_categories: ["Read", "mcp_custom"] });
-    const { getByRole } = render(PrivacyStorageSettings);
-    expect((getByRole("checkbox", { name: "Mcp_custom" }) as HTMLInputElement).checked).toBe(true);
-  });
-
   it("shows a lowercase saved category as its one control and saves normalized names", async () => {
     setSaved({ result_content_blocked_categories: ["read", "Glob", "mcp_custom"] });
     settingsService.putApiV1Settings.mockResolvedValue(
@@ -151,6 +145,7 @@ describe("PrivacyStorageSettings", () => {
     expect(matches).toHaveLength(1);
     const read = matches[0] as HTMLInputElement;
     expect(read.checked).toBe(true);
+    expect((getByRole("checkbox", { name: "Mcp_custom" }) as HTMLInputElement).checked).toBe(true);
 
     await fireEvent.click(read);
     expect(read.checked).toBe(false);

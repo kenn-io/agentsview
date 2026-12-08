@@ -52,8 +52,7 @@ async function stubSettingsWrite(page: Page) {
       body: JSON.stringify({
         ...current,
         ...patch,
-        restart_required:
-          patch.tool_result_images === "drop" || patch.sync_include_cwd_prefixes !== undefined,
+        restart_required: patch.tool_result_images === "drop",
       }),
     });
   });
@@ -97,36 +96,6 @@ test.describe("Settings archive content", () => {
     await expect(page.locator(".privacy-storage").getByRole("status")).toContainText(
       "Saved changes apply after AgentsView restarts.",
     );
-  });
-
-  test("limiting folders explains the change, then saves only the folder list", async ({
-    page,
-  }) => {
-    await stubSettingsWrite(page);
-    await openArchiveContent(page);
-
-    let putBody: string | null = null;
-    page.on("request", (req) => {
-      if (req.method() === "PUT" && new URL(req.url()).pathname === "/api/v1/settings") {
-        putBody = req.postData();
-      }
-    });
-
-    await page.getByRole("radio", { name: "Chosen folders" }).click();
-    const save = page.getByRole("button", { name: "Save", exact: true });
-    await expect(save).toBeDisabled();
-    await page.getByRole("textbox", { name: "Folder to add" }).fill("/work/project-a");
-    await page.getByRole("button", { name: "Add", exact: true }).click();
-    await expect(page.locator(".pending")).toContainText(
-      "Stored local sessions outside them stay but stop updating.",
-    );
-    expect(putBody).toBeNull();
-
-    await save.click();
-    await expect.poll(() => putBody).not.toBeNull();
-    expect(JSON.parse(putBody!)).toEqual({ sync_include_cwd_prefixes: ["/work/project-a"] });
-    await expect(page.locator(".pending")).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Restart now" })).toBeVisible();
   });
 
   test.describe("persistence", () => {

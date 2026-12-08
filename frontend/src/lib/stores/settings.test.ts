@@ -58,10 +58,10 @@ describe("SettingsStore.load mode handling", () => {
   it("records read-only mode from the settings response", async () => {
     settingsService.getApiV1Settings.mockResolvedValue({
       agent_dirs: {},
-      chart_palette: "agentsview",
       archive_content: "usage",
       result_content_blocked_categories: ["Bash"],
       sync_include_cwd_prefixes: ["/work/a"],
+      chart_palette: "agentsview",
       github_configured: false,
       host: "127.0.0.1",
       port: 8080,
@@ -85,9 +85,6 @@ describe("SettingsStore.load mode handling", () => {
     settingsService.getApiV1Settings.mockResolvedValue({
       agent_dirs: {},
       chart_palette: "agentsview",
-      archive_content: "full",
-      result_content_blocked_categories: ["Read", "Glob"],
-      sync_include_cwd_prefixes: [],
       github_configured: false,
       host: "127.0.0.1",
       port: 8080,
@@ -107,9 +104,6 @@ describe("SettingsStore.load mode handling", () => {
     settingsService.getApiV1Settings.mockResolvedValue({
       agent_dirs: {},
       chart_palette: "agentsview",
-      archive_content: "full",
-      result_content_blocked_categories: ["Read", "Glob"],
-      sync_include_cwd_prefixes: [],
       terminal: { mode: "auto" },
       insight_default_agent: "codex",
     });
@@ -132,9 +126,6 @@ describe("SettingsStore.load mode handling", () => {
     finishLoad({
       agent_dirs: {},
       chart_palette: "agentsview",
-      archive_content: "full",
-      result_content_blocked_categories: ["Read", "Glob"],
-      sync_include_cwd_prefixes: [],
       terminal: { mode: "auto" },
       insight_default_agent: "gemini",
     });
@@ -164,9 +155,6 @@ describe("SettingsStore.load mode handling", () => {
       session_providers: [],
       disabled_agents: [],
       chart_palette: "agentsview",
-      archive_content: "full",
-      result_content_blocked_categories: ["Read", "Glob"],
-      sync_include_cwd_prefixes: [],
       github_configured: true,
       host: "current.example",
       port: 9090,
@@ -183,9 +171,6 @@ describe("SettingsStore.load mode handling", () => {
       session_providers: [],
       disabled_agents: [],
       chart_palette: "matplotlib",
-      archive_content: "full",
-      result_content_blocked_categories: ["Read", "Glob"],
-      sync_include_cwd_prefixes: [],
       github_configured: false,
       host: "stale.example",
       port: 7070,
@@ -237,9 +222,6 @@ describe("SettingsStore.load mode handling", () => {
     finishSecond({
       agent_dirs: {},
       chart_palette: "agentsview",
-      archive_content: "full",
-      result_content_blocked_categories: ["Read", "Glob"],
-      sync_include_cwd_prefixes: [],
       github_configured: false,
       host: "current.example",
       port: 9090,
@@ -251,9 +233,6 @@ describe("SettingsStore.load mode handling", () => {
     finishFirst({
       agent_dirs: {},
       chart_palette: "obsolete",
-      archive_content: "full",
-      result_content_blocked_categories: ["Read", "Glob"],
-      sync_include_cwd_prefixes: [],
       github_configured: false,
       host: "stale.example",
       port: 7070,
@@ -277,9 +256,6 @@ describe("SettingsStore.load mode handling", () => {
     const currentResponse = {
       agent_dirs: { current: ["/current"] },
       chart_palette: "agentsview" as const,
-      archive_content: "full",
-      result_content_blocked_categories: ["Read", "Glob"],
-      sync_include_cwd_prefixes: [],
       github_configured: true,
       host: "current.example",
       port: 9090,
@@ -341,9 +317,6 @@ describe("SettingsStore.load mode handling", () => {
     finishSecond({
       agent_dirs: {},
       chart_palette: "agentsview",
-      archive_content: "full",
-      result_content_blocked_categories: ["Read", "Glob"],
-      sync_include_cwd_prefixes: [],
       github_configured: false,
       host: "127.0.0.1",
       port: 8080,
@@ -372,9 +345,6 @@ describe("SettingsStore.load mode handling", () => {
     finish({
       agent_dirs: {},
       chart_palette: "agentsview",
-      archive_content: "full",
-      result_content_blocked_categories: ["Read", "Glob"],
-      sync_include_cwd_prefixes: [],
       github_configured: false,
       host: "127.0.0.1",
       port: 8080,
@@ -394,9 +364,6 @@ describe("SettingsStore zoom default", () => {
   const response = {
     agent_dirs: {},
     chart_palette: "agentsview",
-    archive_content: "full",
-    result_content_blocked_categories: ["Read", "Glob"],
-    sync_include_cwd_prefixes: [],
     github_configured: false,
     host: "127.0.0.1",
     port: 8080,
@@ -430,9 +397,6 @@ describe("SettingsStore chart palette", () => {
     settingsService.getApiV1Settings.mockResolvedValue({
       agent_dirs: {},
       chart_palette: "matplotlib",
-      archive_content: "full",
-      result_content_blocked_categories: ["Read", "Glob"],
-      sync_include_cwd_prefixes: [],
       github_configured: false,
       host: "127.0.0.1",
       port: 8080,
@@ -474,9 +438,6 @@ describe("SettingsStore session providers", () => {
     ],
     disabled_agents: ["gemini"],
     chart_palette: "agentsview",
-    archive_content: "full",
-    result_content_blocked_categories: ["Read", "Glob"],
-    sync_include_cwd_prefixes: [],
     github_configured: false,
     host: "127.0.0.1",
     port: 8080,
@@ -680,9 +641,6 @@ describe("SettingsStore.save", () => {
     settingsService.putApiV1Settings.mockResolvedValue({
       agent_dirs: {},
       chart_palette: "agentsview",
-      archive_content: "full",
-      result_content_blocked_categories: ["Read", "Glob"],
-      sync_include_cwd_prefixes: [],
       tool_result_images: "drop",
       github_configured: false,
       host: "127.0.0.1",
@@ -829,9 +787,6 @@ describe("SettingsStore.restartDaemon", () => {
       settingsService.getApiV1Settings.mockResolvedValue({
         agent_dirs: {},
         chart_palette: "agentsview",
-        archive_content: "full",
-        result_content_blocked_categories: ["Read", "Glob"],
-        sync_include_cwd_prefixes: [],
         terminal: { mode: "auto" },
         restart_required: true,
         restart_supported: true,
