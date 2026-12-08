@@ -928,7 +928,7 @@ func seedTouchSession(t *testing.T, d *DB, id, agent, project, cwd string, snap 
 			Model: "model-a", TokenUsage: jsontext.Value(fmt.Sprintf(`{"output_tokens":%d}`, (i+1)*10)),
 		}
 		if len(touches) > 0 {
-			m.ToolCalls = []ToolCall{{ToolUseID: fmt.Sprintf("t%d", i), ToolName: "Read", RepositoryTouches: touches}}
+			m.ToolCalls = []ToolCall{{ToolUseID: fmt.Sprintf("t%d", i), ToolName: "Edit", Category: "Edit", RepositoryTouches: touches}}
 		}
 		msgs = append(msgs, m)
 	}

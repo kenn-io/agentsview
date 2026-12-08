@@ -371,7 +371,9 @@ func reconcileTouchSessionReferences(
 					if updatedTouches == nil {
 						updatedTouches = slices.Clone(touches)
 					}
-					updatedTouches[j].reference = withTouchRootKey(newer, touchRef.Identity.RootKey)
+					reconciled := withTouchRootKey(newer, touchRef.Identity.RootKey)
+					reconciled.ReadOnly = touchRef.ReadOnly
+					updatedTouches[j].reference = reconciled
 				}
 				if isResolvedRemote {
 					if _, ok := newerResolved[rootKey]; !ok {
