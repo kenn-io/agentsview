@@ -140,6 +140,10 @@ The latest release is
 
 **Bug fixes**
 
+- PostgreSQL semantic search no longer matches outdated embeddings to updated
+  document text when another embedding configuration pushes changes. A later
+  push with the older configuration restores the affected search coverage.
+
 - Claude.ai chats now show the tools Claude ran and their output, including
   failed runs. Cowork's agentic work now happens in ordinary Claude.ai chats,
   and those chats used to import as prose only. Chats already in the archive

@@ -197,28 +197,8 @@ func writeHostedVectors(ctx context.Context, pg *sql.DB, scope vectorPushScope, 
 	if current != revision {
 		return nil
 	}
-	changed, changedKeys, err := hostedDocumentMetadataChanged(ctx, tx, id, append(slices.Clone(docs), covered...))
-	if err != nil {
-		return err
-	}
-	if len(changedKeys) > 0 {
-		for _, generationID := range scope.genIDs {
-			if generationID == scope.gen.id {
-				continue
-			}
-			if _, err := tx.ExecContext(ctx, `DELETE FROM `+vectorChunkTable(generationID)+` WHERE doc_key = ANY($1)`, changedKeys); err != nil {
-				return err
-			}
-		}
-	}
 	stamp := revision + "|" + strconv.FormatBool(automated)
-	outcome, err := writeSessionVectorsKeeping(ctx, tx, scope, id, stamp, docs, covered, loadChunks)
-	if err != nil {
-		return err
-	}
-	if outcome.deleted > 0 || changed {
-		_, err = tx.ExecContext(ctx, `DELETE FROM vector_push_state WHERE session_id=$1 AND generation_id<>$2`, id, scope.gen.id)
-	}
+	_, err = writeSessionVectorsKeeping(ctx, tx, scope, id, stamp, docs, covered, loadChunks)
 	if err != nil {
 		return err
 	}

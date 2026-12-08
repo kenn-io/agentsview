@@ -1258,6 +1258,12 @@ construction: a session becomes semantically searchable only after the machine
 that owns it pushes its embeddings, so a freshly pushed session's text can match
 lexically through the hybrid keyword leg before its vectors arrive.
 
+When a push changes a document, its vectors in other generations are removed
+so searches cannot match old embeddings to the updated text. Unchanged
+documents stay searchable; a later push using an affected generation restores
+its coverage. Changes to document position or other metadata also invalidate
+the affected document.
+
 In memory status and search responses, PostgreSQL semantic coverage reports
 `ready` with `counts_unavailable`, omits `embedded` and `missing`, and cannot
 report `partial` because it cannot measure source sessions that have not been

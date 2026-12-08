@@ -2612,3 +2612,51 @@ func TestUsageOnlyPushEvictsDeletedSessionVectors(t *testing.T) {
 		})
 	}
 }
+
+func TestVectorPushChangedDocumentInvalidatesOtherGeneration(t *testing.T) {
+	t.Parallel()
+	sync, localDB, pg := newVectorPushTestSync(t)
+	ctx := t.Context()
+	seedVectorSession(t, localDB, "X")
+	fake := &fakeVectorSource{
+		gen:    storage.VectorGenerationInfo{Fingerprint: "fp-a", Model: "m", Dimension: 4},
+		hasGen: true,
+		hashes: map[string]string{"X": "old"},
+		docs: map[string][]storage.VectorPushDoc{"X": {
+			vdoc("X", "X#0", 0, "old text", "old", []float32{1, 0, 0, 0}),
+			vdoc("X", "X#1", 1, "unchanged", "same", []float32{0, 1, 0, 0}),
+		}},
+	}
+	sync.vectorSource = fake
+	_, err := sync.Push(ctx, false, nil)
+	require.NoError(t, err)
+	genA, _, ok, err := LookupVectorGeneration(ctx, pg, "fp-a")
+	require.NoError(t, err)
+	require.True(t, ok)
+
+	fake.gen.Fingerprint = "fp-b"
+	fake.hashes["X"] = "new"
+	fake.docs["X"][0] = vdoc("X", "X#0", 0, "new text", "new", []float32{1, 0, 0, 0})
+	_, err = sync.Push(ctx, false, nil)
+	require.NoError(t, err)
+	genB, _, ok, err := LookupVectorGeneration(ctx, pg, "fp-b")
+	require.NoError(t, err)
+	require.True(t, ok)
+
+	assert.Equal(t, 0, countRows(t, pg, `SELECT COUNT(*) FROM `+vectorChunkTable(genA)+` WHERE doc_key=$1`, "X#0"))
+	assert.Equal(t, 1, countRows(t, pg, `SELECT COUNT(*) FROM `+vectorChunkTable(genA)+` WHERE doc_key=$1`, "X#1"))
+	assert.Equal(t, 1, countRows(t, pg, `SELECT COUNT(*) FROM `+vectorChunkTable(genB)+` WHERE doc_key=$1`, "X#0"))
+	assert.Equal(t, 0, countRows(t, pg, `SELECT COUNT(*) FROM vector_push_state WHERE generation_id=$1 AND session_id=$2`, genA, "X"))
+	searcher := NewVectorSearcher(pg, genA, 4, searchMaxInputChars, fixedEncoder([]float32{1, 0, 0, 0}))
+	hits, err := dbtest.SemanticSearch(ctx, searcher, "query", 10)
+	require.NoError(t, err)
+	for _, hit := range hits {
+		assert.NotEqual(t, "new text", hit.Snippet)
+	}
+
+	fake.gen.Fingerprint = "fp-a"
+	_, err = sync.Push(ctx, false, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 1, countRows(t, pg, `SELECT COUNT(*) FROM `+vectorChunkTable(genA)+` WHERE doc_key=$1`, "X#0"))
+	assert.Equal(t, 1, countRows(t, pg, `SELECT COUNT(*) FROM vector_push_state WHERE generation_id=$1 AND session_id=$2`, genA, "X"))
+}
