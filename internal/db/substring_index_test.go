@@ -372,7 +372,7 @@ func testSubstringCandidates(t *testing.T, d *DB, ctx context.Context, f Content
 		return substringCandidateFilters{}, err
 	}
 	defer snapshot.Close()
-	return d.substringCandidates(ctx, snapshot.tx, f, literals, substringMaterializeLimit)
+	return d.substringCandidates(ctx, snapshot.tx, f, literals, substringMaterializeLimit, toolSubstringCandidateLimit)
 }
 
 func TestSubstringCandidatesOnlyForSelectivePatterns(t *testing.T) {
@@ -415,7 +415,7 @@ func TestSubstringCandidatesOnlyForSelectivePatterns(t *testing.T) {
 	assert.Empty(t, candidates(ContentSearchFilter{Pattern: "common"}).message.sql)
 	snapshot, err := d.BeginMessageSnapshot(ctx)
 	require.NoError(t, err)
-	_, err = d.substringCandidates(ctx, snapshot.tx, ContentSearchFilter{Sources: []string{"messages"}}, []string{"common"}, substringMaterializeLimit)
+	_, err = d.substringCandidates(ctx, snapshot.tx, ContentSearchFilter{Sources: []string{"messages"}}, []string{"common"}, substringMaterializeLimit, toolSubstringCandidateLimit)
 	require.NoError(t, err)
 	var listed int
 	require.NoError(t, snapshot.tx.QueryRowContext(ctx, "SELECT count(*) FROM content_sub_cands_msg").Scan(&listed))
@@ -449,7 +449,7 @@ func TestSubstringCandidatesAboveCacheLimit(t *testing.T) {
 	require.NoError(t, err)
 	defer snapshot.Close()
 	f := ContentSearchFilter{Sources: []string{"messages"}}
-	got, err := d.substringCandidates(ctx, snapshot.tx, f, []string{"rare-token"}, 3)
+	got, err := d.substringCandidates(ctx, snapshot.tx, f, []string{"rare-token"}, 3, toolSubstringCandidateLimit)
 	require.NoError(t, err)
 	assert.Contains(t, got.message.sql, "MATCH ?")
 }
@@ -971,7 +971,7 @@ func TestToolSubstringBuildScansUntilReady(t *testing.T) {
 	require.True(t, pending)
 	snapshot, err := d.BeginMessageSnapshot(ctx)
 	require.NoError(t, err)
-	candidates, err = d.substringCandidates(ctx, snapshot.tx, f, []string{f.Pattern}, substringMaterializeLimit)
+	candidates, err = d.substringCandidates(ctx, snapshot.tx, f, []string{f.Pattern}, substringMaterializeLimit, toolSubstringCandidateLimit)
 	require.NoError(t, err)
 	hits, _, err := exactContentRows(ctx, snapshot.tx, f, candidates, 0)
 	require.NoError(t, err)
@@ -1579,7 +1579,7 @@ func TestToolSubstringCandidateCapMatchesScan(t *testing.T) {
 					f := ContentSearchFilter{Pattern: "review agent", Sources: []string{source}, Limit: 2, Cursor: cursor}
 					snapshot, err := d.BeginMessageSnapshot(ctx)
 					require.NoError(t, err)
-					candidates, err := d.substringCandidates(ctx, snapshot.tx, f, []string{f.Pattern}, 3)
+					candidates, err := d.substringCandidates(ctx, snapshot.tx, f, []string{f.Pattern}, 3, toolSubstringCandidateLimit)
 					require.NoError(t, err)
 					indexed, total, err := exactContentRows(ctx, snapshot.tx, f, candidates, 2)
 					require.NoError(t, err)
@@ -1606,6 +1606,58 @@ func TestToolSubstringCandidateCapMatchesScan(t *testing.T) {
 						require.NoError(t, rows.Close())
 						require.Contains(t, strings.Join(details, " "), "SEARCH "+alias+" USING INDEX idx_"+table+"_session")
 					}
+					require.NoError(t, snapshot.Close())
+				}
+			}
+		})
+	}
+}
+
+func TestToolSubstringCandidateLimitFallsBackToScan(t *testing.T) {
+	for _, tc := range []struct{ count, cap, rows int }{{3, 4, 40}, {4, 4, 40}, {5, 4, 40}, {1025, 1025, 5000}, {1026, 1025, 5000}} {
+		t.Run(strconv.Itoa(tc.count), func(t *testing.T) {
+			d := testDB(t)
+			ctx := t.Context()
+			seedSearchSession(t, d, "tools", "proj", [][2]string{{"assistant", "running"}})
+			_, err := d.getWriter().ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<?)
+INSERT INTO tool_calls(message_id,session_id,tool_name,category,input_json,result_content)
+SELECT m.id,m.session_id,'Read','Read',CASE WHEN i<=? THEN 'review agent' ELSE 'other' END,CASE WHEN i<=? THEN 'review agent' ELSE 'other' END FROM messages m,n WHERE m.session_id='tools'`, tc.rows, tc.count, tc.count)
+			require.NoError(t, err)
+			_, err = d.getWriter().ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<?)
+INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index)
+SELECT 'tools',0,'','stdout','success',CASE WHEN i<=? THEN 'review agent' ELSE 'other' END,12,i FROM n`, tc.rows, tc.count)
+			require.NoError(t, err)
+			for _, source := range []string{"tool_input", "tool_result"} {
+				for _, cursor := range []int{0, 2} {
+					f := ContentSearchFilter{Pattern: "review agent", Sources: []string{source}, Limit: 2, Cursor: cursor}
+					snapshot, err := d.BeginMessageSnapshot(ctx)
+					require.NoError(t, err)
+					candidates, err := d.substringCandidates(ctx, snapshot.tx, f, []string{f.Pattern}, 2, int64(tc.cap))
+					require.NoError(t, err)
+					filters := []substringFilter{candidates.toolInput}
+					tables := []string{"content_sub_cands_ti"}
+					if source == "tool_result" {
+						filters = []substringFilter{candidates.toolResult, candidates.toolEvent}
+						tables = []string{"content_sub_cands_tr", "content_sub_cands_te"}
+					}
+					for _, table := range tables {
+						var cached int
+						require.NoError(t, snapshot.tx.QueryRowContext(ctx, "SELECT count(*) FROM "+table).Scan(&cached))
+						require.LessOrEqual(t, cached, tc.cap+1)
+					}
+					for _, filter := range filters {
+						if tc.count > tc.cap {
+							require.Empty(t, filter.sql)
+						} else {
+							require.Contains(t, filter.sql, "+")
+						}
+					}
+					indexed, total, err := exactContentRows(ctx, snapshot.tx, f, candidates, 2)
+					require.NoError(t, err)
+					scanned, scanTotal, err := exactContentRows(ctx, snapshot.tx, f, substringCandidateFilters{}, 2)
+					require.NoError(t, err)
+					require.Equal(t, scanned, indexed)
+					require.Equal(t, scanTotal, total)
 					require.NoError(t, snapshot.Close())
 				}
 			}
@@ -1654,7 +1706,7 @@ SELECT s.id,0,'','stdout','errored',CASE WHEN s.id='local' AND i<=2 THEN 'review
 			snapshot, err := d.BeginMessageSnapshot(ctx)
 			require.NoError(t, err)
 			defer snapshot.Close()
-			candidates, err := d.substringCandidates(ctx, snapshot.tx, f, []string{f.Pattern}, 3)
+			candidates, err := d.substringCandidates(ctx, snapshot.tx, f, []string{f.Pattern}, 3, toolSubstringCandidateLimit)
 			require.NoError(t, err)
 			if f.FailedOnly {
 				require.Empty(t, candidates.toolEvent.sql)
