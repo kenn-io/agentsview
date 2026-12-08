@@ -64,7 +64,7 @@ func (db *DB) prepareActivityUsageWindow(
 // parsed instant that Activity's survivor order needs.
 type activityUsageFact struct {
 	row           activityUsageFactRow
-	tokens        activityReportRowTokens
+	tokens        usageRowTokens
 	reported      sql.NullInt64
 	costStatus    string
 	costSource    string
@@ -171,6 +171,7 @@ func (db *DB) activityReportCachedUsage(
 			survivors++
 		}
 	}
+	rateMemo := newUsageRateMemo(rateResolver)
 	out := make([]activity.UsageRow, 0, survivors)
 	for k, fact := range facts {
 		if !mask[k] {
@@ -178,22 +179,20 @@ func (db *DB) activityReportCachedUsage(
 		}
 		f := fact.row
 		row := activity.UsageRow{SessionID: f.SessionID, SourceSessionID: f.SessionID, UsageSource: f.UsageSource, Model: f.Model, ProviderID: f.ProviderID, ClaudeMessageID: f.ClaudeMessageID, ClaudeRequestID: f.ClaudeRequestID, SourceUUID: f.SourceUUID, UsageDedupKey: f.UsageDedupKey, Timestamp: f.Timestamp, Project: f.Project, Machine: f.Machine, Agent: f.Agent, MessageOrdinal: f.MessageOrdinal, WebSearchRequests: f.WebSearchRequests, InputTokens: fact.tokens.input, OutputTokens: fact.tokens.output, CacheCreationTokens: fact.tokens.cacheCreation, CacheReadTokens: fact.tokens.cacheRead}
-		reported := fact.reported
-		if fact.costSource == CopilotReportedCostSource && reported.Valid {
-			row.SessionCost = &money.Money{Microdollars: reported.Int64}
-			reported = sql.NullInt64{}
-			rateResolver.RecordUnattributedReported()
-		}
-		reported = ReportedCostForPricing(reported, fact.costStatus,
-			catalogPricesAt(rateResolver, row.Model, fact.pricingTS))
-		row.Cost, row.Priced, row.Contributes, err = activityReportRowCost(
-			row.Model, fact.pricingTS, row.ProviderID, reported,
-			fact.requestScoped, fact.tokens, webSearchRequests[k], rateResolver)
+		var reportedCost sql.NullInt64
+		row.SessionCost, reportedCost = extractAuthoritativeSessionCost(fact.costSource, fact.reported, rateResolver)
+		var usedReported bool
+		row.Cost, row.Priced, row.Contributes, usedReported, err = priceUsageRowTokens(
+			row.ProviderID, row.Model, fact.pricingTS,
+			fact.tokens, webSearchRequests[k],
+			fact.requestScoped, reportedCost, fact.costStatus,
+			rateResolver, rateMemo,
+		)
 		if err != nil {
 			return nil, nil, nil, time.Time{}, err
 		}
 		row.CostSource = export.CostSourceComputed
-		if reported.Valid {
+		if usedReported {
 			row.CostSource = export.CostSourceReported
 		}
 		row.SessionID = attribution[k]
@@ -399,7 +398,7 @@ func (scan *activityUsageScan) fact(
 	if !ok {
 		return false, nil
 	}
-	fact.tokens = activityReportRowTokens{
+	fact.tokens = usageRowTokens{
 		input: int(counts[0]), output: int(counts[1]), reasoning: int(counts[2]),
 		cacheCreation: int(counts[3]), cacheCreation1h: int(counts[4]),
 		cacheRead: int(counts[5]),

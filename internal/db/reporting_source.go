@@ -39,6 +39,8 @@ type reportingExportSource struct {
 	cursorEvents        []reportingCursorEventRow
 	cursorPolls         []reportingCursorPollRow
 	pricing             []export.EffectivePricingRow
+	pricingDigest       string
+	rateMemo            *usageRateMemo
 	createdAt           map[string]time.Time
 	projectObservations []export.ProjectIdentityObservation
 	archiveScope        export.IdentityScope
@@ -73,6 +75,8 @@ type reportingDaySource struct {
 	cursorEvents       []reportingCursorEventRow
 	cursorPolls        []reportingCursorPollRow
 	pricing            []export.EffectivePricingRow
+	pricingDigest      string
+	rateMemo           *usageRateMemo
 	createdAt          map[string]time.Time
 	projects           map[string]export.ProjectMapEntry
 	references         map[string]export.ProjectReference
@@ -164,8 +168,13 @@ func (db *DB) loadReportingExportSource(
 	if err != nil {
 		return source, err
 	}
-	usageCandidates, pricing, err := db.loadReportingUsageCandidates(
-		ctx, tx, usageIDs, lowerBound, upperBound,
+	pricing, pricingDigest, err := db.loadExportPricingSnapshot(ctx, tx, "")
+	if err != nil {
+		return source, err
+	}
+	rateMemo := newUsageRateMemo(export.NewPricingResolverWithDigest(pricing, pricingDigest))
+	usageCandidates, err := db.queryActivityReportUsageCandidatesFrom(
+		ctx, tx, usageIDs, lowerBound, upperBound, true,
 	)
 	if err != nil {
 		return source, err
@@ -222,7 +231,7 @@ func (db *DB) loadReportingExportSource(
 		usageCandidates = slices.DeleteFunc(usageCandidates, func(row activityReportUsageCandidate) bool {
 			return reportedIDs[row.scan.sessionID]
 		})
-		rows, _, err := materializeActivityReportUsageCandidates(complete, nil, nil, nil, export.NewPricingResolver(pricing))
+		rows, _, err := materializeActivityReportUsageCandidates(complete, nil, nil, nil, rateMemo.resolver, rateMemo, false)
 		if err != nil {
 			return source, err
 		}
@@ -300,13 +309,9 @@ func (db *DB) loadReportingExportSource(
 	observations := []export.ProjectIdentityObservation{}
 	archiveScope := export.IdentityScope{}
 	if len(labels) > 0 || export.IsJointReportingSchema(schemaVersion) {
-		archiveID, archiveSalt, scopeErr := reportingArchiveScope(ctx, tx)
-		if scopeErr != nil {
-			return source, scopeErr
-		}
-		archiveScope = export.IdentityScope{
-			ArchiveID:   archiveID,
-			ArchiveSalt: archiveSalt,
+		archiveScope, err = loadExportArchiveScope(ctx, tx)
+		if err != nil {
+			return source, err
 		}
 		if schemaVersion == export.ReportingTouchSchemaVersion {
 			observations, err = db.listProjectIdentityObservationsFrom(ctx, tx, nil)
@@ -325,7 +330,7 @@ func (db *DB) loadReportingExportSource(
 	}
 	var references map[string]export.ProjectReference
 	if export.IsJointReportingSchema(schemaVersion) {
-		references, err = db.reportingSessionReferences(ctx, tx, allSessions)
+		references, err = db.reportingSessionReferences(ctx, tx, allSessions, archiveScope)
 		if err != nil {
 			return source, err
 		}
@@ -347,6 +352,8 @@ func (db *DB) loadReportingExportSource(
 	source.usageCandidates = usageCandidates
 	source.standaloneUsage = standaloneUsage
 	source.pricing = pricing
+	source.pricingDigest = pricingDigest
+	source.rateMemo = rateMemo
 	source.createdAt = createdAt
 	source.projectObservations = observations
 	source.archiveScope = archiveScope
@@ -455,6 +462,8 @@ func (src reportingExportSource) forDate(
 		cursorEvents:       filterReportingRows(src.cursorEvents, func(row *reportingCursorEventRow) bool { return !row.at.Before(date) && row.at.Before(end) }),
 		cursorPolls:        filterReportingRows(src.cursorPolls, func(row *reportingCursorPollRow) bool { return !row.at.Before(date) && row.at.Before(end) }),
 		pricing:            src.pricing,
+		pricingDigest:      src.pricingDigest,
+		rateMemo:           src.rateMemo,
 		createdAt:          createdAt,
 		projects:           projects,
 		references:         references,
@@ -488,21 +497,6 @@ func filterReportingRows[T any](rows []T, keep func(*T) bool) []T {
 func reportingRangeStringBounds(start, end time.Time) (string, string) {
 	const layout = "2006-01-02T15:04:05"
 	return start.UTC().Format(layout), end.UTC().Format(layout)
-}
-
-func (db *DB) loadReportingUsageCandidates(
-	ctx context.Context,
-	source sessionExportQuerier,
-	ids []string,
-	lowerBound, upperBound string,
-) ([]activityReportUsageCandidate, []export.EffectivePricingRow, error) {
-	candidates, pricing, _, err := db.loadActivityReportUsageCandidatesFrom(
-		ctx, source, ids, lowerBound, upperBound, true,
-	)
-	if err != nil {
-		return nil, nil, err
-	}
-	return candidates, pricing, nil
 }
 
 func reportingCreatedAtFrom(
@@ -706,25 +700,6 @@ func reportingTerminalTimestampsFrom(
 		return nil
 	})
 	return out, err
-}
-
-func reportingArchiveScope(
-	ctx context.Context,
-	q sessionExportQuerier,
-) (string, string, error) {
-	archiveID, err := sessionExportMetadataValue(
-		ctx, q, archiveMetadataArchiveIDKey, ErrArchiveIDMissing, "archive id",
-	)
-	if err != nil {
-		return "", "", err
-	}
-	archiveSalt, err := sessionExportMetadataValue(
-		ctx, q, archiveMetadataArchiveSaltKey, ErrArchiveSaltMissing, "archive salt",
-	)
-	if err != nil {
-		return "", "", err
-	}
-	return archiveID, archiveSalt, nil
 }
 
 func (src reportingExportSource) observerStats() reportingSourceLoadStats {

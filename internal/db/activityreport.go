@@ -441,31 +441,33 @@ func (db *DB) GetSessionUsageRows(
 			cacheCrTok, cacheRdTok,
 			scanRowWebSearchRequests(o.scan))
 	}
+	rateMemo := newUsageRateMemo(rateResolver)
 	return activity.SelectSessionUsageRows(ctx, snapshotRows, func(i int, webSearches int) (activity.UsagePrice, error) {
-		o := rowsAcc[i]
-		r := o.scan
-		costRow := r
-		var sessionCost *money.Money
-		if r.costSource == CopilotReportedCostSource && r.cost.Valid {
-			v := money.Money{Microdollars: r.cost.Int64}
-			sessionCost = &v
-			costRow.cost = sql.NullInt64{}
-			rateResolver.RecordUnattributedReported()
-		}
-		costRow.cost = ReportedCostForPricing(costRow.cost, costRow.costStatus,
-			catalogPricesAt(rateResolver, costRow.model, costRow.pricingTS))
-		cost, priced, contributes, priceErr := sessionRowCostWithWebSearchRequests(
-			costRow, webSearches, rateResolver)
+		r := rowsAcc[i].scan
+		sessionCost, cost := extractAuthoritativeSessionCost(r.costSource, r.cost, rateResolver)
+		tokens := extractUsageRowTokens(
+			r.usageSource, r.tokenUsage(),
+			r.inputTokens, r.outputTokens,
+			r.cacheCreationInputTokens, r.cacheReadInputTokens, r.reasoningTokens,
+		)
+		rowCost, priced, contributes, reported, priceErr := priceUsageRowTokens(
+			r.providerID, r.model, r.pricingTS,
+			tokens, webSearches,
+			UsageRowIsRequestScoped(r.usageSource, r.messageOrdinal),
+			cost, r.costStatus, rateResolver, rateMemo,
+		)
 		if priceErr != nil {
 			return activity.UsagePrice{}, priceErr
 		}
 		costSource := export.CostSourceComputed
-		if costRow.cost.Valid {
+		usedReported := sql.NullInt64{}
+		if reported {
 			costSource = export.CostSourceReported
+			usedReported = sql.NullInt64{Int64: rowCost.Microdollars, Valid: true}
 		}
-		recorded, _ := RecordedRowCost(r.cost, r.costStatus, costRow.cost)
+		recorded, _ := RecordedRowCost(r.cost, r.costStatus, usedReported)
 		return activity.UsagePrice{
-			Cost: cost, CostSource: costSource, SessionCost: sessionCost,
+			Cost: rowCost, CostSource: costSource, SessionCost: sessionCost,
 			RecordedCost: recorded, Priced: priced, Contributes: contributes,
 		}, nil
 	})
@@ -1161,7 +1163,7 @@ func (db *DB) activityReportUsageFrom(
 		return nil, nil, nil, err
 	}
 	rows, pricing, err := materializeActivityReportUsageCandidates(
-		candidates, mask, attribution, webSearchRequests, rateResolver,
+		candidates, mask, attribution, webSearchRequests, rateResolver, nil, true,
 	)
 	return rows, pricing, read, err
 }
@@ -1220,11 +1222,11 @@ func (db *DB) loadActivityReportUsageCandidatesFrom(
 	lowerBound, upperBound string,
 	restrictToIDs bool,
 ) ([]activityReportUsageCandidate, []export.EffectivePricingRow, *export.PricingResolver, error) {
-	pricing, err := db.loadPricingMapFrom(ctx, source)
+	pricing, digest, err := db.loadExportPricingSnapshot(ctx, source, "")
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("loading pricing: %w", err)
+		return nil, nil, nil, err
 	}
-	rateResolver := export.NewPricingResolver(pricing)
+	rateResolver := export.NewPricingResolverWithDigest(pricing, digest)
 	candidates, err := db.queryActivityReportUsageCandidatesFrom(ctx, source, ids, lowerBound, upperBound, restrictToIDs)
 	return candidates, pricing, rateResolver, err
 }
@@ -1371,6 +1373,8 @@ func materializeActivityReportUsageCandidates(
 	attribution []string,
 	webSearchRequests []int,
 	rateResolver *export.PricingResolver,
+	rateMemo *usageRateMemo,
+	buildPricingBlock bool,
 ) ([]activity.UsageRow, *export.PricingBlock, error) {
 	survivors := len(candidates)
 	if mask != nil {
@@ -1381,46 +1385,51 @@ func materializeActivityReportUsageCandidates(
 			}
 		}
 	}
+	if rateMemo == nil && survivors > 1 {
+		rateMemo = newUsageRateMemo(rateResolver)
+	}
 	out := make([]activity.UsageRow, 0, survivors)
 	for i := range candidates {
 		if mask != nil && !mask[i] {
 			continue
 		}
 		candidate := &candidates[i]
-		inputTok, outputTok, cacheCrTok, cacheRdTok, _ := dailyUsageRowTokens(candidate.scan)
-		costRow := candidate.scan
-		var sessionCost *money.Money
-		if candidate.scan.costSource == CopilotReportedCostSource &&
-			candidate.scan.cost.Valid {
-			v := money.Money{Microdollars: candidate.scan.cost.Int64}
-			sessionCost = &v
-			costRow.cost = sql.NullInt64{}
-			rateResolver.RecordUnattributedReported()
+		r := &candidate.scan
+		sessionCost, reportedCost := extractAuthoritativeSessionCost(r.costSource, r.cost, rateResolver)
+		var parsed usagefacts.ParsedTokenUsage
+		if r.usageSource == "message" {
+			parsed = usagefacts.ParseTokenUsage(r.tokenJSON)
 		}
-		costRow.cost = ReportedCostForPricing(costRow.cost, costRow.costStatus,
-			catalogPricesAt(rateResolver, costRow.model, costRow.pricingTS))
-		webSearches := usageRowWebSearchRequests(
-			candidate.scan.usageSource, candidate.scan.tokenJSON)
+		tokens := extractUsageRowTokens(
+			r.usageSource, parsed,
+			r.inputTokens, r.outputTokens,
+			r.cacheCreationInputTokens, r.cacheReadInputTokens, r.reasoningTokens,
+		)
+		webSearches := usageRowWebSearchRequests(r.usageSource, r.tokenJSON)
 		if webSearchRequests != nil {
 			webSearches = webSearchRequests[i]
 		}
-		cost, priced, contributes, priceErr := sqliteActivityReportRowStatusWithWebSearchRequests(
-			costRow, webSearches, rateResolver)
+		cost, priced, contributes, reported, priceErr := priceUsageRowTokens(
+			r.providerID, r.model, r.pricingTS,
+			tokens, webSearches,
+			UsageRowIsRequestScoped(r.usageSource, r.messageOrdinal),
+			reportedCost, r.costStatus, rateResolver, rateMemo,
+		)
 		if priceErr != nil {
 			return nil, nil, priceErr
 		}
 		costSource := export.CostSourceComputed
-		if costRow.cost.Valid {
+		if reported {
 			costSource = export.CostSourceReported
 		}
 		row := candidate.usageRow()
 		if attribution != nil {
 			row.SessionID = attribution[i]
 		}
-		row.InputTokens = inputTok
-		row.OutputTokens = outputTok
-		row.CacheCreationTokens = cacheCrTok
-		row.CacheReadTokens = cacheRdTok
+		row.InputTokens = tokens.input
+		row.OutputTokens = tokens.output
+		row.CacheCreationTokens = tokens.cacheCreation
+		row.CacheReadTokens = tokens.cacheRead
 		row.WebSearchRequests = webSearches
 		row.Cost = cost
 		row.CostSource = costSource
@@ -1428,6 +1437,9 @@ func materializeActivityReportUsageCandidates(
 		row.Priced = priced
 		row.Contributes = contributes
 		out = append(out, row)
+	}
+	if !buildPricingBlock {
+		return out, nil, nil
 	}
 	block, err := rateResolver.BuildBlock()
 	if err != nil {
@@ -1480,92 +1492,20 @@ func compareNullInt64(a, b sql.NullInt64) int {
 func sqliteActivityReportRowStatus(
 	r dailyUsageScanRow, pricing *export.PricingResolver,
 ) (cost money.Money, priced, contributes bool, err error) {
-	return sqliteActivityReportRowStatusWithWebSearchRequests(
-		r, dailyUsageRowWebSearchRequests(r), pricing)
-}
-
-func sqliteActivityReportRowStatusWithWebSearchRequests(
-	r dailyUsageScanRow, webSearches int, pricing *export.PricingResolver,
-) (cost money.Money, priced, contributes bool, err error) {
-	var tokens activityReportRowTokens
-	tokens.reasoning = r.reasoningTokens
+	var parsed usagefacts.ParsedTokenUsage
 	if r.usageSource == "message" {
-		parsed := usagefacts.ParseTokenUsage(r.tokenJSON)
-		tokens.input, tokens.output, tokens.cacheCreation, tokens.cacheRead, tokens.reasoning = clampedUsageTokenCountersWithReasoning(parsed)
-		tokens.cacheCreation1h = clampedCacheCreation1hTokens(parsed)
-	} else {
-		tokens.input, tokens.output, tokens.cacheCreation, tokens.cacheRead = UsageEventRowTokens(
-			r.usageSource,
-			r.inputTokens, r.outputTokens,
-			r.cacheCreationInputTokens, r.cacheReadInputTokens)
+		parsed = usagefacts.ParseTokenUsage(r.tokenJSON)
 	}
-	return activityReportRowCost(
-		r.model, r.pricingTS, r.providerID, r.cost,
+	tokens := extractUsageRowTokens(
+		r.usageSource, parsed,
+		r.inputTokens, r.outputTokens,
+		r.cacheCreationInputTokens, r.cacheReadInputTokens, r.reasoningTokens,
+	)
+	cost, priced, contributes, _, err = priceUsageRowTokens(
+		r.providerID, r.model, r.pricingTS,
+		tokens, dailyUsageRowWebSearchRequests(r),
 		UsageRowIsRequestScoped(r.usageSource, r.messageOrdinal),
-		tokens, webSearches, pricing)
-}
-
-// activityReportRowTokens holds one usage row's normalized token counters.
-type activityReportRowTokens struct {
-	input, output, reasoning, cacheCreation, cacheCreation1h, cacheRead int
-}
-
-// activityReportRowCost prices one Activity usage row from its normalized
-// tokens, recording the lookup it used.
-func activityReportRowCost(
-	model, pricingTS, providerID string, reported sql.NullInt64,
-	requestScoped bool, tokens activityReportRowTokens, webSearches int,
-	pricing *export.PricingResolver,
-) (cost money.Money, priced, contributes bool, err error) {
-	pricedModel, lookup := pricing.ResolveAt(
-		model, usageLookupModel(model, pricingTS),
-		usagePricingTimestamp(pricingTS),
+		r.cost, r.costStatus, pricing, nil,
 	)
-	inTok, outTok, reasoningTok := tokens.input, tokens.output, tokens.reasoning
-	crTok, cr1hTok, rdTok := tokens.cacheCreation, tokens.cacheCreation1h, tokens.cacheRead
-	if reported.Valid {
-		pricing.RecordResolvedReported(model, pricedModel, lookup)
-		return money.Money{Microdollars: reported.Int64}, true, true, nil
-	}
-	if inTok == 0 && outTok == 0 && reasoningTok == 0 &&
-		crTok == 0 && rdTok == 0 && webSearches == 0 {
-		return money.Money{}, true, false, nil
-	}
-	if !lookup.OK {
-		pricing.RecordResolvedComputed(model, pricedModel, lookup)
-		fee, feeErr := export.WebSearchFee(webSearches)
-		if feeErr != nil {
-			return money.Money{}, false, false, feeErr
-		}
-		return fee, false, true, nil
-	}
-	pricedModel, lookup, err = pricing.ResolveBilledAt(
-		providerID, model, usageLookupModel(model, pricingTS),
-		usagePricingTimestamp(pricingTS))
-	if err != nil {
-		return money.Money{}, false, false, err
-	}
-	cost, err = lookup.Rates.CostForTokensScoped(
-		requestScoped,
-		inTok, outTok, reasoningTok, crTok, cr1hTok, rdTok)
-	if err != nil {
-		return money.Money{}, false, false,
-			fmt.Errorf("pricing activity usage for model %q: %w", model, err)
-	}
-	cost, err = export.AddWebSearchFee(cost, webSearches)
-	if err != nil {
-		return money.Money{}, false, false,
-			fmt.Errorf("pricing activity usage for model %q: %w", model, err)
-	}
-	RecordComputedUsagePricing(
-		pricing,
-		model,
-		pricedModel,
-		lookup,
-		requestScoped,
-		inTok,
-		crTok,
-		rdTok,
-	)
-	return cost, true, true, nil
+	return cost, priced, contributes, err
 }

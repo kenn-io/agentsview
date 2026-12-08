@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
+	"go.kenn.io/agentsview/internal/usagefacts"
 )
 
 const (
@@ -406,6 +407,39 @@ func findSessionExportDirtyClaudePeers(
 	return SortedKeys(peerSet), nil
 }
 
+// loadExportPricingSnapshot returns the effective pricing catalog and digest
+// for an export read, reusing DB.snapshotPricing when q is a transaction on a
+// database with an established database_id.
+func (db *DB) loadExportPricingSnapshot(
+	ctx context.Context, q sessionExportQuerier, databaseID string,
+) ([]export.EffectivePricingRow, string, error) {
+	if tx, ok := q.(*sql.Tx); ok {
+		if databaseID == "" {
+			if id, err := sessionExportMetadataValue(
+				ctx, tx, archiveMetadataDatabaseIDKey, ErrDatabaseIDMissing, "database id",
+			); err == nil {
+				databaseID = id
+			}
+		}
+		if databaseID != "" {
+			rows, digest, err := db.snapshotPricing(ctx, tx, databaseID)
+			if err != nil {
+				return nil, "", fmt.Errorf("loading pricing: %w", err)
+			}
+			return rows, digest, nil
+		}
+	}
+	rows, err := db.loadPricingMapFrom(ctx, q)
+	if err != nil {
+		return nil, "", fmt.Errorf("loading pricing: %w", err)
+	}
+	digest, err := export.EffectivePricingDigest(rows)
+	if err != nil {
+		return nil, "", fmt.Errorf("loading pricing: %w", err)
+	}
+	return rows, digest, nil
+}
+
 func (db *DB) attachSessionExportUsageWithCache(
 	ctx context.Context, q sessionExportQuerier, rows []SessionSummaryRow,
 	txCache *sessionExportTxCache,
@@ -420,16 +454,13 @@ func (db *DB) attachSessionExportUsageWithCache(
 		pricingRows = txCache.pricingRows
 		pricingDigest = txCache.pricingDigest
 	} else {
-		if tx, ok := q.(*sql.Tx); ok && txCache != nil && txCache.databaseID != "" {
-			pricingRows, pricingDigest, err = db.snapshotPricing(ctx, tx, txCache.databaseID)
-		} else {
-			pricingRows, err = db.loadPricingMapFrom(ctx, q)
-			if err == nil {
-				pricingDigest, err = export.EffectivePricingDigest(pricingRows)
-			}
+		var dbID string
+		if txCache != nil {
+			dbID = txCache.identity.databaseID
 		}
+		pricingRows, pricingDigest, err = db.loadExportPricingSnapshot(ctx, q, dbID)
 		if err != nil {
-			return nil, fmt.Errorf("loading pricing: %w", err)
+			return nil, err
 		}
 		if txCache != nil {
 			txCache.pricingRows = pricingRows
@@ -438,23 +469,23 @@ func (db *DB) attachSessionExportUsageWithCache(
 		}
 	}
 	resolver := export.NewPricingResolverWithDigest(pricingRows, pricingDigest)
-	var rateMemo *sessionExportRateMemo
+	var rateMemo *usageRateMemo
 	if txCache != nil {
 		if txCache.rateMemo == nil {
-			txCache.rateMemo = newSessionExportRateMemo(resolver)
+			txCache.rateMemo = newUsageRateMemo(resolver)
 		}
 		rateMemo = txCache.rateMemo
 	} else {
-		rateMemo = newSessionExportRateMemo(resolver)
+		rateMemo = newUsageRateMemo(resolver)
 	}
 
 	var usageCache *sessionExportUsageCache
 	if txCache != nil {
 		if !txCache.usageCacheTried {
 			txCache.usageCacheTried = true
-			if tx, ok := q.(*sql.Tx); ok && txCache.databaseID != "" {
+			if tx, ok := q.(*sql.Tx); ok && txCache.identity.databaseID != "" {
 				txCache.usageCache = db.openSessionExportUsageCache(
-					ctx, tx, txCache.databaseID, pricingRows, pricingDigest,
+					ctx, tx, txCache.identity.databaseID, pricingRows, pricingDigest,
 				)
 			}
 		}
@@ -485,7 +516,7 @@ func (db *DB) attachSessionExportUsageWithCache(
 				rows[i].ModelUsage = nil
 			}
 			resolver = export.NewPricingResolverWithDigest(pricingRows, pricingDigest)
-			rateMemo = newSessionExportRateMemo(resolver)
+			rateMemo = newUsageRateMemo(resolver)
 			txCache.close()
 			if txCache != nil {
 				txCache.rateMemo = rateMemo
@@ -526,7 +557,7 @@ func attachSessionExportRawUsageBatched(
 	rows []SessionSummaryRow,
 	remaining []string,
 	resolver *export.PricingResolver,
-	rateMemo *sessionExportRateMemo,
+	rateMemo *usageRateMemo,
 ) error {
 	rowIdxByID := make(map[string]int, len(rows))
 	for i := range rows {
@@ -995,7 +1026,7 @@ func (c *sessionExportUsageCache) fillSessionExportUsage(
 	rows []SessionSummaryRow,
 	preloaded *sessionExportBulkUsageCache,
 	resolver *export.PricingResolver,
-	rateMemo *sessionExportRateMemo,
+	rateMemo *usageRateMemo,
 ) ([]string, error) {
 	bulk := preloaded
 	if bulk == nil {
@@ -1092,7 +1123,7 @@ type sessionExportRollupRateKey struct {
 
 func resolveSessionExportRollupRate(
 	r *sessionExportDailyRollupRow,
-	rateMemo *sessionExportRateMemo,
+	rateMemo *usageRateMemo,
 	rollupRates map[sessionExportRollupRateKey]export.UsageRate,
 	rateTimestamps map[sessionExportRollupRateKey]string,
 ) (export.UsageRate, error) {
@@ -1122,7 +1153,7 @@ func resolveSessionExportRollupRate(
 func applySessionDailyRollupRows(
 	sessionRows []sessionExportDailyRollupRow,
 	resolver *export.PricingResolver,
-	rateMemo *sessionExportRateMemo,
+	rateMemo *usageRateMemo,
 	rollupRates map[sessionExportRollupRateKey]export.UsageRate,
 	rateTimestamps map[sessionExportRollupRateKey]string,
 ) (*SessionModelUsage, error) {
@@ -1333,49 +1364,91 @@ func applySessionDailyRollupRows(
 	}, nil
 }
 
-// sessionExportRateMemo caches resolved catalog and billed rates across usage
-// rows within one export page or transaction using PricingResolver.PriceChanges
-// intervals so timestamp-dependent GenAI and Kimi rules remain exact.
-type sessionExportRateMemo struct {
+// usageRowTokens holds one usage row's normalized token counters.
+type usageRowTokens struct {
+	input, output, reasoning, cacheCreation, cacheCreation1h, cacheRead int
+}
+
+func extractUsageRowTokens(
+	usageSource string,
+	parsed usagefacts.ParsedTokenUsage,
+	input, output, cacheCreation, cacheRead, reasoning int,
+) usageRowTokens {
+	if usageSource == "message" {
+		var t usageRowTokens
+		t.input, t.output, t.cacheCreation, t.cacheRead, t.reasoning = clampedUsageTokenCountersWithReasoning(parsed)
+		t.cacheCreation1h = clampedCacheCreation1hTokens(parsed)
+		return t
+	}
+	inTok, outTok, crTok, rdTok := UsageEventRowTokens(
+		usageSource, input, output, cacheCreation, cacheRead,
+	)
+	return usageRowTokens{
+		input:         inTok,
+		output:        outTok,
+		reasoning:     reasoning,
+		cacheCreation: crTok,
+		cacheRead:     rdTok,
+	}
+}
+
+// extractAuthoritativeSessionCost extracts a Copilot-reported whole-session
+// cost so callers allocate it across rows instead of treating it as a single
+// row's reported cost.
+func extractAuthoritativeSessionCost(
+	costSource string, cost sql.NullInt64, resolver *export.PricingResolver,
+) (*money.Money, sql.NullInt64) {
+	if costSource != CopilotReportedCostSource || !cost.Valid {
+		return nil, cost
+	}
+	if resolver != nil {
+		resolver.RecordUnattributedReported()
+	}
+	return &money.Money{Microdollars: cost.Int64}, sql.NullInt64{}
+}
+
+// usageRateMemo caches resolved catalog and billed rates across usage rows
+// using PricingResolver.PriceChanges intervals so timestamp-dependent GenAI
+// and Kimi rules remain exact.
+type usageRateMemo struct {
 	resolver   *export.PricingResolver
 	hasChanges bool
 	changes    []time.Time
 	minBound   time.Time
 	maxBound   time.Time
-	byInterval map[sessionExportRateKey]export.UsageRate
-	byRawTS    map[sessionExportRawRateKey]export.UsageRate
+	byInterval map[usageRateKey]export.UsageRate
+	byRawTS    map[usageRawRateKey]export.UsageRate
 }
 
-type sessionExportRateKey struct {
+type usageRateKey struct {
 	providerID string
 	model      string
 	interval   int
 }
 
-type sessionExportRawRateKey struct {
+type usageRawRateKey struct {
 	providerID string
 	model      string
 	pricingTS  string
 }
 
-func newSessionExportRateMemo(resolver *export.PricingResolver) *sessionExportRateMemo {
-	return &sessionExportRateMemo{
-		resolver:   resolver,
-		byInterval: make(map[sessionExportRateKey]export.UsageRate, 32),
-		byRawTS:    make(map[sessionExportRawRateKey]export.UsageRate, 32),
-	}
+func newUsageRateMemo(resolver *export.PricingResolver) *usageRateMemo {
+	return &usageRateMemo{resolver: resolver}
 }
 
-func (m *sessionExportRateMemo) resolve(
+func (m *usageRateMemo) resolve(
 	providerID, model, pricingTS string,
 ) (export.UsageRate, error) {
 	ts := usagePricingTimestamp(pricingTS)
 	if ts.IsZero() {
-		k := sessionExportRateKey{providerID: providerID, model: model, interval: -1}
+		k := usageRateKey{providerID: providerID, model: model, interval: -1}
 		if rate, ok := m.byInterval[k]; ok {
 			return rate, rate.BilledErr
 		}
 		rate := m.resolver.UsageRateAt(providerID, model, time.Time{})
+		if m.byInterval == nil {
+			m.byInterval = make(map[usageRateKey]export.UsageRate, 8)
+		}
 		m.byInterval[k] = rate
 		return rate, rate.BilledErr
 	}
@@ -1411,33 +1484,46 @@ func (m *sessionExportRateMemo) resolve(
 		idx := sort.Search(len(m.changes), func(i int) bool {
 			return ts.Before(m.changes[i])
 		})
-		k := sessionExportRateKey{providerID: providerID, model: model, interval: idx}
+		k := usageRateKey{providerID: providerID, model: model, interval: idx}
 		if rate, ok := m.byInterval[k]; ok {
 			return rate, rate.BilledErr
 		}
 		rate := m.resolver.UsageRateAt(providerID, model, ts)
+		if m.byInterval == nil {
+			m.byInterval = make(map[usageRateKey]export.UsageRate, 8)
+		}
 		m.byInterval[k] = rate
 		return rate, rate.BilledErr
 	}
-	rk := sessionExportRawRateKey{providerID: providerID, model: model, pricingTS: pricingTS}
+	rk := usageRawRateKey{providerID: providerID, model: model, pricingTS: pricingTS}
 	if rate, ok := m.byRawTS[rk]; ok {
 		return rate, rate.BilledErr
 	}
 	rate := m.resolver.UsageRateAt(providerID, model, ts)
+	if m.byRawTS == nil {
+		m.byRawTS = make(map[usageRawRateKey]export.UsageRate, 8)
+	}
 	m.byRawTS[rk] = rate
 	return rate, rate.BilledErr
 }
 
-// priceSessionExportTokens mirrors sessionRowCostWithWebSearchRequests using a
-// shared rate memo so repeated rows do not re-run catalog/GenAI resolution.
-func priceSessionExportTokens(
+// priceUsageRowTokens prices one usage row from its normalized tokens,
+// applying ReportedCostForPricing, web-search fees, and pricing provenance.
+// When rateMemo is non-nil, repeated rows share interval-memoized rate lookups.
+func priceUsageRowTokens(
 	providerID, model, pricingTS string,
-	inTok, outTok, reasoningTok, crTok, cr1hTok, rdTok, webSearches int,
+	tokens usageRowTokens, webSearches int,
 	requestScoped bool,
 	reportedCost sql.NullInt64, costStatus string,
-	resolver *export.PricingResolver, rateMemo *sessionExportRateMemo,
+	resolver *export.PricingResolver, rateMemo *usageRateMemo,
 ) (cost money.Money, priced, contributes, reported bool, err error) {
-	rate, err := rateMemo.resolve(providerID, model, pricingTS)
+	var rate export.UsageRate
+	if rateMemo != nil {
+		rate, err = rateMemo.resolve(providerID, model, pricingTS)
+	} else {
+		rate = resolver.UsageRateAt(providerID, model, usagePricingTimestamp(pricingTS))
+		err = rate.BilledErr
+	}
 	if reportedCost.Valid {
 		reportedCost = ReportedCostForPricing(reportedCost, costStatus, func() bool {
 			return rate.Catalog.OK
@@ -1448,7 +1534,8 @@ func priceSessionExportTokens(
 		return money.Money{Microdollars: reportedCost.Int64}, true, true, true, nil
 	}
 	if !activity.UsageDataContributes(
-		false, inTok, outTok, reasoningTok, crTok, rdTok, webSearches,
+		false, tokens.input, tokens.output, tokens.reasoning,
+		tokens.cacheCreation, tokens.cacheRead, webSearches,
 	) {
 		return money.Money{}, true, false, false, nil
 	}
@@ -1465,16 +1552,17 @@ func priceSessionExportTokens(
 	}
 	cost, err = rate.Billed.Rates.CostForTokensScoped(
 		requestScoped,
-		inTok, outTok, reasoningTok, crTok, cr1hTok, rdTok,
+		tokens.input, tokens.output, tokens.reasoning,
+		tokens.cacheCreation, tokens.cacheCreation1h, tokens.cacheRead,
 	)
 	if err != nil {
 		return money.Money{}, false, false, false,
-			fmt.Errorf("pricing session usage for model %q: %w", model, err)
+			fmt.Errorf("pricing usage for model %q: %w", model, err)
 	}
 	cost, err = export.AddWebSearchFee(cost, webSearches)
 	if err != nil {
 		return money.Money{}, false, false, false,
-			fmt.Errorf("pricing session usage for model %q: %w", model, err)
+			fmt.Errorf("pricing usage for model %q: %w", model, err)
 	}
 	RecordComputedUsagePricing(
 		resolver,
@@ -1482,9 +1570,9 @@ func priceSessionExportTokens(
 		rate.BilledModel,
 		rate.Billed,
 		requestScoped,
-		inTok,
-		crTok,
-		rdTok,
+		tokens.input,
+		tokens.cacheCreation,
+		tokens.cacheRead,
 	)
 	return cost, true, true, false, nil
 }

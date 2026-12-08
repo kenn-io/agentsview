@@ -1701,6 +1701,119 @@ func (db *DB) ListSessionProjectIdentitySnapshotsByID(
 	return db.listSessionProjectIdentitySnapshots(ctx, sessionIDs)
 }
 
+type exportArchiveIdentity struct {
+	databaseID string
+	scope      export.IdentityScope
+}
+
+func loadExportArchiveScope(
+	ctx context.Context, q sessionExportQuerier,
+) (export.IdentityScope, error) {
+	archiveID, err := sessionExportMetadataValue(
+		ctx, q, archiveMetadataArchiveIDKey, ErrArchiveIDMissing, "archive id",
+	)
+	if err != nil {
+		return export.IdentityScope{}, err
+	}
+	archiveSalt, err := sessionExportMetadataValue(
+		ctx, q, archiveMetadataArchiveSaltKey, ErrArchiveSaltMissing, "archive salt",
+	)
+	if err != nil {
+		return export.IdentityScope{}, err
+	}
+	archiveSalt, err = validateArchiveSalt(archiveSalt)
+	if err != nil {
+		return export.IdentityScope{}, err
+	}
+	return export.IdentityScope{ArchiveID: archiveID, ArchiveSalt: archiveSalt}, nil
+}
+
+func loadExportArchiveIdentity(
+	ctx context.Context, q sessionExportQuerier,
+) (exportArchiveIdentity, error) {
+	databaseID, err := sessionExportMetadataValue(
+		ctx, q, archiveMetadataDatabaseIDKey, ErrDatabaseIDMissing, "database id",
+	)
+	if err != nil {
+		return exportArchiveIdentity{}, err
+	}
+	scope, err := loadExportArchiveScope(ctx, q)
+	if err != nil {
+		return exportArchiveIdentity{}, err
+	}
+	return exportArchiveIdentity{databaseID: databaseID, scope: scope}, nil
+}
+
+func resolveExportProjectRef(
+	obs export.ProjectIdentityObservation,
+	scope export.IdentityScope,
+	memo map[export.ProjectIdentityObservation]export.ProjectReference,
+) export.ProjectReference {
+	key := obs
+	key.SessionID = ""
+	if memo != nil {
+		if ref, ok := memo[key]; ok {
+			return ref
+		}
+	}
+	ref := export.ResolveProjectReferenceFromObservation(obs, scope)
+	if memo != nil {
+		memo[key] = ref
+	}
+	return ref
+}
+
+// loadExportProjectReferences loads session_project_identity_snapshots in
+// bounded chunks using only the columns needed by ResolveProjectReferenceFromObservation
+// and resolves each row through memo. Sessions without a snapshot are omitted.
+func loadExportProjectReferences(
+	ctx context.Context,
+	q sessionExportQuerier,
+	sessionIDs []string,
+	scope export.IdentityScope,
+	memo map[export.ProjectIdentityObservation]export.ProjectReference,
+) (map[string]export.ProjectReference, error) {
+	out := make(map[string]export.ProjectReference, len(sessionIDs))
+	if len(sessionIDs) == 0 {
+		return out, nil
+	}
+	if memo == nil {
+		memo = make(map[export.ProjectIdentityObservation]export.ProjectReference, 64)
+	}
+	err := queryChunked(sessionIDs, func(chunk []string) error {
+		placeholders, args := InPlaceholders(chunk)
+		rows, err := q.QueryContext(ctx, `
+			SELECT session_id, project, machine, root_path, git_remote,
+				git_remote_name, repository_path, worktree_name,
+				worktree_root_path, worktree_relationship, checkout_state,
+				git_branch, remote_resolution
+			FROM session_project_identity_snapshots
+			WHERE session_id IN `+placeholders, args...)
+		if err != nil {
+			return fmt.Errorf("listing session project identity snapshots: %w", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var obs export.ProjectIdentityObservation
+			if err := rows.Scan(
+				&obs.SessionID, &obs.Project, &obs.Machine, &obs.RootPath,
+				&obs.GitRemote, &obs.GitRemoteName, &obs.RepositoryPath,
+				&obs.WorktreeName, &obs.WorktreeRootPath,
+				&obs.WorktreeRelationship, &obs.CheckoutState, &obs.GitBranch,
+				&obs.RemoteResolution,
+			); err != nil {
+				return fmt.Errorf("scanning session project identity snapshot: %w", err)
+			}
+			out[obs.SessionID] = resolveExportProjectRef(obs, scope, memo)
+		}
+		if err := rows.Err(); err != nil {
+			return fmt.Errorf("iterating session project identity snapshots: %w", err)
+		}
+		return nil
+	})
+	return out, err
+}
+
 func (db *DB) listSessionProjectIdentitySnapshotsFrom(
 	ctx context.Context,
 	q sessionExportQuerier,

@@ -520,20 +520,17 @@ func (db *DB) attachConversationMetadata(ctx context.Context, tx *sql.Tx, archiv
 	if len(ids) == 0 {
 		return nil
 	}
-	snapshots, err := db.listSessionProjectIdentitySnapshotsFrom(ctx, tx, ids)
-	if err != nil {
-		return err
-	}
 	if mode == "visible" {
 		if err := attachConversationSessions(ctx, tx, archiveID, changes, fields); err != nil {
 			return err
 		}
 	}
-	salt, err := sessionExportMetadataValue(ctx, tx, archiveMetadataArchiveSaltKey, ErrArchiveSaltMissing, "archive salt")
+	scope, err := loadExportArchiveScope(ctx, tx)
 	if err != nil {
 		return err
 	}
-	salt, err = validateArchiveSalt(salt)
+	memo := make(map[export.ProjectIdentityObservation]export.ProjectReference, 32)
+	refs, err := loadExportProjectReferences(ctx, tx, ids, scope, memo)
 	if err != nil {
 		return err
 	}
@@ -541,14 +538,16 @@ func (db *DB) attachConversationMetadata(ctx context.Context, tx *sql.Tx, archiv
 		if changes[i].Deleted {
 			continue
 		}
-		obs, ok := snapshots[changes[i].SessionID]
+		ref, ok := refs[changes[i].SessionID]
 		if !ok {
+			var obs export.ProjectIdentityObservation
 			if err := tx.QueryRowContext(ctx, `SELECT project, machine FROM sessions WHERE id = ?`, changes[i].SessionID).Scan(&obs.Project, &obs.Machine); err != nil {
 				return err
 			}
-			snapshots[changes[i].SessionID] = obs
+			ref = resolveExportProjectRef(obs, scope, memo)
+			refs[changes[i].SessionID] = ref
 		}
-		changes[i].Project = export.ResolveProjectReferenceFromObservation(obs, export.IdentityScope{ArchiveID: archiveID, ArchiveSalt: salt})
+		changes[i].Project = ref
 	}
 	return nil
 }
