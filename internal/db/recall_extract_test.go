@@ -792,7 +792,7 @@ func TestCommitExtractedUnitRefusesDriftAndIneligibility(t *testing.T) {
 	require.NoError(t, err)
 	_, err = d.CommitExtractedUnit(ctx, commit)
 	require.ErrorIs(t, err, ErrExtractSessionDrifted)
-	assert.ErrorContains(t, err, "excluded by the project filter")
+	require.ErrorContains(t, err, "excluded by the project filter")
 	entry, err = d.GetRecallEntry(ctx, "e-1")
 	require.NoError(t, err)
 	assert.Nil(t, entry)

@@ -1880,13 +1880,13 @@ func TestManagerRechecksProjectDuringModelRecovery(t *testing.T) {
 				"short request", strings.Repeat("synthetic action ", 16),
 			), nil)
 			respond := alwaysEntries(t, "synthetic fact")
+			var move db.SessionProjectAssignment
+			var moveErr error
 			server, calls := modelServer(t, func(text string, call int) (int, string) {
 				if call == tc.moveAt {
 					// Commit the reassignment before the original request or
 					// first split half completes, without changing the filter.
-					move, err := d.AssignSessionProject(ctx, sessionID, "scratch")
-					assert.NoError(t, err)
-					assert.Equal(t, "scratch", move.Project)
+					move, moveErr = d.AssignSessionProject(ctx, sessionID, "scratch")
 				}
 				if call == 2 {
 					switch tc.status {
@@ -1909,6 +1909,11 @@ func TestManagerRechecksProjectDuringModelRecovery(t *testing.T) {
 				opts.SessionID = sessionID
 			}
 			result, err := m.RunPass(ctx, opts)
+			server.Close() // Join the handler before asserting the reassignment result.
+			if tc.moveAt != 0 {
+				require.NoError(t, moveErr)
+				assert.Equal(t, "scratch", move.Project)
+			}
 			require.NoError(t, err)
 			assert.Equal(t, tc.wantCalls, calls.count(), "model requests")
 			assert.Zero(t, result.Failed, "reclassification is not a retryable failure")
@@ -2938,6 +2943,7 @@ func TestManagerScheduledPassSkipsSessionsIneligibleAfterSelection(t *testing.T)
 		require.FailNowf(t, "test failed", "opening side connection: %v", err)
 	}
 	t.Cleanup(func() { _ = side.Close() })
+	var moveErr error
 	server, _ := modelServer(t, func(_ string, call int) (int, string) {
 		if call == 1 {
 			// While the manager waits on sess-a's model call, the other
@@ -2950,9 +2956,8 @@ func TestManagerScheduledPassSkipsSessionsIneligibleAfterSelection(t *testing.T)
 				"DELETE FROM sessions WHERE id = 'sess-c'"); err != nil {
 				assert.Failf(t, "test failed", "deleting session: %v", err)
 			}
-			_, err := side.ExecContext(ctx,
+			_, moveErr = side.ExecContext(ctx,
 				"UPDATE sessions SET project = 'scratch' WHERE id = 'sess-d'")
-			assert.NoError(t, err, "reclassifying session")
 		}
 		return http.StatusOK, completionBody(t, entriesJSON(t, "x"))
 	})
@@ -2968,6 +2973,8 @@ func TestManagerScheduledPassSkipsSessionsIneligibleAfterSelection(t *testing.T)
 	m := newManager(t, d, server.URL, nil)
 
 	result, err := m.RunPass(ctx, PassOptions{})
+	server.Close() // Join the handler before asserting the reassignment result.
+	require.NoError(t, moveErr, "reclassifying session")
 	require.NoError(t, err, "ineligibility after selection is drift, not a pass failure")
 	assert.Equal(t, 1, result.Sessions)
 	assert.Zero(t, result.Failed)

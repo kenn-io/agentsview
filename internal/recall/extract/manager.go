@@ -942,15 +942,15 @@ func (m *Manager) extractSession(
 		prompt, types := m.unitRequest(unit)
 		entries, err := m.distillSplit(ctx, prompt, unit.Text, types, beforeSend)
 		if err != nil {
-			if blocked, ok := errors.AsType[*distillSendBlocked](err); ok {
-				switch blocked.err {
-				case errDistillIneligible:
+			if blocked, ok := errors.AsType[*distillSendBlockedError](err); ok {
+				switch {
+				case errors.Is(blocked.err, errDistillIneligible):
 					if err := m.discardIneligibleSession(ctx, sessionID, digest, i); err != nil {
 						return outcome, err
 					}
 					outcome.failed = true
 					return outcome, nil
-				case errDistillSnapshotChanged:
+				case errors.Is(blocked.err, errDistillSnapshotChanged):
 					return outcome, nil
 				default:
 					return outcome, blocked.err
@@ -1103,13 +1103,13 @@ func (m *Manager) recheckExtraction(
 		return false, false, err
 	}
 	if recheck == nil {
-		return false, false, nil //nolint:nilerr // An ineligible session is a normal extraction outcome; read errors propagate above.
+		return false, false, nil
 	}
 	if !m.cfg.DB.ExtractProjectAllowed(recheck.Project) {
 		return false, false, errExtractProjectExcluded
 	}
 	if extractableSession(sessionID, recheck) != nil {
-		return false, false, nil
+		return false, false, nil //nolint:nilerr // A failed eligibility check is a normal skip; read errors still propagate.
 	}
 	findings, err := m.cfg.DB.SessionSecretFindings(ctx, sessionID)
 	if err != nil {

@@ -334,11 +334,11 @@ func (c *Client) DistillWithRecovery(
 	return c.distillWithRecovery(ctx, systemPrompt, text, entryTypes, maxAttempts, nil)
 }
 
-// distillSendBlocked keeps a pre-send refusal separate from model failures:
-// a refusal must neither retry the request nor split its text.
-type distillSendBlocked struct{ err error }
+// distillSendBlockedError keeps a pre-send refusal separate from model
+// failures: a refusal must neither retry the request nor split its text.
+type distillSendBlockedError struct{ err error }
 
-func (e *distillSendBlocked) Error() string { return e.err.Error() }
+func (e *distillSendBlockedError) Error() string { return e.err.Error() }
 
 // distillWithRecovery restricts the response to types, a subset of
 // entryTypes. An optional beforeSend guard runs on every attempt.
@@ -450,7 +450,7 @@ func (c *Client) distill(
 	// a client can distill several sessions concurrently.
 	if beforeSend != nil {
 		if err := beforeSend(ctx); err != nil {
-			return nil, Usage{}, &distillSendBlocked{err: err}
+			return nil, Usage{}, &distillSendBlockedError{err: err}
 		}
 	}
 	response, err := c.httpClient().Do(request)
