@@ -661,8 +661,9 @@ configuration on every machine that shares a mirror.
 
 ### Model aliases
 
-You can group variants of a model under one name in Usage and Analytics. Add
-quoted model keys to `~/.agentsview/config.toml`, then restart AgentsView:
+You can group variants of a model under one name in Usage, Analytics, Activity,
+and session pages. Add quoted model keys to `~/.agentsview/config.toml`, then
+restart AgentsView:
 
 ```toml
 [model_aliases]

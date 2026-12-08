@@ -202,6 +202,11 @@ session contributes to exactly one segment.
 Rows with no value for the selected metric are omitted from that view, so
 cost-only untimed sessions appear in **Cost** but not in **Agent-min**.
 
+When [`[model_aliases]`](/docs/token-usage/#model-aliases) is configured,
+Activity displays the group name in the **Sessions** table and **Model**
+breakdown, merges rows that map to the same group, and counts groups in the
+**Models** summary card.
+
 Project, agent, session, bucket, and report totals use the authoritative session
 total when one is available. For a multi-model session, AgentsView allocates
 that total across usage rows in proportion to their catalog-price estimates. The

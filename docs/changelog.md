@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-05
+last_edited: 2026-12-08
 title: Changelog
 description: Release history for AgentsView
 ---
@@ -9,14 +9,56 @@ The latest release is
 
 ## Unreleased
 
+**Upgrade notes**
+
+- If you installed a PostgreSQL or ClickHouse auto-push service from Homebrew
+  before this release, rerun `agentsview replica pg service install` or
+  `agentsview replica clickhouse service install` after upgrading so the service
+  unit points at the stable Homebrew binary symlink instead of a versioned
+  Cellar path.
+
 **New features**
 
+- Freebuff Desktop sessions now sync under their own `freebuff-desktop` agent
+  with transcripts, thinking, tool activity, and per-turn token counts. Set
+  `FREEBUFF_DESKTOP_DIR` or `agents.freebuff-desktop.dirs` if the app stores
+  projects outside `~/.config/freebuff-desktop/projects/`. Tool results exist
+  only for each thread's recent window, so older tool calls can appear without
+  output. Opaque gateway model keys (`m-<hex>`) are reported verbatim and can be
+  grouped or priced through `[model_aliases]` and `[custom_model_pricing]` in
+  `config.toml`. See [Configuration](/docs/configuration/#session-discovery).
+- Filter content searches to failed tool results or one exact tool name across
+  SQLite, PostgreSQL, and ClickHouse in substring and regex modes. Pass
+  `--failed` and `--tool <name>` to `agentsview session search`, `failed_only`
+  and `tool` to `GET /api/v1/search/content`, or `failed` and `tool` to MCP
+  `search_content` (remote servers require API version 55 or later). See
+  [Session API](/docs/session-api/#agentsview-session-search) and
+  [MCP Server](/docs/mcp/).
+- Sync conversations inside ChatGPT Projects through Chrome Sync. Save project
+  links on the ChatGPT import card and choose which projects and whether
+  **Regular conversations** to include under **Sync scope**; selections are
+  stored under `[agents.chatgpt]` in `config.toml` and shared with
+  `agentsview source import --type chatgpt --sync`. See
+  [Sync ChatGPT chats](/docs/chat-import/#sync-chatgpt-chats).
 - Resume local sessions in [Rex](https://www.superlogical.com/rex) from the
   **Resume** menu on macOS. When a Rex pane already runs the session,
   AgentsView focuses that pane instead of opening a duplicate; otherwise it
   starts the session in a new tab. Enable **Remote Control** in Rex under
   **Settings > General > Client Info** so Rex switches to that tab
   automatically. See [Resuming in Rex](/docs/usage/#resuming-in-rex).
+- Stop local parsing, embedding, Recall extraction, Friction review, image OCR,
+  archive maintenance, and replica pushes on workstations using hosted raw sync
+  by setting `[raw_sync] hosted = true` (or `AGENTSVIEW_RAW_SYNC_HOSTED=true`)
+  while `agentsview source raw watch` and `source raw backfill` keep uploading.
+  `agentsview source raw status` reports enabled providers with raw-capture
+  coverage gaps in `unsupported_enabled_providers`. See
+  [Stop local derivation](/docs/hosted-raw-sync/#stop-local-derivation).
+- Verify that hosted raw-sync projections match a legacy `replica pg push`
+  PostgreSQL schema before cutover with `agentsview replica pg raw-parity`.
+  The command runs in read-only `REPEATABLE READ` transactions, compares every
+  persisted session table and link without printing transcript text or paths,
+  and exits `0` on pass or `2` on drift. See
+  [Verify parity before cutover](/docs/hosted-raw-sync/#verify-parity-before-cutover).
 - Hermes sessions can now reach hosted archives through native raw sync. Set
   `hermes_sessions_dirs` to existing homes or profiles roots, then run
   `agentsview source raw backfill --provider hermes` and
@@ -29,6 +71,22 @@ The latest release is
 - Push one archived session to another authenticated AgentsView instance with
   `agentsview push`. Enable `accept_session_push` on the receiving instance.
   See [Push one archived session](/docs/remote-access/#push-one-archived-session).
+- Resume an archived Claude Code session in a local checkout by installing its
+  original transcript and companions from configured local roots, remote
+  mirrors, S3 roots, or configured snapshots with
+  `agentsview session materialize`. See
+  [CLI Reference](/docs/commands/#agentsview-session).
+- Follow a shared embedding server that lists AgentsView to enable **Search by
+  meaning** automatically after restart where the built-in choice applies;
+  **Settings > Search by meaning** displays the shared server's host and port.
+  Explicit local provider settings, opt-out, or vector-push targets still take
+  precedence. See [Semantic Search](/docs/semantic-search/).
+- Report whether each exported session started on this computer (`local`), came
+  from another machine (`foreign`), or is `unknown` by passing
+  `--include-locality` to `agentsview export sessions` or
+  `agentsview export conversations changes`. See
+  [Session Export](/docs/session-export/) and
+  [Conversation Export](/docs/conversation-export/).
 - Conversation exports can say which machine each session started on and give
   each session's display name, so a copy can keep only this machine's sessions
   and show readable titles. Pass `--machines` and `--display-names` to
@@ -39,12 +97,46 @@ The latest release is
   `agentsview project identities` and name the file in the source's
   `identities` setting. See
   [Keep repository identities](/docs/filesystem-sync/#keep-repository-identities).
-- Resume a Claude session in a local checkout by installing its original files
-  from configured sources with `agentsview session materialize`.
 - A new installation's empty Sessions page lists the coding agents whose
-  session folders exist on this computer, or says none were found, with
-  **Choose folders** and **Sync now**. It also offers a prompt to copy into a
-  coding agent and links to setup docs. See [Usage Guide](/docs/usage/).
+  session folders exist on this computer (or says none were found) with
+  **Choose folders** and **Sync now**, offers ChatGPT and Claude.ai export and
+  browser imports, and provides a prompt to copy into a coding agent along with
+  links to setup docs. See [Usage Guide](/docs/usage/).
+
+**Improvements**
+
+- Activity and the session page group model names through `[model_aliases]`
+  like Usage does. Activity's session table and model breakdown, and a
+  session's header badge, off-model message chip, inline subagent badges, and
+  usage breakdown, show the group name, so a gateway key such as `m-<hex>`
+  reads as the model it selects. See
+  [Model aliases](/docs/token-usage/#model-aliases).
+- The Usage page shows saved totals with a catching-up status while changed
+  sessions rebuild instead of waiting for a cold recalculation, and the usage
+  cache catches up on changed sessions in the background. See
+  [Usage Dashboard](/docs/token-usage/#usage-dashboard).
+- Active sessions show new messages in seconds during large sync passes and
+  startup catch-up instead of waiting for the full pass to finish.
+- Local Ollama semantic search keeps the query embedding model loaded between
+  searches when Ollama's retention is at its five-minute default or longer,
+  avoiding reload delays after idle minutes without overriding shorter
+  `OLLAMA_KEEP_ALIVE` settings. See [Semantic Search](/docs/semantic-search/).
+- Faster search and smoother browsing under load: multi-word content search
+  avoids full-archive scans, filtered semantic and hybrid searches reuse vector
+  scans across candidate expansion, pull-request session filters
+  (`session list --pr` and MCP `list_sessions`) use a dedicated index, and
+  archive-wide searches and content scans use dedicated reader lanes so session
+  pages and analytics panels stay responsive during search bursts.
+- Initial `agentsview replica pg push` into an empty PostgreSQL database defers
+  content-search index creation until after rows load and builds the indexes
+  concurrently, cutting first-push time more than in half. See
+  [PostgreSQL Sync](/docs/pg-sync/).
+- Scheduled `[[remote_hosts]]` pulls fetch and parse without holding the
+  archive lock, so local session updates, imports, and insight saves run
+  between remote batches instead of waiting for the network transfer.
+- `agentsview session usage --wait` and `agentsview session get` resolve bare
+  session IDs with a single suffix lookup instead of polling each provider
+  prefix separately.
 
 **Bug fixes**
 
@@ -54,6 +146,35 @@ The latest release is
   gain their tool calls when you import a new Claude.ai export, or when you
   run **Full Resync** and then Sync; see
   [Sync Claude.ai chats](/docs/chat-import/#sync-claudeai-chats).
+- `agentsview replica pg service install` and
+  `agentsview replica clickhouse service install` now record the stable
+  Homebrew symlink path (`<prefix>/bin/agentsview` or
+  `<prefix>/opt/<formula>/bin/agentsview`) instead of a versioned Cellar path,
+  so auto-push services keep running after `brew upgrade` and cleanup.
+- Codex sessions no longer double-count token usage and cost or create extra
+  empty assistant rows after a context compaction. The next sync reparses
+  affected Codex-family sessions in place.
+- Cursor Admin usage sync keeps same-instant usage events from separate
+  conversations instead of dropping one, across Usage, PostgreSQL, ClickHouse,
+  and exports. Rerun `agentsview source cursor sync-usage --since <date> --until <date>`
+  over a past window to recover dropped events without counting stored ones
+  twice.
+- OpenClaw SQLite databases using schema 43 `navigation_json` events now decode
+  their transcripts cleanly.
+- Antigravity CLI subagent delegation messages now appear as expandable
+  **Message from another session** cards (searchable within the session and
+  controlled by the System filter), including for sessions already in the
+  archive.
+- Startup ingestion finishes cleanly instead of staying marked incomplete when
+  an agent deletes a session file mid-startup.
+- Retrying `agentsview replica pg index-tool-search` or PostgreSQL serve index
+  maintenance right after a canceled run no longer fails with a stale
+  advisory-lock error.
+- Raised the Git repository discovery subprocess timeout from 5 seconds to 30
+  seconds so slow hosts (such as Windows under cold start or antivirus
+  scanning) do not silently drop repositories from outcome statistics.
+- Matched dark-mode page, sidebar, and mobile drawer colors to the shared
+  palette, and aligned session pane dividers flush with their panes.
 - PostgreSQL vector sync and semantic search now accept pgvector extension
   versions with extra numeric revision components (such as `0.8.1.3` on Alibaba
   Cloud RDS) while still requiring pgvector 0.8.0 or later.
@@ -64,7 +185,6 @@ The latest release is
   archived from it, and imports everything else. To import larger
   transcripts, raise `cursor_max_transcript_mb` and restart the daemon; see
   [Config File](/docs/configuration/#config-file).
-
 - Codex sessions that Codex imported from Claude Code now show their first real
   prompt as the title. Before, a session that opened with a slash command such
   as `/model` showed raw `<command-name>` text in the session lists and in Top
@@ -95,14 +215,6 @@ The latest release is
 
 **New features**
 
-- Freebuff Desktop sessions now sync under their own `freebuff-desktop` agent
-  with transcripts, thinking, tool activity, and per-turn token counts. Set
-  `FREEBUFF_DESKTOP_DIR` or `agents.freebuff-desktop.dirs` if the app stores
-  projects outside `~/.config/freebuff-desktop/projects/`. Tool results exist
-  only for each thread's recent window, so older tool calls can appear without
-  output. Opaque gateway model keys (`m-<hex>`) are reported verbatim and can be
-  grouped or priced through `[model_aliases]` and `[custom_model_pricing]` in
-  `config.toml`.
 - CodeBuddy CLI and CodeBuddy IDE 5.x conversations now sync alongside 4.x
   history under the existing `codebuddy` agent, including nested subagents,
   persisted tool outputs, token usage, and optional `codebuddy.db` titles and
@@ -163,11 +275,6 @@ The latest release is
   server search uses. See [Semantic Search](/docs/semantic-search/).
 
 **Improvements**
-
-- Activity and the session page group model names through `[model_aliases]`
-  like Usage does. Activity's session table and model breakdown, and a
-  session's header badge, off-model message chip, and usage breakdown, show the
-  group name, so a gateway key such as `m-<hex>` reads as the model it selects.
 
 - `agentsview db compact` shows live step progress and cuts the write pause on
   large archives nearly in thirds by verifying the compacted copy before swap

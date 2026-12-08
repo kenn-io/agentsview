@@ -503,7 +503,11 @@ Supported service managers:
 The generated unit runs `agentsview replica clickhouse push --watch`, pins
 `AGENTSVIEW_DATA_DIR` to the data directory used at install time, and writes
 logs to `~/.agentsview/clickhouse-watch.log` unless you changed the data
-directory.
+directory. On Homebrew installations, `install` records the stable Homebrew
+symlink path (`<prefix>/bin/agentsview` or
+`<prefix>/opt/<formula>/bin/agentsview`) instead of a versioned Cellar path so
+the service keeps running across `brew upgrade` and cleanup. Reinstall services
+created before this change to update their unit file.
 
 If you run your own collector service, install with
 `agentsview replica clickhouse service install --no-start-daemon`. The push
