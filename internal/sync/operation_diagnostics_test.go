@@ -492,3 +492,36 @@ func TestHandoffLiveReportsLiveWorkToItsOwnOperation(t *testing.T) {
 	}
 	assert.Equal(t, map[string]string{"watcher": "7", "full_sync": "3"}, updated)
 }
+
+func TestHandoffLiveDrainKeepsWatcherWorkOutOfPass(t *testing.T) {
+	archive := openTestDB(t)
+	root := t.TempDir()
+	writeGroupedClaudeFixture(t, root, "drained")
+	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local"})
+	t.Cleanup(engine.Close)
+	engine.operationDiagnostics.reportAfter = time.Nanosecond
+	logs := captureOperationLogs(t)
+	sink := newWatchEventSink(32, 4096)
+	done := make(chan error, 1)
+	sink.offerFlushLive(&flushLiveWork{batch: WatchBatch{Paths: []string{filepath.Join(root, "project", "drained.jsonl")}}, done: done})
+	ctx := context.WithValue(t.Context(), liveDrainKey{}, &liveDrain{sink: sink})
+	pass := engine.beginSyncOperation(ctx, syncOperationScope{kind: "full_sync"})
+	engine.syncMu.Lock()
+	pass.acquiredLock()
+	pass.recordStats(SyncStats{Synced: 2})
+
+	require.True(t, engine.handoffLive(ctx), "the queued watcher batch must drain in place")
+	require.NoError(t, requireReceiveWithin(t, done, 10*time.Second))
+	session, err := archive.GetSession(t.Context(), "drained")
+	require.NoError(t, err)
+	require.NotNil(t, session, "the drained batch must have synced its session")
+	assert.Same(t, pass, engine.operationDiagnostics.active.Load(), "the pass must own diagnostics again after an in-place drain")
+	engine.operationDiagnostics.active.Load().recordStats(SyncStats{Synced: 1})
+	pass.finish(ctx, nil)
+	engine.syncMu.Unlock()
+
+	records := operationLogRecords(t, logs.take())
+	require.Len(t, records, 1)
+	assert.Equal(t, "full_sync", records[0]["kind"])
+	assert.Equal(t, "3", records[0]["updated"], "the drained batch must not count toward the pass")
+}
