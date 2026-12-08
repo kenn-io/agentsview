@@ -467,6 +467,16 @@ func (s *Server) ingestionRollbackLocked(patch map[string]any) map[string]any {
 	if len(rollback) == 0 {
 		return nil
 	}
+	for key, value := range map[string]any{
+		"archive_content":                   archiveContentValue(s.cfg.ArchiveContent),
+		"sync_include_cwd_prefixes":         append([]string{}, s.cfg.SyncIncludeCwdPrefixes...),
+		"result_content_blocked_categories": append([]string{}, s.cfg.ResultContentBlockedCategories...),
+		"tool_result_images":                s.cfg.ToolResultImages,
+	} {
+		if _, ok := patch[key]; ok {
+			rollback[key] = value
+		}
+	}
 	if _, ok := patch["friction_enabled"]; ok {
 		rollback["friction_enabled"] = s.cfg.Friction.Enabled
 	}
