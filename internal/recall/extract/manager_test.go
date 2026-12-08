@@ -1853,6 +1853,83 @@ func TestManagerRevisitSyncsEntryContext(t *testing.T) {
 	}
 }
 
+func TestManagerRechecksProjectDuringModelRecovery(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		status      int // response to the original action request
+		moveAt      int // move to the excluded project before answering this request
+		explicit    bool
+		oneAttempt  bool
+		wantCalls   int
+		wantEntries int
+	}{
+		{name: "successful response after move", status: http.StatusOK, moveAt: 2, wantCalls: 2},
+		{name: "overflow after move", status: http.StatusBadRequest, moveAt: 2, wantCalls: 2},
+		{name: "move during first split half", status: http.StatusBadRequest, moveAt: 3, wantCalls: 3},
+		{name: "backoff after move on explicit run", status: http.StatusServiceUnavailable, moveAt: 2, explicit: true, wantCalls: 2},
+		{name: "terminal transient error after move", status: http.StatusServiceUnavailable, moveAt: 2, oneAttempt: true, wantCalls: 2},
+		{name: "eligible split", status: http.StatusBadRequest, wantCalls: 4, wantEntries: 3},
+		{name: "eligible retry", status: http.StatusServiceUnavailable, wantCalls: 3, wantEntries: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const sessionID = "session-1"
+			ctx := t.Context()
+			d := newTestArchive(t)
+			d.SetExtractProjectFilter(nil, []string{"scratch"})
+			seedSession(t, d, sessionID, turnMessages(
+				"short request", strings.Repeat("synthetic action ", 16),
+			), nil)
+			respond := alwaysEntries(t, "synthetic fact")
+			server, calls := modelServer(t, func(text string, call int) (int, string) {
+				if call == tc.moveAt {
+					// Commit the reassignment before the original request or
+					// first split half completes, without changing the filter.
+					move, err := d.AssignSessionProject(ctx, sessionID, "scratch")
+					assert.NoError(t, err)
+					assert.Equal(t, "scratch", move.Project)
+				}
+				if call == 2 {
+					switch tc.status {
+					case http.StatusBadRequest:
+						return tc.status, `{"error":{"code":"context_length_exceeded"}}`
+					case http.StatusServiceUnavailable:
+						return tc.status, `{"error":"temporarily unavailable"}`
+					}
+				}
+				return respond(text, call)
+			})
+			m := newManager(t, d, server.URL, func(cfg *ManagerConfig) {
+				cfg.Segmenter = TurnsV1{MaxWindowChars: 400}
+				if tc.oneAttempt {
+					cfg.MaxAttempts = 1
+				}
+			})
+			var opts PassOptions
+			if tc.explicit {
+				opts.SessionID = sessionID
+			}
+			result, err := m.RunPass(ctx, opts)
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantCalls, calls.count(), "model requests")
+			assert.Zero(t, result.Failed, "reclassification is not a retryable failure")
+			status, err := m.Status(ctx)
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantEntries, status.Stats.Entries)
+			_, found, err := d.ExtractProgress(ctx, sessionID, m.Fingerprint())
+			require.NoError(t, err)
+			if tc.moveAt != 0 {
+				assert.Equal(t, 1, status.ProjectExcludedSessions)
+				assert.Zero(t, result.Sessions)
+				assert.False(t, found, "an excluded session has no resumable progress")
+			} else {
+				assert.Zero(t, status.ProjectExcludedSessions)
+				assert.Equal(t, 1, result.Sessions)
+				assert.True(t, found)
+			}
+		})
+	}
+}
+
 func TestManagerDiscardsSessionTrashedMidExtraction(t *testing.T) {
 	d := newTestArchive(t)
 	ctx := t.Context()
@@ -2837,13 +2914,13 @@ func TestManagerRepairsFailedZeroUnitSession(t *testing.T) {
 	}
 }
 
-// TestManagerScheduledPassSkipsSessionsTrashedAfterSelection pins that
+// TestManagerScheduledPassSkipsSessionsIneligibleAfterSelection pins that
 // eligibility lost between candidate selection and the session's first
 // snapshot is drift, not a pass failure: selection only returns eligible
-// sessions, so one that reads back trashed was excluded concurrently.
+// sessions, so one refused at the first snapshot was excluded concurrently.
 // Aborting would throw away the pass's remaining candidates; the session
 // must be skipped the way every later drift check skips.
-func TestManagerScheduledPassSkipsSessionsTrashedAfterSelection(t *testing.T) {
+func TestManagerScheduledPassSkipsSessionsIneligibleAfterSelection(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "test.db")
 	d, err := db.Open(t.Context(), path)
@@ -2864,9 +2941,7 @@ func TestManagerScheduledPassSkipsSessionsTrashedAfterSelection(t *testing.T) {
 	server, _ := modelServer(t, func(_ string, call int) (int, string) {
 		if call == 1 {
 			// While the manager waits on sess-a's model call, the other
-			// two candidates — already selected — become ineligible:
-			// sess-b is trashed and sess-c's row vanishes entirely, so
-			// their first snapshots read as ineligible and missing.
+			// candidates lose eligibility after selection.
 			if _, err := side.ExecContext(ctx, "UPDATE sessions SET deleted_at = "+
 				"'2026-01-01T00:00:00.000Z' WHERE id = 'sess-b'"); err != nil {
 				assert.Failf(t, "test failed", "trashing session: %v", err)
@@ -2875,6 +2950,9 @@ func TestManagerScheduledPassSkipsSessionsTrashedAfterSelection(t *testing.T) {
 				"DELETE FROM sessions WHERE id = 'sess-c'"); err != nil {
 				assert.Failf(t, "test failed", "deleting session: %v", err)
 			}
+			_, err := side.ExecContext(ctx,
+				"UPDATE sessions SET project = 'scratch' WHERE id = 'sess-d'")
+			assert.NoError(t, err, "reclassifying session")
 		}
 		return http.StatusOK, completionBody(t, entriesJSON(t, "x"))
 	})
@@ -2884,18 +2962,16 @@ func TestManagerScheduledPassSkipsSessionsTrashedAfterSelection(t *testing.T) {
 		endedAgo(2*time.Hour))
 	seedSession(t, d, "sess-c", turnMessages("try this", "tried"),
 		endedAgo(3*time.Hour))
+	seedSession(t, d, "sess-d", turnMessages("check this", "checked"),
+		endedAgo(4*time.Hour))
+	d.SetExtractProjectFilter(nil, []string{"scratch"})
 	m := newManager(t, d, server.URL, nil)
 
 	result, err := m.RunPass(ctx, PassOptions{})
-	if err != nil {
-		require.FailNowf(t, "test failed", "RunPass: %v; a session trashed or deleted after "+
-			"selection is drift, not a pass failure", err)
-	}
-	if result.Sessions != 1 || result.Failed != 0 {
-		require.FailNowf(t, "test failed", "result = %+v; want the surviving session done and the "+
-			"trashed and deleted ones skipped silently", result)
-	}
-	for _, id := range []string{"sess-b", "sess-c"} {
+	require.NoError(t, err, "ineligibility after selection is drift, not a pass failure")
+	assert.Equal(t, 1, result.Sessions)
+	assert.Zero(t, result.Failed)
+	for _, id := range []string{"sess-b", "sess-c", "sess-d"} {
 		if _, found, err := d.ExtractProgress(
 			ctx, id, m.Fingerprint(),
 		); err != nil || found {

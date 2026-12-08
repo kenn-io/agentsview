@@ -786,6 +786,21 @@ func TestCommitExtractedUnitRefusesDriftAndIneligibility(t *testing.T) {
 	assert.Zero(t, progress.UnitCursor,
 		"a drifted commit must not advance the cursor")
 
+	d.SetExtractProjectFilter(nil, []string{"excluded"})
+	// Reclassification can change the project without changing the transcript.
+	_, err = d.getWriter().ExecContext(ctx, "UPDATE sessions SET project = 'excluded' WHERE id = 'sess-1'")
+	require.NoError(t, err)
+	_, err = d.CommitExtractedUnit(ctx, commit)
+	require.ErrorIs(t, err, ErrExtractSessionDrifted)
+	assert.ErrorContains(t, err, "excluded by the project filter")
+	entry, err = d.GetRecallEntry(ctx, "e-1")
+	require.NoError(t, err)
+	assert.Nil(t, entry)
+	progress, _, err = d.ExtractProgress(ctx, "sess-1", "fp-a")
+	require.NoError(t, err)
+	assert.Zero(t, progress.UnitCursor)
+	d.SetExtractProjectFilter(nil, nil)
+
 	// A candidate-confidence finding recorded between the caller's recheck
 	// and the commit makes the session ineligible without changing the
 	// leak count.
@@ -948,6 +963,71 @@ func TestReconcileIneligibleExtractSessions(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, rowsRemoved,
 		"an unbounded reconciliation must clean the backdated session")
+}
+
+func TestReconcileExtractProjectFilterPreservesReviewedEntries(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	for _, fp := range []string{"fp-a", "fp-b"} {
+		_, err := d.EnsureExtractGeneration(ctx, ExtractGeneration{
+			Fingerprint: fp, Model: "m", Segmenter: "turns-v1",
+		})
+		require.NoError(t, err)
+	}
+	seedExtractCandidate(t, d, "kept", time.Hour, func(s *Session) { s.Project = "main" })
+	seedExtractCandidate(t, d, "excluded", time.Hour, func(s *Session) { s.Project = "scratch" })
+	for _, s := range []struct{ id, session, fp, review string }{
+		{"kept-auto", "kept", "fp-a", "unreviewed_auto"},
+		{"excluded-auto", "excluded", "fp-a", "unreviewed_auto"},
+		{"excluded-staged", "excluded", "fp-b", "unreviewed_auto"},
+		{"approved", "excluded", "fp-a", "human_reviewed"},
+		{"rejected", "excluded", "fp-b", "human_rejected"},
+	} {
+		_, err := d.InsertExtractedRecallEntries(ctx, []RecallEntry{{
+			ID: s.id, SourceSessionID: s.session, SourceRunID: s.fp,
+			Type: "fact", ReviewState: s.review, Title: "lesson", Body: "example lesson",
+		}})
+		require.NoError(t, err)
+		_, err = d.UpsertExtractProgress(ctx, ExtractProgressUpsert{
+			SessionID: s.session, Fingerprint: s.fp,
+			ContentDigest: "dg", UnitsTotal: 1, StampedAt: time.Now(),
+		})
+		require.NoError(t, err)
+	}
+	before := make(map[string]*RecallEntry)
+	for _, id := range []string{"kept-auto", "approved", "rejected"} {
+		entry, err := d.GetRecallEntry(ctx, id)
+		require.NoError(t, err)
+		require.NotNil(t, entry)
+		before[id] = entry
+	}
+	// Configuration can change between daemon starts without modifying the session rows.
+	d.SetExtractProjectFilter(nil, []string{"scratch"})
+	rows, entries, err := d.ReconcileIneligibleExtractSessions(ctx, time.Time{})
+	require.NoError(t, err)
+	assert.Equal(t, 2, rows)
+	assert.Equal(t, 2, entries)
+	for _, id := range []string{"excluded-auto", "excluded-staged"} {
+		entry, err := d.GetRecallEntry(ctx, id)
+		require.NoError(t, err)
+		assert.Nil(t, entry)
+	}
+	for id, want := range before {
+		entry, err := d.GetRecallEntry(ctx, id)
+		require.NoError(t, err)
+		assert.Equal(t, want, entry)
+	}
+	rows, entries, err = d.ReconcileIneligibleExtractSessions(ctx, time.Time{})
+	require.NoError(t, err)
+	assert.Zero(t, rows)
+	assert.Zero(t, entries)
+
+	d.SetExtractProjectFilter(nil, nil)
+	ids, err := d.ExtractCandidates(ctx, ExtractCandidateQuery{
+		Fingerprint: "fp-b", QuietCutoff: time.Now(), ScanVersions: []string{"rules-v1"},
+	})
+	require.NoError(t, err)
+	assert.Contains(t, ids, "excluded", "widening the scope rediscovers retracted sessions")
 }
 
 func TestActivateExtractGenerationSkipsIneligibleSessions(t *testing.T) {
@@ -1574,6 +1654,53 @@ func TestExtractCandidatesFiltersIneligibleSessions(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"sess-ok"}, ids,
 		"unscanned and stale-scanned sessions must never be candidates")
+}
+
+func TestExtractCandidatesProjectFilter(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	seedExtractCandidate(t, d, "lower", time.Hour, func(s *Session) { s.Project = "alpha" })
+	seedExtractCandidate(t, d, "upper", time.Hour, func(s *Session) { s.Project = "Alpha" })
+	seedExtractCandidate(t, d, "spaced", time.Hour, func(s *Session) { s.Project = " alpha " })
+	seedExtractCandidate(t, d, "auto", time.Hour, func(s *Session) { s.Project, s.IsAutomated = "alpha", true })
+	seedExtractCandidate(t, d, "trash", time.Hour, func(s *Session) { s.Project = "alpha" })
+	require.NoError(t, d.SoftDeleteSession(ctx, "trash"))
+	seedExtractCandidate(t, d, "unscanned", time.Hour, func(s *Session) { s.Project = "alpha" })
+	require.NoError(t, d.ReplaceSessionSecretFindings(ctx, "unscanned", nil, 0, "rules-v0"))
+	seedExtractCandidate(t, d, "finding", time.Hour, func(s *Session) { s.Project = "alpha" })
+	require.NoError(t, d.ReplaceSessionSecretFindings(ctx, "finding", []SecretFinding{{
+		SessionID: "finding", RuleName: "jwt", Confidence: "candidate", LocationKind: "message",
+	}}, 0, "rules-v1"))
+
+	q := ExtractCandidateQuery{
+		Fingerprint: "fp-a", QuietCutoff: time.Now(), ScanVersions: []string{"rules-v1"},
+	}
+	for _, tc := range []struct {
+		name              string
+		include, exclude  []string
+		want              []string
+		wantExcludedCount int
+	}{
+		{name: "unset", want: []string{"lower", "upper", "spaced"}},
+		{name: "allow", include: []string{"alpha"}, want: []string{"lower"}, wantExcludedCount: 2},
+		{name: "exclude", exclude: []string{"Alpha", " alpha "}, want: []string{"lower"}, wantExcludedCount: 2},
+		{name: "exclude lowercase", exclude: []string{"alpha"}, want: []string{"upper", "spaced"}, wantExcludedCount: 1},
+		{name: "unknown allow label", include: []string{"al"}, wantExcludedCount: 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d.SetExtractProjectFilter(tc.include, tc.exclude)
+			bounded := q
+			bounded.ChangedSince = time.Now().Add(-24 * time.Hour)
+			for _, query := range []ExtractCandidateQuery{q, bounded} {
+				ids, err := d.ExtractCandidates(ctx, query)
+				require.NoError(t, err)
+				assert.ElementsMatch(t, tc.want, ids)
+			}
+			count, err := d.CountExtractProjectExcludedSessions(ctx, q.ScanVersions, q.QuietCutoff)
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantExcludedCount, count)
+		})
+	}
 }
 
 func TestExtractCandidatesExcludeSessionsWithAnyFinding(t *testing.T) {
@@ -2486,35 +2613,43 @@ func TestExtractCandidatesDoneRevisitBoundedByWatermark(t *testing.T) {
 func TestExtractCandidatesFullScanPlanIsIndexBounded(t *testing.T) {
 	d := testDB(t)
 
-	query, args, err := extractCandidateSQL(ExtractCandidateQuery{
-		Fingerprint:       "fp-a",
-		QuietCutoff:       time.Now().Add(-30 * time.Minute),
-		FailedRetryCutoff: time.Now().Add(-time.Hour),
-		ScanVersions:      []string{"rules-v1"},
-		IncludeDone:       true,
-		ChangedSince:      time.Now().Add(-time.Hour),
-		DoneChangedSince:  time.Now().Add(-2 * time.Hour),
-	})
-	require.NoError(t, err)
+	for _, tc := range []struct {
+		name  string
+		scope extractProjectScope
+	}{
+		{name: "all projects"},
+		{name: "included projects", scope: extractProjectScope{include: []string{"main"}}},
+		{name: "excluded projects", scope: extractProjectScope{exclude: []string{"scratch"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			query, args, err := extractCandidateSQL(ExtractCandidateQuery{
+				Fingerprint:       "fp-a",
+				QuietCutoff:       time.Now().Add(-30 * time.Minute),
+				FailedRetryCutoff: time.Now().Add(-time.Hour),
+				ScanVersions:      []string{"rules-v1"},
+				IncludeDone:       true,
+				ChangedSince:      time.Now().Add(-time.Hour),
+				DoneChangedSince:  time.Now().Add(-2 * time.Hour),
+				projects:          tc.scope,
+			})
+			require.NoError(t, err)
 
-	rows, err := d.getReader().Query(t.Context(), "EXPLAIN QUERY PLAN "+query, args...)
-	require.NoError(t, err)
-	defer rows.Close()
-	var details []string
-	for rows.Next() {
-		var id, parent, notused int
-		var detail string
-		require.NoError(t, rows.Scan(&id, &parent, &notused, &detail))
-		details = append(details, detail)
-	}
-	require.NoError(t, rows.Err())
-	for _, detail := range details {
-		assert.NotRegexp(t, `^SCAN s\b`, detail,
-			"a watermarked full pass must not walk the sessions table; "+
-				"plan:\n%s", strings.Join(details, "\n"))
-		assert.NotRegexp(t, `^SCAN p\b`, detail,
-			"a watermarked full pass must not walk every progress row; "+
-				"plan:\n%s", strings.Join(details, "\n"))
+			rows, err := d.getReader().Query(t.Context(), "EXPLAIN QUERY PLAN "+query, args...)
+			require.NoError(t, err)
+			defer rows.Close()
+			var details []string
+			for rows.Next() {
+				var id, parent, notused int
+				var detail string
+				require.NoError(t, rows.Scan(&id, &parent, &notused, &detail))
+				details = append(details, detail)
+			}
+			require.NoError(t, rows.Err())
+			plan := strings.Join(details, "\n")
+			assert.NotContains(t, plan, "idx_sessions_project", "do not walk a project's entire history")
+			assert.NotRegexp(t, `(?m)^SCAN (s|p)\b`, plan,
+				"a watermarked full pass must not walk either full table")
+		})
 	}
 }
 
@@ -3209,6 +3344,43 @@ func TestActivateExtractGenerationRefusesUncoveredEligibleSessions(t *testing.T)
 	states = generationStates(t, d)
 	assert.Equal(t, ExtractGenerationActive, states["fp-a"])
 	assert.Equal(t, ExtractGenerationRetired, states["fp-old"])
+}
+
+func TestActivateExtractGenerationUsesFilteredCoverage(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	for _, fp := range []string{"fp-old", "fp-next"} {
+		_, err := d.EnsureExtractGeneration(ctx, ExtractGeneration{
+			Fingerprint: fp, Model: "m", Segmenter: "turns-v1",
+		})
+		require.NoError(t, err)
+	}
+	seedCoveredExtractSession(t, d, "kept", "fp-old", "fp-next")
+	seedServableExtractEntry(t, d, "fp-old", "kept", "e-old")
+	seedServableExtractEntry(t, d, "fp-next", "kept", "e-next")
+	scans := []string{"rules-v1"}
+	require.NoError(t, d.ActivateExtractGeneration(ctx, "fp-old", scans, time.Now()))
+
+	for _, id := range []string{"unfinished", "uncovered"} {
+		seedExtractCandidate(t, d, id, time.Hour, func(s *Session) { s.Project = "scratch" })
+	}
+	seedServableExtractEntry(t, d, "fp-next", "unfinished", "e-staged")
+	_, err := d.UpsertExtractProgress(ctx, ExtractProgressUpsert{
+		SessionID: "unfinished", Fingerprint: "fp-next",
+		ContentDigest: "dg", UnitsTotal: 2, StampedAt: time.Now(),
+	})
+	require.NoError(t, err)
+
+	require.ErrorIs(t, d.ActivateExtractGeneration(ctx, "fp-next", scans, time.Now()), ErrExtractActivationBlocked)
+	d.SetExtractProjectFilter(nil, []string{"scratch"})
+	require.NoError(t, d.ActivateExtractGeneration(ctx, "fp-next", scans, time.Now()))
+	entry, err := d.GetRecallEntry(ctx, "e-next")
+	require.NoError(t, err)
+	require.NotNil(t, entry)
+	assert.Equal(t, "accepted", entry.Status)
+	entry, err = d.GetRecallEntry(ctx, "e-staged")
+	require.NoError(t, err)
+	assert.Nil(t, entry)
 }
 
 // TestUpsertExtractProgressDigestChangeRemovesEntriesAtomically pins the

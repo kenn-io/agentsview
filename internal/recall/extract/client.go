@@ -331,14 +331,20 @@ func (c *Client) ValidateRequestShape() error {
 func (c *Client) DistillWithRecovery(
 	ctx context.Context, systemPrompt, text string, maxAttempts int,
 ) ([]Entry, Usage, error) {
-	return c.distillWithRecovery(ctx, systemPrompt, text, entryTypes, maxAttempts)
+	return c.distillWithRecovery(ctx, systemPrompt, text, entryTypes, maxAttempts, nil)
 }
 
-// distillWithRecovery is DistillWithRecovery with the response restricted
-// to types, a subset of entryTypes.
+// distillSendBlocked keeps a pre-send refusal separate from model failures:
+// a refusal must neither retry the request nor split its text.
+type distillSendBlocked struct{ err error }
+
+func (e *distillSendBlocked) Error() string { return e.err.Error() }
+
+// distillWithRecovery restricts the response to types, a subset of
+// entryTypes. An optional beforeSend guard runs on every attempt.
 func (c *Client) distillWithRecovery(
 	ctx context.Context, systemPrompt, text string, types []string,
-	maxAttempts int,
+	maxAttempts int, beforeSend func(context.Context) error,
 ) ([]Entry, Usage, error) {
 	var total Usage
 	if err := c.ValidateRequestShape(); err != nil {
@@ -346,7 +352,7 @@ func (c *Client) distillWithRecovery(
 	}
 	var lastErr error
 	for attempt := range maxAttempts {
-		entries, usage, err := c.distill(ctx, systemPrompt, text, types)
+		entries, usage, err := c.distill(ctx, systemPrompt, text, types, beforeSend)
 		total.PromptTokens += usage.PromptTokens
 		total.CompletionTokens += usage.CompletionTokens
 		if err == nil {
@@ -391,6 +397,7 @@ func (c *Client) distillWithRecovery(
 
 func (c *Client) distill(
 	ctx context.Context, systemPrompt, text string, types []string,
+	beforeSend func(context.Context) error,
 ) ([]Entry, Usage, error) {
 	payload := map[string]any{
 		"model":       c.Model,
@@ -438,6 +445,14 @@ func (c *Client) distill(
 		request.Header.Set("Authorization", "Bearer "+c.APIKey)
 	}
 
+	// Recheck after any backoff and immediately before handing the
+	// prepared request to the transport. This guard is local to the call;
+	// a client can distill several sessions concurrently.
+	if beforeSend != nil {
+		if err := beforeSend(ctx); err != nil {
+			return nil, Usage{}, &distillSendBlocked{err: err}
+		}
+	}
 	response, err := c.httpClient().Do(request)
 	if err != nil {
 		// url.Error echoes the request URL with only the password masked:

@@ -2180,6 +2180,10 @@ func (c *Config) applyConfigTOML(data string) error {
 			return fmt.Errorf("unknown archive source setting %s", key.String())
 		case "worktree_mappings":
 			return fmt.Errorf("unknown worktree mapping setting %s", key.String())
+		case "recall":
+			if len(key) == 3 && key[1] == "extract" {
+				return fmt.Errorf("unknown recall extraction setting %s", key.String())
+			}
 		}
 	}
 	c.WorktreeMappings, err = normalizeWorktreeMappings(file.WorktreeMappings)
@@ -3764,6 +3768,14 @@ func normalizePGTargetName(name string) string {
 
 func isReservedPGTargetName(name string) bool {
 	return isReservedMirrorTargetName(name)
+}
+
+// ValidateProjectFilters rejects ambiguous include/exclude project lists.
+func ValidateProjectFilters(projects, excludeProjects []string) error {
+	if len(projects) > 0 && len(excludeProjects) > 0 {
+		return errors.New("projects and exclude_projects are mutually exclusive")
+	}
+	return nil
 }
 
 func parsePGConfigSection(value any) (PGConfig, map[string]PGConfig, error) {

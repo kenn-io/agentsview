@@ -1339,7 +1339,7 @@ func TestClientRejectsDisallowedEntryType(t *testing.T) {
 			defer server.Close()
 
 			entries, _, err := testClient(server.URL).distillWithRecovery(
-				t.Context(), "p", "text", tc.types, 3,
+				t.Context(), "p", "text", tc.types, 3, nil,
 			)
 			assert.Len(t, requests, 1)
 			if tc.wantErr != nil {

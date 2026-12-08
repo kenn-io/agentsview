@@ -326,7 +326,11 @@ func TestManagerOutageMarkFailureBecomesPassCause(t *testing.T) {
 		return http.StatusInternalServerError, `{"error":"upstream down"}`
 	})
 	seedSession(t, d, "sess-a", turnMessages("ask", "answer"), nil)
-	m := newManager(t, d, server.URL, nil)
+	m := newManager(t, d, server.URL, func(cfg *ManagerConfig) {
+		// Close the archive on the final attempt so the failure-recording
+		// write, rather than another send guard, encounters the closure.
+		cfg.MaxAttempts = 1
+	})
 	require.NoError(t, m.ensureGeneration(ctx))
 	passCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
