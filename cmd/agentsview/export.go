@@ -108,6 +108,7 @@ func newExportCommandWithDeps(deps exportReportingDeps) *cobra.Command {
 			"Hourly exports use closed UTC hours. " +
 			"Handle export reset and message revision errors before resuming.",
 		Example: "  agentsview export sessions --help\n" +
+			"  agentsview export start-folders --help\n" +
 			"  agentsview export conversations --help",
 		GroupID:      groupData,
 		SilenceUsage: true,
@@ -117,6 +118,7 @@ func newExportCommandWithDeps(deps exportReportingDeps) *cobra.Command {
 		},
 	}
 	cmd.AddCommand(newExportSessionsCommand())
+	cmd.AddCommand(newExportStartFoldersCommand())
 	cmd.AddCommand(newExportConversationsCommand())
 	cmd.AddCommand(newExportStatusCommand())
 	cmd.AddCommand(newExportHourCommand(deps))

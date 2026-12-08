@@ -30,9 +30,39 @@ is unknown, the session originated elsewhere, the agent is unsupported, or the
 archive has no local installation ID yet. Keep these paths on the computer;
 conversation exports do not include them. Repeat `--start-folders` on each page
 when resuming with a cursor. After a writable sync reparses older sessions from
-their available sources, run `agentsview export sessions --all --start-folders`
-to collect their folders. `--active-since` filters by session activity time,
-which the reparse does not change.
+their available sources, run `agentsview export start-folders` (or
+`agentsview export sessions --all --start-folders` when you also need session
+rows) to collect their folders. `--active-since` filters by session activity
+time, which the reparse does not change.
+
+Run `agentsview export start-folders` when a local tool needs only distinct
+local starting folders with their session counts and latest activity timestamps.
+It aggregates directly in SQLite inside one read-only snapshot without loading
+usage, pricing, or project identity evidence:
+
+```bash
+agentsview export start-folders --active-since 2026-06-01T00:00:00Z \
+  --include-one-shot --include-automated --include-children
+```
+
+The command writes one JSON object (`schema_version: 1`) containing
+`archive_id`, `database_id`, and `folders` ordered by `last_activity_at`
+descending and then `start_folder` ascending:
+
+```json
+{
+  "schema_version": 1,
+  "archive_id": "00000000-0000-4000-8000-000000000002",
+  "database_id": "00000000-0000-4000-8000-000000000001",
+  "folders": [
+    {
+      "start_folder": "/work/repo-a",
+      "session_count": 12,
+      "last_activity_at": "2026-07-03T10:30:00Z"
+    }
+  ]
+}
+```
 
 Pass `--include-locality` to add `locality` to each session: `local` for this
 installation, `foreign` for another known installation, or `unknown` when its

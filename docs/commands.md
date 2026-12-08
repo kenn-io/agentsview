@@ -2262,6 +2262,40 @@ code 4:
 
 ______________________________________________________________________
 
+### `agentsview export start-folders`
+
+Export distinct local Claude Code and Codex starting folders from the local
+archive with per-folder session counts and latest activity timestamps. See
+[Session Export](/docs/session-export/) for local origin rules and output
+fields. Exports can read saved rows during a scoped parser upgrade and write a
+warning to stderr when rows may be stale.
+
+```bash
+agentsview export start-folders [flags]
+```
+
+| Flag                  | Default | Description                                               |
+| --------------------- | ------- | --------------------------------------------------------- |
+| `--active-since`      |         | Include sessions active since an RFC3339 timestamp        |
+| `--include-one-shot`  | `false` | Include one-shot sessions, which are excluded by default  |
+| `--include-automated` | `false` | Include automated sessions, which are excluded by default |
+| `--include-children`  | `false` | Include subagent/child sessions                           |
+
+**Examples:**
+
+```bash
+agentsview export start-folders
+agentsview export start-folders --active-since 2026-06-01T00:00:00Z \
+  --include-one-shot --include-automated --include-children
+```
+
+The JSON top level includes `schema_version` (`1`), `archive_id`,
+`database_id`, and `folders`. Each folder entry includes `start_folder`,
+`session_count`, and `last_activity_at`, ordered by `last_activity_at`
+descending and then `start_folder` ascending.
+
+______________________________________________________________________
+
 ### `agentsview export conversations`
 
 List conversation changes without message text, then fetch selected visible
