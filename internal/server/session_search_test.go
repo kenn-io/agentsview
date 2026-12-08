@@ -149,10 +149,6 @@ func captureContentSearchLog(t *testing.T) func() []string {
 	}
 }
 
-type plainTestStore struct {
-	db.Store
-}
-
 func TestContentSearchLogsReaderSlotWait(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		lines := captureContentSearchLog(t)
@@ -200,7 +196,7 @@ func TestContentSearchLogsOneLinePerRequest(t *testing.T) {
 		m.ContentLength = len(m.Content)
 	})
 	cfg := config.Config{Host: "127.0.0.1"}
-	plainHandler := wrapTestHandler(cfg, server.New(cfg, plainTestStore{Store: te.db}, nil).Handler())
+	plainHandler := wrapTestHandler(cfg, server.New(cfg, readOnlyTestStore{Store: te.db}, nil).Handler())
 
 	tests := []struct {
 		name    string
