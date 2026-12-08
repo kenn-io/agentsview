@@ -136,7 +136,10 @@ describe("PublishModal", () => {
 
     expect(reportTelemetry).toHaveBeenCalledExactlyOnceWith("export_run", { format });
     const baseUrl = `https://gist.github.com/${target ? "insight" : "session"}`;
-    for (const [label, url] of [[m.publish_view_url(), `${baseUrl}/view`], [m.publish_gist_url(), baseUrl]] as const) {
+    for (const [label, url] of [
+      [m.publish_view_url(), `${baseUrl}/view`],
+      [m.publish_gist_url(), baseUrl],
+    ] as const) {
       const copy = document.querySelector<HTMLButtonElement>(
         `button[aria-label="${m.publish_copy_url({ label, url })}"]`,
       );

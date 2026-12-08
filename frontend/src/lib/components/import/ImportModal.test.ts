@@ -111,7 +111,9 @@ it("shows setup instructions when disconnected", async () => {
       ),
     ).toBeTruthy();
     expect(screen.getByText("Terminal")).toBeTruthy();
-    const command = screen.getByRole("button", { name: "Copy command: agentsview source chrome setup" });
+    const command = screen.getByRole("button", {
+      name: "Copy command: agentsview source chrome setup",
+    });
     expect(screen.getByText(m.import_sync_setup_load({ url: "chrome://extensions" }))).toBeTruthy();
     await fireEvent.click(command);
     expect(writeText).toHaveBeenCalledWith("agentsview source chrome setup");

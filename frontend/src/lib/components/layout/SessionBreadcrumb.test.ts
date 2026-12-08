@@ -431,9 +431,7 @@ describe("SessionBreadcrumb", () => {
     await flushPromises();
     await flushPromises();
     expect(writeText).toHaveBeenCalledWith("123456789abcdef");
-    expect(document.querySelector('.session-id [role="status"]')?.textContent).toContain(
-      "Copied!",
-    );
+    expect(document.querySelector('.session-id [role="status"]')?.textContent).toContain("Copied!");
   });
 
   it("keeps a rejected rename for retry", async () => {
