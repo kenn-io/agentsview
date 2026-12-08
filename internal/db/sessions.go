@@ -1595,13 +1595,67 @@ func (db *DB) DeleteParserExcludedSessions(ctx context.Context, ids []string) (i
 	return int(deleted), nil
 }
 
+// emptyPlaceholderSessionPredicateSQL matches stored sessions that are verified
+// to be empty, uncurated placeholders: zero messages, zero saved usage, no
+// custom display_name, not trashed, and no stars, pinned messages, labels,
+// manual project assignments, commit links, or recall references.
+const emptyPlaceholderSessionPredicateSQL = `
+	message_count = 0
+	AND total_output_tokens = 0
+	AND peak_context_tokens = 0
+	AND COALESCE(display_name, '') = ''
+	AND deleted_at IS NULL
+	AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.session_id = sessions.id)
+	AND NOT EXISTS (SELECT 1 FROM usage_events ue WHERE ue.session_id = sessions.id)
+	AND NOT EXISTS (SELECT 1 FROM session_usage_totals sut WHERE sut.session_id = sessions.id)
+	AND NOT EXISTS (SELECT 1 FROM session_plan_usage spu WHERE spu.session_id = sessions.id)
+	AND NOT EXISTS (SELECT 1 FROM starred_sessions ss WHERE ss.session_id = sessions.id)
+	AND NOT EXISTS (SELECT 1 FROM pinned_messages pm WHERE pm.session_id = sessions.id)
+	AND NOT EXISTS (SELECT 1 FROM session_labels sl WHERE sl.session_id = sessions.id)
+	AND NOT EXISTS (SELECT 1 FROM session_project_assignments spa WHERE spa.session_id = sessions.id)
+	AND NOT EXISTS (SELECT 1 FROM commit_links cl WHERE cl.session_id = sessions.id)
+	AND NOT EXISTS (SELECT 1 FROM recall_entries re WHERE re.source_session_id = sessions.id)
+	AND NOT EXISTS (SELECT 1 FROM recall_evidence rev WHERE rev.session_id = sessions.id)`
+
+// EmptyPlaceholderSessionIDs returns the subset of ids whose stored row in
+// sessions is verified to be an empty, uncurated placeholder eligible for
+// cleanup. It is read-only and never modifies the database.
+func (db *DB) EmptyPlaceholderSessionIDs(ctx context.Context, ids []string) ([]string, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	var eligible []string
+	for _, id := range ids {
+		if id == "" {
+			continue
+		}
+		var matched string
+		err := db.Reader().QueryRow(ctx, `
+			SELECT id FROM sessions
+			WHERE id = ?
+			  AND `+emptyPlaceholderSessionPredicateSQL+`
+			  AND NOT EXISTS (SELECT 1 FROM archive_session_provenance asp WHERE asp.session_id = sessions.id)
+			  AND NOT EXISTS (SELECT 1 FROM session_push_receipts spr WHERE spr.session_id = sessions.id)`,
+			id,
+		).Scan(&matched)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("checking empty-placeholder session %s: %w", id, err)
+		}
+		eligible = append(eligible, matched)
+	}
+	return eligible, nil
+}
+
 // DeleteEmptyPlaceholderSessions deletes rows from ids only when each stored
 // row is verified to be an empty, uncurated placeholder: zero messages, zero
 // saved usage, no custom display_name, not trashed, and no stars, pinned
-// messages, labels, manual project assignments, or commit links. Previously
-// populated or curated rows are preserved intact, and deleted rows are not
-// added to excluded_sessions so future syncs can import them if source content
-// appears later.
+// messages, labels, manual project assignments, commit links, or recall
+// references. Previously populated or curated rows are preserved intact, and
+// deleted rows are not added to excluded_sessions so future syncs can import
+// them if source content appears later.
 func (db *DB) DeleteEmptyPlaceholderSessions(ctx context.Context, ids []string) ([]string, error) {
 	if err := db.requireWritable(); err != nil {
 		return nil, err
@@ -1629,20 +1683,7 @@ func (db *DB) DeleteEmptyPlaceholderSessions(ctx context.Context, ids []string) 
 		res, err := tx.ExecContext(ctx, `
 			DELETE FROM sessions
 			WHERE id = ?
-			  AND message_count = 0
-			  AND total_output_tokens = 0
-			  AND peak_context_tokens = 0
-			  AND COALESCE(display_name, '') = ''
-			  AND deleted_at IS NULL
-			  AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.session_id = sessions.id)
-			  AND NOT EXISTS (SELECT 1 FROM usage_events ue WHERE ue.session_id = sessions.id)
-			  AND NOT EXISTS (SELECT 1 FROM session_usage_totals sut WHERE sut.session_id = sessions.id)
-			  AND NOT EXISTS (SELECT 1 FROM session_plan_usage spu WHERE spu.session_id = sessions.id)
-			  AND NOT EXISTS (SELECT 1 FROM starred_sessions ss WHERE ss.session_id = sessions.id)
-			  AND NOT EXISTS (SELECT 1 FROM pinned_messages pm WHERE pm.session_id = sessions.id)
-			  AND NOT EXISTS (SELECT 1 FROM session_labels sl WHERE sl.session_id = sessions.id)
-			  AND NOT EXISTS (SELECT 1 FROM session_project_assignments spa WHERE spa.session_id = sessions.id)
-			  AND NOT EXISTS (SELECT 1 FROM commit_links cl WHERE cl.session_id = sessions.id)`,
+			  AND `+emptyPlaceholderSessionPredicateSQL,
 			id,
 		)
 		if err != nil {

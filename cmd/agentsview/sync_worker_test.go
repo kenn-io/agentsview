@@ -283,6 +283,22 @@ func TestWorkerResultPreservesTombstonesAcrossProtocol(t *testing.T) {
 		"the daemon-side stats must retain tombstones after JSON decoding")
 }
 
+func TestWorkerResultPreservesPlaceholdersDeletedAcrossProtocol(t *testing.T) {
+	stats := sync.SyncStats{Aborted: true}
+	stats.SetPlaceholdersDeleted(3)
+	result := workerResultFromStats(t.Context(), stats)
+	var wire bytes.Buffer
+	require.NoError(t, json.MarshalWrite(&wire, workerLine{Result: &result}))
+
+	decoded, err := readWorkerResult(&wire, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 3, decoded.PlaceholdersDeleted)
+	assert.True(t, workerResultHasSessionChanges(decoded))
+	restored := statsFromWorkerResult(decoded)
+	assert.Equal(t, 3, restored.PlaceholdersDeleted())
+	assert.True(t, restored.ChangedArchive())
+}
+
 func TestSyncWorkerFailsWhenWriteLockHeld(t *testing.T) {
 	cfg := testConfigWithClaudeFixture(t)
 	holdWriteOwnerLockForTest(t, cfg.DataDir) // hold db.write.lock like a daemon

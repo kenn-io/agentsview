@@ -6516,6 +6516,7 @@ func mergeReconciliationSyncStats(dst *SyncStats, src SyncStats) {
 	dst.CwdUpdated += src.CwdUpdated
 	dst.TitlesUpdated += src.TitlesUpdated
 	dst.LinksUpdated += src.LinksUpdated
+	dst.placeholdersDeleted += src.placeholdersDeleted
 	dst.Aborted = dst.Aborted || src.Aborted
 	dst.mergeCauses(src)
 	mergeDeferredPathCounts(dst, src)
@@ -9416,6 +9417,9 @@ func (e *Engine) collectAndBatchWithOptions(
 			stats.parserExcludedIDs = append(
 				stats.parserExcludedIDs, deletedPlaceholders...,
 			)
+			if e.archiveStore == nil {
+				stats.placeholdersDeleted += len(deletedPlaceholders)
+			}
 		}
 		// Virtual members that vanished from a still-existing shared container
 		// are marked source-missing with their exact source ownership, matching
@@ -9458,7 +9462,8 @@ func (e *Engine) collectAndBatchWithOptions(
 			}
 			if len(r.excludedSessionIDs) > 0 ||
 				len(deletedPlaceholders) > 0 ||
-				len(r.sourceMissingMembers) > 0 {
+				len(r.sourceMissingMembers) > 0 ||
+				(e.archiveStore != nil && len(r.emptyPlaceholderSessionIDs) > 0) {
 				recordFileOK(r)
 				stats.parserExcludedFiles++
 				if e.archiveStore != nil {
@@ -10350,6 +10355,20 @@ func (e *Engine) stageProviderStatHash(
 	}
 }
 
+type emptyPlaceholderReader interface {
+	EmptyPlaceholderSessionIDs(ctx context.Context, ids []string) ([]string, error)
+}
+
+func (e *Engine) unreservedPrefixedIDs(ids []string, reserved map[string]bool) []string {
+	var out []string
+	for _, id := range e.applyIDPrefixToSessionIDs(ids) {
+		if !reserved[id] {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
 // deleteParserExcludedSessions deletes rows the current parser deliberately
 // excludes, without recording a permanent user deletion. The returned IDs are
 // safe to exclude from resync's orphan copy.
@@ -10361,12 +10380,7 @@ func (e *Engine) deleteParserExcludedSessions(ctx context.Context,
 		return nil, nil
 	}
 
-	var excluded []string
-	for _, id := range e.applyIDPrefixToSessionIDs(res.excludedSessionIDs) {
-		if !reserved[id] {
-			excluded = append(excluded, id)
-		}
-	}
+	excluded := e.unreservedPrefixedIDs(res.excludedSessionIDs, reserved)
 	if len(excluded) > 0 {
 		if _, err := e.db.DeleteParserExcludedSessions(ctx, excluded); err != nil {
 			return nil, err
@@ -10376,23 +10390,28 @@ func (e *Engine) deleteParserExcludedSessions(ctx context.Context,
 }
 
 // deleteEmptyPlaceholderSessions removes stored sessions only when they are
-// verified to be empty, uncurated placeholders. Previously populated or curated
-// rows stay intact even if their companion source files disappear later.
+// verified to be empty, uncurated placeholders. During a full rebuild, e.db is
+// the empty replacement archive, so eligibility is evaluated read-only against
+// e.archiveStore without mutating the original archive; returned IDs exclude
+// verified placeholders from orphan copying while keeping populated and curated
+// sessions intact.
 func (e *Engine) deleteEmptyPlaceholderSessions(ctx context.Context,
 	res processResult,
 	sourceAllowed bool, reserved map[string]bool,
 ) ([]string, error) {
-	if !sourceAllowed || len(res.emptyPlaceholderSessionIDs) == 0 {
+	if !sourceAllowed {
 		return nil, nil
 	}
-	var candidates []string
-	for _, id := range e.applyIDPrefixToSessionIDs(res.emptyPlaceholderSessionIDs) {
-		if !reserved[id] {
-			candidates = append(candidates, id)
+	candidates := e.unreservedPrefixedIDs(res.emptyPlaceholderSessionIDs, reserved)
+	if e.archiveStore != nil {
+		if len(candidates) == 0 {
+			return nil, nil
 		}
-	}
-	if len(candidates) == 0 {
-		return nil, nil
+		reader, ok := e.archiveStore.(emptyPlaceholderReader)
+		if !ok {
+			return nil, nil
+		}
+		return reader.EmptyPlaceholderSessionIDs(ctx, candidates)
 	}
 	return e.db.DeleteEmptyPlaceholderSessions(ctx, candidates)
 }

@@ -1007,6 +1007,55 @@ func (e *Engine) parseDiffCollectFile(
 		report.Totals.ExcludedByParser++
 	}
 
+	if len(job.emptyPlaceholderSessionIDs) > 0 {
+		present := make([]string, 0, len(job.emptyPlaceholderSessionIDs))
+		for _, id := range e.applyIDPrefixToSessionIDs(job.emptyPlaceholderSessionIDs) {
+			if storedByID[id] != nil {
+				present = append(present, id)
+			}
+		}
+		if len(present) > 0 {
+			eligibleSet := make(map[string]bool, len(present))
+			if e.sourceAllowsParserExclusions(job.processResult) {
+				eligibleIDs, err := e.db.EmptyPlaceholderSessionIDs(ctx, present)
+				if err != nil {
+					return fmt.Errorf("checking empty placeholder session eligibility: %w", err)
+				}
+				for _, id := range eligibleIDs {
+					eligibleSet[id] = true
+				}
+			}
+			for _, id := range present {
+				stored := storedByID[id]
+				if stored == nil {
+					continue
+				}
+				visited[stored.ID] = true
+				if eligibleSet[stored.ID] {
+					report.Sessions = append(report.Sessions, SessionDiff{
+						SessionID:         stored.ID,
+						Agent:             stored.Agent,
+						FilePath:          job.path,
+						Class:             DiffExcluded,
+						Reason:            "empty placeholder (would delete)",
+						StoredDataVersion: stored.DataVersion,
+					})
+					report.Totals.ExcludedByParser++
+					continue
+				}
+				report.Sessions = append(report.Sessions, SessionDiff{
+					SessionID:         stored.ID,
+					Agent:             stored.Agent,
+					FilePath:          job.path,
+					Class:             DiffSkipped,
+					Reason:            "empty source (preserved archived session)",
+					StoredDataVersion: stored.DataVersion,
+				})
+				report.Totals.Skipped++
+			}
+		}
+	}
+
 	// Virtual members gone from a still-existing shared container are marked
 	// source-missing on a real sync only when their archived CWD passes the active
 	// allow-list. Mark both source-missing and policy-preserved members visited so
