@@ -84,6 +84,14 @@ type QueryDialect struct {
 	// orphanPredicate renders the "parent row is missing" test used by
 	// BuildCanonicalRootWhere. Nil uses the configured parent relation.
 	orphanPredicate func(sessionAlias, parentAlias string) string
+	// nonEmptyPredicate overrides the default "message_count > 0" check when a
+	// caller wants to prevent SQLite's planner from driving a broad scan off
+	// idx_sessions_message_count.
+	nonEmptyPredicate func(col string) string
+	// dateEndGTE overrides "dateEndExpr(q) >= dateParam(ts)" so callers can
+	// emit an index-friendly equivalent on SQLite without changing other
+	// dialects or existing query shapes.
+	dateEndGTE func(q func(string) string, b *QueryBuilder, ts string) string
 }
 
 // Position renders substring position syntax and panics for unsupported dialects.
@@ -727,6 +735,20 @@ func BuildCanonicalRootWhere(dialect QueryDialect, sessionAlias string, includeO
 		dialect.orphanPredicateSQL(sessionAlias, "parent") + `))`
 }
 
+func (d QueryDialect) nonEmptyPredicateSQL(col string) string {
+	if d.nonEmptyPredicate != nil {
+		return d.nonEmptyPredicate(col)
+	}
+	return col + " > 0"
+}
+
+func (b *QueryBuilder) dateEndGTEPredicate(q func(string) string, ts string) string {
+	if b.dialect.dateEndGTE != nil {
+		return b.dialect.dateEndGTE(q, b, ts)
+	}
+	return b.dialect.dateEndExpr(q) + " >= " + b.dialect.dateParam(b.Add(ts))
+}
+
 func buildSessionFilterWithBuilder(
 	f SessionFilter, b *QueryBuilder, qualifier string,
 ) string {
@@ -750,7 +772,7 @@ func buildSessionFilterWithBuilder(
 	}
 
 	basePreds := []string{
-		q("message_count") + " > 0",
+		b.dialect.nonEmptyPredicateSQL(q("message_count")),
 		q("deleted_at") + " IS NULL",
 	}
 	if f.IncludeEmpty {
@@ -801,7 +823,7 @@ func buildSessionFilterWithBuilder(
 
 	cte := "WITH RECURSIVE tree(id) AS (" +
 		"SELECT root_session.id FROM sessions root_session" +
-		" WHERE root_session.message_count > 0" +
+		" WHERE " + b.dialect.nonEmptyPredicateSQL("root_session.message_count") +
 		" AND root_session.deleted_at IS NULL AND " +
 		rootMatch +
 		" " + b.dialect.RecursiveUnionSQL() + " " +
@@ -891,10 +913,9 @@ func sessionFilterPredicates(
 			inPredicate(q("agent"), splitCSV(f.Agent), b))
 	}
 	if f.Date != "" {
-		preds = append(preds, "("+b.dialect.dateEndExpr(q)+" >= "+
-			b.dialect.dateParam(b.Add(sessionDateBoundary(
-				f.Date, f.Timezone, false,
-			)))+" AND "+
+		preds = append(preds, "("+b.dateEndGTEPredicate(q, sessionDateBoundary(
+			f.Date, f.Timezone, false,
+		))+" AND "+
 			b.dialect.dateStartExpr(q)+" < "+
 			b.dialect.dateParam(b.Add(sessionDateBoundary(
 				f.Date, f.Timezone, true,
@@ -902,8 +923,7 @@ func sessionFilterPredicates(
 	}
 	preds = append(preds, b.SessionDateRangePredicates(f.DateFrom, f.DateTo, f.Timezone, q)...)
 	if f.ActiveSince != "" {
-		preds = append(preds, b.dialect.dateEndExpr(q)+" >= "+
-			b.dialect.dateParam(b.Add(f.ActiveSince)))
+		preds = append(preds, b.dateEndGTEPredicate(q, f.ActiveSince))
 	}
 	if !f.ExcludeActiveSince.IsZero() {
 		preds = append(preds, excludeActiveSincePredicate(f.ExcludeActiveSince, b, q))
@@ -1282,10 +1302,9 @@ func (b *QueryBuilder) terminationParam(t time.Time) string {
 func (b *QueryBuilder) SessionDateRangePredicates(dateFrom, dateTo, timezone string, q func(string) string) []string {
 	var preds []string
 	if dateFrom != "" {
-		preds = append(preds, b.dialect.dateEndExpr(q)+" >= "+
-			b.dialect.dateParam(b.Add(sessionDateBoundary(
-				dateFrom, timezone, false,
-			))))
+		preds = append(preds, b.dateEndGTEPredicate(q, sessionDateBoundary(
+			dateFrom, timezone, false,
+		)))
 	}
 	if dateTo != "" {
 		preds = append(preds, b.dialect.dateStartExpr(q)+" < "+
