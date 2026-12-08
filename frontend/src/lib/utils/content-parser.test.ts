@@ -234,6 +234,12 @@ describe("parseContent - folded harness envelopes", () => {
     expect(folds(`${request("Fix it")}\n\n${tail}`)).toEqual([]);
   });
 
+  it("keeps a second pair typed after the leading pair's text as text", () => {
+    const typed = `Compare this:\n${muse}`;
+    expect(folds(`${muse}${typed}`)).toHaveLength(2);
+    expect(fold(`${muse}${typed}`).at(-1)).toEqual({ type: "text", content: typed });
+  });
+
   it("keeps a tag typed right after the leading pair as text", () => {
     const typed = "<runtime_info>my example</runtime_info> is the tag.";
     expect(fold(`${muse}${typed}`).at(-1)).toEqual({ type: "text", content: typed });
@@ -241,14 +247,14 @@ describe("parseContent - folded harness envelopes", () => {
   });
 
   it.each([
-    ["a lone opener", "<runtime_info>\nKeep this sentence visible."],
-    ["a complete element", "<runtime_info>my example</runtime_info>\nKeep this sentence visible."],
-    ["an unclosed fence", "```sql\nselect 1;"],
-    ["an unclosed fence that a later fence could close", "```\nfirst"],
-    ["a fence holding backticks", "```literal```\n`a"],
-    ["a thinking marker", "Why does [Thinking] appear?"],
-    ["a quoted closing tag", "Explain </user_request> here"],
-  ])("never folds or spans %s inside the typed request", (_, body) => {
+    ["a lone opener", "<runtime_info>\nKeep this sentence visible.", "Keep this sentence visible."],
+    ["a complete element", "<runtime_info>my example</runtime_info>\nKeep this.", "my example"],
+    ["an unclosed fence", "```sql\nselect 1;", "select 1;"],
+    ["an unclosed fence that a later fence could close", "```\nfirst", "first"],
+    ["a fence holding backticks", "```literal```\n`a", "literal"],
+    ["a thinking marker", "Why does [Thinking] appear?", "appear?"],
+    ["a quoted closing tag", "Explain </user_request> here", "Explain"],
+  ])("never folds or spans %s inside the typed request", (_, body, kept) => {
     const tailWithFence =
       "<runtime_info>Use\n```\npwd\n```</runtime_info>\n\n<pull_request_linking>\nlinks\n</pull_request_linking>";
     const text = `${instructions}\n\n${request(body)}\n${tailWithFence}`;
@@ -258,6 +264,7 @@ describe("parseContent - folded harness envelopes", () => {
       "pull_request_linking",
     ]);
     const unfolded = fold(text).filter((segment) => segment.type !== "xml-fold");
+    expect(unfolded.map((segment) => segment.content).join("\n")).toContain(kept);
     expect(unfolded.map((segment) => segment.content).join("\n")).not.toMatch(
       /harness|pwd|links|Interaction mode/,
     );
@@ -274,6 +281,18 @@ describe("parseContent - folded harness envelopes", () => {
       "Explain </user_request>\n<runtime_info>x</runtime_info>\n\n<pull_request_linking>y</pull_request_linking>",
     ],
     ["an unclosed block", "<t3_code_instructions>\nno end"],
+    [
+      "a request that never closes",
+      "<t3_code_instructions>\nrules\n</t3_code_instructions>\n\n<user_request>\nFix it",
+    ],
+    [
+      "a newline",
+      "\n<t3_code_instructions>\nrules\n</t3_code_instructions>\n\n<user_request>\nFix it\n</user_request>",
+    ],
+    [
+      "a byte order mark",
+      "\uFEFF<runtime_info>a</runtime_info>\n\n<pull_request_linking>b</pull_request_linking>Hi",
+    ],
     [
       "a block with no request after it",
       "<t3_code_instructions>my example</t3_code_instructions>\nPlease explain this element.",

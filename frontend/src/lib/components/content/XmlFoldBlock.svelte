@@ -16,7 +16,7 @@
 
 <!-- Folds like an XML element in a code editor. The body mounts only while
      open, because a long session repeats an 11 KB block on every turn. -->
-<Disclosure variant="bare" bind:open class="xml-fold" summaryAttributes={{ class: "xml-fold-toggle", title: hint, "aria-label": `<${tag}>` }}>
+<Disclosure variant="bare" bind:open class="xml-fold" summaryAttributes={{ class: "xml-fold-toggle", title: hint, "aria-label": tag }}>
   {#snippet summary()}
     <span class="gutter" aria-hidden="true">
       {#if open}
@@ -56,6 +56,7 @@
     --xml-fold-icon: 13px;
     --xml-fold-gap: 6px;
     --xml-fold-pad: 2px;
+    --xml-fold-guide: 1px;
     --xml-fold-tag-indent: calc(var(--xml-fold-pad) + 2 * (var(--xml-fold-icon) + var(--xml-fold-gap)));
     font-family: var(--font-mono);
     font-size: var(--font-size-sm);
@@ -70,6 +71,7 @@
     min-width: 0;
     max-width: 100%;
     min-height: 24px;
+    user-select: none;
     padding: 0 6px 0 var(--xml-fold-pad);
     border-radius: var(--radius-sm);
   }
@@ -118,8 +120,8 @@
 
   .xml-fold-body {
     margin: 2px 0 2px calc(var(--xml-fold-pad) + var(--xml-fold-icon) / 2);
-    padding: 4px 0 4px calc(var(--xml-fold-tag-indent) - var(--xml-fold-pad) - var(--xml-fold-icon) / 2 - 1px);
-    border-left: 1px solid var(--border-muted);
+    padding: 4px 0 4px calc(var(--xml-fold-tag-indent) - var(--xml-fold-pad) - var(--xml-fold-icon) / 2 - var(--xml-fold-guide));
+    border-left: var(--xml-fold-guide) solid var(--border-muted);
     color: var(--text-secondary);
     font: inherit;
     white-space: pre-wrap;

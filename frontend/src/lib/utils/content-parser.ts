@@ -35,9 +35,9 @@ const USER_REQUEST_CLOSE = "</user_request>";
  * wrote cannot move a boundary.
  */
 function foldedXmlMatches(text: string): Match[] {
-  const muse = envelopeRun(text, 0, MUSE_HEAD, false);
+  const muse = envelopeRun(text, 0, MUSE_HEAD, "head");
   if (muse) return muse;
-  const head = envelopeRun(text, 0, T3_HEAD, false);
+  const head = envelopeRun(text, 0, T3_HEAD, "head");
   const lead = head?.at(-1);
   if (!head || !lead) return [];
   const requestStart = lead.end + leadingSpace(text, lead.end);
@@ -47,7 +47,7 @@ function foldedXmlMatches(text: string): Match[] {
   // pair (Copilot, Grok). Anything else is a person's text, so nothing folds.
   const afterRequest = requestEnd + USER_REQUEST_CLOSE.length;
   if (text.slice(afterRequest).trim() === "") return head;
-  const tail = envelopeRun(text, afterRequest, T3_TAIL, true);
+  const tail = envelopeRun(text, afterRequest, T3_TAIL, "tail");
   return tail ? [...head, ...tail] : [];
 }
 
@@ -64,11 +64,16 @@ function leadingSpace(text: string, from: number): number {
  * returns null. A head starts exactly at `from`. A tail may start after
  * whitespace and must reach the end of the text.
  */
-function envelopeRun(text: string, from: number, tags: string[], tail: boolean): Match[] | null {
+function envelopeRun(
+  text: string,
+  from: number,
+  tags: string[],
+  position: "head" | "tail",
+): Match[] | null {
   const matches: Match[] = [];
   let pos = from;
   for (const tag of tags) {
-    const start = pos + (tail || matches.length > 0 ? leadingSpace(text, pos) : 0);
+    const start = pos + (position === "tail" || matches.length > 0 ? leadingSpace(text, pos) : 0);
     const open = `<${tag}>`;
     const close = `</${tag}>`;
     if (!text.startsWith(open, start)) return null;
@@ -89,7 +94,7 @@ function envelopeRun(text: string, from: number, tags: string[], tail: boolean):
       },
     });
   }
-  return tail && text.slice(pos).trim() !== "" ? null : matches;
+  return position === "tail" && pos + leadingSpace(text, pos) < text.length ? null : matches;
 }
 
 /** Parses the text between folded envelopes on its own, so no marker spans a fold. */
