@@ -295,7 +295,6 @@ func collectJSConstStrings(ast *js.AST) map[*js.Var]string {
 type codexCodeModeWalker struct {
 	sessionCwd string
 	consts     map[*js.Var]string
-	withDepth  int
 	locations  []repositoryTouchLocation
 }
 
@@ -346,9 +345,6 @@ func (w *codexCodeModeWalker) Enter(n js.INode) js.IVisitor {
 		return nil
 	case *js.WithStmt:
 		js.Walk(w, n.Cond)
-		w.withDepth++
-		js.Walk(w, n.Body)
-		w.withDepth--
 		return nil
 	case *js.TryStmt:
 		if n.Body != nil {
@@ -390,9 +386,7 @@ func (w *codexCodeModeWalker) Enter(n js.INode) js.IVisitor {
 	case *js.CallExpr:
 		js.Walk(w, n.X)
 		js.Walk(w, &n.Args)
-		if w.withDepth == 0 {
-			w.locations = append(w.locations, extractCodexCodeModeCall(w.sessionCwd, n, w.consts)...)
-		}
+		w.locations = append(w.locations, extractCodexCodeModeCall(w.sessionCwd, n, w.consts)...)
 		return nil
 	}
 	return w
