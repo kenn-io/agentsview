@@ -258,7 +258,9 @@ test.describe("Settings layout", () => {
     await expect(page.getByRole("heading", { name: "Apariencia" })).toBeVisible();
 
     const label = "Mostrar los bloques XML desconocidos como texto preformateado";
-    const row = page.locator(".setting-row").filter({ has: page.getByText(label, { exact: true }) });
+    const row = page
+      .locator(".setting-row")
+      .filter({ has: page.getByText(label, { exact: true }) });
     await expect(row.locator(".setting-label")).toHaveText(label);
     const layout = await row.evaluate((element) => {
       const label = element.querySelector<HTMLElement>(".setting-label")!;
