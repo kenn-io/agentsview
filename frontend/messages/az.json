@@ -3396,7 +3396,7 @@
   "settings_privacy_folders_required": "Qovluq əlavə edin və ya bütün qovluqlardan toplayın.",
   "settings_privacy_pending_title": "Gözləyən dəyişikliklər",
   "settings_privacy_content_narrower": "Saxlanmış sessiyalar AgentsView onları yenidən yazana qədər məzmunlarını saxlayır. Tam yenidən sinxronlaşdırma bu ayarın istisna etdiyini həmişəlik silir.",
-  "settings_privacy_content_usage_note": "Yenidən başladıqdan sonra axtarış saxlanmış sessiyalardakı mətni tapmır.",
+  "settings_privacy_content_usage_note": "Axtarış sinxronlaşdırma sessiyanı yenidən yazana qədər əvvəl saxlanmış mətni hələ də tapa bilər.",
   "settings_privacy_content_wider": "Tam yenidən sinxronlaşdırma məzmunu yalnız mənbə fayllarından yenidən oxuduğu sessiyalarda bərpa edir.",
   "settings_privacy_categories_added": "Saxlanmış nəticələr sinxronlaşdırma sessiyanı yenidən yazana qədər qalır; adi sinxronlaşdırma da bunu edə bilər. Tam yenidən sinxronlaşdırma onları yalnız yenidən oxuduğu sessiyalardan silir. Onun yalnız köçürdüyü sessiyalar, məsələn seçdiyiniz qovluqlardan kənarda olanlar və ya mənbə faylları olmayanlar, onları saxlayır.",
   "settings_privacy_categories_removed": "Yeni nəticələr saxlanılır. Tam yenidən sinxronlaşdırma köhnələri yalnız mənbə fayllarından yenidən oxuduğu sessiyalarda bərpa edir.",

@@ -3356,7 +3356,7 @@
   "settings_privacy_folders_required": "フォルダーを追加するか、すべてのフォルダーから収集してください。",
   "settings_privacy_pending_title": "保留中の変更",
   "settings_privacy_content_narrower": "保存済みのセッションは、AgentsView が書き直すまで内容を保持します。完全再同期を行うと、この設定で除外される内容は完全に削除されます。",
-  "settings_privacy_content_usage_note": "再起動後、保存済みセッションのテキストは検索で見つからなくなります。",
+  "settings_privacy_content_usage_note": "同期がセッションを書き換えるまで、以前に保存されたテキストは検索で見つかることがあります。",
   "settings_privacy_content_wider": "完全再同期で内容が復元されるのは、ソースファイルから読み直したセッションのみです。",
   "settings_privacy_categories_added": "保存済みの結果は、同期がセッションを書き換えるまで残ります。通常の同期でも書き換わることがあります。完全再同期で削除されるのは、読み直したセッションの結果だけです。選択したフォルダー外のセッションやソースファイルがないセッションなど、コピーされるだけのセッションでは残ります。",
   "settings_privacy_categories_removed": "新しい結果は保存されます。完全再同期で古い結果が復元されるのは、ソースファイルから読み直したセッションのみです。",

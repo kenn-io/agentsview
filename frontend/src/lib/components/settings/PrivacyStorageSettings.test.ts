@@ -95,11 +95,13 @@ describe("PrivacyStorageSettings", () => {
 
     await fireEvent.click(getByRole("radio", { name: "Transcripts" }));
     expect(pendingText(container)).toContain("Full Resync removes what this setting excludes");
-    expect(pendingText(container)).not.toContain("search no longer finds text");
+    expect(pendingText(container)).not.toContain("previously stored text");
 
     await fireEvent.click(getByRole("radio", { name: "Usage only" }));
     expect(pendingText(container)).toContain("Full Resync removes what this setting excludes");
-    expect(pendingText(container)).toContain("search no longer finds text in stored sessions");
+    expect(pendingText(container)).toContain(
+      "Search can still find previously stored text until a sync rewrites the session",
+    );
     expect(settingsService.putApiV1Settings).not.toHaveBeenCalled();
   });
 

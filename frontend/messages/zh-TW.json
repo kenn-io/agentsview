@@ -3285,7 +3285,7 @@
   "settings_privacy_folders_required": "請新增一個資料夾，或從所有資料夾收集。",
   "settings_privacy_pending_title": "待儲存的變更",
   "settings_privacy_content_narrower": "已儲存的工作階段會保留其內容，直到 AgentsView 重寫它們。完整重新同步會永久刪除此設定排除的內容。",
-  "settings_privacy_content_usage_note": "重新啟動後，搜尋將找不到已儲存工作階段中的文字。",
+  "settings_privacy_content_usage_note": "在同步重寫該工作階段之前，搜尋仍可能找到先前儲存的文字。",
   "settings_privacy_content_wider": "完整重新同步只會在從來源檔案重新讀取的工作階段中還原內容。",
   "settings_privacy_categories_added": "已儲存的結果會保留，直到同步重寫該工作階段；一般同步也可能重寫工作階段。完整重新同步只會從重新讀取的工作階段中移除這些結果。僅被複製的工作階段（例如所選資料夾之外或缺少來源檔案的工作階段）會繼續保留這些結果。",
   "settings_privacy_categories_removed": "新結果會被保留。完整重新同步只會在從來源檔案重新讀取的工作階段中還原較早的結果。",

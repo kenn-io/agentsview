@@ -3407,7 +3407,7 @@
   "settings_privacy_folders_required": "Add a folder, or collect from all folders.",
   "settings_privacy_pending_title": "Pending changes",
   "settings_privacy_content_narrower": "Stored sessions keep their content until AgentsView rewrites them. Full Resync removes what this setting excludes, for good.",
-  "settings_privacy_content_usage_note": "After restart, search no longer finds text in stored sessions.",
+  "settings_privacy_content_usage_note": "Search can still find previously stored text until a sync rewrites the session.",
   "settings_privacy_content_wider": "Full Resync restores content only in sessions it reads again from source files.",
   "settings_privacy_categories_added": "Stored results stay until a sync rewrites the session, which an ordinary sync can do. Full Resync removes them only from sessions it reads again. Sessions it only copies, such as ones outside your chosen folders or with missing source files, keep them.",
   "settings_privacy_categories_removed": "New results are kept. Full Resync restores older ones only in sessions it reads again from source files.",

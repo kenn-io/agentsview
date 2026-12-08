@@ -3433,7 +3433,7 @@
   "settings_privacy_folders_required": "Ajoutez un dossier, ou collectez depuis tous les dossiers.",
   "settings_privacy_pending_title": "Modifications en attente",
   "settings_privacy_content_narrower": "Les sessions conservées gardent leur contenu jusqu’à ce qu’AgentsView les réécrive. Une resynchronisation complète supprime définitivement ce que ce réglage exclut.",
-  "settings_privacy_content_usage_note": "Après le redémarrage, la recherche ne trouve plus le texte des sessions conservées.",
+  "settings_privacy_content_usage_note": "La recherche peut encore trouver le texte conservé auparavant jusqu’à ce qu’une synchronisation réécrive la session.",
   "settings_privacy_content_wider": "Une resynchronisation complète ne restaure le contenu que dans les sessions qu’elle relit depuis les fichiers sources.",
   "settings_privacy_categories_added": "Les résultats conservés restent jusqu’à ce qu’une synchronisation réécrive la session, ce que peut faire une synchronisation ordinaire. La resynchronisation complète ne les supprime que des sessions qu’elle relit. Les sessions qu’elle se contente de copier, comme celles hors de vos dossiers choisis ou sans fichiers sources, les gardent.",
   "settings_privacy_categories_removed": "Les nouveaux résultats sont conservés. Une resynchronisation complète ne restaure les anciens que dans les sessions qu’elle relit depuis les fichiers sources.",

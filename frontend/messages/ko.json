@@ -3288,7 +3288,7 @@
   "settings_privacy_folders_required": "폴더를 추가하거나 모든 폴더에서 수집하세요.",
   "settings_privacy_pending_title": "대기 중인 변경 사항",
   "settings_privacy_content_narrower": "저장된 세션은 AgentsView가 다시 쓸 때까지 내용을 유지합니다. 전체 재동기화를 하면 이 설정에서 제외하는 내용이 영구히 삭제됩니다.",
-  "settings_privacy_content_usage_note": "재시작 후에는 저장된 세션의 텍스트가 검색되지 않습니다.",
+  "settings_privacy_content_usage_note": "동기화가 세션을 다시 쓸 때까지 이전에 저장된 텍스트가 계속 검색될 수 있습니다.",
   "settings_privacy_content_wider": "전체 재동기화는 원본 파일에서 다시 읽는 세션에서만 내용을 복원합니다.",
   "settings_privacy_categories_added": "저장된 결과는 동기화가 세션을 다시 쓸 때까지 남으며, 일반 동기화도 세션을 다시 쓸 수 있습니다. 전체 재동기화는 다시 읽는 세션에서만 결과를 제거합니다. 선택한 폴더 밖의 세션이나 원본 파일이 없는 세션처럼 복사만 되는 세션에는 계속 남습니다.",
   "settings_privacy_categories_removed": "새 결과는 저장됩니다. 전체 재동기화는 원본 파일에서 다시 읽는 세션에서만 이전 결과를 복원합니다.",
