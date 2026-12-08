@@ -1069,10 +1069,16 @@ type ParseRequest struct {
 type ParseOutcome struct {
 	Results            []ParseResultOutcome
 	ExcludedSessionIDs []string
-	SourceErrors       []SourceError
-	ResultSetComplete  bool
-	ForceReplace       bool
-	SkipReason         SkipReason
+	// EmptyPlaceholderSessionIDs names deterministic session IDs for files
+	// that currently carry no recoverable session data (such as encrypted
+	// Antigravity CLI implicit/*.pb files without companions). Sync deletes
+	// a listed row only after verifying the archived row has no messages,
+	// saved usage, or user curation, without recording a permanent exclusion.
+	EmptyPlaceholderSessionIDs []string
+	SourceErrors               []SourceError
+	ResultSetComplete          bool
+	ForceReplace               bool
+	SkipReason                 SkipReason
 }
 
 // ParseResultOutcome pairs a normalized parse result with per-session retry and

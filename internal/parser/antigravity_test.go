@@ -1350,9 +1350,11 @@ func TestAntigravityCLIImplicitEmptyPlaceholderSkipped(t *testing.T) {
 		})
 		require.NoError(t, err)
 		assert.Empty(t, outcome.Results)
+		assert.Empty(t, outcome.ExcludedSessionIDs)
+		assert.Equal(t, []string{"antigravity-cli:implicit-" + id}, outcome.EmptyPlaceholderSessionIDs)
 		assert.Equal(t, SkipNoSession, outcome.SkipReason)
 		assert.True(t, outcome.ResultSetComplete)
-		assert.True(t, outcome.ForceReplace)
+		assert.False(t, outcome.ForceReplace)
 	})
 
 	t.Run("implicit pb with history prompt still parses", func(t *testing.T) {

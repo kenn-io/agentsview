@@ -145,9 +145,9 @@ func (p *antigravityCLIProvider) Parse(
 	}
 	if sess == nil {
 		return ParseOutcome{
-			ResultSetComplete: true,
-			ForceReplace:      true,
-			SkipReason:        SkipNoSession,
+			EmptyPlaceholderSessionIDs: []string{antigravityCLIIDPrefix + src.ID},
+			ResultSetComplete:          true,
+			SkipReason:                 SkipNoSession,
 		}, nil
 	}
 	if !strings.HasPrefix(src.ID, antigravityImplicitTag) {
