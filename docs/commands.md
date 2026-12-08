@@ -1914,7 +1914,7 @@ agentsview replica pg raw-parity --legacy <legacy-target> [hosted-target] [flags
 | `--machine`  |         | Limit legacy sessions to one machine name (must be paired with `--device`)                |
 | `--device`   |         | Limit hosted sources and sessions to one enrolled device ID (must be paired with `--machine`) |
 | `--provider` |         | Limit comparison to one provider                                                          |
-| `--format`   | `text`  | Output format: `text` or `json`                                                           |
+| `--format`   | `human` | Output format: `human` or `json`                                                          |
 | `--json`     | `false` | Alias for `--format json`                                                                 |
 
 Omitting `hosted-target` uses `default_pg`. Exits `0` when parity passes, `2`
