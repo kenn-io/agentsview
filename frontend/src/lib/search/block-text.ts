@@ -78,7 +78,13 @@ export function collectSearchBlocks(
   }
   if (isSystemMessage(message)) return blocks;
   const segments = enrichSegments(
-    parseContent(message.content, message.has_tool_use, message.id, message.content_length),
+    parseContent(
+      message.content,
+      message.has_tool_use,
+      message.id,
+      message.content_length,
+      message.role === "user",
+    ),
     message.tool_calls,
   );
   const add = (kind: SearchBlockKind, index: number | string, text: string, label?: string) => {

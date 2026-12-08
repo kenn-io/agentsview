@@ -97,6 +97,11 @@ describe("collectSearchBlocks", () => {
     expect(blocks.map((block) => block.text.trim())).toEqual(["visibleneedle"]);
   });
 
+  it("keeps the same envelope searchable in an assistant answer", () => {
+    const blocks = collectSearchBlocks(message("<runtime_info>\nanswerneedle\n</runtime_info>"));
+    expect(blocks.map((block) => block.text).join(" ")).toContain("answerneedle");
+  });
+
   it("keeps code and thinking raw and renders skill Markdown", () => {
     const blocks = collectSearchBlocks(
       message(

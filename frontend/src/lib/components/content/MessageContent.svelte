@@ -58,7 +58,7 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
   }
   let copied = $state(false);
   let segments = $derived(enrichSegments(
-    skillSegments(message) ?? parseContent(message.content, message.has_tool_use, message.id, message.content_length),
+    skillSegments(message) ?? parseContent(message.content, message.has_tool_use, message.id, message.content_length, message.role === "user"),
     message.tool_calls,
   ));
   let attachedSkill = $derived(skillMessage ? parseSkillInvocation(skillMessage.content) : null);

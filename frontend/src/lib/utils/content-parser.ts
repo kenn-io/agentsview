@@ -18,11 +18,70 @@ export type SegmentType = "text" | "thinking" | "tool" | "code" | "skill" | "xml
  */
 export const FOLDED_XML_TAGS = ["t3_code_instructions", "runtime_info", "pull_request_linking"];
 
-/** A folded block opens at a line start and closes at a line end. */
-const FOLDED_XML_RE = new RegExp(
-  `^<(${FOLDED_XML_TAGS.join("|")})>\\n?([\\s\\S]*?)\\n?</\\1>[ \\t]*$`,
-  "gm",
-);
+const FOLDED_XML_OPEN_RE = new RegExp(`^<(${FOLDED_XML_TAGS.join("|")})>`);
+/** An opening Markdown fence: up to three spaces, then three or more backticks or tildes. */
+const FENCE_RE = /^ {0,3}(`{3,}|~{3,})/;
+
+/**
+ * Finds folded envelopes line by line. An envelope opens at a line start
+ * outside any fence or inline code span, and ends at the first matching
+ * closing tag, which must end its line. Any other shape stays text, and
+ * scanning resumes on the line after the opener.
+ */
+function foldedXmlMatches(text: string, codeSpans: Array<[number, number]>): Match[] {
+  const matches: Match[] = [];
+  let fence = "";
+  let pos = 0;
+  while (pos < text.length) {
+    const nl = text.indexOf("\n", pos);
+    const lineEnd = nl < 0 ? text.length : nl;
+    const line = text.slice(pos, lineEnd);
+    const next = lineEnd + 1;
+    const fenceRun = FENCE_RE.exec(line)?.[1];
+    if (fence) {
+      const closes =
+        fenceRun !== undefined &&
+        fenceRun[0] === fence[0] &&
+        fenceRun.length >= fence.length &&
+        line.trim() === fenceRun;
+      if (closes) fence = "";
+      pos = next;
+      continue;
+    }
+    if (fenceRun) {
+      fence = fenceRun;
+      pos = next;
+      continue;
+    }
+    const open = FOLDED_XML_OPEN_RE.exec(line);
+    if (!open || insideInlineCode(pos, codeSpans)) {
+      pos = next;
+      continue;
+    }
+    const tag = open[1]!;
+    const close = `</${tag}>`;
+    const bodyStart = pos + open[0].length;
+    const closeAt = text.indexOf(close, bodyStart);
+    const closeEnd = closeAt + close.length;
+    const afterNl = text.indexOf("\n", closeEnd);
+    const closeLineEnd = afterNl < 0 ? text.length : afterNl;
+    if (closeAt < 0 || text.slice(closeEnd, closeLineEnd).trim() !== "") {
+      pos = next;
+      continue;
+    }
+    matches.push({
+      start: pos,
+      end: closeLineEnd,
+      segment: {
+        type: "xml-fold",
+        label: tag,
+        content: text.slice(bodyStart, closeAt).replace(/^\n/, "").replace(/\n$/, ""),
+      },
+    });
+    pos = closeLineEnd + 1;
+  }
+  return matches;
+}
 
 export interface ContentSegment {
   type: SegmentType;
@@ -282,7 +341,7 @@ function codeBlockMatches(text: string): Match[] {
   return matches;
 }
 
-function extractMatches(text: string, parseTools = true): Match[] {
+function extractMatches(text: string, parseTools = true, foldHarness = false): Match[] {
   const matches: Match[] = [];
 
   // Pre-compute inline code spans so we can skip
@@ -292,15 +351,7 @@ function extractMatches(text: string, parseTools = true): Match[] {
   const codeBlocks = codeBlockMatches(text);
 
   // Folded envelopes first, so markers inside their bodies stay folded.
-  for (const m of text.matchAll(FOLDED_XML_RE)) {
-    const start = m.index!;
-    if (codeBlocks.some((c) => start >= c.start && start < c.end)) continue;
-    matches.push({
-      start,
-      end: start + m[0].length,
-      segment: { type: "xml-fold", content: m[2] ?? "", label: m[1] ?? "" },
-    });
-  }
+  if (foldHarness) matches.push(...foldedXmlMatches(text, codeSpans));
 
   // Marked blocks (explicit [/Thinking] delimiters)
   for (const m of text.matchAll(THINKING_MARKED_RE)) {
@@ -446,12 +497,13 @@ export function parseContent(
   hasToolUse = true,
   messageId?: number,
   contentLength?: number,
+  foldHarness = false,
 ): ContentSegment[] {
   if (!text) return [];
 
   const cacheKey =
     messageId !== undefined
-      ? `${hasToolUse ? "t" : "n"}:${messageId}:${contentLength ?? text.length}`
+      ? `${hasToolUse ? "t" : "n"}${foldHarness ? "f" : ""}:${messageId}:${contentLength ?? text.length}`
       : undefined;
 
   if (cacheKey) {
@@ -459,7 +511,7 @@ export function parseContent(
     if (cached) return cached;
   }
 
-  const matches = extractMatches(text, hasToolUse);
+  const matches = extractMatches(text, hasToolUse, foldHarness);
 
   if (matches.length === 0) {
     const onlyText: ContentSegment[] = [{ type: "text", content: text.trimEnd() }];
@@ -596,7 +648,7 @@ export function hasVisibleSegments(msg: Message, isVisible: (type: BlockType) =>
   if (isSkillInvocationMessage(msg)) return isVisible("system");
   const role: "user" | "assistant" = msg.role === "user" ? "user" : "assistant";
   const segs = enrichSegments(
-    parseContent(msg.content, msg.has_tool_use, msg.id, msg.content_length),
+    parseContent(msg.content, msg.has_tool_use, msg.id, msg.content_length, msg.role === "user"),
     msg.tool_calls,
   );
   // Empty messages (e.g. initial assistant streaming state) should
