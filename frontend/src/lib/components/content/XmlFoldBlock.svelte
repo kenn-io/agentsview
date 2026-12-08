@@ -26,7 +26,7 @@
       {/if}
     </span>
     <CodeXmlIcon class="xml-icon" size="13" strokeWidth="1.8" aria-hidden="true" />
-    <span class="tag open-tag">&lt;{tag}&gt;</span>
+    <span class="tag" class:open-tag={!open}>&lt;{tag}&gt;</span>
     {#if !open}
       <span class="ellipsis" aria-hidden="true">⋯</span>
       <span class="tag">&lt;/{tag}&gt;</span>
@@ -66,6 +66,7 @@
 
   :global(.xml-fold-toggle) {
     display: inline-flex;
+    overflow: hidden;
     align-items: center;
     gap: var(--xml-fold-gap);
     min-width: 0;
@@ -107,7 +108,8 @@
     white-space: nowrap;
   }
 
-  /* On a narrow row the closing tag gives way first, so the name stays whole. */
+  /* On a narrow folded row the closing tag gives way first, so the name stays
+     whole. An open block has no closing tag in its row, so its tag may shorten. */
   .open-tag {
     flex-shrink: 0;
   }

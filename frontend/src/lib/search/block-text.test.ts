@@ -98,6 +98,8 @@ describe("collectSearchBlocks", () => {
     const text = blocks.map((block) => block.text).join(" ");
     expect(text).toContain("visibleneedle");
     expect(text).not.toContain("foldedneedle");
+    // The request keeps the segment index the transcript renders it at, after the fold.
+    expect(blocks.map((block) => block.key)).toEqual(["7:text:1"]);
   });
 
   it("keeps an unwrapped instructions example the person typed findable", () => {

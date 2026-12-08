@@ -811,15 +811,15 @@ so matches can be highlighted.
 Open the **View** menu in the session header to find the **Block Visibility**
 group, which toggles seven content categories:
 
-| Category          | What It Controls          |
-| ----------------- | ------------------------- |
-| User messages     | User messages             |
-| Assistant text    | Assistant responses       |
-| Thinking blocks   | Thinking/reasoning blocks |
-| Tool calls        | Tool call blocks          |
-| Code blocks       | Code blocks               |
-| System boundaries | System boundary cards     |
-| Hooks             | Hook output cards         |
+| Category          | What It Controls                                      |
+| ----------------- | ----------------------------------------------------- |
+| User messages     | User messages                                         |
+| Assistant text    | Assistant responses                                   |
+| Thinking blocks   | Thinking/reasoning blocks                             |
+| Tool calls        | Tool call blocks                                      |
+| Code blocks       | Code blocks                                           |
+| System boundaries | System boundary cards and folded T3 Code instructions |
+| Hooks             | Hook output cards                                     |
 
 Turning off **Code blocks** collapses each fenced block into an inline
 placeholder with its language and an **Expand** button. You can expand or
