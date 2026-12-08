@@ -249,9 +249,6 @@ func (s *jsConstScopes) pop() {
 }
 
 func (s *jsConstScopes) set(name, value string, valid bool) {
-	if len(*s) == 0 {
-		*s = append(*s, nil)
-	}
 	top := len(*s) - 1
 	if (*s)[top] == nil {
 		(*s)[top] = map[string]jsConstBinding{}
@@ -269,10 +266,11 @@ func (s *jsConstScopes) lookup(name string) (string, bool) {
 }
 
 type jsCodeModeScanner struct {
-	script     string
-	sessionCwd string
-	scopes     jsConstScopes
-	locations  []repositoryTouchLocation
+	script              string
+	sessionCwd          string
+	scopes              jsConstScopes
+	pendingScopeShadows []string
+	locations           []repositoryTouchLocation
 }
 
 // codexCodeModeTouchTargets extracts structured workdir/cwd, file-path, and
@@ -289,14 +287,25 @@ func codexCodeModeTouchTargets(sessionCwd, script string) []repositoryTouchLocat
 	return sc.locations
 }
 
-// scan advances through script collecting tool targets and block-scoped const
-// bindings. When stopAtExprEnd is true, it stops at the end of a const
-// initializer (comma, semicolon, closing outer brace, or statement-ending
-// newline at depth 0).
+// scan advances through script collecting tool targets and block-scoped
+// bindings. When stopAtExprEnd is true, it stops at the end of a declaration
+// initializer or destructuring default (comma, semicolon, unmatched closing
+// delimiter, or statement-ending newline at depth 0).
 func (sc *jsCodeModeScanner) scan(i int, stopAtExprEnd bool) int {
 	s := sc.script
 	depth := 0
 	lastContinues := false
+	regexAllowed := true
+	checkLineBreak := func(pos int) (int, bool) {
+		if !stopAtExprEnd || depth != 0 || lastContinues {
+			return pos, false
+		}
+		next := skipJSWhitespaceAndComments(s, pos)
+		if !isJSLineContinuation(s, next) {
+			return next, true
+		}
+		return next, false
+	}
 	for i < len(s) {
 		c := s[i]
 		if c == ' ' || c == '\t' {
@@ -304,11 +313,9 @@ func (sc *jsCodeModeScanner) scan(i int, stopAtExprEnd bool) int {
 			continue
 		}
 		if c == '\r' || c == '\n' {
-			if stopAtExprEnd && depth == 0 && !lastContinues {
-				next := skipJSWhitespaceAndComments(s, i)
-				if next >= len(s) || s[next] == ';' || s[next] == ',' || s[next] == '}' || !isJSLineContinuation(s, next) {
-					return next
-				}
+			if next, done := checkLineBreak(i); done {
+				return next
+			} else if next != i {
 				i = next
 				continue
 			}
@@ -319,28 +326,45 @@ func (sc *jsCodeModeScanner) scan(i int, stopAtExprEnd bool) int {
 		case '"', '\'', '`':
 			i = skipJSString(s, i)
 			lastContinues = false
+			regexAllowed = false
 			continue
 		case '/':
 			if next, ok := skipJSComment(s, i); ok {
-				if stopAtExprEnd && depth == 0 && !lastContinues && strings.ContainsAny(s[i:next], "\r\n") {
-					after := skipJSWhitespaceAndComments(s, next)
-					if after >= len(s) || s[after] == ';' || s[after] == ',' || s[after] == '}' || !isJSLineContinuation(s, after) {
+				if strings.ContainsAny(s[i:next], "\r\n") {
+					if after, done := checkLineBreak(next); done {
 						return after
+					} else if after != next {
+						i = after
+						continue
 					}
-					i = after
-					continue
 				}
 				i = next
 				continue
 			}
+			if regexAllowed {
+				if next, ok := skipJSRegexLiteral(s, i); ok {
+					i = next
+					lastContinues = false
+					regexAllowed = false
+					continue
+				}
+			}
 			i++
 			lastContinues = true
+			regexAllowed = true
 			continue
 		case '{':
 			sc.scopes.push()
+			if len(sc.pendingScopeShadows) > 0 {
+				for _, name := range sc.pendingScopeShadows {
+					sc.scopes.set(name, "", false)
+				}
+				sc.pendingScopeShadows = nil
+			}
 			depth++
 			i++
 			lastContinues = false
+			regexAllowed = true
 			continue
 		case '}':
 			if stopAtExprEnd && depth == 0 {
@@ -352,11 +376,13 @@ func (sc *jsCodeModeScanner) scan(i int, stopAtExprEnd bool) int {
 			}
 			i++
 			lastContinues = false
+			regexAllowed = true
 			continue
 		case '(', '[':
 			depth++
 			i++
 			lastContinues = false
+			regexAllowed = true
 			continue
 		case ')', ']':
 			if stopAtExprEnd && depth == 0 {
@@ -367,24 +393,45 @@ func (sc *jsCodeModeScanner) scan(i int, stopAtExprEnd bool) int {
 			}
 			i++
 			lastContinues = false
+			regexAllowed = false
 			continue
 		case ',', ';':
 			if stopAtExprEnd && depth == 0 {
 				return i
 			}
+			if c == ';' {
+				sc.pendingScopeShadows = nil
+			}
 			i++
 			lastContinues = false
+			regexAllowed = true
 			continue
 		}
 		if matchesJSKeyword(s, i, "const") {
-			i = sc.scanConstDeclaration(i + len("const"))
+			i = sc.scanVarDeclaration(i+len("const"), true)
 			lastContinues = false
+			regexAllowed = true
+			continue
+		}
+		if matchesJSKeyword(s, i, "let") {
+			i = sc.scanVarDeclaration(i+len("let"), false)
+			lastContinues = false
+			regexAllowed = true
+			continue
+		}
+		if matchesJSKeyword(s, i, "var") {
+			i = sc.scanVarDeclaration(i+len("var"), false)
+			lastContinues = false
+			regexAllowed = true
 			continue
 		}
 		if matchesJSKeyword(s, i, "tools") {
 			if next, unclosedParen, ok := sc.scanToolsCall(i); ok {
 				if unclosedParen {
 					depth++
+					regexAllowed = true
+				} else {
+					regexAllowed = false
 				}
 				i = next
 				lastContinues = false
@@ -393,11 +440,19 @@ func (sc *jsCodeModeScanner) scan(i int, stopAtExprEnd bool) int {
 		}
 		if isJSIdentStart(c) {
 			ident, next, _ := scanJSIdent(s, i)
-			lastContinues = ident == "await" || ident == "typeof" || ident == "void" || ident == "new" || ident == "delete" || ident == "return" || ident == "yield"
+			lastContinues = isJSExprPrefixKeyword(ident)
+			regexAllowed = lastContinues || isJSRegexPrefixKeyword(ident)
 			i = next
 			continue
 		}
+		if c >= '0' && c <= '9' {
+			i = skipJSNumber(s, i)
+			lastContinues = false
+			regexAllowed = false
+			continue
+		}
 		lastContinues = isJSBinaryOperatorChar(c)
+		regexAllowed = isJSRegexPrefixPunct(c)
 		i++
 	}
 	return i
@@ -479,53 +534,65 @@ func (sc *jsCodeModeScanner) scanToolsCall(i int) (int, bool, bool) {
 	return finishCall(next)
 }
 
-func (sc *jsCodeModeScanner) scanConstDeclaration(i int) int {
+func (sc *jsCodeModeScanner) scanVarDeclaration(i int, trackLiterals bool) int {
 	s := sc.script
 	for i < len(s) {
 		i = skipJSWhitespaceAndComments(s, i)
 		if i >= len(s) {
 			return i
 		}
-		var name string
+		var names []string
+		var simpleName string
 		switch {
 		case isJSIdentStart(s[i]):
-			name, i, _ = scanJSIdent(s, i)
+			simpleName, i, _ = scanJSIdent(s, i)
+			names = []string{simpleName}
 		case s[i] == '{' || s[i] == '[':
-			i = skipJSBalancedBindingPattern(s, i)
+			names, i = sc.scanBindingPattern(i)
 		default:
 			return i
 		}
 		i = skipJSWhitespaceAndComments(s, i)
+		if i < len(s) && (matchesJSKeyword(s, i, "of") || matchesJSKeyword(s, i, "in")) {
+			sc.pendingScopeShadows = append(sc.pendingScopeShadows, names...)
+			return i
+		}
 		if i >= len(s) || s[i] != '=' {
+			for _, name := range names {
+				sc.scopes.set(name, "", false)
+			}
+			if i < len(s) && s[i] == ',' {
+				i++
+				continue
+			}
+			if i < len(s) && s[i] == ';' {
+				i++
+			}
 			return i
 		}
 		i = skipJSWhitespaceAndComments(s, i+1)
 		if i >= len(s) {
-			if name != "" {
+			for _, name := range names {
 				sc.scopes.set(name, "", false)
 			}
 			return i
 		}
-		if name != "" && (s[i] == '"' || s[i] == '\'' || s[i] == '`') {
+		boundLiteral := false
+		if trackLiterals && simpleName != "" && (s[i] == '"' || s[i] == '\'' || s[i] == '`') {
 			val, next, litOK := decodeJSStringLiteral(s, i)
 			after := skipJSWhitespaceAndComments(s, next)
 			if litOK && isJSLiteralTerminator(s, next, after) {
-				sc.scopes.set(name, val, true)
+				sc.scopes.set(simpleName, val, true)
 				i = after
-				if i < len(s) && s[i] == ',' {
-					i++
-					continue
-				}
-				if i < len(s) && s[i] == ';' {
-					i++
-				}
-				return i
+				boundLiteral = true
 			}
 		}
-		if name != "" {
-			sc.scopes.set(name, "", false)
+		if !boundLiteral {
+			for _, name := range names {
+				sc.scopes.set(name, "", false)
+			}
+			i = sc.scan(i, true)
 		}
-		i = sc.scan(i, true)
 		if i < len(s) && s[i] == ',' {
 			i++
 			continue
@@ -538,32 +605,194 @@ func (sc *jsCodeModeScanner) scanConstDeclaration(i int) int {
 	return i
 }
 
-func skipJSBalancedBindingPattern(s string, i int) int {
-	depth := 0
-	for i < len(s) {
-		switch s[i] {
-		case '"', '\'', '`':
-			i = skipJSString(s, i)
-		case '/':
-			if next, ok := skipJSComment(s, i); ok {
-				i = next
+// scanBindingPattern collects bound variable names from an identifier, object,
+// or array destructuring pattern while scanning default expressions and
+// computed property keys for tool calls.
+func (sc *jsCodeModeScanner) scanBindingPattern(i int) ([]string, int) {
+	s := sc.script
+	i = skipJSWhitespaceAndComments(s, i)
+	if i >= len(s) {
+		return nil, i
+	}
+	switch s[i] {
+	case '[':
+		i++
+		var names []string
+		for i < len(s) {
+			i = skipJSWhitespaceAndComments(s, i)
+			if i >= len(s) {
+				return names, i
+			}
+			if s[i] == ']' {
+				return names, i + 1
+			}
+			if s[i] == ',' {
+				i++
+				continue
+			}
+			if strings.HasPrefix(s[i:], "...") {
+				i += 3
+			}
+			sub, next := sc.scanBindingPattern(i)
+			names = append(names, sub...)
+			if next == i {
+				i = sc.scan(i, true)
 			} else {
+				i = skipJSWhitespaceAndComments(s, next)
+				if i < len(s) && s[i] == '=' {
+					i = sc.scan(i+1, true)
+				}
+			}
+			i = skipJSWhitespaceAndComments(s, i)
+			if i < len(s) && s[i] == ',' {
 				i++
 			}
-		case '{', '[', '(':
-			depth++
-			i++
-		case '}', ']', ')':
-			depth--
-			i++
-			if depth <= 0 {
-				return i
-			}
-		default:
-			i++
 		}
+		return names, i
+	case '{':
+		i++
+		var names []string
+		for i < len(s) {
+			i = skipJSWhitespaceAndComments(s, i)
+			if i >= len(s) {
+				return names, i
+			}
+			if s[i] == '}' {
+				return names, i + 1
+			}
+			if s[i] == ',' {
+				i++
+				continue
+			}
+			if strings.HasPrefix(s[i:], "...") {
+				sub, next := sc.scanBindingPattern(i + 3)
+				names = append(names, sub...)
+				i = next
+				i = skipJSWhitespaceAndComments(s, i)
+				if i < len(s) && s[i] == ',' {
+					i++
+				}
+				continue
+			}
+			var key string
+			hasIdentKey := false
+			switch {
+			case s[i] == '[':
+				i = sc.scan(i+1, true)
+				if i < len(s) && s[i] == ']' {
+					i++
+				}
+			case s[i] == '"' || s[i] == '\'':
+				i = skipJSString(s, i)
+			case isJSIdentStart(s[i]):
+				key, i, _ = scanJSIdent(s, i)
+				hasIdentKey = true
+			case s[i] >= '0' && s[i] <= '9':
+				i = skipJSNumber(s, i)
+			default:
+				i = sc.scan(i, true)
+				if i < len(s) && s[i] == ',' {
+					i++
+				}
+				continue
+			}
+			i = skipJSWhitespaceAndComments(s, i)
+			if i < len(s) && s[i] == ':' {
+				sub, next := sc.scanBindingPattern(i + 1)
+				names = append(names, sub...)
+				i = skipJSWhitespaceAndComments(s, next)
+			} else if hasIdentKey {
+				names = append(names, key)
+			}
+			if i < len(s) && s[i] == '=' {
+				i = sc.scan(i+1, true)
+			}
+			i = skipJSWhitespaceAndComments(s, i)
+			if i < len(s) && s[i] == ',' {
+				i++
+			}
+		}
+		return names, i
+	default:
+		if isJSIdentStart(s[i]) {
+			name, next, _ := scanJSIdent(s, i)
+			return []string{name}, next
+		}
+		return nil, i
+	}
+}
+
+func skipJSRegexLiteral(s string, i int) (int, bool) {
+	if i+1 >= len(s) || s[i] != '/' || s[i+1] == '/' || s[i+1] == '*' {
+		return i, false
+	}
+	j := i + 1
+	inClass := false
+	for j < len(s) {
+		c := s[j]
+		if c == '\n' || c == '\r' {
+			return i, false
+		}
+		if c == '\\' {
+			j += 2
+			if j > len(s) {
+				return i, false
+			}
+			continue
+		}
+		if inClass {
+			if c == ']' {
+				inClass = false
+			}
+			j++
+			continue
+		}
+		if c == '[' {
+			inClass = true
+			j++
+			continue
+		}
+		if c == '/' {
+			j++
+			for j < len(s) && isJSIdentChar(s[j]) {
+				j++
+			}
+			return j, true
+		}
+		j++
+	}
+	return i, false
+}
+
+func skipJSNumber(s string, i int) int {
+	for i < len(s) && (isJSIdentChar(s[i]) || s[i] == '.') {
+		i++
 	}
 	return i
+}
+
+func isJSExprPrefixKeyword(ident string) bool {
+	switch ident {
+	case "await", "typeof", "void", "new", "delete", "return", "yield", "throw", "in", "instanceof", "of":
+		return true
+	}
+	return false
+}
+
+func isJSRegexPrefixKeyword(ident string) bool {
+	switch ident {
+	case "case", "else", "do":
+		return true
+	}
+	return false
+}
+
+func isJSRegexPrefixPunct(c byte) bool {
+	switch c {
+	case '(', '[', '{', '}', ',', ';', ':', '?', '=', '+', '-', '*', '%', '&', '|', '^', '!', '~', '<', '>':
+		return true
+	}
+	return false
 }
 
 func isJSLineContinuation(s string, i int) bool {
@@ -636,12 +865,12 @@ func parseJSObjectStringFields(s string, i int, scopes *jsConstScopes) (map[stri
 		}
 		if strings.HasPrefix(s[i:], "...") {
 			clear(fields)
-			i = skipJSObjectMember(s, i+3)
+			i = skipJSObjectMember(s, i+3, true)
 			continue
 		}
 		if s[i] == '[' {
 			clear(fields)
-			i = skipJSObjectMember(s, i)
+			i = skipJSObjectMember(s, i, true)
 			continue
 		}
 		var key string
@@ -653,11 +882,11 @@ func parseJSObjectStringFields(s string, i int, scopes *jsConstScopes) (map[stri
 		case isJSIdentStart(s[i]):
 			key, i, ok = scanJSIdent(s, i)
 		default:
-			i = skipJSObjectMember(s, i)
+			i = skipJSObjectMember(s, i, true)
 			continue
 		}
 		if !ok {
-			i = skipJSObjectMember(s, i)
+			i = skipJSObjectMember(s, i, true)
 			continue
 		}
 		i = skipJSWhitespaceAndComments(s, i)
@@ -693,7 +922,7 @@ func parseJSObjectStringFields(s string, i int, scopes *jsConstScopes) (map[stri
 			} else {
 				delete(fields, key)
 			}
-			i = skipJSObjectMember(s, i)
+			i = skipJSObjectMember(s, i, true)
 			continue
 		}
 		i = skipJSWhitespaceAndComments(s, i+1)
@@ -713,7 +942,7 @@ func parseJSObjectStringFields(s string, i int, scopes *jsConstScopes) (map[stri
 				continue
 			}
 			delete(fields, key)
-			i = skipJSObjectMember(s, next)
+			i = skipJSObjectMember(s, next, false)
 			continue
 		}
 		if isJSIdentStart(s[i]) {
@@ -732,48 +961,77 @@ func parseJSObjectStringFields(s string, i int, scopes *jsConstScopes) (map[stri
 				continue
 			}
 			delete(fields, key)
-			i = skipJSObjectMember(s, next)
+			i = skipJSObjectMember(s, next, isJSExprPrefixKeyword(ident) || isJSRegexPrefixKeyword(ident))
 			continue
 		}
 		delete(fields, key)
-		i = skipJSObjectMember(s, i)
+		i = skipJSObjectMember(s, i, true)
 	}
 	return fields, i
 }
 
-func skipJSObjectMember(s string, i int) int {
+func skipJSObjectMember(s string, i int, regexAllowed bool) int {
 	depth := 0
 	for i < len(s) {
-		switch s[i] {
+		c := s[i]
+		if c == ' ' || c == '\t' || c == '\r' || c == '\n' {
+			i++
+			continue
+		}
+		switch c {
 		case '"', '\'', '`':
 			i = skipJSString(s, i)
+			regexAllowed = false
 		case '/':
 			if next, ok := skipJSComment(s, i); ok {
 				i = next
+			} else if regexAllowed {
+				if next, ok := skipJSRegexLiteral(s, i); ok {
+					i = next
+					regexAllowed = false
+				} else {
+					i++
+					regexAllowed = true
+				}
 			} else {
 				i++
+				regexAllowed = true
 			}
 		case '{', '[', '(':
 			depth++
 			i++
+			regexAllowed = true
 		case '}':
 			if depth == 0 {
 				return i
 			}
 			depth--
 			i++
+			regexAllowed = true
 		case ']', ')':
 			if depth > 0 {
 				depth--
 			}
 			i++
+			regexAllowed = false
 		case ',':
 			if depth == 0 {
 				return i + 1
 			}
 			i++
+			regexAllowed = true
 		default:
-			i++
+			if isJSIdentStart(c) {
+				ident, next, _ := scanJSIdent(s, i)
+				regexAllowed = isJSExprPrefixKeyword(ident) || isJSRegexPrefixKeyword(ident)
+				i = next
+			} else if c >= '0' && c <= '9' {
+				i = skipJSNumber(s, i)
+				regexAllowed = false
+			} else {
+				regexAllowed = isJSRegexPrefixPunct(c)
+				i++
+			}
 		}
 	}
 	return i

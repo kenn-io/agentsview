@@ -1522,6 +1522,8 @@ func TestAntigravityCLIBrainTranscriptAndFailClosed(t *testing.T) {
 			require.Len(t, res.UsageEvents, 1)
 			assert.Equal(t, 2400, res.UsageEvents[0].InputTokens)
 			assert.Equal(t, "2026-10-19T10:00:05Z", res.UsageEvents[0].OccurredAt)
+			require.NotNil(t, res.UsageEvents[0].MessageOrdinal)
+			assert.Equal(t, res.Messages[1].Ordinal, *res.UsageEvents[0].MessageOrdinal)
 		})
 	}
 }

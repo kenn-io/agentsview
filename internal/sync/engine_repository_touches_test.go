@@ -628,6 +628,7 @@ func TestObserveRepositoryTouchesAntigravityCLI(t *testing.T) {
 			t.Cleanup(engine.Close)
 			start := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
 			appDir := filepath.Join(root, "app")
+			ord1, ord3 := 1, 3
 			write := pendingWrite{
 				sess: parser.ParsedSession{
 					ID: "antigravity-cli:s1", Agent: parser.AgentAntigravityCLI, Machine: "local",
@@ -637,15 +638,20 @@ func TestObserveRepositoryTouchesAntigravityCLI(t *testing.T) {
 				msgs: []parser.ParsedMessage{
 					// Reply 1: read_file in docs does not steal a reply from resolved app.
 					{Ordinal: 0, Role: parser.RoleUser, Content: "check docs", Timestamp: start},
-					{Ordinal: 1, Role: parser.RoleAssistant, Content: "checked", HasToolUse: true, Timestamp: start.Add(time.Minute), Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`), ToolCalls: []parser.ParsedToolCall{
+					{Ordinal: 1, Role: parser.RoleAssistant, Content: "checked", HasToolUse: true, Timestamp: start.Add(time.Minute), Model: "model-a", ToolCalls: []parser.ParsedToolCall{
 						{ToolUseID: "ag1", ToolName: "read_file", Category: "Read", InputJSON: fmt.Sprintf(`{"Path":%q}`, filepath.Join(root, "docs", "README.md"))},
 					}},
 					// Reply 2: edit_file in lib followed by read_file in docs attributes to lib.
 					{Ordinal: 2, Role: parser.RoleUser, Content: "edit lib", Timestamp: start.Add(2 * time.Minute)},
-					{Ordinal: 3, Role: parser.RoleAssistant, Content: "edited", HasToolUse: true, Timestamp: start.Add(3 * time.Minute), Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":20}`), ToolCalls: []parser.ParsedToolCall{
+					{Ordinal: 3, Role: parser.RoleAssistant, Content: "edited", HasToolUse: true, Timestamp: start.Add(3 * time.Minute), Model: "model-a", ToolCalls: []parser.ParsedToolCall{
 						{ToolUseID: "ag2", ToolName: "edit_file", Category: "Edit", InputJSON: fmt.Sprintf(`{"Path":%q,"Target":"a","Replacement":"b"}`, filepath.Join(root, "lib", "main.go"))},
 						{ToolUseID: "ag3", ToolName: "read_file", Category: "Read", InputJSON: fmt.Sprintf(`{"Path":%q}`, filepath.Join(root, "docs", "README.md"))},
 					}},
+				},
+				// Native Antigravity CLI emits usage_events (leaving msg.TokenUsage empty).
+				usageEvents: []parser.ParsedUsageEvent{
+					{SessionID: "antigravity-cli:s1", MessageOrdinal: &ord1, Source: "generation", Model: "model-a", OutputTokens: 10, OccurredAt: start.Add(time.Minute).Format(time.RFC3339Nano)},
+					{SessionID: "antigravity-cli:s1", MessageOrdinal: &ord3, Source: "generation", Model: "model-a", OutputTokens: 20, OccurredAt: start.Add(3 * time.Minute).Format(time.RFC3339Nano)},
 				},
 			}
 			outcome := engine.writeBatchWithOutcome([]pendingWrite{write}, syncWriteDefault, true)
@@ -664,6 +670,59 @@ func TestObserveRepositoryTouchesAntigravityCLI(t *testing.T) {
 			assert.Equal(t, map[string]int64{"app": 10, "lib": 20}, got)
 		})
 	}
+
+	t.Run("native parsed usage events", func(t *testing.T) {
+		database := openTestDB(t)
+		require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
+		agyDir := filepath.Join(t.TempDir(), "antigravity-cli")
+		convID := "11111111-2222-3333-4444-555555555555"
+		require.NoError(t, os.MkdirAll(filepath.Join(agyDir, "conversations"), 0o755))
+		require.NoError(t, os.MkdirAll(filepath.Join(agyDir, "cache"), 0o755))
+		appDir := filepath.Join(root, "app")
+		cacheJSON, err := json.Marshal(map[string]string{appDir: convID})
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(filepath.Join(agyDir, "cache", "last_conversations.json"), cacheJSON, 0o644))
+		require.NoError(t, os.WriteFile(filepath.Join(agyDir, "conversations", convID+".pb"), []byte("encrypted"), 0o644))
+
+		readArgs, err := json.Marshal(map[string]string{"Path": filepath.Join(root, "docs", "README.md")})
+		require.NoError(t, err)
+		editArgs, err := json.Marshal(map[string]string{"Path": filepath.Join(root, "lib", "main.go"), "Target": "a", "Replacement": "b"})
+		require.NoError(t, err)
+		trajectory := fmt.Sprintf(`{
+			"trajectoryId": "traj-1",
+			"cascadeId": %q,
+			"steps": [
+				{"type":"CORTEX_STEP_TYPE_USER_INPUT","status":"STATUS_COMPLETED","metadata":{"createdAt":"2026-07-28T12:00:00Z"},"userInput":{"userResponse":"check docs"}},
+				{"type":"CORTEX_STEP_TYPE_PLANNER_RESPONSE","status":"STATUS_COMPLETED","metadata":{"createdAt":"2026-07-28T12:01:00Z"},"plannerResponse":{"response":"checked","toolCalls":[{"id":"ag1","name":"read_file","argumentsJson":%q}]}},
+				{"type":"CORTEX_STEP_TYPE_USER_INPUT","status":"STATUS_COMPLETED","metadata":{"createdAt":"2026-07-28T12:02:00Z"},"userInput":{"userResponse":"edit lib"}},
+				{"type":"CORTEX_STEP_TYPE_PLANNER_RESPONSE","status":"STATUS_COMPLETED","metadata":{"createdAt":"2026-07-28T12:03:00Z"},"plannerResponse":{"response":"edited","toolCalls":[{"id":"ag2","name":"edit_file","argumentsJson":%q},{"id":"ag3","name":"read_file","argumentsJson":%q}]}}
+			],
+			"generatorMetadata": [
+				{"stepIndices":[1],"chatModel":{"model":"model-a","chatStartMetadata":{"createdAt":"2026-07-28T12:01:00Z"},"usage":{"inputTokens":"100","outputTokens":"10"}}},
+				{"stepIndices":[3],"chatModel":{"model":"model-a","chatStartMetadata":{"createdAt":"2026-07-28T12:03:00Z"},"usage":{"inputTokens":"200","outputTokens":"20"}}}
+			]
+		}`, convID, string(readArgs), string(editArgs), string(readArgs))
+		require.NoError(t, os.WriteFile(filepath.Join(agyDir, "conversations", convID+".trajectory.json"), []byte(trajectory), 0o644))
+
+		engine := NewEngine(t.Context(), database, EngineConfig{
+			Machine:   "local",
+			AgentDirs: map[parser.AgentType][]string{parser.AgentAntigravityCLI: {agyDir}},
+		})
+		t.Cleanup(engine.Close)
+		engine.SyncAll(t.Context(), nil)
+
+		start := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
+		day, err := database.ExportReportingDay(t.Context(), db.ReportingExportOptions{
+			Date: start.Truncate(24 * time.Hour), Now: start.Add(24 * time.Hour),
+			SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true,
+		})
+		require.NoError(t, err)
+		got := map[string]int64{}
+		for _, row := range day.Hours[12].Usage.ByProject {
+			got[row.Project] += row.OutputTokens
+		}
+		assert.Equal(t, map[string]int64{"app": 10, "lib": 20}, got)
+	})
 }
 
 func TestObserveRepositoryTouchesCodexCodeMode(t *testing.T) {
@@ -691,15 +750,26 @@ func TestObserveRepositoryTouchesCodexCodeMode(t *testing.T) {
 			{ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf(`const patch = %q; await tools.apply_patch(patch);`, "*** Begin Patch\n*** Update File: "+filepath.Join(libDir, "main.go")+"\n@@\n-a\n+b\n*** End Patch")},
 			{ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf(`const workdir = %q; await tools.exec_command({ cmd: "go test ./...", workdir });`, libDir)},
 			{ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf(`const dir = %q`+"\n"+`await tools.exec_command({ cmd: "git status", workdir: dir })`, docsDir)},
-			// Block-scoped const shadowing restores outer binding after inner block.
+			// Block-scoped const shadowing restores outer binding after inner block; intervening docs call makes broken inner shadowing observable.
 			{ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf(`const dir = %q; { const dir = %q; await tools.exec_command({ cmd: "pwd", workdir: dir }); } await tools.exec_command({ cmd: "pwd", workdir: dir });`, libDir, docsDir)},
-			{ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf(`const dir = %q; { const dir = getDir(); await tools.exec_command({ cmd: "pwd", workdir: dir }); } await tools.exec_command({ cmd: "pwd", workdir: dir });`, libDir)},
+			{ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf(`const dir = %q; { const dir = getDir(); await tools.exec_command({ cmd: "pwd", workdir: dir }); } await tools.exec_command({ cmd: "pwd", workdir: %q }); await tools.exec_command({ cmd: "pwd", workdir: dir });`, libDir, docsDir)},
 			// JS object literal last-wins and spread-before-literal behavior.
 			{ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf(`await tools.exec_command({ cmd: "pwd", workdir: %q, workdir: %q });`, appDir, libDir)},
 			{ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf(`await tools.exec_command({ ...options, workdir: %q });`, libDir)},
 			// Multi-declarator const statements, including tool calls inside non-literal initializers.
 			{ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf(`const cmd = "pwd", workdir = %q; await tools.exec_command({ cmd, workdir });`, libDir)},
 			{ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf(`const res = await tools.exec_command({ cmd: "pwd", workdir: %q }), workdir = %q; await tools.exec_command({ cmd: "go test", workdir });`, appDir, libDir)},
+			// Regex literals containing braces, backticks, or quotes do not corrupt scope or string state; division stays division.
+			{ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf(`const dir = %q; { const dir = %q; const re = /\}/; await tools.exec_command({ cmd: "pwd", workdir: dir }); } await tools.exec_command({ cmd: "pwd", workdir: dir });`, libDir, docsDir)},
+			{ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf("\"x\".replace(/`/g, \"\"); await tools.exec_command({ cmd: \"pwd\", workdir: %q });", libDir)},
+			{ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf(`await tools.exec_command({ cmd: "x".replace(/"/g, ""), workdir: %q });`, libDir)},
+			{ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf(`const ratio = a / b / c; await tools.exec_command({ cmd: "pwd", workdir: %q });`, libDir)},
+			// Destructured const, let, var, and for-of bindings shadow outer constants and scan destructuring defaults.
+			{ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf(`const dir = %q; { const { dir } = { dir: %q }; await tools.exec_command({ cmd: "pwd", workdir: dir }); } await tools.exec_command({ cmd: "pwd", workdir: %q }); await tools.exec_command({ cmd: "pwd", workdir: dir });`, libDir, docsDir, appDir)},
+			{ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf(`const dir = %q; { const [dir] = [%q]; await tools.exec_command({ cmd: "pwd", workdir: dir }); } await tools.exec_command({ cmd: "pwd", workdir: %q }); await tools.exec_command({ cmd: "pwd", workdir: dir });`, libDir, docsDir, appDir)},
+			{ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf(`const { r = await tools.exec_command({ cmd: "pwd", workdir: %q }) } = {};`, docsDir)},
+			{ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf(`const dir = %q; { let dir = %q; await tools.exec_command({ cmd: "pwd", workdir: dir }); } await tools.exec_command({ cmd: "pwd", workdir: %q }); await tools.exec_command({ cmd: "pwd", workdir: dir });`, libDir, docsDir, appDir)},
+			{ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf(`const dir = %q; for (const dir of dirs) { await tools.exec_command({ cmd: "pwd", workdir: dir }); } await tools.exec_command({ cmd: "pwd", workdir: %q }); await tools.exec_command({ cmd: "pwd", workdir: dir });`, libDir, appDir)},
 			// Negative cases: shell text, comments, dynamic expressions inside an existing repo, nested objects, and overridden object keys.
 			{ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf(`await tools.exec_command({ cmd: "cd %s && ls" });`, libDir)},
 			{ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf(`await tools.exec_command({ cmd: "echo 'workdir: %q'" });`, libDir)},
@@ -725,12 +795,21 @@ func TestObserveRepositoryTouchesCodexCodeMode(t *testing.T) {
 		assert.Equal(t, []string{"lib"}, touchLabels(msgs[0].ToolCalls[7]))
 		assert.Equal(t, []string{"docs"}, touchLabels(msgs[0].ToolCalls[8]))
 		assert.Equal(t, []string{"docs", "lib"}, touchLabels(msgs[0].ToolCalls[9]))
-		assert.Equal(t, []string{"lib"}, touchLabels(msgs[0].ToolCalls[10]))
+		assert.Equal(t, []string{"docs", "lib"}, touchLabels(msgs[0].ToolCalls[10]))
 		assert.Equal(t, []string{"lib"}, touchLabels(msgs[0].ToolCalls[11]))
 		assert.Equal(t, []string{"lib"}, touchLabels(msgs[0].ToolCalls[12]))
 		assert.Equal(t, []string{"lib"}, touchLabels(msgs[0].ToolCalls[13]))
 		assert.Equal(t, []string{"app", "lib"}, touchLabels(msgs[0].ToolCalls[14]))
-		for idx := 15; idx < len(msgs[0].ToolCalls); idx++ {
+		assert.Equal(t, []string{"docs", "lib"}, touchLabels(msgs[0].ToolCalls[15]))
+		assert.Equal(t, []string{"lib"}, touchLabels(msgs[0].ToolCalls[16]))
+		assert.Equal(t, []string{"lib"}, touchLabels(msgs[0].ToolCalls[17]))
+		assert.Equal(t, []string{"lib"}, touchLabels(msgs[0].ToolCalls[18]))
+		assert.Equal(t, []string{"app", "lib"}, touchLabels(msgs[0].ToolCalls[19]))
+		assert.Equal(t, []string{"app", "lib"}, touchLabels(msgs[0].ToolCalls[20]))
+		assert.Equal(t, []string{"docs"}, touchLabels(msgs[0].ToolCalls[21]))
+		assert.Equal(t, []string{"app", "lib"}, touchLabels(msgs[0].ToolCalls[22]))
+		assert.Equal(t, []string{"app", "lib"}, touchLabels(msgs[0].ToolCalls[23]))
+		for idx := 24; idx < len(msgs[0].ToolCalls); idx++ {
 			assert.Empty(t, msgs[0].ToolCalls[idx].RepositoryTouches, "call %d must not produce a touch", idx)
 		}
 	})

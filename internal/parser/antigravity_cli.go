@@ -116,6 +116,9 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 
 	var messages []ParsedMessage
 	var usageEvents []ParsedUsageEvent
+	var stepMsgIdx map[int]int
+	var usageEventMsgIdx []int
+	var usageEventStepIdx []int
 	var hasTrajectory bool
 	// parentCascadeID is reader-owned lineage metadata from the sidecar.
 	// It is independent of which source wins transcript coverage, so a
@@ -210,15 +213,19 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 			tRes.rawSteps >= dbResult.rawStepCount
 		brainTranscriptCovers := dbErr == nil &&
 			antigravityBrainTranscriptCoversDB(brainTranscriptSteps, dbResult.steps)
+		var messagesFromSidecar bool
 		switch {
 		case dbOK:
 			messages = mergeAntigravityDBHistoryMessages(
 				dbResult.messages, historyMsgs,
 			)
+			stepMsgIdx = antigravityDBStepMessageIndices(dbResult.steps)
 			hasTrajectory = true
 			transcriptFidelity = TranscriptFidelityFull
 		case sidecarOK && sidecarCovers:
 			messages = tRes.messages
+			stepMsgIdx = tRes.plannerMsgIdx
+			messagesFromSidecar = true
 			hasTrajectory = true
 			transcriptFidelity = TranscriptFidelityFull
 		case brainTranscriptErr != nil:
@@ -230,6 +237,7 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 			messages = appendMissingAntigravityHistoryMessages(
 				brainTranscriptMsgs, historyMsgs,
 			)
+			stepMsgIdx = antigravityBrainStepMessageIndices(brainTranscriptSteps)
 			hasTrajectory = true
 			transcriptFidelity = TranscriptFidelityFull
 		case sidecarOK:
@@ -237,6 +245,8 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 			// available transcript but leave the row stale so the next
 			// pass re-parses once agy-reader catches up.
 			messages = tRes.messages
+			stepMsgIdx = tRes.plannerMsgIdx
+			messagesFromSidecar = true
 			hasTrajectory = true
 			status.NeedsRetry = true
 		case dbErr == nil && brainTranscriptOK:
@@ -245,6 +255,7 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 			messages = appendMissingAntigravityHistoryMessages(
 				brainTranscriptMsgs, historyMsgs,
 			)
+			stepMsgIdx = antigravityBrainStepMessageIndices(brainTranscriptSteps)
 			hasTrajectory = true
 			status.NeedsRetry = true
 		case dbErr != nil || dbResult.rawStepCount > 0:
@@ -258,6 +269,13 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 		// still applies there.
 		if len(usageEvents) == 0 && tErr == nil && sidecarCovers {
 			usageEvents = tRes.usageEvents
+			if messagesFromSidecar {
+				usageEventMsgIdx = tRes.usageEventMsgIndices
+			} else {
+				usageEventStepIdx = tRes.usageEventStepIndices
+			}
+		} else {
+			usageEventStepIdx = dbResult.usageEventStepIndices
 		}
 	} else {
 		// Legacy .pb: the file itself is AES-encrypted, so the sidecar is
@@ -284,8 +302,11 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 			// usage (occurred_at stored as NULL, COALESCEd to
 			// started_at).
 			usageEvents = tRes.usageEvents
+			usageEventStepIdx = tRes.usageEventStepIndices
 			if hasDisplayableAntigravityCLITrajectoryMessage(tRes.messages) {
 				messages = tRes.messages
+				stepMsgIdx = tRes.plannerMsgIdx
+				usageEventMsgIdx = tRes.usageEventMsgIndices
 				hasTrajectory = true
 				transcriptFidelity = TranscriptFidelityFull
 			}
@@ -299,6 +320,7 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 			messages = appendMissingAntigravityHistoryMessages(
 				brainTranscriptMsgs, historyMsgs,
 			)
+			stepMsgIdx = antigravityBrainStepMessageIndices(brainTranscriptSteps)
 			hasTrajectory = true
 			transcriptFidelity = TranscriptFidelityFull
 		}
@@ -333,11 +355,25 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 		return nil, nil, nil, status, dbErr
 	}
 
-	sort.SliceStable(messages, func(i, j int) bool {
-		return messages[i].Timestamp.Before(messages[j].Timestamp)
-	})
-	for i := range messages {
-		messages[i].Ordinal = i
+	if len(messages) > 0 {
+		order := make([]int, len(messages))
+		for i := range order {
+			order[i] = i
+		}
+		sort.SliceStable(order, func(i, j int) bool {
+			return messages[order[i]].Timestamp.Before(messages[order[j]].Timestamp)
+		})
+		sorted := make([]ParsedMessage, len(messages))
+		oldToNew := make([]int, len(messages))
+		for newIdx, oldIdx := range order {
+			sorted[newIdx] = messages[oldIdx]
+			sorted[newIdx].Ordinal = newIdx
+			oldToNew[oldIdx] = newIdx
+		}
+		messages = sorted
+		usageEvents = assignAntigravityUsageMessageOrdinals(
+			usageEvents, usageEventMsgIdx, usageEventStepIdx, stepMsgIdx, oldToNew,
+		)
 	}
 
 	historyPath := filepath.Join(root, "history.jsonl")
@@ -568,6 +604,56 @@ func antigravityBrainTranscriptCoversDB(
 		}
 	}
 	return true
+}
+
+func antigravityDBStepMessageIndices(steps []antigravityLoadedStep) map[int]int {
+	indices := make(map[int]int, len(steps))
+	msgIdx := 0
+	for _, step := range steps {
+		if step.decoded {
+			indices[step.idx] = msgIdx
+			msgIdx++
+		}
+	}
+	return indices
+}
+
+func antigravityBrainStepMessageIndices(steps []antigravityBrainTranscriptStep) map[int]int {
+	indices := make(map[int]int, len(steps))
+	for i, step := range steps {
+		if step.msg.Role == RoleAssistant {
+			indices[step.stepIndex] = i
+		}
+	}
+	return indices
+}
+
+func assignAntigravityUsageMessageOrdinals(
+	events []ParsedUsageEvent,
+	eventMsgIdx []int,
+	eventStepIdx []int,
+	stepMsgIdx map[int]int,
+	oldToNew []int,
+) []ParsedUsageEvent {
+	if len(events) == 0 || len(oldToNew) == 0 {
+		return events
+	}
+	assigned := slices.Clone(events)
+	for i := range assigned {
+		oldIdx := -1
+		if i < len(eventMsgIdx) {
+			oldIdx = eventMsgIdx[i]
+		} else if i < len(eventStepIdx) && len(stepMsgIdx) > 0 {
+			if idx, ok := stepMsgIdx[eventStepIdx[i]]; ok {
+				oldIdx = idx
+			}
+		}
+		if oldIdx >= 0 && oldIdx < len(oldToNew) {
+			ord := oldToNew[oldIdx]
+			assigned[i].MessageOrdinal = &ord
+		}
+	}
+	return assigned
 }
 
 func applyAntigravityBrainStepMetadata(
@@ -1747,10 +1833,13 @@ func agyToolDetail(name, inputJSON string) string {
 // same session), and the usage events extracted from
 // generatorMetadata.
 type agyTrajectoryParseResult struct {
-	messages        []ParsedMessage
-	rawSteps        int
-	usageEvents     []ParsedUsageEvent
-	parentCascadeID string
+	messages              []ParsedMessage
+	rawSteps              int
+	usageEvents           []ParsedUsageEvent
+	usageEventMsgIndices  []int
+	usageEventStepIndices []int
+	plannerMsgIdx         map[int]int
+	parentCascadeID       string
 }
 
 func parseAgyReaderParentCascadeID(raw jsontext.Value) string {
@@ -2025,13 +2114,17 @@ func parseAntigravityCLITrajectory(
 	}
 
 	flushPendingResults()
+	usageEvents, usageEventMsgIndices, usageEventStepIndices := extractAgyGeneratorUsage(
+		traj, plannerMsgIdx, msgs, executors,
+	)
 	return agyTrajectoryParseResult{
-		messages: msgs,
-		rawSteps: len(traj.Steps),
-		usageEvents: extractAgyGeneratorUsage(
-			traj, plannerMsgIdx, msgs, executors,
-		),
-		parentCascadeID: parseAgyReaderParentCascadeID(traj.AgyReader),
+		messages:              msgs,
+		rawSteps:              len(traj.Steps),
+		usageEvents:           usageEvents,
+		usageEventMsgIndices:  usageEventMsgIndices,
+		usageEventStepIndices: usageEventStepIndices,
+		plannerMsgIdx:         plannerMsgIdx,
+		parentCascadeID:       parseAgyReaderParentCascadeID(traj.AgyReader),
 	}, nil
 }
 
@@ -2048,19 +2141,21 @@ func parseAntigravityCLITrajectory(
 // emitted usage_events (the .db gen_metadata path leaves it empty for
 // the same reason).
 //
-// MessageOrdinal is left nil: ordinals are reassigned after the
-// timestamp re-sort and brain-doc merge in
-// ParseAntigravityCLISessionWithStatus, so any ordinal computed here
-// would be wrong. A generation's maximum step index selects the covering
-// executor range, matching SQLite gen_metadata attribution. Cost fields stay
+// MessageOrdinal is left nil here and returned via parallel pre-sort
+// message and step index slices so ParseAntigravityCLISessionWithStatus
+// stamps each event's final ordinal after timestamp sorting and history
+// merge. A generation's maximum step index selects the covering executor
+// range, matching SQLite gen_metadata attribution. Cost fields stay
 // zero/empty - MODEL_PLACEHOLDER_* models are unpriced.
 func extractAgyGeneratorUsage(
 	traj agyTrajectory,
 	plannerMsgIdx map[int]int,
 	msgs []ParsedMessage,
 	executors []antigravityExecutorMetadata,
-) []ParsedUsageEvent {
+) ([]ParsedUsageEvent, []int, []int) {
 	var events []ParsedUsageEvent
+	var msgIndices []int
+	var stepIndices []int
 	for _, gen := range traj.GeneratorMetadata {
 		if gen.ChatModel == nil || gen.ChatModel.Usage == nil {
 			continue
@@ -2090,6 +2185,7 @@ func extractAgyGeneratorUsage(
 
 		// Find the planner message this generation produced.
 		var targetMsg *ParsedMessage
+		targetMsgIdx := -1
 		fallbackStep := -1
 		for _, si := range gen.StepIndices {
 			k, ok := plannerMsgIdx[si]
@@ -2097,6 +2193,7 @@ func extractAgyGeneratorUsage(
 				continue
 			}
 			targetMsg = &msgs[k]
+			targetMsgIdx = k
 			fallbackStep = si
 			break
 		}
@@ -2148,6 +2245,8 @@ func extractAgyGeneratorUsage(
 			CacheReadInputTokens: cacheRead,
 			OccurredAt:           occurredAt,
 		})
+		msgIndices = append(msgIndices, targetMsgIdx)
+		stepIndices = append(stepIndices, fallbackStep)
 	}
-	return events
+	return events, msgIndices, stepIndices
 }
