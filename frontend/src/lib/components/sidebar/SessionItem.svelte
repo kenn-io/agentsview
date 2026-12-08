@@ -53,7 +53,9 @@
      * still wins over freshness for awaiting_user (a fork running
      * in parallel doesn't change that the parent is waiting). */
     groupSessions?: SessionGroupInput[];
-    hideAgent?: boolean;
+    /** The agent the surrounding section already names (Group by agent);
+     * its mark is left off the row. */
+    sectionAgent?: string;
     hideProject?: boolean;
     /** Render in compact mode (smaller, used for child sessions). */
     compact?: boolean;
@@ -80,7 +82,7 @@
     continuationCount = 1,
     groupSessionIds,
     groupSessions,
-    hideAgent = false,
+    sectionAgent,
     hideProject = false,
     compact = false,
     expanded = false,
@@ -109,10 +111,10 @@
   });
 
   /** The agents to draw on the row: its own first, then any other agent in
-   * its collapsed group, each once. */
+   * its collapsed group, each once, leaving out the section's agent. */
   let rowAgents = $derived.by(() => {
     const members = groupSessions && !expanded ? [session, ...groupSessions] : [session];
-    const seen = new Set<string>();
+    const seen = new Set<string>(sectionAgent ? [sectionAgent] : []);
     return members.flatMap((member) => {
       if (seen.has(member.agent)) return [];
       seen.add(member.agent);
@@ -128,6 +130,14 @@
       }];
     });
   });
+
+  /** A row draws at most this many marks, then a "+N" tile for the rest, so
+   * a group of many agents never pushes the meta line over the project. */
+  const MAX_AGENT_MARKS = 3;
+  let shownAgents = $derived(rowAgents.slice(0, MAX_AGENT_MARKS));
+  let moreAgents = $derived(
+    rowAgents.slice(MAX_AGENT_MARKS).map((agent) => agent.label).join(", "),
+  );
 
   const machineDisplay = $derived(sessionMachineDisplay(session, sessions.machineLabels));
   let showMachine = $derived(!compact && machineDisplay.ids.some((id) => id !== "local"));
@@ -178,16 +188,19 @@
         .replace(/<teammate-message[^>]*>/g, "")
         .replace(/<\/teammate-message>/g, "")
         .trim();
+      // An extracted task is cut only when it runs to the end of a cut preview.
+      const fromTask = (task: string) =>
+        fromPrompt(task, isCutPreview(raw) && msg.endsWith(task));
       // Extract "Task #N: description" from the boilerplate.
       const taskMatch = msg.match(/Task\s*#?\d+[:\s]+(.+?)(?:\s+\d+\.|$)/s);
       if (taskMatch) {
-        return fromPrompt(taskMatch[1]!.trim());
+        return fromTask(taskMatch[1]!.trim());
       }
       // Fallback: skip the "You are a teammate on ..." boilerplate.
       const afterTeam = msg.match(/team[."]\s*[^.]*?[.]\s+(.+)/s)
         ?? msg.match(/You are a teammate[^.]*\.\s+(.+)/s);
       if (afterTeam) {
-        return fromPrompt(afterTeam[1]!.trim());
+        return fromTask(afterTeam[1]!.trim());
       }
     }
     const p = previewMessage(msg);
@@ -203,7 +216,6 @@
       countLabel: formatFullCount(userMessageCount),
     }),
   );
-  let showAgents = $derived(!hideAgent);
   let fullTime = $derived(formatTimestamp(session.ended_at ?? session.started_at, true));
 
   let timeStr = $derived(
@@ -600,7 +612,7 @@
             {:else if displayLabel.runs}
               <!-- One line, kept on one source line so no stray spaces land
                    between runs. -->
-              {#each displayLabel.runs as run, index (index)}{#if run.kind === "code"}<code class="title-code">{run.text}</code>{:else if run.kind === "skill"}<span class="title-skill" title={run.token}><SparklesIcon size="9" strokeWidth="2.5" aria-hidden="true" />{run.name}</span>{:else if run.bold && run.italic}<strong><em>{run.text}</em></strong>{:else if run.bold}<strong>{run.text}</strong>{:else if run.italic}<em>{run.text}</em>{:else}{run.text}{/if}{/each}
+              {#each displayLabel.runs as run, index (index)}{#if run.kind === "code"}<code class="title-code">{run.text}</code>{:else if run.kind === "skill"}<span class="title-skill" title={run.token}><SparklesIcon size="9" strokeWidth="2.5" aria-hidden="true" />{run.token}</span>{:else if run.bold && run.italic}<strong><em>{run.text}</em></strong>{:else if run.bold}<strong>{run.text}</strong>{:else if run.italic}<em>{run.text}</em>{:else}{run.text}{/if}{/each}
             {:else}
               {displayLabel.text}
             {/if}
@@ -614,7 +626,7 @@
           {#if session.is_automated}
             <span class="automated-mark" title={m.sidebar_row_automated()}>
               <BotIcon size="12" strokeWidth="2" aria-hidden="true" />
-              <span class="sr-only">{m.sidebar_row_automated()}</span>
+              <span class="kit-sr-only">{m.sidebar_row_automated()}</span>
             </span>
           {/if}
           {#if !hideProject}
@@ -640,7 +652,7 @@
           {#if childCount > 0 && !onToggleExpand}
             <span class="continuation-badge">x{continuationCount}</span>
           {/if}
-          {#if showMachine || userMessageCount > 0 || showAgents}
+          {#if showMachine || userMessageCount > 0 || rowAgents.length > 0}
             <span class="meta-end">
               {#if showMachine}
                 <span class="machine-tag" title={machineDisplay.title}>{machineDisplay.label}</span>
@@ -649,15 +661,15 @@
                 <span class="session-count" title={promptCountLabel}>
                   <UserRoundIcon size="11" strokeWidth="2" aria-hidden="true" />
                   <span aria-hidden="true">{formatFullCount(userMessageCount)}</span>
-                  <span class="sr-only">{promptCountLabel}</span>
+                  <span class="kit-sr-only">{promptCountLabel}</span>
                 </span>
               {/if}
-              {#if showAgents}
+              {#if rowAgents.length > 0}
                 <!-- Each agent as its brand glyph, or a letter tile when kit-ui
                      has none. The label and entrypoint (for example sdk-ts)
                      live in the tooltip and the accessible name. -->
                 <span class="agent-marks">
-                  {#each rowAgents as agent (agent.name)}
+                  {#each shownAgents as agent (agent.name)}
                     {#if agent.glyph}
                       <span class="agent-tag" title={agent.title}>
                         <HarnessIcon harness={agent.glyph} label={agent.label} size={compact ? 11 : 13} />
@@ -672,6 +684,14 @@
                       >{agent.initial}</span>
                     {/if}
                   {/each}
+                  {#if moreAgents}
+                    <span
+                      class="agent-tag agent-tile agent-more"
+                      role="img"
+                      aria-label={moreAgents}
+                      title={moreAgents}
+                    >+{rowAgents.length - MAX_AGENT_MARKS}</span>
+                  {/if}
                 </span>
               {/if}
             </span>
@@ -1096,7 +1116,7 @@
   .title-skill {
     display: inline-flex;
     align-items: center;
-    gap: 3px;
+    gap: var(--space-1);
     vertical-align: 1px;
     font-size: 11px;
     font-weight: 500;
@@ -1211,8 +1231,8 @@
   .agent-marks {
     display: flex;
     align-items: center;
-    gap: 3px;
-    margin-left: 3px;
+    gap: var(--space-1);
+    margin-left: var(--space-1);
     flex-shrink: 0;
   }
 
@@ -1242,6 +1262,13 @@
     width: 11px;
     height: 11px;
     font-size: 7.5px;
+  }
+
+  /* "+N" for agents past the cap; it widens for two digits. */
+  .agent-tile.agent-more {
+    width: auto;
+    min-width: 13px;
+    padding: 0 var(--space-1);
   }
 
   .session-time {
@@ -1294,18 +1321,6 @@
     display: inline-flex;
     flex-shrink: 0;
     color: var(--text-muted);
-  }
-
-  .sr-only {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    padding: 0;
-    margin: -1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-    border: 0;
   }
 
   .session-unread-indicator {

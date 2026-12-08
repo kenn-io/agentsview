@@ -119,7 +119,7 @@ describe("SessionItem identity", () => {
     const count = document.querySelector<HTMLElement>(".session-count");
     expect(count?.querySelector('[aria-hidden="true"]:not(svg)')?.textContent).toBe("1,284");
     expect(count?.title).toBe("1,284 prompts");
-    expect(count?.querySelector(".sr-only")?.textContent).toBe("1,284 prompts");
+    expect(count?.querySelector(".kit-sr-only")?.textContent).toBe("1,284 prompts");
   });
 
   it("shows no count on a row without prompts", () => {
@@ -142,7 +142,8 @@ describe("SessionItem identity", () => {
   it("renders the title's inline Markdown as styled text", () => {
     mountSession({ first_message: "## Fix **the** `parser` with $review" });
     const name = document.querySelector<HTMLElement>(".session-name")!;
-    expect(name.textContent).toBe("Fix the parser with review");
+    // The chip keeps the typed $, so a misread token still matches the prompt.
+    expect(name.textContent).toBe("Fix the parser with $review");
     expect(name.title).toBe("Fix the parser with $review");
     expect(name.querySelector("strong")?.textContent).toBe("the");
     expect(name.querySelector(".title-code")?.textContent).toBe("parser");
@@ -161,6 +162,36 @@ describe("SessionItem identity", () => {
     expect(marks[1]!.querySelector('[role="img"]')?.getAttribute("aria-label")).toBe("Codex");
     expect(marks[2]!.classList.contains("agent-tile")).toBe(true);
     expect(marks[2]!.textContent).toBe("D");
+  });
+
+  it("draws three agents, then a +N tile naming the rest", () => {
+    const agents = ["codex", "gemini", "cursor", "amp"];
+    mountSession(
+      {},
+      {
+        groupSessions: agents.map((agent, i) => ({ ...baseSession, id: `child-${i}`, agent })),
+      },
+    );
+    const marks = [...document.querySelectorAll<HTMLElement>(".agent-tag")];
+    expect(marks.map((mark) => mark.title)).toEqual(["Claude", "Codex", "Gemini", "Cursor, Amp"]);
+    expect(marks[3]!.textContent).toBe("+2");
+    expect(marks[3]!.getAttribute("aria-label")).toBe("Cursor, Amp");
+  });
+
+  it("leaves off only the agent its Group by agent section already names", () => {
+    const codex = { ...baseSession, id: "child-codex", agent: "codex" };
+    mountSession({}, { groupSessions: [{ ...baseSession }, codex], sectionAgent: "claude" });
+    const marks = [...document.querySelectorAll<HTMLElement>(".agent-tag")];
+    expect(marks.map((mark) => mark.title)).toEqual(["Codex"]);
+  });
+
+  it("ends a cut teammate task at its last whole word", () => {
+    const boilerplate = '<teammate-message teammate_id="lead">You are a teammate. Task #2: ';
+    // The 300-rune cut lands inside a "roadmap".
+    const raw = `${boilerplate}${"roadmap ".repeat(40)}`;
+    const cut = `${Array.from(raw).slice(0, 300).join("")}...`;
+    mountSession({ first_message: cut });
+    expect(document.querySelector<HTMLElement>(".session-name")?.title).toMatch(/ roadmap…$/);
   });
 
   it("removes the star while the title is being renamed", () => {
@@ -444,7 +475,7 @@ describe("SessionItem identity", () => {
     component = undefined;
     document.body.innerHTML = "";
 
-    mountSession({ machine: "remote", agent_label: "Grouped Label" }, { hideAgent: true });
+    mountSession({ machine: "remote", agent_label: "Grouped Label" }, { sectionAgent: "claude" });
     expect(document.querySelector(".agent-tag")).toBeNull();
     expect(document.querySelector(".machine-tag")?.textContent).toBe("remote");
   });

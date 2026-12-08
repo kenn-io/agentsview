@@ -8,7 +8,7 @@ const text = (value: string, bold = false, italic = false) => ({
   italic,
 });
 const code = (value: string) => ({ kind: "code", text: value });
-const skill = (name: string, token: string) => ({ kind: "skill", name, token });
+const skill = (token: string) => ({ kind: "skill", token });
 
 describe("parseSessionTitle", () => {
   it.each([
@@ -67,9 +67,9 @@ describe("parseSessionTitle", () => {
   it("turns Codex skill tokens anywhere in the title into chips", () => {
     expect(parseSessionTitle("Please run $review then $acme:deploy-app.")).toEqual([
       text("Please run "),
-      skill("review", "$review"),
+      skill("$review"),
       text(" then "),
-      skill("acme:deploy-app", "$acme:deploy-app"),
+      skill("$acme:deploy-app"),
       text("."),
     ]);
   });
@@ -79,13 +79,13 @@ describe("parseSessionTitle", () => {
       parseSessionTitle(
         "<command-message>review-pr</command-message>\n<command-name>/review-pr</command-name>\n<command-args>PR **42** now</command-args>",
       ),
-    ).toEqual([skill("review-pr", "/review-pr"), text(" PR "), text("42", true), text(" now")]);
+    ).toEqual([skill("/review-pr"), text(" PR "), text("42", true), text(" now")]);
   });
 
   it("keeps command arguments the cut left unclosed", () => {
     const input = "<command-name>/fix</command-name> <command-args>the flaky login test in ci...";
     expect(parseSessionTitle(input, { cut: true })).toEqual([
-      skill("fix", "/fix"),
+      skill("/fix"),
       text(" the flaky login test in…"),
     ]);
   });
@@ -104,6 +104,43 @@ describe("parseSessionTitle", () => {
 
   it("keeps unmatched delimiters as typed when the preview is whole", () => {
     expect(parseSessionTitle("Is **this a bug")).toEqual([text("Is **this a bug")]);
+  });
+
+  it("finishes a linked image and keeps its label", () => {
+    expect(parseSessionTitle("See [![CI](badge.svg)](build) status")).toEqual([
+      text("See CI status"),
+    ]);
+  });
+
+  it("keeps the code of a flattened fenced block the cut left open", () => {
+    expect(
+      parseSessionTitle("```ts const total = sum(a, b) and then return the total to th...", {
+        cut: true,
+      }),
+    ).toEqual([text("const total = sum(a, b) and then return the total to…")]);
+  });
+
+  it("drops the fence markers of a flattened, closed fenced block", () => {
+    expect(parseSessionTitle("Explain ```ts const x = 1 ``` please")).toEqual([
+      text("Explain "),
+      code("const x = 1"),
+      text(" please"),
+    ]);
+  });
+
+  it("keeps command tags quoted inside a prompt as prose", () => {
+    expect(
+      parseSessionTitle("Why does <command-name>/model</command-name> show up as the title?"),
+    ).toEqual([text("Why does /model show up as the title?")]);
+  });
+
+  it("keeps links and emphasis that wrap inline code", () => {
+    expect(parseSessionTitle("**Fix `parser`** and read [`docs`](https://example.com)")).toEqual([
+      text("Fix ", true),
+      code("parser"),
+      text(" and read "),
+      code("docs"),
+    ]);
   });
 });
 

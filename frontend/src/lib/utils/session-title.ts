@@ -12,7 +12,8 @@
 export type TitleRun =
   | { kind: "text"; text: string; bold: boolean; italic: boolean }
   | { kind: "code"; text: string }
-  | { kind: "skill"; name: string; token: string };
+  /** A skill or command chip, shown as typed (`$review`, `/review-pr`). */
+  | { kind: "skill"; token: string };
 
 /** Parsers cut first-message previews to 300 runes and append "..."
  * (`truncate` in internal/parser/claude.go). */
@@ -31,10 +32,17 @@ export function titleRunsText(runs: readonly TitleRun[]): string {
   return runs.map((run) => (run.kind === "skill" ? run.token : run.text)).join("");
 }
 
+// Only a message that opens with a command envelope is a command; a prompt
+// that quotes the tags is prose.
+const COMMAND_ENVELOPE_RE = /^\s*<command-(?:message|name)>/;
 const COMMAND_NAME_RE = /<command-name>\s*\/?([^<\s]+)\s*<\/command-name>/;
 // The preview can cut through the arguments, leaving no closing tag.
 const COMMAND_ARGS_RE = /<command-args>([\s\S]*?)(?:<\/command-args>|$)/;
-const FENCE_LINE_RE = /^\s*(?:`{3,}|~{3,})[^`]*$/;
+// A line holding only a fence marker and its info string. Parsers flatten
+// newlines, so a stored preview usually keeps its fences inline, where
+// parseCodeSpans handles them.
+const FENCE_LINE_RE = /^\s*(?:`{3,}|~{3,})[\w+-]*\s*$/;
+const FENCE_INFO_RE = /^[\w+-]*/;
 const BLOCK_MARKER_RE = /^\s*(?:#{1,6}\s+|>\s?|[-*+]\s+|\d{1,9}[.)]\s+|\[[ xX]\]\s+)/;
 const AUTOLINK_RE = /<((?:https?|mailto):[^\s<>]+)>/g;
 const CLOSING_TAG_RE = /<\/[A-Za-z][\w:.-]*\s*>/g;
@@ -43,10 +51,18 @@ const OPENING_TAG_RE = /(?<![\p{L}\p{N}_])<[A-Za-z][\w:.-]*(?:\s[^<>]*)?\/?>/gu;
 const COMMENT_MARKER_RE = /<!--|-->/g;
 // An unclosed tag the cut left at the end of the preview.
 const TRAILING_PARTIAL_TAG_RE = /<\/?[A-Za-z!][^<>]*$/;
-const LINK_RE = /!?\[([^\]]*)\](?:\(([^()\s]*(?:\s+"[^"]*")?)\)|\[[^\]]*\])/y;
+// A label may hold an image, as in a linked badge: `[![CI](badge.svg)](url)`.
+const LINK_RE =
+  /!?\[((?:!\[[^\]]*\]\([^()\s]*\)|[^\]])*)\](?:\(([^()\s]*(?:\s+"[^"]*")?)\)|\[[^\]]*\])/y;
 // Codex skills: `$skill` or `$plugin:skill`, lowercase like the names it writes.
 const SKILL_RE =
   /(^|[\s([{"'])\$([a-z][a-z0-9_-]*(?::[a-z0-9][a-z0-9_-]*)?)(?=$|[\s.,;:!?)\]}"'])/g;
+// Code spans and unmatched backtick runs stand in the text as one
+// private-use character each, so links and emphasis can wrap them and
+// nothing inside them is parsed as Markdown.
+const TOKEN_BASE = 0xe000;
+const TOKEN_CHARS_RE = /[-]/g;
+const TOKEN_SPLIT_RE = /([-])/;
 const WORD_CHAR_RE = /[\p{L}\p{N}]/u;
 const PUNCT_RE = /[.,;:!?)\]}"']/;
 
@@ -56,16 +72,16 @@ interface Style {
 }
 
 type Piece = TitleRun | { kind: "stray"; text: string; style: Style };
+type Token = { kind: "code"; text: string } | { kind: "stray"; text: string };
 
 export function parseSessionTitle(input: string, options: { cut?: boolean } = {}): TitleRun[] {
   const cut = options.cut === true;
   let text = cut && input.endsWith(CUT_SUFFIX) ? input.slice(0, -CUT_SUFFIX.length) : input;
 
   const pieces: Piece[] = [];
-  const command = COMMAND_NAME_RE.exec(text);
+  const command = COMMAND_ENVELOPE_RE.test(text) ? COMMAND_NAME_RE.exec(text) : null;
   if (command) {
-    const name = command[1]!;
-    pieces.push({ kind: "skill", name, token: `/${name}` });
+    pieces.push({ kind: "skill", token: `/${command[1]!}` });
     const args = COMMAND_ARGS_RE.exec(text)?.[1]?.trim() ?? "";
     text = args;
   }
@@ -73,7 +89,8 @@ export function parseSessionTitle(input: string, options: { cut?: boolean } = {}
   if (cut) text = dropPartialWord(text);
   text = flattenBlocks(text);
   // A space keeps the chip apart from its arguments in the plain-text title.
-  pieces.push(...parseSegments(command && text ? ` ${text}` : text));
+  const { text: body, tokens } = parseCodeSpans(command && text ? ` ${text}` : text);
+  parseInline(stripTags(body), { bold: false, italic: false }, pieces, tokens);
 
   let runs = cut
     ? pieces.filter((piece): piece is TitleRun => piece.kind !== "stray")
@@ -118,36 +135,42 @@ function flattenBlocks(text: string): string {
     .join(" ");
 }
 
-/** Splits out code spans, then strips tags and parses inline styling in the
- * text between them. */
-function parseSegments(text: string): Piece[] {
-  const pieces: Piece[] = [];
-  const plain = { bold: false, italic: false };
-  let start = 0;
+/** Replaces each code span and unmatched backtick run with a token
+ * character. An unmatched fence (three or more backticks, as in a preview
+ * the parsers flattened or cut) is dropped with its info string, and the
+ * code after it stays. */
+function parseCodeSpans(input: string): { text: string; tokens: Token[] } {
+  const text = input.replace(TOKEN_CHARS_RE, "");
+  const tokens: Token[] = [];
+  let out = "";
   let i = 0;
   while (i < text.length) {
     if (text[i] !== "`") {
+      out += text[i];
       i++;
       continue;
     }
     const run = /^`+/.exec(text.slice(i))![0];
     const close = findBacktickClose(text, i + run.length, run.length);
-    if (close < 0) {
-      parseInline(stripTags(text.slice(start, i)), plain, pieces);
-      pieces.push({ kind: "stray", text: run, style: plain });
-      i += run.length;
-      start = i;
+    if (close < 0 && run.length >= 3) {
+      i += run.length + FENCE_INFO_RE.exec(text.slice(i + run.length))![0].length;
+      out += " ";
       continue;
     }
-    parseInline(stripTags(text.slice(start, i)), plain, pieces);
-    const body = text.slice(i + run.length, close);
-    const code = /^ .*\S.* $/.test(body) ? body.slice(1, -1) : body;
-    if (code.trim()) pieces.push({ kind: "code", text: code });
-    i = close + run.length;
-    start = i;
+    if (close < 0) {
+      tokens.push({ kind: "stray", text: run });
+      i += run.length;
+    } else {
+      let body = text.slice(i + run.length, close);
+      // A flattened fenced block keeps its info string right after the marker.
+      if (run.length >= 3) body = body.replace(/^[\w+-]+(?=\s)/, "");
+      i = close + run.length;
+      if (!body.trim()) continue;
+      tokens.push({ kind: "code", text: /^ .*\S.* $/.test(body) ? body.slice(1, -1) : body });
+    }
+    out += String.fromCharCode(TOKEN_BASE + tokens.length - 1);
   }
-  parseInline(stripTags(text.slice(start)), plain, pieces);
-  return pieces;
+  return { text: out, tokens };
 }
 
 function findBacktickClose(text: string, from: number, length: number): number {
@@ -171,10 +194,10 @@ function stripTags(text: string): string {
     .replace(OPENING_TAG_RE, " ");
 }
 
-function parseInline(text: string, style: Style, out: Piece[]): void {
+function parseInline(text: string, style: Style, out: Piece[], tokens: Token[]): void {
   let buffer = "";
   const flush = () => {
-    if (buffer) pushText(buffer, style, out);
+    if (buffer) pushText(buffer, style, out, tokens);
     buffer = "";
   };
   let i = 0;
@@ -193,7 +216,7 @@ function parseInline(text: string, style: Style, out: Piece[]): void {
             bold: style.bold || width >= 2,
             italic: style.italic || width !== 2,
           };
-          parseInline(text.slice(i + delim.length, close), inner, out);
+          parseInline(text.slice(i + delim.length, close), inner, out, tokens);
         }
         i = close < 0 ? i + delim.length : close + delim.length;
         continue;
@@ -206,9 +229,11 @@ function parseInline(text: string, style: Style, out: Piece[]): void {
       LINK_RE.lastIndex = i;
       const link = LINK_RE.exec(text);
       if (link) {
+        // The recursive parse below reuses LINK_RE and resets its lastIndex.
+        const end = LINK_RE.lastIndex;
         flush();
-        parseInline(link[1]!, style, out);
-        i = LINK_RE.lastIndex;
+        parseInline(link[1]!, style, out, tokens);
+        i = end;
         continue;
       }
       if (ch === "[" && !text.includes("]", i + 1)) {
@@ -251,14 +276,23 @@ function findEmphasisClose(text: string, from: number, delim: string): number {
   return -1;
 }
 
-function pushText(text: string, style: Style, out: Piece[]): void {
+function pushText(text: string, style: Style, out: Piece[], tokens: Token[]): void {
+  for (const part of text.split(TOKEN_SPLIT_RE)) {
+    const token = part.length === 1 ? tokens[part.charCodeAt(0) - TOKEN_BASE] : undefined;
+    if (token?.kind === "code") out.push(token);
+    else if (token) out.push({ kind: "stray", text: token.text, style });
+    else if (part) pushSkills(part, style, out);
+  }
+}
+
+function pushSkills(text: string, style: Style, out: Piece[]): void {
   let last = 0;
   for (const match of text.matchAll(SKILL_RE)) {
     const start = match.index + match[1]!.length;
     if (start > last) out.push({ kind: "text", text: text.slice(last, start), ...style });
-    const name = match[2]!;
-    out.push({ kind: "skill", name, token: `$${name}` });
-    last = start + name.length + 1;
+    const token = `$${match[2]!}`;
+    out.push({ kind: "skill", token });
+    last = start + token.length;
   }
   if (last < text.length) out.push({ kind: "text", text: text.slice(last), ...style });
 }
