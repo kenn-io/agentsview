@@ -10,17 +10,24 @@ import (
 
 func insertPGFrictionFindings(
 	ctx context.Context, tx pgSessionExecer, sessionID string,
-	findings []db.FrictionFinding,
+	findings []db.FrictionFinding, includeGroupKey bool,
 ) error {
 	const batch = 50
-	const cols = 14
+	cols := 14
+	if includeGroupKey {
+		cols++
+	}
 	for i := 0; i < len(findings); i += batch {
 		chunk := findings[i:min(i+batch, len(findings))]
 		var b strings.Builder
 		b.WriteString(`INSERT INTO friction_findings (
 			session_id, kind, detector, message_ordinal, call_index,
 			tool_name, label, text, evidence, title, fingerprint,
-			occurred_at, seq, rules_version) VALUES `)
+			occurred_at, seq, rules_version`)
+		if includeGroupKey {
+			b.WriteString(", error_group_key")
+		}
+		b.WriteString(") VALUES ")
 		args := make([]any, 0, len(chunk)*cols)
 		for j, f := range chunk {
 			if j > 0 {
@@ -44,6 +51,9 @@ func insertPGFrictionFindings(
 				sanitizePG(f.Evidence), sanitizePG(f.Title), f.Fingerprint,
 				occurred, f.Seq, f.RulesVersion,
 			)
+			if includeGroupKey {
+				args = append(args, f.ErrorGroupKey)
+			}
 		}
 		if _, err := tx.ExecContext(ctx, b.String(), args...); err != nil {
 			return fmt.Errorf("bulk inserting friction_findings for %s: %w", sessionID, err)
@@ -73,7 +83,7 @@ func (s *Sync) pushFrictionFindings(
 	if len(findings) == 0 {
 		return deleted > 0, nil
 	}
-	if err := insertPGFrictionFindings(ctx, tx, sessionID, findings); err != nil {
+	if err := insertPGFrictionFindings(ctx, tx, sessionID, findings, true); err != nil {
 		return false, err
 	}
 	return true, nil

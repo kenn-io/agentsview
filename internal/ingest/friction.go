@@ -51,8 +51,19 @@ func ComputeSessionFriction(
 
 	u.RulesVersion = friction.RulesVersion
 	u.Findings = make([]db.FrictionFinding, 0, len(sigs))
+	var toolCalls map[int][]db.ToolCall
 	for _, sig := range sigs {
+		var groupKey *string
 		if sig.Kind == friction.KindError {
+			if toolCalls == nil {
+				toolCalls = make(map[int][]db.ToolCall)
+				for _, m := range msgs {
+					if len(m.ToolCalls) > 0 {
+						toolCalls[m.Ordinal] = m.ToolCalls
+					}
+				}
+			}
+			groupKey = frictionErrorGroupKey(s.Agent, sig, toolCalls)
 			sig.Text = friction.TruncateWithMarker(
 				sig.Text, friction.MaxErrorMessageLength,
 			)
@@ -70,6 +81,7 @@ func ComputeSessionFriction(
 			Evidence:       sig.Evidence,
 			Title:          title,
 			Fingerprint:    friction.FingerprintTitle(title),
+			ErrorGroupKey:  groupKey,
 			Seq:            sig.Seq,
 			RulesVersion:   friction.RulesVersion,
 		}
@@ -81,6 +93,43 @@ func ComputeSessionFriction(
 	}
 	u.Hash = db.FrictionHash(u.Findings, u.RulesVersion)
 	return u, nil
+}
+
+// frictionErrorGroupKey checks the same projected call the detector selected.
+// In particular, a result event without text can make the detector fall back
+// to a display summary; that summary may belong to an earlier update.
+func frictionErrorGroupKey(agent string, sig friction.Signal, calls map[int][]db.ToolCall) *string {
+	if sig.Ordinal == nil || sig.CallIndex == nil {
+		return nil
+	}
+	call := db.FindToolCallByIndex(calls[*sig.Ordinal], *sig.CallIndex)
+	if call == nil {
+		return nil
+	}
+	text, length := call.ResultContent, call.ResultContentLength
+	var source string
+	if n := len(call.ResultEvents); n > 0 {
+		last := call.ResultEvents[n-1]
+		if last.Status != "" {
+			text, length, source = last.Content, last.ContentLength, last.Source
+		} else {
+			// With no terminal status the detector reads the canonical
+			// summary. Its identity does not depend on how many events
+			// produced it. Do not merge a known incomplete summary.
+			for _, event := range call.ResultEvents {
+				if event.ContentLength > len(event.Content) {
+					return nil
+				}
+			}
+		}
+	}
+	if text != sig.Text || length > len(text) {
+		return nil
+	}
+	if key := friction.ErrorGroupKey(agent, call.ToolName, source, text); key != "" {
+		return new(key)
+	}
+	return nil
 }
 
 // RefreshFriction replaces the derived friction state in a prepared session.

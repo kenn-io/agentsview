@@ -2834,15 +2834,19 @@ FROM old_db.branch_pushes p JOIN `+tempIDsTable+` copied ON copied.source_id=p.s
 		}
 	}
 	if oldDBHasTable(ctx, tx, "friction_findings") {
+		groupKey := "NULL"
+		if oldDBHasColumn(ctx, tx, "friction_findings", "error_group_key") {
+			groupKey = "error_group_key"
+		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO friction_findings
 				(session_id, kind, detector, message_ordinal, call_index,
 				 tool_name, label, text, evidence, title, fingerprint,
-				 occurred_at, seq, rules_version, created_at)
+				 occurred_at, seq, rules_version, created_at, error_group_key)
 			SELECT
 				session_id, kind, detector, message_ordinal, call_index,
 				tool_name, label, text, evidence, title, fingerprint,
-				occurred_at, seq, rules_version, created_at
+				occurred_at, seq, rules_version, created_at, `+groupKey+`
 			FROM old_db.friction_findings
 			WHERE session_id IN (
 				SELECT source_id FROM `+tempIDsTable+` WHERE id = source_id
