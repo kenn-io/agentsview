@@ -254,14 +254,15 @@ test.describe("Settings layout", () => {
     await page.goto("/settings");
 
     const nav = page.getByRole("navigation", { name: "Configuración" });
-    await nav.locator("button", { hasText: "Privacidad y almacenamiento" }).click();
-    await expect(page.getByRole("heading", { name: "Privacidad y almacenamiento" })).toBeVisible();
+    await nav.locator("button", { hasText: "Apariencia" }).click();
+    await expect(page.getByRole("heading", { name: "Apariencia" })).toBeVisible();
 
-    const row = page.locator(".archive-content-settings .setting-row.option-row");
-    await expect(row.locator(".setting-label")).toHaveText("Imágenes de resultados de herramienta");
+    const label = "Mostrar los bloques XML desconocidos como texto preformateado";
+    const row = page.locator(".setting-row").filter({ has: page.getByText(label, { exact: true }) });
+    await expect(row.locator(".setting-label")).toHaveText(label);
     const layout = await row.evaluate((element) => {
       const label = element.querySelector<HTMLElement>(".setting-label")!;
-      const control = element.querySelector(".kit-segmented")!.getBoundingClientRect();
+      const control = element.querySelector(".kit-toggle")!.getBoundingClientRect();
       const labelRect = label.getBoundingClientRect();
       return {
         clearOfControl: labelRect.right <= control.left,
