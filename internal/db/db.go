@@ -765,11 +765,15 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // session titles.
 // Re-parse Codex, TraeX, Augure Code, and Open Interpreter sources in place;
 // source and session identities are unchanged.)
-// (212: prevent older writers from dropping archived Codex retry diagnostics
+// (212: skip empty Antigravity CLI implicit/*.pb placeholders that have no
+// messages or usage events. Re-parse zero-message antigravity-cli implicit
+// rows in place so existing placeholders are removed while non-empty sessions
+// keep their identities unchanged.)
+// (213: prevent older writers from dropping archived Codex retry diagnostics
 // during a rebuild. No source reparse.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 212
+	dataVersion                         = 213
 )
 
 const archiveOnlyVersionBase = 1 << 20
@@ -1070,6 +1074,8 @@ type DB struct {
 	readOnly              bool
 	scopedUpgradeReadable bool
 	toolResultImages      config.ToolResultImages
+	blockedResultFilter   func([]Message) []Message
+	importedSignals       func(Session, []Message) SessionSignalUpdate
 	assetsDir             string
 	// archiveContent indexes archiveContentRanks; see SetArchiveContent.
 	archiveContent atomic.Int32

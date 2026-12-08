@@ -156,7 +156,11 @@ agentsview replica pg push
 ```
 
 This one-shot command syncs all local sessions, messages, and tool calls to
-PostgreSQL and creates the schema automatically on the first push.
+PostgreSQL and creates the schema automatically on the first push. On an empty
+PostgreSQL database, the first push defers the three content-search indexes on
+`messages` until rows finish loading and then builds them concurrently; if that
+step is interrupted, `pg serve` can rebuild the missing indexes. CockroachDB
+and populated databases keep up-front index creation.
 
 After the owner upgrades the schema, repeat pushes recheck automation only for
 new sessions, changed evidence, or different automation settings. On the first
@@ -573,7 +577,12 @@ Supported service managers:
 
 The generated unit runs `agentsview replica pg push --watch`. It pins
 `AGENTSVIEW_DATA_DIR` to the data directory used at install time and writes logs
-to `~/.agentsview/pg-watch.log` unless you changed the data directory.
+to `~/.agentsview/pg-watch.log` unless you changed the data directory. On
+Homebrew installations, `install` records the stable Homebrew symlink path
+(`<prefix>/bin/agentsview` or `<prefix>/opt/<formula>/bin/agentsview`) instead
+of a versioned Cellar path so the service keeps running across `brew upgrade`
+and cleanup. Reinstall services created before this change to update their unit
+file.
 
 If you run your own collector service, install with
 `agentsview replica pg service install --no-start-daemon`. The push service

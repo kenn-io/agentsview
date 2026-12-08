@@ -331,6 +331,7 @@ export DEEPSEEK_TUI_SESSIONS_DIR=~/custom/deepseek/sessions
 export DEEPSEEK_HARNESS_SESSIONS_DIR=~/custom/deepseek-harness/sessions
 export FACTORY_DIR=~/custom/factory/sessions
 export FORGE_DIR=~/custom/forge
+export FREEBUFF_DESKTOP_DIR=~/custom/freebuff-desktop/projects
 export GEMINI_DIR=~/custom/gemini
 export GOOSE_PATH_ROOT=~/custom/goose
 export GPTME_DIR=~/custom/gptme/logs

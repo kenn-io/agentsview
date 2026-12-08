@@ -164,16 +164,24 @@ conversation IDs separately. Mirrors apply the same reconciliation rule, and
 `key` remains the fingerprint for every conversation. A later fetch fills a
 missing conversation ID.
 
-Schema 7 reports Codex Cloud chats under `codex-cloud-account:<key>`. These
-chats run on OpenAI's servers, and every computer that syncs the same ChatGPT
-login downloads the same chats. `<key>` is the 32-character hex account key that
-AgentsView derives from the login's workspace and user IDs, and it names the
-folder that holds the login's chats under `<data dir>/sources/codex-cloud/`.
-Every computer that syncs the login uses the same key, so a consumer that keeps
-one snapshot per origin and UTC hour counts each chat once. A chat imported
-through [artifact folder sync](artifact-sync.md) keeps the account key that the
-fetching computer recorded. A chat with no recorded key, and every Codex Cloud
-chat in schemas 5 and 6, stays under the machine that synced it.
+Schemas 7 and 8 report Codex Cloud chats under `codex-cloud-account:<key>`.
+These chats run on OpenAI's servers, and every computer that syncs the same
+ChatGPT login downloads the same chats. `<key>` is the 32-character hex account
+key that AgentsView derives from the login's workspace and user IDs, and it
+names the folder that holds the login's chats under
+`<data dir>/sources/codex-cloud/`. Every computer that syncs the login uses the
+same key, so a consumer that keeps one snapshot per origin and UTC hour counts
+each chat once. A chat imported through [artifact folder sync](artifact-sync.md)
+keeps the account key that the fetching computer recorded. A chat with no
+recorded key, and every Codex Cloud chat in schemas 5 and 6, stays under the
+machine that synced it.
+
+`--project-key` filters `codex-cloud-account:<key>` parts by the same selected
+project keys as machine parts. Because Codex Cloud thread metadata carries only
+working directories (such as `/workspace` or a local task folder) with no Git
+remote URL, chats without a matching local repository resolve by root path with
+`unknown` remote resolution. Repository-scoped exports omit those chats unless
+their project key is also selected or the export runs without `--project-key`.
 
 An archive can hold one chat more than once, such as its own copy and a copy
 imported from another computer. The account part then reports one copy's

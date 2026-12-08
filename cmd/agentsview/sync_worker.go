@@ -24,6 +24,15 @@ import (
 // guard.
 const syncWorkerChildEnvVar = "AGENTSVIEW_SYNC_WORKER"
 
+const syncWorkerPrivacyEnvVar = "AGENTSVIEW_SYNC_WORKER_PRIVACY"
+
+type syncWorkerPrivacy struct {
+	ArchiveContent   config.ArchiveContent
+	Folders          []string
+	Blocked          []string
+	ToolResultImages config.ToolResultImages
+}
+
 // runningAsSyncWorker reports whether this process is a sync-worker child
 // spawned by a daemon that has yielded write ownership for the pass.
 func runningAsSyncWorker() bool {
@@ -45,15 +54,16 @@ type workerLine struct {
 // "ok" only when the pass completed and discovery was authoritative; the parent
 // treats anything else, or a missing/duplicate result, as a failed run.
 type workerResult struct {
-	Status            string          `json:"status"` // "ok" | "aborted" | "failed"
-	Synced            int             `json:"synced"`
-	Skipped           int             `json:"skipped"`
-	Failed            int             `json:"failed"`
-	Tombstoned        int             `json:"tombstoned,omitempty"`
-	DiscoveryComplete bool            `json:"discoveryComplete"`
-	Error             string          `json:"error,omitempty"`
-	Deferred          int             `json:"deferred,omitempty"`
-	DeferredRetry     sync.WatchBatch `json:"deferredRetry,omitempty"`
+	Status              string          `json:"status"` // "ok" | "aborted" | "failed"
+	Synced              int             `json:"synced"`
+	Skipped             int             `json:"skipped"`
+	Failed              int             `json:"failed"`
+	Tombstoned          int             `json:"tombstoned,omitempty"`
+	PlaceholdersDeleted int             `json:"placeholdersDeleted,omitempty"`
+	DiscoveryComplete   bool            `json:"discoveryComplete"`
+	Error               string          `json:"error,omitempty"`
+	Deferred            int             `json:"deferred,omitempty"`
+	DeferredRetry       sync.WatchBatch `json:"deferredRetry,omitempty"`
 	// Stats carries the complete public SyncStats payload so the daemon's
 	// /sync and /resync responses keep result parity with in-process passes
 	// (total sessions, orphan counts, warnings, anomalies). The summary
@@ -90,6 +100,16 @@ func newSyncWorkerCommand() *cobra.Command {
 			cfg, err := config.LoadPFlagsFor(cmd.Flags(), config.ScopeLocal)
 			if err != nil {
 				return fmt.Errorf("sync-worker: loading config: %w", err)
+			}
+			if raw := os.Getenv(syncWorkerPrivacyEnvVar); raw != "" {
+				var privacy syncWorkerPrivacy
+				if err := json.Unmarshal([]byte(raw), &privacy, json.RejectUnknownMembers(true)); err != nil {
+					return fmt.Errorf("sync-worker: loading running privacy policy: %w", err)
+				}
+				cfg.ArchiveContent = privacy.ArchiveContent
+				cfg.SyncIncludeCwdPrefixes = privacy.Folders
+				cfg.ResultContentBlockedCategories = privacy.Blocked
+				cfg.ToolResultImages = privacy.ToolResultImages
 			}
 			// Route log output to debug.log like every other subcommand.
 			// The daemon passes its own stderr to this child, so engine
@@ -383,14 +403,15 @@ func resyncBuildResultFromStats(
 ) workerResult {
 	statsCopy := stats
 	result := workerResult{
-		Synced:            stats.Synced,
-		Skipped:           stats.Skipped,
-		Failed:            stats.Failed,
-		Tombstoned:        stats.Tombstoned,
-		DiscoveryComplete: stats.AuthoritativeDiscoveryComplete(),
-		Stats:             &statsCopy,
-		Deferred:          stats.Deferred,
-		DeferredRetry:     stats.DeferredRetryBatch(),
+		Synced:              stats.Synced,
+		Skipped:             stats.Skipped,
+		Failed:              stats.Failed,
+		Tombstoned:          stats.Tombstoned,
+		PlaceholdersDeleted: stats.PlaceholdersDeleted(),
+		DiscoveryComplete:   stats.AuthoritativeDiscoveryComplete(),
+		Stats:               &statsCopy,
+		Deferred:            stats.Deferred,
+		DeferredRetry:       stats.DeferredRetryBatch(),
 	}
 	switch {
 	case ctx.Err() != nil:
@@ -435,14 +456,15 @@ func workerResultFromStats(
 ) workerResult {
 	statsCopy := stats
 	result := workerResult{
-		Synced:            stats.Synced,
-		Skipped:           stats.Skipped,
-		Failed:            stats.Failed,
-		Tombstoned:        stats.Tombstoned,
-		DiscoveryComplete: stats.AuthoritativeDiscoveryComplete(),
-		Stats:             &statsCopy,
-		Deferred:          stats.Deferred,
-		DeferredRetry:     stats.DeferredRetryBatch(),
+		Synced:              stats.Synced,
+		Skipped:             stats.Skipped,
+		Failed:              stats.Failed,
+		Tombstoned:          stats.Tombstoned,
+		PlaceholdersDeleted: stats.PlaceholdersDeleted(),
+		DiscoveryComplete:   stats.AuthoritativeDiscoveryComplete(),
+		Stats:               &statsCopy,
+		Deferred:            stats.Deferred,
+		DeferredRetry:       stats.DeferredRetryBatch(),
 	}
 	switch {
 	case ctx.Err() != nil || stats.Aborted:

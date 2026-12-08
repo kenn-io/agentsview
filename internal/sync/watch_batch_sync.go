@@ -509,6 +509,7 @@ func (e *Engine) applyWatchBatchLocked(
 	}
 	var pathPhaseErr error
 
+	plan.paths = e.filterCodexRetrySidecarEvents(ctx, plan.paths)
 	if len(plan.paths) > 0 {
 		pathStats, tombstoned, pathErr := e.syncChangedPathsLocked(ctx, plan.paths)
 		mergeSyncStats(&stats, pathStats)

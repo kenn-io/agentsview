@@ -99,6 +99,8 @@ func (e *Engine) ReconfigureSources(cfg SourceConfig) {
 	e.syncMu.Lock()
 	defer e.syncMu.Unlock()
 	e.sourceSet.Store(next)
+	clear(e.appliedCodexRetryStores)
+	clear(e.framelessCodexRetryStores)
 	if len(e.pendingCodexRetryStores) > 0 {
 		stores := e.codexRetryStores(nil)
 		for store := range e.pendingCodexRetryStores {

@@ -490,8 +490,16 @@ func (b daemonArchiveWriteBackend) ReplicaPush(
 	if err != nil {
 		return storage.PushResult{}, err
 	}
+	renderProgress := newReplicaPushProgressPrinter()
+	if cfg.Health != nil {
+		baseRender := renderProgress
+		renderProgress = func(p storage.PushProgress) {
+			cfg.Health.progress(p)
+			baseRender(p)
+		}
+	}
 	onProgress, finish := daemonPushProgress(
-		backend.DisplayName(), newReplicaPushProgressPrinter(),
+		backend.DisplayName(), renderProgress,
 	)
 	defer finish()
 	request := apiclient.DaemonPushRequest{
@@ -707,12 +715,16 @@ func (b *localArchiveWriteBackend) ReplicaPush(
 	if err := ctx.Err(); err != nil {
 		return storage.PushResult{}, err
 	}
+	printer := newReplicaPushProgressPrinter()
 	result, err := session.Push(ctx, storage.PushOptions{
 		Full:                           cfg.Full || didResync,
 		RewriteUnchanged:               cfg.Full,
 		ScopeVectorsToChangedSessions:  cfg.ScopeVectorsToChangedSessions,
 		LastReconciledVectorGeneration: cfg.LastReconciledVectorGeneration,
-	}, newReplicaPushProgressPrinter())
+	}, func(p storage.PushProgress) {
+		cfg.Health.progress(p)
+		printer(p)
+	})
 	fmt.Print("\r\033[K")
 	return result, err
 }
@@ -809,6 +821,9 @@ func (b *localArchiveWriteBackend) ReplicaPushWatch(
 	}
 	pusher.vectors.fullPending = cfg.Full
 	pusher.vectors.rewritePending = cfg.Full
+	if cfg.Health != nil {
+		pusher.onProgress = cfg.Health.progress
+	}
 	defer pusher.session.Close()
 
 	fmt.Printf(

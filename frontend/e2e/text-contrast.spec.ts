@@ -241,30 +241,36 @@ for (const [mode, highContrast] of THEMES) {
         const count = await sp.sessionItems.count();
         for (let i = 0; i < count; i++) {
           const row = sp.sessionItems.nth(i);
-          const name = row.locator(".agent-tag");
-          if ((await name.count()) === 0) continue;
-          const label = (await name.textContent())!;
-          if (seen.has(label)) continue;
-          seen.add(label);
-          await page.mouse.move(0, 0);
-          const resting = await renderedContrast(name);
-          await row.hover();
-          const hovered = await renderedContrast(name);
-          await row.click();
-          await expect(row).toHaveClass(/\bactive\b/);
-          const selected = await renderedContrast(name);
-          for (const [state, contrast] of Object.entries({ resting, hovered, selected })) {
+          // A collapsed group draws every agent in it; the row's own agent
+          // comes first and is the one its session header names.
+          const marks = row.locator(".agent-tag");
+          const markCount = await marks.count();
+          for (let j = 0; j < markCount; j++) {
+            const name = marks.nth(j);
+            const label = (await name.getAttribute("title"))!;
+            if (seen.has(label)) continue;
+            seen.add(label);
+            await page.mouse.move(0, 0);
+            const resting = await renderedContrast(name);
+            await row.hover();
+            const hovered = await renderedContrast(name);
+            await row.click();
+            await expect(row).toHaveClass(/\bactive\b/);
+            const selected = await renderedContrast(name);
+            for (const [state, contrast] of Object.entries({ resting, hovered, selected })) {
+              expect(
+                contrast.ratio,
+                `sidebar ${label} ${state} ${JSON.stringify(contrast)}`,
+              ).toBeGreaterThanOrEqual(4.5);
+            }
+            if (j > 0) continue;
+            await expect(header).toHaveText(label);
+            const inHeader = await renderedContrast(header);
             expect(
-              contrast.ratio,
-              `sidebar ${label} ${state} ${JSON.stringify(contrast)}`,
+              inHeader.ratio,
+              `header ${label} ${JSON.stringify(inHeader)}`,
             ).toBeGreaterThanOrEqual(4.5);
           }
-          await expect(header).toHaveText(label);
-          const inHeader = await renderedContrast(header);
-          expect(
-            inHeader.ratio,
-            `header ${label} ${JSON.stringify(inHeader)}`,
-          ).toBeGreaterThanOrEqual(4.5);
         }
         expect([...seen].sort()).toEqual(agents.map((agent) => agentLabel(agent)).sort());
         await page.unrouteAll({ behavior: "ignoreErrors" });

@@ -151,6 +151,7 @@ func mergeSyncStats(dst *SyncStats, src SyncStats) {
 	dst.Failed += src.Failed
 	dst.OrphanedCopied += src.OrphanedCopied
 	dst.Tombstoned += src.Tombstoned
+	dst.placeholdersDeleted += src.placeholdersDeleted
 	dst.Warnings = append(dst.Warnings, src.Warnings...)
 	dst.Aborted = dst.Aborted || src.Aborted
 	dst.mergeCauses(src)

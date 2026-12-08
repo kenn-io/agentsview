@@ -310,7 +310,7 @@ func syncChatGPTConversation(ctx context.Context, store db.Store, result parser.
 		status, err := replaceSyncedConversation(ctx, store, result, msgs, true)
 		if errors.Is(err, db.ErrReplaceUnchanged) {
 			// Length-only changes still need a write under the transcripts policy.
-			err = writeChatGPTSession(ctx, store, importedSession(result.Session), msgs)
+			err = rewriteSessionMessages(ctx, store, importedSession(result.Session), msgs)
 		}
 		return status, err
 	}

@@ -24,10 +24,10 @@ test("retries a lost restart request against the real daemon", async ({
     expect((await page.request.get(`${base}/api/ping`)).status()).toBe(401);
     await page
       .getByRole("navigation", { name: "Settings" })
-      .getByRole("button", { name: /Tool-result images/ })
+      .getByRole("button", { name: /Privacy & storage/ })
       .click();
     await expect(page).toHaveURL(/panel=tool-result-images/);
-    await expect(page.getByRole("heading", { name: "Tool-result images" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Privacy & storage" })).toBeVisible();
     await page.getByRole("radio", { name: "Drop" }).click();
     await expect(page.getByRole("button", { name: "Restart now" })).toBeVisible();
     const abort = async (route: Route) => route.abort("failed");
@@ -48,7 +48,7 @@ test("retries a lost restart request against the real daemon", async ({
     const reloaded = page.waitForEvent("load", { timeout: 35_000 });
     await page.getByRole("button", { name: "Restart now" }).click();
     await reloaded;
-    await expect(page.getByRole("heading", { name: "Tool-result images" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Privacy & storage" })).toBeVisible();
     await expect(page).toHaveURL(/panel=tool-result-images/);
     await expect(page.getByRole("radio", { name: "Drop" })).toHaveAttribute("aria-checked", "true");
     expect((await page.request.get(`${base}/api/ping`)).status()).toBe(401);

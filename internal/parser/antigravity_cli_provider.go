@@ -145,9 +145,9 @@ func (p *antigravityCLIProvider) Parse(
 	}
 	if sess == nil {
 		return ParseOutcome{
-			ResultSetComplete: true,
-			ForceReplace:      true,
-			SkipReason:        SkipNoSession,
+			EmptyPlaceholderSessionIDs: []string{antigravityCLIIDPrefix + src.ID},
+			ResultSetComplete:          true,
+			SkipReason:                 SkipNoSession,
 		}, nil
 	}
 	if !strings.HasPrefix(src.ID, antigravityImplicitTag) {
@@ -1057,12 +1057,16 @@ func antigravityCLIProviderCapabilities() Capabilities {
 		},
 		// The fingerprint covers the summary store's workspace and parent,
 		// which change without touching the conversation's own files.
+		// SkipCacheFreshWithoutStoredRow keeps skipped empty implicit
+		// placeholders cached while no row exists; any companion change alters
+		// the composite hash in the cache key and invalidates the skip entry.
 		// PartialDiscovery lets healthy standalone or sibling-instance roots
 		// keep syncing when another container or instance is unreadable, while
 		// still reporting DiscoveryIncompleteError so nothing is tombstoned.
 		Sync: ProviderSyncSemantics{
 			FingerprintHashInCacheKey:           true,
 			FingerprintHashRequiredForFreshness: true,
+			SkipCacheFreshWithoutStoredRow:      true,
 			PartialDiscovery:                    true,
 		},
 	}

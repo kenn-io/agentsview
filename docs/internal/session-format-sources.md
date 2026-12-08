@@ -831,6 +831,21 @@ fixtures retain this field; missing identities remain source-local.
   catalog-prices them; no persisted USD total is consumed.
 - **Agentsview:** `internal/parser/cowork.go`,
   `internal/parser/cowork_paths.go`, and `internal/parser/cowork_provider.go`.
+- **Merge into Claude (checked 2026-12-07):** Anthropic merged Cowork into the
+  main Claude chat starting
+  [2026-09-16](https://claude.com/resources/articles/cowork-is-now-claude). On
+  macOS with Claude Desktop 18.35363.2, two agentic test chats in the merged
+  chat both ran in Anthropic's cloud: one with an attached Mac folder (reached
+  through a `mcp__remote-devices__device_bash` tool), one without. Neither
+  wrote a `local_<uuid>.json`, a transcript under `local-agent-mode-sessions`
+  or `claude-code-sessions`, or anything under `~/.claude`. Each became an
+  ordinary `claude.ai/chat/<uuid>` conversation, which the
+  [Claude.ai export](#claudeai-export-claude-ai) provider imports. This
+  provider still reads sessions created before the merge. A Windows
+  contributor on [#1324](https://github.com/kenn-io/agentsview/issues/1324)
+  reported a second on-disk layout,
+  `<org>/<ws>/<8-hex>/.claude/projects/session/<id>.jsonl`, that this provider
+  does not read; it was not present on the macOS machine checked.
 
 ## Codex (`codex`)
 
@@ -873,7 +888,7 @@ fixtures retain this field; missing identities remain source-local.
   formatted body carries `retries`, `max_retries`, `wait` and trailing
   `sampling_error`. The owning thread comes from the SQLite column and the
   turn, when present, comes from the tracing span. This input is not part of
-  the rollout parser or its data-version digest. Data version 212 protects
+  the rollout parser or its data-version digest. Data version 213 protects
   stored retry diagnostics from older archive writers without a rollout reparse.
   See `TestReadCodexRetryLogWAL` for the synthetic replay fixture.
 
@@ -4633,6 +4648,28 @@ schemas keep their existing ordering behavior.
   publish its complete JSON schema.
 - **Usage and cost:** The export contains conversation content and timestamps,
   not authoritative token, cache, reasoning, credit, or USD accounting.
+- **Tool blocks (2026-12-07):** Agentic chats, including Cowork work since the
+  merge into Claude, keep their tools inside the assistant message: `text`,
+  `tool_use` (`id`, `name`, `input`), `tool_result` (`tool_use_id`,
+  `is_error`, a `content` array of text blocks), then `text`. The `tool_use`
+  `id` is a `cblk_` block ID that the `tool_result` repeats. This shape comes
+  from Claude Desktop 18.35363.2's IndexedDB cache of two synthetic chats; the
+  conversation-detail API response was not captured, so its field names are
+  unverified. The parser turns each named `tool_use` into a tool call with its
+  rendering inlined at its position in the text, and records each
+  `tool_result` with a matching ID earlier in the same message as a result
+  event, `errored` when `is_error` is true. Unmatched results and unnamed
+  calls are dropped. The transcript view shows a message's tool calls after
+  its prose, as it does for every provider. Claude.ai keeps a whole agentic
+  turn in one message, so its calls appear after all of the turn's text.
+  `TestParseClaudeAIDetail_ToolBlocks` and `TestImportClaudeAIStoresToolCalls`
+  cover this. Sync freshness does not change, so already-synced chats gain
+  tool calls only after Resync or a re-imported export;
+  `TestSyncClaudeAIResyncAddsToolCalls` covers the Resync path. A fetched chat
+  counts as unchanged only when its text and each tool call's name, category,
+  input, and result match, so a result that arrives after its call is stored
+  even though the text is the same (`TestImportClaudeAIStoresLateToolResult`,
+  `TestSyncClaudeAIStoresLateToolResult`).
 - **Agentsview:** `internal/parser/claude_ai.go` parses exports;
   `internal/importer/claude_ai_sync.go` imports browser-fetched chats through
   the shared runner in `internal/importer/browser_sync.go`.

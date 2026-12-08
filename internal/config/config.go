@@ -4302,6 +4302,15 @@ func (c *Config) SaveSettings(patch map[string]any) error {
 	patch = maps.Clone(patch)
 	frictionEnabled, hasFriction := patch["friction_enabled"]
 	delete(patch, "friction_enabled")
+	if value, ok := patch["archive_content"]; ok {
+		policy, ok := value.(ArchiveContent)
+		if !ok {
+			return errors.New("archive_content must use the typed configuration value")
+		}
+		if _, err := ParseArchiveContent(string(policy)); err != nil {
+			return err
+		}
+	}
 	if value, ok := patch["tool_result_images"]; ok {
 		policy, ok := value.(ToolResultImages)
 		if !ok {
@@ -4450,6 +4459,15 @@ func (c *Config) SaveSettings(patch map[string]any) error {
 			if zoom, ok := v.(ZoomLevel); ok {
 				c.ZoomLevel = new(zoom)
 			}
+		}
+		if v, ok := patch["archive_content"].(ArchiveContent); ok {
+			c.ArchiveContent = v
+		}
+		if v, ok := patch["sync_include_cwd_prefixes"].([]string); ok {
+			c.SyncIncludeCwdPrefixes = slices.Clone(v)
+		}
+		if v, ok := patch["result_content_blocked_categories"].([]string); ok {
+			c.ResultContentBlockedCategories = slices.Clone(v)
 		}
 		if v, ok := patch["tool_result_images"]; ok {
 			if policy, ok := v.(ToolResultImages); ok {

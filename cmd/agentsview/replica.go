@@ -248,6 +248,8 @@ func replicaPushProgressStage(p storage.PushProgress) string {
 		return "setup"
 	case p.Phase == "preparing":
 		return "fingerprints"
+	case p.Phase == "backfilling":
+		return "backfilling"
 	case p.Phase == "vectors":
 		return "vectors"
 	default:
@@ -287,6 +289,15 @@ func replicaPushProgressLine(p storage.PushProgress) string {
 		}
 		return fmt.Sprintf(
 			"Preparing... %d/%d sessions fingerprinted",
+			p.SessionsDone, p.SessionsTotal,
+		)
+	}
+	if p.Phase == "backfilling" {
+		if p.SessionsTotal == 0 {
+			return "Backfilling metadata..."
+		}
+		return fmt.Sprintf(
+			"Backfilling... %d/%d sessions",
 			p.SessionsDone, p.SessionsTotal,
 		)
 	}

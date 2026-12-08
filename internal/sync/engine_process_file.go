@@ -41,10 +41,11 @@ type processResult struct {
 	// sourceBytes is the byte estimate used for the retention lease and pending
 	// write batch cap. Appends use bytes parsed; full parses and split reparses
 	// use the source estimate. Skips use zero.
-	sourceBytes               int64
-	sqliteContainerResultPath string
-	results                   []parser.ParseResult
-	excludedSessionIDs        []string
+	sourceBytes                int64
+	sqliteContainerResultPath  string
+	results                    []parser.ParseResult
+	excludedSessionIDs         []string
+	emptyPlaceholderSessionIDs []string
 	// preservedSessionIDs are higher-ranked members omitted by a shared source;
 	// they remain present while lower-ranked source ownership is reconciled.
 	preservedSessionIDs []string
@@ -1520,6 +1521,7 @@ func (e *Engine) processProviderFile(
 			e.anomalies.recordUnsupportedSourceLayout(string(file.Agent), file.Path)
 		}
 		excludedSessionIDs := append([]string(nil), outcome.ExcludedSessionIDs...)
+		emptyPlaceholderSessionIDs := append([]string(nil), outcome.EmptyPlaceholderSessionIDs...)
 		preservedSessionIDs := providerPreservedSessionIDs(provider, source)
 		var missingMembers []sourceMissingMember
 		if file.Agent == parser.AgentKiro &&
@@ -1586,16 +1588,17 @@ func (e *Engine) processProviderFile(
 		skipRes := processResult{
 			// A complete Kiro source can report no current rows while still
 			// owning stored members that need source-missing reconciliation.
-			skip:                 !outcome.ForceReplace && len(missingMembers) == 0,
-			excludedSessionIDs:   excludedSessionIDs,
-			preservedSessionIDs:  preservedSessionIDs,
-			sourceMissingMembers: missingMembers,
-			sourceBytes:          sourceBytes,
-			mtime:                fingerprint.MTimeNS,
-			cacheSkip:            cacheSkip,
-			cacheKey:             cacheKey,
-			noCacheSkip:          !cleanCache,
-			forceReplace:         outcome.ForceReplace,
+			skip:                       !outcome.ForceReplace && len(missingMembers) == 0 && len(emptyPlaceholderSessionIDs) == 0,
+			excludedSessionIDs:         excludedSessionIDs,
+			emptyPlaceholderSessionIDs: emptyPlaceholderSessionIDs,
+			preservedSessionIDs:        preservedSessionIDs,
+			sourceMissingMembers:       missingMembers,
+			sourceBytes:                sourceBytes,
+			mtime:                      fingerprint.MTimeNS,
+			cacheSkip:                  cacheSkip,
+			cacheKey:                   cacheKey,
+			noCacheSkip:                !cleanCache,
+			forceReplace:               outcome.ForceReplace,
 			suppressPresenceSweep: skipSuppressesPresenceSweep(outcome.SkipReason) ||
 				!outcome.ResultSetComplete,
 			providerFailureCount:     providerFailureCount,

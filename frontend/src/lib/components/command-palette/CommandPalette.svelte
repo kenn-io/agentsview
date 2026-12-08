@@ -2,6 +2,7 @@
   import { m } from "../../i18n/index.js";
   import {
     Button,
+    CopyValue,
     IconButton,
     KbdBadge,
     overlayScrollbars,
@@ -21,7 +22,6 @@
     sanitizeSnippet, highlightTerms,
   } from "../../utils/format.js";
   import { agentInk, agentLabel } from "../../utils/agents.js";
-  import { copyToClipboard } from "../../utils/clipboard.js";
   import { stripIdPrefix } from "../../utils/resume.js";
   import { normalizeMessagePreview } from "../../utils/messages.js";
   import { EmbeddingsService, type VectorBuildStatus } from "../../api/generated/index.js";
@@ -218,16 +218,21 @@
     } else if (e.key === "Enter") {
       e.preventDefault();
       if (activeColumn === 1) {
-        const result = searchStore.results[selectedIndex];
-        if (result) copySessionId(result);
+        document
+          .getElementById(cellId(selectedIndex, 1))
+          ?.querySelector<HTMLElement>('[role="button"]')
+          ?.click();
       } else {
         selectCurrent();
       }
     }
   }
 
-  function copySessionId(r: PaletteSearchResult) {
-    copyToClipboard(r.session_id);
+  // The copy control inside a cell stays out of the tab order, like the
+  // cells themselves: the input drives the grid.
+  function untabbable(cell: HTMLElement) {
+    const button = cell.querySelector<HTMLElement>('[role="button"]');
+    if (button) button.tabIndex = -1;
   }
 
   // The range picker claims Escape at document level. Handle the outer
@@ -502,7 +507,7 @@
                when pressed. -->
           <div role="grid" id={gridId} aria-label={m.command_palette_search_results()}>
             {#each searchStore.results as result, i}
-              {@const shortId = stripIdPrefix(result.session_id, result.agent).slice(0, 8)}
+              {@const displayId = stripIdPrefix(result.session_id, result.agent)}
               <div class="palette-row" role="row">
                 <button
                   type="button"
@@ -540,20 +545,29 @@
                     {#if result.timestamp}<span class="item-date">{'\u00a0· '}{formatRelativeTime(result.timestamp, ui.alwaysShowYear)}</span>{/if}
                   </span>
                 </button>
-                <button
-                  type="button"
+                <!-- Shows the eight characters after any agent prefix and copies
+                     the canonical ID; the indent scrolls the prefix out of view. -->
+                <div
                   role="gridcell"
                   id={cellId(i, 1)}
                   tabindex="-1"
                   class="item-id"
                   class:active={i === selectedIndex && activeColumn === 1}
                   aria-selected={i === selectedIndex && activeColumn === 1}
-                  aria-label={m.command_palette_copy_session_id_value({ id: shortId })}
-                  title={m.command_palette_copy_session_id()}
+                  aria-label={m.command_palette_copy_session_id_value({ id: result.session_id })}
+                  style:--id-prefix="{result.session_id.length - displayId.length}ch"
                   onmousedown={(e) => e.preventDefault()}
-                  onclick={() => copySessionId(result)}
                   onmouseenter={() => (selectedIndex = i)}
-                >{shortId}</button>
+                  {@attach untabbable}
+                >
+                  <CopyValue
+                    value={result.session_id}
+                    label={m.command_palette_copy_session_id()}
+                    ariaLabel={m.command_palette_copy_session_id_value({ id: result.session_id })}
+                    copiedLabel={m.common_copied()}
+                    failedLabel={m.common_copy_failed()}
+                  />
+                </div>
               </div>
             {/each}
           </div>
@@ -659,7 +673,9 @@
      scroll-padding keeps keyboard selection out of it. */
   .palette-results {
     --palette-fade: 28px;
-    --palette-id-width: 72px;
+    /* The eight-character ID box with its copy icon showing (touch screens
+       and the keyboard-selected cell). */
+    --palette-id-width: 90px;
     overflow-y: auto;
     flex: 1;
     padding: 4px 0 var(--palette-fade);
@@ -750,8 +766,7 @@
   }
 
   /* Muted ink sits just under 4.5:1 on the stronger dark selection tint. */
-  :global(:root.dark) .palette-item.selected .item-snippet,
-  :global(:root.dark) .palette-row:has(.palette-item.selected) .item-id {
+  :global(:root.dark) .palette-item.selected .item-snippet {
     color: var(--text-secondary);
   }
 
@@ -965,24 +980,25 @@
 
   .item-id {
     position: absolute;
-    top: 8px;
+    top: 5px;
     right: 14px;
-    width: var(--palette-id-width);
-    text-align: right;
-    font-family: var(--font-mono);
-    font-size: 12px;
-    color: var(--text-muted);
-    white-space: nowrap;
-    flex-shrink: 0;
-    cursor: pointer;
-    padding: 1px 3px;
-    border-radius: var(--radius-sm);
+    display: flex;
+    justify-content: flex-end;
+    min-width: var(--palette-id-width);
   }
 
-  .item-id:hover,
-  .item-id.active {
-    background: var(--bg-inset);
-    color: var(--text-primary);
+  .item-id :global(.kit-copy-value__value) {
+    max-width: 8ch;
+    text-overflow: clip;
+    text-indent: calc(-1 * var(--id-prefix, 0ch));
+  }
+
+  .item-id.active :global(.kit-copy-value) {
+    background: var(--bg-surface-hover);
+  }
+
+  .item-id.active :global(.kit-copy-value__icon) {
+    visibility: visible;
   }
 
   /* Phones: the agent, metadata, and ID would leave the title and snippet

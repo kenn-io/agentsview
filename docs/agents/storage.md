@@ -92,14 +92,14 @@ Declare it in `dataVersionScopes` in `internal/db/data_version_scope.go`:
 - To reparse only some sessions, add a SQL condition over stored rows to
   `dataVersionSessionScopes`. Add a regression test proving sessions outside
   the condition cannot change.
-- Use `transcriptContains(text)` only when the text must appear in the
-  session's own transcript file. Sources the scanner cannot cover remain
-  eligible for reparse. Codex transcripts naming a parent remain eligible
-  because their output can depend on the parent file. Codex sessions also stay
-  eligible when title or run-label sidecars exist. Use a provider-wide scope
-  when a bump changes titles or labels, including labels derived from source
-  paths. The text matches raw bytes: use plain ASCII without JSON escape
-  characters, and test encoded forms the provider may write.
+- Use `transcriptContains(text)` only when the text must appear in the session's
+  own transcript file. Sources the scanner cannot cover remain eligible for
+  reparse. Codex transcripts naming a parent remain eligible because their
+  output can depend on the parent file. Codex sessions also stay eligible when
+  title or run-label sidecars exist. Use a provider-wide scope when a bump
+  changes titles or labels, including labels derived from source paths. The
+  text matches raw bytes: use plain ASCII without JSON escape characters, and
+  test encoded forms the provider may write.
 - Declare only versions from 131. Released binaries treated earlier versions as
   full rebuilds, and their retry rows cannot be told apart from complete rows.
   `TestValidateDataVersionScopes` enforces these limits.
@@ -251,7 +251,7 @@ rebuilds; ordinary archives keep their parser version unchanged. Data version
 whose image-text index they cannot maintain.
 
 Data version 208 requires no source reparse; it keeps older binaries from
-writing archives with pushed sessions they cannot preserve. Data version 212
+writing archives with pushed sessions they cannot preserve. Data version 213
 also requires no source reparse; it keeps older binaries from rebuilding
 archives without preserving Codex retry diagnostics.
 
@@ -1341,6 +1341,21 @@ handling; a session that fails this way is retried alone, batched and then
 sequentially. The batch's writers report zero affected rows for every statement,
 which is the true count only because nothing exists to delete for a new session;
 do not queue writes for sessions PostgreSQL already has.
+
+### PostgreSQL upgrade backfills
+
+Do not force a full PostgreSQL push (`applyBackfillRequirement`) to populate new
+columns or metadata tables after an upgrade. Existing sessions currently use
+per-session reconciliation statements, so forcing a full push on a
+50,000-session archive over a remote link blocks incremental pushes for hours.
+
+Instead, add a targeted pass in `internal/postgres/push_backfill.go` that runs
+after the incremental push finishes (so new and changed sessions reach the hub
+first), updates only owned in-scope rows with batched SQL, respects project
+filters and exclusions, and records its own completion marker. Keep
+`fullPushBackfillKeys` frozen to the existing legacy keys unless a change cannot
+be expressed without full archive reconciliation, and add a differential
+`pgtest` proving parity between a forced full push and the targeted pass.
 
 ### PostgreSQL schema step reuse
 

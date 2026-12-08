@@ -283,6 +283,22 @@ func TestWorkerResultPreservesTombstonesAcrossProtocol(t *testing.T) {
 		"the daemon-side stats must retain tombstones after JSON decoding")
 }
 
+func TestWorkerResultPreservesPlaceholdersDeletedAcrossProtocol(t *testing.T) {
+	stats := sync.SyncStats{Aborted: true}
+	stats.SetPlaceholdersDeleted(3)
+	result := workerResultFromStats(t.Context(), stats)
+	var wire bytes.Buffer
+	require.NoError(t, json.MarshalWrite(&wire, workerLine{Result: &result}))
+
+	decoded, err := readWorkerResult(&wire, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 3, decoded.PlaceholdersDeleted)
+	assert.True(t, workerResultHasSessionChanges(decoded))
+	restored := statsFromWorkerResult(decoded)
+	assert.Equal(t, 3, restored.PlaceholdersDeleted())
+	assert.True(t, restored.ChangedArchive())
+}
+
 func TestSyncWorkerFailsWhenWriteLockHeld(t *testing.T) {
 	cfg := testConfigWithClaudeFixture(t)
 	holdWriteOwnerLockForTest(t, cfg.DataDir) // hold db.write.lock like a daemon
@@ -319,6 +335,74 @@ func TestSyncWorkerResyncBuildModeBuildsReplacement(t *testing.T) {
 	assert.Equal(t, 3, result.Synced)
 	assert.FileExists(t, cfg.DBPath+"-resync",
 		"worker must leave the built replacement for the daemon to swap")
+}
+
+func TestSyncWorkerRejectsUnknownPrivacyPolicy(t *testing.T) {
+	t.Setenv("AGENTSVIEW_DATA_DIR", t.TempDir())
+	t.Setenv(syncWorkerPrivacyEnvVar, `{"ArchiveContent":"full","FutureRestriction":true}`)
+	cmd := newSyncWorkerCommand()
+	cmd.SetArgs([]string{"--mode", "invalid"})
+	err := cmd.ExecuteContext(t.Context())
+	require.ErrorContains(t, err, "sync-worker: loading running privacy policy")
+	assert.ErrorContains(t, err, "FutureRestriction")
+}
+
+func TestSyncWorkerResyncUsesRunningPrivacyPolicy(t *testing.T) {
+	cfg := testConfigWithClaudeFixture(t)
+	database, err := db.Open(t.Context(), cfg.DBPath)
+	require.NoError(t, err)
+	engine := sync.NewEngine(t.Context(), database, workerEngineConfig(cfg))
+	require.Equal(t, 3, engine.SyncAll(t.Context(), nil).Synced)
+	engine.Close()
+	require.NoError(t, database.Close())
+	for i := range 2 {
+		path := filepath.Join(cfg.AgentDirs[parser.AgentClaude][0], fmt.Sprintf("-home-proj%d", i), fmt.Sprintf("session%d.jsonl", i))
+		content := fmt.Sprintf(`{"type":"user","uuid":"u1","cwd":"/work/proj%d","timestamp":"2026-01-01T00:00:00Z","message":{"role":"user","content":"changed"}}
+{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2026-01-01T00:00:01Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"call-bash","name":"Bash","input":{"command":"echo example"}}]}}
+{"type":"user","uuid":"r1","parentUuid":"a1","timestamp":"2026-01-01T00:00:02Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"call-bash","content":"example output"}]}}
+`, i)
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
+	}
+	// The worker receives the running policy even after different settings are saved.
+	require.NoError(t, cfg.SaveSettings(map[string]any{"archive_content": config.ArchiveContentUsage, "sync_include_cwd_prefixes": []string{"/no-match"}, "result_content_blocked_categories": []string{}}))
+	cfg.ArchiveContent = config.ArchiveContentFull
+	cfg.SyncIncludeCwdPrefixes = []string{"/work/proj0"}
+	cfg.ResultContentBlockedCategories = []string{"Bash"}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("AGENTSVIEW_TEST_REAL_CLI", "1")
+	t.Setenv("CLAUDE_PROJECTS_DIR", cfg.AgentDirs[parser.AgentClaude][0])
+	result, err := launchSyncWorkerProcess(t.Context(), cfg, syncWorkerRequest{Mode: "resync-build"}, nil)
+	require.NoError(t, err)
+	require.Equal(t, "ok", result.Status)
+	rebuilt, err := db.OpenReadOnly(t.Context(), cfg.DBPath+"-resync")
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, rebuilt.Close()) })
+	page, err := rebuilt.ListSessions(t.Context(), db.SessionFilter{Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, page.Sessions, 3)
+	var foundBash bool
+	for _, session := range page.Sessions {
+		messages, err := rebuilt.GetAllMessages(t.Context(), session.ID)
+		require.NoError(t, err)
+		require.NotEmpty(t, messages)
+		if session.ID == "session0" {
+			assert.Equal(t, "changed", messages[0].Content)
+		} else {
+			assert.Equal(t, "hello", messages[0].Content)
+		}
+		for _, message := range messages {
+			for _, call := range message.ToolCalls {
+				if call.ToolUseID == "call-bash" {
+					foundBash = true
+					assert.Empty(t, call.ResultContent)
+					assert.Positive(t, call.ResultContentLength)
+				}
+			}
+		}
+	}
+	assert.True(t, foundBash)
 }
 
 func TestSyncWorkerResyncBuildReadsPreparedOldArchive(t *testing.T) {

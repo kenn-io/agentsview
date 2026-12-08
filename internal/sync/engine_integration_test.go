@@ -1095,41 +1095,41 @@ func (f openCodeStorageParseCountingFactory) NewProvider(
 	return f.provider
 }
 
-type crushParseCountingProvider struct {
+type parseCountingProvider struct {
 	parser.Provider
 	parseCalls atomic.Int64
 }
 
-func (p *crushParseCountingProvider) Parse(
+func (p *parseCountingProvider) Parse(
 	ctx context.Context, req parser.ParseRequest,
 ) (parser.ParseOutcome, error) {
 	p.parseCalls.Add(1)
 	return p.Provider.Parse(ctx, req)
 }
 
-func (p *crushParseCountingProvider) DiscoverEach(
+func (p *parseCountingProvider) DiscoverEach(
 	ctx context.Context, yield func(parser.SourceRef) error,
 ) error {
 	discoverer, ok := p.Provider.(parser.StreamingDiscoverer)
 	if !ok {
-		return errors.New("Crush provider does not support streaming discovery")
+		return errors.New("provider does not support streaming discovery")
 	}
 	return discoverer.DiscoverEach(ctx, yield)
 }
 
-type crushParseCountingFactory struct {
-	provider *crushParseCountingProvider
+type parseCountingFactory struct {
+	provider *parseCountingProvider
 }
 
-func (f crushParseCountingFactory) Definition() parser.AgentDef {
+func (f parseCountingFactory) Definition() parser.AgentDef {
 	return f.provider.Definition()
 }
 
-func (f crushParseCountingFactory) Capabilities() parser.Capabilities {
+func (f parseCountingFactory) Capabilities() parser.Capabilities {
 	return f.provider.Capabilities()
 }
 
-func (f crushParseCountingFactory) NewProvider(
+func (f parseCountingFactory) NewProvider(
 	parser.ProviderConfig,
 ) parser.Provider {
 	return f.provider
@@ -1185,7 +1185,7 @@ func TestSyncAllCrushSkipsUnchangedSessionBeforeParse(t *testing.T) {
 		Roots:   []string{root},
 		Machine: "local",
 	})
-	counting := &crushParseCountingProvider{Provider: inner}
+	counting := &parseCountingProvider{Provider: inner}
 	database := dbtest.OpenTestDB(t)
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{
@@ -1193,7 +1193,7 @@ func TestSyncAllCrushSkipsUnchangedSessionBeforeParse(t *testing.T) {
 		},
 		Machine: "local",
 		ProviderFactories: []parser.ProviderFactory{
-			crushParseCountingFactory{provider: counting},
+			parseCountingFactory{provider: counting},
 		},
 		ProviderMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{
 			parser.AgentCrush: parser.ProviderMigrationProviderAuthoritative,

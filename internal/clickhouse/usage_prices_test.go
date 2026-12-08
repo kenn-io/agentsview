@@ -48,19 +48,37 @@ func TestUsageLookupModelResolvesGemini4(t *testing.T) {
 		chUsageLookupModel("vertex_ai/gemini-4-neon", "2026-11-21T12:00:00Z"))
 }
 
+func TestUsageLookupModelResolvesGemini31Pro(t *testing.T) {
+	assert.Equal(t, "gemini-3.1-pro-preview",
+		chUsageLookupModel("gemini-3.1-pro", "2026-11-21T12:00:00Z"))
+	assert.Equal(t, "deepinfra/google/gemini-3.1-pro",
+		chUsageLookupModel("deepinfra/google/gemini-3.1-pro", "2026-11-21T12:00:00Z"))
+}
+
 func TestUsagePriceContextCustomPricedDetectsGeminiDisplayNameTarget(t *testing.T) {
-	resolver := export.NewPricingResolver([]export.EffectivePricingRow{{
-		ModelPattern: "gemini/gemini-4-neon",
-		Rates: export.ModelRates{
-			InputPerMTok: money.MustParseDollars("9"),
-			Source:       export.PricingRowSourceCustom,
+	resolver := export.NewPricingResolver([]export.EffectivePricingRow{
+		{
+			ModelPattern: "gemini/gemini-4-neon",
+			Rates: export.ModelRates{
+				InputPerMTok: money.MustParseDollars("9"),
+				Source:       export.PricingRowSourceCustom,
+			},
 		},
-	}})
-	ctx := chUsagePriceContext{
-		ReportedModel:  "Gemini 4 Neon (High)",
-		CanonicalModel: "Gemini 4 Neon (High)",
+		{
+			ModelPattern: "gemini-3.1-pro-preview",
+			Rates: export.ModelRates{
+				InputPerMTok: money.MustParseDollars("9"),
+				Source:       export.PricingRowSourceCustom,
+			},
+		},
+	})
+	for _, model := range []string{"Gemini 4 Neon (High)", "Gemini 3.1 Pro (High)"} {
+		ctx := chUsagePriceContext{
+			ReportedModel:  model,
+			CanonicalModel: model,
+		}
+		assert.True(t, ctx.customPriced(resolver), model)
 	}
-	assert.True(t, ctx.customPriced(resolver))
 }
 
 func usagePriceTestDigest(

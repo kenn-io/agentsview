@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -73,27 +74,58 @@ func TestPollProviderRootsGroupedCodexRetryWALLifecycle(t *testing.T) {
 	f.poll(t, group)
 	require.EqualValues(t, 1, f.reconciled.Load(), "nothing changes while the WAL remains open")
 
+	addLog(source, 2, "appended frame")
+	f.poll(t, group)
+	assert.EqualValues(t, 1, f.reconciled.Load(), "a WAL append must not reconcile rollouts")
+	checkEvents("while WAL is open", "appended frame")
+
+	// A restart after checkpoint reuses the old frame slots. After its
+	// first write, another commit can keep the same size and WAL header.
+	var busy, frames, checkpointed int
+	require.NoError(t, source.QueryRowContext(ctx, "PRAGMA wal_checkpoint(FULL)").Scan(&busy, &frames, &checkpointed))
+	require.Zero(t, busy)
+	require.Equal(t, frames, checkpointed)
+	addLog(source, 3, "restarted WAL")
+	wal := logPath + "-wal"
+	stamp := time.Unix(1704103200, int64(100*time.Millisecond))
+	require.NoError(t, os.Chtimes(wal, stamp, stamp))
+	before, ok := parser.StatSQLiteContainerState(logPath)
+	require.True(t, ok)
+	f.poll(t, group)
+	checkEvents("while WAL is open", "appended frame", "restarted WAL")
+	addLog(source, 4, "reused frame slot")
+	stamp = stamp.Add(200 * time.Millisecond)
+	require.NoError(t, os.Chtimes(wal, stamp, stamp))
+	after, ok := parser.StatSQLiteContainerState(logPath)
+	require.True(t, ok)
+	require.Equal(t, before, after, "coarse markers must match for the reused-slot regression")
+	f.poll(t, group)
+	want := []string{"while WAL is open", "appended frame", "restarted WAL", "reused frame slot"}
+	checkEvents(want...)
+
 	// The last writer checkpoints an unseen warning and removes its own WAL.
-	addLog(source, 2, "checkpointed at close")
+	addLog(source, 5, "checkpointed at close")
 	require.NoError(t, source.Close())
 	require.NoFileExists(t, logPath+"-wal")
 	require.FileExists(t, logPath)
 	f.poll(t, group)
 	assert.EqualValues(t, 1, f.reconciled.Load(), "SQLite WAL cleanup must not reconcile rollouts")
-	checkEvents("while WAL is open", "checkpointed at close")
+	want = append(want, "checkpointed at close")
+	checkEvents(want...)
 
 	source = openWAL()
-	addLog(source, 3, "in the recreated WAL")
+	addLog(source, 6, "in the recreated WAL")
 	require.FileExists(t, logPath+"-wal")
 	f.poll(t, group)
 	assert.EqualValues(t, 1, f.reconciled.Load(), "WAL recreation is also diagnostics-only")
-	checkEvents("while WAL is open", "checkpointed at close", "in the recreated WAL")
+	want = append(want, "in the recreated WAL")
+	checkEvents(want...)
 	require.NoError(t, source.Close())
 	require.NoError(t, os.Remove(logPath))
 	f.poll(t, group)
 	beforeRemoval := f.reconciled.Load()
 	assert.EqualValues(t, 1, beforeRemoval, "removing the diagnostics store keeps the rollout present")
-	checkEvents("while WAL is open", "checkpointed at close", "in the recreated WAL")
+	checkEvents(want...)
 	require.Nil(t, f.session(t, "codex:"+id).SourceMissingAt)
 
 	require.NoError(t, os.Remove(rollout))

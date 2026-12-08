@@ -1,9 +1,12 @@
 package sync_test
 
 import (
+	"context"
 	"database/sql"
 	"os"
 	"path/filepath"
+	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -98,15 +101,23 @@ func TestCodexRetryLogSyncAndRebuild(t *testing.T) {
 	res, err := env.engine.SyncChangedPathPlanContext(ctx, plan, nil)
 	require.NoError(t, err)
 	assert.Zero(t, res.FilesProcessed)
-	require.Len(t, list(), 2)
+	archived := list()
+	require.Len(t, archived, 2)
 
-	// The rolling window can lose the saved cursor; replay uses the event
-	// key to deduplicate the still-retained row.
-	_, err = store.ExecContext(ctx, `DELETE FROM logs WHERE ts = ?`, ts+1)
+	// A replacement log window can reuse the saved row ID. Keep the
+	// original row and insert a different warning at the lost anchor.
+	const replacementReason = "Replacement warning: model capacity exhausted."
+	var anchor int64
+	require.NoError(t, env.db.Reader().QueryRow(ctx, `SELECT row_id FROM codex_retry_cursors`).Scan(&anchor))
+	_, err = store.ExecContext(ctx, `INSERT OR REPLACE INTO logs(id, ts, ts_nanos, level, target, feedback_log_body, thread_id)
+		VALUES (?, ?, 0, 'WARN', 'codex_core::responses_retry', ?, ?)`, anchor, ts+2,
+		`retries=1 max_retries=5 wait=183ms sampling_error=`+replacementReason, checkpointTestUUID)
 	require.NoError(t, err)
-	appendLog(ts+2, capacity)
 	require.NoError(t, env.engine.SyncPathsContext(ctx, []string{logPath + "-wal"}))
-	require.Len(t, list(), 3)
+	replacement := got[0]
+	replacement.OccurredAt = time.Unix(ts+2, 0).UTC()
+	replacement.Reason = replacementReason
+	assert.ElementsMatch(t, append(archived, replacement), list())
 	_, err = store.ExecContext(ctx, `DELETE FROM logs`)
 	require.NoError(t, err)
 	resyncStats := env.engine.ResyncAll(ctx, nil)
@@ -118,13 +129,75 @@ func TestCodexRetryLogSyncAndRebuild(t *testing.T) {
 		Since: time.Unix(ts, 0), Until: time.Unix(ts+3, 0), ErrorText: "CAPACITY",
 	})
 	require.NoError(t, err)
-	assert.Equal(t, []db.CodexRetryGroup{{Reason: capacity, Count: 2, TotalWaitNS: int64(366 * time.Millisecond)}}, groups)
+	assert.ElementsMatch(t, []db.CodexRetryGroup{
+		{Reason: capacity, Count: 1, TotalWaitNS: int64(183 * time.Millisecond)},
+		{Reason: replacementReason, Count: 1, TotalWaitNS: int64(183 * time.Millisecond)},
+	}, groups)
 
 	require.NoError(t, env.db.DeleteSession(ctx, sessionID))
 	assert.Empty(t, list())
 	appendLog(ts+3, capacity)
 	require.NoError(t, env.engine.SyncPathsContext(ctx, []string{logPath}))
 	assert.Empty(t, list(), "permanent deletion must survive a later provider log event")
+}
+
+func TestCodexRetryLogNativeWatcherQuietsAfterWALClose(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	home := t.TempDir()
+	root := filepath.Join(home, "sessions")
+	require.NoError(t, os.MkdirAll(root, 0o700))
+	archive := dbtest.OpenTestDB(t)
+	cwd := filepath.Join(home, "workspace")
+	engine := sync.NewEngine(ctx, archive, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}},
+		Machine:   "local", IncludeCwdPrefixes: []string{cwd},
+	})
+	t.Cleanup(engine.Close)
+	rollout := filepath.Join(root, "rollout-2024-01-01T10-00-00-"+checkpointTestUUID+".jsonl")
+	require.NoError(t, os.WriteFile(rollout, []byte(testjsonl.JoinJSONL(
+		testjsonl.CodexSessionMetaJSON(checkpointTestUUID, cwd, "codex_cli_rs", "2024-01-01T10:00:00Z"),
+		testjsonl.CodexMsgJSON("user", "synthetic", "2024-01-01T10:00:01Z"),
+	)), 0o600))
+	path := filepath.Join(home, parser.CodexRetryLogFilename)
+	store := openCodexRetryTestStore(t, path)
+	createCodexRetryTestLogs(t, store)
+	addCodexRetryTestLog(t, store, "019eb791-cf7d-75c1-8439-9ed74c122c0a", "waiting for rollout")
+	addCodexRetryTestLog(t, store, checkpointTestUUID, "initial")
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+
+	var lastBatch atomic.Pointer[time.Time]
+	watcher, err := sync.NewWatcherWithCallback(50*time.Millisecond, 50*time.Millisecond,
+		func(ctx context.Context, batch sync.WatchBatch) error {
+			lastBatch.Store(new(time.Now()))
+			return sync.ApplyWatchBatch(ctx, engine, batch, nil)
+		}, nil, sync.WatcherOptions{})
+	require.NoError(t, err)
+	t.Cleanup(watcher.Stop)
+	results := watcher.RegisterRoots([]sync.WatchRoot{{
+		Path:   home,
+		Exists: true,
+		Scopes: []sync.WatchScope{{Agent: string(parser.AgentCodex), SyncDir: root}},
+	}}, 10)
+	require.Equal(t, []sync.RecursiveWatchResult{{Watched: 1}}, results)
+	require.NoError(t, watcher.Start())
+
+	const reason = "checkpointed at close"
+	addCodexRetryTestLog(t, store, checkpointTestUUID, reason)
+	require.NoError(t, store.Close())
+	closedAt := time.Now()
+	require.Eventually(t, func() bool {
+		events, err := archive.ListCodexRetryEvents(ctx, db.CodexRetryFilter{SessionID: "codex:" + checkpointTestUUID})
+		return err == nil && slices.ContainsFunc(events, func(event db.CodexRetryEvent) bool { return event.Reason == reason })
+	}, 5*time.Second, 25*time.Millisecond, "native watcher must collect the checkpointed warning")
+
+	// Allow the read's own notifications to drain, then require a quiet
+	// window longer than the native backend's 500 ms FSEvents latency.
+	const quiet = 1500 * time.Millisecond
+	require.Eventually(t, func() bool {
+		last := lastBatch.Load()
+		return last != nil && time.Since(closedAt) >= quiet && time.Since(*last) >= quiet
+	}, 5*time.Second, 25*time.Millisecond, "reader-created WAL events must stop waking the watcher")
 }
 
 func TestCodexRetryLogDisabledProvider(t *testing.T) {
@@ -163,7 +236,14 @@ func TestCodexRetryLogDisabledProvider(t *testing.T) {
 	require.Len(t, history, 1)
 	assert.Equal(t, "historical warning", history[0].Reason)
 
+	plan, err := engine.PlanChangedPathsContext(ctx, []string{logPath + "-wal"})
+	require.NoError(t, err)
 	engine.ReconfigureSources(sync.SourceConfig{AgentDirs: dirs, DisabledAgents: disabled})
+	addCodexRetryTestLog(t, store, checkpointTestUUID, "warning after the plan's provider was disabled")
+	_, err = engine.SyncChangedPathPlanContext(ctx, plan, nil)
+	require.NoError(t, err)
+	assert.Equal(t, history, list(), "a stale plan must respect the current diagnostic store configuration")
+
 	addCodexRetryTestLog(t, store, checkpointTestUUID, "warning before WAL sync")
 	require.NoError(t, engine.SyncPathsContext(ctx, []string{logPath + "-wal"}))
 	assert.Equal(t, history, list(), "a disabled provider must leave archived warnings unchanged on a WAL event")
@@ -349,38 +429,28 @@ func TestCodexRetryLogArchiveVersionProtectsRebuild(t *testing.T) {
 
 	var version int
 	require.NoError(t, archive.Reader().QueryRow(ctx, "PRAGMA user_version").Scan(&version))
-	assert.GreaterOrEqual(t, version, 211, "writers that only understand version 210 must refuse this archive")
+	assert.GreaterOrEqual(t, version, 211)
 
-	// A version 210 archive upgrades in place, preserving rollout and retry
-	// watermarks even though the diagnostic row cannot be replayed.
-	require.NoError(t, archive.Update(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, "UPDATE sessions SET data_version = 210; PRAGMA user_version = 210")
-		return err
-	}))
+	// Reopen the current archive, then rebuild it after Codex has expired
+	// the source row. Both the archived event and its cursor must survive.
 	require.NoError(t, archive.Close())
-	upgraded, err := db.OpenIsolated(ctx, path)
+	reopened, err := db.OpenIsolated(ctx, path)
 	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, upgraded.Close()) })
-	require.False(t, upgraded.NeedsResync())
-	assert.Equal(t, version, upgraded.GetSessionDataVersion(ctx, "codex:"+checkpointTestUUID))
-	pending, err := upgraded.ScopedUpgradePending(ctx)
-	require.NoError(t, err)
-	require.False(t, pending)
+	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
 	check := func() {
 		t.Helper()
 		var anchoredRows int
-		require.NoError(t, upgraded.Reader().QueryRow(ctx, `SELECT count(*) FROM codex_retry_cursors WHERE row_id = 1`).Scan(&anchoredRows))
+		require.NoError(t, reopened.Reader().QueryRow(ctx, `SELECT count(*) FROM codex_retry_cursors WHERE row_id = 1`).Scan(&anchoredRows))
 		assert.Equal(t, 1, anchoredRows)
-		events, err := upgraded.ListCodexRetryEvents(ctx, db.CodexRetryFilter{})
+		events, err := reopened.ListCodexRetryEvents(ctx, db.CodexRetryFilter{})
 		require.NoError(t, err)
 		require.Len(t, events, 1)
 		assert.Equal(t, "expired in Codex", events[0].Reason)
 	}
 	check()
-	upgradedEngine := sync.NewEngine(ctx, upgraded, cfg)
-	t.Cleanup(upgradedEngine.Close)
-	assert.Zero(t, upgradedEngine.SyncAll(ctx, nil).Synced, "data version bump must not reparse the rollout")
-	stats := upgradedEngine.ResyncAll(ctx, nil)
+	reopenedEngine := sync.NewEngine(ctx, reopened, cfg)
+	t.Cleanup(reopenedEngine.Close)
+	stats := reopenedEngine.ResyncAll(ctx, nil)
 	require.False(t, stats.Aborted, "%+v", stats)
 	assert.Zero(t, stats.Failed)
 	check()

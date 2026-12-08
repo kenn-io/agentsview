@@ -232,6 +232,36 @@ func TestPricingGemini4Models(t *testing.T) {
 	}
 }
 
+// TestPricingGemini31Pro verifies that bare gemini-3.1-pro resolves to
+// Google's gemini-3.1-pro-preview catalog row (including its >200k band),
+// while provider-qualified spellings pass through untouched.
+func TestPricingGemini31Pro(t *testing.T) {
+	assert.Equal(t, "gemini-3.1-pro-preview",
+		CanonicalModelForDate("gemini-3.1-pro", time.Date(2026, 11, 21, 12, 0, 0, 0, time.UTC)))
+	assert.Equal(t, "gemini-3.1-pro-preview",
+		CanonicalModelForDate("gemini-3.1-pro", time.Time{}))
+	assert.Empty(t, CanonicalModelForDate("deepinfra/google/gemini-3.1-pro", time.Time{}))
+	assert.Empty(t, CanonicalModelForDate("vertex_ai/gemini-3.1-pro", time.Time{}))
+
+	fallback := requireEmbeddedFallbackPricing(t)
+	byPattern := make(map[string]ModelPricing, len(fallback))
+	for _, p := range fallback {
+		byPattern[p.ModelPattern] = p
+	}
+	model := CanonicalModelForDate("gemini-3.1-pro", time.Time{})
+	match := ResolveMatch(model, byPattern)
+	require.True(t, match.OK, "gemini-3.1-pro should resolve via %q", model)
+	assert.Equal(t, "gemini-3.1-pro-preview", match.Pattern)
+	assert.Equal(t, money.MustParseDollars("2"), match.Value.InputPerMTok)
+	assert.Equal(t, money.MustParseDollars("12"), match.Value.OutputPerMTok)
+	assert.Equal(t, money.MustParseDollars("0.2"), match.Value.CacheReadPerMTok)
+	require.Len(t, match.Value.Bands, 1)
+	assert.Equal(t, 200_000, match.Value.Bands[0].AboveInputTokens)
+	assert.Equal(t, money.MustParseDollars("4"), match.Value.Bands[0].InputPerMTok)
+	assert.Equal(t, money.MustParseDollars("18"), match.Value.Bands[0].OutputPerMTok)
+	assert.Equal(t, money.MustParseDollars("0.4"), match.Value.Bands[0].CacheReadPerMTok)
+}
+
 func TestKimiK26Aliases(t *testing.T) {
 	assert.Equal(t, []string{"k2d6-agent"}, KimiK26Aliases())
 }
@@ -354,6 +384,7 @@ func TestFallbackPricing_AliasTargetsResolvable(t *testing.T) {
 		BedrockGPT56LunaCanonical,
 		BedrockGPT56TerraCanonical,
 		GPT6AstraCanonical,
+		"gemini-3.1-pro-preview",
 	} {
 		_, ok := byPattern[model]
 		require.True(t, ok,

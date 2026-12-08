@@ -119,7 +119,7 @@ func (e *Engine) SyncChangedPathPlanWithOptionsContext(
 	if len(files) == 0 {
 		// A title or diagnostic store change alone plans no session files.
 		e.syncMu.Lock()
-		e.syncCodexRetryStores(ctx, plan.codexRetryStores())
+		e.syncCodexRetryStores(ctx, e.currentPlannedCodexRetryStores(plan))
 		e.invalidateNativeTitleCache(changedPaths)
 		failedTitleStores := e.reconcileNativeTitlesLocked(ctx, &result.Stats)
 		e.recordFailedAntigravitySummaryStoresLocked(
@@ -198,7 +198,7 @@ func (e *Engine) SyncChangedPathPlanWithOptionsContext(
 			},
 		},
 	)
-	e.syncCodexRetryStores(ctx, e.retryStoresForChangedRollouts(plan.codexRetryStores(), files, stats))
+	e.syncCodexRetryStores(ctx, e.retryStoresForChangedRollouts(e.currentPlannedCodexRetryStores(plan), files, stats))
 	release, err := HoldWriteTurn(context.WithoutCancel(ctx))
 	if err != nil {
 		result.Stats = stats
