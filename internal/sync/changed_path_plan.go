@@ -23,6 +23,7 @@ type changedPathAttribution struct {
 	files               []parser.DiscoveredFile
 	fallbackProviders   []parser.AgentType
 	failedSummaryStores []string
+	codexRetryStore     string
 	provenIrrelevant    bool
 }
 
@@ -170,12 +171,18 @@ func (e *Engine) planOneChangedPath(
 				providerUnproven = true
 				continue
 			}
-			if relevance == parser.ChangedPathNonData {
+			switch relevance {
+			case parser.ChangedPathLocalDiagnostics:
+				if agent == parser.AgentCodex {
+					attribution.codexRetryStore, _ = parser.CodexRetryLogPath(path)
+				}
 				continue
+			case parser.ChangedPathNonData:
+				continue
+			case parser.ChangedPathUnclassified, parser.ChangedPathDataBearing:
+				// Relevance is a prefilter. Even unclassified paths may
+				// map exactly through the provider's source classifier.
 			}
-			// Relevance classification is an optional prefilter. An
-			// unclassified path may still map exactly through the provider's
-			// changed-path source classifier.
 			ok, hintErr := e.addPhysicalStoredSourceHints(ctx, provider, &request)
 			if errors.Is(hintErr, context.Canceled) ||
 				errors.Is(hintErr, context.DeadlineExceeded) {
@@ -507,6 +514,16 @@ func (plan *ChangedPathPlan) rebuildAggregates() {
 		return strings.Compare(string(a), string(b))
 	})
 	plan.FallbackProviders = slices.Compact(providers)
+}
+
+func (plan *ChangedPathPlan) codexRetryStores() []string {
+	var stores []string
+	for _, attribution := range plan.attribution {
+		if attribution.codexRetryStore != "" {
+			stores = watchAppendUniqueString(stores, attribution.codexRetryStore)
+		}
+	}
+	return stores
 }
 
 func (plan *ChangedPathPlan) failedSummaryStores() []string {

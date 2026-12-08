@@ -2347,6 +2347,8 @@ agentsview session list --resume         # recently-active resume table
 agentsview session messages <id>         # paginated messages
 agentsview session compactions <id>      # compaction summaries
 agentsview session compactions --active-since 2024-01-01T00:00:00Z --json
+agentsview session retries <id> --turn <turn-id> --json
+agentsview session retries --since 1h --error capacity --group-by-error
 agentsview session commits <id>          # commits and their prompts
 agentsview session tool-calls <id>       # flat tool-call list
 agentsview session export <id>           # stream raw source, secrets masked
@@ -2403,6 +2405,32 @@ response bytes, and `--limit 0` uses the default of 20. Keep the same
 `--active-since` when resuming with `--cursor`, even if a page has no
 summaries. Ambiguous older Evener labels appear separately with their session
 ID and ordinal.
+
+`session retries` reads Codex reconnect reasons from the local SQLite archive
+without starting a daemon. Sync collects retry warnings from `logs_2.sqlite`
+next to configured Codex session folders and keeps them after Codex rotates its
+logs. It can only collect warnings still present when sync runs. With
+`sync_include_cwd_prefixes`, sync matches the allowlist against the working
+directory of the archived root session (`codex:<thread>`). A revert page's
+working directory does not qualify the thread. If the root is missing, sync
+waits for it before saving that thread's warnings and continues collecting for
+other allowed threads. Warnings may expire from the Codex log before the root
+arrives. Without an allowlist, sync can collect warnings for a revert page
+even if its root session is missing.
+Missing or incompatible log databases do not interrupt transcript sync.
+
+Pass a full session ID to inspect one thread, or omit the ID to search across
+threads. A saved Codex revert page ID (`codex:<thread>_<rollout>`) also selects
+its thread. Add `--turn` to select a turn, including one on a revert page.
+`--error` matches a literal substring of the saved reason, ignoring ASCII case.
+`--since` is inclusive and `--until` is exclusive; either accepts a relative
+interval such as `1h`, a UTC date, or an RFC3339 timestamp. `--group-by-error`
+groups by exact reason and reports retry count and total wait. `--limit` caps
+returned events or groups after filtering and grouping. In JSON, `wait_ns` and
+`total_wait_ns` are nanoseconds.
+
+Diagnostics stay local and are collected only with `archive_content = "full"`.
+They are not available through `--server` or `--pg`.
 
 `agentsview session commits <id>` lists transcript and Git trailer commits
 linked to a session. The `SOURCE` column separates `transcript` from

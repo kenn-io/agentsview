@@ -42,7 +42,7 @@ func TestCodexProviderSourceMethods(t *testing.T) {
 	assert.Equal(t, []string{"*.jsonl", "*.jsonl.zst"}, plan.Roots[0].IncludeGlobs)
 	assert.Equal(t, base, plan.Roots[1].Path)
 	assert.False(t, plan.Roots[1].Recursive)
-	assert.Equal(t, []string{CodexSessionIndexFilename}, plan.Roots[1].IncludeGlobs)
+	assert.Equal(t, []string{CodexSessionIndexFilename, CodexRetryLogFilename, CodexRetryLogFilename + "-wal"}, plan.Roots[1].IncludeGlobs)
 
 	discovered, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -2386,7 +2386,9 @@ func TestCodexChangedPathRelevance(t *testing.T) {
 		path      string
 		want      ChangedPathRelevance
 	}{
-		{"own database", AgentCodex, home, filepath.Join(home, "logs_2.sqlite"), ChangedPathNonData},
+		{"retry database", AgentCodex, home, filepath.Join(home, "logs_2.sqlite"), ChangedPathLocalDiagnostics},
+		{"retry database WAL", AgentCodex, home, filepath.Join(home, "logs_2.sqlite-wal"), ChangedPathLocalDiagnostics},
+		{"retry database SHM", AgentCodex, home, filepath.Join(home, "logs_2.sqlite-shm"), ChangedPathNonData},
 		{"own database log", AgentCodex, home, filepath.Join(home, "state_5.sqlite-wal"), ChangedPathNonData},
 		{"index lock", AgentCodex, home, filepath.Join(home, "session_index.jsonl.lock"), ChangedPathNonData},
 		{"installation id", AgentCodex, home, filepath.Join(home, "installation_id"), ChangedPathNonData},

@@ -187,7 +187,7 @@ func notifyPushForWatchBatchWithConfig(
 	cfg config.Config,
 	batch syncpkg.WatchBatch,
 ) error {
-	if watchBatchIsAffirmativelyNonData(ctx, cfg, batch) {
+	if classifyWatchBatchImpact(ctx, cfg, batch) != watchBatchTranscriptWork {
 		return nil
 	}
 	return notifyPushForWatchBatch(ctx, loop, batch)
@@ -199,24 +199,33 @@ type watchPathRelevanceProvider struct {
 	relevanceSupported bool
 }
 
-func watchBatchIsAffirmativelyNonData(
+type watchBatchImpact uint8
+
+const (
+	watchBatchTranscriptWork watchBatchImpact = iota
+	watchBatchNoWork
+	watchBatchLocalDiagnostics
+)
+
+func classifyWatchBatchImpact(
 	ctx context.Context,
 	cfg config.Config,
 	batch syncpkg.WatchBatch,
-) bool {
+) watchBatchImpact {
 	if ctx.Err() != nil || len(batch.Paths) == 0 || batch.FullSync ||
 		batch.LostEvents || len(batch.ReconcileRoots) > 0 ||
 		len(batch.Renames) > 0 {
-		return false
+		return watchBatchTranscriptWork
 	}
 
 	providers, err := configuredWatchPathRelevanceProviders(ctx, cfg)
 	if err != nil || len(providers) == 0 {
-		return false
+		return watchBatchTranscriptWork
 	}
+	impact := watchBatchNoWork
 	for _, path := range batch.Paths {
 		if path == "" {
-			return false
+			return watchBatchTranscriptWork
 		}
 		path = absRootPath(path)
 		matched := false
@@ -226,22 +235,29 @@ func watchBatchIsAffirmativelyNonData(
 			}
 			matched = true
 			if !candidate.relevanceSupported {
-				return false
+				return watchBatchTranscriptWork
 			}
 			relevance, err := parser.ResolveChangedPathRelevance(
 				ctx, candidate.provider, parser.ChangedPathRequest{
 					Path: path, WatchRoot: candidate.root,
 				},
 			)
-			if err != nil || relevance != parser.ChangedPathNonData {
-				return false
+			if err != nil {
+				return watchBatchTranscriptWork
+			}
+			switch relevance {
+			case parser.ChangedPathNonData:
+			case parser.ChangedPathLocalDiagnostics:
+				impact = watchBatchLocalDiagnostics
+			default:
+				return watchBatchTranscriptWork
 			}
 		}
 		if !matched {
-			return false
+			return watchBatchTranscriptWork
 		}
 	}
-	return true
+	return impact
 }
 
 func configuredWatchPathRelevanceProviders(

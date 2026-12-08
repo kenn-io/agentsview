@@ -765,9 +765,11 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // session titles.
 // Re-parse Codex, TraeX, Augure Code, and Open Interpreter sources in place;
 // source and session identities are unchanged.)
+// (212: prevent older writers from dropping archived Codex retry diagnostics
+// during a rebuild. No source reparse.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 211
+	dataVersion                         = 212
 )
 
 const archiveOnlyVersionBase = 1 << 20

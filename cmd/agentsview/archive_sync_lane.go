@@ -271,14 +271,17 @@ func (l *archiveSyncLane) notifyCoverageDegraded(roots []string) error {
 
 func (l *archiveSyncLane) watchCallback(cfg config.Config) syncpkg.WatchCallback {
 	return func(ctx context.Context, batch syncpkg.WatchBatch) error {
-		if watchBatchIsAffirmativelyNonData(ctx, cfg, batch) {
+		impact := classifyWatchBatchImpact(ctx, cfg, batch)
+		if impact == watchBatchNoWork {
 			return nil
 		}
 		err := syncWatchBatch(ctx, l.engine, batch, func() watchRecoveryScope {
 			return probeWatchRecoveryScope(cfg)
 		})
-		// A failed batch can still have written some sessions.
-		l.loop.NotifyDirty()
+		if impact == watchBatchTranscriptWork {
+			// A failed batch can still have written some sessions.
+			l.loop.NotifyDirty()
+		}
 		return err
 	}
 }

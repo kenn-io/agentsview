@@ -381,6 +381,8 @@ type Engine struct {
 	deferredNativeTitles map[string]*string
 	// Providers have distinct title-store paths, checked only while enabled.
 	appliedNativeTitles map[string]appliedNativeTitleStore
+	// Failed diagnostic stores, protected by syncMu and bounded by local Codex homes.
+	pendingCodexRetryStores map[string]struct{}
 	// sourceSet holds the provider set and session roots this engine
 	// discovers from. ReconfigureSources replaces it as one snapshot.
 	sourceSet atomic.Pointer[engineSources]
@@ -1752,6 +1754,11 @@ func (e *Engine) prepareChangedPathSync(
 func (e *Engine) syncChangedPathsLocked(
 	ctx context.Context, paths []string,
 ) (stats SyncStats, tombstoned int, retErr error) {
+	paths, retryStores := e.splitCodexRetryPaths(paths)
+	if len(retryStores) > 0 && len(paths) == 0 {
+		e.syncCodexRetryStores(ctx, retryStores)
+		return SyncStats{}, 0, ctx.Err()
+	}
 	ctx, closeProviderCache, err := e.withProviderFingerprintCache(ctx, paths)
 	if err != nil {
 		return SyncStats{Aborted: true}, 0, err
@@ -1776,6 +1783,7 @@ func (e *Engine) syncChangedPathsLocked(
 		return SyncStats{}, 0, errPollScanPathMissing
 	}
 	stats, tombstoned, err = e.applyChangedPathSyncLocked(ctx, prepared)
+	e.syncCodexRetryStores(ctx, e.retryStoresForChangedRollouts(retryStores, prepared.files, stats))
 	// Title store events carry no session files, so this also handles them.
 	if err == nil && !stats.Aborted {
 		var titleStats SyncStats
@@ -4561,6 +4569,10 @@ func (e *Engine) reconcileScopedWatchRootsLocked(
 		})
 		return SyncStats{}, 0, passEpilogueEligibility{}, nil
 	}
+	var retryScope *rootSyncScope
+	if !fullCoverage {
+		retryScope = &rootSyncScope{agent: agent, roots: roots}
+	}
 	ctx = withHandoffPass(ctx)
 	stats, metrics, tombstoned, eligibility, wakePaths, err := e.reconcileWatchRootsStreamedLocked(
 		ctx, plans, fullCoverage, force, onProgress,
@@ -4594,6 +4606,7 @@ func (e *Engine) reconcileScopedWatchRootsLocked(
 			err = errors.Join(err, wakeErr)
 		}
 	}
+	e.syncCodexRetryStores(ctx, e.codexRetryStores(retryScope))
 	metrics.ExcludedRemoteRoots = excludedRemoteRoots
 	complete := err == nil && ctx.Err() == nil && !stats.Aborted &&
 		stats.ProcessingComplete()
@@ -6975,6 +6988,8 @@ func (e *Engine) syncAllLocked(
 		verifiedPassFinished = true
 	}
 	postFilesTurn()
+	// Rollout writes establish workspace admission for thread-only log rows.
+	e.syncCodexRetryStores(ctx, e.codexRetryStores(scope))
 	stats.nonContainerDiscovered = nonContainerDiscovered
 	if verbose || writeMode == syncWriteBulk || (since.IsZero() && scope == nil) {
 		log.Printf(

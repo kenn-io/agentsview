@@ -1272,15 +1272,15 @@ func TestPlanChangedPathsAntigravitySummaryReadFailureRetainsPendingWorkWhenTitl
 	assert.Equal(t, new("Alpha renamed"), updated.SessionName)
 }
 
-// Codex's own databases and lock files in its home directory change
-// constantly. Before Codex classified them, each event fell back to a scan
-// of every Codex transcript.
-func TestPlanChangedPathsCodexHomeFilesNeedNoSync(t *testing.T) {
+// Retry log changes plan one diagnostic read, never a transcript scan.
+// Other Codex home files remain irrelevant.
+func TestPlanChangedPathsCodexHomeFiles(t *testing.T) {
 	t.Parallel()
 	home := t.TempDir()
 	sessions := filepath.Join(home, "sessions")
 	require.NoError(t, os.MkdirAll(sessions, 0o755))
-	paths := []string{filepath.Join(home, "logs_2.sqlite"), filepath.Join(home, "session_index.jsonl.lock")}
+	logStore := filepath.Join(home, parser.CodexRetryLogFilename)
+	paths := []string{logStore, logStore + "-wal", logStore + "-shm", filepath.Join(home, "session_index.jsonl.lock")}
 	for _, path := range paths {
 		require.NoError(t, os.WriteFile(path, []byte("x"), 0o600))
 	}
@@ -1295,4 +1295,5 @@ func TestPlanChangedPathsCodexHomeFilesNeedNoSync(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, plan.Files)
 	assert.Empty(t, plan.FallbackProviders)
+	assert.Equal(t, []string{logStore}, plan.codexRetryStores())
 }

@@ -251,7 +251,9 @@ rebuilds; ordinary archives keep their parser version unchanged. Data version
 whose image-text index they cannot maintain.
 
 Data version 208 requires no source reparse; it keeps older binaries from
-writing archives with pushed sessions they cannot preserve.
+writing archives with pushed sessions they cannot preserve. Data version 212
+also requires no source reparse; it keeps older binaries from rebuilding
+archives without preserving Codex retry diagnostics.
 
 ### Artifact checkpoint landings
 
@@ -561,6 +563,24 @@ on the next read. Read-only archives reuse matching rows when the table exists;
 older archives without it scan prompts. Under the usage-only policy, Signals
 counts retained prompts but does not save new counts. The rows stay local and
 are not mirrored.
+
+### Codex retry diagnostics
+
+The local archive saves warnings from Codex's rolling `logs_2.sqlite` in
+`codex_retry_events`, separate from the rollout transcript. Watch the main file
+and WAL, and read them with SQLite `mode=ro`, not `immutable`. Log changes do
+not rediscover rollouts or schedule replica pushes. With a workspace allowlist,
+only the archived root session (`codex:<thread>`) supplies the thread's working
+directory. Until that root is archived, the warning stays in the source and its
+log page pins the cursor. Later log pages still save events for admitted threads.
+Fallback polling retries a failed store even without a new DB or WAL change.
+Writes commit event keys and cursor advances together. If the cursor row has
+aged out or the source was replaced, replay the retained window using those
+keys to avoid duplicates. The archive keeps already collected rows when the
+source deletes them and copies those rows through archive rebuilds. Permanent
+session exclusions remove them and prevent later reimport. Restricted-content
+archives do not collect or display retry diagnostics. The rows stay in local
+SQLite and are not part of transcript exports or replicas.
 
 ### Codex incremental import state
 

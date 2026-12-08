@@ -581,6 +581,11 @@ func (d *DB) CopySyncStateFrom(ctx context.Context, sourcePath string) error {
 	if err := copyAttachedArchiveStateTx(ctx, tx); err != nil {
 		return err
 	}
+	if !d.ArchiveContent().OmitsToolContent() {
+		if err := copyCodexRetryStateTx(ctx, tx); err != nil {
+			return err
+		}
+	}
 
 	headRevisionExpr := "0"
 	if oldDBHasColumn(ctx, tx, "artifact_checkpoint_heads", "publication_revision") {

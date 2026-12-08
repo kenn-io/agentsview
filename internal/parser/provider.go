@@ -894,6 +894,8 @@ const (
 	ChangedPathUnclassified ChangedPathRelevance = iota
 	ChangedPathNonData
 	ChangedPathDataBearing
+	// ChangedPathLocalDiagnostics is consumed locally without parsing or publishing a transcript.
+	ChangedPathLocalDiagnostics
 )
 
 // ChangedPathRelevanceProvider owns the bounded, engine-free path decision
