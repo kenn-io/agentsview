@@ -99,6 +99,7 @@
   // the palette variables when it changes. High contrast keeps exact colors.
   const chartStyleMaps = $derived.by(() => {
     void ui.theme;
+    void ui.kitTheme;
     return usageChartStyleMaps(usage.colorSummary, settings.chartPalette, {
       resolveColor: resolveRootColor,
       calm: !ui.highContrast,

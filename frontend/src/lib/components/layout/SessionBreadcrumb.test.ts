@@ -414,6 +414,26 @@ afterEach(() => {
 });
 
 describe("SessionBreadcrumb", () => {
+  it("copies the session ID", async () => {
+    const clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    onTestFinished(() => {
+      if (clipboardDescriptor) Object.defineProperty(navigator, "clipboard", clipboardDescriptor);
+      else Reflect.deleteProperty(navigator, "clipboard");
+    });
+    mount(SessionBreadcrumb, {
+      target: document.body,
+      props: { session: makeSession("claude"), onBack: () => {} },
+    });
+    await tick();
+    document.querySelector<HTMLElement>('.session-id [role="button"]')!.click();
+    await flushPromises();
+    await flushPromises();
+    expect(writeText).toHaveBeenCalledWith("123456789abcdef");
+    expect(document.querySelector('.session-id [role="status"]')?.textContent).toContain("Copied!");
+  });
+
   it("keeps a rejected rename for retry", async () => {
     const rename = vi
       .spyOn(sessions, "renameSession")
@@ -1030,6 +1050,79 @@ describe("SessionBreadcrumb", () => {
     messages.clear();
   });
 
+  it("hides Resume when the Antigravity workspace is missing", async () => {
+    const component = mount(SessionBreadcrumb, {
+      target: document.body,
+      props: {
+        session: makeSession("antigravity-cli", {
+          id: "antigravity-cli:abc",
+          cwd: "",
+        }),
+        onBack: () => {},
+      },
+    });
+    await flushPromises();
+    await tick();
+    const trigger = document.querySelector<HTMLButtonElement>(".resume-btn");
+    expect(trigger?.textContent ?? "").not.toContain("Resume");
+    trigger?.click();
+    await tick();
+    expect(document.querySelector(".open-menu")?.textContent ?? "").not.toContain("Copy command");
+    await unmount(component);
+  });
+
+  it("shows failure when an Antigravity workspace has been deleted", async () => {
+    sessionsService.postApiV1SessionsByIdResume.mockRejectedValue(
+      new ApiError(409, "workspace unavailable"),
+    );
+    const component = mount(SessionBreadcrumb, {
+      target: document.body,
+      props: {
+        session: makeSession("antigravity-cli", {
+          id: "antigravity-cli:abc",
+          cwd: "/work/deleted",
+        }),
+        onBack: () => {},
+      },
+    });
+    await tick();
+    document.querySelector<HTMLButtonElement>(".resume-btn")?.click();
+    await tick();
+    Array.from(document.querySelectorAll<HTMLButtonElement>(".open-menu-item"))
+      .find((button) => button.textContent?.includes("Copy command"))
+      ?.click();
+    await vi.waitFor(() =>
+      expect(document.querySelector(".resume-btn")?.textContent).toContain("Failed"),
+    );
+    expect(copyToClipboard).not.toHaveBeenCalled();
+    await unmount(component);
+  });
+
+  it("keeps file actions for an implicit Antigravity session without resume actions", async () => {
+    sessionsService.getApiV1SessionsByIdDirectory.mockResolvedValue({ path: "/work/project" });
+    const component = mount(SessionBreadcrumb, {
+      target: document.body,
+      props: {
+        session: makeSession("antigravity-cli", {
+          id: "antigravity-cli:implicit-abc",
+          cwd: "/work/project",
+          file_path: "/work/project/session.jsonl",
+        }),
+        onBack: () => {},
+      },
+    });
+    await flushPromises();
+    await tick();
+    const trigger = document.querySelector<HTMLButtonElement>(".resume-btn");
+    expect(trigger?.textContent).toContain("Open");
+    trigger?.click();
+    await tick();
+    expect(document.querySelector(".open-menu")?.textContent).toContain("Copy directory path");
+    expect(document.querySelector(".open-menu")?.textContent).not.toContain("Copy command");
+    expect(document.querySelector(".open-menu")?.textContent).not.toContain("Default terminal");
+    await unmount(component);
+  });
+
   it("omits the open/resume menu for a copied archive", async () => {
     vi.spyOn(sync, "hostSessionActionsAvailable", "get").mockReturnValue(false);
     sessionsService.getApiV1SessionsByIdDirectory.mockResolvedValue({ path: "" });
@@ -1139,9 +1232,13 @@ describe("SessionBreadcrumb", () => {
         ".view-trigger": "view",
         '[aria-label="Copy link to session"]': "actions",
         ".grade-badge": "grade",
-        ".session-id": "id",
+        '.session-id [role="button"]': "id",
       };
-      const all = Array.from(document.querySelectorAll<HTMLElement>(".session-breadcrumb button"));
+      const all = Array.from(
+        document.querySelectorAll<HTMLElement>(
+          '.session-breadcrumb button, .session-breadcrumb [role="button"]',
+        ),
+      );
       return all.flatMap((element) => {
         const hit = Object.entries(names).find(([selector]) => element.matches(selector));
         return hit ? [hit[1]] : [];

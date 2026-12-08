@@ -56,10 +56,10 @@ async function openSettingsToolImages(page: Page) {
   await page.goto("/settings");
   // Wait for settings to load
   await expect(page.locator(".settings-loading")).toHaveCount(0, { timeout: 10_000 });
-  // Click the Tool-result images category
+  // Open the privacy and storage panel
   const nav = page.getByRole("navigation", { name: "Settings" });
-  await nav.locator("button", { hasText: "Tool-result images" }).click();
-  await expect(page.getByRole("heading", { name: "Tool-result images" })).toBeVisible();
+  await nav.locator("button", { hasText: "Privacy & storage" }).click();
+  await expect(page.getByRole("heading", { name: "Privacy & storage" })).toBeVisible();
 }
 
 test.describe("Settings: Tool-result images", () => {

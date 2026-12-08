@@ -56,6 +56,7 @@ var resumeAgents = map[string]string{
 	"copilot":          "copilot --resume=%s",
 	"cursor":           "cursor agent --resume %s",
 	"gemini":           "gemini --resume %s",
+	"antigravity-cli":  "agy --conversation %s",
 	"opencode":         "opencode --session %s",
 	"amp":              "amp --resume %s",
 	"kiro":             "kiro-cli chat --resume-id %s",
@@ -188,6 +189,14 @@ func commandWithDir(cmd, dir string) string {
 		return cmd
 	}
 	return fmt.Sprintf("cd %s && %s", shellQuote(dir), cmd)
+}
+
+func commandInWorkspace(cmd, dir string) string {
+	// This includes UNC paths; looksWindowsDrivePath only recognizes drive paths.
+	if len(dir) >= 3 && ((dir[0] >= 'A' && dir[0] <= 'Z') || (dir[0] >= 'a' && dir[0] <= 'z')) && dir[1] == ':' && (dir[2] == '\\' || dir[2] == '/') || strings.HasPrefix(dir, `\\`) {
+		return fmt.Sprintf("Set-Location -LiteralPath %s -ErrorAction Stop; %s", shellquote.PowerShell(dir), cmd)
+	}
+	return commandWithDir(cmd, dir)
 }
 
 func commandWithCleanup(cmd, cleanupPath string) string {
@@ -574,6 +583,9 @@ func resolveCursorResumePaths(
 }
 
 func resolveResumePaths(session *db.Session) (launchDir, workspaceDir string) {
+	if session.Agent == "antigravity-cli" {
+		return session.Cwd, ""
+	}
 	if session.Agent != "cursor" {
 		return resolveSessionDir(session), ""
 	}
@@ -780,7 +792,7 @@ func buildTerminalArgs(bin, cmd string) []string {
 // opener kind is not "terminal" (or "action" for special openers like
 // Claude Desktop) or the terminal is not supported.
 func launchResumeInOpener(ctx context.Context,
-	o Opener, cmd string, cwd string,
+	o Opener, agent, cmd, cwd string,
 ) *exec.Cmd {
 	if o.ID == "claude-desktop" {
 		return nil // handled separately via launchClaudeDesktop
@@ -790,7 +802,7 @@ func launchResumeInOpener(ctx context.Context,
 	}
 
 	if runtime.GOOS == "darwin" {
-		return launchResumeDarwin(ctx, o, cmd, cwd)
+		return launchResumeDarwin(ctx, o, agent, cmd, cwd)
 	}
 
 	// Linux: launch via CLI binary with per-terminal arg patterns.
@@ -806,17 +818,24 @@ func launchResumeInOpener(ctx context.Context,
 	return proc
 }
 
+func resumeDarwinCommand(agent, cmd, cwd string) string {
+	if agent == "antigravity-cli" {
+		return commandWithDir(cmd, cwd)
+	}
+	return commandWithCwd(cmd, cwd)
+}
+
 // launchResumeDarwin launches a resume command in a macOS terminal
 // app. Uses AppleScript for iTerm2/Terminal.app and `open -na` with
 // appropriate flags for others.
 func launchResumeDarwin(ctx context.Context,
-	o Opener, cmd string, cwd string,
+	o Opener, agent, cmd, cwd string,
 ) *exec.Cmd {
 	// For AppleScript-based terminals, build a single shell command
 	// that enters the requested directory and then runs the resume
 	// command. The caller passes the raw resume command without a
 	// leading `cd` so terminal-specific launchers only add it once.
-	shellCmd := commandWithCwd(cmd, cwd)
+	shellCmd := resumeDarwinCommand(agent, cmd, cwd)
 	safe := escapeForAppleScript(shellCmd)
 
 	switch o.ID {

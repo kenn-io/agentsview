@@ -308,6 +308,10 @@ func BenchmarkSearchContentWordsRareAndCommon(b *testing.B) {
 			450,
 			strftime('%Y-%m-%dT%H:%M:%SZ', s.started_at, printf('+%d seconds', n.i * 30))
 		FROM sessions s CROSS JOIN n`,
+		`INSERT INTO tool_calls(message_id, session_id, tool_name, category, result_content)
+		SELECT m.id, m.session_id, 'Bash', 'Bash',
+			CASE WHEN m.ordinal = 1 THEN 'please ask opus and fable about this issue' ELSE 'regular tool output' END
+		FROM messages m WHERE m.ordinal < 10`,
 		`ANALYZE`,
 	} {
 		_, err := d.getWriter().Exec(b.Context(), stmt)
@@ -323,6 +327,7 @@ func BenchmarkSearchContentWordsRareAndCommon(b *testing.B) {
 		{"all-substring", "substring", "", nil},
 		{"30d-fts", "fts", "2026-10-30", []string{"messages"}},
 		{"30d-hybrid", "hybrid", "2026-10-30", nil},
+		{"30d-tool-substring", "substring", "2026-10-30", []string{"tool_result"}},
 	} {
 		b.Run(tc.name, func(b *testing.B) {
 			f := ContentSearchFilter{

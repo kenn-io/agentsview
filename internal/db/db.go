@@ -767,7 +767,7 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // source and session identities are unchanged.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 210
+	dataVersion                         = 211
 )
 
 const archiveOnlyVersionBase = 1 << 20
@@ -1068,6 +1068,8 @@ type DB struct {
 	readOnly              bool
 	scopedUpgradeReadable bool
 	toolResultImages      config.ToolResultImages
+	blockedResultFilter   func([]Message) []Message
+	importedSignals       func(Session, []Message) SessionSignalUpdate
 	assetsDir             string
 	// archiveContent indexes archiveContentRanks; see SetArchiveContent.
 	archiveContent atomic.Int32
@@ -1771,6 +1773,9 @@ func openFreshIsolated(ctx context.Context, path, writerDSN, readerDSN string) (
 		_, err = d.getWriter().ExecContext(ctx, toolsGenerationSchemaSQL)
 	}
 	if err == nil {
+		_, err = d.getWriter().ExecContext(ctx, sessionPRLinksTriggersSQL)
+	}
+	if err == nil {
 		_, err = d.getWriter().ExecContext(ctx, sessionClassificationJournalTriggerSQL)
 	}
 	if err == nil {
@@ -1975,6 +1980,13 @@ func open(
 	}
 
 	if dataStale || schemaRepairNeeded {
+		// The old archive stays readable during a full rebuild, so its PR
+		// index must be ready even while its data version remains unchanged.
+		if err := d.Update(ctx, func(tx *sql.Tx) error {
+			return backfillSessionPRLinksTx(ctx, tx)
+		}); err != nil {
+			return closeOnError(fmt.Errorf("backfilling session PR links: %w", err))
+		}
 		d.dataStale.Store(true)
 		log.Printf(
 			"database upgrade requires full resync",
@@ -2529,6 +2541,7 @@ var readOnlyRequiredTables = []string{
 	"worktree_project_mappings",
 	"session_project_assignments",
 	"session_labels",
+	"session_pr_links",
 	"session_external_parents",
 	"session_push_receipts",
 	"archive_metadata",
@@ -2648,20 +2661,24 @@ func tableColumns(ctx context.Context, conn *sql.DB, tables []string) (map[strin
 }
 
 // SchemaUpgradeRequiredError reports that a read-only open failed because the
-// on-disk archive is missing a column the current binary's schema defines. The
+// on-disk archive needs a schema or data upgrade. The
 // file is not corrupt: it was written by an older agentsview version and has
 // not been migrated yet. Read-only opens never run migrations, so the archive
 // can only be upgraded by a writable process (the daemon). Callers can detect
 // this with IsSchemaUpgradeRequired and point the user at restarting the daemon
-// so the migration runs. The Error text preserves the historical
-// "schema missing <table>.<column>" wording so existing diagnostics still match.
+// so the migration runs. Missing columns keep the historical
+// "schema missing <table>.<column>" wording.
 type SchemaUpgradeRequiredError struct {
-	Table  string
-	Column string
-	Index  string
+	Table       string
+	Column      string
+	Index       string
+	DataVersion int
 }
 
 func (e *SchemaUpgradeRequiredError) Error() string {
+	if e.DataVersion != 0 {
+		return fmt.Sprintf("opening read-only database: archive needs data version %d", e.DataVersion)
+	}
 	if e.Index != "" {
 		return "opening read-only database: schema missing index " + e.Index
 	}
@@ -2726,6 +2743,13 @@ func checkReadOnlySchemaCompatibility(ctx context.Context, conn *sql.DB) error {
 		if !present {
 			return &SchemaUpgradeRequiredError{Index: index}
 		}
+	}
+	ready, err := sessionPRLinksIndexReady(ctx, conn)
+	if err != nil {
+		return fmt.Errorf("checking session PR link index: %w", err)
+	}
+	if !ready {
+		return &SchemaUpgradeRequiredError{DataVersion: sessionPRLinksDataVersion}
 	}
 	return nil
 }
@@ -3655,6 +3679,9 @@ func applySchemaColumnMigrations(ctx context.Context, w *writerHandle, progress 
 		tx.Exec,
 		progress,
 	); err != nil {
+		return err
+	}
+	if err := installSessionPRLinksTriggersTx(ctx, tx); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, trendsGenerationSchemaSQL); err != nil {
@@ -6111,6 +6138,9 @@ func (db *DB) setDataVersion(ctx context.Context) error {
 func (db *DB) setDataVersionWithOptions(ctx context.Context, deferPRLinksBackfill bool) error {
 	return db.Update(ctx, func(tx *sql.Tx) error {
 		if err := db.upgradePRLinksOptionsTx(ctx, tx, deferPRLinksBackfill); err != nil {
+			return err
+		}
+		if err := backfillSessionPRLinksTx(ctx, tx); err != nil {
 			return err
 		}
 		return advanceDataVersionForArchive(ctx, tx, dataVersion, db.usageOnlyStorage())

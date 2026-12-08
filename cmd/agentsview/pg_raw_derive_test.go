@@ -240,18 +240,22 @@ func TestPGRawRuntimeReadinessFailureCleansBeforeReturn(t *testing.T) {
 
 func TestHostedProjectionConfiguredContentPolicies(t *testing.T) {
 	parsed := parser.ParseResult{Session: parser.ParsedSession{ID: "policy-session", Agent: parser.AgentClaude}, Messages: []parser.ParsedMessage{
-		{Ordinal: 0, Role: parser.RoleAssistant, Content: "checking", ToolCalls: []parser.ParsedToolCall{{ToolUseID: "read", ToolName: "Read", Category: "Read", InputJSON: `{"path":"file"}`}, {ToolUseID: "bash", ToolName: "Bash", Category: "Bash", InputJSON: `{"command":"true"}`}}},
-		{Ordinal: 1, Role: parser.RoleUser, ToolResults: []parser.ParsedToolResult{{ToolUseID: "read", ContentRaw: `"private result"`, ContentLength: 14}, {ToolUseID: "bash", ContentRaw: `[{"type":"text","text":"before"},{"type":"input_image","image_url":"data:image/png;base64,AAEC"}]`}}},
+		{Ordinal: 0, Role: parser.RoleAssistant, Content: "checking", ToolCalls: []parser.ParsedToolCall{{ToolUseID: "read", ToolName: "Read", Category: "Read", InputJSON: `{"path":"file"}`}, {ToolUseID: "bash", ToolName: "Bash", Category: "Bash", InputJSON: `{"command":"true"}`}, {ToolUseID: "mcp", ToolName: "mcp__example__lookup", Category: "MCP"}}},
+		{Ordinal: 1, Role: parser.RoleUser, ToolResults: []parser.ParsedToolResult{{ToolUseID: "read", ContentRaw: `"private result"`, ContentLength: 14}, {ToolUseID: "bash", ContentRaw: `[{"type":"text","text":"before"},{"type":"input_image","image_url":"data:image/png;base64,AAEC"}]`}, {ToolUseID: "mcp", ContentRaw: `"mcp result"`}}},
 	}}
 	imageContent, err := json.Marshal(`[{"type":"text","text":"before"},{"type":"input_image","image_url":"data:image/png;base64,AAEC"}]`)
 	require.NoError(t, err)
 	parsed.Messages[1].ToolResults[1].ContentRaw = string(imageContent)
-	for _, mode := range []string{"full", "blocked", "images", "transcripts"} {
+	for _, mode := range []string{"full", "blocked", "mcp-lower", "mcp-upper", "images", "transcripts"} {
 		t.Run(mode, func(t *testing.T) {
 			app := config.Config{}
 			switch mode {
 			case "blocked":
 				app.ResultContentBlockedCategories = []string{" rEaD ", " "}
+			case "mcp-lower":
+				app.ResultContentBlockedCategories = []string{" mcp "}
+			case "mcp-upper":
+				app.ResultContentBlockedCategories = []string{"MCP"}
 			case "images":
 				app.ToolResultImages = config.ToolResultImagesDrop
 			case "transcripts":
@@ -263,8 +267,14 @@ func TestHostedProjectionConfiguredContentPolicies(t *testing.T) {
 			prepared, err := ingest.Finalize(t.Context(), candidate, options)
 			require.NoError(t, err)
 			require.Len(t, prepared.Messages, 1)
-			require.Len(t, prepared.Messages[0].ToolCalls, 2)
+			require.Len(t, prepared.Messages[0].ToolCalls, 3)
 			read, bash := prepared.Messages[0].ToolCalls[0], prepared.Messages[0].ToolCalls[1]
+			mcp := prepared.Messages[0].ToolCalls[2]
+			if mode == "mcp-lower" || mode == "mcp-upper" || mode == "transcripts" {
+				assert.Empty(t, mcp.ResultContent)
+			} else {
+				assert.Equal(t, "mcp result", mcp.ResultContent)
+			}
 			if mode == "blocked" || mode == "transcripts" {
 				assert.Empty(t, read.ResultContent)
 			} else {

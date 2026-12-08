@@ -1872,19 +1872,13 @@ func lexicalMessageFilter(f ContentSearchFilter) contentWordFilter {
 func (db *DB) searchContentWords(
 	ctx context.Context, f ContentSearchFilter, q contentWords, exact bool,
 ) (ContentSearchPage, error) {
-	search := func(candidates substringCandidateFilters) ([]ContentMatch, error) {
-		// One snapshot keeps exact and word matches consistent with the
-		// exact total that offsets the word matches.
-		snapshot, err := db.BeginMessageSnapshot(ctx)
-		if err != nil {
-			return nil, err
-		}
-		defer func() { _ = snapshot.Close() }()
+	search := func(tx *sql.Tx, candidates substringCandidateFilters) ([]ContentMatch, error) {
+		var err error
 		var matches []ContentMatch
 		total := 0
 		filter := lexicalMessageFilter(f)
 		if exact {
-			if matches, total, err = exactContentRows(ctx, snapshot.tx, f, candidates, len(q.terms)); err != nil {
+			if matches, total, err = exactContentRows(ctx, tx, f, candidates, len(q.terms)); err != nil {
 				return nil, err
 			}
 			filter.where += ` AND COALESCE(m.dialogue_text, m.content) NOT LIKE ? ESCAPE '\'`
@@ -1893,7 +1887,7 @@ func (db *DB) searchContentWords(
 		if len(matches) > f.Limit {
 			return matches, nil
 		}
-		words, err := selectContentWordPage(ctx, snapshot.tx, f, q, filter,
+		words, err := selectContentWordPage(ctx, tx, f, q, filter,
 			max(0, f.Cursor-total), f.Limit+1-len(matches))
 		return append(matches, words...), err
 	}
@@ -1902,7 +1896,12 @@ func (db *DB) searchContentWords(
 	if exact {
 		matches, err = searchWithSubstringCandidates(ctx, db, f, []string{f.Pattern}, search)
 	} else {
-		matches, err = search(substringCandidateFilters{})
+		snapshot, snapshotErr := db.BeginMessageSnapshot(ctx)
+		if snapshotErr != nil {
+			return ContentSearchPage{}, snapshotErr
+		}
+		matches, err = search(snapshot.tx, substringCandidateFilters{})
+		_ = snapshot.Close()
 	}
 	if err != nil {
 		return ContentSearchPage{}, err
@@ -1910,59 +1909,8 @@ func (db *DB) searchContentWords(
 	return db.contentMatchPage(ctx, matches, f.Limit, f.Cursor)
 }
 
-// substringMaterializeLimit bounds how many trigram candidate rowids
-// materializeSubstringCandidates caches into a temp table per branch inside
-// exactContentRows so multi-batch session walks do not re-run FTS5 trigram
-// intersections on every batch.
+// substringMaterializeLimit bounds the candidate IDs cached per branch.
 const substringMaterializeLimit = 16384
-
-// materializeSubstringCandidates resolves trigram candidate sets once inside
-// the search snapshot transaction so walkContentSessions batches do not re-run
-// the same FTS5 trigram intersections per batch.
-func materializeSubstringCandidates(
-	ctx context.Context, tx *sql.Tx, c substringCandidateFilters,
-) (substringCandidateFilters, error) {
-	branches := []struct {
-		filter *substringFilter
-		temp   string
-	}{
-		{&c.message, "content_sub_cands_msg"},
-		{&c.thinking, "content_sub_cands_think"},
-		{&c.toolInput, "content_sub_cands_ti"},
-		{&c.toolResult, "content_sub_cands_tr"},
-		{&c.toolEvent, "content_sub_cands_te"},
-	}
-	for _, b := range branches {
-		f := b.filter
-		if f.table == "" || len(f.args) != 1 {
-			continue
-		}
-		if _, err := tx.ExecContext(ctx, `CREATE TEMP TABLE IF NOT EXISTS `+b.temp+` (id INTEGER PRIMARY KEY)`); err != nil {
-			return c, fmt.Errorf("content search: %w", err)
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM `+b.temp); err != nil {
-			return c, fmt.Errorf("content search: %w", err)
-		}
-		res, err := tx.ExecContext(ctx,
-			`INSERT INTO `+b.temp+`(id) SELECT rowid FROM `+f.table+` WHERE `+f.table+` MATCH ? LIMIT ?`,
-			f.args[0], substringMaterializeLimit+1,
-		)
-		if err != nil {
-			return c, fmt.Errorf("content search: %w", err)
-		}
-		n, _ := res.RowsAffected()
-		if n == 0 {
-			f.empty = true
-			continue
-		}
-		if n > substringMaterializeLimit {
-			continue
-		}
-		f.sql = " AND " + f.alias + ".id IN (SELECT id FROM " + b.temp + ")"
-		f.args = nil
-	}
-	return c, nil
-}
 
 // exactContentRows reads up to Limit+1 substring matches after Cursor and the
 // number of substring matches it counted. It reads the scope's sessions in
@@ -1973,20 +1921,10 @@ func exactContentRows(
 	ctx context.Context, tx *sql.Tx, f ContentSearchFilter,
 	candidates substringCandidateFilters, words int,
 ) ([]ContentMatch, int, error) {
-	if !hasToolSubstringIndex(ctx, tx) {
-		candidates.toolInput = substringFilter{}
-		candidates.toolResult = substringFilter{}
-		candidates.toolEvent = substringFilter{}
-	}
-	var err error
-	candidates, err = materializeSubstringCandidates(ctx, tx, candidates)
-	if err != nil {
-		return nil, 0, err
-	}
 	var out []ContentMatch
 	total := 0
 	want := f.Cursor + f.Limit + 1
-	err = walkContentSessions(ctx, tx, f, func(scope string, scopeArgs []any) (bool, error) {
+	err := walkContentSessions(ctx, tx, f, func(scope string, scopeArgs []any) (bool, error) {
 		union, args := substringUnion(f, scope, scopeArgs, candidates)
 		if union == "" {
 			return true, nil

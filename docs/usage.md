@@ -1205,6 +1205,12 @@ you can paste the complete command into a shell. Augure Code sessions use
 `augure resume`, and Open Interpreter sessions use `interpreter resume`. Copying
 a session's directory path works even if that directory has been deleted.
 
+Antigravity CLI conversations use `agy --conversation` from the recorded
+workspace, which is required to resume. Local workspaces must exist; remote
+paths are used without checking them locally. Implicit-source sessions cannot be
+resumed. AgentsView cannot build the command when the server is unavailable.
+Commands for Windows workspaces require PowerShell.
+
 Local Codex sessions add **Open in Codex Desktop**, which deep-links to the
 stored thread. Local Claude sessions add **Open in Claude Code**, which opens a
 new Code session for the stored working directory; when the native Claude
@@ -1429,8 +1435,9 @@ curl -F "file=@session.jsonl" \
   "http://127.0.0.1:8080/api/v1/sessions/upload?project=myapp"
 ```
 
-AgentsView stores uploaded files in `~/.agentsview/uploads/` and syncs them into
-the database.
+AgentsView stores each uploaded JSONL file as sent in `~/.agentsview/uploads/`,
+including any content your archive settings exclude. Resync doesn't read these
+files. Database rows follow the selected archive content policy.
 
 Replacing an existing session with fewer messages returns `409 Conflict` without
 changing the stored transcript. To allow an intentional shorter rewrite, add
@@ -1482,7 +1489,7 @@ into three groups:
 | Preferences | General            | Interface language (Azerbaijani, English, French, Japanese, Korean, Spanish, Simplified Chinese, or Traditional Chinese), browser-local **Link date ranges across pages** toggle, and default terminal emulator for [session resume](#session-resume-menu) |
 | Data        | Session providers  | Enable session providers, edit primary scan folders (or reset with **Use defaults**), inspect read-only environment or `session_sources` folders, and add alternate agent homes |
 | Data        | Sync               | Choose sync intervals **While open** and **When nobody is watching** without editing `config.toml` or restarting                                          |
-| Data        | Tool-result images | Choose whether future imports keep, drop, or offload tool-result images; preview and **Move to files**, **Remove** stored images, or run **Compact archive** to reclaim space |
+| Data        | Privacy & storage | Choose stored content, project folders, and blocked tool results; manage tool-result images and compact the archive |
 | Data        | Search by meaning  | Turn on local semantic search, inspect current build phase, progress, throughput, ETA, last result, and local generations                                 |
 | Connections | GitHub             | Personal access token for Gist publishing                                                                                                                 |
 | Connections | Remote access      | Remote connections toggle (`require_auth`), auth token, and connecting the frontend to another AgentsView server                                          |

@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/agentsview/internal/artifact"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/ingest"
 )
 
 type sessionPushDeadlineRecorder struct {
@@ -79,6 +80,93 @@ func TestSessionPushReceiverInsertAndRetry(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, stored)
 	assert.Equal(t, "claude", stored.Agent)
+}
+
+func TestSessionPushFiltersBlockedResults(t *testing.T) {
+	source := testServer(t, 30*time.Second).db.(*db.DB)
+	session := db.Session{ID: "source", Agent: "claude", Machine: "source", MessageCount: 1}
+	message := db.Message{SessionID: session.ID, Role: "assistant", ToolCalls: []db.ToolCall{
+		{ToolName: "Bash", Category: "Bash", ResultContent: "command not found", ResultEvents: []db.ToolResultEvent{{Source: "tool", Content: "command not found"}}},
+		{ToolName: "Read", Category: "Read", ResultContent: "file content"},
+		{ToolName: "Grep", Category: "Grep", ResultContent: "No matches found"},
+	}}
+	_, err := source.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{{Session: session, Messages: []db.Message{message}, Signals: ingest.ComputeSignalsFromMessages(session, []db.Message{message}), ReplaceMessages: true}})
+	require.NoError(t, err)
+	original, err := source.GetSessionFull(t.Context(), session.ID)
+	require.NoError(t, err)
+	require.Equal(t, 1, original.ToolFailureSignalCount)
+	payload, _, err := artifact.EncodeSessionPush(t.Context(), source, session.ID, "")
+	require.NoError(t, err)
+	receiver := testServer(t, 30*time.Second)
+	cfg := receiver.cfg
+	cfg.AcceptSessionPush, cfg.RequireAuth, cfg.AuthToken = true, true, "secret"
+	receiver.db.(*db.DB).SetBlockedResultFilter(ingest.BlockedResultFilter([]string{"bash", "Grep"}), ingest.ComputeSignalsFromMessages)
+	receiver = New(cfg, receiver.db, nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, sessionPushPath, bytes.NewReader(payload))
+	r.Header.Set("Authorization", "Bearer secret")
+	r.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	receiver.Handler().ServeHTTP(w, r)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	messages, err := receiver.db.(*db.DB).GetAllMessages(t.Context(), session.ID)
+	require.NoError(t, err)
+	require.Len(t, messages, 1)
+	require.Len(t, messages[0].ToolCalls, 3)
+	assert.Empty(t, messages[0].ToolCalls[0].ResultContent)
+	assert.Equal(t, len("command not found"), messages[0].ToolCalls[0].ResultContentLength)
+	require.Len(t, messages[0].ToolCalls[0].ResultEvents, 1)
+	assert.Empty(t, messages[0].ToolCalls[0].ResultEvents[0].Content)
+	assert.Equal(t, "file content", messages[0].ToolCalls[1].ResultContent)
+	assert.Empty(t, messages[0].ToolCalls[2].ResultContent)
+	assert.Equal(t, new("unknown"), messages[0].ToolCalls[2].ObservedOutcome)
+	stored, err := receiver.db.(*db.DB).GetSessionFull(t.Context(), session.ID)
+	require.NoError(t, err)
+	assert.Zero(t, stored.ToolFailureSignalCount)
+	assert.Zero(t, stored.ConsecutiveFailureMax)
+}
+
+func TestArtifactImportObservationUsesRetainedResults(t *testing.T) {
+	receiver := testServer(t, 30*time.Second)
+	cfg := receiver.cfg
+	cfg.ResultContentBlockedCategories = []string{"Grep", "Bash"}
+	receiver.db.(*db.DB).SetBlockedResultFilter(ingest.BlockedResultFilter(cfg.ResultContentBlockedCategories), ingest.ComputeSignalsFromMessages)
+	receiver = New(cfg, receiver.db, nil)
+	database := receiver.db.(*db.DB)
+	session := db.Session{ID: "source~session", Agent: "claude", Machine: "source", MessageCount: 1}
+	write := db.SessionBatchWrite{Session: session, ReplaceMessages: true, Messages: []db.Message{{
+		SessionID: session.ID, Role: "assistant", ToolCalls: []db.ToolCall{{
+			ToolName: "Grep", Category: "Grep", ResultContent: "No matches found",
+		}, {ToolName: "Bash", Category: "Bash", ResultContent: "command not found"}},
+	}}, Signals: db.SessionSignalUpdate{ToolFailureSignalCount: 1, ConsecutiveFailureMax: 1, ToolObservations: []db.ToolObservation{{Outcome: "empty", Repeat: "none"}}}}
+	result, err := database.ApplyArtifactImportedSession(t.Context(), db.ArtifactImportedSession{
+		Origin: "source", GID: session.ID, ImportedSessionID: session.ID, ManifestHash: strings.Repeat("a", 64),
+	}, write)
+	require.NoError(t, err)
+	require.True(t, result.Written)
+	messages, err := database.GetAllMessages(t.Context(), session.ID)
+	require.NoError(t, err)
+	require.Len(t, messages, 1)
+	require.Len(t, messages[0].ToolCalls, 2)
+	assert.Empty(t, messages[0].ToolCalls[0].ResultContent)
+	assert.Equal(t, new("unknown"), messages[0].ToolCalls[0].ObservedOutcome)
+	stored, err := database.GetSessionFull(t.Context(), session.ID)
+	require.NoError(t, err)
+	assert.Zero(t, stored.ToolFailureSignalCount)
+	assert.Zero(t, stored.ConsecutiveFailureMax)
+	session.ID = "source~retained"
+	write.Session = session
+	write.Messages[0] = db.Message{SessionID: session.ID, Role: "assistant", ToolCalls: []db.ToolCall{{
+		ToolName: "Edit", Category: "Edit", ResultContent: "FAILED",
+	}}}
+	result, err = database.ApplyArtifactImportedSession(t.Context(), db.ArtifactImportedSession{
+		Origin: "source", GID: session.ID, ImportedSessionID: session.ID, ManifestHash: strings.Repeat("b", 64),
+	}, write)
+	require.NoError(t, err)
+	require.True(t, result.Written)
+	stored, err = database.GetSessionFull(t.Context(), session.ID)
+	require.NoError(t, err)
+	assert.Equal(t, 1, stored.ToolFailureSignalCount)
+	assert.Equal(t, 1, stored.ConsecutiveFailureMax)
 }
 
 func TestSessionPushCannotClaimReceiverOrigin(t *testing.T) {

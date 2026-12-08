@@ -842,7 +842,7 @@ func NewEngine(ctx context.Context,
 		lstat:                   os.Lstat,
 		baseProviderFactories:   providerFactories,
 		machine:                 cfg.Machine,
-		blockedResultCategories: blockedCategorySet(cfg.BlockedResultCategories),
+		blockedResultCategories: ingest.BlockedCategorySet(cfg.BlockedResultCategories),
 		stagedCodexMin:          stagedCodexMinBytes(cfg.StagedCodexParseMinBytes),
 		stagedCodexDir:          stagedCodexDir,
 		toolResultImages:        toolResultImages,
@@ -1480,25 +1480,6 @@ func IsVisualStudioCopilotSkipPath(path string) bool {
 	}
 	_, _, ok := parser.SplitVisualStudioCopilotVirtualPath(path)
 	return ok
-}
-
-// blockedCategorySet converts a slice of category names into a
-// set for O(1) lookup. Returns nil when the slice is empty.
-// Entries are trimmed and title-cased to match parser categories.
-func blockedCategorySet(cats []string) map[string]bool {
-	if len(cats) == 0 {
-		return nil
-	}
-	m := make(map[string]bool, len(cats))
-	for _, c := range cats {
-		c = strings.TrimSpace(c)
-		if c == "" {
-			continue
-		}
-		c = strings.ToUpper(c[:1]) + strings.ToLower(c[1:])
-		m[c] = true
-	}
-	return m
 }
 
 // LastSync returns the time of the last completed sync.
@@ -13297,6 +13278,7 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 				SessionTotal:        prepared.SessionTotal,
 				ReplaceSessionTotal: true,
 				ToolResultImages:    &e.toolResultImages,
+				ResultsFiltered:     true,
 				IdentityObservation: identityObservationOrZero(
 					identityObservation, hasIdentityObservation,
 				),

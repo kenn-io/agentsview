@@ -62,6 +62,14 @@ func TestReplaceSessionKeepingTrashedCopy(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 	before := seedReplaceSession(t, d)
+	d.SetBlockedResultFilter(func(messages []Message) []Message {
+		for i := range messages {
+			for j := range messages[i].ToolCalls {
+				messages[i].ToolCalls[j].ResultContent = ""
+			}
+		}
+		return messages
+	}, nil)
 
 	copyID, err := d.ReplaceSessionKeepingTrashedCopy(ctx, replaceWrite("new first", "new second"))
 	require.NoError(t, err)

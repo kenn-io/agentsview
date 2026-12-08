@@ -334,6 +334,166 @@ describe("MessageList follow cancellation", () => {
     await vi.waitFor(() => expect(virtualizerMock.scrollToOffset).toHaveBeenCalledWith(320));
   });
 
+  describe("long tool groups", () => {
+    const toolMember = (ordinal: number) => ({
+      ...makeMessage(ordinal),
+      role: "assistant",
+      content: "",
+      content_length: 0,
+      has_tool_use: true,
+      tool_calls: [{ call_index: 0, category: "", tool_name: "Read" }],
+    });
+    const shown = () =>
+      [...document.querySelectorAll<HTMLElement>(".tool-group [data-message-ordinal]")].map((el) =>
+        Number(el.dataset.messageOrdinal),
+      );
+    const footerButtons = () =>
+      [...document.querySelectorAll<HTMLButtonElement>(".group-more button")].map((button) =>
+        button.textContent!.trim(),
+      );
+    const clickFooter = (label: string) =>
+      [...document.querySelectorAll<HTMLButtonElement>(".group-more button")]
+        .find((button) => button.textContent!.trim() === label)!
+        .click();
+
+    beforeEach(() => {
+      ui.followLatest = false;
+      // One user message, then a run of twelve single-call tool messages.
+      messages.messages = [
+        makeMessage(10),
+        ...Array.from({ length: 12 }, (_, i) => toolMember(11 + i)),
+      ];
+      setVirtualRows(2);
+    });
+
+    it("keeps an opened group open after the virtual row unmounts", async () => {
+      component = mount(MessageList, { target: document.body });
+      await flushScrollUpdates();
+      expect(shown()).toHaveLength(8);
+      clickFooter("show all 12 calls");
+      await flushScrollUpdates();
+      expect(shown()).toHaveLength(12);
+
+      setVirtualRows(1);
+      virtualizerMock.notify();
+      await flushScrollUpdates();
+      expect(document.querySelector(".tool-group")).toBeNull();
+      setVirtualRows(2);
+      virtualizerMock.notify();
+      await flushScrollUpdates();
+      expect(shown()).toHaveLength(12);
+    });
+
+    it("selects the clicked call's message, not the group's first", async () => {
+      ui.selectedOrdinal = 20;
+      component = mount(MessageList, { target: document.body });
+      await flushScrollUpdates();
+      expect(shown()).toContain(20);
+      document.querySelector<HTMLElement>('[data-message-ordinal="20"] .tool-header')!.click();
+      await flushScrollUpdates();
+      expect(ui.selectedOrdinal).toBe(20);
+      expect(shown()).toContain(20);
+    });
+
+    it("leaves the selection alone when paging", async () => {
+      ui.selectedOrdinal = 10;
+      component = mount(MessageList, { target: document.body });
+      await flushScrollUpdates();
+      clickFooter("show 4 more calls");
+      await flushScrollUpdates();
+      expect(ui.selectedOrdinal).toBe(10);
+      expect(shown()).toHaveLength(12);
+    });
+
+    it("selects the newest call for a header click in newest-first order", async () => {
+      ui.sortNewestFirst = true;
+      component = mount(MessageList, { target: document.body });
+      await flushScrollUpdates();
+      document.querySelector<HTMLElement>(".tool-group .group-label")!.click();
+      await flushScrollUpdates();
+      expect(ui.selectedOrdinal).toBe(22);
+      expect(shown()).toEqual([22, 21, 20, 19, 18, 17, 16, 15]);
+    });
+
+    it("stops following when the last group is collapsed", async () => {
+      ui.followLatest = true;
+      component = mount(MessageList, { target: document.body });
+      await flushScrollUpdates();
+      expect(shown()).toHaveLength(12);
+      // A keyboard press fires click without the pointerdown that would
+      // otherwise stop following.
+      clickFooter("show fewer");
+      await flushScrollUpdates();
+      expect(ui.followLatest).toBe(false);
+      expect(shown()).toHaveLength(8);
+    });
+
+    it("keeps new calls on the first page while following in newest-first order", async () => {
+      // Newest first puts the latest calls at the top of the group, so the
+      // followed group stays paged and still shows each call as it arrives.
+      ui.sortNewestFirst = true;
+      ui.followLatest = true;
+      component = mount(MessageList, { target: document.body });
+      await flushScrollUpdates();
+      expect(shown()).toEqual([22, 21, 20, 19, 18, 17, 16, 15]);
+      messages.messages = [...messages.messages, toolMember(23)];
+      await flushScrollUpdates();
+      expect(shown()).toEqual([23, 22, 21, 20, 19, 18, 17, 16]);
+      expect(footerButtons()).toEqual(["show 5 more calls", "show all 13 calls"]);
+    });
+
+    function readGeometry(offscreenOrdinal?: number) {
+      vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (
+        this: Element,
+      ) {
+        if (this.matches(".message-list-scroll")) {
+          return DOMRect.fromRect({ x: 0, y: 0, width: 400, height: 200 });
+        }
+        if (this.matches(".group-more"))
+          return DOMRect.fromRect({ x: 0, y: 150, width: 400, height: 20 });
+        const top =
+          offscreenOrdinal !== undefined &&
+          this.matches(`[data-message-ordinal="${offscreenOrdinal}"]`)
+            ? 260
+            : 40;
+        return DOMRect.fromRect({ x: 0, y: top, width: 400, height: 20 });
+      });
+    }
+
+    it("counts the calls a visible footer hides as read", async () => {
+      messages.messageCount = 23;
+      virtualizerMock.getVirtualItems.mockReturnValue([
+        { index: 0, key: "row-0", start: 0, end: 30 },
+        { index: 1, key: "row-1", start: 30, end: 190 },
+      ]);
+      readProgress.baseline("s1", "previous", 10);
+      readGeometry();
+      component = mount(MessageList, { target: document.body });
+      await tick();
+      await new Promise((resolve) => window.setTimeout(resolve, 20));
+      // Ordinal 22 is the latest message and sits behind the footer.
+      expect(shown()).not.toContain(22);
+      expect(readProgress.get("s1")?.token).toBe("current");
+    });
+
+    it("leaves a rendered call below the screen unread when the footer is visible", async () => {
+      messages.messageCount = 23;
+      virtualizerMock.getVirtualItems.mockReturnValue([
+        { index: 0, key: "row-0", start: 0, end: 30 },
+        { index: 1, key: "row-1", start: 30, end: 190 },
+      ]);
+      readProgress.baseline("s1", "previous", 10);
+      readGeometry(22);
+      // The group is open, so its footer holds only "show fewer" and hides nothing.
+      ui.selectedOrdinal = 22;
+      component = mount(MessageList, { target: document.body });
+      await tick();
+      await new Promise((resolve) => window.setTimeout(resolve, 20));
+      expect(shown()).toContain(22);
+      expect(readProgress.get("s1")?.token).toBe("previous");
+    });
+  });
+
   it("refreshes Docbank when the same transcript is remounted", async () => {
     const { fileReferences } = await import("../../stores/file-references.svelte.js");
     fileReferences.enabled = true;

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { ImportService, type ChromeStatusOutputBody, type ImporterImportStats as ImportStats } from "../../api/generated/index.js";
-  import { Button, Card, Chip, CodeBlock, IconButton, Modal, Notice, Spinner, TextInput, Typeahead } from "@kenn-io/kit-ui";
+  import { Button, Card, Chip, CopyCommand, IconButton, Modal, Notice, Spinner, TextInput, Typeahead } from "@kenn-io/kit-ui";
   import { LatestRead } from "../../utils/latest-read.js";
   import { XIcon } from "../../icons.js";
   import { m } from "../../i18n/index.js";
@@ -577,7 +577,8 @@
               <p class="hint">{m.import_sync_update_app()}</p>
             {/if}
             {#if !activeHost && (chromeState === "extension-update" || chromeState === "disconnected")}
-              <CodeBlock code="agentsview source chrome setup" title={m.import_sync_terminal()} wrapToggle={false} copyLabel={m.import_sync_copy_command()} copiedLabel={m.common_copied()} />
+              <p class="hint">{m.import_sync_terminal()}</p>
+              <CopyCommand command="agentsview source chrome setup" ariaLabel={m.common_copy_command({ command: "agentsview source chrome setup" })} copiedLabel={m.common_copied()} failedLabel={m.common_copy_failed()} />
               <p class="hint">
                 {chromeState === "extension-update" ? m.import_sync_reload_extension({ url: "chrome://extensions" }) : m.import_sync_setup_load({ url: "chrome://extensions" })}
               </p>

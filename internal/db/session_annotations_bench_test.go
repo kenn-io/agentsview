@@ -40,6 +40,10 @@ func BenchmarkSessionAnnotationFilters(b *testing.B) {
 		{"unfiltered", SessionFilter{}},
 		{"label", SessionFilter{Labels: []string{"nightly"}}},
 		{"pr", SessionFilter{PR: PRFilter{Repository: "acme/widgets", Number: 1}}},
+		{"pr-repository", SessionFilter{PR: PRFilter{Repository: "acme/widgets"}}},
+		{"pr-number", SessionFilter{PR: PRFilter{Number: 1}}},
+		{"pr-host", SessionFilter{PR: PRFilter{Host: "github.com", Repository: "acme/widgets", Number: 1}}},
+		{"pr-missing", SessionFilter{PR: PRFilter{Repository: "acme/widgets", Number: 999}}},
 		{"pr-project", SessionFilter{Project: "project-0", PR: PRFilter{Repository: "acme/widgets", Number: 1}}},
 	} {
 		b.Run(tt.name, func(b *testing.B) {
@@ -51,6 +55,13 @@ func BenchmarkSessionAnnotationFilters(b *testing.B) {
 			}
 		})
 	}
+	b.Run("pr-tree", func(b *testing.B) {
+		filter := SessionFilter{PR: PRFilter{Repository: "acme/widgets", Number: 1}, Limit: 40}
+		for range b.N {
+			_, err := d.GetSidebarSessionIndex(b.Context(), filter)
+			require.NoError(b, err)
+		}
+	})
 }
 
 func BenchmarkSessionUpsertTransaction(b *testing.B) {
@@ -81,5 +92,17 @@ func BenchmarkSessionUpsertTransaction(b *testing.B) {
 				}
 			})
 		}
+	}
+}
+
+func BenchmarkSessionPRLinkUpdate(b *testing.B) {
+	d := testDB(b)
+	s := Session{ID: "worker", Project: "bench", Machine: "local", Agent: "claude", MessageCount: 4, UserMessageCount: 2}
+	s.PRLinks = []PRLink{{Host: "github.com", Repository: "example/project", Number: 1}}
+	require.NoError(b, d.UpsertSession(b.Context(), s))
+	b.ResetTimer()
+	for i := range b.N {
+		s.PRLinks[0].Number = i%2 + 1
+		require.NoError(b, d.UpsertSession(b.Context(), s))
 	}
 }

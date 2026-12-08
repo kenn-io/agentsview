@@ -65,6 +65,8 @@ type SessionBatchWrite struct {
 	ClaudeSubagentSources []string
 	// ToolResultImages overrides the DB policy for this sync-engine write.
 	ToolResultImages *config.ToolResultImages
+	// ResultsFiltered marks messages already filtered by the sync engine.
+	ResultsFiltered bool
 }
 
 func (db *DB) projectSessionBatchMessages(write SessionBatchWrite) []Message {
@@ -72,8 +74,26 @@ func (db *DB) projectSessionBatchMessages(write SessionBatchWrite) []Message {
 	if write.ToolResultImages != nil {
 		policy = *write.ToolResultImages
 	}
-	projected, _ := db.ProjectToolResultImagesWithPolicy(write.Messages, policy)
+	messages := write.Messages
+	if !write.ResultsFiltered {
+		messages = db.FilterBlockedResults(messages)
+	}
+	projected, _ := db.ProjectToolResultImagesWithPolicy(messages, policy)
 	return projected
+}
+
+// SetBlockedResultFilter sets the startup policy and imported-session signal calculation.
+func (db *DB) SetBlockedResultFilter(filter func([]Message) []Message, signals func(Session, []Message) SessionSignalUpdate) {
+	db.blockedResultFilter = filter
+	db.importedSignals = signals
+}
+
+// FilterBlockedResults applies the configured result filter to messages.
+func (db *DB) FilterBlockedResults(messages []Message) []Message {
+	if db.blockedResultFilter == nil {
+		return messages
+	}
+	return db.blockedResultFilter(messages)
 }
 
 // storageSessionBatchWrite applies the archive's image, content, and usage-only policies to a sanitized write before the transaction writes it.
@@ -98,6 +118,8 @@ func (db *DB) storageImportedSessionBatchWrite(write SessionBatchWrite) SessionB
 		write.Signals = SessionSignalUpdate{}
 		write.Findings = nil
 		write.SkipSignalUpdates = false
+	} else if !db.usageOnlyStorage() && db.importedSignals != nil {
+		write.Signals = db.importedSignals(write.Session, write.Messages)
 	}
 	return write
 }

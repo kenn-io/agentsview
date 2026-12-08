@@ -16,11 +16,17 @@ import { LatestRead } from "../../utils/latest-read.js";
 import {
   buildResumeCommand,
   formatResumeResponseCommand,
-  supportsResume,
+  canResumeSession,
 } from "../../utils/resume.js";
 
 interface SessionDirectoryResponse {
   path: string;
+}
+
+function resumeFallbackFailure(agent: string): string {
+  return agent === "antigravity-cli"
+    ? m.session_breadcrumb_failed()
+    : m.session_breadcrumb_not_supported();
 }
 
 /**
@@ -61,7 +67,7 @@ export class SessionOpeners {
   readonly isLocal = $derived(!this.session?.id.includes("~"));
 
   readonly canLaunch = $derived(
-    this.session ? supportsResume(this.session.agent) && this.isLocal : false,
+    this.session ? canResumeSession(this.session) && this.isLocal : false,
   );
 
   readonly codexLink = $derived(
@@ -72,7 +78,7 @@ export class SessionOpeners {
     this.session?.agent === "claude" && this.isLocal ? claudeCodeLink(this.sessionDir) : null,
   );
 
-  readonly canCopyCommand = $derived(this.session ? supportsResume(this.session.agent) : false);
+  readonly canCopyCommand = $derived(this.session ? canResumeSession(this.session) : false);
 
   readonly terminalOpeners = $derived(this.openers.filter((o) => o.kind === "terminal"));
 
@@ -165,7 +171,7 @@ export class SessionOpeners {
         ok ? "success" : "error",
       );
     } else {
-      this.showFeedback(m.session_breadcrumb_not_supported(), "error");
+      this.showFeedback(resumeFallbackFailure(session.agent), "error");
     }
   }
 
