@@ -508,13 +508,159 @@ func TestSessionExportUsageCacheInvalidationAndPricingChanges(t *testing.T) {
 			"export transaction pinned before a cache update must ignore future cache state")
 	})
 
+	t.Run("local_fact_install_advances_mutation_revision_for_pinned_snapshot", func(t *testing.T) {
+		ctx := t.Context()
+		d, path := seedRichUsageCacheExportArchive(t)
+		warmSessionExportUsageCache(t, d)
+
+		ro, err := OpenReadOnly(ctx, path)
+		require.NoError(t, err)
+		defer func() { _ = ro.Close() }()
+
+		opts := SessionExportOptions{
+			Filter: SessionFilter{IncludeChildren: true},
+			Limit:  50,
+		}
+		wantBefore, err := ro.ExportSessionSummaries(ctx, opts)
+		require.NoError(t, err)
+
+		// Pin a read snapshot BEFORE mutating s-peer-child so it no longer
+		// shares (cm-cross, cr-cross) and refreshing the local usage cache.
+		tx, err := ro.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+		require.NoError(t, err)
+		defer func() { _ = tx.Rollback() }()
+		var pinnedRev int64
+		require.NoError(t, tx.QueryRowContext(ctx,
+			`SELECT CAST(value AS INTEGER) FROM archive_metadata WHERE key = ?`,
+			archiveMetadataUsageChangeRevisionKey,
+		).Scan(&pinnedRev))
+
+		// Replace s-peer-child's message without the shared Claude snapshot ID,
+		// then refresh the local usage cache. Local fact installation must
+		// advance source_mutation_revision past pinnedRev even if an in-flight
+		// rollup rebuild stamped s-peer-owner's rollup with pinnedRev.
+		require.NoError(t, d.ReplaceSessionMessages(ctx, "s-peer-child", []Message{
+			{SessionID: "s-peer-child", Ordinal: 0, Role: "user", Timestamp: "2026-05-01T11:01:05Z"},
+			{
+				SessionID: "s-peer-child", Ordinal: 1, Role: "assistant",
+				Timestamp: "2026-05-01T11:02:00Z", Model: "model-computed",
+				TokenUsage: jsontext.Value(`{"input_tokens":600,"output_tokens":140,"server_tool_use":{"web_search_requests":1}}`),
+			},
+		}))
+		_, err = d.GetDailyUsage(ctx, UsageFilter{From: "2026-05-01", To: "2026-05-01"})
+		require.NoError(t, err)
+
+		dbID, err := ro.GetDatabaseID(ctx)
+		require.NoError(t, err)
+		cachePath := usageCacheGenerationPath(path, usageCacheFormatVersion, dbID)
+		rawCache, err := sql.Open("sqlite3", cachePath)
+		require.NoError(t, err)
+		// Stamp zone and installs back to pinnedRev to simulate an in-flight
+		// rebuild that captured pinnedRev while observing the newer peer facts.
+		_, err = rawCache.ExecContext(ctx,
+			`UPDATE usage_rollup_timezones SET change_revision = ?`, pinnedRev)
+		require.NoError(t, err)
+		_, err = rawCache.ExecContext(ctx,
+			`UPDATE usage_rollup_installs SET source_change_revision = ?`, pinnedRev)
+		require.NoError(t, err)
+		var mutationRev int64
+		require.NoError(t, rawCache.QueryRowContext(ctx,
+			`SELECT CAST(value AS INTEGER) FROM usage_cache_metadata WHERE key = ?`,
+			usageCacheMetadataSourceMutation,
+		).Scan(&mutationRev))
+		require.Greater(t, mutationRev, pinnedRev,
+			"local fact installation must advance source_mutation_revision")
+		require.NoError(t, rawCache.Close())
+
+		pRows, pDigest, err := ro.snapshotPricing(ctx, tx, dbID)
+		require.NoError(t, err)
+		uc := ro.openSessionExportUsageCache(ctx, tx, dbID, pRows, pDigest)
+		if uc != nil {
+			uc.Close()
+		}
+		assert.Nil(t, uc, "source_mutation_revision ahead of pinned snapshot must reject cache")
+
+		gotPinned, err := ro.exportSessionSummariesTx(
+			ctx, tx, opts, true, sessionExportActivitySource{},
+		)
+		require.NoError(t, err)
+		assert.Equal(t, wantBefore, gotPinned)
+	})
+
+	t.Run("stale_rollup_fact_install_revision_falls_back_to_archive", func(t *testing.T) {
+		ctx := t.Context()
+		d, path := seedRichUsageCacheExportArchive(t)
+
+		insertExportSession(t, d, Session{
+			ID: "s-zero-only-stale", Project: "proj-stale", Machine: "local", Agent: "codex",
+			StartedAt: Ptr("2026-05-01T18:00:00Z"), EndedAt: Ptr("2026-05-01T18:05:00Z"),
+			MessageCount: 2, UserMessageCount: 1,
+		})
+		insertMessages(t, d,
+			Message{SessionID: "s-zero-only-stale", Ordinal: 0, Role: "user", Timestamp: "2026-05-01T18:00:05Z"},
+			Message{
+				SessionID: "s-zero-only-stale", Ordinal: 1, Role: "assistant",
+				Timestamp: "2026-05-01T18:01:00Z", Model: "model-computed",
+				TokenUsage: jsontext.Value(`{"input_tokens":0,"output_tokens":0}`),
+			},
+		)
+		warmSessionExportUsageCache(t, d)
+
+		opts := SessionExportOptions{
+			Filter: SessionFilter{Project: "proj-stale", IncludeChildren: true},
+			Limit:  50,
+		}
+		roBaseline, err := OpenReadOnly(ctx, path)
+		require.NoError(t, err)
+		want, err := roBaseline.ExportAllSessionSummaries(ctx, opts)
+		require.NoError(t, err)
+		require.NoError(t, roBaseline.Close())
+		require.Len(t, want[0].Rows, 1)
+		require.Empty(t, want[0].Rows[0].ModelUsage.Models)
+
+		dbID, err := d.GetDatabaseID(ctx)
+		require.NoError(t, err)
+		cachePath := usageCacheGenerationPath(path, usageCacheFormatVersion, dbID)
+		require.NoError(t, d.Close())
+
+		// Simulate cached facts updating (zero-token message gains tokens and
+		// install_revision advances) before usage_rollup_installs rebuilds, so
+		// zero-token adjustment disappears while the old rollup remains at an
+		// older fact_install_revision.
+		rawCache, err := sql.Open("sqlite3", cachePath)
+		require.NoError(t, err)
+		_, err = rawCache.ExecContext(ctx, `
+			UPDATE usage_facts SET input_tokens = 100
+			WHERE cached_session_id = (
+				SELECT id FROM usage_cached_sessions WHERE session_id = 's-zero-only-stale'
+			)`)
+		require.NoError(t, err)
+		_, err = rawCache.ExecContext(ctx, `
+			UPDATE usage_cached_sessions
+			SET install_revision = install_revision + 1
+			WHERE session_id = 's-zero-only-stale'`)
+		require.NoError(t, err)
+		require.NoError(t, rawCache.Close())
+
+		roWarm, err := OpenReadOnly(ctx, path)
+		require.NoError(t, err)
+		defer func() { _ = roWarm.Close() }()
+		got, err := roWarm.ExportAllSessionSummaries(ctx, opts)
+		require.NoError(t, err)
+		assertSessionExportPagesEqual(t, want, got,
+			"rollup whose fact_install_revision lags usage_cached_sessions must fall back to archive")
+	})
+
 	t.Run("cache_read_failure_falls_back_to_archive", func(t *testing.T) {
 		ctx := t.Context()
 		d, path := seedRichUsageCacheExportArchive(t)
 		warmSessionExportUsageCache(t, d)
 
+		// Broad time filter enables speculative bulk preload while excluding
+		// s-zero-token (ended_at 12:05:00Z), so bulk preload reads the damaged
+		// row and skips only that install.
 		opts := SessionExportOptions{
-			Filter: SessionFilter{Project: "proj-a", IncludeChildren: true},
+			Filter: SessionFilter{ActiveSince: "2026-05-01T13:00:00Z", IncludeChildren: true},
 			Limit:  50,
 		}
 		roBaseline, err := OpenReadOnly(ctx, path)
@@ -546,9 +692,9 @@ func TestSessionExportUsageCacheInvalidationAndPricingChanges(t *testing.T) {
 		assertSessionExportPagesEqual(t, want, gotDamagedInstall,
 			"corrupt pricing_inputs on an unrelated session must not fail export")
 
-		// Subcase B: fail mid-read after openSessionExportUsageCache succeeded;
-		// attachSessionExportUsageWithCache must discard partial state and match
-		// the pinned archive transaction.
+		// Subcase B: fail a cache query after openSessionExportUsageCache
+		// succeeded; attachSessionExportUsageWithCache must clear
+		// txCache.usageCache and match the pinned archive transaction.
 		tx, err := roDamagedInstall.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 		require.NoError(t, err)
 		defer func() { _ = tx.Rollback() }()

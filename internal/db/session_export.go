@@ -393,28 +393,25 @@ func (db *DB) normalizeSessionExportRequest(
 		var err error
 		cursor, err = db.decodeSessionExportCursor(opts.Cursor)
 		if err != nil {
-			return opts, "", sessionExportCursorPayload{}, sessionExportCursorFilters{}, err
+			return opts, "", cursor, filters, err
 		}
 		switch cursor.Order {
 		case sessionExportOrder:
 			opts.SchemaVersion = export.SessionSummarySchemaVersion
 		case sessionExportIDOrder:
 			if !allowIDOrder {
-				return opts, "", sessionExportCursorPayload{}, sessionExportCursorFilters{},
-					fmt.Errorf("%w: order changed", ErrSessionExportCursorConflict)
+				return opts, "", cursor, filters, fmt.Errorf("%w: order changed", ErrSessionExportCursorConflict)
 			}
 			opts.SchemaVersion = export.SessionSummaryIDOrderSchemaVersion
 		default:
-			return opts, "", sessionExportCursorPayload{}, sessionExportCursorFilters{},
-				fmt.Errorf("%w: order changed", ErrSessionExportCursorConflict)
+			return opts, "", cursor, filters, fmt.Errorf("%w: order changed", ErrSessionExportCursorConflict)
 		}
 		order = cursor.Order
 		if opts.UseCursorFilter {
 			opts.Filter = sessionExportFilterFromCursor(cursor.Filters)
 			filters = cursor.Filters
 		} else if !sessionExportFiltersEqual(cursor.Filters, filters) {
-			return opts, "", sessionExportCursorPayload{}, sessionExportCursorFilters{},
-				fmt.Errorf("%w: filters changed", ErrSessionExportCursorConflict)
+			return opts, "", cursor, filters, fmt.Errorf("%w: filters changed", ErrSessionExportCursorConflict)
 		}
 	}
 	return opts, order, cursor, filters, nil
@@ -611,9 +608,7 @@ func (db *DB) exportAllSessionSummariesBulk(
 			}
 			// Degrade cleanly to the pinned archive transaction if preloading
 			// the separate usage cache fails after open.
-			txCache.usageCache.Close()
-			txCache.usageCache = nil
-			bulkData = nil
+			txCache.close()
 		} else {
 			txCache.bulkUsageCache = bulkData
 			bulkData = nil
@@ -624,8 +619,7 @@ func (db *DB) exportAllSessionSummariesBulk(
 			if ctx.Err() != nil {
 				return nil, err
 			}
-			txCache.usageCache.Close()
-			txCache.usageCache = nil
+			txCache.close()
 		} else {
 			txCache.bulkUsageCache = bulk
 		}

@@ -486,11 +486,10 @@ func (db *DB) attachSessionExportUsageWithCache(
 			}
 			resolver = export.NewPricingResolverWithDigest(pricingRows, pricingDigest)
 			rateMemo = newSessionExportRateMemo(resolver)
+			txCache.close()
 			if txCache != nil {
 				txCache.rateMemo = rateMemo
 				txCache.bulkUsageCache = nil
-				txCache.usageCache.Close()
-				txCache.usageCache = nil
 			}
 			remaining = sessionExportIDs(rows)
 		}
@@ -540,15 +539,14 @@ func attachSessionExportRawUsageBatched(
 		knownMeta := make(map[string]sessionExportUsageSessionMeta, len(batchIDs))
 		for _, id := range batchIDs {
 			accum[id] = newSessionExportUsageAccum()
-			if idx, ok := rowIdxByID[id]; ok {
-				startedAt := ""
-				if rows[idx].StartedAt != nil {
-					startedAt = *rows[idx].StartedAt
-				}
-				knownMeta[id] = sessionExportUsageSessionMeta{
-					agent:     rows[idx].Agent,
-					startedAt: startedAt,
-				}
+			idx := rowIdxByID[id]
+			startedAt := ""
+			if rows[idx].StartedAt != nil {
+				startedAt = *rows[idx].StartedAt
+			}
+			knownMeta[id] = sessionExportUsageSessionMeta{
+				agent:     rows[idx].Agent,
+				startedAt: startedAt,
 			}
 		}
 		if err := forEachSessionUsageCreditWithMemo(
@@ -564,10 +562,8 @@ func attachSessionExportRawUsageBatched(
 			return err
 		}
 		for _, id := range batchIDs {
-			if idx, ok := rowIdxByID[id]; ok {
-				if a := accum[id]; a != nil {
-					rows[idx].ModelUsage = a.modelUsage()
-				}
+			if a := accum[id]; a != nil {
+				rows[rowIdxByID[id]].ModelUsage = a.modelUsage()
 			}
 		}
 	}
@@ -644,9 +640,6 @@ func (c *sessionExportUsageCache) loadZeroTokenData(
 		if err := scanSessionExportZeroTokenRows(rows, &out); err != nil {
 			return out, fmt.Errorf("scanning zero-token cached facts: %w", err)
 		}
-		return out, nil
-	}
-	if len(sessionIDs) == 0 {
 		return out, nil
 	}
 	err := queryChunked(sessionIDs, func(chunk []string) error {
@@ -778,17 +771,22 @@ type sessionExportBulkUsageCache struct {
 	zeroTokens        sessionExportZeroTokenData
 }
 
-const sessionExportRollupSelectSQL = `
+func sessionExportRollupSelectSQL(exceptionExpr string) string {
+	return `
 	SELECT i.id, i.session_id, i.source_sync_marker, i.source_transcript_rev,
-		i.has_authoritative, i.pricing_inputs, i.pricing_hash,
+		i.has_authoritative, i.pricing_inputs, i.pricing_hash, ` + exceptionExpr + `,
 		r.reported_model, r.provider_id, r.rate_ok, r.rate_hash, r.pricing_timestamp,
 		r.band_threshold, r.input_tokens, r.output_tokens, r.reasoning_tokens,
 		r.cache_creation_tokens, r.cache_read_tokens, r.web_search_requests,
 		r.estimated_cost_microdollars, r.computed_request_count,
 		r.computed_aggregate_count, r.reported_count, r.base_request_count
 	FROM usage_rollup_installs i
+	JOIN usage_cached_sessions cs
+	  ON cs.session_id = i.session_id
+	 AND cs.install_revision = i.fact_install_revision
 	LEFT JOIN usage_daily_rollups r ON r.rollup_install_id = i.id
 	WHERE i.timezone_id = ?`
+}
 
 // loadBulkUsageCache sequentially preloads Tier 1 rollup metadata, daily rows,
 // and zero-token adjustments for the whole rollup zone from usage-cache-v24.db.
@@ -803,8 +801,9 @@ func (c *sessionExportUsageCache) loadBulkUsageCache(
 // loadRollupCache loads Tier 1-eligible installs, daily rollups, and zero-token
 // adjustments for either the whole zone (sessionIDs == nil) or a chunked set of
 // session IDs. Ineligible sessions (dirty, authoritative, exceptional,
-// price-mismatched, or undecodable pricing_inputs) are skipped during scan so
-// they fall back cleanly to the pinned archive transaction.
+// fact-revision-mismatched, price-mismatched, or undecodable pricing_inputs)
+// are skipped during scan so they fall back cleanly to the pinned archive
+// transaction.
 func (c *sessionExportUsageCache) loadRollupCache(
 	ctx context.Context, sessionIDs []string,
 ) (*sessionExportBulkUsageCache, error) {
@@ -821,26 +820,35 @@ func (c *sessionExportUsageCache) loadRollupCache(
 	}
 
 	var exceptionInstalls map[int64]bool
+	exceptionExpr := "0"
 	if c.hasAnyExceptions {
-		excRows, err := c.tx.QueryContext(ctx, `SELECT DISTINCT rollup_install_id FROM usage_rollup_exceptions`)
-		if err != nil {
-			return nil, fmt.Errorf("reading cached rollup exceptions: %w", err)
-		}
-		exceptionInstalls = make(map[int64]bool, 256)
-		func() {
-			defer excRows.Close()
-			for excRows.Next() {
-				var id int64
-				if scanErr := excRows.Scan(&id); scanErr != nil {
-					err = scanErr
-					return
-				}
-				exceptionInstalls[id] = true
+		if sessionIDs == nil {
+			excRows, err := c.tx.QueryContext(ctx, `
+				SELECT DISTINCT e.rollup_install_id
+				FROM usage_rollup_exceptions e
+				JOIN usage_rollup_installs i ON i.id = e.rollup_install_id
+				WHERE i.timezone_id = ?`, c.zoneID)
+			if err != nil {
+				return nil, fmt.Errorf("reading cached rollup exceptions: %w", err)
 			}
-			err = excRows.Err()
-		}()
-		if err != nil {
-			return nil, fmt.Errorf("scanning cached rollup exceptions: %w", err)
+			exceptionInstalls = make(map[int64]bool, 256)
+			func() {
+				defer excRows.Close()
+				for excRows.Next() {
+					var id int64
+					if scanErr := excRows.Scan(&id); scanErr != nil {
+						err = scanErr
+						return
+					}
+					exceptionInstalls[id] = true
+				}
+				err = excRows.Err()
+			}()
+			if err != nil {
+				return nil, fmt.Errorf("scanning cached rollup exceptions: %w", err)
+			}
+		} else {
+			exceptionExpr = "EXISTS(SELECT 1 FROM usage_rollup_exceptions e WHERE e.rollup_install_id = i.id)"
 		}
 	}
 
@@ -874,14 +882,14 @@ func (c *sessionExportUsageCache) loadRollupCache(
 			var installID int64
 			var sessionID, syncMarker, transcriptRev string
 			var pricingInputs, pricingHash string
-			var hasAuthoritative int
+			var hasAuthoritative, hasException int
 			var reportedModel, providerID, rateHash, pricingTS sql.NullString
 			var rateOK, bandThreshold sql.NullInt64
 			var inTok, outTok, reasonTok, crTok, rdTok, webSearch, costMicro sql.NullInt64
 			var compReq, compAgg, repCnt, baseReq sql.NullInt64
 			if err := sqlRows.Scan(
 				&installID, &sessionID, &syncMarker, &transcriptRev,
-				&hasAuthoritative, &pricingInputs, &pricingHash,
+				&hasAuthoritative, &pricingInputs, &pricingHash, &hasException,
 				&reportedModel, &providerID, &rateOK, &rateHash, &pricingTS,
 				&bandThreshold, &inTok, &outTok, &reasonTok,
 				&crTok, &rdTok, &webSearch, &costMicro,
@@ -894,7 +902,7 @@ func (c *sessionExportUsageCache) loadRollupCache(
 				lastInstallID = installID
 				lastSessionID = sessionID
 				lastEligible = false
-				if hasAuthoritative == 0 && !exceptionInstalls[installID] && !c.dirty[sessionID] {
+				if hasAuthoritative == 0 && hasException == 0 && !exceptionInstalls[installID] && !c.dirty[sessionID] {
 					expectedHash, hashErr := c.pricingIdentities.forEncoded(pricingInputs)
 					if hashErr == nil && pricingHash == expectedHash {
 						lastEligible = true
@@ -949,11 +957,12 @@ func (c *sessionExportUsageCache) loadRollupCache(
 		return sqlRows.Err()
 	}
 
+	selectSQL := sessionExportRollupSelectSQL(exceptionExpr)
 	if sessionIDs == nil {
-		if err := scanRollupQuery(sessionExportRollupSelectSQL, c.zoneID); err != nil {
+		if err := scanRollupQuery(selectSQL, c.zoneID); err != nil {
 			return nil, err
 		}
-	} else if len(sessionIDs) > 0 {
+	} else {
 		const chunkSize = maxSQLVars - 1
 		if err := QueryChunkedSize(sessionIDs, chunkSize, func(chunk []string) error {
 			placeholders, idArgs := InPlaceholders(chunk)
@@ -961,7 +970,7 @@ func (c *sessionExportUsageCache) loadRollupCache(
 			args = append(args, c.zoneID)
 			args = append(args, idArgs...)
 			return scanRollupQuery(
-				sessionExportRollupSelectSQL+` AND i.session_id IN `+placeholders,
+				selectSQL+` AND i.session_id IN `+placeholders,
 				args...,
 			)
 		}); err != nil {
