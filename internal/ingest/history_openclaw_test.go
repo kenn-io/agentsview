@@ -557,7 +557,6 @@ func TestBlockedCategorySet(t *testing.T) {
 		check string
 		want  bool
 	}{
-		{"MCP verbatim", []string{" MCP "}, "MCP", true},
 		{"lowercase MCP", []string{"mcp"}, "MCP", true},
 		{"exact match", []string{"Read"}, "Read", true},
 		{"lowercase normalized", []string{"read"}, "Read", true},

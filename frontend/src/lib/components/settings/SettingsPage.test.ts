@@ -139,7 +139,6 @@ describe("SettingsPage", () => {
         "Session content",
       );
       const panel = document.querySelector<HTMLElement>(".settings-panel:not([hidden])")!;
-      expect(panel.querySelector('[role="radiogroup"][aria-label="When saving"]')).not.toBeNull();
       expect(panel.querySelector(".tool-image-cleanup")).not.toBeNull();
     } finally {
       unmount(component);

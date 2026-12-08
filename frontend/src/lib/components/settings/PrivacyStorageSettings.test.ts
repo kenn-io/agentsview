@@ -113,25 +113,19 @@ describe("PrivacyStorageSettings", () => {
     expect(settingsService.putApiV1Settings).not.toHaveBeenCalled();
   });
 
-  it("explains narrower and usage-only content before Save", async () => {
+  it("explains pending content, category, and folder changes", async () => {
     const { container, getByRole } = render(PrivacyStorageSettings);
 
     await fireEvent.click(getByRole("radio", { name: "Transcripts" }));
     expect(pendingText(container)).toContain("Full Resync removes what this setting excludes");
     expect(pendingText(container)).not.toContain("previously stored text");
-
     await fireEvent.click(getByRole("radio", { name: "Usage only" }));
     expect(pendingText(container)).toContain("Full Resync removes what this setting excludes");
     expect(pendingText(container)).toContain(
       "Search can still find previously stored text until a sync rewrites the session",
     );
-    expect(settingsService.putApiV1Settings).not.toHaveBeenCalled();
-  });
-
-  it("explains blocked tool kinds added and removed", async () => {
+    await fireEvent.click(getByRole("radio", { name: "Full" }));
     setSaved({ archive_content: "transcripts" });
-    const { container, getByRole } = render(PrivacyStorageSettings);
-
     await fireEvent.click(getByRole("radio", { name: "Full" }));
     expect(pendingText(container)).toContain(
       "Full Resync restores content only in sessions it reads again from source files.",
@@ -143,12 +137,21 @@ describe("PrivacyStorageSettings", () => {
     expect(pendingText(container)).toContain(
       "Sessions it only copies, such as ones outside your chosen folders or with missing source files, keep them.",
     );
-    expect(pendingText(container)).not.toContain("New results are kept.");
-
     await fireEvent.click(getByRole("checkbox", { name: "Read" }));
     expect(pendingText(container)).toContain(
       "Full Resync restores older ones only in sessions it reads again from source files.",
     );
+    await fireEvent.click(getByRole("radio", { name: "Chosen folders" }));
+    await fireEvent.input(getByRole("textbox", { name: "Folder to add" }), {
+      target: { value: "/work/a" },
+    });
+    expect(pendingText(container)).toContain(
+      "After restart, local sessions are collected from allowed folders",
+    );
+    expect(pendingText(container)).toContain(
+      "Stored local sessions outside them stay but stop updating",
+    );
+    expect(settingsService.putApiV1Settings).not.toHaveBeenCalled();
   });
 
   it("shows a lowercase saved category as its one control and saves normalized names", async () => {
@@ -191,53 +194,21 @@ describe("PrivacyStorageSettings", () => {
     );
   });
 
-  it("explains changes to folders", async () => {
-    setSaved({ sync_include_cwd_prefixes: ["/work/a"] });
-    const { container, getByRole } = render(PrivacyStorageSettings);
-
-    await fireEvent.click(getByRole("radio", { name: "All folders" }));
-    expect(pendingText(container)).toContain(
-      "After restart, local sessions are collected from allowed folders",
-    );
-
-    await fireEvent.click(getByRole("radio", { name: "Chosen folders" }));
-    expect(container.querySelector(".pending")).toBeNull();
-
-    await fireEvent.click(getByRole("button", { name: "Remove /work/a" }));
-    expect(pendingText(container)).toContain(
-      "Stored local sessions outside them stay but stop updating",
-    );
-  });
-
-  it("explains which sessions bypass the folder limit and where uploads are saved", async () => {
-    const { container, getByRole } = render(PrivacyStorageSettings);
-    await fireEvent.click(getByRole("radio", { name: "Chosen folders" }));
-    expect(container.textContent).toContain("Imports, uploads, and remote pushes aren't limited.");
-    expect(container.textContent).toContain("Uploaded files are kept as sent for resync");
-  });
-
-  it("blocks Save while Chosen folders has no folder", async () => {
-    const { container, getByRole, getByText } = render(PrivacyStorageSettings);
-
-    await fireEvent.click(getByRole("radio", { name: "Chosen folders" }));
-    expect(getByText("Add a folder, or collect from all folders.")).toBeTruthy();
-    expect((getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
-
-    const add = getByRole("textbox", { name: "Folder to add" });
-    await fireEvent.input(add, { target: { value: "/work/a" } });
-    await fireEvent.click(getByRole("button", { name: "Add" }));
-    expect(container.textContent).not.toContain("Add a folder, or collect from all folders.");
-    expect((getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(false);
-  });
-
   it("sends only the changed fields and offers the restart after Save", async () => {
     const saved: Saved = { ...DEFAULTS, sync_include_cwd_prefixes: ["/work/a"] };
     settingsService.putApiV1Settings.mockResolvedValue(response(saved, true));
     const { container, getByRole, findByRole, queryByRole } = render(PrivacyStorageSettings);
 
     await fireEvent.click(getByRole("radio", { name: "Chosen folders" }));
+    expect(container.textContent).toContain("Imports, uploads, and remote pushes aren't limited.");
+    expect(container.textContent).toContain("Uploaded files are kept as sent for resync");
+    expect(container.textContent).toContain("Add a folder, or collect from all folders.");
+    expect((getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
     const add = getByRole("textbox", { name: "Folder to add" });
     await fireEvent.input(add, { target: { value: " /work/a " } });
+    await fireEvent.click(getByRole("button", { name: "Add" }));
+    expect(container.textContent).not.toContain("Add a folder, or collect from all folders.");
+    expect((getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(false);
     await fireEvent.click(getByRole("button", { name: "Save" }));
 
     expect(settingsService.putApiV1Settings).toHaveBeenCalledWith({

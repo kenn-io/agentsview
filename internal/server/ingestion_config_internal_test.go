@@ -208,15 +208,19 @@ func TestScanFolderSaveAfterReloadCancelsRequestWithoutEngine(t *testing.T) {
 }
 
 func TestIngestionConfigKeepsPrivacySettingsUntilRestart(t *testing.T) {
-	dataDir, startupFolder, savedFolder := t.TempDir(), t.TempDir(), t.TempDir()
+	dataDir, root, startupFolder, savedFolder, excluded := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
 	startup := config.Config{
 		DataDir:                        dataDir,
+		AgentDirs:                      map[parser.AgentType][]string{parser.AgentCodex: {root}},
 		ArchiveContent:                 config.ArchiveContentTranscripts,
 		SyncIncludeCwdPrefixes:         []string{startupFolder},
 		ResultContentBlockedCategories: []string{"Read"},
 	}
-	s := New(startup, dbtest.OpenTestDB(t), nil, WithIngestionReloader(func(context.Context) (config.Config, error) {
-		return config.LoadReadOnlyAt(dataDir)
+	database := dbtest.OpenTestDB(t)
+	s := New(startup, database, nil, WithIngestionReloader(func(context.Context) (config.Config, error) {
+		loaded, err := config.LoadReadOnlyAt(dataDir)
+		loaded.AgentDirs = startup.AgentDirs
+		return loaded, err
 	}))
 	content := "usage"
 	folders := []string{savedFolder}
@@ -237,19 +241,11 @@ func TestIngestionConfigKeepsPrivacySettingsUntilRestart(t *testing.T) {
 	again := s.ingestionConfig()
 	assert.Equal(t, startup.SyncIncludeCwdPrefixes, again.SyncIncludeCwdPrefixes)
 	assert.Equal(t, startup.ResultContentBlockedCategories, again.ResultContentBlockedCategories)
-}
-
-func TestSavedProjectFolderAppliesAfterRestart(t *testing.T) {
-	dataDir, root, project, other := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
-	database := dbtest.OpenTestDB(t)
-	s := New(config.Config{Host: "127.0.0.1", DataDir: dataDir, AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, SyncIncludeCwdPrefixes: []string{other}}, database, nil)
-	folders := []string{project}
-	_, err := s.humaUpdateSettings(t.Context(), &settingsInput{Body: settingsUpdateRequest{SyncIncludeCwdPrefixes: &folders}})
-	require.NoError(t, err)
 
 	for _, session := range []struct{ id, cwd string }{
-		{"019eb791-cf7d-75c1-8439-9ed74c1229e1", project},
-		{"019eb791-cf7d-75c1-8439-9ed74c1229e2", other},
+		{"019eb791-cf7d-75c1-8439-9ed74c1229e1", savedFolder},
+		{"019eb791-cf7d-75c1-8439-9ed74c1229e2", startupFolder},
+		{"019eb791-cf7d-75c1-8439-9ed74c1229e3", excluded},
 	} {
 		path := filepath.Join(root, "2026", "08", "31", "rollout-2026-08-31T10-00-00-"+session.id+".jsonl")
 		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
@@ -264,11 +260,11 @@ func TestSavedProjectFolderAppliesAfterRestart(t *testing.T) {
 	page, err := database.ListSessions(t.Context(), db.SessionFilter{Limit: 10})
 	require.NoError(t, err)
 	require.Len(t, page.Sessions, 1)
-	assert.Equal(t, other, page.Sessions[0].Cwd)
+	assert.Equal(t, startupFolder, page.Sessions[0].Cwd)
 
 	loaded, err := config.LoadReadOnlyAt(dataDir)
 	require.NoError(t, err)
-	assert.Equal(t, []string{project}, loaded.SyncIncludeCwdPrefixes)
+	assert.Equal(t, []string{savedFolder}, loaded.SyncIncludeCwdPrefixes)
 	require.NoError(t, s.Shutdown(t.Context()))
 	loaded.AgentDirs = map[parser.AgentType][]string{parser.AgentCodex: {root}}
 	restarted := New(loaded, database, nil)
@@ -278,5 +274,5 @@ func TestSavedProjectFolderAppliesAfterRestart(t *testing.T) {
 	page, err = database.ListSessions(t.Context(), db.SessionFilter{Limit: 10})
 	require.NoError(t, err)
 	require.Len(t, page.Sessions, 2)
-	assert.ElementsMatch(t, []string{project, other}, []string{page.Sessions[0].Cwd, page.Sessions[1].Cwd})
+	assert.ElementsMatch(t, []string{savedFolder, startupFolder}, []string{page.Sessions[0].Cwd, page.Sessions[1].Cwd})
 }

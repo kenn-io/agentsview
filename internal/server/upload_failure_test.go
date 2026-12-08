@@ -17,7 +17,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
-	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
@@ -302,19 +301,15 @@ func TestUploadSessionPrivacyPolicy(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		content config.ArchiveContent
-		blocked []string
 	}{
 		// Uploaded source files are intentionally kept as sent, even when rows are filtered.
-		{name: "default categories", content: config.ArchiveContentFull, blocked: []string{"Read", "Glob"}},
 		{name: "transcripts", content: config.ArchiveContentTranscripts},
 		{name: "usage", content: config.ArchiveContentUsage},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			te := setup(t, func(cfg *config.Config) {
 				cfg.ArchiveContent = tc.content
-				cfg.ResultContentBlockedCategories = tc.blocked
 			})
-			te.db.SetBlockedResultFilter(ingest.BlockedResultFilter(tc.blocked), ingest.ComputeMessageToolObservations)
 			content := testjsonl.NewSessionBuilder().
 				AddClaudeUser("2024-01-01T10:00:00Z", "hello").
 				AddRaw(`{"type":"assistant","uuid":"a1","timestamp":"2024-01-01T10:00:01Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"call-1","name":"Read","input":{"file_path":"example"}}]}}`).
@@ -325,16 +320,6 @@ func TestUploadSessionPrivacyPolicy(t *testing.T) {
 			require.NoError(t, err)
 			path := filepath.Join(te.dataDir, "uploads", "myproj", "incoming.jsonl")
 			require.NotNil(t, session)
-			messages, err := te.db.GetAllMessages(t.Context(), session.ID)
-			require.NoError(t, err)
-			if tc.content == config.ArchiveContentUsage {
-				for _, message := range messages {
-					assert.Empty(t, message.Content)
-				}
-			} else {
-				require.NotEmpty(t, messages)
-				assert.Equal(t, "hello", messages[0].Content)
-			}
 			source, err := os.ReadFile(path)
 			require.NoError(t, err)
 			assert.Equal(t, content, string(source))

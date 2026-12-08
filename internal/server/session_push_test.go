@@ -88,6 +88,7 @@ func TestSessionPushFiltersBlockedResults(t *testing.T) {
 	message := db.Message{SessionID: session.ID, Role: "assistant", ToolCalls: []db.ToolCall{
 		{ToolName: "Bash", Category: "Bash", ResultContent: "shell output", ResultEvents: []db.ToolResultEvent{{Source: "tool", Content: "shell output"}}},
 		{ToolName: "Read", Category: "Read", ResultContent: "file content"},
+		{ToolName: "Grep", Category: "Grep", ResultContent: "No matches found"},
 	}}
 	_, err := source.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{{Session: session, Messages: []db.Message{message}, ReplaceMessages: true}})
 	require.NoError(t, err)
@@ -96,8 +97,7 @@ func TestSessionPushFiltersBlockedResults(t *testing.T) {
 	receiver := testServer(t, 30*time.Second)
 	cfg := receiver.cfg
 	cfg.AcceptSessionPush, cfg.RequireAuth, cfg.AuthToken = true, true, "secret"
-	cfg.ResultContentBlockedCategories = []string{"bash"}
-	receiver.db.(*db.DB).SetBlockedResultFilter(ingest.BlockedResultFilter(cfg.ResultContentBlockedCategories), ingest.ComputeMessageToolObservations)
+	receiver.db.(*db.DB).SetBlockedResultFilter(ingest.BlockedResultFilter([]string{"bash", "Grep"}), ingest.ComputeMessageToolObservations)
 	receiver = New(cfg, receiver.db, nil)
 	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, sessionPushPath, bytes.NewReader(payload))
 	r.Header.Set("Authorization", "Bearer secret")
@@ -108,42 +108,14 @@ func TestSessionPushFiltersBlockedResults(t *testing.T) {
 	messages, err := receiver.db.(*db.DB).GetAllMessages(t.Context(), session.ID)
 	require.NoError(t, err)
 	require.Len(t, messages, 1)
-	require.Len(t, messages[0].ToolCalls, 2)
+	require.Len(t, messages[0].ToolCalls, 3)
 	assert.Empty(t, messages[0].ToolCalls[0].ResultContent)
 	assert.Equal(t, len("shell output"), messages[0].ToolCalls[0].ResultContentLength)
 	require.Len(t, messages[0].ToolCalls[0].ResultEvents, 1)
 	assert.Empty(t, messages[0].ToolCalls[0].ResultEvents[0].Content)
 	assert.Equal(t, "file content", messages[0].ToolCalls[1].ResultContent)
-}
-
-func TestSessionPushObservationUsesRetainedResults(t *testing.T) {
-	source := testServer(t, 30*time.Second).db.(*db.DB)
-	session := db.Session{ID: "source", Agent: "claude", Machine: "source", MessageCount: 1}
-	message := db.Message{SessionID: session.ID, Role: "assistant", ToolCalls: []db.ToolCall{{
-		ToolName: "Grep", Category: "Grep", ResultContent: "No matches found",
-	}}}
-	_, err := source.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{{Session: session, Messages: []db.Message{message}, ReplaceMessages: true}})
-	require.NoError(t, err)
-	payload, _, err := artifact.EncodeSessionPush(t.Context(), source, session.ID, "")
-	require.NoError(t, err)
-	receiver := testServer(t, 30*time.Second)
-	cfg := receiver.cfg
-	cfg.AcceptSessionPush, cfg.RequireAuth, cfg.AuthToken = true, true, "secret"
-	cfg.ResultContentBlockedCategories = []string{"Grep"}
-	receiver.db.(*db.DB).SetBlockedResultFilter(ingest.BlockedResultFilter(cfg.ResultContentBlockedCategories), ingest.ComputeMessageToolObservations)
-	receiver = New(cfg, receiver.db, nil)
-	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, sessionPushPath, bytes.NewReader(payload))
-	r.Header.Set("Authorization", "Bearer secret")
-	r.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	receiver.Handler().ServeHTTP(w, r)
-	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	messages, err := receiver.db.(*db.DB).GetAllMessages(t.Context(), session.ID)
-	require.NoError(t, err)
-	require.Len(t, messages, 1)
-	require.Len(t, messages[0].ToolCalls, 1)
-	assert.Empty(t, messages[0].ToolCalls[0].ResultContent)
-	assert.Equal(t, new("unknown"), messages[0].ToolCalls[0].ObservedOutcome)
+	assert.Empty(t, messages[0].ToolCalls[2].ResultContent)
+	assert.Equal(t, new("unknown"), messages[0].ToolCalls[2].ObservedOutcome)
 }
 
 func TestArtifactImportObservationUsesRetainedResults(t *testing.T) {

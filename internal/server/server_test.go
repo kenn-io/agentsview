@@ -6232,56 +6232,54 @@ func TestSettingsScanDirsAndIntervals(t *testing.T) {
 	}
 }
 
-func TestSettingsPrivacyRollbackOnProviderReloadFailure(t *testing.T) {
-	t.Parallel()
-	previousFolder, nextFolder := t.TempDir(), t.TempDir()
-	te := setupWithServerOpts(t, []server.Option{server.WithIngestionReloader(func(context.Context) (config.Config, error) {
-		return config.Config{}, errors.New("reload failed")
-	})}, func(cfg *config.Config) {
-		require.NoError(t, cfg.SaveSettings(map[string]any{
-			"archive_content":                   config.ArchiveContentFull,
-			"sync_include_cwd_prefixes":         []string{previousFolder},
-			"result_content_blocked_categories": []string{"Read"},
-			"tool_result_images":                config.ToolResultImagesDrop,
-		}))
-	})
-	body, err := json.Marshal(map[string]any{
-		"disabled_agents":                   []string{"gemini"},
-		"archive_content":                   "usage",
-		"sync_include_cwd_prefixes":         []string{nextFolder},
-		"result_content_blocked_categories": []string{"Bash"},
-		"tool_result_images":                "offload",
-	})
-	require.NoError(t, err)
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/v1/settings", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	te.handler.ServeHTTP(w, req)
-	assertStatus(t, w, http.StatusInternalServerError)
-	saved, err := config.LoadReadOnlyAt(te.dataDir)
-	require.NoError(t, err)
-	assert.Equal(t, config.ArchiveContentFull, saved.ArchiveContent)
-	assert.Equal(t, []string{previousFolder}, saved.SyncIncludeCwdPrefixes)
-	assert.Equal(t, []string{"Read"}, saved.ResultContentBlockedCategories)
-	assert.Equal(t, config.ToolResultImagesDrop, saved.ToolResultImages)
-	w = httptest.NewRecorder()
-	te.handler.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/settings", nil))
-	assertStatus(t, w, http.StatusOK)
-	var response struct {
-		ArchiveContent                 string   `json:"archive_content"`
-		SyncIncludeCwdPrefixes         []string `json:"sync_include_cwd_prefixes"`
-		ResultContentBlockedCategories []string `json:"result_content_blocked_categories"`
-		ToolResultImages               string   `json:"tool_result_images"`
-	}
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
-	assert.Equal(t, "full", response.ArchiveContent)
-	assert.Equal(t, []string{previousFolder}, response.SyncIncludeCwdPrefixes)
-	assert.Equal(t, []string{"Read"}, response.ResultContentBlockedCategories)
-	assert.Equal(t, "drop", response.ToolResultImages)
-}
-
 func TestSettingsScanDirsAndIntervalsRollback(t *testing.T) {
 	t.Parallel()
+	t.Run("privacy settings", func(t *testing.T) {
+		previousFolder, nextFolder := t.TempDir(), t.TempDir()
+		te := setupWithServerOpts(t, []server.Option{server.WithIngestionReloader(func(context.Context) (config.Config, error) {
+			return config.Config{}, errors.New("reload failed")
+		})}, func(cfg *config.Config) {
+			require.NoError(t, cfg.SaveSettings(map[string]any{
+				"archive_content":                   config.ArchiveContentFull,
+				"sync_include_cwd_prefixes":         []string{previousFolder},
+				"result_content_blocked_categories": []string{"Read"},
+				"tool_result_images":                config.ToolResultImagesDrop,
+			}))
+		})
+		body, err := json.Marshal(map[string]any{
+			"disabled_agents":                   []string{"gemini"},
+			"archive_content":                   "usage",
+			"sync_include_cwd_prefixes":         []string{nextFolder},
+			"result_content_blocked_categories": []string{"Bash"},
+			"tool_result_images":                "offload",
+		})
+		require.NoError(t, err)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/v1/settings", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		te.handler.ServeHTTP(w, req)
+		assertStatus(t, w, http.StatusInternalServerError)
+		saved, err := config.LoadReadOnlyAt(te.dataDir)
+		require.NoError(t, err)
+		assert.Equal(t, config.ArchiveContentFull, saved.ArchiveContent)
+		assert.Equal(t, []string{previousFolder}, saved.SyncIncludeCwdPrefixes)
+		assert.Equal(t, []string{"Read"}, saved.ResultContentBlockedCategories)
+		assert.Equal(t, config.ToolResultImagesDrop, saved.ToolResultImages)
+		w = httptest.NewRecorder()
+		te.handler.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/settings", nil))
+		assertStatus(t, w, http.StatusOK)
+		var response struct {
+			ArchiveContent                 string   `json:"archive_content"`
+			SyncIncludeCwdPrefixes         []string `json:"sync_include_cwd_prefixes"`
+			ResultContentBlockedCategories []string `json:"result_content_blocked_categories"`
+			ToolResultImages               string   `json:"tool_result_images"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
+		assert.Equal(t, "full", response.ArchiveContent)
+		assert.Equal(t, []string{previousFolder}, response.SyncIncludeCwdPrefixes)
+		assert.Equal(t, []string{"Read"}, response.ResultContentBlockedCategories)
+		assert.Equal(t, "drop", response.ToolResultImages)
+	})
 	for _, tc := range []struct {
 		name                             string
 		initial                          string
