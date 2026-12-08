@@ -5655,16 +5655,6 @@ func (e *Engine) streamReconciliationCandidates(
 						failedRoots, failures, permWarnings, discoveryErr, ctx.Err()
 				}
 				permScopes, permErr, otherErr := parser.SplitDiscoveryPermissionErrors(err)
-				if permErr != nil && otherErr == nil && len(discoveryRoots) > 1 && !scopeProvider.Capabilities().Sync.PartialDiscovery {
-					if _, localised := parser.IncompleteDiscoveryScopes(permErr); !localised {
-						// A multi-root provider aborted without localised
-						// per-root scopes (such as Kiro or single-file
-						// providers); keep discovery incomplete so skipped
-						// sibling roots are retried rather than reported clean.
-						otherErr = permErr
-						permErr = nil
-					}
-				}
 				if permErr != nil {
 					e.warnPermissionDeniedOnce(agent, permScopes, permErr)
 					permWarnings = append(permWarnings, formatProviderPermissionWarning(agent, permScopes, permErr))

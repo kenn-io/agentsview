@@ -224,61 +224,25 @@ func TestPermissionDeniedOpenCodeWALReconciliationPreservesMembers(t *testing.T)
 	}
 }
 
-// TestPermissionDeniedNonPartialMultiRootFailsClosed proves that a multi-root
-// provider without PartialDiscovery (such as Amp) fails closed instead of
-// claiming completion while skipping readable sibling roots, whereas a single
-// permission-denied root degrades cleanly.
-func TestPermissionDeniedNonPartialMultiRootFailsClosed(t *testing.T) {
+// TestPermissionDeniedFileProviderRootsDegradeGracefully proves that a
+// permission-denied root or subdirectory of a file provider without
+// PartialDiscovery (Amp across roots, Pi within one root) warns instead of
+// failing the pass, and never tombstones sessions imported before the denial,
+// including readable ones discovery skipped after aborting.
+func TestPermissionDeniedFileProviderRootsDegradeGracefully(t *testing.T) {
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("POSIX chmod 0000 permission test requires non-root Unix")
 	}
 	t.Parallel()
-	ctx := t.Context()
 
+	ampSession := func(id string) []byte {
+		return []byte(`{"id":"` + id + `","created":1779012000000,"messages":[{"role":"user","content":[{"type":"text","text":"hello amp"}]},{"role":"assistant","content":[{"type":"text","text":"hi from amp"}]}]}`)
+	}
 	badRoot := t.TempDir()
-	require.NoError(t, os.Chmod(badRoot, 0o000))
-	t.Cleanup(func() { _ = os.Chmod(badRoot, 0o700) })
-
+	require.NoError(t, os.WriteFile(filepath.Join(badRoot, "T-denied-amp.json"), ampSession("T-denied-amp"), 0o644))
 	goodRoot := t.TempDir()
-	goodFile := filepath.Join(goodRoot, "T-healthy-amp.json")
-	ampBody := `{"id":"T-healthy-amp","created":1779012000000,"messages":[{"role":"user","content":[{"type":"text","text":"hello amp"}]},{"role":"assistant","content":[{"type":"text","text":"hi from amp"}]}]}`
-	require.NoError(t, os.WriteFile(goodFile, []byte(ampBody), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(goodRoot, "T-healthy-amp.json"), ampSession("T-healthy-amp"), 0o644))
 
-	// Multi-root without PartialDiscovery must not report completion.
-	multiDB, err := db.Open(ctx, filepath.Join(t.TempDir(), "multi.db"))
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = multiDB.Close() })
-	multiEngine := sync.NewEngine(ctx, multiDB, sync.EngineConfig{
-		AgentDirs: map[parser.AgentType][]string{
-			parser.AgentAmp: {badRoot, goodRoot},
-		},
-		Machine: "local",
-	})
-	t.Cleanup(multiEngine.Close)
-
-	multiStats := multiEngine.SyncAll(ctx, nil)
-	assert.Positive(t, multiStats.Failed)
-	assert.False(t, multiStats.ProcessingComplete(), "multi-root non-PartialDiscovery provider must fail closed when a root is denied")
-
-	// Single permission-denied root has no siblings to skip and degrades cleanly.
-	singleDB, err := db.Open(ctx, filepath.Join(t.TempDir(), "single.db"))
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = singleDB.Close() })
-	singleEngine := sync.NewEngine(ctx, singleDB, sync.EngineConfig{
-		AgentDirs: map[parser.AgentType][]string{
-			parser.AgentAmp: {badRoot},
-		},
-		Machine: "local",
-	})
-	t.Cleanup(singleEngine.Close)
-
-	singleStats := singleEngine.SyncAll(ctx, nil)
-	assert.Zero(t, singleStats.Failed)
-	assert.True(t, singleStats.ProcessingComplete(), "single permission-denied root must degrade cleanly")
-
-	// Single root with one readable subdirectory and one denied subdirectory
-	// must fail closed because non-PartialDiscovery Discover() (such as Pi)
-	// discards the readable subdirectory's sessions on error.
 	partialRoot := t.TempDir()
 	goodSub := filepath.Join(partialRoot, "--work-good--")
 	badSub := filepath.Join(partialRoot, "--work-denied--")
@@ -289,21 +253,55 @@ func TestPermissionDeniedNonPartialMultiRootFailsClosed(t *testing.T) {
 		`{"type":"message","id":"m1","timestamp":"2026-06-01T10:00:01Z","message":{"role":"user","content":[{"type":"text","text":"hello"}]}}`,
 	}, "\n") + "\n"
 	require.NoError(t, os.WriteFile(filepath.Join(goodSub, "2026-06-01T10-00-00Z_sess-sub.jsonl"), []byte(piJSONL), 0o644))
-	require.NoError(t, os.Chmod(badSub, 0o000))
-	t.Cleanup(func() { _ = os.Chmod(badSub, 0o700) })
 
-	partialDB, err := db.Open(ctx, filepath.Join(t.TempDir(), "partial.db"))
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = partialDB.Close() })
-	partialEngine := sync.NewEngine(ctx, partialDB, sync.EngineConfig{
-		AgentDirs: map[parser.AgentType][]string{
-			parser.AgentPi: {partialRoot},
-		},
-		Machine: "local",
-	})
-	t.Cleanup(partialEngine.Close)
+	for _, tc := range []struct {
+		name     string
+		agent    parser.AgentType
+		roots    []string
+		deny     string
+		sessions []string
+	}{
+		{"multi-root", parser.AgentAmp, []string{badRoot, goodRoot}, badRoot, []string{"amp:T-denied-amp", "amp:T-healthy-amp"}},
+		{"single-root", parser.AgentAmp, []string{badRoot}, badRoot, []string{"amp:T-denied-amp"}},
+		{"denied-subdirectory", parser.AgentPi, []string{partialRoot}, badSub, []string{"pi:sess-sub"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			database, err := db.Open(ctx, filepath.Join(t.TempDir(), "test.db"))
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = database.Close() })
+			cfg := sync.EngineConfig{
+				AgentDirs: map[parser.AgentType][]string{tc.agent: tc.roots},
+				Machine:   "local",
+			}
+			seed := sync.NewEngine(ctx, database, cfg)
+			seedStats := seed.SyncAll(ctx, nil)
+			seed.Close()
+			require.True(t, seedStats.ProcessingComplete())
+			for _, id := range tc.sessions {
+				sess, err := database.GetSessionFull(ctx, id)
+				require.NoError(t, err)
+				require.NotNil(t, sess, "seed import must store %s", id)
+			}
 
-	partialStats := partialEngine.SyncAll(ctx, nil)
-	assert.Positive(t, partialStats.Failed)
-	assert.False(t, partialStats.ProcessingComplete(), "partially unreadable single root must fail closed rather than dropping readable subdirectories")
+			require.NoError(t, os.Chmod(tc.deny, 0o000))
+			t.Cleanup(func() { _ = os.Chmod(tc.deny, 0o755) })
+
+			engine := sync.NewEngine(ctx, database, cfg)
+			t.Cleanup(engine.Close)
+			stats := engine.SyncAll(sync.WithStartupReconciliation(ctx), nil)
+			assert.Zero(t, stats.Failed)
+			assert.True(t, stats.ProcessingComplete(), "permission-denied file provider path must not fail the pass")
+			assert.True(t, engine.StartupReconciled())
+			assert.Contains(t, strings.Join(stats.Warnings, "\n"), "disabled_agents")
+			require.NoError(t, engine.ReconcileWatchRoots(ctx, tc.roots, false))
+			require.NoError(t, engine.ReconcileWatchRoots(ctx, tc.roots, true))
+			for _, id := range tc.sessions {
+				sess, err := database.GetSessionFull(ctx, id)
+				require.NoError(t, err)
+				require.NotNil(t, sess)
+				assert.Nil(t, sess.SourceMissingAt, "%s must not be tombstoned while its provider path is unreadable", id)
+			}
+		})
+	}
 }
