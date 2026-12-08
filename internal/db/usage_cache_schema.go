@@ -645,6 +645,34 @@ func (m *usageCacheManager) acquireGeneration(
 	return cache, release, nil
 }
 
+// acquireExistingGeneration returns an already-open generation for databaseID
+// without creating or opening any cache files on disk.
+func (m *usageCacheManager) acquireExistingGeneration(
+	databaseID string,
+) (*usageCache, func(), bool) {
+	if m == nil {
+		return nil, nil, false
+	}
+	databaseID = strings.TrimSpace(databaseID)
+	if databaseID == "" {
+		return nil, nil, false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return nil, nil, false
+	}
+	cache := m.generations[databaseID]
+	if cache == nil {
+		return nil, nil, false
+	}
+	release, ok := cache.acquire()
+	if !ok {
+		return nil, nil, false
+	}
+	return cache, release, true
+}
+
 func (cache *usageCache) acquire() (func(), bool) {
 	cache.lifecycleMu.Lock()
 	defer cache.lifecycleMu.Unlock()
