@@ -1017,9 +1017,20 @@ func (db *DB) upsertProjectIdentityObservationWithSnapshotProjectDeferredTxConte
 		}
 		adopted = true
 	}
-	normalized, inherited, err := db.resolveDeletedWorktreeRemoteTx(ctx, tx, normalized)
-	if err != nil {
-		return false, nil, err
+	var inherited bool
+	if deferredReconcile != nil {
+		if isDeletedWorktreeInheritanceCandidate(normalized) {
+			if proj := strings.TrimSpace(normalized.Project); proj != "" {
+				if mach := strings.TrimSpace(normalized.Machine); mach != "" {
+					deferredReconcile[projectMachineKey{project: proj, machine: mach}] = struct{}{}
+				}
+			}
+		}
+	} else {
+		normalized, inherited, err = db.resolveDeletedWorktreeRemoteTx(ctx, tx, normalized)
+		if err != nil {
+			return false, nil, err
+		}
 	}
 	var checkoutChanged, checkoutStale bool
 	if !inherited {
@@ -1058,16 +1069,30 @@ func (db *DB) upsertProjectIdentityObservationWithSnapshotProjectDeferredTxConte
 	if !inherited && !checkoutStale && normalized.SourceArchiveID == "" &&
 		normalized.RemoteResolution != export.ProjectResolutionUnknown &&
 		(checkoutChanged || aggChanged || (promoted != nil && promoted.fromLiveUpdate)) {
-		if deferredReconcile != nil {
+		mach := strings.TrimSpace(normalized.Machine)
+		if mach != "" {
+			affected := map[projectMachineKey]struct{}{}
 			if proj := strings.TrimSpace(normalized.Project); proj != "" {
-				if mach := strings.TrimSpace(normalized.Machine); mach != "" {
-					deferredReconcile[projectMachineKey{project: proj, machine: mach}] = struct{}{}
+				affected[projectMachineKey{project: proj, machine: mach}] = struct{}{}
+			}
+			if checkoutChanged || (promoted != nil && promoted.fromLiveUpdate) {
+				if checkoutKey := checkoutKeyForObservation(normalized); checkoutKey != "" {
+					linkedProjects, linkErr := projectsReferencingCheckoutTx(ctx, tx, mach, checkoutKey)
+					if linkErr != nil {
+						return false, nil, linkErr
+					}
+					for _, proj := range linkedProjects {
+						affected[projectMachineKey{project: proj, machine: mach}] = struct{}{}
+					}
 				}
 			}
-		} else if err := db.reconcileInheritedWorktreeIdentitiesTx(
-			ctx, tx, normalized.Project, normalized.Machine,
-		); err != nil {
-			return false, nil, err
+			if deferredReconcile != nil {
+				for key := range affected {
+					deferredReconcile[key] = struct{}{}
+				}
+			} else if err := db.reconcileProjectMachineSetTx(ctx, tx, affected); err != nil {
+				return false, nil, err
+			}
 		}
 	}
 	return true, promoted, nil
@@ -1231,6 +1256,61 @@ func upsertProjectIdentityCheckoutTx(
 	return changed, false, nil
 }
 
+func projectsReferencingCheckoutTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	machine, checkoutKey string,
+) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, `
+		SELECT s.project
+		FROM session_project_identity_snapshots snap
+		JOIN sessions s ON s.id = snap.session_id
+		WHERE snap.machine = ? AND snap.root_path = ?
+		  AND s.deleted_at IS NULL AND s.project != ''
+		UNION
+		SELECT s.project
+		FROM session_project_identity_snapshots snap
+		JOIN sessions s ON s.id = snap.session_id
+		WHERE snap.machine = ? AND snap.repository_path = ?
+		  AND s.deleted_at IS NULL AND s.project != ''
+		UNION
+		SELECT project
+		FROM project_identity_observations
+		WHERE machine = ? AND (root_path = ? OR repository_path = ?)
+		  AND project != ''`,
+		machine, checkoutKey,
+		machine, checkoutKey,
+		machine, checkoutKey, checkoutKey,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("listing projects referencing checkout: %w", err)
+	}
+	defer rows.Close()
+	var projects []string
+	for rows.Next() {
+		var project string
+		if err := rows.Scan(&project); err != nil {
+			return nil, fmt.Errorf("scanning project referencing checkout: %w", err)
+		}
+		if trimmed := strings.TrimSpace(project); trimmed != "" {
+			projects = append(projects, trimmed)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterating projects referencing checkout: %w", err)
+	}
+	return projects, nil
+}
+
+func isDeletedWorktreeInheritanceCandidate(obs export.ProjectIdentityObservation) bool {
+	return obs.SourceArchiveID == "" &&
+		obs.CheckoutMissing &&
+		obs.GitRemote == "" &&
+		obs.RemoteResolution == export.ProjectResolutionUnknown &&
+		obs.RootPath != "" &&
+		obs.RepositoryPath == ""
+}
+
 // resolveDeletedWorktreeRemoteTx inherits an unambiguous git remote for a
 // deleted ephemeral worktree whose checkout disappeared before inspection,
 // when the same (project, machine) already has authoritative remote evidence
@@ -1240,12 +1320,7 @@ func (db *DB) resolveDeletedWorktreeRemoteTx(
 	tx *sql.Tx,
 	obs export.ProjectIdentityObservation,
 ) (export.ProjectIdentityObservation, bool, error) {
-	if obs.SourceArchiveID != "" ||
-		!obs.CheckoutMissing ||
-		obs.GitRemote != "" ||
-		obs.RemoteResolution != export.ProjectResolutionUnknown ||
-		obs.RootPath == "" ||
-		obs.RepositoryPath != "" {
+	if !isDeletedWorktreeInheritanceCandidate(obs) {
 		return obs, false, nil
 	}
 	eligible, err := db.isInheritedWorktreeEligibleTx(
@@ -1376,23 +1451,25 @@ func (db *DB) reconcileInheritedWorktreeIdentitiesTx(
 	queryRow := func(ctx context.Context, query string, args ...any) rowScanner {
 		return tx.QueryRowContext(ctx, query, args...)
 	}
-	transform := func(obs export.ProjectIdentityObservation) (export.ProjectIdentityObservation, error) {
+	evaluate := func(candidate inheritedWorktreeCandidate) (apply bool, change bool, err error) {
 		if hasRemote {
-			return applyInheritedWorktreeRemote(obs, gitRemote)
-		}
-		return retractInheritedWorktreeRemote(obs)
-	}
-	skip := func(candidate inheritedWorktreeCandidate) (bool, error) {
-		if !candidate.inherited {
-			if !hasRemote {
-				return true, nil
-			}
 			eligible, eligErr := db.isInheritedWorktreeEligibleTx(
 				ctx, tx, candidate.obs.Machine, candidate.obs.RootPath, candidate.obs.Project, project,
 			)
-			return !eligible, eligErr
+			if eligErr != nil {
+				return false, false, eligErr
+			}
+			if eligible {
+				if candidate.inherited && candidate.obs.NormalizedRemote == targetNormalized {
+					return false, false, nil
+				}
+				return true, true, nil
+			}
 		}
-		return hasRemote && candidate.obs.NormalizedRemote == targetNormalized, nil
+		if !candidate.inherited {
+			return false, false, nil
+		}
+		return false, true, nil
 	}
 
 	type aggKey struct {
@@ -1401,17 +1478,25 @@ func (db *DB) reconcileInheritedWorktreeIdentitiesTx(
 	}
 	reconcileSet := map[aggKey]struct{}{}
 	for _, candidate := range snapCandidates {
-		if shouldSkip, skipErr := skip(candidate); skipErr != nil {
-			return skipErr
-		} else if shouldSkip {
+		apply, change, evalErr := evaluate(candidate)
+		if evalErr != nil {
+			return evalErr
+		}
+		if !change {
 			continue
 		}
-		next, normErr := transform(candidate.obs)
+		var next export.ProjectIdentityObservation
+		var normErr error
+		if apply {
+			next, normErr = applyInheritedWorktreeRemote(candidate.obs, gitRemote)
+		} else {
+			next, normErr = retractInheritedWorktreeRemote(candidate.obs)
+		}
 		if normErr != nil {
 			return normErr
 		}
 		if _, err := upsertSessionProjectIdentitySnapshotExec(
-			ctx, tx, queryRow, next, false, hasRemote, false,
+			ctx, tx, queryRow, next, false, apply, false,
 		); err != nil {
 			return err
 		}
@@ -1445,9 +1530,11 @@ func (db *DB) reconcileInheritedWorktreeIdentitiesTx(
 	}
 
 	for _, candidate := range aggOnlyCandidates {
-		if shouldSkip, skipErr := skip(candidate); skipErr != nil {
-			return skipErr
-		} else if shouldSkip {
+		apply, change, evalErr := evaluate(candidate)
+		if evalErr != nil {
+			return evalErr
+		}
+		if !change {
 			continue
 		}
 		if candidate.inherited {
@@ -1462,12 +1549,18 @@ func (db *DB) reconcileInheritedWorktreeIdentitiesTx(
 				return fmt.Errorf("removing superseded inherited observation: %w", err)
 			}
 		}
-		nextAggregate, normErr := transform(candidate.obs)
+		var nextAggregate export.ProjectIdentityObservation
+		var normErr error
+		if apply {
+			nextAggregate, normErr = applyInheritedWorktreeRemote(candidate.obs, gitRemote)
+		} else {
+			nextAggregate, normErr = retractInheritedWorktreeRemote(candidate.obs)
+		}
 		if normErr != nil {
 			return normErr
 		}
 		if _, err := upsertProjectIdentityObservationExec(
-			ctx, tx, queryRow, nextAggregate, hasRemote,
+			ctx, tx, queryRow, nextAggregate, apply,
 		); err != nil {
 			return err
 		}
@@ -1479,27 +1572,63 @@ func (db *DB) reconcileAllInheritedWorktreeIdentitiesTx(
 	ctx context.Context,
 	tx *sql.Tx,
 ) error {
-	rows, err := tx.QueryContext(ctx, `
-		SELECT DISTINCT project, machine
-		FROM (
-			SELECT s.project AS project, s.machine AS machine
-			FROM session_project_identity_snapshots snap
-			JOIN sessions s ON s.id = snap.session_id
-			WHERE s.deleted_at IS NULL
-			  AND snap.recorded_git_remote = ''
-			  AND snap.root_path != ''
-			  AND ((snap.git_remote = '' AND snap.remote_resolution = ? AND snap.remote_inherited = 0 AND snap.repository_path = '' AND snap.checkout_missing = 1)
-			    OR snap.remote_inherited = 1)
-			UNION
-			SELECT project, machine
-			FROM project_identity_observations
-			WHERE source_archive_id = ''
-			  AND root_path != ''
-			  AND ((git_remote = '' AND remote_resolution = ? AND repository_path = '' AND checkout_missing = 1)
-			    OR remote_inherited = 1)
-		)`,
-		export.ProjectResolutionUnknown, export.ProjectResolutionUnknown,
-	)
+	return db.reconcileInheritedWorktreeIdentitiesForMachineTx(ctx, tx, "")
+}
+
+func (db *DB) reconcileInheritedWorktreeIdentitiesForMachineTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	machine string,
+) error {
+	machine = strings.TrimSpace(machine)
+	var rows *sql.Rows
+	var err error
+	if machine != "" {
+		rows, err = tx.QueryContext(ctx, `
+			SELECT DISTINCT project, machine
+			FROM (
+				SELECT s.project AS project, s.machine AS machine
+				FROM session_project_identity_snapshots snap
+				JOIN sessions s ON s.id = snap.session_id
+				WHERE snap.machine = ?
+				  AND s.deleted_at IS NULL
+				  AND snap.recorded_git_remote = ''
+				  AND snap.root_path != ''
+				  AND (snap.remote_inherited = 1
+				    OR (snap.git_remote = '' AND snap.remote_resolution = 'unknown' AND snap.remote_inherited = 0 AND snap.repository_path = '' AND snap.checkout_missing = 1))
+				UNION
+				SELECT project, machine
+				FROM project_identity_observations
+				WHERE machine = ?
+				  AND source_archive_id = ''
+				  AND root_path != ''
+				  AND ((git_remote = '' AND remote_resolution = 'unknown' AND repository_path = '' AND checkout_missing = 1)
+				    OR remote_inherited = 1)
+			)`,
+			machine, machine,
+		)
+	} else {
+		rows, err = tx.QueryContext(ctx, `
+			SELECT DISTINCT project, machine
+			FROM (
+				SELECT s.project AS project, s.machine AS machine
+				FROM session_project_identity_snapshots snap
+				JOIN sessions s ON s.id = snap.session_id
+				WHERE s.deleted_at IS NULL
+				  AND snap.recorded_git_remote = ''
+				  AND snap.root_path != ''
+				  AND (snap.remote_inherited = 1
+				    OR (snap.git_remote = '' AND snap.remote_resolution = 'unknown' AND snap.remote_inherited = 0 AND snap.repository_path = '' AND snap.checkout_missing = 1))
+				UNION
+				SELECT project, machine
+				FROM project_identity_observations
+				WHERE source_archive_id = ''
+				  AND root_path != ''
+				  AND ((git_remote = '' AND remote_resolution = 'unknown' AND repository_path = '' AND checkout_missing = 1)
+				    OR remote_inherited = 1)
+			)`,
+		)
+	}
 	if err != nil {
 		return fmt.Errorf("listing project machines for worktree reconciliation: %w", err)
 	}
@@ -1577,9 +1706,9 @@ func listInheritedWorktreeSnapshotCandidatesTx(
 		  AND snap.machine = ?
 		  AND snap.recorded_git_remote = ''
 		  AND snap.root_path != ''
-		  AND ((snap.git_remote = '' AND snap.remote_resolution = ? AND snap.remote_inherited = 0 AND snap.repository_path = '' AND snap.checkout_missing = 1)
-		    OR snap.remote_inherited = 1)`,
-		machine, project, machine, export.ProjectResolutionUnknown,
+		  AND (snap.remote_inherited = 1
+		    OR (snap.git_remote = '' AND snap.remote_resolution = 'unknown' AND snap.remote_inherited = 0 AND snap.repository_path = '' AND snap.checkout_missing = 1))`,
+		machine, project, machine,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("listing worktree snapshot inheritance candidates: %w", err)
@@ -3186,7 +3315,8 @@ func (db *DB) loadExportProjectReferencesWithRepoRoots(
 				snap.git_remote, snap.git_remote_name, snap.remote_inherited,
 				snap.repository_path, snap.worktree_name,
 				snap.worktree_root_path, snap.worktree_relationship, snap.checkout_state,
-				snap.git_branch, snap.remote_resolution, COALESCE(s.project, '')
+				snap.git_branch, snap.remote_resolution, COALESCE(s.project, ''),
+				COALESCE(s.cwd, '')
 			FROM session_project_identity_snapshots snap
 			LEFT JOIN sessions s ON s.id = snap.session_id
 			WHERE snap.session_id IN `+placeholders, args...)
@@ -3196,22 +3326,24 @@ func (db *DB) loadExportProjectReferencesWithRepoRoots(
 		defer rows.Close()
 		snapshots := make(map[string]export.ProjectIdentityObservation, len(chunk))
 		sessionProjects := make(map[string]string, len(chunk))
+		sessionCwds := make(map[string]string, len(chunk))
 		for rows.Next() {
 			var obs export.ProjectIdentityObservation
 			var inheritedInt int
-			var sessionProject string
+			var sessionProject, sessionCwd string
 			if err := rows.Scan(
 				&obs.SessionID, &obs.Project, &obs.Machine, &obs.RootPath,
 				&obs.GitRemote, &obs.GitRemoteName, &inheritedInt,
 				&obs.RepositoryPath, &obs.WorktreeName, &obs.WorktreeRootPath,
 				&obs.WorktreeRelationship, &obs.CheckoutState, &obs.GitBranch,
-				&obs.RemoteResolution, &sessionProject,
+				&obs.RemoteResolution, &sessionProject, &sessionCwd,
 			); err != nil {
 				return fmt.Errorf("scanning session project identity snapshot: %w", err)
 			}
 			obs.RemoteInherited = inheritedInt != 0
 			snapshots[obs.SessionID] = obs
 			sessionProjects[obs.SessionID] = sessionProject
+			sessionCwds[obs.SessionID] = sessionCwd
 		}
 		if err := rows.Err(); err != nil {
 			return fmt.Errorf("iterating session project identity snapshots: %w", err)
@@ -3219,7 +3351,7 @@ func (db *DB) loadExportProjectReferencesWithRepoRoots(
 		if err := rows.Close(); err != nil {
 			return fmt.Errorf("closing session project identity snapshots: %w", err)
 		}
-		if err := db.resolveInheritedMappedSnapshotProjects(ctx, q, snapshots, sessionProjects); err != nil {
+		if err := db.resolveMappedSnapshotProjects(ctx, q, snapshots, sessionProjects, sessionCwds); err != nil {
 			return err
 		}
 		for id, obs := range snapshots {
@@ -3297,20 +3429,31 @@ func (db *DB) listSessionProjectIdentitySnapshotsFrom(
 	return out, nil
 }
 
-// resolveInheritedMappedSnapshotProjects aligns an inherited snapshot's export
-// project label with its session's effective project only when an active
+// resolveMappedSnapshotProjects aligns a resolved remote-backed snapshot's
+// export project label with its session's effective project only when an active
 // worktree mapping proves that mapping and no manual session assignment exists.
+// This covers both locally inherited custom-mapped worktrees and origin-imported
+// snapshots whose remote_inherited flag was not carried over metadata sync.
 // Stored snapshot source labels remain untouched in SQLite.
-func (db *DB) resolveInheritedMappedSnapshotProjects(
+func (db *DB) resolveMappedSnapshotProjects(
 	ctx context.Context,
 	q sessionExportQuerier,
 	snapshots map[string]export.ProjectIdentityObservation,
 	sessionProjects map[string]string,
+	sessionCwds map[string]string,
 ) error {
 	var candidateIDs []string
 	for id, obs := range snapshots {
 		effective := strings.TrimSpace(sessionProjects[id])
-		if !obs.RemoteInherited || effective == "" || obs.Project == effective || obs.RootPath == "" {
+		matchPath := strings.TrimSpace(sessionCwds[id])
+		if matchPath == "" {
+			matchPath = strings.TrimSpace(obs.RootPath)
+		}
+		if obs.RemoteResolution != export.ProjectResolutionResolved ||
+			obs.GitRemote == "" ||
+			effective == "" ||
+			obs.Project == effective ||
+			matchPath == "" {
 			continue
 		}
 		candidateIDs = append(candidateIDs, id)
@@ -3333,7 +3476,7 @@ func (db *DB) resolveInheritedMappedSnapshotProjects(
 			args...,
 		)
 		if err != nil {
-			return fmt.Errorf("checking session project assignments for inherited export: %w", err)
+			return fmt.Errorf("checking session project assignments for mapped export: %w", err)
 		}
 		defer rows.Close()
 		for rows.Next() {
@@ -3359,7 +3502,7 @@ func (db *DB) resolveInheritedMappedSnapshotProjects(
 			var err error
 			mappings, err = db.loadActiveWorktreeMappings(ctx, q, obs.Machine)
 			if err != nil {
-				return fmt.Errorf("loading worktree mappings for inherited export: %w", err)
+				return fmt.Errorf("loading worktree mappings for mapped export: %w", err)
 			}
 			mappingsByMachine[obs.Machine] = mappings
 		}
@@ -3367,7 +3510,11 @@ func (db *DB) resolveInheritedMappedSnapshotProjects(
 		if current == "" {
 			current = effective
 		}
-		if mapped, ok := ResolveWorktreeProjectFromMappings(mappings, obs.RootPath, current); ok && mapped == effective {
+		matchPath := strings.TrimSpace(sessionCwds[id])
+		if matchPath == "" {
+			matchPath = obs.RootPath
+		}
+		if mapped, ok := ResolveWorktreeProjectFromMappings(mappings, matchPath, current); ok && mapped == effective {
 			obs.Project = effective
 			snapshots[id] = obs
 		}

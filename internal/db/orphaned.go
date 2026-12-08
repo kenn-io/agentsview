@@ -1892,7 +1892,26 @@ func (d *DB) CopySessionMetadataFrom(
 				normalized_remote, key_source, key
 			FROM old_db.project_identity_observations
 			WHERE true
-			ON CONFLICT(project, machine, root_path, git_remote) DO NOTHING`); err != nil {
+			ON CONFLICT(project, machine, root_path, git_remote) DO UPDATE SET
+				source_archive_id = excluded.source_archive_id,
+				source_archive_salt = excluded.source_archive_salt,
+				git_remote_name = excluded.git_remote_name,
+				remote_inherited = excluded.remote_inherited,
+				checkout_missing = excluded.checkout_missing,
+				repository_path = excluded.repository_path,
+				worktree_name = excluded.worktree_name,
+				worktree_root_path = excluded.worktree_root_path,
+				worktree_relationship = excluded.worktree_relationship,
+				checkout_state = excluded.checkout_state,
+				git_branch = excluded.git_branch,
+				remote_resolution = excluded.remote_resolution,
+				remote_candidate_count = excluded.remote_candidate_count,
+				observed_at = excluded.observed_at,
+				normalized_remote = excluded.normalized_remote,
+				key_source = excluded.key_source,
+				key = excluded.key
+			WHERE project_identity_observations.remote_inherited = 1
+			  AND excluded.remote_inherited = 0`); err != nil {
 			return fmt.Errorf("copying project identity observations: %w", err)
 		}
 		if err := scrubProjectIdentityGitRemoteCredentialsTx(ctx, tx); err != nil {

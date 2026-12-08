@@ -381,3 +381,78 @@ func TestIncrementalProjectIdentityAllowsRemoteReturnAndUsesDiscoveryTime(t *tes
 	require.NoError(t, err)
 	assert.Equal(t, "example.com/org/app-a", snaps["wt-1"].NormalizedRemote)
 }
+
+func TestDiscoverDeletedSubdirInsideSurvivingCheckouts(t *testing.T) {
+	t.Parallel()
+	allowAll := func(string) bool { return true }
+
+	makeRepo := func(t *testing.T, dir, remote string) string {
+		t.Helper()
+		require.NoError(t, os.MkdirAll(filepath.Join(dir, ".git"), 0o755))
+		require.NoError(t, os.WriteFile(
+			filepath.Join(dir, ".git", "config"),
+			[]byte("[remote \"origin\"]\nurl = "+remote+"\n"),
+			0o644,
+		))
+		resolved, err := filepath.EvalSymlinks(dir)
+		require.NoError(t, err)
+		return resolved
+	}
+
+	t.Run("deleted subdir inside surviving custom-mapped repo resolves that repo", func(t *testing.T) {
+		t.Parallel()
+		checkout := filepath.Join(t.TempDir(), "custom-pool", "run-1")
+		resolved := makeRepo(t, checkout, "https://example.com/org/repo-b.git")
+
+		got := discoverLocalGitIdentity(filepath.Join(checkout, "deleted-build", "sub"), allowAll)
+		assert.False(t, got.checkoutMissing)
+		assert.Equal(t, resolved, got.rootPath)
+		assert.Equal(t, "https://example.com/org/repo-b.git", got.remotes["origin"])
+	})
+
+	t.Run("deleted subdir inside surviving codex worktree resolves worktree repo", func(t *testing.T) {
+		t.Parallel()
+		wt := filepath.Join(t.TempDir(), ".codex", "worktrees", "a1b2", "my-app")
+		resolved := makeRepo(t, wt, "https://example.com/org/repo-b.git")
+
+		got := discoverLocalGitIdentity(filepath.Join(wt, "deleted-build"), allowAll)
+		assert.False(t, got.checkoutMissing)
+		assert.Equal(t, resolved, got.rootPath)
+		assert.Equal(t, "https://example.com/org/repo-b.git", got.remotes["origin"])
+	})
+
+	t.Run("deleted codex worktree under outer git repo stays checkoutMissing", func(t *testing.T) {
+		t.Parallel()
+		outer := filepath.Join(t.TempDir(), "home")
+		makeRepo(t, outer, "https://example.com/org/dotfiles.git")
+
+		missing := filepath.Join(outer, ".codex", "worktrees", "a1b2", "my-app")
+		got := discoverLocalGitIdentity(missing, allowAll)
+		assert.True(t, got.checkoutMissing)
+		assert.Empty(t, got.rootPath)
+		assert.Empty(t, got.remotes)
+	})
+
+	t.Run("deleted subdir inside surviving github worktree resolves worktree repo", func(t *testing.T) {
+		t.Parallel()
+		wt := filepath.Join(t.TempDir(), "worktrees", "github.com", "org", "my-app", "wt-1")
+		resolved := makeRepo(t, wt, "https://example.com/org/repo-b.git")
+
+		got := discoverLocalGitIdentity(filepath.Join(wt, "deleted-sub"), allowAll)
+		assert.False(t, got.checkoutMissing)
+		assert.Equal(t, resolved, got.rootPath)
+		assert.Equal(t, "https://example.com/org/repo-b.git", got.remotes["origin"])
+	})
+
+	t.Run("deleted github worktree under outer git repo stays checkoutMissing", func(t *testing.T) {
+		t.Parallel()
+		outer := filepath.Join(t.TempDir(), "home")
+		makeRepo(t, outer, "https://example.com/org/dotfiles.git")
+
+		missing := filepath.Join(outer, "worktrees", "github.com", "org", "my-app", "wt-1")
+		got := discoverLocalGitIdentity(missing, allowAll)
+		assert.True(t, got.checkoutMissing)
+		assert.Empty(t, got.rootPath)
+		assert.Empty(t, got.remotes)
+	})
+}

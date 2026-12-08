@@ -387,12 +387,20 @@ func discoverLocalGitIdentity(
 	resolved, err := filepath.EvalSymlinks(cleaned)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			if surviving, ok := survivingWorktreeAncestor(cleaned, mayProbe); ok {
-				return discoverGitIdentityAtPath(surviving, mayProbe)
+			if boundary := knownWorktreeRootBoundary(cleaned); boundary != "" {
+				if surviving, ok := survivingAncestorWithinBoundary(cleaned, boundary, mayProbe); ok {
+					return discoverGitIdentityAtPath(surviving, mayProbe)
+				}
+				recovered := discoverDeletedWorktreeGitIdentity(cleaned, mayProbe)
+				if recovered.rootPath != "" {
+					return recovered
+				}
+				return localGitIdentity{checkoutMissing: true}
 			}
-			recovered := discoverDeletedWorktreeGitIdentity(cleaned, mayProbe)
-			if recovered.rootPath != "" {
-				return recovered
+			if surviving, ok := survivingAncestorPath(cleaned, mayProbe); ok {
+				if id := discoverGitIdentityAtPath(surviving, mayProbe); id.rootPath != "" {
+					return id
+				}
 			}
 			return localGitIdentity{checkoutMissing: true}
 		}
@@ -428,20 +436,53 @@ func discoverGitIdentityAtPath(
 	return result
 }
 
-// survivingWorktreeAncestor checks whether a missing cwd lies inside a
+// knownWorktreeRootBoundary returns the worktree root directory for recognized
+// ephemeral worktree layouts so ancestor discovery never walks above a deleted
+// worktree into an unrelated outer repository.
+func knownWorktreeRootBoundary(cleaned string) string {
+	if repoCandidate, markerDir, leaf, ok := nestedWorktreeLayoutParts(cleaned); ok {
+		return filepath.Join(repoCandidate, markerDir, leaf)
+	}
+	if containerDir, leaf, ok := worktreeContainerLayoutParts(cleaned); ok {
+		return filepath.Join(containerDir, leaf)
+	}
+	sep := string(filepath.Separator)
+	codexMarker := sep + filepath.Join(".codex", "worktrees") + sep
+	if before, after, found := strings.Cut(cleaned, codexMarker); found {
+		hash, rest, hasRepo := strings.Cut(after, sep)
+		if hasRepo && hash != "" && hash != "." && hash != ".." {
+			repo, _, _ := strings.Cut(rest, sep)
+			if repo != "" && repo != "." && repo != ".." {
+				return filepath.Clean(before + codexMarker + hash + sep + repo)
+			}
+		}
+	}
+	for _, relMarker := range []string{
+		filepath.Join("worktrees", "github", "github.com"),
+		filepath.Join("worktrees", "github.com"),
+	} {
+		marker := sep + relMarker + sep
+		if before, after, found := strings.Cut(cleaned, marker); found {
+			parts := strings.Split(after, sep)
+			if len(parts) >= 3 &&
+				parts[0] != "" && parts[0] != "." && parts[0] != ".." &&
+				parts[1] != "" && parts[1] != "." && parts[1] != ".." &&
+				parts[2] != "" && parts[2] != "." && parts[2] != ".." {
+				return filepath.Clean(before + marker + filepath.Join(parts[0], parts[1], parts[2]))
+			}
+		}
+	}
+	return ""
+}
+
+// survivingAncestorWithinBoundary checks whether a missing cwd lies inside a
 // presumed worktree directory that still exists on disk (for example, a
 // removed build directory inside a surviving nested repository). When an
 // ancestor at or below the worktree root exists, normal Git discovery runs on
 // that surviving path instead of assuming the worktree was deleted.
-func survivingWorktreeAncestor(
-	cleaned string, mayProbe func(string) bool,
+func survivingAncestorWithinBoundary(
+	cleaned, boundary string, mayProbe func(string) bool,
 ) (string, bool) {
-	var boundary string
-	if repoCandidate, markerDir, leaf, ok := nestedWorktreeLayoutParts(cleaned); ok {
-		boundary = filepath.Join(repoCandidate, markerDir, leaf)
-	} else if containerDir, leaf, ok := worktreeContainerLayoutParts(cleaned); ok {
-		boundary = filepath.Join(containerDir, leaf)
-	}
 	if boundary == "" {
 		return "", false
 	}
@@ -452,6 +493,29 @@ func survivingWorktreeAncestor(
 			if resolved, err := filepath.EvalSymlinks(cur); err == nil {
 				return resolved, true
 			}
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		cur = parent
+	}
+	return "", false
+}
+
+// survivingAncestorPath returns the nearest existing ancestor directory for a
+// missing non-worktree path so a removed subdirectory inside a surviving Git
+// repository still resolves that repository instead of marking checkoutMissing.
+func survivingAncestorPath(
+	cleaned string, mayProbe func(string) bool,
+) (string, bool) {
+	cur := filepath.Dir(cleaned)
+	for cur != "" && cur != "." {
+		if export.IsAutomountNamespacePath(runtime.GOOS, cur) || !mayProbe(cur) {
+			return "", false
+		}
+		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
+			return resolved, true
 		}
 		parent := filepath.Dir(cur)
 		if parent == cur {

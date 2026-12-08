@@ -1061,15 +1061,6 @@ CREATE INDEX IF NOT EXISTS idx_session_project_identity_snapshots_repo
 CREATE INDEX IF NOT EXISTS idx_session_project_identity_snapshots_remote
     ON session_project_identity_snapshots(normalized_remote);
 
-CREATE INDEX IF NOT EXISTS idx_session_project_identity_snapshots_inherit_candidates
-    ON session_project_identity_snapshots(machine, session_id)
-    WHERE recorded_git_remote = ''
-      AND root_path != ''
-      AND (remote_inherited = 1
-           OR (git_remote = '' AND remote_resolution = 'unknown'
-               AND remote_inherited = 0 AND repository_path = ''
-               AND checkout_missing = 1));
-
 CREATE TABLE IF NOT EXISTS project_identity_checkouts (
     machine           TEXT NOT NULL,
     checkout_path     TEXT NOT NULL,

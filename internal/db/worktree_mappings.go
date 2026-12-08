@@ -181,7 +181,13 @@ func (db *DB) CreateWorktreeProjectMapping(
 	db.mu.Lock()
 	defer db.mu.Unlock()
 
-	res, err := db.getWriter().ExecContext(ctx, `
+	tx, err := db.getWriter().BeginTx(ctx, nil)
+	if err != nil {
+		return WorktreeProjectMapping{}, fmt.Errorf("beginning worktree mapping create: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	res, err := tx.ExecContext(ctx, `
 		INSERT INTO worktree_project_mappings
 			(machine, path_prefix, layout, project, pattern, original_project, enabled)
 		VALUES (?, ?, ?, ?, ?, ?, ?)`,
@@ -200,7 +206,19 @@ func (db *DB) CreateWorktreeProjectMapping(
 		return WorktreeProjectMapping{}, fmt.Errorf("creating worktree mapping: %w", err)
 	}
 	normalized.ID, _ = res.LastInsertId()
-	return db.getWorktreeProjectMappingLocked(ctx, normalized.Machine, normalized.ID)
+	if enabled != 0 {
+		if err := db.reconcileInheritedWorktreeIdentitiesForMachineTx(ctx, tx, normalized.Machine); err != nil {
+			return WorktreeProjectMapping{}, err
+		}
+	}
+	created, err := getWorktreeProjectMappingTx(ctx, tx, normalized.Machine, normalized.ID)
+	if err != nil {
+		return WorktreeProjectMapping{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return WorktreeProjectMapping{}, fmt.Errorf("committing worktree mapping create: %w", err)
+	}
+	return created, nil
 }
 
 func (db *DB) UpdateWorktreeProjectMapping(
@@ -222,7 +240,13 @@ func (db *DB) UpdateWorktreeProjectMapping(
 	db.mu.Lock()
 	defer db.mu.Unlock()
 
-	res, err := db.getWriter().ExecContext(ctx, `
+	tx, err := db.getWriter().BeginTx(ctx, nil)
+	if err != nil {
+		return WorktreeProjectMapping{}, fmt.Errorf("beginning worktree mapping update: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	res, err := tx.ExecContext(ctx, `
 		UPDATE worktree_project_mappings
 		SET path_prefix = ?,
 			layout = ?,
@@ -254,7 +278,17 @@ func (db *DB) UpdateWorktreeProjectMapping(
 	if changed == 0 {
 		return WorktreeProjectMapping{}, sql.ErrNoRows
 	}
-	return db.getWorktreeProjectMappingLocked(ctx, normalized.Machine, id)
+	if err := db.reconcileInheritedWorktreeIdentitiesForMachineTx(ctx, tx, normalized.Machine); err != nil {
+		return WorktreeProjectMapping{}, err
+	}
+	updated, err := getWorktreeProjectMappingTx(ctx, tx, normalized.Machine, id)
+	if err != nil {
+		return WorktreeProjectMapping{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return WorktreeProjectMapping{}, fmt.Errorf("committing worktree mapping update: %w", err)
+	}
+	return updated, nil
 }
 
 func (db *DB) DeleteWorktreeProjectMapping(
@@ -262,13 +296,21 @@ func (db *DB) DeleteWorktreeProjectMapping(
 	machine string,
 	id int64,
 ) error {
+	trimmedMachine := strings.TrimSpace(machine)
+
 	db.mu.Lock()
 	defer db.mu.Unlock()
 
-	res, err := db.getWriter().ExecContext(ctx,
+	tx, err := db.getWriter().BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("beginning worktree mapping delete: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	res, err := tx.ExecContext(ctx,
 		`DELETE FROM worktree_project_mappings WHERE id = ? AND machine = ?`,
 		id,
-		strings.TrimSpace(machine),
+		trimmedMachine,
 	)
 	if err != nil {
 		return fmt.Errorf("deleting worktree mapping: %w", err)
@@ -277,15 +319,22 @@ func (db *DB) DeleteWorktreeProjectMapping(
 	if changed == 0 {
 		return sql.ErrNoRows
 	}
+	if err := db.reconcileInheritedWorktreeIdentitiesForMachineTx(ctx, tx, trimmedMachine); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("committing worktree mapping delete: %w", err)
+	}
 	return nil
 }
 
-func (db *DB) getWorktreeProjectMappingLocked(
+func getWorktreeProjectMappingTx(
 	ctx context.Context,
+	tx *sql.Tx,
 	machine string,
 	id int64,
 ) (WorktreeProjectMapping, error) {
-	row := db.getWriter().QueryRowContext(ctx, `
+	row := tx.QueryRowContext(ctx, `
 		SELECT `+worktreeMappingColumns+`
 		FROM worktree_project_mappings
 		WHERE id = ? AND machine = ?`,

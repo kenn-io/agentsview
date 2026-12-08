@@ -2318,8 +2318,7 @@ CREATE INDEX IF NOT EXISTS idx_cursor_account_polls_hour ON cursor_account_polls
 const projectIdentityInheritCandidatesIndexSQL = `
 CREATE INDEX IF NOT EXISTS idx_session_project_identity_snapshots_inherit_candidates
     ON session_project_identity_snapshots(machine, session_id)
-    WHERE recorded_git_remote = ''
-      AND root_path != ''
+    WHERE root_path != ''
       AND (remote_inherited = 1
            OR (git_remote = '' AND remote_resolution = 'unknown'
                AND remote_inherited = 0 AND repository_path = ''
