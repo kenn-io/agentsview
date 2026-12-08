@@ -299,7 +299,7 @@ func TestAntigravityResumeSourceAndWorkspace(t *testing.T) {
 		{"copy windows profile", `C:\Users\example\.gemini\antigravity-cli\conversations\` + conversation, `{"command_only":true}`, http.StatusOK},
 		{"copy isolated profile", "/home/example/.t3/userdata/providers/antigravity/instance/antigravity-acp/conversations/" + conversation, `{"command_only":true}`, http.StatusConflict},
 		{"launch isolated profile", "/home/example/.t3/userdata/providers/antigravity/instance/antigravity-acp/conversations/" + conversation, `{}`, http.StatusConflict},
-		{"copy isolated windows profile", `C:\Users\example\.t3\antigravity-acp\conversations\` + conversation, `{"command_only":true}`, http.StatusConflict},
+		{"copy isolated windows profile", `C:\Users\example\.t3\userdata\providers\antigravity\instance\antigravity-acp\conversations\` + conversation, `{"command_only":true}`, http.StatusConflict},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			id := "antigravity-cli:" + strings.ReplaceAll(tc.name, " ", "-")
