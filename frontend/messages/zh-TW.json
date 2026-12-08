@@ -3272,7 +3272,7 @@
   "settings_privacy_blocked_other": "其他所有工具，包括大多數 MCP 工具",
   "settings_privacy_blocked_disabled_hint": "此內容設定不儲存任何工具結果。",
   "settings_privacy_blocked_full_hint": "僅排除結構化的工具結果；代理仍可能重複其中的文字。",
-  "settings_privacy_upload_hint": "上傳工作階段需要「完整」內容。先前上傳的檔案維持不變。",
+  "settings_privacy_upload_hint": "上傳工作階段需要「完整」內容。上傳的檔案會原樣保存，包括上方排除的結果。先前上傳的檔案維持不變。",
   "settings_privacy_projects_title": "專案",
   "settings_privacy_collect_label": "收集範圍",
   "settings_privacy_collect_all": "所有資料夾",

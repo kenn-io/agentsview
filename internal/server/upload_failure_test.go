@@ -305,6 +305,7 @@ func TestUploadSessionPrivacyPolicy(t *testing.T) {
 		status  int
 	}{
 		{name: "full", content: config.ArchiveContentFull, status: http.StatusOK},
+		// Uploaded source files are intentionally kept as sent, even when rows are filtered.
 		{name: "default categories", content: config.ArchiveContentFull, blocked: []string{"Read", "Glob"}, status: http.StatusOK},
 		{name: "transcripts", content: config.ArchiveContentTranscripts, status: http.StatusForbidden},
 		{name: "usage", content: config.ArchiveContentUsage, status: http.StatusForbidden},

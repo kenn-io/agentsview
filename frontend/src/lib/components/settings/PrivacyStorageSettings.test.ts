@@ -194,10 +194,11 @@ describe("PrivacyStorageSettings", () => {
     });
   });
 
-  it("notes the upload requirement beside the content controls", () => {
-    const { getByText } = render(PrivacyStorageSettings);
+  it("explains what uploaded files retain under Full content", () => {
+    const { getByRole, getByText } = render(PrivacyStorageSettings);
+    expect(getByRole("radio", { name: "Full" }).getAttribute("aria-checked")).toBe("true");
     const note = getByText(
-      "Session uploads need Full content. Files uploaded earlier stay as they are.",
+      "Session uploads need Full content. An uploaded file is kept as sent, including results left out above. Files uploaded earlier stay as they are.",
     );
     expect(note.closest("section")?.getAttribute("aria-labelledby")).toBe("privacy-stored-content");
   });
