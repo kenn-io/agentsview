@@ -556,11 +556,12 @@ describe("MessageContent", () => {
 describe("MessageContent folded harness envelopes", () => {
   /** Clicks the summary and waits for the details element's async toggle event. */
   async function toggleFold(fold: HTMLDetailsElement | null) {
-    expect(fold).not.toBeNull();
+    const summary = fold?.querySelector("summary");
+    expect(summary).toBeTruthy();
     const toggled = new Promise((resolve) =>
       fold?.addEventListener("toggle", resolve, { once: true }),
     );
-    fold?.querySelector("summary")?.click();
+    summary?.click();
     await toggled;
     await tick();
   }
@@ -596,6 +597,7 @@ describe("MessageContent folded harness envelopes", () => {
     await toggleFold(fold);
     const close = document.querySelector<HTMLButtonElement>(".xml-fold-close");
     expect(close?.getAttribute("aria-label")).toBe("Collapse t3_code_instructions");
+    expect(close?.getAttribute("title")).toBe("Collapse <t3_code_instructions>");
     close?.focus();
     close?.click();
     await tick();

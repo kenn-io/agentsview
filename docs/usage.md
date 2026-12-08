@@ -837,8 +837,8 @@ CLI, Copilot, Grok, and Muse sessions, wrapped in `<t3_code_instructions>`,
 `<runtime_info>`, and `<pull_request_linking>` elements. These blocks show
 folded, the way a code editor folds an XML element: click the tag to read the
 raw text, and click the opening or closing tag to fold it again. In-session
-search skips them, and **System boundaries** hides them. The same tags typed or
-pasted anywhere else in a message stay ordinary text.
+search skips them, and turning off **System boundaries** hides them. The same
+tags typed or pasted anywhere else in a message stay ordinary text.
 
 All categories are visible by default. To restore them all at once, click **Show
 all** in the menu.
