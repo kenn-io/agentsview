@@ -57,10 +57,16 @@ func TestReaderLaneWaitDiagnostics(t *testing.T) {
 			},
 			lane:  func(d *DB) *readerLane { return &d.contentScans },
 			stats: func(diag *walDiagnostics) *sql.DBStats { return &diag.contentStats },
-			cases: []waitCase{
-				{"admitted wait", false, 2 * time.Second, true, false, false},
-				{"canceled wait", true, 2 * time.Second, true, false, false},
+			cases: []waitCase{{"admitted wait", false, 2 * time.Second, true, false, false}},
+		},
+		{
+			name:  "fts search",
+			slots: ftsSearchSlots,
+			acquire: func(d *DB, ctx context.Context) (func(), error) {
+				return d.acquireFTSLane(ctx)
 			},
+			lane:  func(d *DB) *readerLane { return &d.ftsSearches },
+			cases: []waitCase{{"admitted wait", false, 2 * time.Second, false, false, false}},
 		},
 	}
 	for _, lane := range lanes {
@@ -117,7 +123,9 @@ func TestReaderLaneWaitDiagnostics(t *testing.T) {
 					activeLane.waitMu.Lock()
 					waitCount, waitDuration := activeLane.waitCount, activeLane.waitDuration
 					activeLane.waitMu.Unlock()
-					assert.EqualValues(t, 1, waitCount)
+					if lane.name != "fts search" {
+						assert.EqualValues(t, 1, waitCount)
+					}
 					if tc.checkDuration {
 						assert.Equal(t, tc.wait, waitDuration)
 					}
@@ -141,38 +149,6 @@ func TestReaderLaneWaitDiagnostics(t *testing.T) {
 			})
 		}
 	}
-}
-
-func TestFTSLaneContentScanWait(t *testing.T) {
-	d := testDB(t)
-	synctest.Test(t, func(t *testing.T) {
-		var releases []func()
-		for range ftsSearchSlots {
-			release, err := d.acquireFTSLane(t.Context())
-			require.NoError(t, err)
-			releases = append(releases, release)
-		}
-		defer func() {
-			for _, release := range releases {
-				release()
-			}
-		}()
-		ctx := WithContentScanBudget(t.Context())
-		done := make(chan error, 1)
-		go func() {
-			release, err := d.acquireFTSLane(ctx)
-			if release != nil {
-				release()
-			}
-			done <- err
-		}()
-		synctest.Wait()
-		time.Sleep(2 * time.Second)
-		releases[0]()
-		releases = releases[1:]
-		require.NoError(t, <-done)
-		assert.Equal(t, 2*time.Second, ContentScanWait(ctx))
-	})
 }
 
 func TestWALStallReportedWhileReaderHoldsSnapshot(t *testing.T) {

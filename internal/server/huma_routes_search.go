@@ -11,7 +11,6 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/service"
-	"go.kenn.io/agentsview/internal/stringutil"
 
 	"github.com/danielgtaylor/huma/v2"
 )
@@ -115,19 +114,6 @@ func (s *Server) humaSearch(
 	}, nil
 }
 
-// maxLoggedTimezoneBytes bounds a rejected timezone in the content search
-// log line; IANA names are far shorter.
-const maxLoggedTimezoneBytes = 64
-
-// boundedLogValue truncates a caller-supplied value for logging, marking the
-// cut so a truncated value is not mistaken for the full input.
-func boundedLogValue(v string) string {
-	if len(v) <= maxLoggedTimezoneBytes {
-		return v
-	}
-	return stringutil.SafeTruncate(v, maxLoggedTimezoneBytes) + "..."
-}
-
 func (s *Server) humaSearchContent(
 	ctx context.Context,
 	in *contentSearchInput,
@@ -137,7 +123,7 @@ func (s *Server) humaSearchContent(
 	timezone, tzErr := db.NormalizeSessionTimezone(in.Timezone)
 	logTimezone := timezone
 	if tzErr != nil {
-		logTimezone = boundedLogValue(strings.TrimSpace(in.Timezone))
+		logTimezone = in.Timezone
 	}
 	logMode := string(in.Mode)
 	defer func() {
