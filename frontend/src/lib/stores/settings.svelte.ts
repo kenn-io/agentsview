@@ -113,7 +113,7 @@ class SettingsStore {
   chartPalette: ChartPalette = $state(DEFAULT_CHART_PALETTE);
   archiveContent: ArchiveContentPolicy | null = $state(null);
   syncIncludeCwdPrefixes: string[] = $state([]);
-  resultContentBlockedCategories: string[] = $state(["Read", "Glob"]);
+  resultContentBlockedCategories: string[] = $state([]);
   toolResultImages: ToolResultImagesPolicy = $state("keep");
   /** Go duration text, such as "5s" or "10m0s". */
   syncInterval: string = $state("");
