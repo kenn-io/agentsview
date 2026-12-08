@@ -624,14 +624,6 @@ func TestParseDiffAntigravityCLIImplicitPlaceholders(t *testing.T) {
 	assert.Equal(t, sync.DiffSkipped, byID[populatedSessionID])
 }
 
-type recordingSyncEmitter struct {
-	scopes []string
-}
-
-func (r *recordingSyncEmitter) Emit(scope string) {
-	r.scopes = append(r.scopes, scope)
-}
-
 func TestSyncAntigravityCLIImplicitCleanupOnlyEmitsSyncNotification(t *testing.T) {
 	t.Parallel()
 	const emptyID = "d4d4dddd-1111-2222-3333-444455556666"
@@ -656,7 +648,7 @@ func TestSyncAntigravityCLIImplicitCleanupOnlyEmitsSyncNotification(t *testing.T
 	require.NoError(t, err)
 	require.NoError(t, raw.Close())
 
-	emitter := &recordingSyncEmitter{}
+	emitter := &fakeEmitter{}
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentAntigravityCLI: {root}},
 		Machine:   "local",
@@ -667,12 +659,16 @@ func TestSyncAntigravityCLIImplicitCleanupOnlyEmitsSyncNotification(t *testing.T
 	first := engine.SyncAll(t.Context(), nil)
 	assert.Equal(t, 1, first.PlaceholdersDeleted())
 	assert.True(t, first.ChangedArchive())
-	assert.Equal(t, []string{"sessions"}, emitter.scopes)
+	assert.Equal(t, []string{"sessions"}, emitter.got())
+
+	var merged sync.SyncStats
+	merged.Merge(first)
+	assert.Equal(t, 1, merged.PlaceholdersDeleted())
+	assert.True(t, merged.ChangedArchive())
 
 	// A follow-up pass with nothing left to delete emits nothing.
-	emitter.scopes = nil
 	second := engine.SyncAll(t.Context(), nil)
 	assert.Zero(t, second.PlaceholdersDeleted())
 	assert.False(t, second.ChangedArchive())
-	assert.Empty(t, emitter.scopes)
+	assert.Equal(t, []string{"sessions"}, emitter.got())
 }

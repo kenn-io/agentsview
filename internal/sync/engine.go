@@ -10404,9 +10404,6 @@ func (e *Engine) deleteEmptyPlaceholderSessions(ctx context.Context,
 	}
 	candidates := e.unreservedPrefixedIDs(res.emptyPlaceholderSessionIDs, reserved)
 	if e.archiveStore != nil {
-		if len(candidates) == 0 {
-			return nil, nil
-		}
 		reader, ok := e.archiveStore.(emptyPlaceholderReader)
 		if !ok {
 			return nil, nil

@@ -1621,9 +1621,6 @@ const emptyPlaceholderSessionPredicateSQL = `
 // sessions is verified to be an empty, uncurated placeholder eligible for
 // cleanup. It is read-only and never modifies the database.
 func (db *DB) EmptyPlaceholderSessionIDs(ctx context.Context, ids []string) ([]string, error) {
-	if len(ids) == 0 {
-		return nil, nil
-	}
 	var eligible []string
 	for _, id := range ids {
 		if id == "" {
