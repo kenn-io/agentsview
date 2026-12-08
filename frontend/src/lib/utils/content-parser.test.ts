@@ -173,58 +173,69 @@ describe("parseContent", () => {
 
 describe("parseContent - folded harness envelopes", () => {
   const fold = (text: string) => parseContent(text, false, undefined, undefined, true);
-  const envelope =
-    "<t3_code_instructions>\n## Interaction mode\n\n[Thinking] not thinking\n</t3_code_instructions>\n\n" +
-    "<user_request>\nFix the flaky test\n</user_request>\n\n" +
-    "<runtime_info>Running in a harness.</runtime_info>";
-  const runtime = { type: "xml-fold", label: "runtime_info", content: "harness" };
+  const folds = (text: string) => fold(text).filter((segment) => segment.type === "xml-fold");
+  const instructions =
+    "<t3_code_instructions>\n## Interaction mode\n\n[Thinking] not thinking\n</t3_code_instructions>";
+  const request = (body: string) => `<user_request>\n${body}\n</user_request>`;
 
-  it("folds each injected block and keeps the typed request as text", () => {
-    expect(fold(envelope)).toEqual([
+  it("folds the leading block and keeps the typed request as text", () => {
+    expect(fold(`${instructions}\n\n${request("Fix the flaky test")}`)).toEqual([
       {
         type: "xml-fold",
         label: "t3_code_instructions",
         content: "## Interaction mode\n\n[Thinking] not thinking",
       },
-      { type: "text", content: "<user_request>\nFix the flaky test\n</user_request>" },
-      { type: "xml-fold", label: "runtime_info", content: "Running in a harness." },
+      { type: "text", content: request("Fix the flaky test") },
     ]);
+  });
+
+  it("folds the blocks after the request", () => {
+    const text = `${instructions}\n\n${request("Fix it")}\n\n<runtime_info>harness</runtime_info>\n\n<pull_request_linking>\nlinks\n</pull_request_linking>`;
+    expect(folds(text).map((segment) => [segment.label, segment.content])).toEqual([
+      ["t3_code_instructions", "## Interaction mode\n\n[Thinking] not thinking"],
+      ["runtime_info", "harness"],
+      ["pull_request_linking", "links"],
+    ]);
+  });
+
+  it("folds leading blocks when the typed text follows the last closing tag on its line", () => {
+    const text =
+      "<runtime_info>harness</runtime_info>\n\n<pull_request_linking>\nlinks\n</pull_request_linking>Review the change.";
+    expect(fold(text)).toEqual([
+      { type: "xml-fold", label: "runtime_info", content: "harness" },
+      { type: "xml-fold", label: "pull_request_linking", content: "links" },
+      { type: "text", content: "Review the change." },
+    ]);
+  });
+
+  it.each([
+    ["a lone opener", "<runtime_info>\nKeep this sentence visible."],
+    ["a complete element", "<runtime_info>my example</runtime_info>\nKeep this sentence visible."],
+    ["an unclosed fence", "```sql\nselect 1;"],
+    ["a fence holding backticks", "```literal```\n`a"],
+  ])("never folds %s inside the typed request", (_, body) => {
+    const text = `${instructions}\n\n${request(body)}\n\n<runtime_info>Use \`pwd\`</runtime_info>`;
+    expect(fold(text).find((segment) => segment.type === "text")?.content).toBe(request(body));
+    expect(folds(text).map((segment) => segment.content)).toEqual([
+      "## Interaction mode\n\n[Thinking] not thinking",
+      "Use `pwd`",
+    ]);
+  });
+
+  it.each([
+    ["a fence", "```xml\n<runtime_info>x</runtime_info>\n```"],
+    ["inline code", "\\` literal `a\n<runtime_info>x</runtime_info>\nb`"],
+    ["prose", "Here is the tag:\n<runtime_info>x</runtime_info>"],
+    ["an unclosed block", "<t3_code_instructions>\nno end"],
+    ["an unlisted tag", "<rules>\nbody\n</rules>"],
+  ])("leaves a message that starts with %s unfolded", (_, content) => {
+    expect(folds(content)).toEqual([]);
   });
 
   it("folds nothing unless asked, as for assistant messages", () => {
     expect(parseContent("<runtime_info>harness</runtime_info>")).toEqual([
       { type: "text", content: "<runtime_info>harness</runtime_info>" },
     ]);
-  });
-
-  it.each([
-    ["a backtick fence", "```xml\n<runtime_info>x</runtime_info>\n```"],
-    ["a tilde fence", "~~~xml\n<runtime_info>x</runtime_info>\n~~~"],
-    ["an unclosed fence", "```\n<runtime_info>x</runtime_info>"],
-    ["a multi-line inline code span", "``a\n<runtime_info>x</runtime_info>\nb``"],
-    ["the middle of a line", "See <runtime_info>x</runtime_info> here"],
-  ])("leaves a tag inside %s unfolded", (_, content) => {
-    expect(fold(content).some((segment) => segment.type === "xml-fold")).toBe(false);
-  });
-
-  it("leaves an unclosed or unlisted tag as text", () => {
-    for (const content of ["<t3_code_instructions>\nno end", "<rules>\nbody\n</rules>"]) {
-      expect(fold(content)).toEqual([{ type: "text", content }]);
-    }
-  });
-
-  it("keeps prose after a closing tag as text and still folds a later envelope", () => {
-    const quoted = "<runtime_info>example</runtime_info> is the tag to change.";
-    expect(fold(`${quoted}\n\n<runtime_info>harness</runtime_info>`)).toEqual([
-      { type: "text", content: quoted },
-      runtime,
-    ]);
-  });
-
-  it("folds a real envelope after a quoted opener in a fence", () => {
-    const segments = fold("```xml\n<runtime_info>\n```\n\n<runtime_info>harness</runtime_info>");
-    expect(segments.at(-1)).toEqual(runtime);
-    expect(segments.filter((segment) => segment.type === "xml-fold")).toHaveLength(1);
   });
 
   it("follows the system filter only for a user message", () => {

@@ -554,24 +554,42 @@ describe("MessageContent", () => {
 });
 
 describe("MessageContent folded harness envelopes", () => {
+  /** Clicks the summary and waits for the details element's async toggle event. */
+  async function toggleFold(fold: HTMLDetailsElement | null) {
+    const toggled = new Promise((resolve) =>
+      fold?.addEventListener("toggle", resolve, { once: true }),
+    );
+    fold?.querySelector("summary")?.click();
+    await toggled;
+    await tick();
+  }
+
   const content =
     "<t3_code_instructions>\nHarness rules body\n</t3_code_instructions>\n\nPlease fix the bug";
 
   it("shows the tag folded with the request visible, and expands on click", async () => {
     await render(message({ role: "user", content }));
-    const toggle = document.querySelector<HTMLButtonElement>(".xml-fold-toggle");
-    expect(toggle?.getAttribute("aria-expanded")).toBe("false");
-    expect(toggle?.getAttribute("aria-label")).toBe("Expand <t3_code_instructions>");
+    const fold = document.querySelector<HTMLDetailsElement>("details.xml-fold");
+    const toggle = fold?.querySelector("summary");
+    expect(fold?.open).toBe(false);
+    expect(toggle?.getAttribute("title")).toBe("Expand <t3_code_instructions>");
     expect(toggle?.textContent).toContain("<t3_code_instructions>");
     expect(document.body.textContent).not.toContain("Harness rules body");
     expect(text(".text-content")).toBe("Please fix the bug");
 
-    await click(".xml-fold-toggle");
-    expect(toggle?.getAttribute("aria-expanded")).toBe("true");
+    await toggleFold(fold);
+    expect(fold?.open).toBe(true);
     expect(text(".xml-fold-body")).toBe("Harness rules body");
+    expect(toggle?.getAttribute("title")).toBe("Collapse <t3_code_instructions>");
 
-    await click(".xml-fold-toggle");
+    await toggleFold(fold);
+    expect(fold?.open).toBe(false);
     expect(document.querySelector(".xml-fold-body")).toBeNull();
+  });
+
+  it("does not fold the same block in an assistant answer", async () => {
+    await render(message({ role: "assistant", content }));
+    expect(document.querySelector(".xml-fold")).toBeNull();
   });
 
   it("hides the folded tag with the system filter", async () => {

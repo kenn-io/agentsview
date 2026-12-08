@@ -12,73 +12,54 @@ import {
 export type SegmentType = "text" | "thinking" | "tool" | "code" | "skill" | "xml-fold";
 
 /**
- * Harness instruction envelopes that clients inject into user turns. T3 Code
- * writes these around and after the typed request for Antigravity CLI, Copilot,
- * Grok, and Muse sessions. They render folded and stay out of in-session find.
+ * Harness instruction envelopes that T3 Code writes into user turns for
+ * Antigravity CLI, Copilot, Grok, and Muse sessions. They render folded and
+ * stay out of in-session find.
  */
 export const FOLDED_XML_TAGS = ["t3_code_instructions", "runtime_info", "pull_request_linking"];
 
 const FOLDED_XML_OPEN_RE = new RegExp(`^<(${FOLDED_XML_TAGS.join("|")})>`);
-/** An opening Markdown fence: up to three spaces, then three or more backticks or tildes. */
-const FENCE_RE = /^ {0,3}(`{3,}|~{3,})/;
+const USER_REQUEST_CLOSE = "</user_request>";
 
 /**
- * Finds folded envelopes line by line. An envelope opens at a line start
- * outside any fence or inline code span, and ends at the first matching
- * closing tag, which must end its line. Any other shape stays text, and
- * scanning resumes on the line after the opener.
+ * Folds the envelopes where T3 Code writes them: a run at the start of the
+ * message, and a run after the closing `</user_request>` tag. Text between
+ * the runs is what the person typed, so a tag or code fence there is never
+ * folded. Muse starts the typed text right after the last closing tag, on
+ * the same line, so a closing tag need not end its line.
  */
-function foldedXmlMatches(text: string, codeSpans: Array<[number, number]>): Match[] {
+function foldedXmlMatches(text: string): Match[] {
+  const leading = foldedRun(text, 0);
+  const requestEnd = text.lastIndexOf(USER_REQUEST_CLOSE);
+  const trailingFrom = requestEnd < 0 ? -1 : requestEnd + USER_REQUEST_CLOSE.length;
+  const leadingEnd = leading.at(-1)?.end ?? 0;
+  return trailingFrom >= leadingEnd ? [...leading, ...foldedRun(text, trailingFrom)] : leading;
+}
+
+/** Reads consecutive envelopes from `from`, allowing whitespace between them. */
+function foldedRun(text: string, from: number): Match[] {
   const matches: Match[] = [];
-  let fence = "";
-  let pos = 0;
-  while (pos < text.length) {
-    const nl = text.indexOf("\n", pos);
-    const lineEnd = nl < 0 ? text.length : nl;
-    const line = text.slice(pos, lineEnd);
-    const next = lineEnd + 1;
-    const fenceRun = FENCE_RE.exec(line)?.[1];
-    if (fence) {
-      const closes =
-        fenceRun !== undefined &&
-        fenceRun[0] === fence[0] &&
-        fenceRun.length >= fence.length &&
-        line.trim() === fenceRun;
-      if (closes) fence = "";
-      pos = next;
-      continue;
-    }
-    if (fenceRun) {
-      fence = fenceRun;
-      pos = next;
-      continue;
-    }
-    const open = FOLDED_XML_OPEN_RE.exec(line);
-    if (!open || insideInlineCode(pos, codeSpans)) {
-      pos = next;
-      continue;
-    }
+  let pos = from;
+  while (pos >= 0) {
+    const start = pos + (/^\s*/.exec(text.slice(pos))?.[0].length ?? 0);
+    const open = FOLDED_XML_OPEN_RE.exec(text.slice(start));
+    if (!open) break;
     const tag = open[1]!;
+    const bodyStart = start + open[0].length;
     const close = `</${tag}>`;
-    const bodyStart = pos + open[0].length;
     const closeAt = text.indexOf(close, bodyStart);
-    const closeEnd = closeAt + close.length;
-    const afterNl = text.indexOf("\n", closeEnd);
-    const closeLineEnd = afterNl < 0 ? text.length : afterNl;
-    if (closeAt < 0 || text.slice(closeEnd, closeLineEnd).trim() !== "") {
-      pos = next;
-      continue;
-    }
+    if (closeAt < 0) break;
+    const end = closeAt + close.length;
     matches.push({
-      start: pos,
-      end: closeLineEnd,
+      start,
+      end,
       segment: {
         type: "xml-fold",
         label: tag,
         content: text.slice(bodyStart, closeAt).replace(/^\n/, "").replace(/\n$/, ""),
       },
     });
-    pos = closeLineEnd + 1;
+    pos = end;
   }
   return matches;
 }
@@ -351,7 +332,7 @@ function extractMatches(text: string, parseTools = true, foldHarness = false): M
   const codeBlocks = codeBlockMatches(text);
 
   // Folded envelopes first, so markers inside their bodies stay folded.
-  if (foldHarness) matches.push(...foldedXmlMatches(text, codeSpans));
+  if (foldHarness) matches.push(...foldedXmlMatches(text));
 
   // Marked blocks (explicit [/Thinking] delimiters)
   for (const m of text.matchAll(THINKING_MARKED_RE)) {

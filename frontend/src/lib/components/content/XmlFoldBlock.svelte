@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Disclosure } from "@kenn-io/kit-ui";
   import { CodeXmlIcon, SquareMinusIcon, SquarePlusIcon } from "../../icons.js";
   import { m } from "../../i18n/index.js";
 
@@ -9,14 +10,13 @@
 
   let { tag, content }: Props = $props();
   let open = $state(false);
-  let label = $derived(open
-    ? m.xml_fold_collapse({ tag })
-    : m.xml_fold_expand({ tag }));
+  let hint = $derived(open ? m.xml_fold_collapse({ tag }) : m.xml_fold_expand({ tag }));
 </script>
 
-<div class="xml-fold" class:open>
-  <button type="button" class="xml-fold-toggle" aria-expanded={open} aria-label={label} title={label}
-    onclick={() => { open = !open; }}>
+<!-- Folds like an XML element in a code editor. The body mounts only while
+     open, because a long session repeats an 11 KB block on every turn. -->
+<Disclosure variant="bare" bind:open class="xml-fold" summaryAttributes={{ class: "xml-fold-toggle", title: hint }}>
+  {#snippet summary()}
     <span class="gutter" aria-hidden="true">
       {#if open}
         <SquareMinusIcon size="13" strokeWidth="1.8" />
@@ -30,37 +30,37 @@
       <span class="ellipsis" aria-hidden="true">⋯</span>
       <span class="tag">&lt;/{tag}&gt;</span>
     {/if}
-  </button>
+  {/snippet}
   {#if open}
     <pre class="xml-fold-body">{content}</pre>
     <div class="closing"><span class="tag">&lt;/{tag}&gt;</span></div>
   {/if}
-</div>
+</Disclosure>
 
 <style>
-  .xml-fold {
+  /* Both tags start one icon column in from the toggle, like an editor's
+     opening and closing tags. The indent guide runs under the toggle. */
+  :global(.xml-fold) {
+    --xml-fold-icon: 13px;
+    --xml-fold-gap: 6px;
+    --xml-fold-pad: 2px;
+    --xml-fold-tag-indent: calc(var(--xml-fold-pad) + 2 * (var(--xml-fold-icon) + var(--xml-fold-gap)));
     font-family: var(--font-mono);
     font-size: 12px;
     line-height: 1.6;
     color: var(--text-muted);
   }
 
-  .xml-fold-toggle {
+  :global(.xml-fold-toggle) {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
+    gap: var(--xml-fold-gap);
     max-width: 100%;
-    padding: 1px 6px 1px 2px;
-    border: none;
+    padding: 1px 6px 1px var(--xml-fold-pad);
     border-radius: var(--radius-sm);
-    background: transparent;
-    color: inherit;
-    font: inherit;
-    text-align: left;
-    cursor: pointer;
   }
 
-  .xml-fold-toggle:hover {
+  :global(.xml-fold-toggle:hover) {
     background: var(--bg-surface-hover);
     color: var(--text-secondary);
   }
@@ -70,7 +70,7 @@
     flex-shrink: 0;
   }
 
-  .xml-fold-toggle :global(.xml-icon) {
+  :global(.xml-fold-toggle .xml-icon) {
     flex-shrink: 0;
   }
 
@@ -80,7 +80,7 @@
     white-space: nowrap;
   }
 
-  /* The folded-region marker VS Code draws in place of hidden lines. */
+  /* The folded-region marker an editor draws in place of hidden lines. */
   .ellipsis {
     flex-shrink: 0;
     padding: 0 5px;
@@ -91,8 +91,8 @@
   }
 
   .xml-fold-body {
-    margin: 2px 0 2px 9px;
-    padding: 4px 0 4px 16px;
+    margin: 2px 0 2px calc(var(--xml-fold-pad) + var(--xml-fold-icon) / 2);
+    padding: 4px 0 4px calc(var(--xml-fold-tag-indent) - var(--xml-fold-pad) - var(--xml-fold-icon) / 2);
     border-left: 1px solid var(--border-muted);
     color: var(--text-secondary);
     font: inherit;
@@ -101,6 +101,7 @@
   }
 
   .closing {
-    padding-left: 21px;
+    display: flex;
+    padding-left: var(--xml-fold-tag-indent);
   }
 </style>
