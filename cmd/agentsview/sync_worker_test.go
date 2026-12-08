@@ -321,6 +321,16 @@ func TestSyncWorkerResyncBuildModeBuildsReplacement(t *testing.T) {
 		"worker must leave the built replacement for the daemon to swap")
 }
 
+func TestSyncWorkerRejectsUnknownPrivacyPolicy(t *testing.T) {
+	t.Setenv("AGENTSVIEW_DATA_DIR", t.TempDir())
+	t.Setenv(syncWorkerPrivacyEnvVar, `{"ArchiveContent":"full","FutureRestriction":true}`)
+	cmd := newSyncWorkerCommand()
+	cmd.SetArgs([]string{"--mode", "invalid"})
+	err := cmd.ExecuteContext(t.Context())
+	require.ErrorContains(t, err, "sync-worker: loading running privacy policy")
+	assert.ErrorContains(t, err, "FutureRestriction")
+}
+
 func TestSyncWorkerResyncUsesRunningPrivacyPolicy(t *testing.T) {
 	cfg := testConfigWithClaudeFixture(t)
 	database, err := db.Open(t.Context(), cfg.DBPath)

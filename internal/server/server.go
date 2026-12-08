@@ -32,7 +32,6 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/friction/filing"
 	"go.kenn.io/agentsview/internal/friction/review"
-	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/insight"
 	"go.kenn.io/agentsview/internal/kata"
 	"go.kenn.io/agentsview/internal/kept"
@@ -313,7 +312,6 @@ func New(
 	var sessions service.SessionService
 	if local, ok := database.(*db.DB); ok {
 		local.SetArchiveContent(cfg.ArchiveContent)
-		local.SetBlockedResultFilter(ingest.BlockedResultFilter(cfg.ResultContentBlockedCategories), ingest.ComputeMessageToolObservations)
 		sessions = service.NewDirectBackend(local, engine, backendOptions...)
 	} else {
 		sessions = service.NewReadOnlyBackend(database, backendOptions...)

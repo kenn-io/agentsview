@@ -58,7 +58,7 @@
   }
 
   const saved: Draft = $derived({
-    content: settings.archiveContent,
+    content: settings.archiveContent ?? "full",
     blocked: [...new Set(settings.resultContentBlockedCategories.map(normalizeCategory))].filter(
       Boolean,
     ),
@@ -180,6 +180,7 @@
 </script>
 
 <div class="privacy-storage">
+  {#if settings.archiveContent !== null}
   <section class="subsection" aria-labelledby="privacy-stored-content">
     <h4 class="subsection-title" id="privacy-stored-content">{m.settings_privacy_stored_title()}</h4>
     <div class="setting-row option-row">
@@ -315,6 +316,7 @@
         <p class="setting-error" role="alert">{error}</p>
       {/if}
     </section>
+  {/if}
   {/if}
 
   {#if settings.restartRequired}

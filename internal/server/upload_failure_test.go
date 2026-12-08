@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
@@ -313,6 +314,7 @@ func TestUploadSessionPrivacyPolicy(t *testing.T) {
 				cfg.ArchiveContent = tc.content
 				cfg.ResultContentBlockedCategories = tc.blocked
 			})
+			te.db.SetBlockedResultFilter(ingest.BlockedResultFilter(tc.blocked), ingest.ComputeMessageToolObservations)
 			content := testjsonl.NewSessionBuilder().
 				AddClaudeUser("2024-01-01T10:00:00Z", "hello").
 				AddRaw(`{"type":"assistant","uuid":"a1","timestamp":"2024-01-01T10:00:01Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"call-1","name":"Read","input":{"file_path":"example"}}]}}`).

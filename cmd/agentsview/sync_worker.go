@@ -102,7 +102,7 @@ func newSyncWorkerCommand() *cobra.Command {
 			}
 			if raw := os.Getenv(syncWorkerPrivacyEnvVar); raw != "" {
 				var privacy syncWorkerPrivacy
-				if err := json.Unmarshal([]byte(raw), &privacy); err != nil {
+				if err := json.Unmarshal([]byte(raw), &privacy, json.RejectUnknownMembers(true)); err != nil {
 					return fmt.Errorf("sync-worker: loading running privacy policy: %w", err)
 				}
 				cfg.ArchiveContent = privacy.ArchiveContent

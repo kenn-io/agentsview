@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/agentsview/internal/artifact"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/ingest"
 )
 
 type sessionPushDeadlineRecorder struct {
@@ -96,6 +97,7 @@ func TestSessionPushFiltersBlockedResults(t *testing.T) {
 	cfg := receiver.cfg
 	cfg.AcceptSessionPush, cfg.RequireAuth, cfg.AuthToken = true, true, "secret"
 	cfg.ResultContentBlockedCategories = []string{"bash"}
+	receiver.db.(*db.DB).SetBlockedResultFilter(ingest.BlockedResultFilter(cfg.ResultContentBlockedCategories), ingest.ComputeMessageToolObservations)
 	receiver = New(cfg, receiver.db, nil)
 	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, sessionPushPath, bytes.NewReader(payload))
 	r.Header.Set("Authorization", "Bearer secret")
@@ -128,6 +130,7 @@ func TestSessionPushObservationUsesRetainedResults(t *testing.T) {
 	cfg := receiver.cfg
 	cfg.AcceptSessionPush, cfg.RequireAuth, cfg.AuthToken = true, true, "secret"
 	cfg.ResultContentBlockedCategories = []string{"Grep"}
+	receiver.db.(*db.DB).SetBlockedResultFilter(ingest.BlockedResultFilter(cfg.ResultContentBlockedCategories), ingest.ComputeMessageToolObservations)
 	receiver = New(cfg, receiver.db, nil)
 	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, sessionPushPath, bytes.NewReader(payload))
 	r.Header.Set("Authorization", "Bearer secret")
@@ -147,6 +150,7 @@ func TestArtifactImportObservationUsesRetainedResults(t *testing.T) {
 	receiver := testServer(t, 30*time.Second)
 	cfg := receiver.cfg
 	cfg.ResultContentBlockedCategories = []string{"Grep"}
+	receiver.db.(*db.DB).SetBlockedResultFilter(ingest.BlockedResultFilter(cfg.ResultContentBlockedCategories), ingest.ComputeMessageToolObservations)
 	receiver = New(cfg, receiver.db, nil)
 	database := receiver.db.(*db.DB)
 	session := db.Session{ID: "source~session", Agent: "claude", Machine: "source", MessageCount: 1}

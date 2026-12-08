@@ -10,12 +10,14 @@ vi.mock("../../api/generated/index", async (importOriginal) => {
   return {
     ...orig,
     SettingsService: {
+      getApiV1Settings: vi.fn(),
       putApiV1Settings: vi.fn(),
     },
   };
 });
 
 const settingsService = SettingsService as unknown as {
+  getApiV1Settings: ReturnType<typeof vi.fn>;
   putApiV1Settings: ReturnType<typeof vi.fn>;
 };
 
@@ -72,6 +74,26 @@ describe("PrivacyStorageSettings", () => {
 
   afterEach(() => {
     cleanup();
+  });
+
+  it("keeps image controls available with an API 55 settings response", async () => {
+    settingsService.getApiV1Settings.mockResolvedValue({
+      agent_dirs: {},
+      chart_palette: "agentsview",
+      github_configured: false,
+      host: "127.0.0.1",
+      port: 8080,
+      read_only: false,
+      require_auth: false,
+      terminal: { mode: "auto" },
+      tool_result_images: "keep",
+    });
+    await settings.load();
+    const { getByText, queryByRole, queryByText } = render(PrivacyStorageSettings);
+    expect(getByText("Tool-result images")).toBeTruthy();
+    expect(queryByRole("radio", { name: "Full" })).toBeNull();
+    expect(queryByText("Projects")).toBeNull();
+    expect(queryByText("Pending changes")).toBeNull();
   });
 
   it("clears pending changes when reverted or discarded", async () => {
