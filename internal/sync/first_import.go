@@ -167,7 +167,9 @@ func (e *Engine) forEachFirstImportDBFile(ctx context.Context, scope *rootSyncSc
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			log.Printf("sync %s first import discovery: %v", agent, err)
+			if _, permErr, otherErr := parser.SplitDiscoveryPermissionErrors(err); otherErr != nil || permErr == nil {
+				log.Printf("sync %s first import discovery: %v", agent, err)
+			}
 		}
 	}
 	return nil
