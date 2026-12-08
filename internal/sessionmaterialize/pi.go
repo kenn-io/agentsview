@@ -125,13 +125,20 @@ func piResumeCommand(cwd, path string, windows bool) string {
 }
 
 func findPiSource(ctx context.Context, cfg config.Config, session *db.Session, stored, id string) (string, []byte, error) {
-	name, boundary, err := findLocalSource(ctx, cfg, session, parser.AgentPi, stored, func(name string) (bool, error) {
+	name, _, err := findLocalSource(ctx, cfg, session, parser.AgentPi, stored, func(name string) (bool, error) {
 		return piHeaderMatches(ctx, name, id)
 	})
 	if err != nil {
 		return "", nil, err
 	}
-	data, err := readPiFile(ctx, boundary, name, id)
+	// Pi discovery follows a transcript symlink wherever it points, so a local
+	// read is confined to the resolved transcript's folder; mirrors keep
+	// their root as the boundary.
+	resolved, err := filepath.EvalSymlinks(name)
+	if err != nil {
+		return "", nil, err
+	}
+	data, err := readPiFile(ctx, filepath.Dir(resolved), name, id)
 	return name, data, err
 }
 

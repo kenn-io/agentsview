@@ -273,6 +273,40 @@ func TestMaterializePiLinkedProjectAndSubagents(t *testing.T) {
 	}
 }
 
+func TestMaterializePiLinkedTranscript(t *testing.T) {
+	// Pi discovery follows a transcript symlink wherever it points, so a
+	// local transcript linked from outside its folder stays readable.
+	root, outside, dest, cwd := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
+	t.Setenv("PI_CODING_AGENT_SESSION_DIR", dest)
+	cfg := config.Config{InstallationID: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentPi: {root}}}
+	target := writePiSession(t, filepath.Join(outside, "kept", "time_linked.jsonl"), "linked")
+	linked := filepath.Join(root, "--proj--", "time_linked.jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(linked), 0o700))
+	if err := os.Symlink(target, linked); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	for _, stored := range []string{linked, filepath.Join(root, "--proj--", "gone.jsonl")} {
+		s := &db.Session{ID: "pi:linked", Agent: "pi", Machine: "local", FilePath: &stored}
+		result, err := Materialize(t.Context(), cfg, nil, s, cwd)
+		require.NoError(t, err, stored)
+		assert.Equal(t, linked, result.Source)
+		assert.Equal(t, []string{filepath.Join(dest, "time_linked.jsonl")}, result.Paths)
+	}
+
+	// A mirror holds copied files only, so a link out of it stays refused.
+	data := t.TempDir()
+	mirrorCfg := config.Config{DataDir: data, InstallationID: "local", RemoteHosts: []config.RemoteHost{{Host: "remote"}}}
+	remote := "/old/project/time_linked.jsonl"
+	mirrored, err := remotesync.SafeRemappedRemotePath(remotesync.MirrorDir(data, "remote"), remote)
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Dir(mirrored), 0o700))
+	require.NoError(t, os.Symlink(target, mirrored))
+	stored := "remote:" + remote
+	s := &db.Session{ID: "remote~pi:linked", Agent: "pi", Machine: "remote", FilePath: &stored}
+	_, err = Materialize(t.Context(), mirrorCfg, nil, s, cwd)
+	require.ErrorContains(t, err, "outside configured root")
+}
+
 func writePiSession(t *testing.T, name, id string) string {
 	t.Helper()
 	require.NoError(t, os.MkdirAll(filepath.Dir(name), 0o700))
