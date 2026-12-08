@@ -979,7 +979,6 @@
     color: var(--text-primary);
   }
 
-  /* Grows left over the row while it shows copy feedback. */
   .item-id {
     position: absolute;
     top: 5px;
@@ -993,10 +992,6 @@
     max-width: 8ch;
     text-overflow: clip;
     text-indent: calc(-1 * var(--id-prefix, 0ch));
-  }
-
-  .item-id :global(.kit-copy-value__feedback:not(:has(.visible))) {
-    display: none;
   }
 
   .item-id.active :global(.kit-copy-value) {
