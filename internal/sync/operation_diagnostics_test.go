@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	gosync "sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -506,7 +507,11 @@ func TestHandoffLiveDrainKeepsWatcherWorkOutOfPass(t *testing.T) {
 	sink.offerFlushLive(&flushLiveWork{batch: WatchBatch{Paths: []string{filepath.Join(root, "project", "drained.jsonl")}}, done: done})
 	ctx := context.WithValue(t.Context(), liveDrainKey{}, &liveDrain{sink: sink})
 	pass := engine.beginSyncOperation(ctx, syncOperationScope{kind: "full_sync"})
+	finishPass := gosync.OnceFunc(func() { pass.finish(ctx, nil) })
 	engine.syncMu.Lock()
+	// Release before engine.Close, whose final signal flush takes syncMu.
+	defer engine.syncMu.Unlock()
+	defer finishPass()
 	pass.acquiredLock()
 	pass.recordStats(SyncStats{Synced: 2})
 
@@ -517,8 +522,7 @@ func TestHandoffLiveDrainKeepsWatcherWorkOutOfPass(t *testing.T) {
 	require.NotNil(t, session, "the drained batch must have synced its session")
 	assert.Same(t, pass, engine.operationDiagnostics.active.Load(), "the pass must own diagnostics again after an in-place drain")
 	engine.operationDiagnostics.active.Load().recordStats(SyncStats{Synced: 1})
-	pass.finish(ctx, nil)
-	engine.syncMu.Unlock()
+	finishPass()
 
 	records := operationLogRecords(t, logs.take())
 	require.Len(t, records, 1)
