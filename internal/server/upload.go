@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -170,9 +171,9 @@ func cleanupCommittedUpload(upload committedUpload) {
 // sessionBatchWriteFromParsed maps parsed session and messages
 // to DB types for an upload transaction.
 func sessionBatchWriteFromParsed(
-	sess parser.ParsedSession,
+	ctx context.Context, sess parser.ParsedSession,
 	msgs []parser.ParsedMessage,
-) db.SessionBatchWrite {
+) (db.SessionBatchWrite, error) {
 	hasTotal, hasPeak := sess.TokenCoverage(msgs)
 	dbSess := db.Session{
 		ID:                   sess.ID,
@@ -204,34 +205,9 @@ func sessionBatchWriteFromParsed(
 		dbSess.EndedAt = timeutil.Ptr(sess.EndedAt)
 	}
 
-	dbMsgs := make([]db.Message, len(msgs))
-	for i, m := range msgs {
-		hasCtx, hasOut := m.TokenPresence()
-		dbMsgs[i] = db.Message{
-			SessionID:         sess.ID,
-			Ordinal:           m.Ordinal,
-			Role:              string(m.Role),
-			Content:           m.Content,
-			Timestamp:         timeutil.Format(m.Timestamp),
-			HasThinking:       m.HasThinking,
-			HasToolUse:        m.HasToolUse,
-			ContentLength:     m.ContentLength,
-			IsSystem:          m.IsSystem,
-			IsCompactBoundary: m.IsCompactBoundary,
-			Model:             m.Model,
-			ReasoningEffort:   m.ReasoningEffort,
-			TokenUsage:        m.TokenUsage,
-			PromptSource:      m.PromptSource,
-			SourceType:        m.SourceType,
-			SourceSubtype:     m.SourceSubtype,
-			SourceUUID:        m.SourceUUID,
-			SourceParentUUID:  m.SourceParentUUID,
-			IsSidechain:       m.IsSidechain,
-			ContextTokens:     m.ContextTokens,
-			OutputTokens:      m.OutputTokens,
-			HasContextTokens:  hasCtx,
-			HasOutputTokens:   hasOut,
-		}
+	dbMsgs, err := ingest.ConvertMessagesContext(ctx, sess.ID, sess.Agent, msgs, nil)
+	if err != nil {
+		return db.SessionBatchWrite{}, err
 	}
 
 	// Signals and Findings are intentionally not computed for uploads:
@@ -246,7 +222,7 @@ func sessionBatchWriteFromParsed(
 		ReplaceMessages:     true,
 		SessionTotal:        ingest.ConvertSessionTotal(sess.SessionTotal),
 		ReplaceSessionTotal: true,
-	}
+	}, nil
 }
 
 // isSafeName rejects names containing path separators, "..",

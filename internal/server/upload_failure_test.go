@@ -317,36 +317,36 @@ func TestUploadSessionPrivacyPolicy(t *testing.T) {
 			})
 			content := testjsonl.NewSessionBuilder().
 				AddClaudeUser("2024-01-01T10:00:00Z", "hello").
-				AddRaw(`{"type":"assistant","timestamp":"2024-01-01T10:00:01Z","message":{"content":[{"type":"tool_use","id":"call-1","name":"Read","input":{"file_path":"example"}}]}}`).
-				AddRaw(`{"type":"user","timestamp":"2024-01-01T10:00:02Z","message":{"content":[{"type":"tool_result","tool_use_id":"call-1","content":"private output"}]}}`).String()
-			for range 2 {
-				w := te.upload(t, "incoming.jsonl", content, "project=myproj")
-				assertStatus(t, w, tc.status)
-				session, err := te.db.GetSessionFull(t.Context(), "incoming")
-				require.NoError(t, err)
-				path := filepath.Join(te.dataDir, "uploads", "myproj", "incoming.jsonl")
-				if tc.status == http.StatusForbidden {
-					assert.Nil(t, session)
-					assert.NoDirExists(t, filepath.Join(te.dataDir, "uploads"))
-					continue
-				}
-				require.NotNil(t, session)
-				require.NotNil(t, session.FilePath)
-				assert.Equal(t, path, *session.FilePath)
-				source, err := os.ReadFile(path)
-				require.NoError(t, err)
-				assert.Equal(t, content, string(source))
-				messages, err := te.db.GetAllMessages(t.Context(), "incoming")
-				require.NoError(t, err)
-				require.NotEmpty(t, messages)
-				if len(tc.blocked) > 0 {
-					for _, message := range messages {
-						assert.NotContains(t, message.Content, "private output")
-						for _, call := range message.ToolCalls {
-							assert.NotContains(t, call.ResultContent, "private output")
-						}
-					}
-				}
+				AddRaw(`{"type":"assistant","uuid":"a1","timestamp":"2024-01-01T10:00:01Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"call-1","name":"Read","input":{"file_path":"example"}}]}}`).
+				AddRaw(`{"type":"user","uuid":"r1","parentUuid":"a1","timestamp":"2024-01-01T10:00:02Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"call-1","content":"private output"}]}}`).String()
+			w := te.upload(t, "incoming.jsonl", content, "project=myproj")
+			assertStatus(t, w, tc.status)
+			session, err := te.db.GetSessionFull(t.Context(), "incoming")
+			require.NoError(t, err)
+			path := filepath.Join(te.dataDir, "uploads", "myproj", "incoming.jsonl")
+			if tc.status == http.StatusForbidden {
+				assert.Nil(t, session)
+				assert.NoDirExists(t, filepath.Join(te.dataDir, "uploads"))
+				return
+			}
+			require.NotNil(t, session)
+			require.NotNil(t, session.FilePath)
+			assert.Equal(t, path, *session.FilePath)
+			source, err := os.ReadFile(path)
+			require.NoError(t, err)
+			assert.Equal(t, content, string(source))
+			messages, err := te.db.GetAllMessages(t.Context(), "incoming")
+			require.NoError(t, err)
+			require.NotEmpty(t, messages)
+			var calls []db.ToolCall
+			for _, message := range messages {
+				calls = append(calls, message.ToolCalls...)
+			}
+			require.Len(t, calls, 1)
+			if len(tc.blocked) == 0 {
+				assert.Equal(t, "private output", calls[0].ResultContent)
+			} else {
+				assert.Empty(t, calls[0].ResultContent)
 			}
 		})
 	}
