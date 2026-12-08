@@ -832,6 +832,14 @@ resume, an interrupted request, a task notification, or stop hook feedback.
 Hiding **System boundaries** removes all of them without affecting the rest of
 the transcript.
 
+T3 Code writes its own agent instructions into user messages for Antigravity
+CLI, Copilot, Grok, and Muse sessions, wrapped in `<t3_code_instructions>`,
+`<runtime_info>`, and `<pull_request_linking>` elements. These blocks show
+folded, the way a code editor folds an XML element: click the tag to read the
+raw text, and click the opening or closing tag to fold it again. In-session
+search skips them, and **System boundaries** hides them. The same tags typed or
+pasted anywhere else in a message stay ordinary text.
+
 All categories are visible by default. To restore them all at once, click **Show
 all** in the menu.
 

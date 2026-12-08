@@ -26,7 +26,7 @@
       {/if}
     </span>
     <CodeXmlIcon class="xml-icon" size="13" strokeWidth="1.8" aria-hidden="true" />
-    <span class="tag">&lt;{tag}&gt;</span>
+    <span class="tag open-tag">&lt;{tag}&gt;</span>
     {#if !open}
       <span class="ellipsis" aria-hidden="true">⋯</span>
       <span class="tag">&lt;/{tag}&gt;</span>
@@ -105,6 +105,11 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  /* On a narrow row the closing tag gives way first, so the name stays whole. */
+  .open-tag {
+    flex-shrink: 0;
   }
 
   /* The folded-region marker an editor draws in place of hidden lines.
