@@ -113,10 +113,6 @@ func (db *DB) storageSessionBatchWrite(write SessionBatchWrite) SessionBatchWrit
 
 func (db *DB) storageImportedSessionBatchWrite(write SessionBatchWrite) SessionBatchWrite {
 	write = db.storageSessionBatchWrite(write)
-	return db.importedSessionObservations(write)
-}
-
-func (db *DB) importedSessionObservations(write SessionBatchWrite) SessionBatchWrite {
 	if !db.usageOnlyStorage() && db.ArchiveContent().OmitsToolContent() {
 		// The sender's signals were computed from content this archive discards.
 		write.Signals = SessionSignalUpdate{}

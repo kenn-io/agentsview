@@ -88,9 +88,6 @@ export async function installHooksFixture(page: Page) {
       body = {
         agent_dirs: {},
         chart_palette: "agentsview",
-        archive_content: "full",
-        result_content_blocked_categories: ["Read", "Glob"],
-        sync_include_cwd_prefixes: [],
         disabled_agents: [],
         github_configured: false,
         host: "127.0.0.1",

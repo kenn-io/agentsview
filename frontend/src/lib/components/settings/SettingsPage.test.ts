@@ -65,9 +65,6 @@ describe("SettingsPage", () => {
       settingsService.getApiV1Settings.mockResolvedValue({
         agent_dirs: {},
         chart_palette: "agentsview",
-        archive_content: "full",
-        result_content_blocked_categories: ["Read", "Glob"],
-        sync_include_cwd_prefixes: [],
         github_configured: false,
         host: "127.0.0.1",
         port: 8080,
@@ -92,9 +89,6 @@ describe("SettingsPage", () => {
     settingsService.getApiV1Settings.mockResolvedValue({
       agent_dirs: {},
       chart_palette: "agentsview",
-      archive_content: "full",
-      result_content_blocked_categories: ["Read", "Glob"],
-      sync_include_cwd_prefixes: [],
       github_configured: false,
       host: "127.0.0.1",
       port: 8080,
@@ -157,9 +151,6 @@ describe("SettingsPage", () => {
     settingsService.getApiV1Settings.mockResolvedValue({
       agent_dirs: {},
       chart_palette: "agentsview",
-      archive_content: "full",
-      result_content_blocked_categories: ["Read", "Glob"],
-      sync_include_cwd_prefixes: [],
       github_configured: false,
       host: "127.0.0.1",
       port: 8080,
@@ -183,9 +174,6 @@ describe("SettingsPage", () => {
     settingsService.getApiV1Settings.mockResolvedValue({
       agent_dirs: {},
       chart_palette: "agentsview",
-      archive_content: "full",
-      result_content_blocked_categories: ["Read", "Glob"],
-      sync_include_cwd_prefixes: [],
       github_configured: false,
       host: "127.0.0.1",
       port: 8080,
@@ -225,9 +213,6 @@ describe("SettingsPage", () => {
     resolveSettings({
       agent_dirs: {},
       chart_palette: "agentsview",
-      archive_content: "full",
-      result_content_blocked_categories: ["Read", "Glob"],
-      sync_include_cwd_prefixes: [],
       github_configured: false,
       host: "127.0.0.1",
       port: 8080,
@@ -256,9 +241,6 @@ describe("SettingsPage", () => {
     settingsService.getApiV1Settings.mockResolvedValue({
       agent_dirs: {},
       chart_palette: "agentsview",
-      archive_content: "full",
-      result_content_blocked_categories: ["Read", "Glob"],
-      sync_include_cwd_prefixes: [],
       github_configured: false,
       host: "127.0.0.1",
       port: 8080,
@@ -302,9 +284,6 @@ describe("SettingsPage", () => {
     settingsService.getApiV1Settings.mockResolvedValue({
       agent_dirs: {},
       chart_palette: "agentsview",
-      archive_content: "full",
-      result_content_blocked_categories: ["Read", "Glob"],
-      sync_include_cwd_prefixes: [],
       github_configured: false,
       host: "127.0.0.1",
       port: 8080,
@@ -377,9 +356,6 @@ describe("SettingsPage", () => {
       settingsService.getApiV1Settings.mockResolvedValue({
         agent_dirs: {},
         chart_palette: "agentsview",
-        archive_content: "full",
-        result_content_blocked_categories: ["Read", "Glob"],
-        sync_include_cwd_prefixes: [],
         github_configured: false,
         host: "127.0.0.1",
         port: 8080,
@@ -413,9 +389,6 @@ describe("SettingsPage", () => {
     settingsService.getApiV1Settings.mockResolvedValue({
       agent_dirs: {},
       chart_palette: "agentsview",
-      archive_content: "full",
-      result_content_blocked_categories: ["Read", "Glob"],
-      sync_include_cwd_prefixes: [],
       github_configured: false,
       host: "127.0.0.1",
       port: 8080,
@@ -459,9 +432,6 @@ describe("SettingsPage", () => {
     settingsService.getApiV1Settings.mockResolvedValue({
       agent_dirs: {},
       chart_palette: "agentsview",
-      archive_content: "full",
-      result_content_blocked_categories: ["Read", "Glob"],
-      sync_include_cwd_prefixes: [],
       github_configured: false,
       host: "127.0.0.1",
       port: 8080,
@@ -535,9 +505,6 @@ describe("SettingsPage", () => {
     settingsService.getApiV1Settings.mockResolvedValue({
       agent_dirs: {},
       chart_palette: "agentsview",
-      archive_content: "full",
-      result_content_blocked_categories: ["Read", "Glob"],
-      sync_include_cwd_prefixes: [],
       github_configured: false,
       host: "127.0.0.1",
       port: 8080,
@@ -573,9 +540,6 @@ describe("SettingsPage", () => {
     settingsService.getApiV1Settings.mockResolvedValue({
       agent_dirs: {},
       chart_palette: "agentsview",
-      archive_content: "full",
-      result_content_blocked_categories: ["Read", "Glob"],
-      sync_include_cwd_prefixes: [],
       github_configured: false,
       host: "127.0.0.1",
       port: 8080,
@@ -644,9 +608,6 @@ describe("SettingsPage", () => {
     settingsService.getApiV1Settings.mockResolvedValue({
       agent_dirs: {},
       chart_palette: "agentsview",
-      archive_content: "full",
-      result_content_blocked_categories: ["Read", "Glob"],
-      sync_include_cwd_prefixes: [],
       github_configured: false,
       host: "127.0.0.1",
       port: 8080,
@@ -690,9 +651,6 @@ describe("SettingsPage", () => {
     settingsService.getApiV1Settings.mockResolvedValue({
       agent_dirs: {},
       chart_palette: "agentsview",
-      archive_content: "full",
-      result_content_blocked_categories: ["Read", "Glob"],
-      sync_include_cwd_prefixes: [],
       github_configured: false,
       host: "127.0.0.1",
       port: 8080,
@@ -727,9 +685,6 @@ describe("SettingsPage in Spanish", () => {
     settingsService.getApiV1Settings.mockResolvedValue({
       agent_dirs: {},
       chart_palette: "agentsview",
-      archive_content: "full",
-      result_content_blocked_categories: ["Read", "Glob"],
-      sync_include_cwd_prefixes: [],
       github_configured: false,
       host: "127.0.0.1",
       port: 8080,

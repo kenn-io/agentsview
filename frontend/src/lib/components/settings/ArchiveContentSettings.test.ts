@@ -22,9 +22,6 @@ const settingsService = SettingsService as unknown as {
 
 function makeSettingsResponse(toolResultImages: "keep" | "drop" | "offload") {
   return {
-    archive_content: "full",
-    result_content_blocked_categories: [],
-    sync_include_cwd_prefixes: [],
     restart_required: toolResultImages !== "keep",
     restart_supported: true,
     agent_dirs: {},
