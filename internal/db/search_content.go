@@ -540,27 +540,11 @@ func (db *DB) searchContentWordsOrSubstring(ctx context.Context, f ContentSearch
 }
 
 func (db *DB) searchContentLiteral(ctx context.Context, f ContentSearchFilter) (ContentSearchPage, error) {
-	return searchWithSubstringCandidates(ctx, db, f, []string{f.Pattern},
-		func(candidates substringCandidateFilters) (ContentSearchPage, error) {
-			return db.substringSearchPage(ctx, f, candidates)
+	matches, err := searchWithSubstringCandidates(ctx, db, f, []string{f.Pattern},
+		func(tx *sql.Tx, candidates substringCandidateFilters) ([]ContentMatch, error) {
+			matches, _, err := exactContentRows(ctx, tx, f, candidates, 0)
+			return matches, err
 		})
-}
-
-// substringSearchPage runs the substring search, limiting the message and
-// thinking branches to the rows candidates lists.
-func (db *DB) substringSearchPage(
-	ctx context.Context, f ContentSearchFilter, candidates substringCandidateFilters,
-) (ContentSearchPage, error) {
-	matches, err := func() ([]ContentMatch, error) {
-		// One snapshot keeps the session batches consistent with each other.
-		snapshot, err := db.BeginMessageSnapshot(ctx)
-		if err != nil {
-			return nil, err
-		}
-		defer func() { _ = snapshot.Close() }()
-		matches, _, err := exactContentRows(ctx, snapshot.tx, f, candidates, 0)
-		return matches, err
-	}()
 	if err != nil {
 		return ContentSearchPage{}, err
 	}
@@ -893,8 +877,8 @@ func (db *DB) searchContentRegex(
 
 	literals := regexBodyLiterals(re, requiredLiterals(f.Pattern))
 	out, err := searchWithSubstringCandidates(ctx, db, f, regexLiteralTexts(literals),
-		func(candidates substringCandidateFilters) ([]ContentMatch, error) {
-			return db.regexSearchRows(ctx, f, re, literals, candidates)
+		func(tx *sql.Tx, candidates substringCandidateFilters) ([]ContentMatch, error) {
+			return db.regexSearchRows(ctx, tx, f, re, literals, candidates)
 		})
 	if err != nil {
 		return ContentSearchPage{}, err
@@ -910,18 +894,12 @@ func (db *DB) searchContentRegex(
 // newest first, and keeps the RE2 matches for the page at f.Cursor, plus one
 // more for cursor detection. It stops after the batch that fills the page.
 func (db *DB) regexSearchRows(
-	ctx context.Context, f ContentSearchFilter, re *regexp.Regexp, literals []RegexText,
+	ctx context.Context, tx *sql.Tx, f ContentSearchFilter, re *regexp.Regexp, literals []RegexText,
 	candidates substringCandidateFilters,
 ) ([]ContentMatch, error) {
-	// One snapshot keeps the session batches consistent with each other.
-	snapshot, err := db.BeginMessageSnapshot(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = snapshot.Close() }()
 	page := regexPage{f: f, re: re, out: make([]ContentMatch, 0)}
-	err = walkContentSessions(ctx, snapshot.tx, f, func(scope string, scopeArgs []any) (bool, error) {
-		rows, err := regexCandidateRows(ctx, snapshot.tx, f, literals, scope, scopeArgs, candidates)
+	err := walkContentSessions(ctx, tx, f, func(scope string, scopeArgs []any) (bool, error) {
+		rows, err := regexCandidateRows(ctx, tx, f, literals, scope, scopeArgs, candidates)
 		if err != nil {
 			return false, err
 		}
@@ -1042,7 +1020,7 @@ func regexCandidateRows(
 		sysPred = "m.is_system = 0 AND " +
 			SystemPrefixSQL("m.content", "m.role")
 	}
-	if hasSource(f, "messages") {
+	if hasSource(f, "messages") && !candidates.message.empty {
 		args = append(args, scopeArgs...)
 		w := prefilterClause("COALESCE(m.dialogue_text, m.content)") + candidates.message.sql
 		args = append(args, candidates.message.args...)
@@ -1061,7 +1039,7 @@ func regexCandidateRows(
 			WHERE m.%s AND %s AND %s`,
 			"COALESCE(m.dialogue_text, m.content)", scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect()), w, sysPred))
 	}
-	if hasSource(f, "thinking") {
+	if hasSource(f, "thinking") && !candidates.thinking.empty {
 		args = append(args, scopeArgs...)
 		w := prefilterClause("m.thinking_text") + candidates.thinking.sql
 		args = append(args, candidates.thinking.args...)
