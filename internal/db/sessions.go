@@ -1595,6 +1595,110 @@ func (db *DB) DeleteParserExcludedSessions(ctx context.Context, ids []string) (i
 	return int(deleted), nil
 }
 
+// emptyPlaceholderSessionPredicateSQL matches stored sessions that are verified
+// to be empty, uncurated placeholders: zero messages, zero saved usage, no
+// custom display_name, not trashed, and no stars, pinned messages, labels,
+// manual project assignments, commit links, recall references, or external
+// parent links.
+const emptyPlaceholderSessionPredicateSQL = `
+	message_count = 0
+	AND total_output_tokens = 0
+	AND peak_context_tokens = 0
+	AND COALESCE(display_name, '') = ''
+	AND deleted_at IS NULL
+	AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.session_id = sessions.id)
+	AND NOT EXISTS (SELECT 1 FROM usage_events ue WHERE ue.session_id = sessions.id)
+	AND NOT EXISTS (SELECT 1 FROM session_usage_totals sut WHERE sut.session_id = sessions.id)
+	AND NOT EXISTS (SELECT 1 FROM session_plan_usage spu WHERE spu.session_id = sessions.id)
+	AND NOT EXISTS (SELECT 1 FROM starred_sessions ss WHERE ss.session_id = sessions.id)
+	AND NOT EXISTS (SELECT 1 FROM pinned_messages pm WHERE pm.session_id = sessions.id)
+	AND NOT EXISTS (SELECT 1 FROM session_labels sl WHERE sl.session_id = sessions.id)
+	AND NOT EXISTS (SELECT 1 FROM session_project_assignments spa WHERE spa.session_id = sessions.id)
+	AND NOT EXISTS (SELECT 1 FROM commit_links cl WHERE cl.session_id = sessions.id)
+	AND NOT EXISTS (SELECT 1 FROM recall_entries re WHERE re.source_session_id = sessions.id)
+	AND NOT EXISTS (SELECT 1 FROM recall_evidence rev WHERE rev.session_id = sessions.id)
+	AND NOT EXISTS (SELECT 1 FROM session_external_parents ep WHERE ep.session_id = sessions.id)
+	AND NOT EXISTS (SELECT 1 FROM session_external_parents ep WHERE ep.parent_session_id = sessions.id)`
+
+// EmptyPlaceholderSessionIDs returns the subset of ids whose stored row in
+// sessions is verified to be an empty, uncurated placeholder eligible for
+// cleanup. It is read-only and never modifies the database.
+func (db *DB) EmptyPlaceholderSessionIDs(ctx context.Context, ids []string) ([]string, error) {
+	var eligible []string
+	for _, id := range ids {
+		if id == "" {
+			continue
+		}
+		var matched string
+		err := db.Reader().QueryRow(ctx, `
+			SELECT id FROM sessions
+			WHERE id = ?
+			  AND `+emptyPlaceholderSessionPredicateSQL+`
+			  AND NOT EXISTS (SELECT 1 FROM archive_session_provenance asp WHERE asp.session_id = sessions.id)
+			  AND NOT EXISTS (SELECT 1 FROM session_push_receipts spr WHERE spr.session_id = sessions.id)`,
+			id,
+		).Scan(&matched)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("checking empty-placeholder session %s: %w", id, err)
+		}
+		eligible = append(eligible, matched)
+	}
+	return eligible, nil
+}
+
+// DeleteEmptyPlaceholderSessions deletes rows from ids only when each stored
+// row is verified to be an empty, uncurated placeholder: zero messages, zero
+// saved usage, no custom display_name, not trashed, and no stars, pinned
+// messages, labels, manual project assignments, commit links, recall
+// references, or external parent links. Previously populated or curated rows
+// are preserved intact, and deleted rows are not added to excluded_sessions so
+// future syncs can import them if source content appears later.
+func (db *DB) DeleteEmptyPlaceholderSessions(ctx context.Context, ids []string) ([]string, error) {
+	if err := db.requireWritable(); err != nil {
+		return nil, err
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	db.mu.Lock()
+	defer db.mu.Unlock()
+
+	tx, err := db.getWriter().Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("begin empty-placeholder delete: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var deleted []string
+	for _, id := range ids {
+		if id == "" {
+			continue
+		}
+		if err := db.checkArchiveSessionProvenanceTx(ctx, tx, SessionBatchWrite{Session: Session{ID: id}}); err != nil {
+			return nil, fmt.Errorf("checking empty-placeholder session ownership: %w", err)
+		}
+		res, err := tx.ExecContext(ctx, `
+			DELETE FROM sessions
+			WHERE id = ?
+			  AND `+emptyPlaceholderSessionPredicateSQL,
+			id,
+		)
+		if err != nil {
+			return nil, fmt.Errorf("deleting empty-placeholder session %s: %w", id, err)
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			deleted = append(deleted, id)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit empty-placeholder delete: %w", err)
+	}
+	return deleted, nil
+}
+
 const insertSessionSQL = `
 		INSERT INTO sessions (
 			id, project, machine, agent, first_message, session_name,

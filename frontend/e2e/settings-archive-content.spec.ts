@@ -28,13 +28,13 @@ async function openSettledSettings(page: Page) {
   await expect(page.locator(".settings-loading")).toHaveCount(0);
 }
 
-// The ingest policy lives in the Tool-result images section, above the
-// cleanup of images already stored.
+// The image policy and the content, tool-kind, and folder settings share
+// the Privacy & storage panel and its one restart notice.
 async function openArchiveContent(page: Page) {
   await openSettledSettings(page);
   const nav = page.getByRole("navigation", { name: "Settings" });
-  await nav.locator("button", { hasText: "Tool-result images" }).click();
-  await expect(page.getByRole("heading", { name: "Tool-result images" })).toBeVisible();
+  await nav.locator("button", { hasText: "Privacy & storage" }).click();
+  await expect(page.getByRole("heading", { name: "Privacy & storage" })).toBeVisible();
 }
 
 // The chromium and webkit projects share one daemon and run this file
@@ -70,7 +70,7 @@ test.describe("Settings archive content", () => {
       "aria-checked",
       "false",
     );
-    await expect(page.locator(".archive-content-settings").getByRole("status")).toHaveCount(0);
+    await expect(page.locator(".privacy-storage").getByRole("status")).toHaveCount(0);
   });
 
   test("selecting Drop issues PUT and shows restart notice", async ({ page }) => {
@@ -93,7 +93,9 @@ test.describe("Settings archive content", () => {
     expect(JSON.parse(putBody!)).toMatchObject({ tool_result_images: "drop" });
 
     await expect(page.getByRole("radio", { name: "Drop" })).toHaveAttribute("aria-checked", "true");
-    await expect(page.locator(".archive-content-settings").getByRole("status")).toBeVisible();
+    await expect(page.locator(".privacy-storage").getByRole("status")).toContainText(
+      "Saved changes apply after AgentsView restarts.",
+    );
   });
 
   test.describe("persistence", () => {
@@ -136,7 +138,7 @@ test.describe("Settings archive content", () => {
 
       await openSettledSettings(page);
       const nav = page.getByRole("navigation", { name: "Settings" });
-      await nav.locator("button", { hasText: "Tool-result images" }).click();
+      await nav.locator("button", { hasText: "Privacy & storage" }).click();
 
       await expect(page.getByRole("radio", { name: "Offload" })).toHaveAttribute(
         "aria-checked",

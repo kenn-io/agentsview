@@ -32,6 +32,7 @@
     buildDisplayItems,
     computeTotalSize,
     findStart,
+    groupPrimary,
     subagentDescendantMatcher,
     selectPrimaryId,
   } from "./session-list-utils.js";
@@ -608,7 +609,9 @@
           <SessionItem
             session={item.session}
             continuationCount={1}
-            hideAgent={groupMode === "agent"}
+            sectionAgent={groupMode === "agent" && item.group
+              ? groupPrimary(item.group)?.agent
+              : undefined}
             hideProject={groupMode === "project"}
             compact
             depth={item.depth ?? 1}
@@ -617,9 +620,7 @@
             selected={sessions.selectedIds.has(item.session.id)}
           />
         {:else if item.group}
-          {@const primary = item.group.sessions.find(
-            (s) => s.id === item.group!.primarySessionId,
-          ) ?? item.group.sessions[0]}
+          {@const primary = groupPrimary(item.group)}
           {@const children = item.group.sessions.filter((s) => s.id !== item.group!.primarySessionId)}
           {@const groupHasSubagents = children.some(subagentDescendantMatcher(item.group!.sessions))}
           {@const groupHasTeammates = children.some((s) => s.is_teammate ?? sessions.view(s).first_message?.includes("<teammate-message") ?? false)}
@@ -633,7 +634,7 @@
               groupSessions={item.group.sessions.length > 1
                 ? item.group.sessions
                 : undefined}
-              hideAgent={groupMode === "agent"}
+              sectionAgent={groupMode === "agent" ? primary.agent : undefined}
               hideProject={groupMode === "project"}
               expanded={expandedGroups.has(item.group.key)}
               onToggleExpand={item.group.sessions.length > 1

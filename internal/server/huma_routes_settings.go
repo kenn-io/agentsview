@@ -10,6 +10,7 @@ import (
 	"maps"
 	"net/http"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -143,21 +144,27 @@ func (s *Server) humaGetSettings(
 			CustomBin:  tc.CustomBin,
 			CustomArgs: tc.CustomArgs,
 		},
-		Host:                s.cfg.Host,
-		Port:                s.cfg.Port,
-		ChartPalette:        s.cfg.ResolvedChartPalette(),
-		ZoomLevel:           s.cfg.ZoomLevel,
-		ToolResultImages:    toolResultImagesValue(s.cfg.ToolResultImages),
-		InsightDefaultAgent: resolvedInsightDefaultAgent(s.cfg),
-		RequireAuth:         s.cfg.RequireAuth,
-		ReadOnly:            s.db.ReadOnly(),
-		RestartSupported:    s.restartSupported(),
+		Host:                           s.cfg.Host,
+		Port:                           s.cfg.Port,
+		ChartPalette:                   s.cfg.ResolvedChartPalette(),
+		ZoomLevel:                      s.cfg.ZoomLevel,
+		ArchiveContent:                 string(archiveContentValue(s.cfg.ArchiveContent)),
+		SyncIncludeCwdPrefixes:         append([]string{}, s.cfg.SyncIncludeCwdPrefixes...),
+		ResultContentBlockedCategories: append([]string{}, s.cfg.ResultContentBlockedCategories...),
+		ToolResultImages:               toolResultImagesValue(s.cfg.ToolResultImages),
+		InsightDefaultAgent:            resolvedInsightDefaultAgent(s.cfg),
+		RequireAuth:                    s.cfg.RequireAuth,
+		ReadOnly:                       s.db.ReadOnly(),
+		RestartSupported:               s.restartSupported(),
 	}
 	if active, ok := s.db.(interface {
 		ToolResultImages() config.ToolResultImages
 	}); ok {
 		resp.RestartRequired = toolResultImagesValue(s.cfg.ToolResultImages) != toolResultImagesValue(active.ToolResultImages())
 	}
+	resp.RestartRequired = resp.RestartRequired || archiveContentValue(s.cfg.ArchiveContent) != archiveContentValue(s.activeArchiveContent) ||
+		!slices.Equal(slices.Compact(slices.Sorted(slices.Values(s.cfg.SyncIncludeCwdPrefixes))), slices.Compact(slices.Sorted(slices.Values(s.activeCwdPrefixes)))) ||
+		!slices.Equal(slices.Sorted(slices.Values(s.cfg.ResultContentBlockedCategories)), slices.Sorted(slices.Values(s.activeBlockedCategories)))
 	if isLocalhostContext(ctx) {
 		resp.AuthToken = s.cfg.AuthToken
 	}
@@ -209,6 +216,23 @@ func (s *Server) humaUpdateSettings(
 	}
 	if in.Body.ZoomLevel != nil {
 		patch["zoom_level"] = *in.Body.ZoomLevel
+	}
+	if in.Body.ArchiveContent != nil {
+		patch["archive_content"] = config.ArchiveContent(*in.Body.ArchiveContent)
+	}
+	if in.Body.SyncIncludeCwdPrefixes != nil {
+		dirs := make([]string, 0, len(*in.Body.SyncIncludeCwdPrefixes))
+		for _, dir := range *in.Body.SyncIncludeCwdPrefixes {
+			expanded, err := pathutil.ExpandHome(dir)
+			if err != nil || !filepath.IsAbs(expanded) {
+				return nil, apiError(http.StatusBadRequest, "project folder must be absolute")
+			}
+			dirs = append(dirs, expanded)
+		}
+		patch["sync_include_cwd_prefixes"] = dirs
+	}
+	if in.Body.ResultContentBlockedCategories != nil {
+		patch["result_content_blocked_categories"] = append([]string{}, (*in.Body.ResultContentBlockedCategories)...)
 	}
 	if in.Body.ToolResultImages != nil {
 		// SaveSettings revalidates values for callers that bypass the HTTP enum.
@@ -415,9 +439,9 @@ func (s *Server) applyIngestionSettings(
 	return nil
 }
 
-// ingestionRollbackLocked returns the settings patch that restores the
-// current provider selection for the provider keys patch changes, or nil when
-// patch changes none. Callers hold s.mu.
+// ingestionRollbackLocked returns a patch restoring changed provider, interval,
+// privacy, and friction settings when a provider or interval change needs a
+// reload, or nil otherwise. Callers hold s.mu.
 func (s *Server) ingestionRollbackLocked(patch map[string]any) map[string]any {
 	rollback := make(map[string]any)
 	if _, ok := patch["disabled_agents"]; ok {
@@ -442,6 +466,16 @@ func (s *Server) ingestionRollbackLocked(patch map[string]any) map[string]any {
 	s.intervalRollbackLocked(patch, rollback)
 	if len(rollback) == 0 {
 		return nil
+	}
+	for key, value := range map[string]any{
+		"archive_content":                   archiveContentValue(s.cfg.ArchiveContent),
+		"sync_include_cwd_prefixes":         append([]string{}, s.cfg.SyncIncludeCwdPrefixes...),
+		"result_content_blocked_categories": append([]string{}, s.cfg.ResultContentBlockedCategories...),
+		"tool_result_images":                s.cfg.ToolResultImages,
+	} {
+		if _, ok := patch[key]; ok {
+			rollback[key] = value
+		}
 	}
 	if _, ok := patch["friction_enabled"]; ok {
 		rollback["friction_enabled"] = s.cfg.Friction.Enabled
@@ -773,4 +807,11 @@ func stringValueOrEmpty(value *string) string {
 		return ""
 	}
 	return *value
+}
+
+func archiveContentValue(value config.ArchiveContent) config.ArchiveContent {
+	if value == "" {
+		return config.ArchiveContentFull
+	}
+	return value
 }

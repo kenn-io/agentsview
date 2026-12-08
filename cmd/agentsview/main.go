@@ -28,6 +28,7 @@ import (
 	"go.kenn.io/agentsview/internal/codexcloud"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/insight"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/poller"
@@ -1295,16 +1296,19 @@ func statsFromWorkerResult(r workerResult) sync.SyncStats {
 		if r.Tombstoned > stats.Tombstoned {
 			stats.Tombstoned = r.Tombstoned
 		}
+		stats.SetPlaceholdersDeleted(r.PlaceholdersDeleted)
 		stats.Aborted = !r.DiscoveryComplete
 		return stats
 	}
-	return sync.SyncStats{
+	stats := sync.SyncStats{
 		Synced:     r.Synced,
 		Skipped:    r.Skipped,
 		Failed:     r.Failed,
 		Tombstoned: r.Tombstoned,
 		Aborted:    !r.DiscoveryComplete,
 	}
+	stats.SetPlaceholdersDeleted(r.PlaceholdersDeleted)
+	return stats
 }
 
 // reconcileRootPaths returns the scope for the startup gap reconciliation,
@@ -1681,9 +1685,11 @@ func runWorkerResyncBuild(
 				// reached the archive. A post-install failure keeps them:
 				// the replacement is the live archive there.
 				result.Tombstoned = 0
+				result.PlaceholdersDeleted = 0
 				if result.Stats != nil {
 					result.Stats.Tombstoned = 0
 					result.Stats.LinksUpdated = 0
+					result.Stats.SetPlaceholdersDeleted(0)
 				}
 			}
 			// Swap failures happen at or after CloseConnections closed the
@@ -2024,6 +2030,7 @@ func openDBWithOpener(
 		return nil, err
 	}
 	database.SetToolResultImages(cfg.ToolResultImages)
+	database.SetBlockedResultFilter(ingest.BlockedResultFilter(cfg.ResultContentBlockedCategories), ingest.ComputeSignalsFromMessages)
 	database.SetAssetsDir(filepath.Join(cfg.DataDir, "assets"))
 	if cfg.InstallationID != "" && cfg.LocalMachineName != "" {
 		if err := database.SetSyncState(ctx, db.MachineLabelKeyPrefix+cfg.InstallationID, cfg.LocalMachineName); err != nil {
@@ -3898,7 +3905,7 @@ func runArchiveAudit(
 // serialized SyncStats payload rather than the summary counters, so the audit
 // emit must consult it or a metadata-only pass would leave the UI stale.
 func workerResultHasSessionChanges(result workerResult) bool {
-	if result.Synced > 0 || result.Tombstoned > 0 {
+	if result.Synced > 0 || result.Tombstoned > 0 || result.PlaceholdersDeleted > 0 {
 		return true
 	}
 	return result.Stats != nil && (result.Stats.CwdUpdated > 0 || result.Stats.TitlesUpdated > 0 || result.Stats.LinksUpdated > 0)

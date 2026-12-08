@@ -8705,6 +8705,12 @@ components:
               type: string
             type: array
           type: object
+        archive_content:
+          enum:
+            - full
+            - transcripts
+            - usage
+          type: string
         auth_token:
           type: string
         background_sync_interval:
@@ -8733,12 +8739,20 @@ components:
           type: boolean
         restart_supported:
           type: boolean
+        result_content_blocked_categories:
+          items:
+            type: string
+          type: array
         session_providers:
           items:
             $ref: "#/components/schemas/SessionProviderResponse"
           type: array
         sync_idle_after:
           type: string
+        sync_include_cwd_prefixes:
+          items:
+            type: string
+          type: array
         sync_interval:
           type: string
         terminal:
@@ -8777,6 +8791,9 @@ components:
         - host
         - port
         - chart_palette
+        - archive_content
+        - sync_include_cwd_prefixes
+        - result_content_blocked_categories
         - tool_result_images
         - insight_default_agent
         - require_auth
@@ -8793,6 +8810,12 @@ components:
               type: string
             type: array
           type: object
+        archive_content:
+          enum:
+            - full
+            - transcripts
+            - usage
+          type: string
         auth_token:
           type: string
         background_sync_interval:
@@ -8813,12 +8836,20 @@ components:
           items:
             type: string
           type: array
+        result_content_blocked_categories:
+          items:
+            type: string
+          type: array
         scan_dirs:
           additionalProperties:
             items:
               type: string
             type: array
           type: object
+        sync_include_cwd_prefixes:
+          items:
+            type: string
+          type: array
         sync_interval:
           type: string
         terminal:

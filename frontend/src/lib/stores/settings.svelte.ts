@@ -46,6 +46,8 @@ function delay(ms: number, signal: AbortSignal): Promise<boolean> {
   });
 }
 
+export type ArchiveContentPolicy = "full" | "transcripts" | "usage";
+
 export type ToolResultImagesPolicy = "keep" | "drop" | "offload";
 
 type TerminalConfig = TerminalResponse;
@@ -109,6 +111,9 @@ class SettingsStore {
   requireAuth: boolean = $state(false);
   readOnly: boolean = $state(false);
   chartPalette: ChartPalette = $state(DEFAULT_CHART_PALETTE);
+  archiveContent: ArchiveContentPolicy | null = $state(null);
+  syncIncludeCwdPrefixes: string[] = $state([]);
+  resultContentBlockedCategories: string[] = $state([]);
   toolResultImages: ToolResultImagesPolicy = $state("keep");
   /** Go duration text, such as "5s" or "10m0s". */
   syncInterval: string = $state("");
@@ -228,8 +233,9 @@ class SettingsStore {
     this.syncInterval = data.sync_interval ?? "";
     this.backgroundSyncInterval = data.background_sync_interval ?? "";
     this.syncIdleAfter = data.sync_idle_after ?? "";
-    // A response without the field, including every fixture that predates
-    // it, reads as the default keep policy instead of failing the load.
+    this.archiveContent = data.archive_content ?? null;
+    this.syncIncludeCwdPrefixes = data.sync_include_cwd_prefixes ?? [];
+    this.resultContentBlockedCategories = data.result_content_blocked_categories ?? [];
     this.toolResultImages =
       data.tool_result_images === "drop" || data.tool_result_images === "offload"
         ? data.tool_result_images

@@ -171,7 +171,6 @@
   "command_palette_semantic_setup_local_link": "Configuración del servidor",
   "command_palette_semantic_setup_build_step": "2. Reinicia el daemon y crea el índice. La CLI pide permiso antes de la primera descarga:",
   "command_palette_semantic_copy_config": "Copiar el fragmento de configuración",
-  "command_palette_semantic_copy_command": "Copiar el comando",
   "command_palette_semantic_copied": "¡Copiado!",
   "command_palette_semantic_copy_failed": "No se pudo copiar. Selecciona el comando y cópialo.",
   "command_palette_semantic_disabled_title": "La búsqueda semántica está desactivada",
@@ -345,6 +344,27 @@
   "tool_call_group_copied_tool_calls": "Llamadas a herramienta copiadas",
   "tool_call_group_copied": "¡Copiado!",
   "tool_call_group_running_duration": "en ejecución {duration}+",
+  "tool_call_group_show_more": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "mostrar {count} llamada más",
+        "countPlural=other": "mostrar {count} llamadas más"
+      }
+    }
+  ],
+  "tool_call_group_show_all": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "mostrar la llamada ({count})",
+        "countPlural=other": "mostrar las {count} llamadas"
+      }
+    }
+  ],
+  "tool_call_group_show_fewer": "mostrar menos",
   "parallel_group_label": "en paralelo",
   "parallel_group_call_count": [
     {
@@ -402,6 +422,8 @@
   "tool_block_image_open": "Ver la imagen a tamaño completo",
   "tool_block_image_close": "Cerrar la imagen a tamaño completo",
   "thinking_block_label": "Razonamiento",
+  "xml_fold_expand": "Expandir <{tag}>",
+  "xml_fold_collapse": "Contraer <{tag}>",
   "compact_boundary_title": "Ventana de contexto compactada en este punto",
   "compact_boundary_label": "Contexto compactado",
   "transcript_empty_messages": [
@@ -488,17 +510,18 @@
   "sidebar_row_star_session": "Destacar sesión",
   "sidebar_row_unstar_session": "Quitar sesión de destacadas",
   "sidebar_row_rename": "Renombrar",
-  "sidebar_row_user_message_count": [
+  "sidebar_row_prompt_count": [
     {
       "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
       "match": {
-        "countPlural=one": "{countLabel} mensaje del usuario",
-        "countPlural=other": "{countLabel} mensajes del usuario",
-        "countPlural=many": "{countLabel} mensajes del usuario"
+        "countPlural=one": "{countLabel} prompt",
+        "countPlural=other": "{countLabel} prompts",
+        "countPlural=many": "{countLabel} prompts"
       }
     }
   ],
+  "sidebar_row_automated": "Ejecución automatizada",
   "sidebar_row_open_in_new_tab": "Abrir en una pestaña nueva",
   "sidebar_row_delete": "Eliminar",
   "sidebar_row_change_project": "Cambiar de proyecto…",
@@ -1683,10 +1706,8 @@
   "session_vitals_session": "Sesión",
   "session_vitals_repository": "Repositorio",
   "session_vitals_worktree": "Worktree",
-  "session_vitals_copy_repository": "Copiar repositorio",
-  "session_vitals_repository_copied": "Repositorio copiado",
-  "session_vitals_copy_worktree": "Copiar worktree",
-  "session_vitals_worktree_copied": "Worktree copiado",
+  "session_vitals_copy_repository": "Copiar repositorio: {value}",
+  "session_vitals_copy_worktree": "Copiar worktree: {value}",
   "session_vitals_pull_requests": "Pull requests",
   "session_vitals_open_pull_request": "Abrir {pr} en una pestaña nueva",
   "session_vitals_labels": "Etiquetas",
@@ -1733,6 +1754,8 @@
   "session_vitals_now": "ahora",
   "code_block_copy": "Copiar bloque de código",
   "code_block_copy_title": "Copiar código",
+  "common_copy_failed": "No se pudo copiar",
+  "common_copy_command": "Copiar comando: {command}",
   "common_copied": "¡Copiado!",
   "compact_boundary_show_full": "Mostrar resumen completo",
   "find_bar_no_results": "Sin resultados",
@@ -2069,7 +2092,7 @@
   "publish_creating_secret": "Creando Gist de GitHub secreto...",
   "publish_creating_public": "Creando Gist de GitHub público...",
   "publish_view_url": "Ver URL",
-  "publish_copy": "Copiar",
+  "publish_copy_url": "Copiar {label}: {url}",
   "publish_gist_url": "URL del Gist",
   "publish_open_in_browser": "Abrir en el navegador",
   "publish_close_btn": "Cerrar",
@@ -2079,7 +2102,7 @@
   "publish_failed": "Error al publicar",
   "resync_title": "Resincronización completa",
   "resync_close": "Cerrar el diálogo de resincronización",
-  "resync_confirm_text": "Vuelve a analizar todos los archivos de sesión desde cero. Las sesiones existentes se actualizarán en su lugar — no se elimina ningún dato. Úsalo después de actualizar o cuando las sesiones parezcan incorrectas.",
+  "resync_confirm_text": "Vuelve a analizar todos los archivos de sesión desde cero. Las sesiones existentes se actualizarán en su lugar. Úsalo después de actualizar o cuando las sesiones parezcan incorrectas.",
   "resync_cancel": "Cancelar",
   "resync_start": "Iniciar resincronización completa",
   "resync_syncing_progress": "Sincronizando {done} / {total} sesiones...",
@@ -2253,7 +2276,7 @@
   "settings_remote_security_warning": "Advertencia: las conexiones remotas usan HTTP sin cifrar. Usa un túnel seguro (Tailscale, un túnel SSH o un proxy inverso con TLS) para proteger tus datos en tránsito.",
   "settings_remote_auth_token": "Token de autenticación",
   "settings_remote_copied": "Copiado",
-  "settings_remote_copy": "Copiar",
+  "settings_remote_copy_token": "Copiar token de autenticación: {token}",
   "settings_remote_server": "Servidor",
   "settings_remote_listening_all": "Escuchando en todas las interfaces (puerto {port}). Conéctate usando la dirección IP o el nombre de host de tu equipo.",
   "settings_remote_remote_connection": "Conexión remota",
@@ -2453,11 +2476,10 @@
   "settings_tool_result_images_keep": "Conservar",
   "settings_tool_result_images_drop": "Descartar",
   "settings_tool_result_images_offload": "Almacenar aparte",
-  "settings_tool_result_images_hint": "Los resultados almacenados conservan la política con la que se escribieron, y volver a Conservar no puede restaurar las cargas útiles ya quitadas. En un archivo local en el que esta ventana pueda escribir, Mover a archivos pasa las imágenes almacenadas a archivos aparte.",
-  "settings_tool_result_images_restart_notice": "Las sesiones nuevas usan este ajuste después de reiniciar AgentsView.",
+  "settings_images_when_saving": "Al guardar",
+  "settings_images_stored": "Imágenes almacenadas",
+  "settings_tool_result_images_hint": "Los resultados almacenados conservan su política original. Volver a Conservar no restaura las imágenes eliminadas.",
   "settings_tool_images_title": "Imágenes de resultados de herramienta",
-  "settings_tool_images_description": "Imágenes incrustadas almacenadas dentro de los resultados de herramienta.",
-  "settings_search_keywords_tool_images": "imágenes resultados herramientas quitar limpieza cargas bytes almacenamiento images tool results strip cleanup payloads bytes storage archivo contenido retención marcadores tamaño archive content retention placeholders size mover migrar archivos compactar compactación recuperar espacio move migrate compact reclaim",
   "settings_image_cleanup_intro": "Mover lleva las imágenes PNG, JPEG, WebP y GIF almacenadas a archivos aparte y las mantiene visibles. Las imágenes incrustadas en otros formatos se quedan en sus resultados de herramienta. Quitar reemplaza las imágenes con marcadores de posición.",
   "settings_image_cleanup_project_label": "El proyecto contiene",
   "settings_image_cleanup_project_placeholder": "Todos los proyectos",
@@ -2769,7 +2791,6 @@
   "import_sync_status_update": "Actualización necesaria",
   "import_sync_stop": "Detener",
   "import_sync_terminal": "Terminal",
-  "import_sync_copy_command": "Copiar comando",
   "import_sync_setup_load": "Después, reinicia AgentsView, abre {url}, activa el Modo de desarrollador, elige Cargar descomprimida y selecciona la carpeta indicada.",
   "import_sync_open_chrome": "Abre Chrome con la extensión de AgentsView activada. Si ejecutaste la configuración después de iniciar AgentsView, reinicia AgentsView.",
   "import_sync_tab_note": "La sincronización abre una pestaña de {site} en segundo plano si no hay ninguna abierta. La pestaña permanece abierta después de la sincronización.",
@@ -3405,5 +3426,43 @@
   "import_chatgpt_project_name": "Nombre del proyecto (opcional)",
   "import_chatgpt_save_project": "Guardar proyecto",
   "import_chatgpt_projects_error": "Error de proyectos de ChatGPT",
-  "import_chatgpt_remove_project": "Quitar {name}"
+  "import_chatgpt_remove_project": "Quitar {name}",
+  "settings_privacy_storage_title": "Privacidad y almacenamiento",
+  "settings_privacy_storage_description": "Qué conserva AgentsView de tus sesiones y de qué proyectos las recopila.",
+  "settings_search_keywords_privacy_storage": "privacidad almacenamiento archivo contenido retención transcripciones uso resultados herramientas categorías proyectos carpetas recopilar limitar reiniciar imágenes limpieza marcadores tamaño mover archivos compactar espacio",
+  "settings_privacy_stored_title": "Contenido guardado",
+  "settings_privacy_content_label": "Contenido de la sesión",
+  "settings_privacy_content_full": "Completo",
+  "settings_privacy_content_transcripts": "Transcripciones",
+  "settings_privacy_content_usage": "Solo uso",
+  "settings_privacy_content_full_hint": "Guarda mensajes, razonamiento, llamadas a herramientas y sus resultados.",
+  "settings_privacy_content_transcripts_hint": "Guarda el texto de mensajes y razonamiento, incluida la salida de herramientas que un agente repite en un mensaje, y qué herramientas se usaron. Se omiten las entradas y los resultados estructurados de herramientas.",
+  "settings_privacy_content_usage_hint": "Guarda solo lo que necesitan los informes de tokens y costes.",
+  "settings_privacy_blocked_label": "Omitir resultados de",
+  "settings_privacy_blocked_tool": "Habilidades, web, planificación y algunas herramientas MCP",
+  "settings_privacy_blocked_other": "Todo lo demás, incluida la mayoría de herramientas MCP",
+  "settings_privacy_blocked_disabled_hint": "Este ajuste de contenido no guarda resultados estructurados de herramientas.",
+  "settings_privacy_blocked_full_hint": "Solo se excluyen resultados estructurados de herramientas; los agentes pueden repetir su texto.",
+  "settings_privacy_upload_hint": "Los archivos subidos se guardan tal como se envían, incluido el contenido excluido del archivo. La resincronización no los lee.",
+  "settings_privacy_projects_title": "Proyectos",
+  "settings_privacy_collect_label": "Recopilar de",
+  "settings_privacy_collect_all": "Todas las carpetas",
+  "settings_privacy_collect_chosen": "Carpetas elegidas",
+  "settings_privacy_collect_hint": "La sincronización local omite sesiones sin carpeta registrada. Las importaciones, subidas y envíos remotos no tienen este límite.",
+  "settings_privacy_folder_aria": "Carpeta {folder}",
+  "settings_privacy_folder_remove_aria": "Quitar {folder}",
+  "settings_privacy_folder_new_aria": "Carpeta para añadir",
+  "settings_privacy_folder_add": "Añadir",
+  "settings_privacy_folders_required": "Añade una carpeta o recopila de todas las carpetas.",
+  "settings_privacy_pending_title": "Cambios pendientes",
+  "settings_privacy_content_narrower": "Las sesiones guardadas conservan su contenido hasta que AgentsView las reescriba. La resincronización completa elimina para siempre lo que este ajuste excluye.",
+  "settings_privacy_content_usage_note": "La búsqueda puede seguir encontrando el texto guardado antes hasta que una sincronización reescriba la sesión.",
+  "settings_privacy_content_wider": "La resincronización completa restaura contenido solo en las sesiones que vuelve a leer de los archivos de origen.",
+  "settings_privacy_categories_added": "Los resultados guardados se mantienen hasta que una sincronización reescribe la sesión, algo que puede hacer una sincronización normal. La resincronización completa solo los elimina de las sesiones que vuelve a leer. Las sesiones que solo copia, como las que están fuera de las carpetas elegidas o sin archivos de origen, los conservan.",
+  "settings_privacy_categories_removed": "Se guardan los resultados nuevos. La resincronización completa restaura los anteriores solo en las sesiones que vuelve a leer de los archivos de origen.",
+  "settings_privacy_folders_changed": "Tras reiniciar, las sesiones locales se recopilan de las carpetas permitidas. Las sesiones locales guardadas fuera de ellas se conservan, pero dejan de actualizarse.",
+  "settings_privacy_save": "Guardar",
+  "settings_privacy_saving": "Guardando…",
+  "settings_privacy_discard": "Descartar",
+  "settings_privacy_restart_notice": "Los cambios guardados se aplican cuando AgentsView se reinicia."
 }

@@ -9,7 +9,128 @@ import {
   systemBoundarySubtype,
 } from "./messages.js";
 
-export type SegmentType = "text" | "thinking" | "tool" | "code" | "skill";
+export type SegmentType = "text" | "thinking" | "tool" | "code" | "skill" | "xml-fold";
+
+/**
+ * Harness instruction envelopes that T3 Code writes into user turns for
+ * Antigravity CLI, Copilot, Grok, and Muse sessions. They render folded and
+ * stay out of in-session find. Each list is one exact sequence T3 Code writes.
+ */
+const T3_HEAD = ["t3_code_instructions"];
+const T3_TAIL = ["runtime_info", "pull_request_linking"];
+const MUSE_HEAD = ["runtime_info", "pull_request_linking"];
+const USER_REQUEST_OPEN = "<user_request>";
+const USER_REQUEST_CLOSE = "</user_request>";
+
+/**
+ * Finds envelopes only in the layouts T3 Code writes:
+ *
+ * - Antigravity CLI, Copilot, and Grok: `<t3_code_instructions>` at the very
+ *   start, then `<user_request>`. Copilot and Grok end the message with
+ *   `<runtime_info>` and `<pull_request_linking>` after `</user_request>`.
+ * - Muse: `<runtime_info>` and `<pull_request_linking>` at the very start.
+ *   Everything after the last closing tag is ordinary text. Stored Muse turns
+ *   start the typed text on that same line, and T3 Code can add a feedback
+ *   line there, so no shape is required after it.
+ *
+ * The request ends at its first `</user_request>` at a line start. If a person
+ * typed that tag themselves, the rest no longer matches a layout and nothing
+ * folds. Markdown and markers inside the request are never scanned here.
+ */
+function foldedXmlMatches(text: string): Match[] {
+  const muse = envelopeRun(text, 0, MUSE_HEAD, "head");
+  if (muse) return muse;
+  const head = envelopeRun(text, 0, T3_HEAD, "head");
+  const lead = head?.at(-1);
+  if (!head || !lead) return [];
+  // T3 Code writes each request delimiter on its own line start, and the
+  // typed text on the line after the opener.
+  const requestStart = lead.end + leadingSpace(text, lead.end);
+  const bodyStart = requestStart + USER_REQUEST_OPEN.length;
+  if (
+    text[requestStart - 1] !== "\n" ||
+    !text.startsWith(USER_REQUEST_OPEN, requestStart) ||
+    !/^\r?\n/.test(text.slice(bodyStart, bodyStart + 2))
+  ) {
+    return [];
+  }
+  // After the request comes nothing (Antigravity CLI) or the full trailing
+  // pair (Copilot, Grok). Only the first line-start close may end the
+  // message, so a pasted turn followed by text never folds. A later close
+  // counts only when the exact trailing pair follows it, which lets a typed
+  // request quote `</user_request>` on its own line.
+  const closeLine = `\n${USER_REQUEST_CLOSE}`;
+  for (let at = text.indexOf(closeLine, bodyStart), first = true; at >= 0; first = false) {
+    const afterRequest = at + closeLine.length;
+    if (first && afterRequest + leadingSpace(text, afterRequest) === text.length) return head;
+    const tail = envelopeRun(text, afterRequest, T3_TAIL, "tail");
+    if (tail) return [...head, ...tail];
+    at = text.indexOf(closeLine, afterRequest);
+  }
+  return [];
+}
+
+const SPACE_RE = /\s*/y;
+
+/** Counts whitespace at `from` without copying the rest of a long message. */
+function leadingSpace(text: string, from: number): number {
+  SPACE_RE.lastIndex = from;
+  return SPACE_RE.exec(text)?.[0].length ?? 0;
+}
+
+/**
+ * Matches `tags` in order from `from`, with only whitespace between them, or
+ * returns null. A head starts exactly at `from`. A tail may start after
+ * whitespace and must reach the end of the text.
+ */
+function envelopeRun(
+  text: string,
+  from: number,
+  tags: string[],
+  position: "head" | "tail",
+): Match[] | null {
+  const matches: Match[] = [];
+  let pos = from;
+  for (const tag of tags) {
+    const start = pos + (position === "tail" || matches.length > 0 ? leadingSpace(text, pos) : 0);
+    const open = `<${tag}>`;
+    const close = `</${tag}>`;
+    if (!text.startsWith(open, start)) return null;
+    const bodyStart = start + open.length;
+    const closeAt = text.indexOf(close, bodyStart);
+    // A second opener inside the body means the run spans typed text.
+    const reopenAt = text.indexOf(open, bodyStart);
+    if (closeAt < 0 || (reopenAt >= 0 && reopenAt < closeAt)) return null;
+    pos = closeAt + close.length;
+    matches.push({
+      start,
+      end: pos,
+      segment: {
+        type: "xml-fold",
+        label: tag,
+        content: text
+          .slice(bodyStart, closeAt)
+          .replace(/^\r?\n/, "")
+          .replace(/\r?\n$/, ""),
+      },
+    });
+  }
+  return position === "tail" && pos + leadingSpace(text, pos) < text.length ? null : matches;
+}
+
+/** Parses the text between folded envelopes on its own, so no marker spans a fold. */
+function segmentsAroundFolds(text: string, folds: Match[], hasToolUse: boolean): ContentSegment[] {
+  const between = (gap: string) =>
+    gap.trim() ? parseContent(gap.replace(/^\s*\n/, ""), hasToolUse) : [];
+  const segments: ContentSegment[] = [];
+  let pos = 0;
+  for (const fold of folds) {
+    segments.push(...between(text.slice(pos, fold.start)), fold.segment);
+    pos = fold.end;
+  }
+  segments.push(...between(text.slice(pos)));
+  return segments;
+}
 
 export interface ContentSegment {
   type: SegmentType;
@@ -277,7 +398,7 @@ function extractMatches(text: string, parseTools = true): Match[] {
   // text (e.g. `` `[Thinking]` `` in prose).
   const codeSpans = scanInlineCodeSpans(text);
 
-  // Marked blocks first (explicit [/Thinking] delimiters)
+  // Marked blocks (explicit [/Thinking] delimiters)
   for (const m of text.matchAll(THINKING_MARKED_RE)) {
     if (insideInlineCode(m.index!, codeSpans)) continue;
     matches.push({
@@ -421,17 +542,25 @@ export function parseContent(
   hasToolUse = true,
   messageId?: number,
   contentLength?: number,
+  foldHarness = false,
 ): ContentSegment[] {
   if (!text) return [];
 
   const cacheKey =
     messageId !== undefined
-      ? `${hasToolUse ? "t" : "n"}:${messageId}:${contentLength ?? text.length}`
+      ? `${hasToolUse ? "t" : "n"}${foldHarness ? "f" : ""}:${messageId}:${contentLength ?? text.length}`
       : undefined;
 
   if (cacheKey) {
     const cached = segmentCache.get(cacheKey);
     if (cached) return cached;
+  }
+
+  const folds = foldHarness ? foldedXmlMatches(text) : [];
+  if (folds.length > 0) {
+    const segments = segmentsAroundFolds(text, folds, hasToolUse);
+    if (cacheKey) segmentCache.set(cacheKey, segments);
+    return segments;
   }
 
   const matches = extractMatches(text, hasToolUse);
@@ -447,6 +576,17 @@ export function parseContent(
 
   if (cacheKey) segmentCache.set(cacheKey, segments);
   return segments;
+}
+
+/** Parses a stored message, folding harness envelopes only in user turns. */
+export function parseMessageContent(msg: Message): ContentSegment[] {
+  return parseContent(
+    msg.content,
+    msg.has_tool_use,
+    msg.id,
+    msg.content_length,
+    msg.role === "user",
+  );
 }
 
 /** Attach structured tool_calls data to parsed segments.
@@ -570,16 +710,15 @@ export function hasVisibleSegments(msg: Message, isVisible: (type: BlockType) =>
   // than the user toggle its role would otherwise select.
   if (isSkillInvocationMessage(msg)) return isVisible("system");
   const role: "user" | "assistant" = msg.role === "user" ? "user" : "assistant";
-  const segs = enrichSegments(
-    parseContent(msg.content, msg.has_tool_use, msg.id, msg.content_length),
-    msg.tool_calls,
-  );
+  const segs = enrichSegments(parseMessageContent(msg), msg.tool_calls);
   // Empty messages (e.g. initial assistant streaming state) should
   // remain visible when their role is not filtered out.
   if (segs.length === 0) return isVisible(role);
   return segs.some((s) => {
     if (s.type === "text") return isVisible(role);
     if (s.type === "skill") return isVisible(role);
+    // Harness text belongs to its user turn, so it needs both filters on.
+    if (s.type === "xml-fold") return isVisible("system") && isVisible(role);
     return isVisible(s.type);
   });
 }

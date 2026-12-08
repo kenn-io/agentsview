@@ -548,3 +548,39 @@ func TestReconcileProviderHistoryOpenClawSQLiteEnforcesContentPolicies(t *testin
 		assert.Equal(t, "appended after offload", got.Candidate.Messages[1].Content)
 	})
 }
+
+func TestBlockedCategorySet(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name  string
+		input []string
+		check string
+		want  bool
+	}{
+		{"lowercase MCP", []string{"mcp"}, "MCP", true},
+		{"exact match", []string{"Read"}, "Read", true},
+		{"lowercase normalized", []string{"read"}, "Read", true},
+		{"uppercase normalized", []string{"GLOB"}, "Glob", true},
+		{"trimmed", []string{" Read "}, "Read", true},
+		{"empty entry skipped", []string{""}, "Read", false},
+		{"nil input", nil, "Read", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			m := ingest.BlockedCategorySet(tt.input)
+			got := m[tt.check]
+			assert.Equal(t, tt.want, got,
+				"blockedCategorySet(%v)[%q]", tt.input, tt.check)
+		})
+	}
+}
+
+func TestBlockedResultFilterMatchesMCPCase(t *testing.T) {
+	filter := ingest.BlockedResultFilter([]string{"mCp"})
+	filtered := filter([]db.Message{{ToolCalls: []db.ToolCall{{Category: "MCP", ResultContent: "example result"}}}})
+	require.Len(t, filtered, 1)
+	require.Len(t, filtered[0].ToolCalls, 1)
+	assert.Empty(t, filtered[0].ToolCalls[0].ResultContent)
+	assert.Equal(t, len("example result"), filtered[0].ToolCalls[0].ResultContentLength)
+}

@@ -3701,6 +3701,9 @@ func TestReadOnlySettingsAcceptDisplayPreferences(t *testing.T) {
 		{"zoom level", `{"zoom_level":125}`, http.StatusOK},
 		{"disabled agents", `{"disabled_agents":["codex"]}`, http.StatusNotImplemented},
 		{"tool result images", `{"tool_result_images":"drop"}`, http.StatusNotImplemented},
+		{"archive content", `{"archive_content":"usage"}`, http.StatusNotImplemented},
+		{"project folders", `{"sync_include_cwd_prefixes":[]}`, http.StatusNotImplemented},
+		{"blocked categories", `{"result_content_blocked_categories":[]}`, http.StatusNotImplemented},
 		{"require auth", `{"require_auth":true}`, http.StatusNotImplemented},
 		{"display mixed with ingestion", `{"chart_palette":"matplotlib","disabled_agents":["codex"]}`, http.StatusNotImplemented},
 	}
@@ -3932,6 +3935,49 @@ func TestSettingsRestartRequired(t *testing.T) {
 	check(true)
 	te.db.SetToolResultImages(config.ToolResultImagesKeep)
 	check(false)
+	initial := decode[map[string]any](t, te.get(t, "/api/v1/settings"))
+	restoreBody, err := json.Marshal(map[string]any{"archive_content": initial["archive_content"], "sync_include_cwd_prefixes": initial["sync_include_cwd_prefixes"], "result_content_blocked_categories": initial["result_content_blocked_categories"]})
+	require.NoError(t, err)
+	folder := filepath.Join(t.TempDir(), "project")
+	folderBody, err := json.Marshal(map[string]any{"sync_include_cwd_prefixes": []string{folder}})
+	require.NoError(t, err)
+	for _, body := range []string{`{"archive_content":"usage"}`, string(folderBody), `{"result_content_blocked_categories":["Bash"]}`} {
+		assertStatus(t, te.put(t, "/api/v1/settings", body), http.StatusOK)
+		check(true)
+		// Each case starts from the running defaults.
+		assertStatus(t, te.put(t, "/api/v1/settings", string(restoreBody)), http.StatusOK)
+		check(false)
+	}
+	type privacySettings struct {
+		ArchiveContent                 string   `json:"archive_content"`
+		SyncIncludeCwdPrefixes         []string `json:"sync_include_cwd_prefixes"`
+		ResultContentBlockedCategories []string `json:"result_content_blocked_categories"`
+	}
+	initialPrivacy := decode[privacySettings](t, te.get(t, "/api/v1/settings"))
+	assert.Equal(t, "full", initialPrivacy.ArchiveContent)
+	privacyFolder := filepath.Join(t.TempDir(), "project")
+	body, err := json.Marshal(map[string]any{"archive_content": "transcripts", "sync_include_cwd_prefixes": []string{privacyFolder}, "result_content_blocked_categories": []string{}})
+	require.NoError(t, err)
+	w := te.put(t, "/api/v1/settings", string(body))
+	assertStatus(t, w, http.StatusOK)
+	updated := decode[privacySettings](t, w)
+	assert.Equal(t, "transcripts", updated.ArchiveContent)
+	assert.Equal(t, []string{privacyFolder}, updated.SyncIncludeCwdPrefixes)
+	assert.Equal(t, []string{}, updated.ResultContentBlockedCategories)
+	assertStatus(t, te.put(t, "/api/v1/settings", `{"sync_include_cwd_prefixes":["relative"]}`), http.StatusBadRequest)
+	assertStatus(t, te.put(t, "/api/v1/settings", `{"sync_include_cwd_prefixes":[""]}`), http.StatusBadRequest)
+	t.Run("reordered project folders", func(t *testing.T) {
+		root := t.TempDir()
+		first, second := filepath.Join(root, "first"), filepath.Join(root, "second")
+		te := setup(t, func(cfg *config.Config) {
+			cfg.SyncIncludeCwdPrefixes = []string{first, second, first}
+		})
+		body, err := json.Marshal(map[string]any{"sync_include_cwd_prefixes": []string{second, first}})
+		require.NoError(t, err)
+		w := te.put(t, "/api/v1/settings", string(body))
+		assertStatus(t, w, http.StatusOK)
+		assert.Equal(t, false, decode[map[string]any](t, w)["restart_required"])
+	})
 }
 
 func TestSettingsInsightDefaultAgent(t *testing.T) {
@@ -6188,6 +6234,52 @@ func TestSettingsScanDirsAndIntervals(t *testing.T) {
 
 func TestSettingsScanDirsAndIntervalsRollback(t *testing.T) {
 	t.Parallel()
+	t.Run("privacy settings", func(t *testing.T) {
+		previousFolder, nextFolder := t.TempDir(), t.TempDir()
+		te := setupWithServerOpts(t, []server.Option{server.WithIngestionReloader(func(context.Context) (config.Config, error) {
+			return config.Config{}, errors.New("reload failed")
+		})}, func(cfg *config.Config) {
+			require.NoError(t, cfg.SaveSettings(map[string]any{
+				"archive_content":                   config.ArchiveContentFull,
+				"sync_include_cwd_prefixes":         []string{previousFolder},
+				"result_content_blocked_categories": []string{"Read"},
+				"tool_result_images":                config.ToolResultImagesDrop,
+			}))
+		})
+		body, err := json.Marshal(map[string]any{
+			"disabled_agents":                   []string{"gemini"},
+			"archive_content":                   "usage",
+			"sync_include_cwd_prefixes":         []string{nextFolder},
+			"result_content_blocked_categories": []string{"Bash"},
+			"tool_result_images":                "offload",
+		})
+		require.NoError(t, err)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/v1/settings", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		te.handler.ServeHTTP(w, req)
+		assertStatus(t, w, http.StatusInternalServerError)
+		saved, err := config.LoadReadOnlyAt(te.dataDir)
+		require.NoError(t, err)
+		assert.Equal(t, config.ArchiveContentFull, saved.ArchiveContent)
+		assert.Equal(t, []string{previousFolder}, saved.SyncIncludeCwdPrefixes)
+		assert.Equal(t, []string{"Read"}, saved.ResultContentBlockedCategories)
+		assert.Equal(t, config.ToolResultImagesDrop, saved.ToolResultImages)
+		w = httptest.NewRecorder()
+		te.handler.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/settings", nil))
+		assertStatus(t, w, http.StatusOK)
+		var response struct {
+			ArchiveContent                 string   `json:"archive_content"`
+			SyncIncludeCwdPrefixes         []string `json:"sync_include_cwd_prefixes"`
+			ResultContentBlockedCategories []string `json:"result_content_blocked_categories"`
+			ToolResultImages               string   `json:"tool_result_images"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
+		assert.Equal(t, "full", response.ArchiveContent)
+		assert.Equal(t, []string{previousFolder}, response.SyncIncludeCwdPrefixes)
+		assert.Equal(t, []string{"Read"}, response.ResultContentBlockedCategories)
+		assert.Equal(t, "drop", response.ToolResultImages)
+	})
 	for _, tc := range []struct {
 		name                             string
 		initial                          string

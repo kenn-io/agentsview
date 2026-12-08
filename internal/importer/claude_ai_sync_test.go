@@ -1097,3 +1097,133 @@ func TestSyncClaudeAIOrganizationAllowlist(t *testing.T) {
 		})
 	}
 }
+
+// A chat synced before tool blocks were parsed keeps its cached freshness,
+// so an ordinary Sync does not refetch it; after a Resync clears freshness,
+// the next Sync stores its tool calls.
+func TestSyncClaudeAIResyncAddsToolCalls(t *testing.T) {
+	const id = "claude-ai:22222222-2222-4222-8222-222222222222"
+	d := testDB(t)
+	withTools := strings.Replace(syncDetail,
+		`{"type":"text","text":"Chosen reply"}`,
+		`{"type":"text","text":"Chosen reply"},`+
+			`{"type":"tool_use","id":"cblk_one","name":"Bash","input":{"command":"ls"}},`+
+			`{"type":"tool_result","tool_use_id":"cblk_one","is_error":false,"content":[{"type":"text","text":"hello2.txt"}]}`,
+		1)
+	require.NotEqual(t, syncDetail, withTools)
+	detail := syncDetail
+	details := 0
+	fetch := syncOneFetch(t, syncSummary, func() (BrowserResponse, error) {
+		details++
+		return BrowserResponse{Status: 200, Body: []byte(detail)}, nil
+	})
+
+	_, err := syncClaudeAI(t.Context(), d, fetch, BrowserSyncOptions{}, nil)
+	require.NoError(t, err)
+	require.Equal(t, 1, details)
+
+	detail = withTools
+	_, err = syncClaudeAI(t.Context(), d, fetch, BrowserSyncOptions{}, nil)
+	require.NoError(t, err)
+	require.Equal(t, 1, details)
+	before, err := d.GetAllMessages(t.Context(), id)
+	require.NoError(t, err)
+	require.Len(t, before, 2)
+	require.Empty(t, before[1].ToolCalls)
+
+	require.NoError(t, d.ResetAllMtimes(t.Context()))
+	_, err = syncClaudeAI(t.Context(), d, fetch, BrowserSyncOptions{}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 2, details)
+	after, err := d.GetAllMessages(t.Context(), id)
+	require.NoError(t, err)
+	require.Len(t, after, 2)
+	assert.Equal(t, "Chosen reply\n\n[Bash]\n$ ls", after[1].Content)
+	require.Len(t, after[1].ToolCalls, 1)
+	assert.Equal(t, "hello2.txt", after[1].ToolCalls[0].ResultContent)
+}
+
+// A chat first synced while a call waited for its result stores that result
+// on a later fetch, even though the chat's text did not change.
+func TestSyncClaudeAIStoresLateToolResult(t *testing.T) {
+	const id = "claude-ai:22222222-2222-4222-8222-222222222222"
+	const call = `{"type":"text","text":"Chosen reply"},` +
+		`{"type":"tool_use","id":"cblk_one","name":"Bash","input":{"command":"ls"}}`
+	pending := strings.Replace(syncDetail, `{"type":"text","text":"Chosen reply"}`, call, 1)
+	done := strings.Replace(syncDetail, `{"type":"text","text":"Chosen reply"}`, call+
+		`,{"type":"tool_result","tool_use_id":"cblk_one","is_error":false,"content":[{"type":"text","text":"hello2.txt"}]}`, 1)
+	require.NotEqual(t, syncDetail, pending)
+	d := testDB(t)
+	detail := pending
+	fetch := syncOneFetch(t, syncSummary, func() (BrowserResponse, error) {
+		return BrowserResponse{Status: 200, Body: []byte(detail)}, nil
+	})
+	_, err := syncClaudeAI(t.Context(), d, fetch, BrowserSyncOptions{}, nil)
+	require.NoError(t, err)
+	before, err := d.GetAllMessages(t.Context(), id)
+	require.NoError(t, err)
+	require.Len(t, before, 2)
+	require.Len(t, before[1].ToolCalls, 1)
+	require.Empty(t, before[1].ToolCalls[0].ResultContent)
+
+	detail = done
+	require.NoError(t, d.ResetAllMtimes(t.Context()))
+	stats, err := syncClaudeAI(t.Context(), d, fetch, BrowserSyncOptions{}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 1, stats.Updated)
+	after, err := d.GetAllMessages(t.Context(), id)
+	require.NoError(t, err)
+	require.Len(t, after, 2)
+	assert.Equal(t, before[1].Content, after[1].Content)
+	require.Len(t, after[1].ToolCalls, 1)
+	assert.Equal(t, "hello2.txt", after[1].ToolCalls[0].ResultContent)
+}
+
+// Under the transcripts policy a result that gains output keeps only its new
+// length. The replace guard ignores lengths, so Sync must still write them,
+// and must not count the chat as failed on every Sync.
+func TestSyncClaudeAITranscriptsResultGainsOutput(t *testing.T) {
+	const id = "claude-ai:22222222-2222-4222-8222-222222222222"
+	withResult := func(output string) string {
+		return strings.Replace(syncDetail, `{"type":"text","text":"Chosen reply"}`,
+			`{"type":"text","text":"Chosen reply"},`+
+				`{"type":"tool_use","id":"cblk_one","name":"Bash","input":{"command":"ls"}},`+
+				`{"type":"tool_result","tool_use_id":"cblk_one","is_error":false,"content":[{"type":"text","text":"`+output+`"}]}`, 1)
+	}
+	d := testDB(t)
+	d.SetArchiveContent(config.ArchiveContentTranscripts)
+	detail := withResult("")
+	fetch := syncOneFetch(t, syncSummary, func() (BrowserResponse, error) {
+		return BrowserResponse{Status: 200, Body: []byte(detail)}, nil
+	})
+	stats, err := syncClaudeAI(t.Context(), d, fetch, BrowserSyncOptions{}, nil)
+	require.NoError(t, err)
+	require.Equal(t, 1, stats.Imported)
+	before, err := d.GetAllMessages(t.Context(), id)
+	require.NoError(t, err)
+	require.Len(t, before, 2)
+	require.Len(t, before[1].ToolCalls, 1)
+	require.Zero(t, before[1].ToolCalls[0].ResultContentLength)
+
+	detail = withResult("hello2.txt")
+	require.NoError(t, d.ResetAllMtimes(t.Context()))
+	stats, err = syncClaudeAI(t.Context(), d, fetch, BrowserSyncOptions{}, nil)
+	require.NoError(t, err)
+	assert.Zero(t, stats.Errors)
+	assert.Equal(t, 1, stats.Updated)
+	after, err := d.GetAllMessages(t.Context(), id)
+	require.NoError(t, err)
+	require.Len(t, after, 2)
+	require.Len(t, after[1].ToolCalls, 1)
+	call := after[1].ToolCalls[0]
+	assert.Empty(t, call.ResultContent)
+	assert.Equal(t, 10, call.ResultContentLength)
+	require.Len(t, call.ResultEvents, 1)
+	assert.Equal(t, 10, call.ResultEvents[0].ContentLength)
+
+	require.NoError(t, d.ResetAllMtimes(t.Context()))
+	stats, err = syncClaudeAI(t.Context(), d, fetch, BrowserSyncOptions{}, nil)
+	require.NoError(t, err)
+	assert.Zero(t, stats.Errors)
+	assert.Zero(t, stats.Updated)
+}

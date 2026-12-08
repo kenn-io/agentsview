@@ -169,7 +169,6 @@
   "command_palette_semantic_setup_local_link": "Server settings",
   "command_palette_semantic_setup_build_step": "2. Restart the daemon, then build the index. The CLI asks before the first download:",
   "command_palette_semantic_copy_config": "Copy config snippet",
-  "command_palette_semantic_copy_command": "Copy command",
   "command_palette_semantic_copied": "Copied!",
   "command_palette_semantic_copy_failed": "Couldn't copy. Select the command and copy it.",
   "command_palette_semantic_disabled_title": "Semantic search is disabled",
@@ -343,6 +342,27 @@
   "tool_call_group_copied_tool_calls": "Copied tool calls",
   "tool_call_group_copied": "Copied!",
   "tool_call_group_running_duration": "running {duration}+",
+  "tool_call_group_show_more": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "show {count} more call",
+        "countPlural=other": "show {count} more calls"
+      }
+    }
+  ],
+  "tool_call_group_show_all": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "show all {count} call",
+        "countPlural=other": "show all {count} calls"
+      }
+    }
+  ],
+  "tool_call_group_show_fewer": "show fewer",
   "parallel_group_label": "parallel",
   "parallel_group_call_count": [
     {
@@ -400,6 +420,8 @@
   "tool_block_image_open": "Show image at full size",
   "tool_block_image_close": "Close full-size image",
   "thinking_block_label": "Thinking",
+  "xml_fold_expand": "Expand <{tag}>",
+  "xml_fold_collapse": "Collapse <{tag}>",
   "compact_boundary_title": "Context window compacted at this point",
   "compact_boundary_label": "Context compacted",
   "transcript_empty_messages": [
@@ -486,16 +508,17 @@
   "sidebar_row_star_session": "Star session",
   "sidebar_row_unstar_session": "Unstar session",
   "sidebar_row_rename": "Rename",
-  "sidebar_row_user_message_count": [
+  "sidebar_row_prompt_count": [
     {
       "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
       "match": {
-        "countPlural=one": "{countLabel} user message",
-        "countPlural=other": "{countLabel} user messages"
+        "countPlural=one": "{countLabel} prompt",
+        "countPlural=other": "{countLabel} prompts"
       }
     }
   ],
+  "sidebar_row_automated": "Automated run",
   "sidebar_row_open_in_new_tab": "Open in new tab",
   "sidebar_row_delete": "Delete",
   "sidebar_row_change_project": "Change project…",
@@ -1679,10 +1702,8 @@
   "session_vitals_session": "Session",
   "session_vitals_repository": "Repository",
   "session_vitals_worktree": "Worktree",
-  "session_vitals_copy_repository": "Copy repository",
-  "session_vitals_repository_copied": "Repository copied",
-  "session_vitals_copy_worktree": "Copy worktree",
-  "session_vitals_worktree_copied": "Worktree copied",
+  "session_vitals_copy_repository": "Copy repository: {value}",
+  "session_vitals_copy_worktree": "Copy worktree: {value}",
   "session_vitals_pull_requests": "Pull requests",
   "session_vitals_open_pull_request": "Open {pr} in a new tab",
   "session_vitals_labels": "Labels",
@@ -1729,6 +1750,8 @@
   "session_vitals_now": "now",
   "code_block_copy": "Copy code block",
   "code_block_copy_title": "Copy code",
+  "common_copy_failed": "Couldn't copy",
+  "common_copy_command": "Copy command: {command}",
   "common_copied": "Copied!",
   "compact_boundary_show_full": "Show full summary",
   "find_bar_no_results": "No results",
@@ -2065,7 +2088,7 @@
   "publish_creating_secret": "Creating secret GitHub Gist...",
   "publish_creating_public": "Creating public GitHub Gist...",
   "publish_view_url": "View URL",
-  "publish_copy": "Copy",
+  "publish_copy_url": "Copy {label}: {url}",
   "publish_gist_url": "Gist URL",
   "publish_open_in_browser": "Open in Browser",
   "publish_close_btn": "Close",
@@ -2075,7 +2098,7 @@
   "publish_failed": "Publish failed",
   "resync_title": "Full Resync",
   "resync_close": "Close resync dialog",
-  "resync_confirm_text": "Re-parse all session files from scratch. Existing sessions will be updated in place — no data is deleted. Use this after upgrading or when sessions appear incorrect.",
+  "resync_confirm_text": "Re-parse all session files from scratch. Existing sessions will be updated in place. Use this after upgrading or when sessions appear incorrect.",
   "resync_cancel": "Cancel",
   "resync_start": "Start Full Resync",
   "resync_syncing_progress": "Syncing {done} / {total} sessions...",
@@ -2249,7 +2272,7 @@
   "settings_remote_security_warning": "Warning: Remote connections use unencrypted HTTP. Use a secure tunnel (Tailscale, SSH tunnel, or a reverse proxy with TLS) to protect your data in transit.",
   "settings_remote_auth_token": "Auth token",
   "settings_remote_copied": "Copied",
-  "settings_remote_copy": "Copy",
+  "settings_remote_copy_token": "Copy auth token: {token}",
   "settings_remote_server": "Server",
   "settings_remote_listening_all": "Listening on all interfaces (port {port}). Connect using your machine's IP address or hostname.",
   "settings_remote_remote_connection": "Remote connection",
@@ -2449,11 +2472,10 @@
   "settings_tool_result_images_keep": "Keep",
   "settings_tool_result_images_drop": "Drop",
   "settings_tool_result_images_offload": "Offload",
-  "settings_tool_result_images_hint": "Saved results keep the image setting they had when saved. Switching back to Keep won't restore images already removed. On a local archive this window can write to, Move to files puts stored images in separate files.",
-  "settings_tool_result_images_restart_notice": "New sessions use this setting after AgentsView restarts.",
+  "settings_images_when_saving": "When saving",
+  "settings_images_stored": "Stored images",
+  "settings_tool_result_images_hint": "Saved results keep their original image setting. Switching back to Keep won't restore removed images.",
   "settings_tool_images_title": "Tool-result images",
-  "settings_tool_images_description": "Inline images stored inside tool results.",
-  "settings_search_keywords_tool_images": "images tool results strip cleanup payloads bytes storage archive content retention placeholders size move migrate files compact compaction reclaim space",
   "settings_image_cleanup_intro": "Moving puts stored PNG, JPEG, WebP, and GIF images in separate files and keeps them viewable. Inline images in other formats stay in their tool results. Removing replaces images with placeholders.",
   "settings_image_cleanup_project_label": "Project contains",
   "settings_image_cleanup_project_placeholder": "All projects",
@@ -2751,7 +2773,6 @@
   "import_sync_status_update": "Update needed",
   "import_sync_stop": "Stop",
   "import_sync_terminal": "Terminal",
-  "import_sync_copy_command": "Copy command",
   "import_sync_setup_load": "Then restart AgentsView, open {url}, turn on Developer mode, choose Load unpacked, and select the folder it prints.",
   "import_sync_open_chrome": "Open Chrome with the AgentsView extension enabled. If you ran setup after starting AgentsView, restart AgentsView.",
   "import_sync_tab_note": "Sync opens a background {site} tab if none is open. The tab stays open after Sync.",
@@ -3379,5 +3400,43 @@
   "import_chatgpt_project_name": "Project name (optional)",
   "import_chatgpt_save_project": "Save Project",
   "import_chatgpt_projects_error": "ChatGPT Projects error",
-  "import_chatgpt_remove_project": "Remove {name}"
+  "import_chatgpt_remove_project": "Remove {name}",
+  "settings_privacy_storage_title": "Privacy & storage",
+  "settings_privacy_storage_description": "What AgentsView keeps from your sessions and which projects it collects.",
+  "settings_search_keywords_privacy_storage": "privacy storage archive content retention transcripts usage tool results categories never store projects folders collect include limit restart images strip cleanup payloads bytes placeholders size move migrate files compact compaction reclaim space",
+  "settings_privacy_stored_title": "Stored content",
+  "settings_privacy_content_label": "Session content",
+  "settings_privacy_content_full": "Full",
+  "settings_privacy_content_transcripts": "Transcripts",
+  "settings_privacy_content_usage": "Usage only",
+  "settings_privacy_content_full_hint": "Stores messages, reasoning, tool calls, and their results.",
+  "settings_privacy_content_transcripts_hint": "Stores message and reasoning text, including tool output an agent repeats in a message, and which tools ran. Structured tool inputs and results are left out.",
+  "settings_privacy_content_usage_hint": "Stores only what token and cost reports need.",
+  "settings_privacy_blocked_label": "Leave out results from",
+  "settings_privacy_blocked_tool": "Skills, web, planning, and some MCP tools",
+  "settings_privacy_blocked_other": "Everything else, including most MCP tools",
+  "settings_privacy_blocked_disabled_hint": "This content setting stores no structured tool results.",
+  "settings_privacy_blocked_full_hint": "Only structured tool results are excluded; agents may repeat their text.",
+  "settings_privacy_upload_hint": "Uploaded files stay stored as sent, including content excluded from the archive. Resync doesn't read them.",
+  "settings_privacy_projects_title": "Projects",
+  "settings_privacy_collect_label": "Collect from",
+  "settings_privacy_collect_all": "All folders",
+  "settings_privacy_collect_chosen": "Chosen folders",
+  "settings_privacy_collect_hint": "Local sync skips sessions with no recorded folder. Imports, uploads, and remote pushes aren't limited.",
+  "settings_privacy_folder_aria": "Folder {folder}",
+  "settings_privacy_folder_remove_aria": "Remove {folder}",
+  "settings_privacy_folder_new_aria": "Folder to add",
+  "settings_privacy_folder_add": "Add",
+  "settings_privacy_folders_required": "Add a folder, or collect from all folders.",
+  "settings_privacy_pending_title": "Pending changes",
+  "settings_privacy_content_narrower": "Stored sessions keep their content until AgentsView rewrites them. Full Resync removes what this setting excludes, for good.",
+  "settings_privacy_content_usage_note": "Search can still find previously stored text until a sync rewrites the session.",
+  "settings_privacy_content_wider": "Full Resync restores content only in sessions it reads again from source files.",
+  "settings_privacy_categories_added": "Stored results stay until a sync rewrites the session, which an ordinary sync can do. Full Resync removes them only from sessions it reads again. Sessions it only copies, such as ones outside your chosen folders or with missing source files, keep them.",
+  "settings_privacy_categories_removed": "New results are kept. Full Resync restores older ones only in sessions it reads again from source files.",
+  "settings_privacy_folders_changed": "After restart, local sessions are collected from allowed folders. Stored local sessions outside them stay but stop updating.",
+  "settings_privacy_save": "Save",
+  "settings_privacy_saving": "Saving…",
+  "settings_privacy_discard": "Discard",
+  "settings_privacy_restart_notice": "Saved changes apply after AgentsView restarts."
 }

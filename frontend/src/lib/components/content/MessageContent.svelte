@@ -2,7 +2,7 @@
   import type { Session } from "../../api/types.js";
 import type { DbMessage as Message } from "../../api/generated/index.js";
   import type { DbCallTiming as CallTiming, DbTurnTiming as TurnTiming } from "../../api/generated/index.js";
-  import { parseContent, parseSkillInvocation, enrichSegments } from "../../utils/content-parser.js";
+  import { parseMessageContent, parseSkillInvocation, enrichSegments } from "../../utils/content-parser.js";
   import { isSkillInvocationMessage } from "../../utils/messages.js";
   import { formatTimestamp, formatTokenUsage } from "../../utils/format.js";
   import { formatDuration } from "../../utils/duration.js";
@@ -23,6 +23,7 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
   import CodeBlock from "./CodeBlock.svelte";
   import MermaidBlock from "./MermaidBlock.svelte";
   import SkillBlock from "./SkillBlock.svelte";
+  import XmlFoldBlock from "./XmlFoldBlock.svelte";
   import { Button, CopyButton } from "@kenn-io/kit-ui";
   import { ui, type BlockType } from "../../stores/ui.svelte.js";
   import { pins } from "../../stores/pins.svelte.js";
@@ -57,10 +58,28 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
   }
   let copied = $state(false);
   let segments = $derived(enrichSegments(
-    skillSegments(message) ?? parseContent(message.content, message.has_tool_use, message.id, message.content_length),
+    skillSegments(message) ?? parseMessageContent(message),
     message.tool_calls,
   ));
   let attachedSkill = $derived(skillMessage ? parseSkillInvocation(skillMessage.content) : null);
+  /** Adjacent folded blocks, keyed by the index of the first, so a run of
+   * them reads as consecutive lines instead of spaced-out paragraphs. */
+  let foldRuns = $derived.by(() => {
+    const runs = new Map<number, typeof segments>();
+    let start = -1;
+    segments.forEach((segment, index) => {
+      if (segment.type !== "xml-fold") {
+        start = -1;
+        return;
+      }
+      if (start < 0) {
+        start = index;
+        runs.set(start, []);
+      }
+      runs.get(start)?.push(segment);
+    });
+    return runs;
+  });
   // Embedded subagents have their own ordinal namespace and are never searched here.
   let activeSearchOrdinal = $derived(isSubagentContext ? undefined : searchOrdinal);
   let hasSearchQuery = $derived(activeSearchOrdinal !== undefined && inSessionSearch.isActive);
@@ -270,7 +289,7 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
       </div>
     {/if}
     {#each segments as segment, segmentIndex}
-      {@const searchKey = activeSearchOrdinal === undefined || segment.type === "tool"
+      {@const searchKey = activeSearchOrdinal === undefined || segment.type === "tool" || segment.type === "xml-fold"
         ? undefined : blockKey(activeSearchOrdinal, segment.type, segmentIndex)}
       {#if segment.type === "thinking"}
         {#if blockVisible("thinking")}
@@ -278,6 +297,15 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
         {/if}
       {:else if segment.type === "tool"}
         <!-- Structured and legacy tool calls are rendered after prose. -->
+      {:else if segment.type === "xml-fold"}
+        {@const run = foldRuns.get(segmentIndex)}
+        {#if run && blockVisible("system") && showText}
+          <div class="xml-fold-run">
+            {#each run as fold, foldIndex (foldIndex)}
+              <XmlFoldBlock tag={fold.label ?? ""} content={fold.content} />
+            {/each}
+          </div>
+        {/if}
       {:else if segment.type === "code"}
         {@const codeLabel = segment.label?.trim().toLowerCase()}
         {@const language = segment.label?.trim() ?? ""}
@@ -402,7 +430,8 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
   }
   .turn-summary.slow { color: var(--slow-fg); background: var(--slow-bg); border-color: var(--slow-ring); padding: 1px 6px; }
   .turn-summary.running { color: var(--running-fg); background: var(--running-bg); border-color: var(--running-ring); padding: 1px 6px; animation: duration-pulse 1.6s ease-in-out infinite; }
-  .message:hover :global(.kit-copy-btn) { opacity: 1; }
+  .message:hover :global(.kit-copy-btn),
+  .message:hover :global(.message-link-btn) { opacity: 1; }
   .pin-btn {
     display: flex; align-items: center; justify-content: center; width: 26px; height: 26px;
     border: none; border-radius: var(--radius-sm, 4px); background: transparent;

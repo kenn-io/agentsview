@@ -107,7 +107,8 @@ var dataVersionScopes = map[int][]parser.AgentType{
 	209:                    {parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter},
 	210:                    {parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter},
 	211:                    {}, // The PR link index uses stored data; no source reparse.
-	212:                    {}, // Older writers cannot preserve Codex retry diagnostics; nothing to reparse.
+	212:                    {parser.AgentAntigravityCLI},
+	213:                    {}, // Older writers cannot preserve Codex retry diagnostics; nothing to reparse.
 }
 
 // dataVersionSessionScopes optionally narrows a scoped version to sessions
@@ -116,6 +117,7 @@ var dataVersionScopes = map[int][]parser.AgentType{
 // single-file sources; sources with other parser inputs stay eligible to reparse.
 var dataVersionSessionScopes = map[int]string{
 	209: transcriptContains("token_usage_record"),
+	212: "(id LIKE 'antigravity-cli:implicit-%' OR id LIKE '%~antigravity-cli:implicit-%') AND message_count = 0",
 }
 
 // dataVersionUsageOnlyScopes limits projection upgrades to usage-only archives.

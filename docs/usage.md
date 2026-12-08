@@ -638,11 +638,15 @@ grade badge, and a copyable **Session ID**. Click the ID to copy it to your
 clipboard for sharing or lookup, or click the grade badge to toggle the signal
 panel.
 
-The model badge shows the model used most often in assistant messages. For
-Claude Code and Codex, it also shows the recorded reasoning effort, such as
-`high`, when that value is the most common effort for the displayed model.
-Effort is a model setting rather than a measured token count. Upgrading resyncs
-existing sessions to populate it when the source files remain available.
+The model badge shows the model used most often in assistant messages. When
+[`[model_aliases]`](/docs/token-usage/#model-aliases) is configured, the header
+badge, off-model message chips, inline subagent badges, and session usage
+breakdown show the group name, while the **Resume** menu keeps the reported
+model name. For Claude Code and Codex, the badge also shows the recorded
+reasoning effort, such as `high`, when that value is the most common effort for
+the displayed model. Effort is a model setting rather than a measured token
+count. Upgrading resyncs existing sessions to populate it when the source files
+remain available.
 
 If a parser skipped malformed source lines, records larger than 64 MiB, or
 database rows it could not decode while still recovering the session, the header
@@ -704,7 +708,9 @@ your clipboard; a checkmark confirms the copy for 1.5 seconds.
 
 Inline `<teammate-message>` content and messages from teammate session ancestry
 carry a **Teammate** label, keeping peer-agent replies separate from user
-prompts and ordinary subagent output.
+prompts and ordinary subagent output. In Antigravity CLI subagent sessions,
+delegation messages appear as expandable **Message from another session** cards
+that you can search within the session and toggle with the System filter.
 
 Claude Code sessions also include a fork action in each message header when the
 local server can launch or return a command. Click it to start a new Claude run
@@ -811,15 +817,15 @@ so matches can be highlighted.
 Open the **View** menu in the session header to find the **Block Visibility**
 group, which toggles seven content categories:
 
-| Category          | What It Controls          |
-| ----------------- | ------------------------- |
-| User messages     | User messages             |
-| Assistant text    | Assistant responses       |
-| Thinking blocks   | Thinking/reasoning blocks |
-| Tool calls        | Tool call blocks          |
-| Code blocks       | Code blocks               |
-| System boundaries | System boundary cards     |
-| Hooks             | Hook output cards         |
+| Category          | What It Controls                                      |
+| ----------------- | ----------------------------------------------------- |
+| User messages     | User messages                                         |
+| Assistant text    | Assistant responses                                   |
+| Thinking blocks   | Thinking/reasoning blocks                             |
+| Tool calls        | Tool call blocks                                      |
+| Code blocks       | Code blocks                                           |
+| System boundaries | System boundary cards and folded T3 Code instructions |
+| Hooks             | Hook output cards                                     |
 
 Turning off **Code blocks** collapses each fenced block into an inline
 placeholder with its language and an **Expand** button. You can expand or
@@ -831,6 +837,16 @@ System boundary cards are the compact rows that mark a session continuation or
 resume, an interrupted request, a task notification, or stop hook feedback.
 Hiding **System boundaries** removes all of them without affecting the rest of
 the transcript.
+
+T3 Code writes its own agent instructions into user messages for Antigravity
+CLI, Copilot, Grok, and Muse sessions, wrapped in `<t3_code_instructions>`,
+`<runtime_info>`, and `<pull_request_linking>` elements. These blocks show
+folded, as `<t3_code_instructions ... />`. Click one to read its raw text
+between its opening and closing tags, and click the opening tag to fold it
+again. In-session search skips them. Turning off **System boundaries** hides
+them, and turning off **User messages** hides them with the rest of the turn.
+Only the exact layout T3 Code writes folds, so the same tags typed or pasted
+into a message stay ordinary text.
 
 All categories are visible by default. To restore them all at once, click **Show
 all** in the menu.
@@ -1425,8 +1441,9 @@ curl -F "file=@session.jsonl" \
   "http://127.0.0.1:8080/api/v1/sessions/upload?project=myapp"
 ```
 
-AgentsView stores uploaded files in `~/.agentsview/uploads/` and syncs them into
-the database.
+AgentsView stores each uploaded JSONL file as sent in `~/.agentsview/uploads/`,
+including any content your archive settings exclude. Resync doesn't read these
+files. Database rows follow the selected archive content policy.
 
 Replacing an existing session with fewer messages returns `409 Conflict` without
 changing the stored transcript. To allow an intentional shorter rewrite, add
@@ -1478,7 +1495,7 @@ into three groups:
 | Preferences | General            | Interface language (Azerbaijani, English, French, Japanese, Korean, Spanish, Simplified Chinese, or Traditional Chinese), browser-local **Link date ranges across pages** toggle, and default terminal emulator for [session resume](#session-resume-menu) |
 | Data        | Session providers  | Enable session providers, edit primary scan folders (or reset with **Use defaults**), inspect read-only environment or `session_sources` folders, and add alternate agent homes |
 | Data        | Sync               | Choose sync intervals **While open** and **When nobody is watching** without editing `config.toml` or restarting                                          |
-| Data        | Tool-result images | Choose whether future imports keep, drop, or offload tool-result images; preview and **Move to files**, **Remove** stored images, or run **Compact archive** to reclaim space |
+| Data        | Privacy & storage | Choose stored content, project folders, and blocked tool results; manage tool-result images and compact the archive |
 | Data        | Search by meaning  | Turn on local semantic search, inspect current build phase, progress, throughput, ETA, last result, and local generations                                 |
 | Connections | GitHub             | Personal access token for Gist publishing                                                                                                                 |
 | Connections | Remote access      | Remote connections toggle (`require_auth`), auth token, and connecting the frontend to another AgentsView server                                          |

@@ -418,7 +418,7 @@ func renderParseDiffSummary(w io.Writer, t sync.ParseDiffTotals) {
 	line("New on disk", t.NewOnDisk,
 		"(no stored row; sync would add them)")
 	line("Skipped", t.Skipped,
-		"(source not re-parsed: missing, remote, trashed, or not sampled)")
+		"(not compared: source missing or empty, remote, trashed, or not sampled)")
 	line("Raced", t.Raced,
 		"(source changed mid-run; inconclusive, not counted as drift)")
 	line("Incremental skew", t.IncrementalSkew,

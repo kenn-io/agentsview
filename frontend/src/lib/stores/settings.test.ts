@@ -55,9 +55,12 @@ beforeEach(async () => {
 });
 
 describe("SettingsStore.load mode handling", () => {
-  it("records read-only mode from the settings response", async () => {
+  it("loads read-only mode and privacy settings from the settings response", async () => {
     settingsService.getApiV1Settings.mockResolvedValue({
       agent_dirs: {},
+      archive_content: "usage",
+      result_content_blocked_categories: ["Bash"],
+      sync_include_cwd_prefixes: ["/work/a"],
       chart_palette: "agentsview",
       github_configured: false,
       host: "127.0.0.1",
@@ -70,6 +73,9 @@ describe("SettingsStore.load mode handling", () => {
     await settings.load();
 
     expect(settings.readOnly).toBe(true);
+    expect(settings.archiveContent).toBe("usage");
+    expect(settings.resultContentBlockedCategories).toEqual(["Bash"]);
+    expect(settings.syncIncludeCwdPrefixes).toEqual(["/work/a"]);
   });
 
   it("seeds the insight agent with the configured default", async () => {

@@ -844,7 +844,7 @@ func NewEngine(ctx context.Context,
 		lstat:                   os.Lstat,
 		baseProviderFactories:   providerFactories,
 		machine:                 cfg.Machine,
-		blockedResultCategories: blockedCategorySet(cfg.BlockedResultCategories),
+		blockedResultCategories: ingest.BlockedCategorySet(cfg.BlockedResultCategories),
 		stagedCodexMin:          stagedCodexMinBytes(cfg.StagedCodexParseMinBytes),
 		stagedCodexDir:          stagedCodexDir,
 		toolResultImages:        toolResultImages,
@@ -1482,25 +1482,6 @@ func IsVisualStudioCopilotSkipPath(path string) bool {
 	}
 	_, _, ok := parser.SplitVisualStudioCopilotVirtualPath(path)
 	return ok
-}
-
-// blockedCategorySet converts a slice of category names into a
-// set for O(1) lookup. Returns nil when the slice is empty.
-// Entries are trimmed and title-cased to match parser categories.
-func blockedCategorySet(cats []string) map[string]bool {
-	if len(cats) == 0 {
-		return nil
-	}
-	m := make(map[string]bool, len(cats))
-	for _, c := range cats {
-		c = strings.TrimSpace(c)
-		if c == "" {
-			continue
-		}
-		c = strings.ToUpper(c[:1]) + strings.ToLower(c[1:])
-		m[c] = true
-	}
-	return m
 }
 
 // LastSync returns the time of the last completed sync.
@@ -6529,6 +6510,7 @@ func mergeReconciliationSyncStats(dst *SyncStats, src SyncStats) {
 	dst.CwdUpdated += src.CwdUpdated
 	dst.TitlesUpdated += src.TitlesUpdated
 	dst.LinksUpdated += src.LinksUpdated
+	dst.placeholdersDeleted += src.placeholdersDeleted
 	dst.Aborted = dst.Aborted || src.Aborted
 	dst.mergeCauses(src)
 	mergeDeferredPathCounts(dst, src)
@@ -9245,7 +9227,7 @@ func (e *Engine) collectAndBatchWithOptions(
 			maybeLogProgress(i + 1)
 			continue
 		}
-		if len(r.excludedSessionIDs) > 0 || len(r.sourceMissingMembers) > 0 {
+		if len(r.excludedSessionIDs) > 0 || len(r.emptyPlaceholderSessionIDs) > 0 || len(r.sourceMissingMembers) > 0 {
 			e.markRetryUnsafeSkipSource(r.path)
 		}
 		for range r.providerFailureCount {
@@ -9417,6 +9399,24 @@ func (e *Engine) collectAndBatchWithOptions(
 				stats.parserExcludedIDs, excludedSessionIDs...,
 			)
 		}
+		deletedPlaceholders, err := e.deleteEmptyPlaceholderSessions(ctx,
+			r.processResult, sourceAllowsParserExclusions, reserved,
+		)
+		if err != nil {
+			log.Printf("delete empty-placeholder sessions: %v", err)
+			stats.RecordFailed()
+			e.noteSQLiteContainerResult(r.containerResultPath(), false)
+			r.releaseAll()
+			continue
+		}
+		if len(deletedPlaceholders) > 0 {
+			stats.parserExcludedIDs = append(
+				stats.parserExcludedIDs, deletedPlaceholders...,
+			)
+			if e.archiveStore == nil {
+				stats.placeholdersDeleted += len(deletedPlaceholders)
+			}
+		}
 		// Virtual members that vanished from a still-existing shared container
 		// are marked source-missing with their exact source ownership, matching
 		// the reconciliation audit, instead of being hidden or hard-deleted.
@@ -9457,7 +9457,9 @@ func (e *Engine) collectAndBatchWithOptions(
 				stats.RecordCwdUpdated(1)
 			}
 			if len(r.excludedSessionIDs) > 0 ||
-				len(r.sourceMissingMembers) > 0 {
+				len(deletedPlaceholders) > 0 ||
+				len(r.sourceMissingMembers) > 0 ||
+				(e.archiveStore != nil && len(r.emptyPlaceholderSessionIDs) > 0) {
 				recordFileOK(r)
 				stats.parserExcludedFiles++
 				if e.archiveStore != nil {
@@ -9466,6 +9468,8 @@ func (e *Engine) collectAndBatchWithOptions(
 					}
 					stats.rebuildExcludedSources[machineSessionSource{Machine: r.machine, Source: db.SessionSourcePath{Agent: string(r.agent), FilePath: r.path}}] = struct{}{}
 				}
+			} else if len(r.emptyPlaceholderSessionIDs) > 0 {
+				stats.RecordSkip()
 			}
 			if !e.cacheClaudeRowlessFreshness(ctx, r) &&
 				r.cacheSkip && !r.noCacheSkip {
@@ -10347,6 +10351,20 @@ func (e *Engine) stageProviderStatHash(
 	}
 }
 
+type emptyPlaceholderReader interface {
+	EmptyPlaceholderSessionIDs(ctx context.Context, ids []string) ([]string, error)
+}
+
+func (e *Engine) unreservedPrefixedIDs(ids []string, reserved map[string]bool) []string {
+	var out []string
+	for _, id := range e.applyIDPrefixToSessionIDs(ids) {
+		if !reserved[id] {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
 // deleteParserExcludedSessions deletes rows the current parser deliberately
 // excludes, without recording a permanent user deletion. The returned IDs are
 // safe to exclude from resync's orphan copy.
@@ -10358,18 +10376,37 @@ func (e *Engine) deleteParserExcludedSessions(ctx context.Context,
 		return nil, nil
 	}
 
-	var excluded []string
-	for _, id := range e.applyIDPrefixToSessionIDs(res.excludedSessionIDs) {
-		if !reserved[id] {
-			excluded = append(excluded, id)
-		}
-	}
+	excluded := e.unreservedPrefixedIDs(res.excludedSessionIDs, reserved)
 	if len(excluded) > 0 {
 		if _, err := e.db.DeleteParserExcludedSessions(ctx, excluded); err != nil {
 			return nil, err
 		}
 	}
 	return excluded, nil
+}
+
+// deleteEmptyPlaceholderSessions removes stored sessions only when they are
+// verified to be empty, uncurated placeholders. During a full rebuild, e.db is
+// the empty replacement archive, so eligibility is evaluated read-only against
+// e.archiveStore without mutating the original archive; returned IDs exclude
+// verified placeholders from orphan copying while keeping populated and curated
+// sessions intact.
+func (e *Engine) deleteEmptyPlaceholderSessions(ctx context.Context,
+	res processResult,
+	sourceAllowed bool, reserved map[string]bool,
+) ([]string, error) {
+	if !sourceAllowed {
+		return nil, nil
+	}
+	candidates := e.unreservedPrefixedIDs(res.emptyPlaceholderSessionIDs, reserved)
+	if e.archiveStore != nil {
+		reader, ok := e.archiveStore.(emptyPlaceholderReader)
+		if !ok {
+			return nil, nil
+		}
+		return reader.EmptyPlaceholderSessionIDs(ctx, candidates)
+	}
+	return e.db.DeleteEmptyPlaceholderSessions(ctx, candidates)
 }
 
 // skipSuppressesPresenceSweep reports whether a provider skip leaves the
@@ -13312,6 +13349,7 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 				SessionTotal:        prepared.SessionTotal,
 				ReplaceSessionTotal: true,
 				ToolResultImages:    &e.toolResultImages,
+				ResultsFiltered:     true,
 				IdentityObservation: identityObservationOrZero(
 					identityObservation, hasIdentityObservation,
 				),
@@ -14792,6 +14830,15 @@ func (e *Engine) processAndWriteSessionFile(
 			"delete parser-excluded sessions: %w", err,
 		)
 	}
+	deletedPlaceholders, err := e.deleteEmptyPlaceholderSessions(ctx,
+		res, sourceAllowsParserExclusions, reserved,
+	)
+	if err != nil {
+		return false, sessionsChanged, fmt.Errorf(
+			"delete empty-placeholder sessions: %w", err,
+		)
+	}
+	sessionsChanged = sessionsChanged || len(deletedPlaceholders) > 0
 	// A virtual member gone from a still-existing shared container is marked
 	// source-missing with its exact source ownership, mirroring
 	// collectAndBatch, so a single-session resync preserves the archive
@@ -14862,6 +14909,9 @@ func (e *Engine) processAndWriteSessionFile(
 	}
 
 	if len(res.results) == 0 {
+		if res.cacheSkip && !res.noCacheSkip && len(res.emptyPlaceholderSessionIDs) > 0 {
+			e.cacheSkip(res.skipCacheKey(path), res.mtime, res.sourceFingerprint)
+		}
 		return false, sessionsChanged, nil
 	}
 

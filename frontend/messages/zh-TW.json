@@ -166,7 +166,6 @@
   "command_palette_semantic_setup_local_link": "伺服器設定",
   "command_palette_semantic_setup_build_step": "2. 重新啟動守護程序，然後建立索引。CLI 會在首次下載前徵求許可：",
   "command_palette_semantic_copy_config": "複製設定片段",
-  "command_palette_semantic_copy_command": "複製指令",
   "command_palette_semantic_copied": "已複製！",
   "command_palette_semantic_copy_failed": "無法複製。請選取命令並複製。",
   "command_palette_semantic_disabled_title": "語意搜尋已停用",
@@ -334,6 +333,25 @@
   "tool_call_group_copied_tool_calls": "Tool calls 已複製",
   "tool_call_group_copied": "已複製！",
   "tool_call_group_running_duration": "執行中 {duration}+",
+  "tool_call_group_show_more": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=other": "再顯示 {count} 個呼叫"
+      }
+    }
+  ],
+  "tool_call_group_show_all": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=other": "顯示全部 {count} 個呼叫"
+      }
+    }
+  ],
+  "tool_call_group_show_fewer": "收起",
   "parallel_group_label": "並行",
   "parallel_group_call_count": [
     {
@@ -388,6 +406,8 @@
   "tool_block_image_open": "檢視原尺寸圖片",
   "tool_block_image_close": "關閉原尺寸圖片",
   "thinking_block_label": "思考",
+  "xml_fold_expand": "展開 <{tag}>",
+  "xml_fold_collapse": "摺疊 <{tag}>",
   "compact_boundary_title": "上下文窗口在此處被壓縮",
   "compact_boundary_label": "上下文已壓縮",
   "transcript_empty_messages": [
@@ -472,13 +492,14 @@
   "sidebar_row_star_session": "釘選對話",
   "sidebar_row_unstar_session": "取消釘選對話",
   "sidebar_row_rename": "重新命名",
-  "sidebar_row_user_message_count": [
+  "sidebar_row_prompt_count": [
     {
       "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
       "match": { "countPlural=other": "{countLabel} 則使用者訊息" }
     }
   ],
+  "sidebar_row_automated": "自動化執行",
   "sidebar_row_open_in_new_tab": "在新分頁開啟",
   "sidebar_row_delete": "刪除",
   "sidebar_row_change_project": "變更專案…",
@@ -1585,10 +1606,8 @@
   "session_vitals_session": "對話",
   "session_vitals_repository": "儲存庫",
   "session_vitals_worktree": "工作樹",
-  "session_vitals_copy_repository": "複製儲存庫",
-  "session_vitals_repository_copied": "已複製儲存庫",
-  "session_vitals_copy_worktree": "複製工作樹",
-  "session_vitals_worktree_copied": "已複製工作樹",
+  "session_vitals_copy_repository": "複製儲存庫: {value}",
+  "session_vitals_copy_worktree": "複製工作樹: {value}",
   "session_vitals_pull_requests": "拉取請求",
   "session_vitals_open_pull_request": "在新分頁中開啟 {pr}",
   "session_vitals_labels": "標籤",
@@ -1633,6 +1652,8 @@
   "session_vitals_now": "現在",
   "code_block_copy": "複製程式碼區塊",
   "code_block_copy_title": "複製程式碼",
+  "common_copy_failed": "無法複製",
+  "common_copy_command": "複製指令: {command}",
   "common_copied": "已複製！",
   "compact_boundary_show_full": "顯示完整摘要",
   "find_bar_no_results": "無結果",
@@ -1966,7 +1987,7 @@
   "publish_creating_secret": "正在建立私密 GitHub Gist...",
   "publish_creating_public": "正在建立公開 GitHub Gist...",
   "publish_view_url": "查看連結",
-  "publish_copy": "複製",
+  "publish_copy_url": "複製{label}: {url}",
   "publish_gist_url": "Gist 連結",
   "publish_open_in_browser": "在瀏覽器中開啟",
   "publish_close_btn": "關閉",
@@ -1976,7 +1997,7 @@
   "publish_failed": "發布失敗",
   "resync_title": "完整重新同步",
   "resync_close": "關閉重新同步對話框",
-  "resync_confirm_text": "從頭重新解析所有對話檔案。現有對話將就地更新 —— 不會刪除任何資料。在升級後或對話顯示異常時使用。",
+  "resync_confirm_text": "從頭重新解析所有對話檔案。現有對話將就地更新。在升級後或對話顯示異常時使用。",
   "resync_cancel": "取消",
   "resync_start": "開始完整重新同步",
   "resync_syncing_progress": "正在同步 {done} / {total} 個對話...",
@@ -2149,7 +2170,7 @@
   "settings_remote_security_warning": "警告：遠端連線使用未加密的 HTTP。請使用安全隧道（Tailscale、SSH 隧道或帶 TLS 的反向代理）以保護傳輸中的資料。",
   "settings_remote_auth_token": "認證 token",
   "settings_remote_copied": "已複製",
-  "settings_remote_copy": "複製",
+  "settings_remote_copy_token": "複製驗證權杖: {token}",
   "settings_remote_server": "伺服器",
   "settings_remote_listening_all": "正在所有網路介面上監聽（埠 {port}）。請使用本機 IP 地址或主機名連線。",
   "settings_remote_remote_connection": "遠端連線",
@@ -2350,11 +2371,10 @@
   "settings_tool_result_images_keep": "保留",
   "settings_tool_result_images_drop": "捨棄",
   "settings_tool_result_images_offload": "另存圖片",
-  "settings_tool_result_images_hint": "已儲存的結果維持寫入時的政策，改回「保留」也無法還原已刪除的資料。在此視窗可寫入的本機封存中，可使用「移到檔案」將已儲存的圖像移到個別檔案。",
-  "settings_tool_result_images_restart_notice": "重新啟動 AgentsView 後，新的對話將使用此設定。",
+  "settings_images_when_saving": "儲存時",
+  "settings_images_stored": "已儲存的圖像",
+  "settings_tool_result_images_hint": "已儲存的結果保留原本的圖像設定。改回保留也無法還原已刪除的圖像。",
   "settings_tool_images_title": "工具結果圖像",
-  "settings_tool_images_description": "儲存在工具結果中的內嵌圖像。",
-  "settings_search_keywords_tool_images": "圖像 工具結果 刪除 清理 有效載荷 位元組 儲存 封存 內容 圖片 影像 保留 佔位符 archive content images retention tool results placeholders storage 移動 遷移 檔案 壓縮 釋放 空間 move migrate compact",
   "settings_image_cleanup_intro": "移動會將已儲存的 PNG、JPEG、WebP 和 GIF 圖像放入個別檔案，仍可檢視。其他格式的內嵌圖像會保留在工具結果中。刪除則會以佔位符取代。",
   "settings_image_cleanup_project_label": "專案包含",
   "settings_image_cleanup_project_placeholder": "所有專案",
@@ -2652,7 +2672,6 @@
   "import_sync_status_update": "需要更新",
   "import_sync_stop": "停止",
   "import_sync_terminal": "終端機",
-  "import_sync_copy_command": "複製指令",
   "import_sync_setup_load": "接著重新啟動 AgentsView，開啟 {url}，啟用開發人員模式，選擇載入未封裝項目，再選取指令顯示的資料夾。",
   "import_sync_open_chrome": "開啟 Chrome 並啟用 AgentsView 擴充功能。如果你在啟動 AgentsView 之後執行了設定，請重新啟動 AgentsView。",
   "import_sync_tab_note": "如果沒有開啟 {site} 分頁，同步會在背景開啟一個。同步後，該分頁會保持開啟。",
@@ -3257,5 +3276,43 @@
   "import_chatgpt_project_name": "專案名稱（選填）",
   "import_chatgpt_save_project": "儲存專案",
   "import_chatgpt_projects_error": "ChatGPT 專案設定發生錯誤",
-  "import_chatgpt_remove_project": "移除 {name}"
+  "import_chatgpt_remove_project": "移除 {name}",
+  "settings_privacy_storage_title": "隱私與儲存",
+  "settings_privacy_storage_description": "AgentsView 從工作階段保留哪些內容，以及從哪些專案收集。",
+  "settings_search_keywords_privacy_storage": "隱私 儲存 封存 內容 保留 記錄 用量 工具結果 類別 專案 資料夾 收集 限制 重新啟動 圖片 清理 預留位置 大小 移動 檔案 壓縮 空間",
+  "settings_privacy_stored_title": "儲存的內容",
+  "settings_privacy_content_label": "工作階段內容",
+  "settings_privacy_content_full": "完整",
+  "settings_privacy_content_transcripts": "對話記錄",
+  "settings_privacy_content_usage": "僅用量",
+  "settings_privacy_content_full_hint": "儲存訊息、推理、工具呼叫及其結果。",
+  "settings_privacy_content_transcripts_hint": "儲存訊息和推理文字（包括代理在訊息中重複的工具輸出）以及執行過哪些工具，不儲存結構化的工具輸入和結果。",
+  "settings_privacy_content_usage_hint": "僅儲存權杖和費用報告所需的內容。",
+  "settings_privacy_blocked_label": "排除以下工具的結果",
+  "settings_privacy_blocked_tool": "技能、網頁、規劃和部分 MCP 工具",
+  "settings_privacy_blocked_other": "其他所有工具，包括大多數 MCP 工具",
+  "settings_privacy_blocked_disabled_hint": "此內容設定不儲存結構化的工具結果。",
+  "settings_privacy_blocked_full_hint": "僅排除結構化的工具結果；代理仍可能重複其中的文字。",
+  "settings_privacy_upload_hint": "上傳的檔案會原樣保存，包括從封存中排除的內容。重新同步不會讀取這些檔案。",
+  "settings_privacy_projects_title": "專案",
+  "settings_privacy_collect_label": "收集範圍",
+  "settings_privacy_collect_all": "所有資料夾",
+  "settings_privacy_collect_chosen": "選定的資料夾",
+  "settings_privacy_collect_hint": "本機同步會略過沒有記錄資料夾的工作階段。匯入、上傳和遠端推送不受此限制。",
+  "settings_privacy_folder_aria": "資料夾 {folder}",
+  "settings_privacy_folder_remove_aria": "移除 {folder}",
+  "settings_privacy_folder_new_aria": "要新增的資料夾",
+  "settings_privacy_folder_add": "新增",
+  "settings_privacy_folders_required": "請新增一個資料夾，或從所有資料夾收集。",
+  "settings_privacy_pending_title": "待儲存的變更",
+  "settings_privacy_content_narrower": "已儲存的工作階段會保留其內容，直到 AgentsView 重寫它們。完整重新同步會永久刪除此設定排除的內容。",
+  "settings_privacy_content_usage_note": "在同步重寫該工作階段之前，搜尋仍可能找到先前儲存的文字。",
+  "settings_privacy_content_wider": "完整重新同步只會在從來源檔案重新讀取的工作階段中還原內容。",
+  "settings_privacy_categories_added": "已儲存的結果會保留，直到同步重寫該工作階段；一般同步也可能重寫工作階段。完整重新同步只會從重新讀取的工作階段中移除這些結果。僅被複製的工作階段（例如所選資料夾之外或缺少來源檔案的工作階段）會繼續保留這些結果。",
+  "settings_privacy_categories_removed": "新結果會被保留。完整重新同步只會在從來源檔案重新讀取的工作階段中還原較早的結果。",
+  "settings_privacy_folders_changed": "重新啟動後，本機工作階段會從允許的資料夾收集。其他資料夾中已儲存的本機工作階段會保留，但不再更新。",
+  "settings_privacy_save": "儲存",
+  "settings_privacy_saving": "正在儲存…",
+  "settings_privacy_discard": "捨棄",
+  "settings_privacy_restart_notice": "儲存的變更會在 AgentsView 重新啟動後生效。"
 }

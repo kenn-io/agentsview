@@ -92,14 +92,14 @@ Declare it in `dataVersionScopes` in `internal/db/data_version_scope.go`:
 - To reparse only some sessions, add a SQL condition over stored rows to
   `dataVersionSessionScopes`. Add a regression test proving sessions outside
   the condition cannot change.
-- Use `transcriptContains(text)` only when the text must appear in the
-  session's own transcript file. Sources the scanner cannot cover remain
-  eligible for reparse. Codex transcripts naming a parent remain eligible
-  because their output can depend on the parent file. Codex sessions also stay
-  eligible when title or run-label sidecars exist. Use a provider-wide scope
-  when a bump changes titles or labels, including labels derived from source
-  paths. The text matches raw bytes: use plain ASCII without JSON escape
-  characters, and test encoded forms the provider may write.
+- Use `transcriptContains(text)` only when the text must appear in the session's
+  own transcript file. Sources the scanner cannot cover remain eligible for
+  reparse. Codex transcripts naming a parent remain eligible because their
+  output can depend on the parent file. Codex sessions also stay eligible when
+  title or run-label sidecars exist. Use a provider-wide scope when a bump
+  changes titles or labels, including labels derived from source paths. The
+  text matches raw bytes: use plain ASCII without JSON escape characters, and
+  test encoded forms the provider may write.
 - Declare only versions from 131. Released binaries treated earlier versions as
   full rebuilds, and their retry rows cannot be told apart from complete rows.
   `TestValidateDataVersionScopes` enforces these limits.
@@ -251,7 +251,7 @@ rebuilds; ordinary archives keep their parser version unchanged. Data version
 whose image-text index they cannot maintain.
 
 Data version 208 requires no source reparse; it keeps older binaries from
-writing archives with pushed sessions they cannot preserve. Data version 212
+writing archives with pushed sessions they cannot preserve. Data version 213
 also requires no source reparse; it keeps older binaries from rebuilding
 archives without preserving Codex retry diagnostics.
 
@@ -572,10 +572,10 @@ and WAL, and read them with SQLite `mode=ro`, not `immutable`. Log changes do
 not rediscover rollouts or schedule replica pushes. With a workspace allowlist,
 only the archived root session (`codex:<thread>`) supplies the thread's working
 directory. Until that root is archived, the warning stays in the source and its
-log page pins the cursor. Later log pages still save events for admitted threads.
-Fallback polling retries a failed store even without a new DB or WAL change.
-Writes commit event keys and cursor advances together. If the cursor row has
-aged out or the source was replaced, replay the retained window using those
+log page pins the cursor. Later log pages still save events for admitted
+threads. Fallback polling retries a failed store even without a new DB or WAL
+change. Writes commit event keys and cursor advances together. If the cursor row
+has aged out or the source was replaced, replay the retained window using those
 keys to avoid duplicates. The archive keeps already collected rows when the
 source deletes them and copies those rows through archive rebuilds. Permanent
 session exclusions remove them and prevent later reimport. Restricted-content
@@ -1501,22 +1501,22 @@ cannot filter by column; `detail='column'` measured nearly three times larger.
 
 Candidate selection and body checks share one snapshot; each indexed branch
 looks up at most 16,385 IDs in a temporary table. The index only narrows
-candidates. A search intersects the listed IDs for the
-pattern's sequences, up to 32 of them. Substring search uses `LIKE` to check
-each row. Regex search intersects index lists for required literals and filters
-every source with NUL-safe `instr`; Go's regex engine decides the final match.
-The filter folds case only for case-insensitive literals. Alternation branches
-keep scanning when no literal outside them is required. The tokenizer folds case
-for every script while `LIKE` and `lower()` fold only ASCII, so the index
-returns a superset and results stay identical to a scan. Patterns shorter than
-three characters and single-session searches keep the scan. Message and thinking
-branches also scan when their index lists more than a quarter of the messages in
-the scope's sessions. A capped count of the listed IDs makes that choice; it
-stops as soon as the share is passed. Single-word substring search also indexes
-tool input, call result, and result-event text in separate contentless-delete
-trigram tables. It caps each table's global candidate count at a quarter of the
-source rows in scope, then scans if the count exceeds that share. Each field is
-judged separately. Regex search continues to scan tool text.
+candidates. A search intersects the listed IDs for the pattern's sequences, up
+to 32 of them. Substring search uses `LIKE` to check each row. Regex search
+intersects index lists for required literals and filters every source with
+NUL-safe `instr`; Go's regex engine decides the final match. The filter folds
+case only for case-insensitive literals. Alternation branches keep scanning when
+no literal outside them is required. The tokenizer folds case for every script
+while `LIKE` and `lower()` fold only ASCII, so the index returns a superset and
+results stay identical to a scan. Patterns shorter than three characters and
+single-session searches keep the scan. Message and thinking branches also scan
+when their index lists more than a quarter of the messages in the scope's
+sessions. A capped count of the listed IDs makes that choice; it stops as soon
+as the share is passed. Single-word substring search also indexes tool input,
+call result, and result-event text in separate contentless-delete trigram
+tables. It caps each table's global candidate count at a quarter of the source
+rows in scope, then scans if the count exceeds that share. Each field is judged
+separately. Regex search continues to scan tool text.
 
 Substring, word, and regex search read the scope's sessions in batches, newest
 first in the result order, and stop after the batch that fills the page and its

@@ -100,8 +100,10 @@ function completedResult(): VectorBuildStatus["last_result"] {
 
 describe("SemanticSetupHelp", () => {
   const writeText = vi.fn();
+  let clipboardDescriptor: PropertyDescriptor | undefined;
 
   beforeEach(() => {
+    clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, "clipboard");
     vi.useFakeTimers();
     // The one-auto-retry-per-build ledger is module-level, so isolate it.
     __resetResolvedBuildIds();
@@ -110,11 +112,16 @@ describe("SemanticSetupHelp", () => {
     embeddingsService.postApiV1EmbeddingsSetup.mockReset();
     writeText.mockReset();
     writeText.mockResolvedValue(undefined);
-    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
   });
 
   afterEach(() => {
     vi.useRealTimers();
+    if (clipboardDescriptor) Object.defineProperty(navigator, "clipboard", clipboardDescriptor);
+    else Reflect.deleteProperty(navigator, "clipboard");
     vi.restoreAllMocks();
     document.body.innerHTML = "";
   });
@@ -182,10 +189,13 @@ describe("SemanticSetupHelp", () => {
     configCopy.click();
     await settle();
     expect(writeText).toHaveBeenCalledWith("[vector]\nenabled = true");
-    const commandCopy = screen.getByRole("button", { name: "Copy command" });
+    const commandCopy = screen.getByRole("button", {
+      name: "Copy command: agentsview index embeddings build",
+    });
     await fireEvent.keyDown(commandCopy, { key: "Enter" });
     await settle();
     expect(writeText).toHaveBeenCalledWith("agentsview index embeddings build");
+    expect(text()).toContain("Copied!");
 
     unmount(component);
   });
@@ -203,13 +213,13 @@ describe("SemanticSetupHelp", () => {
     const { component } = mountHelp();
     try {
       await settle();
-      screen.getByRole("button", { name: "Copy command" }).click();
+      screen
+        .getByRole("button", { name: "Copy command: agentsview index embeddings build" })
+        .click();
       await settle();
       expect(writeText).toHaveBeenCalledWith("agentsview index embeddings build");
-      expect(screen.getByRole("status").textContent).toBe(
-        "Couldn't copy. Select the command and copy it.",
-      );
-      expect(screen.queryByRole("button", { name: "Copied" })).toBeNull();
+      expect(screen.getByRole("status").textContent).toBe("Couldn't copy");
+      expect(text()).not.toContain("Copied!");
     } finally {
       unmount(component);
       if (originalExecCommand) Object.defineProperty(document, "execCommand", originalExecCommand);

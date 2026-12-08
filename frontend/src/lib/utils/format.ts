@@ -18,6 +18,20 @@ export function formatCount(value: number): string {
   return kitFormatCount(value, getLocale());
 }
 
+const fullCountFormats = new Map<string, Intl.NumberFormat>();
+
+/** A count written out in full with the app language's digit grouping
+ * ("1,284"), for small inline counts where the exact number matters. */
+export function formatFullCount(value: number): string {
+  const locale = getLocale();
+  let format = fullCountFormats.get(locale);
+  if (!format) {
+    format = new Intl.NumberFormat(locale, { maximumFractionDigits: 0 });
+    fullCountFormats.set(locale, format);
+  }
+  return format.format(value);
+}
+
 const MINUTE = 60;
 const HOUR = 3600;
 const DAY = 86400;

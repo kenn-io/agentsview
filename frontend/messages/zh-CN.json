@@ -166,7 +166,6 @@
   "command_palette_semantic_setup_local_link": "服务器设置",
   "command_palette_semantic_setup_build_step": "2. 重启守护进程，然后构建索引。CLI 会在首次下载前征求许可：",
   "command_palette_semantic_copy_config": "复制配置片段",
-  "command_palette_semantic_copy_command": "复制命令",
   "command_palette_semantic_copied": "已复制！",
   "command_palette_semantic_copy_failed": "无法复制。请选中命令并复制。",
   "command_palette_semantic_disabled_title": "语义搜索已禁用",
@@ -334,6 +333,25 @@
   "tool_call_group_copied_tool_calls": "Tool calls 已复制",
   "tool_call_group_copied": "已复制！",
   "tool_call_group_running_duration": "运行中 {duration}+",
+  "tool_call_group_show_more": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=other": "再显示 {count} 个调用"
+      }
+    }
+  ],
+  "tool_call_group_show_all": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=other": "显示全部 {count} 个调用"
+      }
+    }
+  ],
+  "tool_call_group_show_fewer": "收起",
   "parallel_group_label": "并行",
   "parallel_group_call_count": [
     {
@@ -388,6 +406,8 @@
   "tool_block_image_open": "查看原尺寸图片",
   "tool_block_image_close": "关闭原尺寸图片",
   "thinking_block_label": "思考",
+  "xml_fold_expand": "展开 <{tag}>",
+  "xml_fold_collapse": "折叠 <{tag}>",
   "compact_boundary_title": "上下文窗口在此处被压缩",
   "compact_boundary_label": "上下文已压缩",
   "transcript_empty_messages": [
@@ -472,13 +492,14 @@
   "sidebar_row_star_session": "固定会话",
   "sidebar_row_unstar_session": "取消固定会话",
   "sidebar_row_rename": "重命名",
-  "sidebar_row_user_message_count": [
+  "sidebar_row_prompt_count": [
     {
       "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
       "match": { "countPlural=other": "{countLabel} 条用户消息" }
     }
   ],
+  "sidebar_row_automated": "自动化运行",
   "sidebar_row_open_in_new_tab": "在新标签页打开",
   "sidebar_row_delete": "删除",
   "sidebar_row_change_project": "更改项目…",
@@ -1585,10 +1606,8 @@
   "session_vitals_session": "会话",
   "session_vitals_repository": "存储库",
   "session_vitals_worktree": "工作树",
-  "session_vitals_copy_repository": "复制存储库",
-  "session_vitals_repository_copied": "已复制存储库",
-  "session_vitals_copy_worktree": "复制工作树",
-  "session_vitals_worktree_copied": "已复制工作树",
+  "session_vitals_copy_repository": "复制存储库: {value}",
+  "session_vitals_copy_worktree": "复制工作树: {value}",
   "session_vitals_pull_requests": "拉取请求",
   "session_vitals_open_pull_request": "在新标签页中打开 {pr}",
   "session_vitals_labels": "标签",
@@ -1633,6 +1652,8 @@
   "session_vitals_now": "现在",
   "code_block_copy": "复制代码块",
   "code_block_copy_title": "复制代码",
+  "common_copy_failed": "无法复制",
+  "common_copy_command": "复制命令: {command}",
   "common_copied": "已复制！",
   "compact_boundary_show_full": "显示完整摘要",
   "find_bar_no_results": "无结果",
@@ -1966,7 +1987,7 @@
   "publish_creating_secret": "正在创建私密 GitHub Gist...",
   "publish_creating_public": "正在创建公开 GitHub Gist...",
   "publish_view_url": "查看链接",
-  "publish_copy": "复制",
+  "publish_copy_url": "复制{label}: {url}",
   "publish_gist_url": "Gist 链接",
   "publish_open_in_browser": "在浏览器中打开",
   "publish_close_btn": "关闭",
@@ -1976,7 +1997,7 @@
   "publish_failed": "发布失败",
   "resync_title": "完整重新同步",
   "resync_close": "关闭重新同步对话框",
-  "resync_confirm_text": "从头重新解析所有会话文件。现有会话将就地更新 —— 不会删除任何数据。在升级后或会话显示异常时使用。",
+  "resync_confirm_text": "从头重新解析所有会话文件。现有会话将就地更新。在升级后或会话显示异常时使用。",
   "resync_cancel": "取消",
   "resync_start": "开始完整重新同步",
   "resync_syncing_progress": "正在同步 {done} / {total} 个会话...",
@@ -2149,7 +2170,7 @@
   "settings_remote_security_warning": "警告：远程连接使用未加密的 HTTP。请使用安全隧道（Tailscale、SSH 隧道或带 TLS 的反向代理）以保护传输中的数据。",
   "settings_remote_auth_token": "鉴权令牌",
   "settings_remote_copied": "已复制",
-  "settings_remote_copy": "复制",
+  "settings_remote_copy_token": "复制身份验证令牌: {token}",
   "settings_remote_server": "服务器",
   "settings_remote_listening_all": "正在所有网络接口上监听（端口 {port}）。请使用本机 IP 地址或主机名连接。",
   "settings_remote_remote_connection": "远程连接",
@@ -2350,11 +2371,10 @@
   "settings_tool_result_images_keep": "保留",
   "settings_tool_result_images_drop": "丢弃",
   "settings_tool_result_images_offload": "单独存储",
-  "settings_tool_result_images_hint": "已存储的结果保持写入时的策略，改回「保留」也无法恢复已删除的数据。在此窗口可写入的本地存档中，可使用「移到文件」将已存储的图像移到单独的文件。",
-  "settings_tool_result_images_restart_notice": "重启 AgentsView 后，新会话将使用此设置。",
+  "settings_images_when_saving": "保存时",
+  "settings_images_stored": "已存储的图像",
+  "settings_tool_result_images_hint": "已存储的结果保留原来的图像设置。改回保留也无法恢复已删除的图像。",
   "settings_tool_images_title": "工具结果图像",
-  "settings_tool_images_description": "存储在工具结果中的内联图像。",
-  "settings_search_keywords_tool_images": "图像 工具结果 删除 清理 载荷 字节 存储 归档 内容 图片 保留 占位符 archive content images retention tool results placeholders storage 移动 迁移 文件 压缩 释放 空间 move migrate compact",
   "settings_image_cleanup_intro": "移动会将已存储的 PNG、JPEG、WebP 和 GIF 图像放入单独的文件，仍可查看。其他格式的内联图像保留在工具结果中。删除则会用占位符替换。",
   "settings_image_cleanup_project_label": "项目包含",
   "settings_image_cleanup_project_placeholder": "所有项目",
@@ -2649,7 +2669,6 @@
   "import_sync_status_update": "需要更新",
   "import_sync_stop": "停止",
   "import_sync_terminal": "终端",
-  "import_sync_copy_command": "复制命令",
   "import_sync_setup_load": "然后重启 AgentsView，打开 {url}，开启开发者模式，选择加载已解压的扩展程序，再选择命令显示的文件夹。",
   "import_sync_open_chrome": "打开 Chrome 并启用 AgentsView 扩展程序。如果你在启动 AgentsView 之后运行了设置，请重启 AgentsView。",
   "import_sync_tab_note": "如果没有打开 {site} 标签页，同步会在后台打开一个。同步后，该标签页会保持打开。",
@@ -3254,5 +3273,43 @@
   "import_chatgpt_project_name": "项目名称（选填）",
   "import_chatgpt_save_project": "保存项目",
   "import_chatgpt_projects_error": "ChatGPT 项目配置出错",
-  "import_chatgpt_remove_project": "移除 {name}"
+  "import_chatgpt_remove_project": "移除 {name}",
+  "settings_privacy_storage_title": "隐私与存储",
+  "settings_privacy_storage_description": "AgentsView 从会话中保留哪些内容，以及从哪些项目收集。",
+  "settings_search_keywords_privacy_storage": "隐私 存储 归档 内容 保留 记录 用量 工具结果 类别 项目 文件夹 收集 限制 重启 图片 清理 占位符 大小 移动 文件 压缩 空间",
+  "settings_privacy_stored_title": "存储的内容",
+  "settings_privacy_content_label": "会话内容",
+  "settings_privacy_content_full": "完整",
+  "settings_privacy_content_transcripts": "对话记录",
+  "settings_privacy_content_usage": "仅用量",
+  "settings_privacy_content_full_hint": "存储消息、推理、工具调用及其结果。",
+  "settings_privacy_content_transcripts_hint": "存储消息和推理文本（包括智能体在消息中重复的工具输出）以及运行过哪些工具，不存储结构化的工具输入和结果。",
+  "settings_privacy_content_usage_hint": "仅存储令牌和费用报告所需的内容。",
+  "settings_privacy_blocked_label": "排除以下工具的结果",
+  "settings_privacy_blocked_tool": "技能、网页、规划和部分 MCP 工具",
+  "settings_privacy_blocked_other": "其他所有工具，包括大多数 MCP 工具",
+  "settings_privacy_blocked_disabled_hint": "此内容设置不存储结构化的工具结果。",
+  "settings_privacy_blocked_full_hint": "仅排除结构化的工具结果；智能体仍可能重复其中的文本。",
+  "settings_privacy_upload_hint": "上传的文件会按原样保存，包括从归档中排除的内容。重新同步不会读取这些文件。",
+  "settings_privacy_projects_title": "项目",
+  "settings_privacy_collect_label": "收集范围",
+  "settings_privacy_collect_all": "所有文件夹",
+  "settings_privacy_collect_chosen": "选定的文件夹",
+  "settings_privacy_collect_hint": "本地同步会跳过没有记录文件夹的会话。导入、上传和远程推送不受此限制。",
+  "settings_privacy_folder_aria": "文件夹 {folder}",
+  "settings_privacy_folder_remove_aria": "移除 {folder}",
+  "settings_privacy_folder_new_aria": "要添加的文件夹",
+  "settings_privacy_folder_add": "添加",
+  "settings_privacy_folders_required": "请添加一个文件夹，或从所有文件夹收集。",
+  "settings_privacy_pending_title": "待保存的更改",
+  "settings_privacy_content_narrower": "已存储的会话会保留其内容，直到 AgentsView 重写它们。完整重新同步会永久删除此设置排除的内容。",
+  "settings_privacy_content_usage_note": "在同步重写该会话之前，搜索仍可能找到之前存储的文本。",
+  "settings_privacy_content_wider": "完整重新同步只会在从源文件重新读取的会话中恢复内容。",
+  "settings_privacy_categories_added": "已存储的结果会保留，直到同步重写该会话；普通同步也可能重写会话。完整重新同步只会从重新读取的会话中移除这些结果。仅被复制的会话（例如所选文件夹之外或缺少源文件的会话）会继续保留这些结果。",
+  "settings_privacy_categories_removed": "新结果会被保留。完整重新同步只会在从源文件重新读取的会话中恢复较早的结果。",
+  "settings_privacy_folders_changed": "重启后，本机会话从允许的文件夹中收集。其他文件夹中已存储的本机会话会保留，但不再更新。",
+  "settings_privacy_save": "保存",
+  "settings_privacy_saving": "正在保存…",
+  "settings_privacy_discard": "放弃",
+  "settings_privacy_restart_notice": "保存的更改将在 AgentsView 重启后生效。"
 }

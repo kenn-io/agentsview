@@ -88,7 +88,7 @@
     type DisplayItem,
   } from "./lib/utils/display-items.js";
   import {
-    parseContent,
+    parseMessageContent,
     enrichSegments,
   } from "./lib/utils/content-parser.js";
 
@@ -236,12 +236,7 @@
         );
         if (msg && !thinkingVisible) {
           const segs = enrichSegments(
-            parseContent(
-              msg.content,
-              msg.has_tool_use,
-              msg.id,
-              msg.content_length,
-            ),
+            parseMessageContent(msg),
             msg.tool_calls,
           );
           const hasThinkingSegment = segs.some(

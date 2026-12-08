@@ -1,7 +1,7 @@
 /** Collect the searchable text blocks rendered by one transcript message. */
 import type { DbMessage as Message, DbToolCall as ToolCall } from "../api/generated/index.js";
 import { LRUCache } from "../utils/cache.js";
-import { enrichSegments, parseContent } from "../utils/content-parser.js";
+import { enrichSegments, parseMessageContent } from "../utils/content-parser.js";
 import { renderMarkdown, type MarkdownRenderOptions } from "../utils/markdown.js";
 import { delegationSubtype, isSystemMessage } from "../utils/messages.js";
 import { displayToolResult } from "../utils/toolDisplay.js";
@@ -77,10 +77,7 @@ export function collectSearchBlocks(
     return blocks;
   }
   if (isSystemMessage(message)) return blocks;
-  const segments = enrichSegments(
-    parseContent(message.content, message.has_tool_use, message.id, message.content_length),
-    message.tool_calls,
-  );
+  const segments = enrichSegments(parseMessageContent(message), message.tool_calls);
   const add = (kind: SearchBlockKind, index: number | string, text: string, label?: string) => {
     if (!text) return;
     blocks.push({
@@ -92,7 +89,7 @@ export function collectSearchBlocks(
     });
   };
   segments.forEach((segment, index) => {
-    if (segment.type === "tool") return;
+    if (segment.type === "tool" || segment.type === "xml-fold") return;
     const text =
       segment.type === "text" || segment.type === "skill"
         ? renderedText(segment.content, options)

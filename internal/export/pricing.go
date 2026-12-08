@@ -575,9 +575,11 @@ func (r *PricingResolver) resolveFlat(
 		pricedModel = reportedModel
 	}
 	flatLookup := r.Lookup(pricedModel)
-	if !flatLookup.OK {
+	if !flatLookup.OK || (flatLookup.Rates.Source != PricingRowSourceCustom && flatLookup.Pattern != pricedModel) {
 		if target := pricingpkg.FixedCanonicalModel(pricingpkg.DisplayNameModelID(pricedModel)); target != "" {
-			flatLookup = r.Lookup(target)
+			if targetLookup := r.Lookup(target); targetLookup.OK {
+				flatLookup = targetLookup
+			}
 		}
 	}
 	return pricedModel, flatLookup,
@@ -631,9 +633,9 @@ type genAICandidate struct {
 	priced   string
 }
 
-// genAICandidates is a fixed array (five aliases, two candidates each) to stay off the heap.
+// genAICandidates is a fixed array (six aliases, two candidates each) to stay off the heap.
 type genAICandidates struct {
-	items [10]genAICandidate
+	items [12]genAICandidate
 	count int
 }
 
@@ -645,7 +647,7 @@ func genAICandidatesFor(
 		lookup string
 		priced string
 	}
-	var aliasStorage [5]modelAlias
+	var aliasStorage [6]modelAlias
 	models := append(aliasStorage[:0],
 		modelAlias{lookup: reportedModel, priced: reportedModel})
 	if canonicalModel != "" && canonicalModel != reportedModel {
@@ -674,9 +676,18 @@ func genAICandidatesFor(
 			priced: pricedModel,
 		})
 	}
+	fixedTarget := pricingpkg.FixedCanonicalModel(displaySlug)
+	if fixedTarget != "" && fixedTarget != pricedModel &&
+		fixedTarget != reportedModel && fixedTarget != canonicalModel &&
+		fixedTarget != baseModel && fixedTarget != displaySlug {
+		models = append(models, modelAlias{
+			lookup: fixedTarget,
+			priced: pricedModel,
+		})
+	}
 	if fallbackModel != "" && fallbackModel != reportedModel &&
 		fallbackModel != canonicalModel && fallbackModel != baseModel &&
-		fallbackModel != displaySlug {
+		fallbackModel != displaySlug && fallbackModel != fixedTarget {
 		models = append(models, modelAlias{
 			lookup: fallbackModel,
 			priced: pricedModel,

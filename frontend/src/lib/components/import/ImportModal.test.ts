@@ -98,18 +98,29 @@ it("disables Sync while checking, then shows the live connection", async () => {
 
 it("shows setup instructions when disconnected", async () => {
   chromeStatus.mockResolvedValue({ connected: false });
-  render(ImportModal, props());
-  await waitFor(() => expect(screen.getByText("Not connected")).toBeTruthy());
-  expect(syncButton().disabled).toBe(true);
-  expect(
-    screen.getByText(
-      "Open Chrome with the AgentsView extension enabled. If you ran setup after starting AgentsView, restart AgentsView.",
-    ),
-  ).toBeTruthy();
-  expect(screen.getByText("Terminal")).toBeTruthy();
-  expect(screen.getByText("agentsview source chrome setup")).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Copy command" })).toBeTruthy();
-  expect(screen.getByText(m.import_sync_setup_load({ url: "chrome://extensions" }))).toBeTruthy();
+  const clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  try {
+    render(ImportModal, props());
+    await waitFor(() => expect(screen.getByText("Not connected")).toBeTruthy());
+    expect(syncButton().disabled).toBe(true);
+    expect(
+      screen.getByText(
+        "Open Chrome with the AgentsView extension enabled. If you ran setup after starting AgentsView, restart AgentsView.",
+      ),
+    ).toBeTruthy();
+    expect(screen.getByText("Terminal")).toBeTruthy();
+    const command = screen.getByRole("button", {
+      name: "Copy command: agentsview source chrome setup",
+    });
+    expect(screen.getByText(m.import_sync_setup_load({ url: "chrome://extensions" }))).toBeTruthy();
+    await fireEvent.click(command);
+    expect(writeText).toHaveBeenCalledWith("agentsview source chrome setup");
+  } finally {
+    if (clipboardDescriptor) Object.defineProperty(navigator, "clipboard", clipboardDescriptor);
+    else Reflect.deleteProperty(navigator, "clipboard");
+  }
 });
 
 it("syncs ChatGPT through Chrome above the ZIP upload and opens ChatGPT sign-in after auth failure", async () => {
@@ -156,7 +167,9 @@ it("uses Chrome for ChatGPT in the desktop app and polls its status", async () =
   expect(screen.getByText("Chrome")).toBeTruthy();
   expect(screen.queryByText("Account")).toBeNull();
   expect(screen.queryByText(m.import_claude_desktop_note())).toBeNull();
-  expect(screen.getByText("agentsview source chrome setup")).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: "Copy command: agentsview source chrome setup" }),
+  ).toBeTruthy();
   expect(syncButton().disabled).toBe(true);
   chromeStatus.mockResolvedValue(ready);
   await fireEvent.focus(window);
@@ -392,7 +405,9 @@ it.each(["browser_sync_auth_required", "chrome_host_update_required"])(
       await fireEvent.focus(window);
       await tick();
       expect(screen.getByText("Restart AgentsView if you upgraded it.")).toBeTruthy();
-      expect(screen.getByText("agentsview source chrome setup")).toBeTruthy();
+      expect(
+        screen.getByRole("button", { name: "Copy command: agentsview source chrome setup" }),
+      ).toBeTruthy();
     }
     expect(syncButton().disabled).toBe(false);
     await clickSync();

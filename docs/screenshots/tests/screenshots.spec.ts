@@ -1704,12 +1704,12 @@ test.describe('Settings', () => {
     await openSettings(page);
     // The ingest policy heads the Tool-result images section; capture just
     // its row so the image cleanup below stays out of this shot.
-    const section = await openSettingsPanel(page, 'Tool-result images');
+    const section = await openSettingsPanel(page, 'Privacy & storage');
     const policy = section.locator('.archive-content-settings');
     const offload = policy.getByRole('radio', { name: 'Offload', exact: true });
     await offload.click();
     await expect(offload).toHaveAttribute('aria-checked', 'true');
-    await expect(policy.getByRole('status')).toContainText('Restart');
+    await expect(section.getByRole('status')).toContainText('Saved changes apply after AgentsView restarts.');
     await snapEl(policy, 'settings-archive-content');
   });
 
@@ -1746,7 +1746,7 @@ test.describe('Settings', () => {
       },
     }));
     await openSettings(page);
-    const section = await openSettingsPanel(page, 'Tool-result images');
+    const section = await openSettingsPanel(page, 'Privacy & storage');
     await section.getByRole('button', { name: 'Preview', exact: true }).click();
     await expect(section).toContainText('5 image payloads');
     await expect(section.getByRole('button', { name: 'Remove image payloads' })).toBeVisible();

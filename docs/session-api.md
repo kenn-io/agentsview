@@ -995,6 +995,8 @@ filters and exempts child sessions from the one-shot exclusion.
 | `--context`           | `context`              | int — N messages of context before/after each match (max 10)                                                                                                                      |
 | `--in`                | `in`                   | Comma-separated: `messages,thinking,tool_input,tool_result` (default all); `thinking` requires SQLite, PostgreSQL, or ClickHouse substring/regex                                                                                                                          |
 | `--exclude-system`    | `exclude_system`       | Drop system messages from the scan                                                                                                                                                |
+| `--failed`            | `failed_only`          | Match only tool results recorded with status `errored` (substring and regex modes only; excludes status-less results and image text)                                              |
+| `--tool`              | `tool`                 | Match only tool inputs and results for calls with this exact tool name (substring and regex modes only)                                                                           |
 | `--reveal`            | `reveal`               | Show full secret values (localhost-only; warning to stderr)                                                                                                                       |
 | `--project`           | `project`              | string                                                                                                                                                                            |
 | `--exclude-project`   | `exclude_project`      | string                                                                                                                                                                            |
@@ -1017,7 +1019,11 @@ filters and exempts child sessions from the one-shot exclusion.
 You cannot combine `--regex`, `--fts`, `--semantic`, and `--hybrid`. `--fts`
 is the fastest mode on large archives, though it searches message bodies only.
 Substring (the default) and regex modes also scan `tool_calls.input_json`,
-`tool_calls.result_content`, and `tool_result_events` rows. `--semantic` and
+`tool_calls.result_content`, and `tool_result_events` rows. `--failed`
+(`failed_only`) and `--tool` (`tool`) work on SQLite, PostgreSQL, and
+ClickHouse in substring and regex modes only; passing them with other modes or
+incompatible `--in` sources returns HTTP 400, and remote `--server` queries
+require API version 55 or later. `--semantic` and
 `--hybrid` require an embedding index and return a single ranked page (passing
 `--cursor` is rejected); see [Semantic Search](/docs/semantic-search/) for
 setup, scoring, and limitations.
@@ -1250,6 +1256,7 @@ agentsview session usage <id> [--format json] [--own-only] [--no-sync] [--wait]
 | `breakdown_count`       | Number of deduplicated per-step usage rows across all included sessions; always populated                                                                                                                                                        |
 | `subagent_count`        | Number of subagent descendant sessions folded in; omitted when zero, so own-session results are byte-identical to before                                                                                                                         |
 | `breakdown`             | Per-step usage rows ordered by timestamp across all included sessions (the queried session wins ties); when a reported session total exists, row costs are estimated allocations that sum to it; CLI JSON always includes them (added in 0.37.1) |
+| `model_aliases`         | REST only (API version 53+); omitted when `[model_aliases]` is empty. Maps reported model names to configured display groups for the web UI while `models` and `breakdown` keep the reported names                                             |
 | `recorded_cost`         | Present with the breakdown when at least one row carries a cost the agent recorded itself. `recorded` sums those figures, `computed` is AgentsView's cost for the same rows, `difference` is `computed` minus `recorded`, and `rows`, `fallback_rows` (rows priced by the agent's figure because the catalog has no rate) and `unpriced_rows` count them. The human output shows it as an `Agent cost:` line |
 | `session_total`         | Present when the agent recorded a total for the whole session (Claude Code `cost-state`). `source`, `subagent_scope` (`included`, `excluded`, or omitted when unknown), `cost`, `incomplete` when the agent could not price every model, and per-model `models` token counts and costs. It overlaps the usage rows, so it is never part of `cost` or the token totals; compare it with a result that includes subagents when `subagent_scope` is `included`. The human output shows it as an `Agent total:` line |
 | `server_running`        | `true` when the report came from an already-running daemon                                                                                                                                                                                       |
