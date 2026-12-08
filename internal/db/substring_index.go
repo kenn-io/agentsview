@@ -532,14 +532,10 @@ func rebuildSubstringIndex(ctx context.Context, w *writerHandle) error {
 	return tx.Commit()
 }
 
-type substringQuerier interface {
-	QueryRowContext(context.Context, string, ...any) *sql.Row
-}
-
 // hasSubstringIndex reports whether both index tables exist and load on this
 // connection. Archives that a writable open has not upgraded yet, and bulk
 // imports that dropped the index, fall back to scanning bodies.
-func (db *DB) hasSubstringIndex(ctx context.Context, q substringQuerier) bool {
+func (db *DB) hasSubstringIndex(ctx context.Context, q recallQueryRower) bool {
 	var message, thinking sql.NullInt64
 	err := q.QueryRowContext(ctx,
 		"SELECT (SELECT 1 FROM message_trigram_fts LIMIT 1), (SELECT 1 FROM thinking_trigram_fts LIMIT 1)").Scan(&message, &thinking)
@@ -760,7 +756,7 @@ func candidateFilter(table, temp, alias, query string, n, limit int64) substring
 }
 
 // Grow the candidate and scoped row counts together beyond the cache limit.
-func (db *DB) toolSubstringIndexSelective(ctx context.Context, q substringQuerier, field toolSubstringField, query, scope string, scopeArgs []any, listed, cacheLimit int64) (bool, error) {
+func (db *DB) toolSubstringIndexSelective(ctx context.Context, q recallQueryRower, field toolSubstringField, query, scope string, scopeArgs []any, listed, cacheLimit int64) (bool, error) {
 	limit := cacheLimit + 1
 	for {
 		if listed < 0 {
@@ -792,7 +788,7 @@ func (db *DB) toolSubstringIndexSelective(ctx context.Context, q substringQuerie
 
 // substringScopeMessages sums message_count over the sessions that from,
 // a FROM clause with its WHERE, selects.
-func (db *DB) substringScopeMessages(ctx context.Context, q substringQuerier, from string, args []any) (int64, error) {
+func (db *DB) substringScopeMessages(ctx context.Context, q recallQueryRower, from string, args []any) (int64, error) {
 	var scopeMessages int64
 	if err := q.QueryRowContext(ctx,
 		`SELECT COALESCE(SUM(message_count), 0) FROM `+from, args...,
@@ -806,7 +802,7 @@ func (db *DB) substringScopeMessages(ctx context.Context, q substringQuerier, fr
 // substringIndexMaxShare share of scopeRows for query. The capped count stops
 // as soon as it passes that share.
 func (db *DB) substringIndexSelective(
-	ctx context.Context, q substringQuerier, table, query string, scopeRows int64,
+	ctx context.Context, q recallQueryRower, table, query string, scopeRows int64,
 ) (bool, error) {
 	limit := scopeRows / substringIndexMaxShare
 	var listed int64

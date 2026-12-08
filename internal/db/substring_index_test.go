@@ -9,6 +9,7 @@ import (
 	"math/rand/v2"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -1514,7 +1515,7 @@ func TestSubstringCandidatesShareSearchSnapshot(t *testing.T) {
 
 func TestToolSubstringCandidateCapMatchesScan(t *testing.T) {
 	for _, count := range []int{0, 3, 4, 5} {
-		t.Run(fmt.Sprint(count), func(t *testing.T) {
+		t.Run(strconv.Itoa(count), func(t *testing.T) {
 			d := testDB(t)
 			ctx := t.Context()
 			seedSearchSession(t, d, "tools", "proj", [][2]string{{"assistant", "running"}})
