@@ -439,9 +439,9 @@ func (s *Server) applyIngestionSettings(
 	return nil
 }
 
-// ingestionRollbackLocked returns the settings patch that restores the
-// current provider selection for the provider keys patch changes, or nil when
-// patch changes none. Callers hold s.mu.
+// ingestionRollbackLocked returns a patch restoring changed provider, interval,
+// privacy, and friction settings when a provider or interval change needs a
+// reload, or nil otherwise. Callers hold s.mu.
 func (s *Server) ingestionRollbackLocked(patch map[string]any) map[string]any {
 	rollback := make(map[string]any)
 	if _, ok := patch["disabled_agents"]; ok {
