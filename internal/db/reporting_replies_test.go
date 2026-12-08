@@ -911,405 +911,211 @@ func repositoryTouchRefsWithRoot(t *testing.T, d *DB, observations ...export.Pro
 	return refs
 }
 
+func seedTouchSession(t *testing.T, d *DB, id, agent, project, cwd string, snap export.ProjectIdentityObservation, turns [][]export.ProjectReference) {
+	t.Helper()
+	ctx := t.Context()
+	insertSession(t, d, id, project, func(s *Session) {
+		s.Agent, s.Machine, s.Cwd = agent, "local", cwd
+		s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:05:00Z")
+	})
+	snap.SessionID, snap.Machine = id, "local"
+	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, snap))
+	msgs := make([]Message, 0, len(turns)*2)
+	for i, touches := range turns {
+		uOrd, aOrd := i*2, i*2+1
+		uTS := fmt.Sprintf("2026-07-28T12:%02d:00Z", uOrd)
+		aTS := fmt.Sprintf("2026-07-28T12:%02d:00Z", aOrd)
+		msgs = append(msgs, Message{SessionID: id, Ordinal: uOrd, Role: "user", Timestamp: uTS})
+		m := Message{
+			SessionID: id, Ordinal: aOrd, Role: "assistant", Timestamp: aTS,
+			Model: "model-a", TokenUsage: jsontext.Value(fmt.Sprintf(`{"output_tokens":%d}`, (i+1)*10)),
+		}
+		if len(touches) > 0 {
+			m.ToolCalls = []ToolCall{{ToolUseID: fmt.Sprintf("t%d", i), ToolName: "Read", RepositoryTouches: touches}}
+		}
+		msgs = append(msgs, m)
+	}
+	require.NoError(t, d.ReplaceSessionMessages(ctx, id, msgs))
+}
+
 func TestReportingRenamedRemoteReconcilesSessionReplies(t *testing.T) {
 	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
 	baseOpts := ReportingExportOptions{
-		Date:          date,
-		Now:           date.Add(24 * time.Hour),
-		SchemaVersion: export.ReportingTouchSchemaVersion,
-		ByMachine:     true,
+		Date: date, Now: date.Add(24 * time.Hour),
+		SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true,
+	}
+	obs := func(project, root, repo, remote string, rel export.WorktreeRelationship, recorded bool) export.ProjectIdentityObservation {
+		return export.ProjectIdentityObservation{
+			Project: project, Machine: "local", RootPath: root, RepositoryPath: repo,
+			WorktreeRelationship: rel, GitRemote: remote, SourceRecorded: recorded,
+			RemoteResolution: export.ProjectResolutionResolved,
+		}
 	}
 
-	t.Run("same checkout root", func(t *testing.T) {
-		d := testDB(t)
-		ctx := t.Context()
-		require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
-		insertSession(t, d, "s", "old-name", func(s *Session) {
-			s.Agent, s.Machine, s.Cwd = "codex", "local", "/workspace/repo"
-			s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:03:00Z")
+	cases := []struct {
+		name           string
+		agent, project string
+		cwd            string
+		snap           export.ProjectIdentityObservation
+		touchObs       []export.ProjectIdentityObservation // nil entry => untouched reply
+		wantLabel      string
+		wantRemotes    map[string]int64
+		checkOldScoped bool
+	}{
+		{
+			name: "same checkout root", agent: "codex", project: "old-name", cwd: "/workspace/repo",
+			snap:           obs("old-name", "/workspace/repo", "/workspace/repo", "https://example.com/org/old-name.git", export.WorktreeMain, false),
+			touchObs:       []export.ProjectIdentityObservation{obs("new-name", "/workspace/repo", "/workspace/repo", "https://example.com/org/new-name.git", export.WorktreeMain, false), {}},
+			wantLabel:      "new-name",
+			wantRemotes:    map[string]int64{"example.com/org/new-name": 30},
+			checkOldScoped: true,
+		},
+		{
+			name: "linked worktree snapshot with main checkout touch", agent: "claude", project: "old-name", cwd: "/workspace/repo/.claude/worktrees/wt-1",
+			snap:        obs("old-name", "/workspace/repo/.claude/worktrees/wt-1", "/workspace/repo", "https://example.com/org/old-name.git", export.WorktreeLinked, false),
+			touchObs:    []export.ProjectIdentityObservation{obs("new-name", "/workspace/repo", "/workspace/repo", "https://example.com/org/new-name.git", export.WorktreeMain, false), {}},
+			wantRemotes: map[string]int64{"example.com/org/new-name": 30},
+		},
+		{
+			name: "unrelated repository touch preserves starting project", agent: "codex", project: "app", cwd: "/workspace/app",
+			snap:        obs("app", "/workspace/app", "/workspace/app", "https://example.com/org/app.git", export.WorktreeMain, false),
+			touchObs:    []export.ProjectIdentityObservation{obs("other", "/workspace/other", "/workspace/other", "https://example.com/org/other.git", export.WorktreeMain, false), {}},
+			wantRemotes: map[string]int64{"example.com/org/other": 10, "example.com/org/app": 20},
+		},
+		{
+			name: "snapshot updated to new remote reconciles old label", agent: "claude", project: "old-name", cwd: "/workspace/repo",
+			snap:        obs("old-name", "/workspace/repo", "/workspace/repo", "https://example.com/org/new-name.git", export.WorktreeMain, false),
+			touchObs:    []export.ProjectIdentityObservation{obs("new-name", "/workspace/repo", "/workspace/repo", "https://example.com/org/new-name.git", export.WorktreeMain, false), {}},
+			wantLabel:   "new-name",
+			wantRemotes: map[string]int64{"example.com/org/new-name": 30},
+		},
+		{
+			name: "worktree touch, repo-root touch, and untouched reply unify", agent: "codex", project: "old-repo", cwd: "/workspace/old-repo/.claude/worktrees/feat",
+			snap: obs("old-repo", "/workspace/old-repo/.claude/worktrees/feat", "/workspace/old-repo", "https://example.com/org/old-repo.git", export.WorktreeLinked, true),
+			touchObs: []export.ProjectIdentityObservation{
+				obs("old-repo", "/workspace/old-repo/.claude/worktrees/feat", "/workspace/old-repo", "https://example.com/org/old-repo.git", export.WorktreeLinked, false),
+				obs("new-repo", "/workspace/old-repo", "/workspace/old-repo", "https://example.com/org/new-repo.git", export.WorktreeMain, false),
+				{},
+			},
+			wantRemotes: map[string]int64{"example.com/org/new-repo": 60},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			d := testDB(t)
+			ctx := t.Context()
+			require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
+			turns := make([][]export.ProjectReference, len(tc.touchObs))
+			for i, o := range tc.touchObs {
+				if o.Project != "" {
+					turns[i] = repositoryTouchRefsWithRoot(t, d, o)
+				}
+			}
+			seedTouchSession(t, d, "s", tc.agent, tc.project, tc.cwd, tc.snap, turns)
+
+			day, err := d.ExportReportingDay(ctx, baseOpts)
+			require.NoError(t, err)
+			hour := day.Hours[12]
+			got := map[string]int64{}
+			var singleKey string
+			for _, row := range hour.Usage.ByProject {
+				entry := hour.Joint.Projects[row.ProjectKey]
+				require.NotNil(t, entry.Identity)
+				got[entry.Identity.NormalizedRemote] += row.OutputTokens
+				singleKey = row.ProjectKey
+				if tc.wantLabel != "" {
+					assert.Equal(t, tc.wantLabel, entry.DisplayLabel)
+				}
+			}
+			assert.Equal(t, tc.wantRemotes, got)
+
+			if tc.checkOldScoped {
+				scopedNew := baseOpts
+				scopedNew.ProjectKeys = []string{singleKey}
+				newDay, err := d.ExportReportingDay(ctx, scopedNew)
+				require.NoError(t, err)
+				assert.Equal(t, int64(30), newDay.Hours[12].Usage.Totals.OutputTokens)
+
+				scope, err := d.RepositoryTouchScope(ctx)
+				require.NoError(t, err)
+				oldRef := export.ResolveProjectReferenceFromObservation(tc.snap, scope)
+				scopedOld := baseOpts
+				scopedOld.ProjectKeys = []string{oldRef.ProjectKey + "/resolved/" + oldRef.Identity.Key}
+				oldDay, err := d.ExportReportingDay(ctx, scopedOld)
+				require.NoError(t, err)
+				assert.Zero(t, oldDay.Hours[12].Usage.Totals.OutputTokens)
+			}
 		})
-		oldObs := export.ProjectIdentityObservation{
-			SessionID:        "s",
-			Project:          "old-name",
-			Machine:          "local",
-			RootPath:         "/workspace/repo",
-			RepositoryPath:   "/workspace/repo",
-			GitRemote:        "https://example.com/org/old-name.git",
-			RemoteResolution: export.ProjectResolutionResolved,
-		}
-		require.NoError(t, d.UpsertProjectIdentityObservation(ctx, oldObs))
-		newTouchObs := export.ProjectIdentityObservation{
-			Project:          "new-name",
-			Machine:          "local",
-			RootPath:         "/workspace/repo",
-			RepositoryPath:   "/workspace/repo",
-			GitRemote:        "https://example.com/org/new-name.git",
-			RemoteResolution: export.ProjectResolutionResolved,
-		}
-		require.NoError(t, d.ReplaceSessionMessages(ctx, "s", []Message{
-			{SessionID: "s", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"},
-			{SessionID: "s", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`), ToolCalls: []ToolCall{{ToolUseID: "a", ToolName: "Read", RepositoryTouches: repositoryTouchRefsWithRoot(t, d, newTouchObs)}}},
-			{SessionID: "s", Ordinal: 2, Role: "user", Timestamp: "2026-07-28T12:02:00Z"},
-			{SessionID: "s", Ordinal: 3, Role: "assistant", Timestamp: "2026-07-28T12:03:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":20}`)},
-		}))
-
-		day, err := d.ExportReportingDay(ctx, baseOpts)
-		require.NoError(t, err)
-		hour := day.Hours[12]
-		require.Len(t, hour.Joint.Projects, 1, "renamed checkout must not split one session across two project keys")
-		var newKey string
-		for key, entry := range hour.Joint.Projects {
-			newKey = key
-			assert.Equal(t, "new-name", entry.DisplayLabel)
-			require.NotNil(t, entry.Identity)
-			assert.Equal(t, "example.com/org/new-name", entry.Identity.NormalizedRemote)
-		}
-		require.Len(t, hour.Usage.ByProject, 1)
-		assert.Equal(t, newKey, hour.Usage.ByProject[0].ProjectKey)
-		assert.Equal(t, int64(30), hour.Usage.ByProject[0].OutputTokens)
-
-		scopedNew := baseOpts
-		scopedNew.ProjectKeys = []string{newKey}
-		newDay, err := d.ExportReportingDay(ctx, scopedNew)
-		require.NoError(t, err)
-		assert.Equal(t, int64(30), newDay.Hours[12].Usage.Totals.OutputTokens)
-
-		// Scoping to the superseded old project key must not emit orphaned
-		// non-touch replies from the reconciled session.
-		scope, err := d.RepositoryTouchScope(ctx)
-		require.NoError(t, err)
-		oldRef := export.ResolveProjectReferenceFromObservation(oldObs, scope)
-		oldKey := oldRef.ProjectKey + "/resolved/" + oldRef.Identity.Key
-		scopedOld := baseOpts
-		scopedOld.ProjectKeys = []string{oldKey}
-		oldDay, err := d.ExportReportingDay(ctx, scopedOld)
-		require.NoError(t, err)
-		assert.Zero(t, oldDay.Hours[12].Usage.Totals.OutputTokens)
-	})
-
-	t.Run("linked worktree snapshot with main checkout touch", func(t *testing.T) {
-		d := testDB(t)
-		ctx := t.Context()
-		require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
-		insertSession(t, d, "s", "old-name", func(s *Session) {
-			s.Agent, s.Machine, s.Cwd = "claude", "local", "/workspace/repo/.claude/worktrees/wt-1"
-			s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:03:00Z")
-		})
-		require.NoError(t, d.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{
-			SessionID:            "s",
-			Project:              "old-name",
-			Machine:              "local",
-			RootPath:             "/workspace/repo/.claude/worktrees/wt-1",
-			RepositoryPath:       "/workspace/repo",
-			WorktreeRelationship: export.WorktreeLinked,
-			GitRemote:            "https://example.com/org/old-name.git",
-			RemoteResolution:     export.ProjectResolutionResolved,
-		}))
-		newTouchObs := export.ProjectIdentityObservation{
-			Project:          "new-name",
-			Machine:          "local",
-			RootPath:         "/workspace/repo",
-			RepositoryPath:   "/workspace/repo",
-			GitRemote:        "https://example.com/org/new-name.git",
-			RemoteResolution: export.ProjectResolutionResolved,
-		}
-		require.NoError(t, d.ReplaceSessionMessages(ctx, "s", []Message{
-			{SessionID: "s", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"},
-			{SessionID: "s", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`), ToolCalls: []ToolCall{{ToolUseID: "a", ToolName: "Read", RepositoryTouches: repositoryTouchRefsWithRoot(t, d, newTouchObs)}}},
-			{SessionID: "s", Ordinal: 2, Role: "user", Timestamp: "2026-07-28T12:02:00Z"},
-			{SessionID: "s", Ordinal: 3, Role: "assistant", Timestamp: "2026-07-28T12:03:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":20}`)},
-		}))
-
-		day, err := d.ExportReportingDay(ctx, baseOpts)
-		require.NoError(t, err)
-		hour := day.Hours[12]
-		require.Len(t, hour.Joint.Projects, 1)
-		for _, entry := range hour.Joint.Projects {
-			require.NotNil(t, entry.Identity)
-			assert.Equal(t, "example.com/org/new-name", entry.Identity.NormalizedRemote)
-		}
-		require.Len(t, hour.Usage.ByProject, 1)
-		assert.Equal(t, int64(30), hour.Usage.ByProject[0].OutputTokens)
-	})
-
-	t.Run("unrelated repository touch preserves starting project", func(t *testing.T) {
-		d := testDB(t)
-		ctx := t.Context()
-		require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
-		insertSession(t, d, "s", "app", func(s *Session) {
-			s.Agent, s.Machine, s.Cwd = "codex", "local", "/workspace/app"
-			s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:03:00Z")
-		})
-		require.NoError(t, d.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{
-			SessionID:        "s",
-			Project:          "app",
-			Machine:          "local",
-			RootPath:         "/workspace/app",
-			RepositoryPath:   "/workspace/app",
-			GitRemote:        "https://example.com/org/app.git",
-			RemoteResolution: export.ProjectResolutionResolved,
-		}))
-		otherTouch := export.ProjectIdentityObservation{
-			Project:          "other",
-			Machine:          "local",
-			RootPath:         "/workspace/other",
-			RepositoryPath:   "/workspace/other",
-			GitRemote:        "https://example.com/org/other.git",
-			RemoteResolution: export.ProjectResolutionResolved,
-		}
-		require.NoError(t, d.ReplaceSessionMessages(ctx, "s", []Message{
-			{SessionID: "s", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"},
-			{SessionID: "s", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`), ToolCalls: []ToolCall{{ToolUseID: "a", ToolName: "Read", RepositoryTouches: repositoryTouchRefsWithRoot(t, d, otherTouch)}}},
-			{SessionID: "s", Ordinal: 2, Role: "user", Timestamp: "2026-07-28T12:02:00Z"},
-			{SessionID: "s", Ordinal: 3, Role: "assistant", Timestamp: "2026-07-28T12:03:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":20}`)},
-		}))
-
-		day, err := d.ExportReportingDay(ctx, baseOpts)
-		require.NoError(t, err)
-		hour := day.Hours[12]
-		tokensByRemote := map[string]int64{}
-		for _, row := range hour.Usage.ByProject {
-			entry := hour.Joint.Projects[row.ProjectKey]
-			require.NotNil(t, entry.Identity)
-			tokensByRemote[entry.Identity.NormalizedRemote] += row.OutputTokens
-		}
-		assert.Equal(t, map[string]int64{
-			"example.com/org/other": 10,
-			"example.com/org/app":   20,
-		}, tokensByRemote)
-	})
-
-	t.Run("snapshot already updated to new remote reconciles old label", func(t *testing.T) {
-		d := testDB(t)
-		ctx := t.Context()
-		require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
-		insertSession(t, d, "s", "old-name", func(s *Session) {
-			s.Agent, s.Machine, s.Cwd = "claude", "local", "/workspace/repo"
-			s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:03:00Z")
-		})
-		// Live remote update already refreshed the snapshot's remote while keeping old-name label.
-		require.NoError(t, d.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{
-			SessionID:        "s",
-			Project:          "old-name",
-			Machine:          "local",
-			RootPath:         "/workspace/repo",
-			RepositoryPath:   "/workspace/repo",
-			GitRemote:        "https://example.com/org/new-name.git",
-			GitRemoteName:    "origin",
-			RemoteResolution: export.ProjectResolutionResolved,
-		}))
-		newTouchObs := export.ProjectIdentityObservation{
-			Project:          "new-name",
-			Machine:          "local",
-			RootPath:         "/workspace/repo",
-			RepositoryPath:   "/workspace/repo",
-			GitRemote:        "https://example.com/org/new-name.git",
-			RemoteResolution: export.ProjectResolutionResolved,
-		}
-		require.NoError(t, d.ReplaceSessionMessages(ctx, "s", []Message{
-			{SessionID: "s", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"},
-			{SessionID: "s", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`), ToolCalls: []ToolCall{{ToolUseID: "a", ToolName: "Read", RepositoryTouches: repositoryTouchRefsWithRoot(t, d, newTouchObs)}}},
-			{SessionID: "s", Ordinal: 2, Role: "user", Timestamp: "2026-07-28T12:02:00Z"},
-			{SessionID: "s", Ordinal: 3, Role: "assistant", Timestamp: "2026-07-28T12:03:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":20}`)},
-		}))
-
-		day, err := d.ExportReportingDay(ctx, baseOpts)
-		require.NoError(t, err)
-		hour := day.Hours[12]
-		require.Len(t, hour.Joint.Projects, 1, "label mismatch must not split replies sharing a checkout root")
-		var newKey string
-		for key, entry := range hour.Joint.Projects {
-			newKey = key
-			assert.Equal(t, "new-name", entry.DisplayLabel)
-		}
-		require.Len(t, hour.Usage.ByProject, 1)
-		assert.Equal(t, newKey, hour.Usage.ByProject[0].ProjectKey)
-		assert.Equal(t, int64(30), hour.Usage.ByProject[0].OutputTokens)
-
-		scoped := baseOpts
-		scoped.ProjectKeys = []string{newKey}
-		scopedDay, err := d.ExportReportingDay(ctx, scoped)
-		require.NoError(t, err)
-		assert.Equal(t, int64(30), scopedDay.Hours[12].Usage.Totals.OutputTokens)
-	})
+	}
 }
 
 func TestReportingReconcilePreservesLaterAmbiguousTouch(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
-	insertSession(t, d, "s", "app", func(s *Session) {
-		s.Agent, s.Machine, s.Cwd = "codex", "local", "/workspace/app"
-		s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:03:00Z")
-	})
 	resolvedObs := export.ProjectIdentityObservation{
-		SessionID:        "s",
-		Project:          "app",
-		Machine:          "local",
-		RootPath:         "/workspace/app",
-		RepositoryPath:   "/workspace/app",
-		GitRemote:        "https://example.com/org/app.git",
-		RemoteResolution: export.ProjectResolutionResolved,
+		Project: "app", Machine: "local", RootPath: "/workspace/app", RepositoryPath: "/workspace/app",
+		GitRemote: "https://example.com/org/app.git", RemoteResolution: export.ProjectResolutionResolved,
 	}
-	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, resolvedObs))
 	ambigObs := export.ProjectIdentityObservation{
-		Project:              "app",
-		Machine:              "local",
-		RootPath:             "/workspace/app",
-		RepositoryPath:       "/workspace/app",
-		RemoteResolution:     export.ProjectResolutionAmbiguous,
-		RemoteCandidateCount: 2,
+		Project: "app", Machine: "local", RootPath: "/workspace/app", RepositoryPath: "/workspace/app",
+		RemoteResolution: export.ProjectResolutionAmbiguous, RemoteCandidateCount: 2,
 	}
-	require.NoError(t, d.ReplaceSessionMessages(ctx, "s", []Message{
-		{SessionID: "s", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"},
-		{SessionID: "s", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`), ToolCalls: []ToolCall{{ToolUseID: "a", ToolName: "Read", RepositoryTouches: repositoryTouchRefsWithRoot(t, d, resolvedObs)}}},
-		{SessionID: "s", Ordinal: 2, Role: "user", Timestamp: "2026-07-28T12:02:00Z"},
-		{SessionID: "s", Ordinal: 3, Role: "assistant", Timestamp: "2026-07-28T12:03:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":20}`), ToolCalls: []ToolCall{{ToolUseID: "b", ToolName: "Read", RepositoryTouches: repositoryTouchRefsWithRoot(t, d, ambigObs)}}},
-	}))
+	seedTouchSession(t, d, "s", "codex", "app", "/workspace/app", resolvedObs, [][]export.ProjectReference{
+		repositoryTouchRefsWithRoot(t, d, resolvedObs),
+		repositoryTouchRefsWithRoot(t, d, ambigObs),
+	})
 
 	day, err := d.ExportReportingDay(ctx, ReportingExportOptions{
-		Date:          time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC),
-		Now:           time.Date(2026, 7, 29, 0, 0, 0, 0, time.UTC),
-		SchemaVersion: export.ReportingTouchSchemaVersion,
-		ByMachine:     true,
+		Date: time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC), Now: time.Date(2026, 7, 29, 0, 0, 0, 0, time.UTC),
+		SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true,
 	})
 	require.NoError(t, err)
-	hour := day.Hours[12]
-
-	tokensByResolution := map[export.ProjectResolution]int64{}
-	for _, row := range hour.Usage.ByProject {
-		entry := hour.Joint.Projects[row.ProjectKey]
-		tokensByResolution[entry.Resolution] += row.OutputTokens
+	tokensByRes := map[export.ProjectResolution]int64{}
+	for _, row := range day.Hours[12].Usage.ByProject {
+		tokensByRes[day.Hours[12].Joint.Projects[row.ProjectKey].Resolution] += row.OutputTokens
 	}
-	assert.Equal(t, int64(10), tokensByResolution[export.ProjectResolutionResolved])
-	assert.Equal(t, int64(20), tokensByResolution[export.ProjectResolutionAmbiguous],
-		"later ambiguous touch must not be overwritten by an earlier resolved remote")
+	assert.Equal(t, int64(10), tokensByRes[export.ProjectResolutionResolved])
+	assert.Equal(t, int64(20), tokensByRes[export.ProjectResolutionAmbiguous])
 }
 
 func TestReportingLiveSnapshotRemoteChangePromotesStoredTouches(t *testing.T) {
-	d := testDB(t)
 	ctx := t.Context()
+	d := testDB(t)
 	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
 	now := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
 
-	insertSession(t, d, "s", "repo", func(s *Session) {
-		s.Agent, s.Machine, s.Cwd = "claude", "local", "/workspace/repo"
-		s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:03:00Z")
-	})
-	oldObs := export.ProjectIdentityObservation{
-		SessionID:        "s",
-		Project:          "repo",
-		Machine:          "local",
-		RootPath:         "/workspace/repo",
-		RepositoryPath:   "/workspace/repo",
-		GitRemote:        "https://example.com/org/old-name.git",
-		GitRemoteName:    "origin",
-		RemoteResolution: export.ProjectResolutionResolved,
-		ObservedAt:       now,
-	}
-	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, oldObs))
-	require.NoError(t, d.ReplaceSessionMessages(ctx, "s", []Message{
-		{SessionID: "s", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"},
-		{SessionID: "s", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`), ToolCalls: []ToolCall{{ToolUseID: "a", ToolName: "Read", RepositoryTouches: repositoryTouchRefsWithRoot(t, d, oldObs)}}},
-		{SessionID: "s", Ordinal: 2, Role: "user", Timestamp: "2026-07-28T12:02:00Z"},
-		{SessionID: "s", Ordinal: 3, Role: "assistant", Timestamp: "2026-07-28T12:03:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":20}`)},
-	}))
-
-	// Simulate an incremental update without new tool calls after the checkout's remote changed.
-	newObs := oldObs
-	newObs.GitRemote = "https://example.com/org/new-name.git"
-	newObs.ObservedAt = now.Add(time.Hour)
-	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, newObs))
-
-	day, err := d.ExportReportingDay(ctx, ReportingExportOptions{
-		Date:          time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC),
-		Now:           time.Date(2026, 7, 29, 0, 0, 0, 0, time.UTC),
-		SchemaVersion: export.ReportingTouchSchemaVersion,
-		ByMachine:     true,
-	})
-	require.NoError(t, err)
-	hour := day.Hours[12]
-	require.Len(t, hour.Joint.Projects, 1)
-	var newKey string
-	for key, entry := range hour.Joint.Projects {
-		newKey = key
-		require.NotNil(t, entry.Identity)
-		assert.Equal(t, "example.com/org/new-name", entry.Identity.NormalizedRemote)
-	}
-	require.Len(t, hour.Usage.ByProject, 1)
-	assert.Equal(t, newKey, hour.Usage.ByProject[0].ProjectKey)
-	assert.Equal(t, int64(30), hour.Usage.ByProject[0].OutputTokens)
-}
-
-func TestLiveSnapshotRemoteChangePreservesTouchLabelAndAncestorRootKeys(t *testing.T) {
-	ctx := t.Context()
-	d := testDB(t)
-	now := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
-
 	parentObs := export.ProjectIdentityObservation{
-		Project:              "parent-repo",
-		Machine:              "local",
-		RootPath:             "/workspace/parent",
-		RepositoryPath:       "/workspace/parent",
-		WorktreeRelationship: export.WorktreeMain,
-		GitRemote:            "https://example.com/org/parent.git",
-		GitRemoteName:        "origin",
-		RemoteResolution:     export.ProjectResolutionResolved,
-		ObservedAt:           now,
+		Project: "parent-repo", Machine: "local", RootPath: "/workspace/parent", RepositoryPath: "/workspace/parent",
+		WorktreeRelationship: export.WorktreeMain, GitRemote: "https://example.com/org/parent.git",
+		GitRemoteName: "origin", RemoteResolution: export.ProjectResolutionResolved, ObservedAt: now,
 	}
-	parentTouches := repositoryTouchRefsWithRoot(t, d, parentObs)
-	require.Len(t, parentTouches, 1)
-	parentTouch := parentTouches[0]
+	parentTouch := repositoryTouchRefsWithRoot(t, d, parentObs)[0]
 	parentRootKey := parentTouch.Identity.RootKey
-	require.NotEmpty(t, parentRootKey)
 
-	childObsOld := export.ProjectIdentityObservation{
-		SessionID:            "nested-live",
-		Project:              "child-repo",
-		Machine:              "local",
-		RootPath:             "/workspace/parent/child",
-		RepositoryPath:       "/workspace/parent/child",
-		WorktreeRelationship: export.WorktreeMain,
-		GitRemote:            "https://example.com/org/child-old.git",
-		GitRemoteName:        "origin",
-		RemoteResolution:     export.ProjectResolutionResolved,
-		ObservedAt:           now,
+	childOld := export.ProjectIdentityObservation{
+		SessionID: "nested-live", Project: "child-repo", Machine: "local",
+		RootPath: "/workspace/parent/child", RepositoryPath: "/workspace/parent/child",
+		WorktreeRelationship: export.WorktreeMain, GitRemote: "https://example.com/org/child-old.git",
+		GitRemoteName: "origin", RemoteResolution: export.ProjectResolutionResolved, ObservedAt: now,
 	}
-	childTouches := repositoryTouchRefsWithRoot(t, d, childObsOld)
-	require.Len(t, childTouches, 1)
-	childTouch := childTouches[0]
-	// Use a touch label distinct from both the observation project ("child-repo")
-	// and the manual session assignment ("manual_override") to prove the stored
-	// touch label survives live remote promotion.
+	childTouch := repositoryTouchRefsWithRoot(t, d, childOld)[0]
 	childTouch.DisplayLabel = "captured-child-label"
 	childTouch.LocalAncestorRootKeys = []string{parentRootKey}
 
-	// Manually assign session to an override project that differs from the touched repository label.
-	require.NoError(t, d.UpsertSession(ctx, Session{
-		ID: "nested-live", Project: "child-repo", Machine: "local",
-		Agent: "claude", Cwd: "/workspace/parent/child",
-		StartedAt: Ptr("2026-07-28T12:00:00Z"),
-		EndedAt:   Ptr("2026-07-28T12:05:00Z"),
-	}))
-	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, childObsOld))
-	require.NoError(t, d.ReplaceSessionMessages(ctx, "nested-live", []Message{
-		{
-			SessionID: "nested-live", Ordinal: 0, Role: "assistant",
-			Timestamp: "2026-07-28T12:01:00Z", Model: "claude-sonnet-4", OutputTokens: 10,
-			ToolCalls: []ToolCall{{
-				ToolName: "Edit", Category: "Edit", ToolUseID: "tu-1", CallIndex: 0,
-				RepositoryTouches: []export.ProjectReference{childTouch},
-			}},
-		},
-	}))
+	seedTouchSession(t, d, "nested-live", "claude", "child-repo", "/workspace/parent/child", childOld, [][]export.ProjectReference{
+		{childTouch}, nil,
+	})
 	_, err := d.AssignSessionProject(ctx, "nested-live", "manual_override")
 	require.NoError(t, err)
 
-	// Live checkout remote changes from child-old to child-new.
-	childObsNew := childObsOld
-	childObsNew.GitRemote = "https://example.com/org/child-new.git"
-	childObsNew.ObservedAt = now.Add(time.Hour)
-	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, childObsNew))
+	// Live remote update promotes stored touches without new tool calls while
+	// keeping captured touch labels and LocalAncestorRootKeys intact.
+	childNew := childOld
+	childNew.GitRemote = "https://example.com/org/child-new.git"
+	childNew.ObservedAt = now.Add(time.Hour)
+	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, childNew))
 
 	var rawTouches string
 	require.NoError(t, d.getReader().QueryRowContext(ctx,
@@ -1318,88 +1124,25 @@ func TestLiveSnapshotRemoteChangePreservesTouchLabelAndAncestorRootKeys(t *testi
 	stored, err := decodeRepositoryTouches(rawTouches)
 	require.NoError(t, err)
 	require.Len(t, stored, 1)
-	require.NotNil(t, stored[0].Identity)
 	assert.Equal(t, "example.com/org/child-new", stored[0].Identity.NormalizedRemote)
-	assert.Equal(t, "captured-child-label", stored[0].DisplayLabel,
-		"live remote promotion must preserve the stored touch label")
-	assert.Equal(t, []string{parentRootKey}, stored[0].LocalAncestorRootKeys,
-		"saved LocalAncestorRootKeys must be preserved across live remote promotion")
+	assert.Equal(t, "captured-child-label", stored[0].DisplayLabel)
+	assert.Equal(t, []string{parentRootKey}, stored[0].LocalAncestorRootKeys)
 
-	// Verify MergeRepositoryTouchEvidence still rejects the parent repo when nested .git disappears.
+	// MergeRepositoryTouchEvidence still rejects parent repo if nested .git disappears.
 	merged := MergeRepositoryTouchEvidence(stored, []export.ProjectReference{parentTouch})
 	require.Len(t, merged, 1)
 	assert.Equal(t, "example.com/org/child-new", merged[0].Identity.NormalizedRemote)
-}
 
-func TestReportingReconcileUnifiesWorktreeAndRepoRootTouches(t *testing.T) {
-	d := testDB(t)
-	ctx := t.Context()
-	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
-	now := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
-
-	insertSession(t, d, "wt-codex", "old-repo", func(s *Session) {
-		s.Agent, s.Machine, s.Cwd = "codex", "local", "/workspace/old-repo/.claude/worktrees/feat"
-		s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:05:00Z")
-	})
-	snapObs := export.ProjectIdentityObservation{
-		SessionID:            "wt-codex",
-		Project:              "old-repo",
-		Machine:              "local",
-		RootPath:             "/workspace/old-repo/.claude/worktrees/feat",
-		RepositoryPath:       "/workspace/old-repo",
-		WorktreeRelationship: export.WorktreeLinked,
-		GitRemote:            "https://example.com/org/old-repo.git",
-		SourceRecorded:       true,
-		RemoteResolution:     export.ProjectResolutionResolved,
-		ObservedAt:           now,
-	}
-	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, snapObs))
-
-	wtOldTouch := repositoryTouchRefsWithRoot(t, d, export.ProjectIdentityObservation{
-		Project:              "old-repo",
-		Machine:              "local",
-		RootPath:             "/workspace/old-repo/.claude/worktrees/feat",
-		RepositoryPath:       "/workspace/old-repo",
-		WorktreeRelationship: export.WorktreeLinked,
-		GitRemote:            "https://example.com/org/old-repo.git",
-		GitRemoteName:        "origin",
-		RemoteResolution:     export.ProjectResolutionResolved,
-		ObservedAt:           now,
-	})
-	repoNewTouch := repositoryTouchRefsWithRoot(t, d, export.ProjectIdentityObservation{
-		Project:              "new-repo",
-		Machine:              "local",
-		RootPath:             "/workspace/old-repo",
-		RepositoryPath:       "/workspace/old-repo",
-		WorktreeRelationship: export.WorktreeMain,
-		GitRemote:            "https://example.com/org/new-repo.git",
-		GitRemoteName:        "origin",
-		RemoteResolution:     export.ProjectResolutionResolved,
-		ObservedAt:           now.Add(time.Hour),
-	})
-
-	require.NoError(t, d.ReplaceSessionMessages(ctx, "wt-codex", []Message{
-		{SessionID: "wt-codex", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"},
-		{SessionID: "wt-codex", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`), ToolCalls: []ToolCall{{ToolUseID: "t1", ToolName: "Read", RepositoryTouches: wtOldTouch}}},
-		{SessionID: "wt-codex", Ordinal: 2, Role: "user", Timestamp: "2026-07-28T12:02:00Z"},
-		{SessionID: "wt-codex", Ordinal: 3, Role: "assistant", Timestamp: "2026-07-28T12:03:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":20}`), ToolCalls: []ToolCall{{ToolUseID: "t2", ToolName: "Read", RepositoryTouches: repoNewTouch}}},
-		{SessionID: "wt-codex", Ordinal: 4, Role: "user", Timestamp: "2026-07-28T12:04:00Z"},
-		{SessionID: "wt-codex", Ordinal: 5, Role: "assistant", Timestamp: "2026-07-28T12:05:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":30}`)},
-	}))
-
+	// Unassigned session exports unified tokens under the new remote.
+	_, err = d.ClearSessionProjectAssignment(ctx, "nested-live")
+	require.NoError(t, err)
 	day, err := d.ExportReportingDay(ctx, ReportingExportOptions{
-		Date:          time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC),
-		Now:           time.Date(2026, 7, 29, 0, 0, 0, 0, time.UTC),
-		SchemaVersion: export.ReportingTouchSchemaVersion,
-		ByMachine:     true,
+		Date: time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC), Now: time.Date(2026, 7, 29, 0, 0, 0, 0, time.UTC),
+		SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true,
 	})
 	require.NoError(t, err)
 	hour := day.Hours[12]
-	require.Len(t, hour.Joint.Projects, 1, "worktree-root touch, repo-root touch, and untouched reply must unify")
-	for _, entry := range hour.Joint.Projects {
-		require.NotNil(t, entry.Identity)
-		assert.Equal(t, "example.com/org/new-repo", entry.Identity.NormalizedRemote)
-	}
 	require.Len(t, hour.Usage.ByProject, 1)
-	assert.Equal(t, int64(60), hour.Usage.ByProject[0].OutputTokens)
+	assert.Equal(t, int64(30), hour.Usage.ByProject[0].OutputTokens)
+	assert.Equal(t, "example.com/org/child-new", hour.Joint.Projects[hour.Usage.ByProject[0].ProjectKey].Identity.NormalizedRemote)
 }

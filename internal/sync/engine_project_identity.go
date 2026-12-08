@@ -34,6 +34,7 @@ type projectIdentityWrittenEntry struct {
 	rootPath       string
 	repositoryPath string
 	gitRemote      string
+	observedAt     time.Time
 }
 
 type localGitIdentity struct {
@@ -126,14 +127,28 @@ func (e *Engine) invalidateWrittenIdentityForCheckout(obs export.ProjectIdentity
 		delete(e.projectIdentityWritten, obs.SessionID)
 	}
 	if obs.RootPath != "" || obs.RepositoryPath != "" {
-		for key, entry := range e.projectIdentityWritten {
-			if entry.machine != obs.Machine || entry.gitRemote == obs.GitRemote {
-				continue
-			}
-			if (obs.RootPath != "" && entry.rootPath == obs.RootPath) ||
-				(obs.RepositoryPath != "" && entry.repositoryPath == obs.RepositoryPath) {
-				delete(e.projectIdentityWritten, key)
-			}
+		e.invalidateCheckoutIdentityCachesLocked("", obs)
+	}
+}
+
+func (e *Engine) invalidateCheckoutIdentityCachesLocked(skipSessionKey string, obs export.ProjectIdentityObservation) {
+	for key, entry := range e.projectIdentityWritten {
+		if key == skipSessionKey || entry.machine != obs.Machine || entry.gitRemote == obs.GitRemote {
+			continue
+		}
+		if (obs.RootPath != "" && entry.rootPath == obs.RootPath) ||
+			(obs.RepositoryPath != "" && entry.repositoryPath == obs.RepositoryPath) {
+			delete(e.projectIdentityWritten, key)
+		}
+	}
+	prefix := obs.Machine + "\x00"
+	for key, entry := range e.projectIdentityCache {
+		if !strings.HasPrefix(key, prefix) || entry.gitRemote == obs.GitRemote {
+			continue
+		}
+		if (obs.RootPath != "" && entry.rootPath == obs.RootPath) ||
+			(obs.RepositoryPath != "" && entry.repositoryPath == obs.RepositoryPath) {
+			delete(e.projectIdentityCache, key)
 		}
 	}
 }
@@ -249,16 +264,20 @@ func (e *Engine) writeProjectIdentityObservationWithSnapshotProject(
 		e.projectIdentityWritten = make(map[string]projectIdentityWrittenEntry)
 	}
 	prev, hadPrev := e.projectIdentityWritten[sessionKey]
-	if hadPrev && prev.fingerprint == fingerprint {
+	if hadPrev && prev.fingerprint == fingerprint && !obs.ObservedAt.After(prev.observedAt) {
 		e.projectIdentityMu.Unlock()
 		return nil
 	}
 	e.projectIdentityMu.Unlock()
 
-	if err := e.db.UpsertProjectIdentityObservationWithSnapshotProject(
+	applied, err := e.db.UpsertProjectIdentityObservationWithSnapshotProjectApplied(
 		ctx, obs, snapshotProject,
-	); err != nil {
+	)
+	if err != nil {
 		return err
+	}
+	if !applied {
+		return nil
 	}
 
 	e.projectIdentityMu.Lock()
@@ -268,30 +287,10 @@ func (e *Engine) writeProjectIdentityObservationWithSnapshotProject(
 		rootPath:       obs.RootPath,
 		repositoryPath: obs.RepositoryPath,
 		gitRemote:      obs.GitRemote,
+		observedAt:     obs.ObservedAt,
 	}
-	// When a checkout's remote changes, invalidate sibling sessions' cached
-	// fingerprints and stale per-cwd cache entries sharing that checkout so
-	// they re-evaluate against the updated remote.
 	if hadPrev && prev.gitRemote != obs.GitRemote && (obs.RootPath != "" || obs.RepositoryPath != "") {
-		for key, entry := range e.projectIdentityWritten {
-			if key == sessionKey || entry.machine != obs.Machine {
-				continue
-			}
-			if (obs.RootPath != "" && entry.rootPath == obs.RootPath) ||
-				(obs.RepositoryPath != "" && entry.repositoryPath == obs.RepositoryPath) {
-				delete(e.projectIdentityWritten, key)
-			}
-		}
-		prefix := obs.Machine + "\x00"
-		for key, entry := range e.projectIdentityCache {
-			if !strings.HasPrefix(key, prefix) || entry.gitRemote == obs.GitRemote {
-				continue
-			}
-			if (obs.RootPath != "" && entry.rootPath == obs.RootPath) ||
-				(obs.RepositoryPath != "" && entry.repositoryPath == obs.RepositoryPath) {
-				delete(e.projectIdentityCache, key)
-			}
-		}
+		e.invalidateCheckoutIdentityCachesLocked(sessionKey, obs)
 	}
 	e.projectIdentityMu.Unlock()
 	return nil

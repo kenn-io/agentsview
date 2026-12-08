@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -2175,53 +2176,6 @@ func (d *DB) CopySessionMetadataFrom(
 				return fmt.Errorf("reconciling recovered project identity root: %w", err)
 			}
 		}
-		// Also remove superseded remote rows when a live checkout's remote
-		// changed since the old archive snapshot was captured.
-		supersededRows, err := tx.QueryContext(ctx, `
-			SELECT DISTINCT obs.project, obs.machine, obs.root_path, obs.git_remote
-			FROM main.project_identity_observations obs
-			WHERE obs.git_remote != ''
-			  AND EXISTS (
-				SELECT 1 FROM old_db.session_project_identity_snapshots old
-				LEFT JOIN _codex_page_metadata mapped ON mapped.source_id = old.session_id
-				JOIN main.session_project_identity_snapshots fresh
-				  ON fresh.session_id = COALESCE(mapped.target_id, old.session_id)
-				WHERE old.machine = obs.machine
-				  AND old.root_path = obs.root_path
-				  AND old.git_remote = obs.git_remote
-				  AND fresh.normalized_remote != ''
-				  AND fresh.normalized_remote != old.normalized_remote
-			  )`)
-		if err != nil {
-			return fmt.Errorf("listing superseded project identity remotes: %w", err)
-		}
-		defer supersededRows.Close()
-		type supersededKey struct {
-			Project, Machine, RootPath, GitRemote string
-		}
-		var superseded []supersededKey
-		for supersededRows.Next() {
-			var key supersededKey
-			if err := supersededRows.Scan(&key.Project, &key.Machine, &key.RootPath, &key.GitRemote); err != nil {
-				supersededRows.Close()
-				return fmt.Errorf("scanning superseded project identity remote: %w", err)
-			}
-			superseded = append(superseded, key)
-		}
-		if err := supersededRows.Err(); err != nil {
-			supersededRows.Close()
-			return fmt.Errorf("iterating superseded project identity remotes: %w", err)
-		}
-		if err := supersededRows.Close(); err != nil {
-			return fmt.Errorf("closing superseded project identity remotes: %w", err)
-		}
-		for _, key := range superseded {
-			if err := reconcileProjectIdentityAggregateKeyExec(
-				ctx, tx, key.Machine, key.RootPath, key.GitRemote, []string{key.Project},
-			); err != nil {
-				return fmt.Errorf("reconciling superseded project identity remote: %w", err)
-			}
-		}
 	}
 
 	// Old naming decisions win over provisional choices made while reparsing.
@@ -2306,7 +2260,80 @@ func (d *DB) CopySessionMetadataFrom(
 	if err := copyRepositoryTouchEvidence(ctx, tx, d.usageOnlyStorage()); err != nil {
 		return fmt.Errorf("copying repository touches: %w", err)
 	}
+	if sourceVersion >= projectIdentitySourceSnapshotDataVersion &&
+		oldDBHasTable(ctx, tx, "session_project_identity_snapshots") {
+		if err := reconcileRebuiltCheckoutRemotesTx(ctx, tx); err != nil {
+			return err
+		}
+	}
 	return tx.Commit()
+}
+
+// reconcileRebuiltCheckoutRemotesTx aligns restored non-source-recorded
+// snapshots, touches, and aggregates with freshly discovered live checkout
+// remotes when a repository was renamed between archives.
+func reconcileRebuiltCheckoutRemotesTx(ctx context.Context, tx *sql.Tx) error {
+	rows, err := tx.QueryContext(ctx, `
+		SELECT DISTINCT fresh.session_id, fresh.machine, fresh.root_path, fresh.repository_path,
+			fresh.git_remote, fresh.git_remote_name, fresh.normalized_remote,
+			fresh.key_source, fresh.key, fresh.observed_at,
+			old.project, s.project, old.root_path, old.git_remote, old.normalized_remote
+		FROM old_db.session_project_identity_snapshots old
+		LEFT JOIN _codex_page_metadata mapped ON mapped.source_id = old.session_id
+		JOIN main.session_project_identity_snapshots fresh
+		  ON fresh.session_id = COALESCE(mapped.target_id, old.session_id)
+		JOIN main.sessions s ON s.id = fresh.session_id
+		WHERE old.git_remote != '' AND fresh.git_remote != ''
+		  AND fresh.git_remote_name != '' AND fresh.recorded_git_remote = ''
+		  AND fresh.normalized_remote != '' AND fresh.normalized_remote != old.normalized_remote
+		  AND ((old.root_path != '' AND old.root_path = fresh.root_path)
+		    OR (old.repository_path != '' AND old.repository_path = fresh.repository_path))`)
+	if err != nil {
+		return fmt.Errorf("listing rebuilt checkout remote updates: %w", err)
+	}
+	defer rows.Close()
+
+	type rebuiltUpdate struct {
+		obs                                                        export.ProjectIdentityObservation
+		oldProject, sessionProject, oldRoot, oldRemote, oldNormRem string
+	}
+	var updates []rebuiltUpdate
+	for rows.Next() {
+		var u rebuiltUpdate
+		var obsAt string
+		if err := rows.Scan(
+			&u.obs.SessionID, &u.obs.Machine, &u.obs.RootPath, &u.obs.RepositoryPath,
+			&u.obs.GitRemote, &u.obs.GitRemoteName, &u.obs.NormalizedRemote,
+			&u.obs.KeySource, &u.obs.Key, &obsAt,
+			&u.oldProject, &u.sessionProject, &u.oldRoot, &u.oldRemote, &u.oldNormRem,
+		); err != nil {
+			return fmt.Errorf("scanning rebuilt checkout remote update: %w", err)
+		}
+		if t, parseErr := time.Parse(time.RFC3339Nano, obsAt); parseErr == nil {
+			u.obs.ObservedAt = t
+		}
+		u.obs.RemoteResolution = export.ProjectResolutionResolved
+		updates = append(updates, u)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterating rebuilt checkout remote updates: %w", err)
+	}
+	if err := rows.Close(); err != nil {
+		return fmt.Errorf("closing rebuilt checkout remote updates: %w", err)
+	}
+	for _, u := range updates {
+		if err := reconcileSiblingCheckoutSnapshotsTx(
+			ctx, tx, u.obs, u.obs.Machine, u.obs.RootPath, u.obs.RepositoryPath, u.oldNormRem,
+		); err != nil {
+			return fmt.Errorf("reconciling rebuilt sibling checkout snapshots: %w", err)
+		}
+		if err := reconcileProjectIdentityAggregateKeyExec(
+			ctx, tx, u.obs.Machine, u.oldRoot, u.oldRemote, []string{u.oldProject, u.sessionProject},
+		); err != nil {
+			return fmt.Errorf("reconciling superseded project identity remote: %w", err)
+		}
+	}
+	return nil
 }
 
 // oldDBHasTable checks if a table exists in old_db.

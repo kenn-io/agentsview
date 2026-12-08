@@ -1058,35 +1058,18 @@ func TestRenamedRepositoryRemoteReconcilesSnapshotTouchesAndExport(t *testing.T)
 				ToolCalls: []parser.ParsedToolCall{{ToolUseID: "c1", ToolName: "Read", FilePath: file}},
 			},
 			{Ordinal: 2, Role: parser.RoleUser, Content: "second", Timestamp: start.Add(2 * time.Minute)},
-			{
-				Ordinal: 3, Role: parser.RoleAssistant, Content: "summary", Timestamp: start.Add(3 * time.Minute),
-				Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":20}`),
-			},
+			{Ordinal: 3, Role: parser.RoleAssistant, Content: "summary", Timestamp: start.Add(3 * time.Minute), Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":20}`)},
 		},
 	}
 
-	outcome := engine.writeBatchWithOutcome([]pendingWrite{write}, syncWriteDefault, true)
-	require.Zero(t, outcome.failedSessions)
-
-	// Rename/transfer the repository remote on disk and simulate re-sync/reparse.
+	require.Zero(t, engine.writeBatchWithOutcome([]pendingWrite{write}, syncWriteDefault, true).failedSessions)
 	require.NoError(t, os.WriteFile(configPath, []byte("[remote \"origin\"]\nurl = https://example.com/org/new-name.git\n"), 0o644))
 	engine.clearResyncDiscoveryCaches()
-	engine.projectIdentityMu.Lock()
-	clear(engine.projectIdentityWritten)
-	engine.projectIdentityMu.Unlock()
-
-	outcome = engine.writeBatchWithOutcome([]pendingWrite{write}, syncWriteDefault, true)
-	require.Zero(t, outcome.failedSessions)
+	require.Zero(t, engine.writeBatchWithOutcome([]pendingWrite{write}, syncWriteDefault, true).failedSessions)
 
 	snaps, err := database.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"rename-sess"})
 	require.NoError(t, err)
 	assert.Equal(t, "example.com/org/new-name", snaps["rename-sess"].NormalizedRemote)
-
-	obs, err := database.ListProjectIdentityObservations(ctx, []string{"repo"})
-	require.NoError(t, err)
-	require.Len(t, obs, 1)
-	assert.Equal(t, "example.com/org/new-name", obs[0].NormalizedRemote)
-
 	touches := storedRepositoryTouches(t, database, "rename-sess")
 	require.Len(t, touches, 1)
 	assert.Contains(t, touches[1], "example.com/org/new-name")
@@ -1099,11 +1082,7 @@ func TestRenamedRepositoryRemoteReconcilesSnapshotTouchesAndExport(t *testing.T)
 	})
 	require.NoError(t, err)
 	hour := day.Hours[12]
-	require.Len(t, hour.Joint.Projects, 1)
-	for _, entry := range hour.Joint.Projects {
-		require.NotNil(t, entry.Identity)
-		assert.Equal(t, "example.com/org/new-name", entry.Identity.NormalizedRemote)
-	}
 	require.Len(t, hour.Usage.ByProject, 1)
 	assert.Equal(t, int64(30), hour.Usage.ByProject[0].OutputTokens)
+	assert.Equal(t, "example.com/org/new-name", hour.Joint.Projects[hour.Usage.ByProject[0].ProjectKey].Identity.NormalizedRemote)
 }

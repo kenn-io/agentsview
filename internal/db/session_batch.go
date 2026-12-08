@@ -611,7 +611,8 @@ func (db *DB) writeOneSessionBatchTx(
 		)
 	}
 
-	if err := db.writeSessionBatchMetadataTx(ctx, tx, queries, write, upsertResult); err != nil {
+	liveIdentityObs, err := db.writeSessionBatchMetadataTx(ctx, tx, queries, write, upsertResult)
+	if err != nil {
 		return 0, err
 	}
 
@@ -730,6 +731,11 @@ func (db *DB) writeOneSessionBatchTx(
 		}
 		events := resolveToolResultEvents(msgs)
 		if err := insertToolResultEventsTx(queries, events); err != nil {
+			return 0, err
+		}
+	}
+	if liveIdentityObs != nil {
+		if err := promoteLiveSnapshotRepositoryTouchesTx(ctx, tx, *liveIdentityObs); err != nil {
 			return 0, err
 		}
 	}
@@ -1066,40 +1072,44 @@ func (db *DB) upsertSessionBatchTx(ctx context.Context, tx *sql.Tx, write Sessio
 	return upsertResult, nil
 }
 
-func (db *DB) writeSessionBatchMetadataTx(ctx context.Context, tx *sql.Tx, queries transactionQueries, write SessionBatchWrite, upsertResult sessionUpsertResult) error {
+func (db *DB) writeSessionBatchMetadataTx(ctx context.Context, tx *sql.Tx, queries transactionQueries, write SessionBatchWrite, upsertResult sessionUpsertResult) (*export.ProjectIdentityObservation, error) {
 	if write.IdentityObservation.Project != "" {
 		normalized, err := normalizeProjectIdentityObservation(
 			write.IdentityObservation,
 		)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if normalized.SessionID == "" {
 			normalized.SessionID = write.Session.ID
 		}
 		if normalized.SessionID != write.Session.ID {
-			return fmt.Errorf(
+			return nil, fmt.Errorf(
 				"identity observation session id %q does not match session id %q",
 				normalized.SessionID, write.Session.ID,
 			)
 		}
 		write.IdentityObservation = normalized
 	}
+	var liveIdentityObs *export.ProjectIdentityObservation
 	if write.IdentityObservation.Project != "" {
-		var err error
-		if write.IdentitySnapshotProject == nil {
-			err = db.upsertProjectIdentityObservationTxContext(
-				ctx, tx, write.IdentityObservation,
-			)
-		} else {
-			err = db.upsertProjectIdentityObservationWithSnapshotProjectTxContext(
-				ctx, tx, write.IdentityObservation,
-				*write.IdentitySnapshotProject,
-				upsertResult.inserted, true, write.Session.RecordedProject,
-			)
+		snapshotProject := write.IdentityObservation.Project
+		allowCorrection := false
+		if write.IdentitySnapshotProject != nil {
+			snapshotProject = *write.IdentitySnapshotProject
+			allowCorrection = true
 		}
+		applied, err := db.upsertProjectIdentityObservationWithSnapshotProjectTxContext(
+			ctx, tx, write.IdentityObservation, snapshotProject,
+			upsertResult.inserted, allowCorrection, write.Session.RecordedProject,
+		)
 		if err != nil {
-			return err
+			return nil, err
+		}
+		obs := write.IdentityObservation
+		if applied && !obs.SourceRecorded && obs.GitRemote != "" && obs.GitRemoteName != "" &&
+			obs.RemoteResolution == export.ProjectResolutionResolved {
+			liveIdentityObs = &obs
 		}
 	}
 	if !upsertResult.inserted &&
@@ -1111,36 +1121,36 @@ func (db *DB) writeSessionBatchMetadataTx(ctx context.Context, tx *sql.Tx, queri
 				upsertResult.currentProject,
 			},
 		); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	if err := writeCodexForkStateTx(ctx, tx, write.Session.ID, write.CodexForkState); err != nil {
-		return err
+		return nil, err
 	}
 	if write.CodexCloudAccount != "" {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO codex_cloud_accounts(session_id, account_key) VALUES (?, ?)
 		 ON CONFLICT(session_id) DO UPDATE SET account_key = excluded.account_key`,
 			write.Session.ID, write.CodexCloudAccount); err != nil {
-			return fmt.Errorf("recording Codex cloud account: %w", err)
+			return nil, fmt.Errorf("recording Codex cloud account: %w", err)
 		}
 	}
 	if err := replaceSessionUsageEventsTx(
 		queries, write.Session.ID, write.UsageEvents, false,
 	); err != nil {
-		return err
+		return nil, err
 	}
 	if err := replaceSessionPlanUsageTx(
 		queries, write.Session.ID, write.PlanUsage, false,
 	); err != nil {
-		return err
+		return nil, err
 	}
 	if write.ReplaceSessionTotal {
 		if err := replaceSessionUsageTotalTx(
 			queries, write.Session.ID, write.SessionTotal, false,
 		); err != nil {
-			return err
+			return nil, err
 		}
 	}
 
-	return nil
+	return liveIdentityObs, nil
 }

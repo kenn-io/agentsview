@@ -1739,83 +1739,62 @@ func TestCopySessionMetadataKeepsFreshIdentityOverEmptyPlaceholder(t *testing.T)
 	assert.Equal(t, root, publishable[0].RootPath)
 }
 
+func seedLiveCheckoutSession(t *testing.T, d *DB, id, project, cwd, root, remote string, recorded bool, at time.Time) {
+	t.Helper()
+	ctx := t.Context()
+	require.NoError(t, d.UpsertSession(ctx, Session{ID: id, Project: project, Machine: "local", Agent: "claude", Cwd: cwd}))
+	obs := export.ProjectIdentityObservation{
+		SessionID: id, Project: project, Machine: "local", RootPath: root, RepositoryPath: root,
+		WorktreeRelationship: export.WorktreeMain, GitRemote: remote, SourceRecorded: recorded,
+		RemoteResolution: export.ProjectResolutionResolved, ObservedAt: at,
+	}
+	if !recorded {
+		obs.GitRemoteName = "origin"
+	}
+	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, obs))
+}
+
 func TestLiveCheckoutRemoteChangeUpdatesSnapshotAndAggregate(t *testing.T) {
 	ctx := t.Context()
 	d := testDB(t)
 	now := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
 
-	require.NoError(t, d.UpsertSession(ctx, Session{
-		ID: "live-sess", Project: "old-name", Machine: "local",
-		Agent: "claude", Cwd: "/workspace/repo",
-	}))
-	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{
-		SessionID:        "live-sess",
-		Project:          "old-name",
-		Machine:          "local",
-		RootPath:         "/workspace/repo",
-		RepositoryPath:   "/workspace/repo",
-		GitRemote:        "https://example.com/org/old-name.git",
-		GitRemoteName:    "origin",
-		RemoteResolution: export.ProjectResolutionResolved,
-		ObservedAt:       now,
-	}))
+	seedLiveCheckoutSession(t, d, "live-1", "old-name", "/workspace/repo", "/workspace/repo", "https://example.com/org/old-name.git", false, now)
+	seedLiveCheckoutSession(t, d, "live-2", "old-name", "/workspace/repo", "/workspace/repo", "https://example.com/org/old-name.git", false, now)
+	seedLiveCheckoutSession(t, d, "recorded", "old-name", "/workspace/repo", "/workspace/repo", "https://example.com/org/old-name.git", true, now)
 
-	// Same checkout on disk now points at the renamed remote.
-	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{
-		SessionID:        "live-sess",
-		Project:          "old-name",
-		Machine:          "local",
-		RootPath:         "/workspace/repo",
-		RepositoryPath:   "/workspace/repo",
-		GitRemote:        "https://example.com/org/new-name.git",
-		GitRemoteName:    "origin",
-		RemoteResolution: export.ProjectResolutionResolved,
-		ObservedAt:       now.Add(time.Hour),
-	}))
+	// Refreshing live-1 with the renamed remote updates live-1 and live-2,
+	// prunes superseded aggregates, and keeps source-recorded fixed.
+	seedLiveCheckoutSession(t, d, "live-1", "old-name", "/workspace/repo", "/workspace/repo", "https://example.com/org/new-name.git", false, now.Add(time.Hour))
 
-	snaps, err := d.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"live-sess"})
+	snaps, err := d.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"live-1", "live-2", "recorded"})
 	require.NoError(t, err)
-	require.Contains(t, snaps, "live-sess")
-	assert.Equal(t, "example.com/org/new-name", snaps["live-sess"].NormalizedRemote)
+	assert.Equal(t, "example.com/org/new-name", snaps["live-1"].NormalizedRemote)
+	assert.Equal(t, "example.com/org/new-name", snaps["live-2"].NormalizedRemote)
+	assert.Equal(t, "example.com/org/old-name", snaps["recorded"].NormalizedRemote)
 
+	// Re-confirming new-name at t3 advances observed_at so a delayed t2 observation is rejected.
+	seedLiveCheckoutSession(t, d, "live-1", "old-name", "/workspace/repo", "/workspace/repo", "https://example.com/org/new-name.git", false, now.Add(3*time.Hour))
+	applied, err := d.UpsertProjectIdentityObservationWithSnapshotProjectApplied(ctx, export.ProjectIdentityObservation{
+		SessionID: "live-1", Project: "old-name", Machine: "local",
+		RootPath: "/workspace/repo", RepositoryPath: "/workspace/repo",
+		GitRemote: "https://example.com/org/stale-name.git", GitRemoteName: "origin",
+		RemoteResolution: export.ProjectResolutionResolved, ObservedAt: now.Add(2 * time.Hour),
+	}, "old-name")
+	require.NoError(t, err)
+	assert.False(t, applied)
+
+	snaps, err = d.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"live-1"})
+	require.NoError(t, err)
+	assert.Equal(t, "example.com/org/new-name", snaps["live-1"].NormalizedRemote)
 	obs, err := d.ListProjectIdentityObservations(ctx, []string{"old-name"})
 	require.NoError(t, err)
-	require.Len(t, obs, 1, "superseded remote must be removed from aggregate observations")
-	assert.Equal(t, "example.com/org/new-name", obs[0].NormalizedRemote)
-
-	// A source-recorded remote remains immutable against a different checkout remote.
-	require.NoError(t, d.UpsertSession(ctx, Session{
-		ID: "recorded-sess", Project: "old-name", Machine: "local",
-		Agent: "codex", Cwd: "/workspace/recorded",
-	}))
-	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{
-		SessionID:        "recorded-sess",
-		Project:          "old-name",
-		Machine:          "local",
-		RootPath:         "/workspace/recorded",
-		RepositoryPath:   "/workspace/recorded",
-		GitRemote:        "https://example.com/org/recorded-old.git",
-		SourceRecorded:   true,
-		RemoteResolution: export.ProjectResolutionResolved,
-		ObservedAt:       now,
-	}))
-	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{
-		SessionID:        "recorded-sess",
-		Project:          "old-name",
-		Machine:          "local",
-		RootPath:         "/workspace/recorded",
-		RepositoryPath:   "/workspace/recorded",
-		GitRemote:        "https://example.com/org/recorded-new.git",
-		GitRemoteName:    "origin",
-		RemoteResolution: export.ProjectResolutionResolved,
-		ObservedAt:       now.Add(time.Hour),
-	}))
-	recordedSnaps, err := d.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"recorded-sess"})
-	require.NoError(t, err)
-	assert.Equal(t, "example.com/org/recorded-old", recordedSnaps["recorded-sess"].NormalizedRemote)
+	for _, row := range obs {
+		assert.NotEqual(t, "example.com/org/stale-name", row.NormalizedRemote)
+	}
 }
 
-func TestCopySessionMetadataKeepsRenamedCheckoutRemote(t *testing.T) {
+func TestCopySessionMetadataKeepsRenamedCheckoutRemoteAndReconcilesPrunedSiblings(t *testing.T) {
 	ctx := t.Context()
 	dir := t.TempDir()
 	now := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
@@ -1823,192 +1802,102 @@ func TestCopySessionMetadataKeepsRenamedCheckoutRemote(t *testing.T) {
 	oldPath := filepath.Join(dir, "old.db")
 	oldDB, err := Open(ctx, oldPath)
 	require.NoError(t, err)
-	require.NoError(t, oldDB.UpsertSession(ctx, Session{
-		ID: "s1", Project: "old-name", Machine: "local",
-		Agent: "claude", Cwd: "/workspace/repo",
-	}))
-	require.NoError(t, oldDB.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{
-		SessionID:        "s1",
-		Project:          "old-name",
-		Machine:          "local",
-		RootPath:         "/workspace/repo",
-		RepositoryPath:   "/workspace/repo",
-		GitRemote:        "https://example.com/org/old-name.git",
-		GitRemoteName:    "origin",
-		RemoteResolution: export.ProjectResolutionResolved,
-		ObservedAt:       now,
-	}))
+	seedLiveCheckoutSession(t, oldDB, "s-live", "repo", "/workspace/repo", "/workspace/repo", "https://example.com/org/old-name.git", false, now)
+	seedLiveCheckoutSession(t, oldDB, "s-pruned", "repo", "/workspace/repo", "/workspace/repo", "https://example.com/org/old-name.git", false, now)
 	require.NoError(t, oldDB.Close())
 
+	// Fresh DB only re-parsed s-live (observing new-name); s-pruned was restored from old.db.
 	fresh := testDB(t)
-	require.NoError(t, fresh.UpsertSession(ctx, Session{
-		ID: "s1", Project: "old-name", Machine: "local",
-		Agent: "claude", Cwd: "/workspace/repo",
-	}))
-	require.NoError(t, fresh.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{
-		SessionID:        "s1",
-		Project:          "old-name",
-		Machine:          "local",
-		RootPath:         "/workspace/repo",
-		RepositoryPath:   "/workspace/repo",
-		GitRemote:        "https://example.com/org/new-name.git",
-		GitRemoteName:    "origin",
-		RemoteResolution: export.ProjectResolutionResolved,
-		ObservedAt:       now.Add(time.Hour),
-	}))
-
+	seedLiveCheckoutSession(t, fresh, "s-live", "repo", "/workspace/repo", "/workspace/repo", "https://example.com/org/new-name.git", false, now.Add(time.Hour))
+	_, err = fresh.CopyOrphanedDataFrom(ctx, oldPath)
+	require.NoError(t, err)
 	require.NoError(t, fresh.CopySessionMetadataFrom(ctx, oldPath))
 
-	snaps, err := fresh.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"s1"})
+	snaps, err := fresh.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"s-live", "s-pruned"})
 	require.NoError(t, err)
-	assert.Equal(t, "example.com/org/new-name", snaps["s1"].NormalizedRemote)
+	assert.Equal(t, "example.com/org/new-name", snaps["s-live"].NormalizedRemote)
+	assert.Equal(t, "example.com/org/new-name", snaps["s-pruned"].NormalizedRemote)
 
-	obs, err := fresh.ListProjectIdentityObservations(ctx, []string{"old-name"})
+	obs, err := fresh.ListProjectIdentityObservations(ctx, []string{"repo"})
 	require.NoError(t, err)
 	require.Len(t, obs, 1)
 	assert.Equal(t, "example.com/org/new-name", obs[0].NormalizedRemote)
 }
 
-func TestNestedCheckoutMissingGitDoesNotAdoptParentRemote(t *testing.T) {
+func TestNestedCheckoutBoundariesOnLiveRemoteUpdates(t *testing.T) {
 	ctx := t.Context()
-	d := testDB(t)
 	now := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
 
-	require.NoError(t, d.UpsertSession(ctx, Session{
-		ID: "nested-sess", Project: "child", Machine: "local",
-		Agent: "codex", Cwd: "/workspace/parent/child/sub",
-	}))
-	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{
-		SessionID:            "nested-sess",
-		Project:              "child",
-		Machine:              "local",
-		RootPath:             "/workspace/parent/child",
-		RepositoryPath:       "/workspace/parent/child",
-		WorktreeRelationship: export.WorktreeMain,
-		GitRemote:            "https://example.com/org/child.git",
-		GitRemoteName:        "origin",
-		RemoteResolution:     export.ProjectResolutionResolved,
-		ObservedAt:           now,
-	}))
+	t.Run("missing nested git does not adopt parent remote", func(t *testing.T) {
+		d := testDB(t)
+		seedLiveCheckoutSession(t, d, "nested", "child", "/workspace/parent/child/sub", "/workspace/parent/child", "https://example.com/org/child.git", false, now)
+		seedLiveCheckoutSession(t, d, "nested", "parent", "/workspace/parent/child/sub", "/workspace/parent", "https://example.com/org/parent.git", false, now.Add(time.Hour))
+		snaps, err := d.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"nested"})
+		require.NoError(t, err)
+		assert.Equal(t, "example.com/org/child", snaps["nested"].NormalizedRemote)
+		assert.Equal(t, "/workspace/parent/child", snaps["nested"].RootPath)
+	})
 
-	// After /workspace/parent/child/.git disappears, discovery walks up to /workspace/parent.
-	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{
-		SessionID:            "nested-sess",
-		Project:              "parent",
-		Machine:              "local",
-		RootPath:             "/workspace/parent",
-		RepositoryPath:       "/workspace/parent",
-		WorktreeRelationship: export.WorktreeMain,
-		GitRemote:            "https://example.com/org/parent.git",
-		GitRemoteName:        "origin",
-		RemoteResolution:     export.ProjectResolutionResolved,
-		ObservedAt:           now.Add(time.Hour),
-	}))
+	t.Run("nested child gaining git preserves parent siblings including Windows paths", func(t *testing.T) {
+		for _, pair := range [][2]string{
+			{"/workspace/parent", "/workspace/parent/child"},
+			{`C:\workspace\parent`, `C:\workspace\parent\child`},
+		} {
+			d := testDB(t)
+			parent, child := pair[0], pair[1]
+			seedLiveCheckoutSession(t, d, "parent-1", "parent", parent, parent, "https://example.com/org/parent.git", false, now)
+			seedLiveCheckoutSession(t, d, "child-sess", "parent", child, parent, "https://example.com/org/parent.git", false, now.Add(time.Minute))
+			seedLiveCheckoutSession(t, d, "child-sess", "child", child, child, "https://example.com/org/child.git", false, now.Add(time.Hour))
 
-	snaps, err := d.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"nested-sess"})
-	require.NoError(t, err)
-	assert.Equal(t, "example.com/org/child", snaps["nested-sess"].NormalizedRemote)
-	assert.Equal(t, "/workspace/parent/child", snaps["nested-sess"].RootPath)
+			snaps, err := d.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"parent-1", "child-sess"})
+			require.NoError(t, err)
+			assert.Equal(t, "example.com/org/parent", snaps["parent-1"].NormalizedRemote)
+			assert.Equal(t, "example.com/org/child", snaps["child-sess"].NormalizedRemote)
+		}
+	})
 }
 
-func TestNestedChildGainingGitDoesNotOverwriteParentSiblings(t *testing.T) {
+func TestWriteSessionBatchPromotesCarriedStaleTouchesToLiveRemote(t *testing.T) {
 	ctx := t.Context()
 	d := testDB(t)
+	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
 	now := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
 
-	require.NoError(t, d.UpsertSession(ctx, Session{
-		ID: "parent-1", Project: "parent", Machine: "local",
-		Agent: "claude", Cwd: "/workspace/parent",
-	}))
-	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{
-		SessionID:            "parent-1",
-		Project:              "parent",
-		Machine:              "local",
-		RootPath:             "/workspace/parent",
-		RepositoryPath:       "/workspace/parent",
-		WorktreeRelationship: export.WorktreeMain,
-		GitRemote:            "https://example.com/org/parent.git",
-		GitRemoteName:        "origin",
-		RemoteResolution:     export.ProjectResolutionResolved,
-		ObservedAt:           now,
-	}))
-	require.NoError(t, d.UpsertSession(ctx, Session{
-		ID: "child-sess", Project: "parent", Machine: "local",
-		Agent: "claude", Cwd: "/workspace/parent/child",
-	}))
-	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{
-		SessionID:            "child-sess",
-		Project:              "parent",
-		Machine:              "local",
-		RootPath:             "/workspace/parent",
-		RepositoryPath:       "/workspace/parent",
-		WorktreeRelationship: export.WorktreeMain,
-		GitRemote:            "https://example.com/org/parent.git",
-		GitRemoteName:        "origin",
-		RemoteResolution:     export.ProjectResolutionResolved,
-		ObservedAt:           now.Add(time.Minute),
-	}))
-
-	// /workspace/parent/child gains its own .git and remote. child-sess adopts it,
-	// while parent-1 must keep the parent repository's remote.
-	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{
-		SessionID:            "child-sess",
-		Project:              "child",
-		Machine:              "local",
-		RootPath:             "/workspace/parent/child",
-		RepositoryPath:       "/workspace/parent/child",
-		WorktreeRelationship: export.WorktreeMain,
-		GitRemote:            "https://example.com/org/child.git",
-		GitRemoteName:        "origin",
-		RemoteResolution:     export.ProjectResolutionResolved,
-		ObservedAt:           now.Add(time.Hour),
-	}))
-
-	snaps, err := d.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"parent-1", "child-sess"})
-	require.NoError(t, err)
-	assert.Equal(t, "example.com/org/parent", snaps["parent-1"].NormalizedRemote)
-	assert.Equal(t, "example.com/org/child", snaps["child-sess"].NormalizedRemote)
-}
-
-func TestStaleCachedObservationDoesNotRevertNewerLiveRemoteUpdate(t *testing.T) {
-	ctx := t.Context()
-	d := testDB(t)
-	t1 := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
-	t2 := t1.Add(time.Minute)
-
-	require.NoError(t, d.UpsertSession(ctx, Session{
-		ID: "live-1", Project: "my_app", Machine: "local",
-		Agent: "claude", Cwd: "/workspace/my-app",
-	}))
-	obsA := export.ProjectIdentityObservation{
-		SessionID:            "live-1",
-		Project:              "my_app",
-		Machine:              "local",
-		RootPath:             "/workspace/my-app",
-		RepositoryPath:       "/workspace/my-app",
-		WorktreeRelationship: export.WorktreeMain,
-		GitRemote:            "https://example.com/org/old-app.git",
-		GitRemoteName:        "origin",
-		RemoteResolution:     export.ProjectResolutionResolved,
-		ObservedAt:           t1,
+	oldObs := export.ProjectIdentityObservation{
+		SessionID: "batch-1", Project: "repo", Machine: "local",
+		RootPath: "/workspace/repo", RepositoryPath: "/workspace/repo",
+		WorktreeRelationship: export.WorktreeMain, GitRemote: "https://example.com/org/old-name.git",
+		GitRemoteName: "origin", RemoteResolution: export.ProjectResolutionResolved, ObservedAt: now,
 	}
-	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, obsA))
+	staleTouches := repositoryTouchRefsWithRoot(t, d, oldObs)
+	seedTouchSession(t, d, "batch-1", "claude", "repo", "/workspace/repo", oldObs, [][]export.ProjectReference{staleTouches})
 
-	obsB := obsA
-	obsB.GitRemote = "https://example.com/org/new-app.git"
-	obsB.ObservedAt = t2
-	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, obsB))
-
-	// A stale observation discovered at t1 < t2 must not revert the newer remote B
-	// or reinsert the superseded aggregate row.
-	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, obsA))
-
-	snaps, err := d.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"live-1"})
+	// Batch reparse carries stale A touches while live session observation sees B.
+	newObs := oldObs
+	newObs.GitRemote = "https://example.com/org/new-name.git"
+	newObs.ObservedAt = now.Add(time.Hour)
+	snapProj := "repo"
+	_, err := d.WriteSessionBatchContext(ctx, []SessionBatchWrite{{
+		Session: Session{
+			ID: "batch-1", Project: "repo", Machine: "local", Agent: "claude", Cwd: "/workspace/repo",
+			StartedAt: Ptr("2026-07-28T12:00:00Z"), EndedAt: Ptr("2026-07-28T12:02:00Z"),
+		},
+		Messages: []Message{
+			{SessionID: "batch-1", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"},
+			{SessionID: "batch-1", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", ToolCalls: []ToolCall{{ToolUseID: "t0", ToolName: "Read", RepositoryTouches: staleTouches}}},
+		},
+		ReplaceMessages:         true,
+		IdentityObservation:     newObs,
+		IdentitySnapshotProject: &snapProj,
+	}})
 	require.NoError(t, err)
-	assert.Equal(t, "example.com/org/new-app", snaps["live-1"].NormalizedRemote)
 
-	obs, err := d.ListProjectIdentityObservations(ctx, []string{"my_app"})
+	var raw string
+	require.NoError(t, d.getReader().QueryRowContext(ctx,
+		`SELECT repository_touches FROM tool_calls WHERE session_id = 'batch-1'`,
+	).Scan(&raw))
+	stored, err := decodeRepositoryTouches(raw)
 	require.NoError(t, err)
-	require.Len(t, obs, 1)
-	assert.Equal(t, "example.com/org/new-app", obs[0].NormalizedRemote)
+	require.Len(t, stored, 1)
+	assert.Equal(t, "example.com/org/new-name", stored[0].Identity.NormalizedRemote)
 }

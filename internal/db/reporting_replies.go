@@ -329,10 +329,6 @@ func reconcileTouchSessionReferences(
 			worktreeRootKey = ref.Identity.RootKey
 		}
 		repoRootKey := repoRootKeys[id]
-		// Canonicalize the session's known worktree root and main repository
-		// root onto one key so an earlier worktree-root touch and a later
-		// main-repository-root touch reconcile together without touching
-		// unrelated repositories.
 		canonicalRoot := func(rootKey string) string {
 			if worktreeRootKey != "" && repoRootKey != "" &&
 				(rootKey == worktreeRootKey || rootKey == repoRootKey) {
@@ -341,10 +337,12 @@ func reconcileTouchSessionReferences(
 			return rootKey
 		}
 
-		// Walk backward so only strictly newer resolved git_remote touches can
-		// upgrade earlier resolved machine_root or git_remote touches on the
-		// same checkout root. Later ambiguous or remote-less touches stay intact.
+		// Single backward pass: upgrade earlier resolved touches to the newest
+		// resolved git_remote touch on the same checkout root, while tracking
+		// whether the latest observation on each root is a resolved git_remote.
 		newerResolved := map[string]export.ProjectReference{}
+		latestByRoot := map[string]export.ProjectReference{}
+		blockedFallback := map[string]bool{}
 		var updatedReplies []reportingReply
 		for i := len(sessionReplies) - 1; i >= 0; i-- {
 			touches := sessionReplies[i].touches
@@ -355,26 +353,33 @@ func reconcileTouchSessionReferences(
 					continue
 				}
 				rootKey := canonicalRoot(touchRef.Identity.RootKey)
-				if touchRef.Resolution == export.ProjectResolutionResolved &&
-					(touchRef.Identity.Kind == export.ProjectKindMachineRoot || touchRef.Identity.Kind == export.ProjectKindGitRemote) {
-					if newer, ok := newerResolved[rootKey]; ok && touchNeedsReconcile(touchRef, newer) {
-						if updatedReplies == nil {
-							updatedReplies = slices.Clone(sessionReplies)
-						}
-						if updatedTouches == nil {
-							updatedTouches = slices.Clone(touches)
-						}
-						promoted := newer
-						if promoted.Identity != nil && touchRef.Identity.RootKey != "" {
-							identity := *promoted.Identity
-							identity.RootKey = touchRef.Identity.RootKey
-							promoted.Identity = &identity
-						}
-						updatedTouches[j].reference = promoted
+				isResolvedRemote := touchRef.Resolution == export.ProjectResolutionResolved &&
+					touchRef.Identity.Kind == export.ProjectKindGitRemote
+				if !isResolvedRemote {
+					if _, hasLatest := latestByRoot[rootKey]; !hasLatest {
+						blockedFallback[rootKey] = true
 					}
-					if touchRef.Identity.Kind == export.ProjectKindGitRemote {
-						if _, ok := newerResolved[rootKey]; !ok {
-							newerResolved[rootKey] = touchRef
+				}
+				if touchRef.Resolution != export.ProjectResolutionResolved ||
+					(touchRef.Identity.Kind != export.ProjectKindMachineRoot && touchRef.Identity.Kind != export.ProjectKindGitRemote) {
+					continue
+				}
+				if newer, ok := newerResolved[rootKey]; ok && touchNeedsReconcile(touchRef, newer) {
+					if updatedReplies == nil {
+						updatedReplies = slices.Clone(sessionReplies)
+					}
+					if updatedTouches == nil {
+						updatedTouches = slices.Clone(touches)
+					}
+					updatedTouches[j].reference = withTouchRootKey(newer, touchRef.Identity.RootKey)
+				}
+				if isResolvedRemote {
+					if _, ok := newerResolved[rootKey]; !ok {
+						newerResolved[rootKey] = touchRef
+					}
+					if !blockedFallback[rootKey] {
+						if _, ok := latestByRoot[rootKey]; !ok {
+							latestByRoot[rootKey] = touchRef
 						}
 					}
 				}
@@ -389,42 +394,14 @@ func reconcileTouchSessionReferences(
 				clonedReplies = true
 			}
 			replies[id] = updatedReplies
-			sessionReplies = updatedReplies
 		}
-
-		// Determine the latest observation per root in chronological order. A
-		// later ambiguous or remote-less observation clears any earlier remote
-		// so fallback replies do not stay pinned to a superseded remote.
-		latestResolvedByRoot := map[string]export.ProjectReference{}
-		for _, reply := range sessionReplies {
-			for _, touch := range reply.touches {
-				if touch.reference.Identity == nil || touch.reference.Identity.RootKey == "" {
-					continue
-				}
-				rootKey := canonicalRoot(touch.reference.Identity.RootKey)
-				if touch.reference.Resolution == export.ProjectResolutionResolved &&
-					touch.reference.Identity.Kind == export.ProjectKindGitRemote {
-					latestResolvedByRoot[rootKey] = touch.reference
-				} else {
-					delete(latestResolvedByRoot, rootKey)
-				}
-			}
-		}
-		if len(latestResolvedByRoot) == 0 {
+		if len(latestByRoot) == 0 || ref.ProjectKey != export.ProjectKeyForEntry(projects[session.Project]) {
 			continue
 		}
 
-		labelKey := export.ProjectKeyForEntry(projects[session.Project])
-		if ref.ProjectKey != labelKey {
-			continue
-		}
-		var latest export.ProjectReference
-		matched := false
-		if worktreeRootKey != "" {
-			latest, matched = latestResolvedByRoot[canonicalRoot(worktreeRootKey)]
-		}
+		latest, matched := latestByRoot[canonicalRoot(worktreeRootKey)]
 		if !matched && repoRootKey != "" {
-			latest, matched = latestResolvedByRoot[canonicalRoot(repoRootKey)]
+			latest, matched = latestByRoot[canonicalRoot(repoRootKey)]
 		}
 		if !matched {
 			continue
@@ -434,8 +411,7 @@ func reconcileTouchSessionReferences(
 			label = session.Project
 		}
 		if ref.Resolution == export.ProjectResolutionResolved &&
-			ref.Identity != nil &&
-			ref.Identity.Kind == export.ProjectKindGitRemote &&
+			ref.Identity != nil && ref.Identity.Kind == export.ProjectKindGitRemote &&
 			ref.Identity.Key == latest.Identity.Key &&
 			export.SafeProjectDisplayLabel(session.Project) == export.SafeProjectDisplayLabel(label) {
 			continue
@@ -445,16 +421,20 @@ func reconcileTouchSessionReferences(
 		}
 		session.Project = label
 		sessions[id] = session
-		updated := latest
-		if ref.Identity != nil && ref.Identity.RootKey != "" && updated.Identity != nil {
-			identity := *updated.Identity
-			identity.RootKey = ref.Identity.RootKey
-			updated.Identity = &identity
-		}
+		updated := withTouchRootKey(latest, worktreeRootKey)
 		updated.ProjectKey = export.ProjectKeyForEntry(projects[label])
 		references[id] = updated
 	}
 	return replies
+}
+
+func withTouchRootKey(ref export.ProjectReference, rootKey string) export.ProjectReference {
+	if rootKey != "" && ref.Identity != nil {
+		identity := *ref.Identity
+		identity.RootKey = rootKey
+		ref.Identity = &identity
+	}
+	return ref
 }
 
 func touchNeedsReconcile(cur, latest export.ProjectReference) bool {
