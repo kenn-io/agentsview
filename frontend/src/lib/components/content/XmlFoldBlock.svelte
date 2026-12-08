@@ -28,8 +28,9 @@
       {:else}
         <SquarePlusIcon size="13" strokeWidth="1.8" />
       {/if}
-    </span>
-    <span class="tag">&lt;{tag}{#if !open}<span class="ellipsis" aria-hidden="true">{" ..."}</span>{" /"}{/if}&gt;</span>
+      <!-- No whitespace before the tag: the row is inline text, so a space
+           there would widen the gap the body and closing tag line up with. -->
+    </span><span class="tag">&lt;{tag}{#if !open}<span class="ellipsis" aria-hidden="true">{" ..."}</span>{" /"}{/if}&gt;</span>
   {/snippet}
   {#if open}
     <pre class="xml-fold-body">{content}</pre>
@@ -49,14 +50,15 @@
     color: var(--text-muted);
   }
 
+  /* One line of inline text, 24 px tall, so the row can truncate as text. */
   :global(.xml-fold-toggle) {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--xml-fold-gap);
-    min-width: 0;
+    display: block;
+    width: fit-content;
     max-width: 100%;
-    min-height: 24px;
+    line-height: 24px;
     overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     user-select: none;
   }
 
@@ -64,16 +66,17 @@
     color: var(--text-secondary);
   }
 
+  /* An icon centred on the text's line box sits low, because a font's glyphs
+     are not centred in it. `middle` instead puts the icon's midpoint at the
+     font's own x-height midline, whatever font and size render. */
   .box {
-    display: inline-flex;
-    flex-shrink: 0;
+    display: inline-block;
+    margin-right: var(--xml-fold-gap);
+    vertical-align: middle;
   }
 
-  .tag {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+  .box :global(svg) {
+    display: block;
   }
 
   .closing {
