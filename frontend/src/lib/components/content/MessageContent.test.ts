@@ -566,8 +566,9 @@ describe("MessageContent folded harness envelopes", () => {
     await tick();
   }
 
-  const content =
-    "<t3_code_instructions>\nHarness rules body\n</t3_code_instructions>\n\n<user_request>\nPlease fix the bug\n</user_request>";
+  const instructions = "<t3_code_instructions>\nHarness rules body\n</t3_code_instructions>";
+  const request = "<user_request>\nPlease fix the bug\n</user_request>";
+  const content = `${instructions}\n\n${request}`;
 
   it("shows the tag folded with the request visible, and expands on click", async () => {
     await render(message({ role: "user", content }));
@@ -596,7 +597,7 @@ describe("MessageContent folded harness envelopes", () => {
     const fold = document.querySelector<HTMLDetailsElement>("details.xml-fold");
     await toggleFold(fold);
     const close = document.querySelector<HTMLButtonElement>(".xml-fold-close");
-    expect(close?.getAttribute("aria-label")).toBe("Collapse t3_code_instructions");
+    expect(close?.getAttribute("aria-label")).toBe("Collapse t3 code instructions");
     expect(close?.getAttribute("title")).toBe("Collapse <t3_code_instructions>");
     close?.focus();
     close?.click();
@@ -607,18 +608,34 @@ describe("MessageContent folded harness envelopes", () => {
   });
 
   it("folds the blocks that end a message after the typed request", async () => {
-    const request = "<user_request>\nPlease fix the bug\n</user_request>";
     const tail =
       "<runtime_info>harness</runtime_info>\n\n<pull_request_linking>\nlinks\n</pull_request_linking>";
-    await render(
-      message({ role: "user", content: `${content.split("\n\n")[0]}\n\n${request}\n\n${tail}` }),
-    );
+    await render(message({ role: "user", content: `${instructions}\n\n${request}\n\n${tail}` }));
     const labels = [...document.querySelectorAll("details.xml-fold summary")].map(
       (summary) => summary.querySelector(".tag")?.textContent,
     );
     expect(labels).toEqual(["<t3_code_instructions>", "<runtime_info>", "<pull_request_linking>"]);
     expect(text(".text-content")).toContain("Please fix the bug");
     expect(document.body.textContent).not.toContain("links");
+  });
+
+  it("keeps an expanded fold out of the find highlights", async () => {
+    state.searching = true;
+    await render(message({ role: "user", content }), { searchOrdinal: 0 });
+    await toggleFold(document.querySelector<HTMLDetailsElement>("details.xml-fold"));
+    expect(text(".xml-fold-body")).toBe("Harness rules body");
+    expect(document.querySelector(".text-content[data-search-block]")).not.toBeNull();
+    expect(document.querySelector(".xml-fold [data-search-block]")).toBeNull();
+  });
+
+  it("hides the folded tag with its turn when the user filter is off", async () => {
+    uiState.hideBlock("user");
+    try {
+      await render(message({ role: "user", content }));
+      expect(document.querySelector(".xml-fold")).toBeNull();
+    } finally {
+      uiState.showAllBlocks();
+    }
   });
 
   it("does not fold the same block in an assistant answer", async () => {

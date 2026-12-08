@@ -47,21 +47,27 @@ function foldedXmlMatches(text: string): Match[] {
   // typed text on the line after the opener.
   const requestStart = lead.end + leadingSpace(text, lead.end);
   const bodyStart = requestStart + USER_REQUEST_OPEN.length;
-  const requestEnd = text.indexOf(`\n${USER_REQUEST_CLOSE}`, requestStart) + 1;
   if (
     text[requestStart - 1] !== "\n" ||
     !text.startsWith(USER_REQUEST_OPEN, requestStart) ||
-    !/^\r?\n/.test(text.slice(bodyStart, bodyStart + 2)) ||
-    requestEnd <= requestStart
+    !/^\r?\n/.test(text.slice(bodyStart, bodyStart + 2))
   ) {
     return [];
   }
   // After the request comes nothing (Antigravity CLI) or the full trailing
-  // pair (Copilot, Grok). Anything else is a person's text, so nothing folds.
-  const afterRequest = requestEnd + USER_REQUEST_CLOSE.length;
-  if (afterRequest + leadingSpace(text, afterRequest) === text.length) return head;
-  const tail = envelopeRun(text, afterRequest, T3_TAIL, "tail");
-  return tail ? [...head, ...tail] : [];
+  // pair (Copilot, Grok). Only the first line-start close may end the
+  // message, so a pasted turn followed by text never folds. A later close
+  // counts only when the exact trailing pair follows it, which lets a typed
+  // request quote `</user_request>` on its own line.
+  const closeLine = `\n${USER_REQUEST_CLOSE}`;
+  for (let at = text.indexOf(closeLine, bodyStart), first = true; at >= 0; first = false) {
+    const afterRequest = at + closeLine.length;
+    if (first && afterRequest + leadingSpace(text, afterRequest) === text.length) return head;
+    const tail = envelopeRun(text, afterRequest, T3_TAIL, "tail");
+    if (tail) return [...head, ...tail];
+    at = text.indexOf(closeLine, afterRequest);
+  }
+  return [];
 }
 
 const SPACE_RE = /\s*/y;
@@ -92,7 +98,9 @@ function envelopeRun(
     if (!text.startsWith(open, start)) return null;
     const bodyStart = start + open.length;
     const closeAt = text.indexOf(close, bodyStart);
-    if (closeAt < 0) return null;
+    // A second opener inside the body means the run spans typed text.
+    const reopenAt = text.indexOf(open, bodyStart);
+    if (closeAt < 0 || (reopenAt >= 0 && reopenAt < closeAt)) return null;
     pos = closeAt + close.length;
     matches.push({
       start,
@@ -709,7 +717,8 @@ export function hasVisibleSegments(msg: Message, isVisible: (type: BlockType) =>
   return segs.some((s) => {
     if (s.type === "text") return isVisible(role);
     if (s.type === "skill") return isVisible(role);
-    if (s.type === "xml-fold") return isVisible("system");
+    // Harness text belongs to its user turn, so it needs both filters on.
+    if (s.type === "xml-fold") return isVisible("system") && isVisible(role);
     return isVisible(s.type);
   });
 }

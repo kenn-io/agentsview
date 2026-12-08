@@ -280,7 +280,7 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
       {:else if segment.type === "tool"}
         <!-- Structured and legacy tool calls are rendered after prose. -->
       {:else if segment.type === "xml-fold"}
-        {#if blockVisible("system")}
+        {#if blockVisible("system") && showText}
           <XmlFoldBlock tag={segment.label ?? ""} content={segment.content} />
         {/if}
       {:else if segment.type === "code"}

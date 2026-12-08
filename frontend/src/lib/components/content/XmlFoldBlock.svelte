@@ -10,13 +10,15 @@
 
   let { tag, content }: Props = $props();
   let open = $state(false);
+  // Screen readers spell out underscores, so spoken names use spaces.
+  let spokenTag = $derived(tag.replaceAll("_", " "));
   let collapseHint = $derived(m.xml_fold_collapse({ tag }));
   let hint = $derived(open ? collapseHint : m.xml_fold_expand({ tag }));
 </script>
 
 <!-- Folds like an XML element in a code editor. The body mounts only while
      open, because a long session repeats an 11 KB block on every turn. -->
-<Disclosure variant="bare" bind:open class="xml-fold" summaryAttributes={{ class: "xml-fold-toggle", title: hint, "aria-label": tag.replaceAll("_", " ") }}>
+<Disclosure variant="bare" bind:open class="xml-fold" summaryAttributes={{ class: "xml-fold-toggle", title: hint, "aria-label": spokenTag }}>
   {#snippet summary()}
     <span class="gutter" aria-hidden="true">
       {#if open}
@@ -36,7 +38,7 @@
     <pre class="xml-fold-body">{content}</pre>
     <!-- The closing tag also collapses, so a reader at the end of a long
          body does not scroll back up to fold it. -->
-    <button type="button" class="xml-fold-toggle xml-fold-close" title={collapseHint} aria-label={m.xml_fold_collapse_label({ tag })}
+    <button type="button" class="xml-fold-toggle xml-fold-close" title={collapseHint} aria-label={m.xml_fold_collapse_label({ tag: spokenTag })}
       onclick={(event) => {
         // This button unmounts on close, so hand focus to the summary above.
         event.currentTarget.closest("details")?.querySelector("summary")?.focus();

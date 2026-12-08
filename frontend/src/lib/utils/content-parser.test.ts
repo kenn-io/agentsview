@@ -339,12 +339,41 @@ describe("parseContent - folded harness envelopes", () => {
     ).toEqual(["t3_code_instructions", "runtime_info", "pull_request_linking"]);
   });
 
-  it("strips CRLF line breaks around a folded body", () => {
-    const text =
+  it("strips CRLF line breaks around a folded body in every layout", () => {
+    const head =
       "<t3_code_instructions>\r\nrules\r\n</t3_code_instructions>\r\n\r\n<user_request>\r\nx\r\n</user_request>";
-    expect(folds(text)).toEqual([
-      { type: "xml-fold", label: "t3_code_instructions", content: "rules" },
+    const crlfPair =
+      "<runtime_info>\r\nharness\r\n</runtime_info>\r\n\r\n<pull_request_linking>\r\nlinks\r\n</pull_request_linking>";
+    const contents = (text: string) => folds(text).map((segment) => segment.content);
+    expect(contents(head)).toEqual(["rules"]);
+    expect(contents(`${head}\r\n\r\n${crlfPair}`)).toEqual(["rules", "harness", "links"]);
+    expect(contents(`${crlfPair}Review it`)).toEqual(["harness", "links"]);
+  });
+
+  it("folds a real turn whose request quotes a line-start closing tag before the trailing pair", () => {
+    const body = "Look at this:\n```xml\n</user_request>\n```";
+    const text = `${instructions}\n\n${request(body)}\n\n${tail}`;
+    expect(folds(text).map((segment) => segment.label)).toEqual([
+      "t3_code_instructions",
+      "runtime_info",
+      "pull_request_linking",
     ]);
+    expect(fold(text).find((segment) => segment.type === "code")?.content).toBe(
+      "</user_request>\n",
+    );
+  });
+
+  it("keeps a follow-up typed after a fenced envelope example visible", () => {
+    const body = "```xml\n</user_request>\n<runtime_info>\n```\nKeep my follow-up visible.";
+    const text = `${instructions}\n\n${request(body)}\n\n${tail}`;
+    const unfolded = fold(text).filter((segment) => segment.type !== "xml-fold");
+    expect(unfolded.map((segment) => segment.content).join("\n")).toContain(
+      "Keep my follow-up visible.",
+    );
+  });
+
+  it("leaves an Antigravity turn whose request quotes a line-start closing tag as text", () => {
+    expect(folds(`${instructions}\n\n${request("Quote:\n</user_request>\nend")}`)).toEqual([]);
   });
 
   it("keeps a marker inside a fold from pairing with text after it", () => {
@@ -365,10 +394,14 @@ describe("parseContent - folded harness envelopes", () => {
     expect(parseContent(text).some((segment) => segment.type === "xml-fold")).toBe(false);
   });
 
-  it("follows the system filter only for a user message", () => {
+  it("shows a user turn's folds only while both the user and system filters are on", () => {
+    const onlyFolds = makeMsg({ role: "user", content: muse });
+    expect(hasVisibleSegments(onlyFolds, (type) => type === "system" || type === "user")).toBe(
+      true,
+    );
+    expect(hasVisibleSegments(onlyFolds, (type) => type === "system")).toBe(false);
+    expect(hasVisibleSegments(onlyFolds, (type) => type === "user")).toBe(false);
     const content = `${instructions}\n\n${request("Fix it")}`;
-    const user = makeMsg({ role: "user", content });
-    expect(hasVisibleSegments(user, (type) => type === "system")).toBe(true);
     const assistant = makeMsg({ role: "assistant", content });
     expect(hasVisibleSegments(assistant, (type) => type === "system")).toBe(false);
     expect(hasVisibleSegments(assistant, (type) => type === "assistant")).toBe(true);
