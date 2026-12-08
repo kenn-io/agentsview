@@ -65,6 +65,8 @@ type SessionBatchWrite struct {
 	ClaudeSubagentSources []string
 	// ToolResultImages overrides the DB policy for this sync-engine write.
 	ToolResultImages *config.ToolResultImages
+	// ResultsFiltered marks messages already filtered by the sync engine.
+	ResultsFiltered bool
 }
 
 func (db *DB) projectSessionBatchMessages(write SessionBatchWrite) []Message {
@@ -72,7 +74,11 @@ func (db *DB) projectSessionBatchMessages(write SessionBatchWrite) []Message {
 	if write.ToolResultImages != nil {
 		policy = *write.ToolResultImages
 	}
-	projected, _ := db.ProjectToolResultImagesWithPolicy(db.FilterBlockedResults(write.Messages), policy)
+	messages := write.Messages
+	if !write.ResultsFiltered {
+		messages = db.FilterBlockedResults(messages)
+	}
+	projected, _ := db.ProjectToolResultImagesWithPolicy(messages, policy)
 	return projected
 }
 

@@ -259,7 +259,7 @@ func TestSavedProjectFolderAppliesAfterRestart(t *testing.T) {
 		)), 0o600))
 	}
 	engine := s.syncEngineForLocal(t.Context(), database)
-	t.Cleanup(engine.Close)
+	t.Cleanup(func() { assert.NoError(t, s.Shutdown(context.Background())) })
 	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
 	page, err := database.ListSessions(t.Context(), db.SessionFilter{Limit: 10})
 	require.NoError(t, err)
@@ -269,4 +269,14 @@ func TestSavedProjectFolderAppliesAfterRestart(t *testing.T) {
 	loaded, err := config.LoadReadOnlyAt(dataDir)
 	require.NoError(t, err)
 	assert.Equal(t, []string{project}, loaded.SyncIncludeCwdPrefixes)
+	require.NoError(t, s.Shutdown(t.Context()))
+	loaded.AgentDirs = map[parser.AgentType][]string{parser.AgentCodex: {root}}
+	restarted := New(loaded, database, nil)
+	t.Cleanup(func() { assert.NoError(t, restarted.Shutdown(context.Background())) })
+	engine = restarted.syncEngineForLocal(t.Context(), database)
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+	page, err = database.ListSessions(t.Context(), db.SessionFilter{Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, page.Sessions, 2)
+	assert.ElementsMatch(t, []string{project, other}, []string{page.Sessions[0].Cwd, page.Sessions[1].Cwd})
 }

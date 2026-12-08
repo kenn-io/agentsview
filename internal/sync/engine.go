@@ -13278,6 +13278,7 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 				SessionTotal:        prepared.SessionTotal,
 				ReplaceSessionTotal: true,
 				ToolResultImages:    &e.toolResultImages,
+				ResultsFiltered:     true,
 				IdentityObservation: identityObservationOrZero(
 					identityObservation, hasIdentityObservation,
 				),
