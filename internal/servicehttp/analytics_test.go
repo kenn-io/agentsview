@@ -13,6 +13,28 @@ import (
 	"go.kenn.io/agentsview/internal/service"
 )
 
+func TestActivityReportRequestsAllSessions(t *testing.T) {
+	var pages atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/api/v1/activity/report" && r.URL.Query().Get("all_sessions") == "true" {
+			_, _ = w.Write([]byte(`{"projects":{},"by_session":[{"session_id":"a"},{"session_id":"b"}],"sessions_total":2}`))
+			return
+		}
+		if r.URL.Path != "/api/v1/activity/report" {
+			pages.Add(1)
+		}
+		_, _ = w.Write([]byte(`{"report_id":"r1","projects":{},"by_session":[{"session_id":"a"}],"sessions_next_cursor":"c1","sessions_total":2,"refresh_required":true,"report":{"report_id":"r1","projects":{},"by_session":[{"session_id":"a"}],"sessions_next_cursor":"c1","sessions_total":2}}`))
+	}))
+	t.Cleanup(srv.Close)
+	report, err := NewHTTPBackend(srv.URL, "", true, "").ActivityReport(t.Context(), service.ActivityReportRequest{Preset: "day", Date: "2024-06-01"})
+	require.NoError(t, err)
+	require.Len(t, report.BySession, 2)
+	assert.Equal(t, "a", report.BySession[0].SessionID)
+	assert.Equal(t, "b", report.BySession[1].SessionID)
+	assert.Zero(t, pages.Load())
+}
+
 // A daemon that reports the archive changed mid-read hands back a refreshed
 // first page; ActivityReport restarts from it instead of failing.
 func TestActivityReportRestartsAfterRefresh(t *testing.T) {

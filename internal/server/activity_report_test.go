@@ -3,6 +3,7 @@ package server_test
 import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -24,6 +25,27 @@ import (
 // activityDate is a fixed past calendar day so the activity report is
 // deterministic and complete (non-partial) regardless of wall clock.
 const activityDate = "2025-06-02"
+
+func TestActivityReportEndpointAllSessions(t *testing.T) {
+	te := setup(t)
+	started, ended := activityDate+"T10:00:00Z", activityDate+"T10:02:00Z"
+	for i := range activity.DefaultSessionPageLimit + 1 {
+		id := fmt.Sprintf("session-%d", i)
+		te.seedSession(t, id, "project-a", 2, func(s *db.Session) {
+			s.StartedAt, s.EndedAt = &started, &ended
+		})
+		te.seedMessages(t, id, 2, func(i int, m *db.Message) {
+			m.Timestamp = []string{started, ended}[i]
+		})
+	}
+	response := te.get(t, "/api/v1/activity/report?preset=day&date="+activityDate+"&timezone=UTC&all_sessions=true")
+	assertStatus(t, response, http.StatusOK)
+	report := decode[activity.Report](t, response)
+	assert.Len(t, report.BySession, activity.DefaultSessionPageLimit+1)
+	assert.Equal(t, activity.DefaultSessionPageLimit+1, report.SessionsTotal)
+	assert.Empty(t, report.ReportID)
+	assert.Empty(t, report.SessionsNextCursor)
+}
 
 func TestActivityReportValidatesSizeBeforeResolvingMachine(t *testing.T) {
 	te := setup(t)

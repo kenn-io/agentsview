@@ -3473,17 +3473,18 @@ func (c *Client) GetAPIV1ActivityReportStreamWithResponse(ctx context.Context, o
 	var err error
 
 	queryEncoding := map[string]runtime.QueryEncoding{
-		"agent":      {Style: "form", Explode: &[]bool{false}[0]},
-		"automation": {Style: "form", Explode: &[]bool{false}[0]},
-		"bucket":     {Style: "form", Explode: &[]bool{false}[0]},
-		"date":       {Style: "form", Explode: &[]bool{false}[0]},
-		"from":       {Style: "form", Explode: &[]bool{false}[0]},
-		"git_branch": {Style: "form", Explode: &[]bool{false}[0]},
-		"machine":    {Style: "form", Explode: &[]bool{false}[0]},
-		"preset":     {Style: "form", Explode: &[]bool{false}[0]},
-		"project":    {Style: "form", Explode: &[]bool{false}[0]},
-		"timezone":   {Style: "form", Explode: &[]bool{false}[0]},
-		"to":         {Style: "form", Explode: &[]bool{false}[0]},
+		"agent":        {Style: "form", Explode: &[]bool{false}[0]},
+		"all_sessions": {Style: "form", Explode: &[]bool{false}[0]},
+		"automation":   {Style: "form", Explode: &[]bool{false}[0]},
+		"bucket":       {Style: "form", Explode: &[]bool{false}[0]},
+		"date":         {Style: "form", Explode: &[]bool{false}[0]},
+		"from":         {Style: "form", Explode: &[]bool{false}[0]},
+		"git_branch":   {Style: "form", Explode: &[]bool{false}[0]},
+		"machine":      {Style: "form", Explode: &[]bool{false}[0]},
+		"preset":       {Style: "form", Explode: &[]bool{false}[0]},
+		"project":      {Style: "form", Explode: &[]bool{false}[0]},
+		"timezone":     {Style: "form", Explode: &[]bool{false}[0]},
+		"to":           {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
 		RequestURL:    c.apiClient.GetBaseURL() + "/api/v1/activity/report",
@@ -24312,6 +24313,9 @@ type PutAPIV1SessionsIDParentBody = SetSessionParentInputBody
 type PostAPIV1SyncRemotesBody = RemoteSyncRequest
 
 type GetAPIV1ActivityReportQuery struct {
+	// AllSessions Return all sessions without pagination
+	AllSessions *bool `json:"all_sessions,omitempty"`
+
 	// Preset Range preset
 	Preset *GetAPIV1ActivityReportQueryPreset `json:"preset,omitempty"`
 

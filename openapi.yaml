@@ -9776,6 +9776,13 @@ paths:
     get:
       operationId: get-api-v1-activity-report
       parameters:
+        - description: Return all sessions without pagination
+          explode: false
+          in: query
+          name: all_sessions
+          schema:
+            description: Return all sessions without pagination
+            type: boolean
         - description: Range preset
           explode: false
           in: query
