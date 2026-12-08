@@ -249,6 +249,7 @@ func upsertConversation(
 	result parser.ParseResult,
 	fts *lazyFTS,
 	messages func(string, []parser.ParsedMessage) []db.Message,
+	same func(existing, incoming []db.Message) bool,
 ) (importStatus, error) {
 	s := result.Session
 
@@ -297,7 +298,7 @@ func upsertConversation(
 			// Compare in stored form: the write path sanitizes and
 			// projects rows, so raw parser output can differ from an
 			// unchanged archived copy.
-			if sameMessages(existingMsgs, storedFormMessages(store, msgs)) {
+			if same(existingMsgs, storedFormMessages(store, msgs)) {
 				if err := store.UpsertSession(ctx, sess); err != nil {
 					if errors.Is(err, db.ErrSessionExcluded) {
 						return importSkipped, nil
@@ -437,7 +438,7 @@ func upsertChatGPTConversation(
 	}
 	if existing == nil {
 		fts.suspend(ctx)
-		err := writeChatGPTSession(ctx, store, importedSession(s), msgs)
+		err := rewriteSessionMessages(ctx, store, importedSession(s), msgs)
 		if errors.Is(err, db.ErrSessionExcluded) {
 			return importSkipped, nil
 		}
@@ -601,7 +602,11 @@ func canonicalChatGPTMessages(
 	return out
 }
 
-func writeChatGPTSession(
+// rewriteSessionMessages replaces a chat's stored messages without the
+// replace guard, for changes the guard ignores, such as result lengths the
+// transcripts policy keeps after dropping result text. It refuses a shorter
+// chat.
+func rewriteSessionMessages(
 	ctx context.Context, store db.Store, sess db.Session, msgs []db.Message,
 ) error {
 	return writeSessionBatch(ctx, store, db.SessionBatchWrite{
@@ -731,6 +736,57 @@ func sameMessages(existing, incoming []db.Message) bool {
 			existing[i].Content != incoming[i].Content ||
 			existing[i].ContentLength != incoming[i].ContentLength {
 			return false
+		}
+	}
+	return true
+}
+
+// sameClaudeAIMessages is sameMessages that also compares each stored tool
+// call's name, category, input, and result, with each result event's status,
+// length, and text. A Claude.ai call renders the same text before and after its
+// result arrives, so text alone would skip that update. Lengths and statuses
+// still differ when the storage policy drops result text or the result is an
+// empty error.
+func sameClaudeAIMessages(store db.Store) func(existing, incoming []db.Message) bool {
+	return func(existing, incoming []db.Message) bool {
+		if !sameMessages(existing, incoming) {
+			return false
+		}
+		if localDB, ok := store.(*db.DB); ok {
+			incoming, _ = localDB.ProjectToolResultImagesForComparison(
+				incoming, localDB.ToolResultImages(),
+			)
+		}
+		if len(incoming) != len(existing) {
+			return false
+		}
+		for i, in := range incoming {
+			if !sameToolCalls(existing[i].ToolCalls, in.ToolCalls) {
+				return false
+			}
+		}
+		return true
+	}
+}
+
+func sameToolCalls(existing, incoming []db.ToolCall) bool {
+	if len(existing) != len(incoming) {
+		return false
+	}
+	for i, in := range incoming {
+		a := existing[i]
+		if a.ToolName != in.ToolName || a.Category != in.Category ||
+			a.InputJSON != in.InputJSON || a.ResultContent != in.ResultContent ||
+			a.ResultContentLength != in.ResultContentLength ||
+			len(a.ResultEvents) != len(in.ResultEvents) {
+			return false
+		}
+		for j, ev := range in.ResultEvents {
+			if a.ResultEvents[j].Status != ev.Status ||
+				a.ResultEvents[j].ContentLength != ev.ContentLength ||
+				a.ResultEvents[j].Content != ev.Content {
+				return false
+			}
 		}
 	}
 	return true

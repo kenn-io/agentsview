@@ -65,7 +65,7 @@ type conversationImport struct {
 
 var (
 	claudeAIImport = conversationImport{parser.AgentClaudeAI, func(ctx context.Context, store db.Store, result parser.ParseResult, fts *lazyFTS) (importStatus, error) {
-		return upsertConversation(ctx, store, result, fts, claudeAIMessages)
+		return upsertConversation(ctx, store, result, fts, claudeAIMessages, sameClaudeAIMessages(store))
 	}, claudeAIMessages}
 	chatGPTImport = conversationImport{parser.AgentChatGPT, func(ctx context.Context, store db.Store, result parser.ParseResult, fts *lazyFTS) (importStatus, error) {
 		return upsertChatGPTConversation(ctx, store, result, fts, false)
@@ -127,7 +127,33 @@ func claudeAIMessages(
 			Content:       m.Content,
 			Timestamp:     m.Timestamp.UTC().Format(time.RFC3339Nano),
 			ContentLength: m.ContentLength,
+			HasToolUse:    m.HasToolUse,
+			ToolCalls:     claudeAIToolCalls(sessionID, m.ToolCalls),
 		}
 	}
 	return msgs
+}
+
+// claudeAIToolCalls keeps each call's inline rendering, which storage
+// policies that drop tool inputs replace in the content, and its result
+// events, which carry an errored status.
+func claudeAIToolCalls(
+	sessionID string, parsed []parser.ParsedToolCall,
+) []db.ToolCall {
+	calls := convertToolCalls(sessionID, parsed)
+	for i := range calls {
+		tc := parsed[i]
+		calls[i].Rendering = tc.Rendering
+		for j, ev := range tc.ResultEvents {
+			calls[i].ResultEvents = append(calls[i].ResultEvents, db.ToolResultEvent{
+				ToolUseID:     ev.ToolUseID,
+				Source:        ev.Source,
+				Status:        ev.Status,
+				Content:       ev.Content,
+				ContentLength: len(ev.Content),
+				EventIndex:    j,
+			})
+		}
+	}
+	return calls
 }

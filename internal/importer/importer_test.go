@@ -441,6 +441,7 @@ func TestUpsertConversationPreservesSessionIdentity(t *testing.T) {
 		},
 		newLazyFTS(ctx, d, nil),
 		claudeAIMessages,
+		sameMessages,
 	)
 	require.NoError(t, err)
 	assert.Equal(t, importNew, status)
@@ -2171,4 +2172,168 @@ func TestImportClaudeAIFailedMessageWrite(t *testing.T) {
 			assert.Equal(t, pins, afterPins)
 		})
 	}
+}
+
+// claudeAIToolChatExport returns one chat whose reply holds no tool blocks
+// ("none"), a call still waiting for its result ("pending"), or the call
+// with its failed result ("result").
+func claudeAIToolChatExport(state string) string {
+	content := `[{"type": "text", "text": "Renaming it now."}]`
+	call := `{"type": "tool_use", "id": "cblk_one", "name": "Bash",
+           "input": {"command": "mv hello.txt hello2.txt"}}`
+	switch state {
+	case "pending":
+		content = `[{"type": "text", "text": "Renaming it now."}, ` + call + `]`
+	case "result":
+		content = `[{"type": "text", "text": "Renaming it now."}, ` + call + `,
+          {"type": "tool_result", "tool_use_id": "cblk_one", "is_error": true,
+           "content": [{"type": "text", "text": "No such file"}]}]`
+	}
+	return `[{
+      "uuid": "agentic-chat",
+      "name": "Rename a file",
+      "created_at": "2026-12-01T09:00:00Z",
+      "updated_at": "2026-12-01T09:01:00Z",
+      "chat_messages": [
+        {"uuid": "q1", "sender": "human", "created_at": "2026-12-01T09:00:00Z",
+         "content": [{"type": "text", "text": "Rename hello.txt"}]},
+        {"uuid": "a1", "sender": "assistant", "created_at": "2026-12-01T09:00:30Z",
+         "content": ` + content + `}
+      ]
+    }]`
+}
+
+// A chat archived before tool blocks were parsed gains its tool calls when
+// it is imported again, with the result text and errored status stored.
+func TestImportClaudeAIStoresToolCalls(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	const id = "claude-ai:agentic-chat"
+
+	stats, err := ImportClaudeAI(ctx, d, strings.NewReader(claudeAIToolChatExport("none")), nil)
+	require.NoError(t, err)
+	require.Equal(t, 1, stats.Imported)
+	before, err := d.GetAllMessages(ctx, id)
+	require.NoError(t, err)
+	require.Len(t, before, 2)
+	require.Empty(t, before[1].ToolCalls)
+
+	stats, err = ImportClaudeAI(ctx, d, strings.NewReader(claudeAIToolChatExport("result")), nil)
+	require.NoError(t, err)
+	assert.Zero(t, stats.Errors)
+	assert.Equal(t, 1, stats.Updated)
+
+	after, err := d.GetAllMessages(ctx, id)
+	require.NoError(t, err)
+	require.Len(t, after, 2)
+	asst := after[1]
+	assert.Equal(t, "Renaming it now.\n\n[Bash]\n$ mv hello.txt hello2.txt", asst.Content)
+	assert.True(t, asst.HasToolUse)
+	require.Len(t, asst.ToolCalls, 1)
+	call := asst.ToolCalls[0]
+	assert.Equal(t, "Bash", call.ToolName)
+	assert.Equal(t, "Bash", call.Category)
+	assert.Equal(t, "cblk_one", call.ToolUseID)
+	assert.JSONEq(t, `{"command": "mv hello.txt hello2.txt"}`, call.InputJSON)
+	assert.Equal(t, "No such file", call.ResultContent)
+	require.Len(t, call.ResultEvents, 1)
+	assert.Equal(t, "errored", call.ResultEvents[0].Status)
+	assert.Equal(t, "No such file", call.ResultEvents[0].Content)
+}
+
+// Re-importing the same export with tool calls changes nothing, so stored and
+// incoming tool calls must compare equal.
+func TestImportClaudeAIToolChatReimportSkipsUnchanged(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	stats, err := ImportClaudeAI(ctx, d, strings.NewReader(claudeAIToolChatExport("result")), nil)
+	require.NoError(t, err)
+	require.Equal(t, 1, stats.Imported)
+
+	stats, err = ImportClaudeAI(ctx, d, strings.NewReader(claudeAIToolChatExport("result")), nil)
+	require.NoError(t, err)
+	assert.Equal(t, 1, stats.Skipped)
+	assert.Zero(t, stats.Updated)
+}
+
+// A call's result that arrives with no change to the chat's text or
+// updated_at is still stored, then an identical re-import is skipped. Under
+// the transcripts policy the result text is dropped but its length and
+// status are kept, and an errored result may have no text at all.
+func TestImportClaudeAIStoresLateToolResult(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		archive    config.ArchiveContent
+		result     string
+		wantText   string
+		wantLength int
+	}{
+		{name: "full", archive: config.ArchiveContentFull, result: "No such file", wantText: "No such file", wantLength: 12},
+		{name: "transcripts", archive: config.ArchiveContentTranscripts, result: "No such file", wantLength: 12},
+		{name: "empty error", archive: config.ArchiveContentFull, result: ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			d := testDB(t)
+			d.SetArchiveContent(tt.archive)
+			ctx := t.Context()
+			const id = "claude-ai:agentic-chat"
+			_, err := ImportClaudeAI(ctx, d, strings.NewReader(claudeAIToolChatExport("pending")), nil)
+			require.NoError(t, err)
+			before, err := d.GetAllMessages(ctx, id)
+			require.NoError(t, err)
+			require.Len(t, before, 2)
+			require.Len(t, before[1].ToolCalls, 1)
+			require.Empty(t, before[1].ToolCalls[0].ResultEvents)
+
+			export := strings.Replace(claudeAIToolChatExport("result"), "No such file", tt.result, 1)
+			stats, err := ImportClaudeAI(ctx, d, strings.NewReader(export), nil)
+			require.NoError(t, err)
+			assert.Equal(t, 1, stats.Updated)
+			after, err := d.GetAllMessages(ctx, id)
+			require.NoError(t, err)
+			require.Len(t, after, 2)
+			assert.Equal(t, before[1].Content, after[1].Content)
+			require.Len(t, after[1].ToolCalls, 1)
+			call := after[1].ToolCalls[0]
+			assert.Equal(t, tt.wantText, call.ResultContent)
+			assert.Equal(t, tt.wantLength, call.ResultContentLength)
+			require.Len(t, call.ResultEvents, 1)
+			assert.Equal(t, "errored", call.ResultEvents[0].Status)
+
+			stats, err = ImportClaudeAI(ctx, d, strings.NewReader(export), nil)
+			require.NoError(t, err)
+			assert.Equal(t, 1, stats.Skipped)
+		})
+	}
+}
+
+// A call with several results keeps only the first as its result text, so a
+// later result whose text changes at the same length must still count as a
+// change.
+func TestImportClaudeAIStoresChangedLaterToolResult(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	const id = "claude-ai:agentic-chat"
+	export := func(second string) string {
+		return strings.Replace(claudeAIToolChatExport("result"),
+			`"content": [{"type": "text", "text": "No such file"}]}`,
+			`"content": [{"type": "text", "text": "No such file"}]},
+          {"type": "tool_result", "tool_use_id": "cblk_one", "is_error": true,
+           "content": [{"type": "text", "text": "`+second+`"}]}`, 1)
+	}
+	require.NotEqual(t, claudeAIToolChatExport("result"), export("retry one"))
+	_, err := ImportClaudeAI(ctx, d, strings.NewReader(export("retry one")), nil)
+	require.NoError(t, err)
+
+	stats, err := ImportClaudeAI(ctx, d, strings.NewReader(export("retry two")), nil)
+	require.NoError(t, err)
+	assert.Equal(t, 1, stats.Updated)
+	after, err := d.GetAllMessages(ctx, id)
+	require.NoError(t, err)
+	require.Len(t, after, 2)
+	require.Len(t, after[1].ToolCalls, 1)
+	events := after[1].ToolCalls[0].ResultEvents
+	require.Len(t, events, 2)
+	assert.Equal(t, "No such file", events[0].Content)
+	assert.Equal(t, "retry two", events[1].Content)
 }

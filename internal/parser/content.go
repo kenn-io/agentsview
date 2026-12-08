@@ -617,7 +617,7 @@ func ToolUseRenderingCandidates(
 	// These archives identify their renderer. Rebuilding unrelated providers'
 	// renderings repeatedly parses and copies arguments that may be megabytes.
 	switch agent {
-	case AgentClaude, AgentOpenClaude, AgentCowork:
+	case AgentClaude, AgentOpenClaude, AgentCowork, AgentClaudeAI:
 		return []ToolUseRenderingPair{{
 			Full:     ToolUseRendering(name, inputJSON),
 			Redacted: RedactedToolUseRendering(name, inputJSON),
