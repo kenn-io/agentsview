@@ -1665,6 +1665,12 @@ func formatCodexSpawnAgentCall(
 	return header
 }
 
+// ExtractPatchedFiles returns the distinct file paths named by Codex
+// apply_patch headers, in patch order.
+func ExtractPatchedFiles(patch string) []string {
+	return extractPatchedFiles(patch)
+}
+
 func extractPatchedFiles(patch string) []string {
 	if patch == "" {
 		return nil

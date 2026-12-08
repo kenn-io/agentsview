@@ -161,6 +161,7 @@ type ProjectReference struct {
 	Worktree              WorktreeReference `json:"worktree"`
 	Checkout              CheckoutReference `json:"checkout"`
 	LocalAncestorRootKeys []string          `json:"local_ancestor_root_keys,omitempty"`
+	ReadOnly              bool              `json:"read_only,omitzero"`
 }
 
 type RemoteSelection struct {

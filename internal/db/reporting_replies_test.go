@@ -481,7 +481,7 @@ func TestReportingTouchPartitionRoots(t *testing.T) {
 	require.NotEqual(t, main.Identity.RootKey, linked.Identity.RootKey)
 	replies := reportingReplies{"a": {{touches: []reportingTouch{{reference: main}, {reference: linked}, {reference: main}}}}}
 	projects := map[string]export.ProjectMapEntry{}
-	partitioned := replies.partitionTouches(scope, projects, map[string]string{}, nil)
+	partitioned := replies.partitionTouches(scope, projects, map[string]string{}, nil, nil)
 	entry := projects[partitioned["a"][0].touches[0].project]
 	require.NotNil(t, entry.Identity)
 	assert.Equal(t, main.Identity.RootKey, entry.Identity.RootKey)
@@ -726,4 +726,169 @@ func TestReportingNonRepoLocalProjectsKeepDistinctDisplayLabels(t *testing.T) {
 	assert.NotContains(t, string(encoded), "/synthetic/secret")
 	assert.NotContains(t, string(encoded), "private-repo")
 	assert.NotContains(t, string(encoded), "private-ambig")
+}
+
+func TestReportingReadOnlyTouchesDoNotOverrideResolvedSession(t *testing.T) {
+	for _, policy := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentUsage} {
+		for _, localRepo := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/local_repo=%t", policy, localRepo), func(t *testing.T) {
+				d := testDB(t)
+				d.SetArchiveContent(policy)
+				ctx := t.Context()
+				require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
+				insertSession(t, d, "s", "app", func(s *Session) {
+					s.Agent, s.Machine, s.Cwd = "claude", "local", "/workspace/app"
+					s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:06:00Z")
+				})
+				appObs := export.ProjectIdentityObservation{
+					SessionID: "s", Project: "app", Machine: "local",
+					RootPath: "/workspace/app", RepositoryPath: "/workspace/app",
+				}
+				if !localRepo {
+					appObs.GitRemote = "https://example.com/app.git"
+				}
+				require.NoError(t, d.UpsertProjectIdentityObservation(ctx, appObs))
+				skillsObs := export.ProjectIdentityObservation{Project: "skills", Machine: "local", RootPath: "/workspace/skills", GitRemote: "https://example.com/skills.git"}
+				libObs := export.ProjectIdentityObservation{Project: "lib", Machine: "local", RootPath: "/workspace/lib", GitRemote: "https://example.com/lib.git"}
+				docsObs := export.ProjectIdentityObservation{Project: "docs", Machine: "local", RootPath: "/workspace/docs", GitRemote: "https://example.com/docs.git"}
+
+				require.NoError(t, d.ReplaceSessionMessages(ctx, "s", []Message{
+					// Reply 1: only read-only lookups across other repos -> stays on app.
+					{SessionID: "s", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"},
+					{SessionID: "s", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`), ToolCalls: []ToolCall{
+						{ToolUseID: "r1", ToolName: "Read", Category: "Read", RepositoryTouches: repositoryTouchRefs(t, d, skillsObs)},
+						{ToolUseID: "r2", ToolName: "Grep", Category: "Grep", RepositoryTouches: repositoryTouchRefs(t, d, libObs)},
+						{ToolUseID: "r3", ToolName: "Glob", Category: "Glob", RepositoryTouches: repositoryTouchRefs(t, d, docsObs)},
+					}},
+					// Reply 2: cross-repo edit followed by read-only lookup -> attributed to lib.
+					{SessionID: "s", Ordinal: 2, Role: "user", Timestamp: "2026-07-28T12:02:00Z"},
+					{SessionID: "s", Ordinal: 3, Role: "assistant", Timestamp: "2026-07-28T12:03:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":20}`), ToolCalls: []ToolCall{
+						{ToolUseID: "e1", ToolName: "Edit", Category: "Edit", RepositoryTouches: repositoryTouchRefs(t, d, libObs)},
+						{ToolUseID: "r4", ToolName: "Read", Category: "Read", RepositoryTouches: repositoryTouchRefs(t, d, skillsObs)},
+					}},
+					// Reply 3: cross-repo command followed by read-only lookup -> attributed to docs.
+					{SessionID: "s", Ordinal: 4, Role: "user", Timestamp: "2026-07-28T12:04:00Z"},
+					{SessionID: "s", Ordinal: 5, Role: "assistant", Timestamp: "2026-07-28T12:05:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":30}`), ToolCalls: []ToolCall{
+						{ToolUseID: "b1", ToolName: "exec_command", Category: "Bash", RepositoryTouches: repositoryTouchRefs(t, d, docsObs)},
+						{ToolUseID: "r5", ToolName: "Grep", Category: "Grep", RepositoryTouches: repositoryTouchRefs(t, d, skillsObs)},
+					}},
+				}))
+
+				date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
+				opts := ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true}
+				day, err := d.ExportReportingDay(ctx, opts)
+				require.NoError(t, err)
+				hour := day.Hours[12]
+
+				appLabel := "app"
+				if localRepo {
+					appLabel = "Local repository"
+				}
+				gotTokens := map[string]int64{}
+				for _, row := range hour.Usage.ByProject {
+					gotTokens[row.Project] += row.OutputTokens
+				}
+				assert.Equal(t, map[string]int64{appLabel: 10, "lib": 20, "docs": 30}, gotTokens)
+				assert.Zero(t, gotTokens["skills"], "read-only touches must not steal usage into skills")
+
+				// Scoping to the session's repository keeps Reply 1's usage; scoping to
+				// skills yields no charged cells while retaining catalog visibility.
+				var appKey, skillsKey string
+				for key, entry := range hour.Joint.Projects {
+					if entry.DisplayLabel == appLabel {
+						appKey = key
+					}
+					if entry.DisplayLabel == "skills" {
+						skillsKey = key
+					}
+				}
+				require.NotEmpty(t, appKey)
+				require.NotEmpty(t, skillsKey)
+				opts.ProjectKeys = []string{appKey}
+				scopedApp, err := d.ExportReportingDay(ctx, opts)
+				require.NoError(t, err)
+				assert.Equal(t, int64(10), scopedApp.Hours[12].Usage.Totals.OutputTokens)
+				opts.ProjectKeys = []string{skillsKey}
+				scopedSkills, err := d.ExportReportingDay(ctx, opts)
+				require.NoError(t, err)
+				assert.Zero(t, scopedSkills.Hours[12].Usage.Totals.OutputTokens)
+				assert.Empty(t, scopedSkills.Hours[12].Joint.Cells)
+			})
+		}
+	}
+}
+
+func TestReportingScratchSessionUsesReadOnlyTouchesAndPrefersEdits(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
+	insertSession(t, d, "scratch", "notes", func(s *Session) {
+		s.Agent, s.Machine, s.Cwd = "claude", "local", "/workspace/notes"
+		s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:04:00Z")
+	})
+	appObs := export.ProjectIdentityObservation{Project: "app", Machine: "local", RootPath: "/workspace/app", GitRemote: "https://example.com/app.git"}
+	libObs := export.ProjectIdentityObservation{Project: "lib", Machine: "local", RootPath: "/workspace/lib", GitRemote: "https://example.com/lib.git"}
+	skillsObs := export.ProjectIdentityObservation{Project: "skills", Machine: "local", RootPath: "/workspace/skills", GitRemote: "https://example.com/skills.git"}
+
+	require.NoError(t, d.ReplaceSessionMessages(ctx, "scratch", []Message{
+		// Reply 1: only read-only touches on an unresolved session -> last touch (lib) attributes.
+		{SessionID: "scratch", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"},
+		{SessionID: "scratch", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`), ToolCalls: []ToolCall{
+			{ToolUseID: "r1", ToolName: "Read", Category: "Read", RepositoryTouches: repositoryTouchRefs(t, d, appObs)},
+			{ToolUseID: "r2", ToolName: "Grep", Category: "Grep", RepositoryTouches: repositoryTouchRefs(t, d, libObs)},
+		}},
+		// Reply 2: edit in app followed by trailing read in skills -> edit wins over read.
+		{SessionID: "scratch", Ordinal: 2, Role: "user", Timestamp: "2026-07-28T12:02:00Z"},
+		{SessionID: "scratch", Ordinal: 3, Role: "assistant", Timestamp: "2026-07-28T12:03:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":25}`), ToolCalls: []ToolCall{
+			{ToolUseID: "e1", ToolName: "Edit", Category: "Edit", RepositoryTouches: repositoryTouchRefs(t, d, appObs)},
+			{ToolUseID: "r3", ToolName: "Read", Category: "Read", RepositoryTouches: repositoryTouchRefs(t, d, skillsObs)},
+		}},
+	}))
+
+	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
+	day, err := d.ExportReportingDay(ctx, ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true})
+	require.NoError(t, err)
+	gotTokens := map[string]int64{}
+	for _, row := range day.Hours[12].Usage.ByProject {
+		gotTokens[row.Project] += row.OutputTokens
+	}
+	assert.Equal(t, map[string]int64{"lib": 10, "app": 25}, gotTokens)
+}
+
+func TestReportingReadOnlyTouchPreservedAcrossUsageCompaction(t *testing.T) {
+	ctx := t.Context()
+	source := testDB(t)
+	require.NoError(t, source.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
+	insertSession(t, source, "s", "app", func(s *Session) {
+		s.Agent, s.Machine, s.Cwd = "claude", "local", "/workspace/app"
+		s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:04:00Z")
+	})
+	appObs := export.ProjectIdentityObservation{SessionID: "s", Project: "app", Machine: "local", RootPath: "/workspace/app", GitRemote: "https://example.com/app.git"}
+	docsObs := export.ProjectIdentityObservation{Project: "docs", Machine: "local", RootPath: "/workspace/docs", GitRemote: "https://example.com/docs.git"}
+	libObs := export.ProjectIdentityObservation{Project: "lib", Machine: "local", RootPath: "/workspace/lib", GitRemote: "https://example.com/lib.git"}
+	require.NoError(t, source.UpsertProjectIdentityObservation(ctx, appObs))
+	require.NoError(t, source.ReplaceSessionMessages(ctx, "s", []Message{
+		{SessionID: "s", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"},
+		{SessionID: "s", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`), ToolCalls: []ToolCall{{ToolUseID: "r1", ToolName: "Read", Category: "Read", RepositoryTouches: repositoryTouchRefs(t, source, docsObs)}}},
+		{SessionID: "s", Ordinal: 2, Role: "user", Timestamp: "2026-07-28T12:02:00Z"},
+		{SessionID: "s", Ordinal: 3, Role: "assistant", Timestamp: "2026-07-28T12:03:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":20}`), ToolCalls: []ToolCall{{ToolUseID: "e1", ToolName: "Edit", Category: "Edit", RepositoryTouches: repositoryTouchRefs(t, source, libObs)}}},
+	}))
+
+	dest := testDB(t)
+	dest.SetArchiveContent(config.ArchiveContentUsage)
+	require.NoError(t, dest.CopyArchiveIdentityFrom(ctx, source.Path()))
+	require.NoError(t, dest.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
+	copied, err := dest.CopyOrphanedDataFromExcluding(ctx, source.Path(), nil)
+	require.NoError(t, err)
+	require.Equal(t, []string{"s"}, copied)
+	require.NoError(t, dest.CopySessionMetadataFrom(ctx, source.Path()))
+
+	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
+	day, err := dest.ExportReportingDay(ctx, ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true})
+	require.NoError(t, err)
+	gotTokens := map[string]int64{}
+	for _, row := range day.Hours[12].Usage.ByProject {
+		gotTokens[row.Project] += row.OutputTokens
+	}
+	assert.Equal(t, map[string]int64{"app": 10, "lib": 20}, gotTokens)
 }

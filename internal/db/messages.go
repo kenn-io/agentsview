@@ -79,6 +79,7 @@ const (
 type ToolCall struct {
 	usageTouchCandidate bool
 	usageRebuildTouch   bool
+	usageTouchReadOnly  bool
 	ObservedOutcome     *string           `json:"-"`
 	ObservedRepeat      *string           `json:"-"`
 	SequenceEnding      *string           `json:"-"`
@@ -4472,7 +4473,7 @@ func resolveToolCalls(
 				FilePath:          tc.FilePath,
 				CallIndex:         ResolvedToolCallIndex(callIdx, tc),
 				ObservedOutcome:   tc.ObservedOutcome, ObservedRepeat: tc.ObservedRepeat, SequenceEnding: tc.SequenceEnding,
-				RepositoryTouches: tc.RepositoryTouches, usageTouchCandidate: tc.usageTouchCandidate, usageRebuildTouch: tc.usageRebuildTouch,
+				RepositoryTouches: tc.RepositoryTouches, usageTouchCandidate: tc.usageTouchCandidate, usageRebuildTouch: tc.usageRebuildTouch, usageTouchReadOnly: tc.usageTouchReadOnly,
 			})
 		}
 	}

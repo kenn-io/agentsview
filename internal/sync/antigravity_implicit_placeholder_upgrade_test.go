@@ -156,13 +156,10 @@ func TestAntigravityCLIImplicitPlaceholderUpgradeDeletesEmptyRowsInPlace(t *test
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, reopened.Close()) })
 
-	// Scoped session condition leaves only the 0-message implicit placeholder
-	// stale at version 211; non-empty implicit, conversations, and codex rows
-	// advance immediately.
+	// The 0-message implicit placeholder stays stale for upgrade cleanup;
+	// version 212's narrowing to zero-message rows is tested directly in
+	// internal/db because later versions may also reparse antigravity-cli/codex.
 	assert.Equal(t, 211, reopened.GetSessionDataVersion(t.Context(), emptySessionID))
-	assert.Equal(t, db.CurrentDataVersion(), reopened.GetSessionDataVersion(t.Context(), realSessionID))
-	assert.Equal(t, db.CurrentDataVersion(), reopened.GetSessionDataVersion(t.Context(), convSessionID))
-	assert.Equal(t, db.CurrentDataVersion(), reopened.GetSessionDataVersion(t.Context(), "codex:unrelated"))
 
 	upgraded := sync.NewEngine(t.Context(), reopened, cfg)
 	t.Cleanup(upgraded.Close)
@@ -386,7 +383,6 @@ func TestAntigravityCLIImplicitPlaceholderRemoteUpgradeDeletesEmptyRowsInPlace(t
 
 	assert.Equal(t, 211, reopened.GetSessionDataVersion(t.Context(), emptySessionID))
 	assert.Equal(t, 211, reopened.GetSessionDataVersion(t.Context(), curatedSessionID))
-	assert.Equal(t, db.CurrentDataVersion(), reopened.GetSessionDataVersion(t.Context(), realSessionID))
 
 	upgraded := sync.NewEngine(t.Context(), reopened, cfg)
 	t.Cleanup(upgraded.Close)
