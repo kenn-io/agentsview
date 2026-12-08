@@ -5,7 +5,7 @@
 
 services:
   postgres:
-    image: pgvector/pgvector:pg16
+    image: pgvector/pgvector:1.0.0-pg16@sha256:e6d8e5e37ceb25639628e11ca011b90ff6f2b7beb9c2698b2575f3b0038a4c30
     # Lock memory sizes how many tests run at once; 256 allows 12
     # (see docs/agents/storage.md).
     command: postgres -c max_locks_per_transaction=256
