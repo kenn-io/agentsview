@@ -320,6 +320,7 @@ func TestSameOriginSessionUsageErrorsHideBodyAndPath(t *testing.T) {
 		{
 			name: "client creation",
 			base: func(t *testing.T) string {
+				t.Helper()
 				hub := answer(http.StatusOK, "application/json", `{}`)
 				t.Setenv("AGENTSVIEW_SIGNING_URL", hub.URL+"/"+pathSecret)
 				return hub.URL + "/" + pathSecret
@@ -329,6 +330,7 @@ func TestSameOriginSessionUsageErrorsHideBodyAndPath(t *testing.T) {
 		{
 			name: "transport error",
 			base: func(t *testing.T) string {
+				t.Helper()
 				hub := answer(http.StatusOK, "application/json", `{}`)
 				hub.Close()
 				return hub.URL + "/" + pathSecret
