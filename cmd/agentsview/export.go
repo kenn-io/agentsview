@@ -2,14 +2,17 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
+	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -396,10 +399,8 @@ func runExportSessions(cmd *cobra.Command, cfg exportSessionsConfig) error {
 		}); err != nil {
 			return err
 		}
-		for i := range output.Sessions {
-			if err := json.MarshalEncode(enc, &output.Sessions[i]); err != nil {
-				return err
-			}
+		if err := writeExportSessionNDJSONRows(bw, enc, output.Sessions); err != nil {
+			return err
 		}
 		return bw.Flush()
 	}
@@ -407,6 +408,56 @@ func runExportSessions(cmd *cobra.Command, cfg exportSessionsConfig) error {
 		return err
 	}
 	return bw.Flush()
+}
+
+func writeExportSessionNDJSONRows(
+	bw *bufio.Writer, enc *jsontext.Encoder, sessions []db.SessionSummaryRow,
+) error {
+	workers := min(runtime.GOMAXPROCS(0), 8)
+	if len(sessions) < 1000 || workers <= 1 {
+		for i := range sessions {
+			if err := json.MarshalEncode(enc, &sessions[i]); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	chunkSize := (len(sessions) + workers - 1) / workers
+	type encodedChunk struct {
+		buf bytes.Buffer
+		err error
+	}
+	chunks := make([]encodedChunk, 0, workers)
+	for start := 0; start < len(sessions); start += chunkSize {
+		chunks = append(chunks, encodedChunk{})
+	}
+	var wg sync.WaitGroup
+	for idx := range chunks {
+		start := idx * chunkSize
+		end := min(start+chunkSize, len(sessions))
+		wg.Add(1)
+		go func(i, lo, hi int) {
+			defer wg.Done()
+			chunks[i].buf.Grow((hi - lo) * 1920)
+			chunkEnc := jsontext.NewEncoder(&chunks[i].buf)
+			for j := lo; j < hi; j++ {
+				if err := json.MarshalEncode(chunkEnc, &sessions[j]); err != nil {
+					chunks[i].err = err
+					return
+				}
+			}
+		}(idx, start, end)
+	}
+	wg.Wait()
+	for i := range chunks {
+		if chunks[i].err != nil {
+			return chunks[i].err
+		}
+		if _, err := bw.Write(chunks[i].buf.Bytes()); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func unknownExportBackfillState(state string) error {
@@ -646,6 +697,34 @@ func splitExportSessionsCSV(s string) []string {
 func buildExportSessionsOutput(
 	pages []db.SessionExportResult,
 ) exportSessionsOutput {
+	if len(pages) == 1 {
+		page := pages[0]
+		schemaVersion := export.SessionSummarySchemaVersion
+		if page.SchemaVersion != 0 {
+			schemaVersion = page.SchemaVersion
+		}
+		var pricing any = map[string]any{}
+		if page.Pricing != nil {
+			pricing = page.Pricing
+		}
+		projects := page.Projects
+		if projects == nil {
+			projects = map[string]export.ProjectMapEntry{}
+		}
+		sessions := page.Rows
+		if sessions == nil {
+			sessions = []db.SessionSummaryRow{}
+		}
+		return exportSessionsOutput{
+			SchemaVersion: schemaVersion,
+			ArchiveID:     page.ArchiveID,
+			DatabaseID:    page.DatabaseID,
+			Cursor:        exportSessionsOutputCursor{Next: page.NextCursor},
+			Pricing:       pricing,
+			Projects:      projects,
+			Sessions:      sessions,
+		}
+	}
 	var pricing *export.PricingBlock
 	totalRows := 0
 	for i := range pages {
@@ -668,7 +747,13 @@ func buildExportSessionsOutput(
 		output.Sessions = append(output.Sessions, page.Rows...)
 		output.Cursor.Next = page.NextCursor
 		if page.Pricing != nil {
-			pricing = mergeExportSessionsPricingInPlace(pricing, page.Pricing)
+			if pricing != nil && len(page.Pricing.Models) == 0 &&
+				len(page.Pricing.Fallback.Models) == 0 &&
+				page.Pricing.CostSource == export.CostSourceComputed {
+				// Empty computed page pricing is a no-op merge.
+			} else {
+				pricing = mergeExportSessionsPricingInPlace(pricing, page.Pricing)
+			}
 		}
 		if page.Projects != nil {
 			for key, next := range page.Projects {

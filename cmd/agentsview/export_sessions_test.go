@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"database/sql"
@@ -1703,5 +1704,37 @@ func TestExportLocalityCLI(t *testing.T) {
 		stdout, _, err := executeExportSessionsCommand(newRootCommand(), args...)
 		require.NoError(t, err)
 		assert.Contains(t, stdout, `"locality":"foreign"`)
+	}
+}
+
+func TestWriteExportSessionNDJSONRowsParallelOrder(t *testing.T) {
+	const count = 1250
+	rows := make([]db.SessionSummaryRow, count)
+	for i := range rows {
+		rows[i] = db.SessionSummaryRow{
+			ID:                 fmt.Sprintf("session-%04d", i),
+			TranscriptRevision: strconv.Itoa(i),
+			Agent:              "claude",
+			MessageCount:       i + 1,
+		}
+	}
+	var out bytes.Buffer
+	bw := bufio.NewWriter(&out)
+	enc := jsontext.NewEncoder(bw)
+	require.NoError(t, writeExportSessionNDJSONRows(bw, enc, rows))
+	require.NoError(t, bw.Flush())
+
+	lines := nonEmptyLines(out.String())
+	require.Len(t, lines, count)
+	for i, line := range lines {
+		var got struct {
+			ID                 string `json:"id"`
+			TranscriptRevision string `json:"transcript_revision"`
+			MessageCount       int    `json:"message_count"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(line), &got))
+		assert.Equal(t, fmt.Sprintf("session-%04d", i), got.ID)
+		assert.Equal(t, strconv.Itoa(i), got.TranscriptRevision)
+		assert.Equal(t, i+1, got.MessageCount)
 	}
 }

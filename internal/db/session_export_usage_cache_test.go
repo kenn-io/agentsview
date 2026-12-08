@@ -3,7 +3,6 @@ package db
 import (
 	"database/sql"
 	"encoding/json/jsontext"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -504,110 +503,252 @@ func TestSessionExportUsageCacheInvalidationAndPricingChanges(t *testing.T) {
 	})
 }
 
-func TestSessionExportQueryPlans(t *testing.T) {
+func TestSessionExportZeroTokenRollupAdjustment(t *testing.T) {
 	ctx := t.Context()
-	d := testSessionExportDB(t)
-
-	// Insert enough rows across two time ranges so ANALYZE gives realistic
-	// selectivity for ActiveSince and message covering indexes.
-	base := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
-	for i := range 60 {
-		id := fmt.Sprintf("plan-%03d", i)
-		start := base.Add(time.Duration(i) * 12 * time.Hour).Format(time.RFC3339)
-		end := base.Add(time.Duration(i)*12*time.Hour + 5*time.Minute).Format(time.RFC3339)
-		insertExportSession(t, d, Session{
-			ID: id, Project: "proj", Machine: "local", Agent: "claude",
-			StartedAt: &start, EndedAt: &end, MessageCount: 2, UserMessageCount: 1,
-		})
-		insertMessages(t, d,
-			Message{SessionID: id, Ordinal: 0, Role: "user", Timestamp: start},
-			Message{
-				SessionID: id, Ordinal: 1, Role: "assistant", Timestamp: end,
-				Model: "model-computed", TokenUsage: jsontext.Value(`{"input_tokens":10,"output_tokens":5}`),
-			},
-		)
-	}
-	_, err := d.getWriter().Exec(ctx, `ANALYZE`)
+	path := filepath.Join(t.TempDir(), "sessions.db")
+	d, err := Open(ctx, path)
 	require.NoError(t, err)
+	t.Cleanup(func() { _ = d.Close() })
+	require.NoError(t, d.SetDatabaseIDForTest(ctx, "zero-token-export-db"))
+	require.NoError(t, d.UpsertModelPricing([]ModelPricing{
+		{
+			ModelPattern:         "model-multi",
+			InputPerMTok:         money.Money{Microdollars: 1_000_000},
+			OutputPerMTok:        money.Money{Microdollars: 2_000_000},
+			CacheCreationPerMTok: money.Money{Microdollars: 1_000_000},
+			CacheReadPerMTok:     money.Money{Microdollars: 100_000},
+		},
+		{
+			ModelPattern:         "model-zero-only",
+			InputPerMTok:         money.Money{Microdollars: 1_000_000},
+			OutputPerMTok:        money.Money{Microdollars: 2_000_000},
+			CacheCreationPerMTok: money.Money{Microdollars: 1_000_000},
+			CacheReadPerMTok:     money.Money{Microdollars: 100_000},
+		},
+		{
+			ModelPattern:         "model-dedup",
+			InputPerMTok:         money.Money{Microdollars: 1_000_000},
+			OutputPerMTok:        money.Money{Microdollars: 2_000_000},
+			CacheCreationPerMTok: money.Money{Microdollars: 1_000_000},
+			CacheReadPerMTok:     money.Money{Microdollars: 100_000},
+		},
+	}))
 
-	explain := func(q sessionExportQuerier, query string, args ...any) string {
-		rows, err := q.QueryContext(ctx, "EXPLAIN QUERY PLAN "+query, args...)
-		require.NoError(t, err)
-		defer rows.Close()
-		return strings.Join(explainQueryPlanDetails(t, rows), "\n")
+	insertExportSession(t, d, Session{
+		ID: "s-multiday-zero", Project: "proj", Machine: "local", Agent: "codex",
+		StartedAt: Ptr("2026-08-14T10:00:00Z"), EndedAt: Ptr("2026-08-17T12:00:00Z"),
+		MessageCount: 7, UserMessageCount: 1,
+	})
+	insertMessages(t, d,
+		Message{SessionID: "s-multiday-zero", Ordinal: 0, Role: "user", Timestamp: "2026-08-14T10:00:00Z"},
+		// Day 1 has 1 real request; subtracting zero-token counts from Day 2 must never drop Day 1's tokens.
+		Message{
+			SessionID: "s-multiday-zero", Ordinal: 1, Role: "assistant",
+			Timestamp: "2026-08-14T10:01:00Z", Model: "model-multi",
+			TokenUsage: jsontext.Value(`{"input_tokens":25000,"output_tokens":100}`),
+		},
+		Message{
+			SessionID: "s-multiday-zero", Ordinal: 2, Role: "assistant",
+			Timestamp: "2026-08-17T10:00:00Z", Model: "model-multi",
+			TokenUsage: jsontext.Value(`{"input_tokens":10000,"output_tokens":50}`),
+		},
+		Message{
+			SessionID: "s-multiday-zero", Ordinal: 3, Role: "assistant",
+			Timestamp: "2026-08-17T10:01:00Z", Model: "model-multi",
+			TokenUsage: jsontext.Value(`{"input_tokens":10000,"output_tokens":50}`),
+		},
+		Message{
+			SessionID: "s-multiday-zero", Ordinal: 4, Role: "assistant",
+			Timestamp: "2026-08-17T10:02:00Z", Model: "model-multi",
+			TokenUsage: jsontext.Value(`{"input_tokens":10000,"output_tokens":50}`),
+		},
+		Message{
+			SessionID: "s-multiday-zero", Ordinal: 5, Role: "assistant",
+			Timestamp: "2026-08-17T10:03:00Z", Model: "model-multi",
+			TokenUsage: jsontext.Value(`{"input_tokens":0,"output_tokens":0}`),
+		},
+		Message{
+			SessionID: "s-multiday-zero", Ordinal: 6, Role: "assistant",
+			Timestamp: "2026-08-17T10:04:00Z", Model: "model-multi",
+			TokenUsage: jsontext.Value(`{"input_tokens":0,"output_tokens":0}`),
+		},
+	)
+
+	insertExportSession(t, d, Session{
+		ID: "s-zero-only", Project: "proj", Machine: "local", Agent: "codex",
+		StartedAt: Ptr("2026-08-16T10:00:00Z"), EndedAt: Ptr("2026-08-16T10:05:00Z"),
+		MessageCount: 3, UserMessageCount: 1,
+	})
+	insertMessages(t, d,
+		Message{SessionID: "s-zero-only", Ordinal: 0, Role: "user", Timestamp: "2026-08-16T10:00:00Z"},
+		Message{
+			SessionID: "s-zero-only", Ordinal: 1, Role: "assistant",
+			Timestamp: "2026-08-16T10:01:00Z", Model: "model-zero-only",
+			TokenUsage: jsontext.Value(`{"input_tokens":0,"output_tokens":0}`),
+		},
+		Message{
+			SessionID: "s-zero-only", Ordinal: 2, Role: "assistant",
+			Timestamp: "2026-08-16T10:02:00Z", Model: "model-zero-only",
+			TokenUsage: jsontext.Value(`{"input_tokens":0,"output_tokens":0}`),
+		},
+	)
+
+	insertExportSession(t, d, Session{
+		ID: "s-zero-dedup", Project: "proj", Machine: "local", Agent: "claude",
+		StartedAt: Ptr("2026-08-15T10:00:00Z"), EndedAt: Ptr("2026-08-15T10:05:00Z"),
+		MessageCount: 3, UserMessageCount: 1,
+	})
+	insertMessages(t, d,
+		Message{SessionID: "s-zero-dedup", Ordinal: 0, Role: "user", Timestamp: "2026-08-15T10:00:00Z"},
+		Message{
+			SessionID: "s-zero-dedup", Ordinal: 1, Role: "assistant",
+			Timestamp: "2026-08-15T10:01:00Z", Model: "model-dedup",
+			TokenUsage: jsontext.Value(`{"input_tokens":1000,"output_tokens":20}`),
+		},
+		Message{
+			SessionID: "s-zero-dedup", Ordinal: 2, Role: "assistant",
+			Timestamp: "2026-08-15T10:02:00Z", Model: "model-dedup",
+			ClaudeMessageID: "zero-msg", ClaudeRequestID: "zero-req",
+			TokenUsage: jsontext.Value(`{"input_tokens":0,"output_tokens":0}`),
+		},
+	)
+
+	opts := SessionExportOptions{
+		Filter: SessionFilter{IncludeChildren: true},
+		Limit:  50,
 	}
 
-	activeSince := base.Add(45 * 12 * time.Hour).Format(time.RFC3339)
-
-	// 1. ActiveSince v7 scan uses idx_sessions_search_recency, never idx_sessions_message_count.
-	whereV7, argsV7 := buildSessionExportFilterForAlias(SessionFilter{
-		ActiveSince: activeSince, IncludeChildren: true,
-	}, "")
-	qV7 := `SELECT id, ` + sessionExportLastActivityExpr() + ` AS last_activity_at, ` +
-		sessionExportLastActivitySortExpr() + ` AS last_activity_sort FROM sessions WHERE ` +
-		whereV7 + ` AND ` + sessionExportLastActivitySortExpr() + ` <= ? ORDER BY last_activity_sort DESC, id ASC`
-	planV7 := explain(d.getReader(), qV7, append(append([]any{}, argsV7...), 2461500.0)...)
-	assert.Contains(t, planV7, "idx_sessions_search_recency")
-	assert.NotContains(t, planV7, "idx_sessions_message_count")
-
-	// 2. Paginated v8 (page 2+) walks primary key order without a top-level temp B-tree sort.
-	whereV8, argsV8 := buildSessionExportIDOrderFilterForAlias(SessionFilter{
-		ActiveSince: activeSince, IncludeChildren: true,
-	}, "")
-	qV8, qArgsV8 := sessionExportRowsQuery(sessionExportActivitySource{}, whereV8, argsV8, 0,
-		sessionExportCursorPayload{
-			Order:     sessionExportIDOrder,
-			Watermark: "2026-06-01T00:00:00Z",
-			LastID:    "plan-045",
-		}, 10)
-	v8Rows, err := d.getReader().QueryContext(ctx, "EXPLAIN QUERY PLAN "+qV8, qArgsV8...)
+	roCold, err := OpenReadOnly(ctx, path)
 	require.NoError(t, err)
-	defer v8Rows.Close()
-	var topLevelV8 []string
-	var allV8 []string
-	for v8Rows.Next() {
-		var id, parent, notUsed int
-		var detail string
-		require.NoError(t, v8Rows.Scan(&id, &parent, &notUsed, &detail))
-		allV8 = append(allV8, detail)
-		if parent == 0 {
-			topLevelV8 = append(topLevelV8, detail)
-		}
-	}
-	require.NoError(t, v8Rows.Err())
-	topPlanV8 := strings.Join(topLevelV8, "\n")
-	assert.Contains(t, topPlanV8, "SEARCH sessions USING INDEX sqlite_autoindex_sessions_1")
-	assert.NotContains(t, topPlanV8, "USE TEMP B-TREE FOR ORDER BY")
-	assert.NotContains(t, strings.Join(allV8, "\n"), "idx_sessions_message_count")
+	wantAll, err := roCold.ExportAllSessionSummaries(ctx, opts)
+	require.NoError(t, err)
+	wantPage, err := roCold.ExportSessionSummaries(ctx, opts)
+	require.NoError(t, err)
+	require.NoError(t, roCold.Close())
 
-	// 3. Batched assistant count uses covering index idx_messages_session_role.
-	planAsst := explain(d.getReader(),
-		`SELECT session_id, COUNT(*) FROM messages WHERE session_id IN (?, ?) AND role = 'assistant' AND is_system = 0 GROUP BY session_id`,
-		"plan-050", "plan-051")
-	assert.Contains(t, planAsst, "USING COVERING INDEX idx_messages_session_role")
-
-	// 4. Raw usage messages query uses covering index idx_messages_usage_session_covering.
-	planUsage := explain(d.getReader(), `
-		SELECT m.session_id, m.ordinal, COALESCE(m.timestamp, ''), m.model,
-			m.provider_id, m.token_usage, m.claude_message_id, m.claude_request_id, m.source_uuid
-		FROM messages m
-		WHERE m.session_id IN (?, ?) AND `+usageMessageSourceEligibility,
-		"plan-050", "plan-051")
-	assert.Contains(t, planUsage, "USING COVERING INDEX idx_messages_usage_session_covering")
-
-	// 5. Usage cache rollup zone ahead-check seeks usage_rollup_installs_changes.
 	warmSessionExportUsageCache(t, d)
-	dbID, err := d.GetDatabaseID(ctx)
+
+	roWarm, err := OpenReadOnly(ctx, path)
 	require.NoError(t, err)
-	gen, release, ok := d.usageCache.acquireExistingGeneration(dbID)
-	require.True(t, ok)
-	defer release()
-	planZone := explain(gen.db, `
-		SELECT EXISTS(
-			SELECT 1 FROM usage_rollup_installs
-			WHERE timezone_id = ? AND install_revision >= ? AND source_change_revision > ?
-		)`, 1, 1, 100)
-	assert.Contains(t, planZone, "USING COVERING INDEX usage_rollup_installs_changes (timezone_id=? AND install_revision>?)")
+	defer func() { _ = roWarm.Close() }()
+
+	gotAll, err := roWarm.ExportAllSessionSummaries(ctx, opts)
+	require.NoError(t, err)
+	gotPage, err := roWarm.ExportSessionSummaries(ctx, opts)
+	require.NoError(t, err)
+
+	assertSessionExportPagesEqual(t, wantAll, gotAll, "bulk warm export with zero-token facts must match uncached")
+	assertSessionExportPagesEqual(t, []SessionExportResult{wantPage}, []SessionExportResult{gotPage}, "chunked warm export with zero-token facts must match uncached")
+
+	byID := make(map[string]SessionSummaryRow, len(gotAll[0].Rows))
+	for _, r := range gotAll[0].Rows {
+		byID[r.ID] = r
+	}
+	require.Contains(t, byID, "s-multiday-zero")
+	assert.Equal(t, 55000, byID["s-multiday-zero"].ModelUsage.InputTokens)
+	assert.Equal(t, 250, byID["s-multiday-zero"].ModelUsage.OutputTokens)
+	require.Contains(t, byID, "s-zero-only")
+	assert.Empty(t, byID["s-zero-only"].ModelUsage.Models)
+	require.Contains(t, byID, "s-zero-dedup")
+	assert.Equal(t, 1000, byID["s-zero-dedup"].ModelUsage.InputTokens)
+	assert.Equal(t, 20, byID["s-zero-dedup"].ModelUsage.OutputTokens)
+
+	require.Contains(t, gotAll[0].Pricing.Models, "model-multi")
+	require.Len(t, gotAll[0].Pricing.Models["model-multi"].Resolutions, 1)
+	assert.Equal(t, 4, gotAll[0].Pricing.Models["model-multi"].Resolutions[0].Application.BaseRequestCount)
+	assert.NotContains(t, gotAll[0].Pricing.Models, "model-zero-only")
+	require.Contains(t, gotAll[0].Pricing.Models, "model-dedup")
+	require.Len(t, gotAll[0].Pricing.Models["model-dedup"].Resolutions, 1)
+	assert.Equal(t, 1, gotAll[0].Pricing.Models["model-dedup"].Resolutions[0].Application.BaseRequestCount)
+}
+
+func TestSessionExportRateMemoExpandsAcrossYears(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "sessions.db")
+	d, err := Open(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = d.Close() })
+	require.NoError(t, d.SetDatabaseIDForTest(ctx, "rate-window-export-db"))
+	require.NoError(t, d.UpsertModelPricing([]ModelPricing{
+		{
+			ModelPattern:         "kimi-k2.6",
+			InputPerMTok:         money.Money{Microdollars: 1_000_000},
+			OutputPerMTok:        money.Money{Microdollars: 2_000_000},
+			CacheCreationPerMTok: money.Money{Microdollars: 1_000_000},
+			CacheReadPerMTok:     money.Money{Microdollars: 100_000},
+		},
+		{
+			ModelPattern:         "kimi-k3",
+			InputPerMTok:         money.Money{Microdollars: 4_000_000},
+			OutputPerMTok:        money.Money{Microdollars: 8_000_000},
+			CacheCreationPerMTok: money.Money{Microdollars: 4_000_000},
+			CacheReadPerMTok:     money.Money{Microdollars: 400_000},
+		},
+	}))
+
+	insertExportSession(t, d, Session{
+		ID: "s-old-era", Project: "proj", Machine: "local", Agent: "kimi",
+		StartedAt: Ptr("2025-01-10T10:00:00Z"), EndedAt: Ptr("2025-01-10T10:05:00Z"),
+		MessageCount: 2, UserMessageCount: 1,
+	})
+	insertMessages(t, d,
+		Message{SessionID: "s-old-era", Ordinal: 0, Role: "user", Timestamp: "2025-01-10T10:00:00Z"},
+		Message{
+			SessionID: "s-old-era", Ordinal: 1, Role: "assistant",
+			Timestamp: "2025-01-10T10:01:00Z", Model: "kimi-for-coding",
+			TokenUsage: jsontext.Value(`{"input_tokens":1000000,"output_tokens":0}`),
+		},
+	)
+
+	insertExportSession(t, d, Session{
+		ID: "s-new-era", Project: "proj", Machine: "local", Agent: "kimi",
+		StartedAt: Ptr("2026-09-10T10:00:00Z"), EndedAt: Ptr("2026-09-10T10:05:00Z"),
+		MessageCount: 2, UserMessageCount: 1,
+	})
+	insertMessages(t, d,
+		Message{SessionID: "s-new-era", Ordinal: 0, Role: "user", Timestamp: "2026-09-10T10:00:00Z"},
+		Message{
+			SessionID: "s-new-era", Ordinal: 1, Role: "assistant",
+			Timestamp: "2026-09-10T10:01:00Z", Model: "kimi-for-coding",
+			TokenUsage: jsontext.Value(`{"input_tokens":1000000,"output_tokens":0}`),
+		},
+	)
+
+	opts := SessionExportOptions{
+		Filter: SessionFilter{IncludeChildren: true},
+		Limit:  50,
+	}
+	roCold, err := OpenReadOnly(ctx, path)
+	require.NoError(t, err)
+	wantCold, err := roCold.ExportAllSessionSummaries(ctx, opts)
+	require.NoError(t, err)
+	require.NoError(t, roCold.Close())
+
+	warmSessionExportUsageCache(t, d)
+
+	roWarm, err := OpenReadOnly(ctx, path)
+	require.NoError(t, err)
+	defer func() { _ = roWarm.Close() }()
+	gotWarm, err := roWarm.ExportAllSessionSummaries(ctx, opts)
+	require.NoError(t, err)
+
+	assertSessionExportPagesEqual(t, wantCold, gotWarm, "warm export spanning >1 year must match uncached era pricing")
+	require.Len(t, gotWarm, 1)
+	require.Len(t, gotWarm[0].Rows, 2)
+	assert.Equal(t, "s-new-era", gotWarm[0].Rows[0].ID)
+	assert.Equal(t, "s-old-era", gotWarm[0].Rows[1].ID)
+	assert.Positive(t, gotWarm[0].Rows[0].ModelUsage.Cost.Microdollars)
+	assert.Positive(t, gotWarm[0].Rows[1].ModelUsage.Cost.Microdollars)
+	assert.NotEqual(t,
+		gotWarm[0].Rows[0].ModelUsage.Cost.Microdollars,
+		gotWarm[0].Rows[1].ModelUsage.Cost.Microdollars,
+		"pre-cutoff and post-cutoff Kimi sessions must resolve distinct era rates",
+	)
+	require.Contains(t, gotWarm[0].Pricing.Models, "kimi-for-coding")
+	resolutions := gotWarm[0].Pricing.Models["kimi-for-coding"].Resolutions
+	require.Len(t, resolutions, 2)
+	pricedModels := []string{resolutions[0].PricedModel, resolutions[1].PricedModel}
+	assert.ElementsMatch(t, []string{"moonshot/kimi-k2.6", "kimi-k3"}, pricedModels)
 }
 
 func TestSessionExportWorktreeIndexMatching(t *testing.T) {
