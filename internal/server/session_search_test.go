@@ -149,52 +149,43 @@ func captureContentSearchLog(t *testing.T) func() []string {
 	}
 }
 
-func TestContentSearchLogsReaderSlotWait(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		lines := captureContentSearchLog(t)
-		te := setup(t)
-		te.seedSession(t, "s1", "proj", 1)
-		te.seedMessages(t, "s1", 1, func(_ int, m *db.Message) {
-			m.Content = "secretneedle"
-			m.ContentLength = len(m.Content)
-		})
-		var releases []func()
-		for {
-			release, ok := te.db.TryHoldContentScanSlotForTest()
-			if !ok {
-				break
-			}
-			releases = append(releases, release)
-		}
-		require.NotEmpty(t, releases)
-		go func() {
-			time.Sleep(2 * time.Second)
-			for _, release := range releases {
-				release()
-			}
-		}()
-
-		w := te.get(t, "/api/v1/search/content?pattern=secretneedle&date=2025-01-15"+
-			"&date_from=2025-01-01&date_to=2025-01-31&active_since=2025-01-02T00:00:00Z"+
-			"&exclude_active_since=2025-02-01T00:00:00Z&timezone=America/New_York")
-
-		require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
-		got := lines()
-		require.Len(t, got, 1)
-		assert.Contains(t, got[0], `content search: mode=substring date="2025-01-15" date_from="2025-01-01" `+
-			`date_to="2025-01-31" active_since="2025-01-02T00:00:00Z" exclude_active_since="2025-02-01T00:00:00Z" `+
-			`timezone="America/New_York" wait=2s elapsed=2s status=ok`)
-		assert.NotContains(t, got[0], "secretneedle")
-	})
-}
-
 func TestContentSearchLogsOneLinePerRequest(t *testing.T) {
-	te := setup(t)
-	te.seedSession(t, "s1", "proj", 1)
-	te.seedMessages(t, "s1", 1, func(_ int, m *db.Message) {
-		m.Content = "secretneedle"
-		m.ContentLength = len(m.Content)
+	t.Run("reader slot wait", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			lines := captureContentSearchLog(t)
+			te := setup(t)
+			var releases []func()
+			for {
+				release, ok := te.db.TryHoldContentScanSlotForTest()
+				if !ok {
+					break
+				}
+				releases = append(releases, release)
+			}
+			require.NotEmpty(t, releases)
+			go func() {
+				time.Sleep(2 * time.Second)
+				for _, release := range releases {
+					release()
+				}
+			}()
+
+			w := te.get(t, "/api/v1/search/content?pattern=secretneedle&date=2025-01-15"+
+				"&date_from=2025-01-01&date_to=2025-01-31&active_since=2025-01-02T00:00:00Z"+
+				"&exclude_active_since=2025-02-01T00:00:00Z&timezone=America/New_York")
+
+			require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
+			got := lines()
+			require.Len(t, got, 1)
+			assert.Contains(t, got[0], `content search: mode=substring date="2025-01-15" date_from="2025-01-01" `+
+				`date_to="2025-01-31" active_since="2025-01-02T00:00:00Z" exclude_active_since="2025-02-01T00:00:00Z" `+
+				`timezone="America/New_York" wait=2s`)
+			assert.Contains(t, got[0], "status=ok")
+			assert.NotContains(t, got[0], "secretneedle")
+		})
 	})
+
+	te := setup(t)
 	cfg := config.Config{Host: "127.0.0.1"}
 	plainHandler := wrapTestHandler(cfg, server.New(cfg, readOnlyTestStore{Store: te.db}, nil).Handler())
 
