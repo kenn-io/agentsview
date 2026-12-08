@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/export"
 )
 
 const (
@@ -196,6 +197,7 @@ func TestCodexCloudSessionsReportUnderAccount(t *testing.T) {
 		wantAccount bool
 	}{
 		{"schema 7 names the account", 7, keyed, true},
+		{"schema 8 names the account", 8, keyed, true},
 		{"path without an account key", 7, "/data/sources/codex-cloud/thread-1.jsonl.zstd", false},
 		{"released schema 5 keeps the machine", 5, keyed, false},
 	}
@@ -245,6 +247,127 @@ func TestCodexCloudSessionsReportUnderAccount(t *testing.T) {
 				require.Len(t, accountDigests, 2)
 				assert.Equal(t, accountDigests[0], accountDigests[1])
 			}
+		})
+	}
+}
+
+// A Codex cloud chat whose working directory has no matching git repository
+// resolves by root path with unknown remote status. Schemas 7 and 8 still emit
+// it under codex-cloud-account:<key> in unscoped exports, while --project-key
+// filters the account part by the requested project keys just like machine parts.
+func TestCodexCloudRootPathSessionAccountReportingAndProjectScope(t *testing.T) {
+	const (
+		accountKey = "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
+		origin     = "codex-cloud-account:" + accountKey
+		keyedPath  = "/data/sources/codex-cloud/" + accountKey + "/thread-workspace.jsonl.zstd"
+	)
+	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
+	now := time.Date(2026, 7, 30, 0, 0, 0, 0, time.UTC)
+
+	for _, schema := range []int{export.ReportingCursorSchemaVersion, export.ReportingTouchSchemaVersion} {
+		t.Run(fmt.Sprintf("schema %d", schema), func(t *testing.T) {
+			d := testDB(t)
+			ctx := t.Context()
+			require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
+			_, err := d.rawWriter().ExecContext(ctx, `
+				INSERT INTO sessions(id,project,machine,agent,cwd,message_count,started_at,ended_at,file_path) VALUES
+				('local-repo','repo-a','local','claude','/work/repo-a',2,'2026-07-28T10:00:00Z','2026-07-28T10:02:00Z',NULL),
+				('codex-cloud:thread-ws','workspace','local','codex-cloud','/workspace',2,'2026-07-28T10:00:00Z','2026-07-28T10:03:00Z',?)`,
+				keyedPath)
+			require.NoError(t, err)
+			insertMessages(t, d,
+				Message{SessionID: "local-repo", Ordinal: 0, Role: "user", Content: "start", Timestamp: "2026-07-28T10:00:00Z"},
+				Message{SessionID: "local-repo", Ordinal: 1, Role: "assistant", Content: "end", Timestamp: "2026-07-28T10:02:00Z", Model: "model-a", TokenUsage: []byte(`{"output_tokens":5}`)},
+				Message{SessionID: "codex-cloud:thread-ws", Ordinal: 0, Role: "user", Content: "start", Timestamp: "2026-07-28T10:00:00Z"},
+				Message{SessionID: "codex-cloud:thread-ws", Ordinal: 1, Role: "assistant", Content: "end", Timestamp: "2026-07-28T10:03:00Z", Model: "model-a", TokenUsage: []byte(`{"output_tokens":7}`)},
+			)
+			require.NoError(t, d.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{
+				SessionID:        "local-repo",
+				Project:          "repo-a",
+				Machine:          "local",
+				RootPath:         "/work/repo-a",
+				GitRemote:        "https://github.com/example/repo-a.git",
+				GitRemoteName:    "origin",
+				RemoteResolution: export.ProjectResolutionResolved,
+				ObservedAt:       date,
+			}))
+			require.NoError(t, d.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{
+				SessionID:        "codex-cloud:thread-ws",
+				Project:          "workspace",
+				Machine:          "local",
+				RootPath:         "/workspace",
+				RemoteResolution: export.ProjectResolutionUnknown,
+				ObservedAt:       date,
+			}))
+
+			var keySource, remoteResolution string
+			require.NoError(t, d.Reader().QueryRow(ctx,
+				`SELECT key_source, remote_resolution FROM session_project_identity_snapshots WHERE session_id = 'codex-cloud:thread-ws'`,
+			).Scan(&keySource, &remoteResolution))
+			assert.Equal(t, "root_path", keySource)
+			assert.Equal(t, "unknown", remoteResolution)
+
+			unscoped, err := d.ExportReportingDay(ctx, ReportingExportOptions{
+				Date:          date,
+				Now:           now,
+				SchemaVersion: schema,
+				ByMachine:     true,
+			})
+			require.NoError(t, err)
+			hour := unscoped.Hours[10]
+			require.Contains(t, hour.Machines, origin)
+			assert.InDelta(t, 3, hour.Machines[origin].Activity.Totals.AgentMinutes, 0.001)
+			assert.EqualValues(t, 7, hour.Machines[origin].Usage.Totals.OutputTokens)
+			assert.InDelta(t, 2, hour.Machines[testLocalInstallation].Activity.Totals.AgentMinutes, 0.001)
+			assert.EqualValues(t, 5, hour.Machines[testLocalInstallation].Usage.Totals.OutputTokens)
+
+			require.NotEmpty(t, hour.Machines[testLocalInstallation].Joint.Cells)
+			require.NotEmpty(t, hour.Machines[origin].Joint.Cells)
+			repoKey := hour.Machines[testLocalInstallation].Joint.Cells[0].ProjectKey
+			cloudKey := hour.Machines[origin].Joint.Cells[0].ProjectKey
+			require.NotEmpty(t, repoKey)
+			require.NotEmpty(t, cloudKey)
+			require.NotEqual(t, repoKey, cloudKey)
+			assert.Equal(t, export.ProjectResolutionResolved, hour.Joint.Projects[repoKey].Resolution)
+			require.NotNil(t, hour.Joint.Projects[repoKey].Identity)
+			assert.Equal(t, export.ProjectKindGitRemote, hour.Joint.Projects[repoKey].Identity.Kind)
+			assert.Equal(t, export.ProjectResolutionUnknown, hour.Joint.Projects[cloudKey].Resolution)
+			assert.Nil(t, hour.Joint.Projects[cloudKey].Identity)
+
+			// Repository-scoped export keeps only the selected repository and
+			// filters the unselected root-path cloud chat out of the account part.
+			repoScoped, err := d.ExportReportingDay(ctx, ReportingExportOptions{
+				Date:          date,
+				Now:           now,
+				SchemaVersion: schema,
+				ByMachine:     true,
+				ProjectKeys:   []string{repoKey},
+			})
+			require.NoError(t, err)
+			scopedHour := repoScoped.Hours[10]
+			assert.InDelta(t, 2, scopedHour.Activity.Totals.AgentMinutes, 0.001)
+			assert.EqualValues(t, 5, scopedHour.Usage.Totals.OutputTokens)
+			assert.InDelta(t, 2, scopedHour.Machines[testLocalInstallation].Activity.Totals.AgentMinutes, 0.001)
+			assert.False(t, scopedHour.Machines[origin].HasData)
+			assert.Zero(t, scopedHour.Machines[origin].Activity.Totals.AgentMinutes)
+			assert.Zero(t, scopedHour.Machines[origin].Usage.Totals.OutputTokens)
+
+			// Selecting the cloud session's project key includes it under the account part.
+			cloudScoped, err := d.ExportReportingDay(ctx, ReportingExportOptions{
+				Date:          date,
+				Now:           now,
+				SchemaVersion: schema,
+				ByMachine:     true,
+				ProjectKeys:   []string{cloudKey},
+			})
+			require.NoError(t, err)
+			cloudHour := cloudScoped.Hours[10]
+			assert.InDelta(t, 3, cloudHour.Activity.Totals.AgentMinutes, 0.001)
+			assert.EqualValues(t, 7, cloudHour.Usage.Totals.OutputTokens)
+			assert.True(t, cloudHour.Machines[origin].HasData)
+			assert.InDelta(t, 3, cloudHour.Machines[origin].Activity.Totals.AgentMinutes, 0.001)
+			assert.EqualValues(t, 7, cloudHour.Machines[origin].Usage.Totals.OutputTokens)
+			assert.False(t, cloudHour.Machines[testLocalInstallation].HasData)
 		})
 	}
 }

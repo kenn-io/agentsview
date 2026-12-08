@@ -1305,11 +1305,15 @@ func TestAntigravityCLIImplicitSessionIDDistinct(t *testing.T) {
 	implPath := filepath.Join(root, "implicit", id+".pb")
 	mustWrite(t, convPath, []byte("x"))
 	mustWrite(t, implPath, []byte("x"))
+	mustWrite(t, filepath.Join(root, "history.jsonl"),
+		[]byte(`{"conversationId":"`+id+`","workspace":"/tmp/distinct-proj","display":"hello","timestamp":1760000000000}`+"\n"))
 
 	convSess, _, err := parseAntigravityCLITestSession(t, convPath, "", "m")
 	require.NoError(t, err, "parse conv")
+	require.NotNil(t, convSess, "conv session")
 	implSess, _, err := parseAntigravityCLITestSession(t, implPath, "", "m")
 	require.NoError(t, err, "parse impl")
+	require.NotNil(t, implSess, "impl session")
 	assert.NotEqual(t, implSess.ID, convSess.ID, "session ids collide")
 	assert.Equal(t, "antigravity-cli:"+id, convSess.ID, "conv id")
 	assert.Equal(t, "antigravity-cli:implicit-"+id, implSess.ID, "impl id")
@@ -1317,6 +1321,96 @@ func TestAntigravityCLIImplicitSessionIDDistinct(t *testing.T) {
 	// Round-trip: each storage id resolves back to its own file.
 	assert.Equal(t, convPath, findAntigravityCLITestSourceFile(t, root, id), "round-trip conv")
 	assert.Equal(t, implPath, findAntigravityCLITestSourceFile(t, root, "implicit-"+id), "round-trip impl")
+}
+
+// TestAntigravityCLIImplicitEmptyPlaceholderSkipped verifies that an encrypted
+// implicit/*.pb file with no recoverable messages or usage events is skipped as
+// SkipNoSession instead of persisting an empty placeholder row, while implicit
+// files backed by history prompts or sidecar usage events still parse normally.
+func TestAntigravityCLIImplicitEmptyPlaceholderSkipped(t *testing.T) {
+	t.Run("empty implicit pb returns SkipNoSession", func(t *testing.T) {
+		root := t.TempDir()
+		id := "11111111-2222-3333-4444-555555555555"
+		mustMkdir(t, filepath.Join(root, "implicit"))
+		implPath := filepath.Join(root, "implicit", id+".pb")
+		mustWrite(t, implPath, []byte("encrypted-placeholder"))
+
+		sess, msgs, err := parseAntigravityCLITestSession(t, implPath, "", "m")
+		require.NoError(t, err)
+		assert.Nil(t, sess)
+		assert.Nil(t, msgs)
+
+		provider := newAntigravityCLITestProvider(t, root)
+		sources, err := provider.Discover(t.Context())
+		require.NoError(t, err)
+		require.Len(t, sources, 1)
+		outcome, err := provider.Parse(t.Context(), ParseRequest{
+			Source:  sources[0],
+			Machine: "m",
+		})
+		require.NoError(t, err)
+		assert.Empty(t, outcome.Results)
+		assert.Equal(t, SkipNoSession, outcome.SkipReason)
+		assert.True(t, outcome.ResultSetComplete)
+		assert.True(t, outcome.ForceReplace)
+	})
+
+	t.Run("implicit pb with history prompt still parses", func(t *testing.T) {
+		root := t.TempDir()
+		id := "22222222-3333-4444-5555-666666666666"
+		mustMkdir(t, filepath.Join(root, "implicit"))
+		implPath := filepath.Join(root, "implicit", id+".pb")
+		mustWrite(t, implPath, []byte("encrypted-placeholder"))
+		mustWrite(t, filepath.Join(root, "history.jsonl"),
+			[]byte(`{"conversationId":"`+id+`","workspace":"/tmp/proj-a","display":"implicit prompt","timestamp":1760000000000}`+"\n"))
+
+		sess, msgs, err := parseAntigravityCLITestSession(t, implPath, "", "m")
+		require.NoError(t, err)
+		require.NotNil(t, sess)
+		assert.Equal(t, "antigravity-cli:implicit-"+id, sess.ID)
+		assert.Len(t, msgs, 1)
+	})
+
+	t.Run("implicit pb with metadata-only sidecar usage still parses", func(t *testing.T) {
+		root := t.TempDir()
+		id := "33333333-4444-5555-6666-777777777777"
+		mustMkdir(t, filepath.Join(root, "implicit"))
+		implPath := filepath.Join(root, "implicit", id+".pb")
+		mustWrite(t, implPath, []byte("encrypted-placeholder"))
+		sidecarPath := filepath.Join(root, "implicit", id+".trajectory.json")
+		mustWrite(t, sidecarPath, []byte(`{
+			"trajectoryId": "traj",
+			"cascadeId": "`+id+`",
+			"steps": [],
+			"generatorMetadata": [{
+				"stepIndices": [0],
+				"chatModel": {
+					"model": "MODEL_PLACEHOLDER_M20",
+					"usage": {
+						"inputTokens": "500",
+						"outputTokens": "40"
+					}
+				}
+			}]
+		}`))
+
+		provider := newAntigravityCLITestProvider(t, root)
+		sources, err := provider.Discover(t.Context())
+		require.NoError(t, err)
+		require.Len(t, sources, 1)
+		outcome, err := provider.Parse(t.Context(), ParseRequest{
+			Source:  sources[0],
+			Machine: "m",
+		})
+		require.NoError(t, err)
+		require.Len(t, outcome.Results, 1)
+		got := outcome.Results[0].Result
+		assert.Equal(t, "antigravity-cli:implicit-"+id, got.Session.ID)
+		assert.Empty(t, got.Messages)
+		require.Len(t, got.UsageEvents, 1)
+		assert.Equal(t, 500, got.UsageEvents[0].InputTokens)
+		assert.Equal(t, 40, got.UsageEvents[0].OutputTokens)
+	})
 }
 
 func TestBuildAntigravityProjectMapRobust(t *testing.T) {
