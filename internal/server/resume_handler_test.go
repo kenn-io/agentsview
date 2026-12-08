@@ -290,6 +290,16 @@ func TestAntigravityResumeSourceAndWorkspace(t *testing.T) {
 	w := te.post(t, "/api/v1/config/terminal", `{"mode":"custom","custom_bin":"agentsview-test-terminal-missing"}`)
 	assertStatus(t, w, http.StatusOK)
 	workspace := t.TempDir()
+	assertWorkspace := func(t *testing.T, body []byte, workspace string) {
+		t.Helper()
+		var resp struct {
+			Cwd     string `json:"cwd"`
+			Command string `json:"command"`
+		}
+		require.NoError(t, json.Unmarshal(body, &resp))
+		assert.Equal(t, workspace, resp.Cwd)
+		assert.Contains(t, resp.Command, workspace)
+	}
 	const conversation = "11111111-2222-4333-8444-555555555555.db"
 	for _, tc := range []struct {
 		name, path, body string
@@ -311,7 +321,7 @@ func TestAntigravityResumeSourceAndWorkspace(t *testing.T) {
 			w := te.post(t, "/api/v1/sessions/"+id+"/resume", tc.body)
 			assertStatus(t, w, tc.status)
 			if tc.status == http.StatusOK {
-				assert.Contains(t, w.Body.String(), workspace)
+				assertWorkspace(t, w.Body.Bytes(), workspace)
 			} else if strings.Contains(tc.name, "isolated") {
 				assert.Contains(t, w.Body.String(), "isolated profiles")
 			}
@@ -326,7 +336,7 @@ func TestAntigravityResumeSourceAndWorkspace(t *testing.T) {
 		te.handler = wrapTestHandler(cfg, srv.Handler())
 		w := te.post(t, "/api/v1/sessions/"+id+"/resume", `{"command_only":true}`)
 		assertStatus(t, w, http.StatusOK)
-		assert.Contains(t, w.Body.String(), workspace)
+		assertWorkspace(t, w.Body.Bytes(), workspace)
 	})
 }
 
