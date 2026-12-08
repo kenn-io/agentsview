@@ -17,20 +17,8 @@ import (
 
 const CodexRetryLogFilename = "logs_2.sqlite"
 
-// CodexRetryLogPath maps a main-file or WAL event to the same log store. SHM
-// changes describe SQLite locking, not new events.
-func CodexRetryLogPath(path string) (string, bool) {
-	path = filepath.Clean(path)
-	switch filepath.Base(path) {
-	case CodexRetryLogFilename, CodexRetryLogFilename + "-wal":
-		return strings.TrimSuffix(path, "-wal"), true
-	default:
-		return "", false
-	}
-}
-
-// CodexRetryLogFiles returns the log stores for configured local Codex roots,
-// using the same metadata directories as the title index and shallow watches.
+// RetryLogFiles returns the log stores for configured local Codex roots,
+// using the same metadata directories as the title index.
 func (m CodexMetadata) RetryLogFiles(roots []string) []string {
 	var paths []string
 	seen := make(map[string]bool)

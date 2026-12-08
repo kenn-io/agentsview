@@ -99,14 +99,6 @@ func (e *Engine) ReconfigureSources(cfg SourceConfig) {
 	e.syncMu.Lock()
 	defer e.syncMu.Unlock()
 	e.sourceSet.Store(next)
-	if len(e.pendingCodexRetryStores) > 0 {
-		stores := e.codexRetryStores(nil)
-		for store := range e.pendingCodexRetryStores {
-			if !slices.Contains(stores, store) {
-				delete(e.pendingCodexRetryStores, store)
-			}
-		}
-	}
 	e.providerWatchRootsMu.Lock()
 	clear(e.providerWatchRoots)
 	e.providerWatchRootsMu.Unlock()

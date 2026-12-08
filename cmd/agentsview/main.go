@@ -627,6 +627,9 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	}
 	if !database.ReadOnly() {
 		jobs = append(jobs, conversationPruneJob(database, idleTracker), launchParentJob(cfg.DataDir, database, emitter, idleTracker))
+		if engine != nil && !cfg.NoSync && !archiveOnly {
+			jobs = append(jobs, codexRetryLogJob(engine, idleTracker))
+		}
 	}
 	scheduler := poller.Start(ctx, jobs...)
 	codexCloudTrigger.scheduler.Store(scheduler)

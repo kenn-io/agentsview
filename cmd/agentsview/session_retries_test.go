@@ -272,9 +272,10 @@ func TestSessionRetriesFromRevertPageWithoutRoot(t *testing.T) {
 			}
 			checkAdmitted()
 
-			// Import the root without changing the log. Sync can now replay the
-			// retained warning, without duplicating the already admitted event.
+			// Import the root without changing the log. The next timed read
+			// replays the retained warning without duplicating admitted events.
 			require.NoError(t, engine.SyncPathsContext(ctx, []string{writeRoot(thread)}))
+			require.NoError(t, engine.SyncCodexRetryLogs(ctx))
 			checkArchivedPage()
 			checkAdmitted()
 			checkCursor(2)

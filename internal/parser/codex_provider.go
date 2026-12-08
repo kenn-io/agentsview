@@ -1317,7 +1317,7 @@ func (s codexSourceSet) WatchPlan(context.Context) (WatchPlan, error) {
 			roots = append(roots, WatchRoot{
 				Path:         shallow,
 				Recursive:    false,
-				IncludeGlobs: []string{CodexSessionIndexFilename, CodexRetryLogFilename, CodexRetryLogFilename + "-wal"},
+				IncludeGlobs: []string{CodexSessionIndexFilename},
 				DebounceKey:  string(s.agent) + ":index:" + shallow,
 			})
 		}
@@ -1326,10 +1326,11 @@ func (s codexSourceSet) WatchPlan(context.Context) (WatchPlan, error) {
 }
 
 // ChangedPathRelevance classifies the direct children of Codex's home
-// directory, which the watch observes without recursion for the title index
-// and retry diagnostics. Other SQLite stores, lock files and caches do not
-// hold session data. Activity hints in history.jsonl are polled separately.
-// A transcript root, or a directory that
+// directory, which the watch observes without recursion for the title
+// index. Codex also keeps its own SQLite databases, logs, lock files, and
+// caches there and changes them constantly; none of them holds session data.
+// Activity hints in history.jsonl are polled separately and do not need the
+// watch. The title index is data. A transcript root, or a directory that
 // holds one, stays unclassified, as does everything under the transcript
 // roots, for SourcesForChangedPath to map.
 func (s codexSourceSet) ChangedPathRelevance(
@@ -1349,9 +1350,6 @@ func (s codexSourceSet) ChangedPathRelevance(
 	}
 	if filepath.Base(path) == CodexSessionIndexFilename {
 		return ChangedPathDataBearing, nil
-	}
-	if _, ok := CodexRetryLogPath(path); ok {
-		return ChangedPathLocalDiagnostics, nil
 	}
 	for _, root := range s.roots {
 		if !isS3URI(root) && isWithinRoot(path, root) {

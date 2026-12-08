@@ -68,19 +68,17 @@ func TestCodexRetryLogSyncAndRebuild(t *testing.T) {
 	}
 	const ts int64 = 1704103200
 	appendLog(ts, capacity)
-	// Neither a same-named file outside Codex home nor a logs-only event
-	// may parse a modified rollout or discover new transcript files.
+	// A same-named file outside Codex home is never read, and reading logs
+	// never parses a modified rollout.
 	unrelated := filepath.Join(t.TempDir(), parser.CodexRetryLogFilename)
 	unrelatedStore := openCodexRetryTestStore(t, unrelated)
 	createCodexRetryTestLogs(t, unrelatedStore)
 	addCodexRetryTestLog(t, unrelatedStore, checkpointTestUUID, "outside Codex home")
-	require.NoError(t, env.engine.SyncPathsContext(ctx, []string{unrelated}))
-	assert.Empty(t, list())
 	written := updated + testjsonl.CodexMsgJSON("user", "not read by log sync", "2024-01-01T10:02:00Z") + "\n"
 	require.NoError(t, os.WriteFile(rollout, []byte(written), 0o600))
 	before, err := env.db.GetSessionFull(ctx, sessionID)
 	require.NoError(t, err)
-	require.NoError(t, sync.ApplyWatchBatch(ctx, env.engine, sync.WatchBatch{Paths: []string{logPath + "-wal"}}, nil))
+	require.NoError(t, env.engine.SyncCodexRetryLogs(ctx))
 	after, err := env.db.GetSessionFull(ctx, sessionID)
 	require.NoError(t, err)
 	require.NotNil(t, before)
@@ -91,21 +89,18 @@ func TestCodexRetryLogSyncAndRebuild(t *testing.T) {
 	assert.Equal(t, capacity, got[0].Reason)
 
 	appendLog(ts+1, transport)
-	plan, err := env.engine.PlanChangedPathsContext(ctx, []string{logPath, logPath + "-wal", logPath + "-shm"})
-	require.NoError(t, err)
-	assert.Empty(t, plan.Files)
-	assert.Empty(t, plan.FallbackProviders)
-	res, err := env.engine.SyncChangedPathPlanContext(ctx, plan, nil)
-	require.NoError(t, err)
-	assert.Zero(t, res.FilesProcessed)
+	require.NoError(t, env.engine.SyncCodexRetryLogs(ctx))
 	require.Len(t, list(), 2)
 
-	// The rolling window can lose the saved cursor; replay uses the event
-	// key to deduplicate the still-retained row.
-	_, err = store.ExecContext(ctx, `DELETE FROM logs WHERE ts = ?`, ts+1)
+	// A replaced log database restarts row IDs, so the saved cursor (row 2)
+	// no longer anchors. Replay must read the new row 2 and deduplicate the
+	// retained row 1 by its event key.
+	_, err = store.ExecContext(ctx, `DROP TABLE logs`)
 	require.NoError(t, err)
+	createCodexRetryTestLogs(t, store)
+	appendLog(ts, capacity)
 	appendLog(ts+2, capacity)
-	require.NoError(t, env.engine.SyncPathsContext(ctx, []string{logPath + "-wal"}))
+	require.NoError(t, env.engine.SyncCodexRetryLogs(ctx))
 	require.Len(t, list(), 3)
 	_, err = store.ExecContext(ctx, `DELETE FROM logs`)
 	require.NoError(t, err)
@@ -123,8 +118,8 @@ func TestCodexRetryLogSyncAndRebuild(t *testing.T) {
 	require.NoError(t, env.db.DeleteSession(ctx, sessionID))
 	assert.Empty(t, list())
 	appendLog(ts+3, capacity)
-	require.NoError(t, env.engine.SyncPathsContext(ctx, []string{logPath}))
-	assert.Empty(t, list(), "permanent deletion must survive a later provider log event")
+	require.NoError(t, env.engine.SyncCodexRetryLogs(ctx))
+	assert.Empty(t, list(), "permanent deletion must survive a later log read")
 }
 
 func TestCodexRetryLogDisabledProvider(t *testing.T) {
@@ -164,9 +159,9 @@ func TestCodexRetryLogDisabledProvider(t *testing.T) {
 	assert.Equal(t, "historical warning", history[0].Reason)
 
 	engine.ReconfigureSources(sync.SourceConfig{AgentDirs: dirs, DisabledAgents: disabled})
-	addCodexRetryTestLog(t, store, checkpointTestUUID, "warning before WAL sync")
-	require.NoError(t, engine.SyncPathsContext(ctx, []string{logPath + "-wal"}))
-	assert.Equal(t, history, list(), "a disabled provider must leave archived warnings unchanged on a WAL event")
+	addCodexRetryTestLog(t, store, checkpointTestUUID, "warning before timed read")
+	require.NoError(t, engine.SyncCodexRetryLogs(ctx))
+	assert.Equal(t, history, list(), "a disabled provider must leave archived warnings unchanged on a timed read")
 	addCodexRetryTestLog(t, store, checkpointTestUUID, "warning before full sync")
 	assert.Zero(t, engine.SyncAll(ctx, nil).Synced)
 	assert.Equal(t, history, list(), "a disabled provider must leave archived warnings unchanged on full sync")
@@ -230,11 +225,11 @@ func TestCodexRetryLogWorkspaceAdmission(t *testing.T) {
 		require.NoError(t, archive.Reader().QueryRow(ctx, `SELECT count(*) FROM codex_retry_events`).Scan(&rows))
 		assert.Equal(t, len(want), rows, "excluded diagnostic text must not be present in SQLite")
 	}
-	walOnly := func() {
+	readLogs := func() {
 		t.Helper()
-		require.NoError(t, sync.ApplyWatchBatch(ctx, engine, sync.WatchBatch{Paths: []string{logPath + "-wal"}}, nil))
+		require.NoError(t, engine.SyncCodexRetryLogs(ctx))
 	}
-	walOnly()
+	readLogs()
 	check(nil) // The logs arrived before either rollout was admitted.
 	stats := engine.SyncAll(ctx, nil)
 	assert.Equal(t, 1, stats.Synced)
@@ -246,14 +241,15 @@ func TestCodexRetryLogWorkspaceAdmission(t *testing.T) {
 		assert.Nil(t, session)
 	}
 
-	addCodexRetryTestLog(t, store, denyID, "excluded WAL change")
-	addCodexRetryTestLog(t, store, allowID, "allowed WAL change")
-	walOnly()
-	want := []string{"allowed workspace", "allowed WAL change"}
+	addCodexRetryTestLog(t, store, denyID, "excluded timed read")
+	addCodexRetryTestLog(t, store, allowID, "allowed timed read")
+	readLogs()
+	want := []string{"allowed workspace", "allowed timed read"}
 	check(want)
-	// The late rollout arrives on its own, without another log notification.
+	// Once the late rollout is archived, the next read admits its warning.
 	late := writeRollout(lateID, allowed)
 	require.NoError(t, engine.SyncPathsContext(ctx, []string{late}))
+	readLogs()
 	want = append(want, "late arrival")
 	check(want)
 
@@ -273,11 +269,11 @@ func TestCodexRetryLogWorkspaceAdmission(t *testing.T) {
 	narrow := sync.NewEngine(ctx, archive, cfg)
 	t.Cleanup(narrow.Close)
 	addCodexRetryTestLog(t, store, allowID, "now excluded")
-	require.NoError(t, narrow.SyncPathsContext(ctx, []string{logPath + "-wal"}))
+	require.NoError(t, narrow.SyncCodexRetryLogs(ctx))
 	check(want)
 }
 
-func TestCodexRetryLogPollRecoversAfterReadLock(t *testing.T) {
+func TestCodexRetryLogRecoversAfterReadLock(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	root := filepath.Join(t.TempDir(), "sessions")
@@ -288,40 +284,26 @@ func TestCodexRetryLogPollRecoversAfterReadLock(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	createCodexRetryTestLogs(t, store) // A rollback journal lets EXCLUSIVE block readers.
-	groups := []sync.ProviderRootsGroup{{Agent: parser.AgentCodex, Roots: []string{root}}}
-	poll := func() {
-		t.Helper()
-		require.NoError(t, env.engine.PollProviderRootsGrouped(ctx, groups, false))
-	}
-	poll()
-
 	addCodexRetryTestLog(t, store, checkpointTestUUID, "synthetic lock test")
 	conn, err := store.Conn(ctx)
 	require.NoError(t, err)
 	defer conn.Close()
 	_, err = conn.ExecContext(ctx, "BEGIN EXCLUSIVE")
 	require.NoError(t, err)
-	info, err := os.Stat(logPath)
-	require.NoError(t, err)
+
 	writeCheckpointCodexSession(t, env, checkpointCodexInitial())
-	poll()
-	session, err := env.db.GetSession(ctx, "codex:"+checkpointTestUUID)
-	require.NoError(t, err)
-	require.NotNil(t, session, "log contention cannot hold up transcript ingestion")
+	require.Equal(t, 1, env.engine.SyncAll(ctx, nil).Synced, "log contention cannot hold up transcript ingestion")
+	require.Error(t, env.engine.SyncCodexRetryLogs(ctx))
 	events, err := env.db.ListCodexRetryEvents(ctx, db.CodexRetryFilter{})
 	require.NoError(t, err)
 	require.Empty(t, events)
 
 	_, err = conn.ExecContext(ctx, "ROLLBACK")
 	require.NoError(t, err)
-	after, err := os.Stat(logPath)
-	require.NoError(t, err)
-	require.Equal(t, info.ModTime(), after.ModTime())
-	require.Equal(t, info.Size(), after.Size())
-	poll()
+	require.NoError(t, env.engine.SyncCodexRetryLogs(ctx))
 	events, err = env.db.ListCodexRetryEvents(ctx, db.CodexRetryFilter{})
 	require.NoError(t, err)
-	require.Len(t, events, 1, "the next normal poll must recover the event without a new file change")
+	require.Len(t, events, 1, "the next timed read recovers the event")
 	assert.Equal(t, "synthetic lock test", events[0].Reason)
 }
 

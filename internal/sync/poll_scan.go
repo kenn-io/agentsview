@@ -90,10 +90,10 @@ func (e *Engine) ForgetPollScans() {
 // declare PollMetadataScan, it compares each root's file metadata with the
 // previous pass. Changed files go through the changed-path sync that native
 // watcher events use. A root without a previous snapshot, a root with a
-// vanished session input, and any root the scan cannot fully compare go through
+// vanished file, and any root the scan cannot fully compare go through
 // ReconcileProviderRootsGrouped, as does every root while subagent linking is
-// pending. The caller's availability checks decide the deletion. A vanished
-// Codex diagnostics file instead queues a read of its log store. authoritative
+// pending. A disappeared file is left to that provider-scoped reconciliation,
+// so the caller's availability checks decide the deletion. authoritative
 // reconciles every root, still recording snapshots for the next pass.
 //
 // A snapshot is taken before the archive work it describes and kept only after
@@ -106,7 +106,6 @@ func (e *Engine) PollProviderRootsGrouped(
 	state := &e.pollScans
 	state.mu.Lock()
 	defer state.mu.Unlock()
-	e.syncPendingCodexRetryStores(ctx, groups)
 	// Failed subagent linking is retried by a reconciliation epilogue, which an
 	// unchanged pass would otherwise skip.
 	authoritative = authoritative || e.PendingSubagentLinks()
@@ -160,8 +159,7 @@ func (e *Engine) PollProviderRootsGrouped(
 			}
 			previous := state.snapshots[key]
 			budget := maxRows - state.rows - staged + len(previous)
-			retryLogs := e.pollRetryLogPaths(state.seed, group.Agent, root)
-			result, err := scanPollRoots(ctx, state.seed, plan, previous, budget, pollScanMaxChangedPaths, retryLogs)
+			result, err := scanPollRoots(ctx, state.seed, plan, previous, budget, pollScanMaxChangedPaths)
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return ctxErr
 			}
@@ -323,26 +321,10 @@ func (e *Engine) pollScanPlan(
 	return plan.Roots, true
 }
 
-// pollRetryLogPaths identifies the exact main-file and WAL paths for a Codex
-// root. The hashes let a missing row map back to its store without retaining
-// paths or extra fields in the per-file snapshot.
-func (e *Engine) pollRetryLogPaths(seed maphash.Seed, agent parser.AgentType, root string) map[uint64]string {
-	if agent != parser.AgentCodex {
-		return nil
-	}
-	stores := e.codexMetadata().RetryLogFiles([]string{root})
-	paths := make(map[uint64]string, 2*len(stores))
-	for _, store := range stores {
-		paths[maphash.String(seed, store)] = store
-		paths[maphash.String(seed, store+"-wal")] = store
-	}
-	return paths
-}
-
 type pollScanResult struct {
 	rows     []pollScanRow // Sorted by path hash.
-	changed  []string      // Paths to sync; empty without a previous snapshot.
-	vanished bool          // A previous row other than a diagnostic has no current file.
+	changed  []string      // New or changed files; empty without a previous snapshot.
+	vanished bool          // A previous row has no current file.
 }
 
 // scanPollRoots lists every file the plan covers and compares it with
@@ -351,10 +333,9 @@ type pollScanResult struct {
 // changes makes the root ineligible.
 func scanPollRoots(
 	ctx context.Context, seed maphash.Seed, plan []parser.WatchRoot,
-	previous []pollScanRow, maxRows, maxChanged int, retryLogs map[uint64]string,
+	previous []pollScanRow, maxRows, maxChanged int,
 ) (pollScanResult, error) {
 	var result pollScanResult
-	var changedRetryLogs []string
 	var visit func(dir string, watch parser.WatchRoot) error
 	visit = func(dir string, watch parser.WatchRoot) error {
 		if err := ctx.Err(); err != nil {
@@ -407,10 +388,6 @@ func scanPollRoots(
 			}
 			if i, found := findPollScanRow(previous, row.path); !found ||
 				previous[i].signature != row.signature {
-				if store := retryLogs[row.path]; store != "" {
-					changedRetryLogs = watchAppendUniqueString(changedRetryLogs, store)
-					continue
-				}
 				if len(result.changed) == maxChanged {
 					return fmt.Errorf("%w: more than %d changed files", errPollScanIneligible, maxChanged)
 				}
@@ -448,22 +425,11 @@ func scanPollRoots(
 	}
 	result.rows = slices.Clip(result.rows)
 	for _, row := range previous {
-		if _, found := findPollScanRow(result.rows, row.path); found {
-			continue
+		if _, found := findPollScanRow(result.rows, row.path); !found {
+			result.vanished = true
+			break
 		}
-		if store := retryLogs[row.path]; store != "" {
-			// SQLite can remove the WAL at checkpoint/close. Read the store
-			// once even when its main file also changed in this pass.
-			changedRetryLogs = watchAppendUniqueString(changedRetryLogs, store)
-			continue
-		}
-		result.vanished = true
-		break
 	}
-	if len(result.changed)+len(changedRetryLogs) > maxChanged {
-		return pollScanResult{}, fmt.Errorf("%w: more than %d changed files", errPollScanIneligible, maxChanged)
-	}
-	result.changed = append(result.changed, changedRetryLogs...)
 	return result, nil
 }
 

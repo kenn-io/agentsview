@@ -316,24 +316,24 @@ func TestScanPollRootsLimits(t *testing.T) {
 	plan := []parser.WatchRoot{{Path: root, Recursive: true, IncludeGlobs: []string{"*.jsonl"}}}
 	seed := maphash.MakeSeed()
 
-	full, err := scanPollRoots(t.Context(), seed, plan, nil, 3, pollScanMaxChangedPaths, nil)
+	full, err := scanPollRoots(t.Context(), seed, plan, nil, 3, pollScanMaxChangedPaths)
 	require.NoError(t, err)
 	assert.Len(t, full.rows, 3, "only matching files are rows")
 	assert.Empty(t, full.changed, "a first scan reports no changes")
 
-	_, err = scanPollRoots(t.Context(), seed, plan, nil, 2, pollScanMaxChangedPaths, nil)
+	_, err = scanPollRoots(t.Context(), seed, plan, nil, 2, pollScanMaxChangedPaths)
 	require.ErrorIs(t, err, errPollScanIneligible, "too many files to retain")
 
 	edited := slices.Clone(full.rows)
 	for i := range edited {
 		edited[i].signature++
 	}
-	changed, err := scanPollRoots(t.Context(), seed, plan, edited, 3, pollScanMaxChangedPaths, nil)
+	changed, err := scanPollRoots(t.Context(), seed, plan, edited, 3, pollScanMaxChangedPaths)
 	require.NoError(t, err)
 	assert.Len(t, changed.changed, 3, "every file whose signature differs is changed")
 
 	missing, err := scanPollRoots(t.Context(), seed,
-		[]parser.WatchRoot{{Path: filepath.Join(root, "absent"), IncludeGlobs: []string{"*.jsonl"}}}, full.rows, 3, pollScanMaxChangedPaths, nil)
+		[]parser.WatchRoot{{Path: filepath.Join(root, "absent"), IncludeGlobs: []string{"*.jsonl"}}}, full.rows, 3, pollScanMaxChangedPaths)
 	require.NoError(t, err)
 	assert.True(t, missing.vanished, "a missing root vanishes every previous row")
 }
@@ -348,18 +348,18 @@ func TestScanPollRootsReconcilesLargeChangeSets(t *testing.T) {
 	}
 	plan := []parser.WatchRoot{{Path: root, IncludeGlobs: []string{"*.jsonl"}}}
 	seed := maphash.MakeSeed()
-	first, err := scanPollRoots(t.Context(), seed, plan, nil, pollScanMaxRows, maxChanged, nil)
+	first, err := scanPollRoots(t.Context(), seed, plan, nil, pollScanMaxRows, maxChanged)
 	require.NoError(t, err)
 	edited := slices.Clone(first.rows)
 	for i := range edited {
 		edited[i].signature++
 	}
 
-	atLimit, err := scanPollRoots(t.Context(), seed, plan, edited, pollScanMaxRows, maxChanged+1, nil)
+	atLimit, err := scanPollRoots(t.Context(), seed, plan, edited, pollScanMaxRows, maxChanged+1)
 	require.NoError(t, err)
 	assert.Len(t, atLimit.changed, maxChanged+1, "a change set at the limit is compared")
 
-	_, err = scanPollRoots(t.Context(), seed, plan, edited, pollScanMaxRows, maxChanged, nil)
+	_, err = scanPollRoots(t.Context(), seed, plan, edited, pollScanMaxRows, maxChanged)
 
 	require.ErrorIs(t, err, errPollScanIneligible)
 }
@@ -421,7 +421,7 @@ func TestPollProviderRootsGroupedReconcilesUnreadableFolders(t *testing.T) {
 	group := ProviderRootsGroup{Agent: parser.AgentClaude, Roots: []string{root}}
 
 	plan := []parser.WatchRoot{{Path: root, Recursive: true, IncludeGlobs: []string{"*.jsonl"}}}
-	_, err := scanPollRoots(t.Context(), maphash.MakeSeed(), plan, nil, pollScanMaxRows, pollScanMaxChangedPaths, nil)
+	_, err := scanPollRoots(t.Context(), maphash.MakeSeed(), plan, nil, pollScanMaxRows, pollScanMaxChangedPaths)
 	require.ErrorIs(t, err, errPollScanIneligible, "a folder the scan cannot read is left to reconciliation")
 
 	_ = f.engine.PollProviderRootsGrouped(t.Context(), []ProviderRootsGroup{group}, false)

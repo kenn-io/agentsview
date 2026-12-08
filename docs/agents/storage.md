@@ -567,20 +567,20 @@ are not mirrored.
 ### Codex retry diagnostics
 
 The local archive saves warnings from Codex's rolling `logs_2.sqlite` in
-`codex_retry_events`, separate from the rollout transcript. Watch the main file
-and WAL, and read them with SQLite `mode=ro`, not `immutable`. Log changes do
-not rediscover rollouts or schedule replica pushes. With a workspace allowlist,
-only the archived root session (`codex:<thread>`) supplies the thread's working
-directory. Until that root is archived, the warning stays in the source and its
-log page pins the cursor. Later log pages still save events for admitted
-threads. Fallback polling retries a failed store even without a new DB or WAL
-change. Writes commit event keys and cursor advances together. If the cursor row
-has aged out or the source was replaced, replay the retained window using those
-keys to avoid duplicates. The archive keeps already collected rows when the
-source deletes them and copies those rows through archive rebuilds. Permanent
-session exclusions remove them and prevent later reimport. Restricted-content
-archives do not collect or display retry diagnostics. The rows stay in local
-SQLite and are not part of transcript exports or replicas.
+`codex_retry_events`, separate from the rollout transcript. The daemon reads the
+store once a minute and at the end of each full sync, with SQLite `mode=ro`, not
+`immutable`. Do not watch it: Codex keeps about an hour of rows, and a reader
+creates WAL events of its own. With a workspace allowlist, only the archived
+root session (`codex:<thread>`) supplies the thread's working directory. Until
+that root is archived, the warning stays in the source and its log page pins the
+cursor. Later log pages still save events for admitted threads. Writes commit
+event keys and cursor advances together. If the cursor row has aged out or the
+source was replaced, replay the retained window using those keys to avoid
+duplicates. The archive keeps already collected rows when the source deletes
+them and copies those rows through archive rebuilds. Permanent session
+exclusions remove them and prevent later reimport. Restricted-content archives
+do not collect or display retry diagnostics. The rows stay in local SQLite and
+are not part of transcript exports or replicas.
 
 ### Codex incremental import state
 

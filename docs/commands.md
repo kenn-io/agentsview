@@ -2455,9 +2455,10 @@ summaries. Ambiguous older Evener labels appear separately with their session
 ID and ordinal.
 
 `session retries` reads Codex reconnect reasons from the local SQLite archive
-without starting a daemon. Sync collects retry warnings from `logs_2.sqlite`
-next to configured Codex session folders and keeps them after Codex rotates its
-logs. It can only collect warnings still present when sync runs. With
+without starting a daemon. The daemon reads retry warnings from
+`logs_2.sqlite` next to configured Codex session folders once a minute and at
+the end of each full sync, and keeps them after Codex rotates its logs. It can
+only collect warnings still present when it reads. With
 `sync_include_cwd_prefixes`, sync matches the allowlist against the working
 directory of the archived root session (`codex:<thread>`). A revert page's
 working directory does not qualify the thread. If the root is missing, sync

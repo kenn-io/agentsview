@@ -4,12 +4,20 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"log"
+	"errors"
+	"fmt"
 	"path/filepath"
-	"slices"
 
 	"go.kenn.io/agentsview/internal/parser"
 )
+
+// SyncCodexRetryLogs reads new retry warnings from every enabled local Codex
+// home. The daemon calls it on a timer instead of watching logs_2.sqlite:
+// Codex keeps rows for about an hour, and opening the database read-only
+// creates WAL events of its own.
+func (e *Engine) SyncCodexRetryLogs(ctx context.Context) error {
+	return e.syncCodexRetryStores(ctx, e.codexRetryStores(nil))
+}
 
 func (e *Engine) codexRetryStores(scope *rootSyncScope) []string {
 	if !scope.matchesAgent(parser.AgentCodex) {
@@ -31,92 +39,21 @@ func (e *Engine) codexRetryStores(scope *rootSyncScope) []string {
 	return stores
 }
 
-// splitCodexRetryPaths removes only events in actual Codex metadata homes.
-// A WAL unlink is not a vanished session (or a polling reconciliation miss).
-func (e *Engine) splitCodexRetryPaths(paths []string) (transcripts, stores []string) {
-	if !slices.ContainsFunc(paths, func(path string) bool {
-		_, ok := parser.CodexRetryLogPath(path)
-		return ok
-	}) {
-		return paths, nil
+// syncCodexRetryStores is best-effort: a failed store keeps its cursor and is
+// read again on the next pass without affecting rollout sync.
+func (e *Engine) syncCodexRetryStores(ctx context.Context, stores []string) error {
+	if len(stores) == 0 || e.db.ArchiveContent().OmitsToolContent() {
+		return nil
 	}
-	known := e.codexRetryStores(nil)
-	for _, path := range paths {
-		if store, ok := parser.CodexRetryLogPath(path); ok && slices.Contains(known, cleanRootPath(store)) {
-			stores = watchAppendUniqueString(stores, cleanRootPath(store))
-		} else {
-			transcripts = append(transcripts, path)
-		}
-	}
-	return transcripts, stores
-}
-
-// retryStoresForChangedRollouts adds the log stores when a changed-path
-// batch admitted a Codex rollout. With a cwd filter, an earlier log event may
-// have been read before the rollout proved the thread's workspace.
-func (e *Engine) retryStoresForChangedRollouts(stores []string, files []parser.DiscoveredFile, stats SyncStats) []string {
-	if !e.cwdFilter.empty() && stats.Synced > 0 && slices.ContainsFunc(files, func(file parser.DiscoveredFile) bool {
-		return file.Agent == parser.AgentCodex
-	}) {
-		return e.codexRetryStores(nil)
-	}
-	return stores
-}
-
-// syncPendingCodexRetryStores retries failed reads/writes independently of the
-// transcript metadata snapshot. Local poll scopes already passed availability
-// checks. A lock release may leave both the DB and WAL signatures unchanged.
-func (e *Engine) syncPendingCodexRetryStores(ctx context.Context, groups []ProviderRootsGroup) {
-	if e.sourceSyncErr != nil || !slices.ContainsFunc(groups, func(group ProviderRootsGroup) bool {
-		return group.Agent == parser.AgentCodex
-	}) {
-		return
-	}
-	e.syncMu.Lock()
-	defer e.syncMu.Unlock()
-	if len(e.pendingCodexRetryStores) == 0 {
-		return
-	}
-	var pending []string
-	for _, group := range groups {
-		if group.Agent != parser.AgentCodex {
-			continue
-		}
-		scope := &rootSyncScope{agent: group.Agent}
-		for _, root := range group.Roots {
-			if root != "" {
-				scope.roots = append(scope.roots, cleanRootPath(root))
-			}
-		}
-		for _, store := range e.codexRetryStores(scope) {
-			if _, ok := e.pendingCodexRetryStores[store]; ok {
-				pending = watchAppendUniqueString(pending, store)
-			}
-		}
-	}
-	e.syncCodexRetryStores(ctx, pending)
-}
-
-// syncCodexRetryStores is best-effort and runs under the engine sync lock.
-// A failed store stays pending without interfering with rollout sync.
-func (e *Engine) syncCodexRetryStores(ctx context.Context, stores []string) {
-	if len(stores) == 0 {
-		return
-	}
-	if e.db.ArchiveContent().OmitsToolContent() {
-		clear(e.pendingCodexRetryStores)
-		return
-	}
+	e.codexRetryMu.Lock()
+	defer e.codexRetryMu.Unlock()
+	var errs []error
 	for _, store := range stores {
-		if ctx.Err() == nil && e.syncCodexRetryStore(ctx, store) == nil {
-			delete(e.pendingCodexRetryStores, store)
-			continue
+		if err := e.syncCodexRetryStore(ctx, store); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", store, err))
 		}
-		if e.pendingCodexRetryStores == nil {
-			e.pendingCodexRetryStores = make(map[string]struct{})
-		}
-		e.pendingCodexRetryStores[store] = struct{}{}
 	}
+	return errors.Join(errs...)
 }
 
 func (e *Engine) syncCodexRetryStore(ctx context.Context, store string) error {
@@ -124,8 +61,7 @@ func (e *Engine) syncCodexRetryStore(ctx context.Context, store string) error {
 	key := hex.EncodeToString(digest[:])
 	cursor, err := e.db.CodexRetryCursor(ctx, key)
 	if err != nil {
-		log.Printf("sync: read Codex retry cursor: %v", err)
-		return err
+		return fmt.Errorf("reading cursor: %w", err)
 	}
 	var allowsCwd func(string) bool
 	if !e.cwdFilter.empty() {
@@ -147,9 +83,6 @@ func (e *Engine) syncCodexRetryStore(ctx context.Context, store string) error {
 		}
 		unresolved, err := e.db.SaveCodexRetryPage(ctx, key, e.idPrefix, events, advance, allowsCwd)
 		awaitsRollout = awaitsRollout || unresolved
-		if err != nil {
-			log.Printf("sync: save Codex retry diagnostics: %v", err)
-		}
 		return err
 	})
 }

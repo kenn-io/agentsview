@@ -1522,12 +1522,12 @@ fixtures retain this field; missing identities remain source-local.
   directories. Watching the directory showed the log, state, and memory
   databases, lock files, and `installation_id` changing constantly with no
   session activity. Agentsview watches the home directory without recursion
-  for the title index and for `logs_2.sqlite` and its WAL. Log changes trigger
-  retry diagnostic ingestion, not transcript discovery; SHM is non-data. The
-  provider classifies other direct children as non-data except transcript
-  roots. `history.jsonl` is non-data for the watch because the live-activity
-  poller reads it on its own schedule. The observed files and write frequency
-  describe one installation, not a pinned-source guarantee.
+  only for the title index, so its Codex provider classifies every other
+  direct child as non-data, except a transcript root. `history.jsonl` is
+  non-data for the watch because the live-activity poller reads it on its own
+  schedule, and the daemon reads `logs_2.sqlite` for retry diagnostics on a
+  one-minute timer. Observational evidence from one installation, not a
+  pinned-source guarantee.
 
 - **Roborev run homes (verified 2026-11-23):**
   [Roborev's Codex sandbox](https://github.com/kenn-io/roborev/pull/1845)

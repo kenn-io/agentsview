@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -1542,8 +1541,9 @@ func TestResolveArchiveWriteBackendRequiresDaemon(t *testing.T) {
 	}
 }
 
-// The title index may start a push. Retry log events update only the local
-// archive; unrelated SQLite databases and lock files do not update anything.
+// Codex keeps its own databases, logs, and lock files next to the title index
+// in its home directory, which the watch observes. Only the index may start a
+// push.
 func TestDaemonPushWatchIgnoresCodexHomeFiles(t *testing.T) {
 	home := t.TempDir()
 	cfg := config.Config{
@@ -1555,10 +1555,9 @@ func TestDaemonPushWatchIgnoresCodexHomeFiles(t *testing.T) {
 		paths []string
 		push  bool
 	}{
-		{[]string{filepath.Join(home, parser.CodexRetryLogFilename), filepath.Join(home, "state_5.sqlite-wal")}, false},
-		{[]string{filepath.Join(home, parser.CodexRetryLogFilename+"-wal")}, false},
+		{[]string{filepath.Join(home, "logs_2.sqlite"), filepath.Join(home, "state_5.sqlite-wal")}, false},
 		{[]string{filepath.Join(home, parser.CodexSessionIndexFilename)}, true},
-		{[]string{filepath.Join(home, parser.CodexRetryLogFilename), filepath.Join(home, parser.CodexSessionIndexFilename)}, true},
+		{[]string{filepath.Join(home, "logs_2.sqlite"), filepath.Join(home, parser.CodexSessionIndexFilename)}, true},
 	} {
 		loop, _, _ := newTestLoop(func(context.Context, pushReason) error { return nil })
 		require.NoError(t, notifyPushForWatchBatchWithConfig(
@@ -1567,36 +1566,4 @@ func TestDaemonPushWatchIgnoresCodexHomeFiles(t *testing.T) {
 		pending, _ := pushLoopPendingState(loop)
 		assert.Equal(t, tc.push, pending, "paths %v", tc.paths)
 	}
-}
-
-func TestCodexRetryLogArchiveWatchSyncsWithoutPush(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	home := t.TempDir()
-	root := filepath.Join(home, "sessions")
-	require.NoError(t, os.MkdirAll(root, 0o700))
-	dirs := map[parser.AgentType][]string{parser.AgentCodex: {root}}
-	cfg := config.Config{AgentDirs: dirs}
-	archive := dbtest.OpenTestDB(t)
-	engine := syncpkg.NewEngine(ctx, archive, syncpkg.EngineConfig{AgentDirs: dirs, Machine: "local"})
-	t.Cleanup(engine.Close)
-	loop, _, _ := newTestLoop(func(context.Context, pushReason) error { return nil })
-	lane := archiveSyncLane{engine: engine, loop: loop}
-	path := filepath.Join(home, parser.CodexRetryLogFilename)
-	store, err := sql.Open("sqlite3", path)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	_, err = store.ExecContext(ctx, `PRAGMA journal_mode=WAL;
-		CREATE TABLE logs (id INTEGER PRIMARY KEY, ts INTEGER, ts_nanos INTEGER, level TEXT,
-			target TEXT, feedback_log_body TEXT, thread_id TEXT);
-		INSERT INTO logs VALUES (1, 1700000000, 0, 'WARN', 'codex_core::responses_retry',
-			'stream disconnected - retrying sampling request (1/5 in 183ms)... retries=1 max_retries=5 sampling_error=Transport error.', '00000000-0000-4000-8000-000000000001')`)
-	require.NoError(t, err)
-	require.NoError(t, lane.watchCallback(cfg)(ctx, syncpkg.WatchBatch{Paths: []string{path + "-wal"}}))
-	events, err := archive.ListCodexRetryEvents(ctx, db.CodexRetryFilter{})
-	require.NoError(t, err)
-	require.Len(t, events, 1)
-	assert.Equal(t, "Transport error.", events[0].Reason)
-	pending, _ := pushLoopPendingState(loop)
-	assert.False(t, pending)
 }
