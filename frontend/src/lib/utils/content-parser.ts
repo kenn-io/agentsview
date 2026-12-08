@@ -16,7 +16,7 @@ export type SegmentType = "text" | "thinking" | "tool" | "code" | "skill" | "xml
  * Antigravity CLI, Copilot, Grok, and Muse sessions. They render folded and
  * stay out of in-session find.
  */
-export const FOLDED_XML_TAGS = ["t3_code_instructions", "runtime_info", "pull_request_linking"];
+const FOLDED_XML_TAGS = ["t3_code_instructions", "runtime_info", "pull_request_linking"];
 
 const FOLDED_XML_OPEN_RE = new RegExp(`^<(${FOLDED_XML_TAGS.join("|")})>`);
 const USER_REQUEST_CLOSE = "</user_request>";
@@ -56,7 +56,10 @@ function foldedRun(text: string, from: number): Match[] {
       segment: {
         type: "xml-fold",
         label: tag,
-        content: text.slice(bodyStart, closeAt).replace(/^\n/, "").replace(/\n$/, ""),
+        content: text
+          .slice(bodyStart, closeAt)
+          .replace(/^\r?\n/, "")
+          .replace(/\r?\n$/, ""),
       },
     });
     pos = end;
@@ -329,14 +332,14 @@ function extractMatches(text: string, parseTools = true, foldHarness = false): M
   // false-positive marker matches inside backtick-quoted
   // text (e.g. `` `[Thinking]` `` in prose).
   const codeSpans = scanInlineCodeSpans(text);
-  const codeBlocks = codeBlockMatches(text);
 
   // Folded envelopes first, so markers inside their bodies stay folded.
   if (foldHarness) matches.push(...foldedXmlMatches(text));
 
   // Marked blocks (explicit [/Thinking] delimiters)
+  const insideEarlierMatch = (pos: number) => matches.some((o) => pos >= o.start && pos < o.end);
   for (const m of text.matchAll(THINKING_MARKED_RE)) {
-    if (insideInlineCode(m.index!, codeSpans)) continue;
+    if (insideInlineCode(m.index!, codeSpans) || insideEarlierMatch(m.index!)) continue;
     matches.push({
       start: m.index!,
       end: m.index! + m[0].length,
@@ -384,7 +387,7 @@ function extractMatches(text: string, parseTools = true, foldHarness = false): M
 
   if (parseTools) {
     for (const m of text.matchAll(TOOL_RE)) {
-      if (insideInlineCode(m.index!, codeSpans)) continue;
+      if (insideInlineCode(m.index!, codeSpans) || insideEarlierMatch(m.index!)) continue;
       const toolName = m[1] ?? "";
       const toolArgs = (m[2] ?? "").trim();
       const displayName = TOOL_ALIASES[toolName] ?? toolName;
@@ -401,7 +404,7 @@ function extractMatches(text: string, parseTools = true, foldHarness = false): M
     }
   }
 
-  for (const m of codeBlocks) {
+  for (const m of codeBlockMatches(text)) {
     const idx = m.start;
     const insideOther = matches.some((o) => idx >= o.start && idx < o.end);
     if (insideOther) continue;
@@ -505,6 +508,17 @@ export function parseContent(
 
   if (cacheKey) segmentCache.set(cacheKey, segments);
   return segments;
+}
+
+/** Parses a stored message, folding harness envelopes only in user turns. */
+export function parseMessageContent(msg: Message): ContentSegment[] {
+  return parseContent(
+    msg.content,
+    msg.has_tool_use,
+    msg.id,
+    msg.content_length,
+    msg.role === "user",
+  );
 }
 
 /** Attach structured tool_calls data to parsed segments.
@@ -628,10 +642,7 @@ export function hasVisibleSegments(msg: Message, isVisible: (type: BlockType) =>
   // than the user toggle its role would otherwise select.
   if (isSkillInvocationMessage(msg)) return isVisible("system");
   const role: "user" | "assistant" = msg.role === "user" ? "user" : "assistant";
-  const segs = enrichSegments(
-    parseContent(msg.content, msg.has_tool_use, msg.id, msg.content_length, msg.role === "user"),
-    msg.tool_calls,
-  );
+  const segs = enrichSegments(parseMessageContent(msg), msg.tool_calls);
   // Empty messages (e.g. initial assistant streaming state) should
   // remain visible when their role is not filtered out.
   if (segs.length === 0) return isVisible(role);

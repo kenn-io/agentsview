@@ -232,6 +232,30 @@ describe("parseContent - folded harness envelopes", () => {
     expect(folds(content)).toEqual([]);
   });
 
+  it("folds a block that follows the request on the same line", () => {
+    const text = `${request("Fix it")} <runtime_info>harness</runtime_info>`;
+    expect(folds(text).map((segment) => segment.label)).toEqual(["runtime_info"]);
+  });
+
+  it("strips CRLF line breaks around a folded body", () => {
+    expect(fold("<runtime_info>\r\nharness\r\n</runtime_info>")).toEqual([
+      { type: "xml-fold", label: "runtime_info", content: "harness" },
+    ]);
+  });
+
+  it("keeps a marker inside a fold from pairing with text after it", () => {
+    const text =
+      "<t3_code_instructions>\nMention [Thinking] here\n</t3_code_instructions>\n\n```ts\nconst answer = 42;\n```\n\nWhy did [/Thinking] fail?";
+    expect(fold(text).map((segment) => segment.type)).toEqual(["xml-fold", "code", "text"]);
+  });
+
+  it("caches folded and unfolded parses of one message apart", () => {
+    const text = "<runtime_info>harness</runtime_info>";
+    const id = 990001;
+    expect(parseContent(text, false, id, text.length, false)[0]?.type).toBe("text");
+    expect(parseContent(text, false, id, text.length, true)[0]?.type).toBe("xml-fold");
+  });
+
   it("folds nothing unless asked, as for assistant messages", () => {
     expect(parseContent("<runtime_info>harness</runtime_info>")).toEqual([
       { type: "text", content: "<runtime_info>harness</runtime_info>" },

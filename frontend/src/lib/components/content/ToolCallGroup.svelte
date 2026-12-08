@@ -5,7 +5,7 @@
   import { formatDuration } from "../../utils/duration.js";
   import { copyToClipboard } from "../../utils/clipboard.js";
   import { formatMessageForCopy } from "../../utils/copy-message.js";
-  import { parseContent, enrichSegments } from "../../utils/content-parser.js";
+  import { parseMessageContent, enrichSegments } from "../../utils/content-parser.js";
   import { liveTick } from "../../stores/liveTick.svelte.js";
   import { sessionTiming } from "../../stores/sessionTiming.svelte.js";
   import ToolBlock from "./ToolBlock.svelte";
@@ -34,7 +34,7 @@
     const structured = message.tool_calls?.length ?? 0;
     if (structured > 0) return structured;
     return enrichSegments(
-      parseContent(message.content, message.has_tool_use, message.id, message.content_length),
+      parseMessageContent(message),
       message.tool_calls,
     ).filter((segment) => segment.type === "tool").length;
   }
@@ -126,7 +126,7 @@
             searchOrdinal={searchable ? message.ordinal : undefined}
           />
         {:else}
-          {#each enrichSegments(parseContent(message.content, message.has_tool_use, message.id, message.content_length), message.tool_calls).filter((s) => s.type === "tool") as seg, segIdx (`${message.id}-${segIdx}`)}
+          {#each enrichSegments(parseMessageContent(message), message.tool_calls).filter((s) => s.type === "tool") as seg, segIdx (`${message.id}-${segIdx}`)}
             <ToolBlock sessionId={message.session_id} ordinal={message.ordinal}
               content={seg.content}
               label={seg.label}

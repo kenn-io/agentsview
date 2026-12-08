@@ -587,6 +587,18 @@ describe("MessageContent folded harness envelopes", () => {
     expect(document.querySelector(".xml-fold-body")).toBeNull();
   });
 
+  it("collapses from the closing tag at the end of an open block", async () => {
+    await render(message({ role: "user", content }));
+    const fold = document.querySelector<HTMLDetailsElement>("details.xml-fold");
+    await toggleFold(fold);
+    const close = document.querySelector<HTMLButtonElement>(".xml-fold-close");
+    expect(close?.getAttribute("aria-label")).toBe("Collapse <t3_code_instructions>");
+    close?.click();
+    await tick();
+    expect(fold?.open).toBe(false);
+    expect(document.querySelector(".xml-fold-body")).toBeNull();
+  });
+
   it("does not fold the same block in an assistant answer", async () => {
     await render(message({ role: "assistant", content }));
     expect(document.querySelector(".xml-fold")).toBeNull();

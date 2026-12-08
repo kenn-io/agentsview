@@ -10,7 +10,8 @@
 
   let { tag, content }: Props = $props();
   let open = $state(false);
-  let hint = $derived(open ? m.xml_fold_collapse({ tag }) : m.xml_fold_expand({ tag }));
+  let collapseHint = $derived(m.xml_fold_collapse({ tag }));
+  let hint = $derived(open ? collapseHint : m.xml_fold_expand({ tag }));
 </script>
 
 <!-- Folds like an XML element in a code editor. The body mounts only while
@@ -33,7 +34,14 @@
   {/snippet}
   {#if open}
     <pre class="xml-fold-body">{content}</pre>
-    <div class="closing"><span class="tag">&lt;/{tag}&gt;</span></div>
+    <!-- The closing tag also collapses, so a reader at the end of a long
+         body does not scroll back up to fold it. -->
+    <button type="button" class="xml-fold-toggle xml-fold-close" title={collapseHint} aria-label={collapseHint}
+      onclick={() => { open = false; }}>
+      <span class="gutter" aria-hidden="true"><SquareMinusIcon size="13" strokeWidth="1.8" /></span>
+      <span class="icon-space" aria-hidden="true"></span>
+      <span class="tag" aria-hidden="true">&lt;/{tag}&gt;</span>
+    </button>
   {/if}
 </Disclosure>
 
@@ -46,7 +54,7 @@
     --xml-fold-pad: 2px;
     --xml-fold-tag-indent: calc(var(--xml-fold-pad) + 2 * (var(--xml-fold-icon) + var(--xml-fold-gap)));
     font-family: var(--font-mono);
-    font-size: 12px;
+    font-size: var(--font-size-sm);
     line-height: 1.6;
     color: var(--text-muted);
   }
@@ -55,8 +63,10 @@
     display: inline-flex;
     align-items: center;
     gap: var(--xml-fold-gap);
+    min-width: 0;
     max-width: 100%;
-    padding: 1px 6px 1px var(--xml-fold-pad);
+    min-height: 24px;
+    padding: 0 6px 0 var(--xml-fold-pad);
     border-radius: var(--radius-sm);
   }
 
@@ -65,8 +75,26 @@
     color: var(--text-secondary);
   }
 
+  .xml-fold-close {
+    border: none;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+  }
+
+  .xml-fold-close:focus-visible {
+    outline: var(--focus-ring);
+    outline-offset: -2px;
+  }
+
   .gutter {
     display: inline-flex;
+    flex-shrink: 0;
+  }
+
+  .icon-space {
+    width: var(--xml-fold-icon);
     flex-shrink: 0;
   }
 
@@ -75,6 +103,7 @@
   }
 
   .tag {
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -85,7 +114,7 @@
     flex-shrink: 0;
     padding: 0 5px;
     border: 1px solid var(--border-muted);
-    border-radius: 3px;
+    border-radius: var(--radius-sm);
     background: var(--bg-inset);
     line-height: 14px;
   }
@@ -98,10 +127,5 @@
     font: inherit;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
-  }
-
-  .closing {
-    display: flex;
-    padding-left: var(--xml-fold-tag-indent);
   }
 </style>

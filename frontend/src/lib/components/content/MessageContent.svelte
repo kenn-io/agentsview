@@ -2,7 +2,7 @@
   import type { Session } from "../../api/types.js";
 import type { DbMessage as Message } from "../../api/generated/index.js";
   import type { DbCallTiming as CallTiming, DbTurnTiming as TurnTiming } from "../../api/generated/index.js";
-  import { parseContent, parseSkillInvocation, enrichSegments } from "../../utils/content-parser.js";
+  import { parseMessageContent, parseSkillInvocation, enrichSegments } from "../../utils/content-parser.js";
   import { isSkillInvocationMessage } from "../../utils/messages.js";
   import { formatTimestamp, formatTokenUsage } from "../../utils/format.js";
   import { formatDuration } from "../../utils/duration.js";
@@ -58,7 +58,7 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
   }
   let copied = $state(false);
   let segments = $derived(enrichSegments(
-    skillSegments(message) ?? parseContent(message.content, message.has_tool_use, message.id, message.content_length, message.role === "user"),
+    skillSegments(message) ?? parseMessageContent(message),
     message.tool_calls,
   ));
   let attachedSkill = $derived(skillMessage ? parseSkillInvocation(skillMessage.content) : null);
