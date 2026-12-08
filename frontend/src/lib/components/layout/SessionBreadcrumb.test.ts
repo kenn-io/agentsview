@@ -1030,6 +1030,79 @@ describe("SessionBreadcrumb", () => {
     messages.clear();
   });
 
+  it("hides Resume when the Antigravity workspace is missing", async () => {
+    const component = mount(SessionBreadcrumb, {
+      target: document.body,
+      props: {
+        session: makeSession("antigravity-cli", {
+          id: "antigravity-cli:abc",
+          cwd: "",
+        }),
+        onBack: () => {},
+      },
+    });
+    await flushPromises();
+    await tick();
+    const trigger = document.querySelector<HTMLButtonElement>(".resume-btn");
+    expect(trigger?.textContent ?? "").not.toContain("Resume");
+    trigger?.click();
+    await tick();
+    expect(document.querySelector(".open-menu")?.textContent ?? "").not.toContain("Copy command");
+    await unmount(component);
+  });
+
+  it("shows failure when an Antigravity workspace has been deleted", async () => {
+    sessionsService.postApiV1SessionsByIdResume.mockRejectedValue(
+      new ApiError(409, "workspace unavailable"),
+    );
+    const component = mount(SessionBreadcrumb, {
+      target: document.body,
+      props: {
+        session: makeSession("antigravity-cli", {
+          id: "antigravity-cli:abc",
+          cwd: "/work/deleted",
+        }),
+        onBack: () => {},
+      },
+    });
+    await tick();
+    document.querySelector<HTMLButtonElement>(".resume-btn")?.click();
+    await tick();
+    Array.from(document.querySelectorAll<HTMLButtonElement>(".open-menu-item"))
+      .find((button) => button.textContent?.includes("Copy command"))
+      ?.click();
+    await vi.waitFor(() =>
+      expect(document.querySelector(".resume-btn")?.textContent).toContain("Failed"),
+    );
+    expect(copyToClipboard).not.toHaveBeenCalled();
+    await unmount(component);
+  });
+
+  it("keeps file actions for an implicit Antigravity session without resume actions", async () => {
+    sessionsService.getApiV1SessionsByIdDirectory.mockResolvedValue({ path: "/work/project" });
+    const component = mount(SessionBreadcrumb, {
+      target: document.body,
+      props: {
+        session: makeSession("antigravity-cli", {
+          id: "antigravity-cli:implicit-abc",
+          cwd: "/work/project",
+          file_path: "/work/project/session.jsonl",
+        }),
+        onBack: () => {},
+      },
+    });
+    await flushPromises();
+    await tick();
+    const trigger = document.querySelector<HTMLButtonElement>(".resume-btn");
+    expect(trigger?.textContent).toContain("Open");
+    trigger?.click();
+    await tick();
+    expect(document.querySelector(".open-menu")?.textContent).toContain("Copy directory path");
+    expect(document.querySelector(".open-menu")?.textContent).not.toContain("Copy command");
+    expect(document.querySelector(".open-menu")?.textContent).not.toContain("Default terminal");
+    await unmount(component);
+  });
+
   it("omits the open/resume menu for a copied archive", async () => {
     vi.spyOn(sync, "hostSessionActionsAvailable", "get").mockReturnValue(false);
     sessionsService.getApiV1SessionsByIdDirectory.mockResolvedValue({ path: "" });

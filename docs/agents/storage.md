@@ -1479,7 +1479,9 @@ they hold only message IDs per three-character sequence, about a fifth of the
 indexed text. Each field gets its own table because a `detail='none'` table
 cannot filter by column; `detail='column'` measured nearly three times larger.
 
-The index only narrows candidates. A search intersects the listed IDs for the
+Candidate selection and body checks share one snapshot; each indexed branch
+looks up at most 16,385 IDs in a temporary table. The index only narrows
+candidates. A search intersects the listed IDs for the
 pattern's sequences, up to 32 of them. Substring search uses `LIKE` to check
 each row. Regex search intersects index lists for required literals and filters
 every source with NUL-safe `instr`; Go's regex engine decides the final match.

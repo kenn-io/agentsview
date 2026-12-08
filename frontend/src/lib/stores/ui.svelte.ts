@@ -297,6 +297,8 @@ function readStoredBool(key: string, fallback: boolean): boolean {
   return fallback;
 }
 class UIStore {
+  kitTheme: string | null = $state(document.documentElement.getAttribute("data-kit-theme"));
+
   /** Resolved appearance from kit-ui's theme store; in "system" mode this
    * tracks the OS preference. Assigning pins an explicit mode. */
   get theme(): Theme {
@@ -366,6 +368,10 @@ class UIStore {
   visibleBlocks: Set<BlockType> = $state(readBlockFilters());
 
   constructor() {
+    const root = document.documentElement;
+    new MutationObserver(() => {
+      this.kitTheme = root.getAttribute("data-kit-theme");
+    }).observe(root, { attributes: true, attributeFilter: ["data-kit-theme"] });
     if (this.localZoomLevel !== undefined) this.persistZoomPreference();
     $effect.root(() => {
       // Theme and high-contrast classes/persistence are owned by kit-ui's

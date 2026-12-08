@@ -2,6 +2,7 @@ package db
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -693,6 +694,66 @@ func TestSearchPagedSnippetOutput(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSearchRecencyFastPathPreservesAllResultKinds(t *testing.T) {
+	d := testDB(t)
+	fixtures := []struct {
+		id, endedAt, content string
+	}{
+		{"content-old", "2026-06-02T00:00:00Z", "alpha old message"},
+		{"content-mid", "2026-06-03T00:00:00Z", "alpha middle message"},
+		{"content-new", "2026-06-05T00:00:00Z", "alpha new message"},
+		{"image-only", "2026-06-04T00:00:00Z", "look at this image"},
+		{"name-only", "2026-06-06T00:00:00Z", "message without the query"},
+	}
+	for _, fixture := range fixtures {
+		insertSession(t, d, fixture.id, "project-a", func(s *Session) {
+			s.StartedAt = new(fixture.endedAt)
+			s.EndedAt = new(fixture.endedAt)
+		})
+		insertMessages(t, d, userMsg(fixture.id, 0, fixture.content))
+	}
+	require.NoError(t, d.RenameSession(t.Context(), "name-only", new("alpha session")))
+	_, err := d.getWriter().ExecContext(t.Context(), `
+		INSERT INTO tool_calls(message_id,session_id,tool_name,category)
+		SELECT id,'image-only','tool','other' FROM messages WHERE session_id='image-only';
+		INSERT INTO image_text_cache(id,image_hash,processor,provider,model,revision,text,succeeded)
+		VALUES(-1,'recency-image','processor','provider','model','revision','alpha image text',1);
+		INSERT INTO image_text_occurrences(session_id,call_id,image_index,image_hash)
+		SELECT 'image-only',id,0,'recency-image' FROM tool_calls WHERE session_id='image-only';`)
+	require.NoError(t, err)
+
+	for _, filter := range []SearchFilter{
+		{Query: "alpha", Sort: "recency", Limit: 2},
+		{Query: "alpha", Sort: "recency", Limit: 2, Cursor: 2},
+	} {
+		want, _, err := d.searchAttempt(t.Context(), filter, false, false)
+		require.NoError(t, err)
+		got, retry, err := d.searchAttempt(t.Context(), filter, false, true)
+		require.NoError(t, err)
+		assert.False(t, retry)
+		assert.Equal(t, want, got)
+	}
+}
+
+func TestSearchRecencyIndexUpgrade(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "search.db")
+	d := testDBAtPath(t, path, "search archive")
+	_, err := d.getWriter().ExecContext(t.Context(), "DROP INDEX idx_sessions_search_recency")
+	require.NoError(t, err)
+	require.NoError(t, d.Close())
+
+	reopened, err := Open(t.Context(), path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
+	var exists int
+	require.NoError(t, reopened.getReader().QueryRowContext(t.Context(), `
+		SELECT EXISTS(
+			SELECT 1 FROM sqlite_master
+			WHERE type='index' AND name='idx_sessions_search_recency'
+		)`).Scan(&exists))
+	assert.Equal(t, 1, exists)
 }
 
 func TestPrepareFTSQuery(t *testing.T) {

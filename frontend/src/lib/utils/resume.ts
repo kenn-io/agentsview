@@ -37,7 +37,7 @@ RESUME_AGENTS["pi"] = (id) => `pi --session ${shellQuote(id)}`;
  * buildResumeCommand returns null for these agents so callers
  * don't produce incomplete fallback commands.
  */
-const SERVER_ONLY_RESUME = new Set(["cursor", "pi"]);
+const SERVER_ONLY_RESUME = new Set(["antigravity-cli", "cursor", "pi"]);
 
 /** Flags available for Claude Code resume. */
 export interface ClaudeResumeFlags {
@@ -89,7 +89,24 @@ function stripHostPrefix(id: string): string {
  * Returns true if the given agent supports CLI session resumption.
  */
 export function supportsResume(agent: string): boolean {
-  return Object.hasOwn(RESUME_AGENTS, agent);
+  return Object.hasOwn(RESUME_AGENTS, agent) || SERVER_ONLY_RESUME.has(agent);
+}
+
+type ResumeSession = {
+  agent: string;
+  id: string;
+  cwd?: string | null;
+};
+
+function isImplicitAntigravitySession(id: string): boolean {
+  const rawId = stripIdPrefix(stripHostPrefix(id), "antigravity-cli");
+  return rawId.startsWith("implicit-") || id.includes("antigravity-cli:implicit-");
+}
+
+export function canResumeSession(session: ResumeSession): boolean {
+  if (!supportsResume(session.agent)) return false;
+  if (session.agent !== "antigravity-cli") return true;
+  return !!session.cwd && !isImplicitAntigravitySession(session.id);
 }
 
 /**

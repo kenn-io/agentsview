@@ -143,19 +143,19 @@ func (d QueryDialect) labelPredicateSQL(
 		q("id") + " AND sl.label = " + ph + ")"
 }
 
-func (d QueryDialect) prLinkPredicateSQL(col, repoPh, numPh, hostPh string) string {
+func (d QueryDialect) prLinkPredicateSQL(id, col, repoPh, numPh, hostPh string) string {
 	if d.prLinkPredicate != nil {
 		return d.prLinkPredicate(col, repoPh, numPh, hostPh)
 	}
-	pred := "EXISTS (SELECT 1 FROM json_each(NULLIF(" + col + ", '')) pl WHERE 1=1"
+	pred := id + " IN (SELECT session_id FROM session_pr_links WHERE 1=1"
 	if repoPh != "" {
-		pred += " AND lower(json_extract(pl.value, '$.repository')) = " + repoPh
+		pred += " AND repository = " + repoPh
 	}
 	if numPh != "" {
-		pred += " AND json_extract(pl.value, '$.number') = " + numPh
+		pred += " AND number = " + numPh
 	}
 	if hostPh != "" {
-		pred += " AND lower(json_extract(pl.value, '$.host')) = " + hostPh
+		pred += " AND host = " + hostPh
 	}
 	return pred + ")"
 }
@@ -998,7 +998,7 @@ func annotationPredicates(
 			hostPh = b.Add(strings.ToLower(f.PR.Host))
 		}
 		preds = append(preds,
-			b.dialect.prLinkPredicateSQL(q("pr_links"), repoPh, numPh, hostPh))
+			b.dialect.prLinkPredicateSQL(q("id"), q("pr_links"), repoPh, numPh, hostPh))
 	}
 	return preds
 }

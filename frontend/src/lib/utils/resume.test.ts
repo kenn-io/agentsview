@@ -1,5 +1,10 @@
 import { describe, it, expect } from "vite-plus/test";
-import { buildResumeCommand, formatResumeResponseCommand, supportsResume } from "./resume.js";
+import {
+  buildResumeCommand,
+  canResumeSession,
+  formatResumeResponseCommand,
+  supportsResume,
+} from "./resume.js";
 
 describe("supportsResume", () => {
   it("returns true for supported agents", () => {
@@ -11,6 +16,7 @@ describe("supportsResume", () => {
     expect(supportsResume("copilot")).toBe(true);
     expect(supportsResume("cursor")).toBe(true);
     expect(supportsResume("gemini")).toBe(true);
+    expect(supportsResume("antigravity-cli")).toBe(true);
     expect(supportsResume("opencode")).toBe(true);
     expect(supportsResume("amp")).toBe(true);
     expect(supportsResume("kiro")).toBe(true);
@@ -137,6 +143,15 @@ describe("buildResumeCommand", () => {
 
   it("generates gemini resume command", () => {
     expect(buildResumeCommand("gemini", "gemini:sess-2")).toBe("gemini --resume sess-2");
+  });
+
+  it.each([
+    ["antigravity-cli:abc-123", true],
+    ["antigravity-cli:implicit-abc", false],
+    ["host~antigravity-cli:implicit-abc", false],
+    ["antigravity-cli:implicit-abc~cohort", false],
+  ])("checks Antigravity session %s", (id, expected) => {
+    expect(canResumeSession({ agent: "antigravity-cli", id, cwd: "/work" })).toBe(expected);
   });
 
   it("returns null for cursor (server-only resume)", () => {

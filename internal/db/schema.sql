@@ -260,6 +260,8 @@ END;
 -- Indexes
 CREATE INDEX IF NOT EXISTS idx_sessions_ended
     ON sessions(ended_at DESC, id);
+CREATE INDEX IF NOT EXISTS idx_sessions_search_recency
+    ON sessions(julianday(COALESCE(ended_at, started_at)) DESC, id ASC);
 CREATE INDEX IF NOT EXISTS idx_sessions_project
     ON sessions(project);
 CREATE INDEX IF NOT EXISTS idx_sessions_machine
@@ -830,6 +832,17 @@ CREATE TABLE IF NOT EXISTS session_labels (
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
     PRIMARY KEY (session_id, label)
 );
+
+-- Keep number untyped so JSON text and numeric values compare as before.
+CREATE TABLE IF NOT EXISTS session_pr_links (
+    session_id TEXT NOT NULL,
+    host,
+    repository,
+    number
+);
+CREATE INDEX IF NOT EXISTS idx_session_pr_links_session ON session_pr_links(session_id);
+CREATE INDEX IF NOT EXISTS idx_session_pr_links_repo_number_host ON session_pr_links(repository, number, host);
+CREATE INDEX IF NOT EXISTS idx_session_pr_links_number ON session_pr_links(number);
 
 -- Launcher-supplied parent links. Linking passes recompute them from current
 -- evidence: a link is the session's parent only while the transcript gives

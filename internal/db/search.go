@@ -18,6 +18,8 @@ const (
 	DefaultSearchLimit = 50
 	MaxSearchLimit     = 500
 	snippetTokenLength = 32
+
+	recencySearchSessionLimit = MaxSearchLimit + 1
 )
 
 // SystemMsgPrefixes lists non-goal content prefixes that identify
@@ -451,6 +453,41 @@ func (db *DB) Search(
 	})
 }
 
+func searchRecencyCandidates(
+	ctx context.Context, tx *sql.Tx, f SearchFilter, required int,
+) ([]string, error) {
+	if required <= 0 || required > recencySearchSessionLimit {
+		return nil, nil
+	}
+	sessionWhere := []string{"s.deleted_at IS NULL"}
+	var sessionArgs []any
+	if f.Project != "" {
+		sessionWhere = append(sessionWhere, "s.project = ?")
+		sessionArgs = append(sessionArgs, f.Project)
+	}
+	dateBuilder := NewQueryBuilder(SQLiteQueryDialect(), 0)
+	sessionWhere = append(sessionWhere, dateBuilder.SessionDateRangePredicates(f.DateFrom, f.DateTo, "", func(col string) string { return "s." + col })...)
+	sessionArgs = append(sessionArgs, dateBuilder.Args()...)
+	querySQL := fmt.Sprintf(`SELECT s.id FROM sessions s WHERE %s ORDER BY julianday(COALESCE(s.ended_at, s.started_at)) DESC, s.id ASC LIMIT %d`, strings.Join(sessionWhere, " AND "), recencySearchSessionLimit)
+	rows, err := tx.QueryContext(ctx, querySQL, sessionArgs...)
+	if err != nil {
+		return nil, fmt.Errorf("finding recent search candidates: %w", err)
+	}
+	defer rows.Close()
+	ids := make([]string, 0, required)
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("scanning recent search candidate: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("reading recent search candidates: %w", err)
+	}
+	return ids, nil
+}
+
 func (db *DB) searchVersion(ctx context.Context, cjk bool) string {
 	var id, token string
 	err := db.getReader().QueryRowContext(ctx, `SELECT
@@ -469,18 +506,28 @@ func (db *DB) searchVersion(ctx context.Context, cjk bool) string {
 }
 
 func (db *DB) search(ctx context.Context, f SearchFilter, cjk bool) (SearchPage, error) {
+	page, retry, err := db.searchAttempt(ctx, f, cjk, true)
+	if retry {
+		page, _, err = db.searchAttempt(ctx, f, cjk, false)
+	}
+	return page, err
+}
+
+func (db *DB) searchAttempt(
+	ctx context.Context, f SearchFilter, cjk bool, tryRecency bool,
+) (page SearchPage, retry bool, err error) {
 	if StripFTSQuotes(PrepareFTSQuery(f.Query)) == "" {
-		return SearchPage{}, nil
+		return SearchPage{}, false, nil
 	}
 	// Hold an FTS lane slot for the rank walk so session search bursts leave readers for pages.
 	release, err := db.acquireFTSLane(ctx)
 	if err != nil {
-		return SearchPage{}, err
+		return SearchPage{}, false, err
 	}
 	defer release()
 	ftsQuery, err := db.prepareMessageFTSQueryWithCJK(ctx, f.Query, cjk)
 	if err != nil {
-		return SearchPage{}, err
+		return SearchPage{}, false, err
 	}
 	f.Query = ftsQuery.match
 
@@ -539,7 +586,7 @@ func (db *DB) search(ctx context.Context, f SearchFilter, cjk bool) (SearchPage,
 	// searches work correctly.
 	plainQuery := ftsQuery.plain
 	if plainQuery == "" {
-		return SearchPage{}, nil
+		return SearchPage{}, false, nil
 	}
 	likePattern := "%" + escapeLike(plainQuery) + "%"
 
@@ -550,19 +597,30 @@ func (db *DB) search(ctx context.Context, f SearchFilter, cjk bool) (SearchPage,
 	// walked message between them would leave its snippet NULL.
 	tx, err := db.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		return SearchPage{}, fmt.Errorf("starting search read: %w", err)
+		return SearchPage{}, false, fmt.Errorf("starting search read: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	var recentIDs []string
+	required := f.Cursor + f.Limit + 1
+	if tryRecency && f.Sort == "recency" && !cjk && !hasFTSColumnFilter(f.Query) {
+		candidates, err := searchRecencyCandidates(ctx, tx, f, required)
+		if err != nil {
+			return SearchPage{}, false, err
+		}
+		if len(candidates) > 0 {
+			recentIDs = candidates
+		}
+	}
 	var walk *searchRankWalk
 	floor := int64(math.MinInt64)
 	if f.Sort != "recency" {
 		floor, err = searchTierFloor(ctx, tx, ftsQuery.table, innerWhereSQL, ftsArgs)
 		if err != nil {
-			return SearchPage{}, err
+			return SearchPage{}, false, err
 		}
 		walk, err = walkSearchRanks(ctx, tx, ftsQuery.table, innerWhereSQL, ftsArgs, f.Cursor+f.Limit+1, floor)
 		if err != nil {
-			return SearchPage{}, err
+			return SearchPage{}, false, err
 		}
 	}
 	bestTier, rowTier, imageTier, nameTier := "0", "0", "0", "0"
@@ -573,8 +631,27 @@ func (db *DB) search(ctx context.Context, f SearchFilter, cjk bool) (SearchPage,
 		orderBy = "tier ASC, " + orderBy
 	}
 
-	args := ftsArgs
-	withSQL := `WITH best_rows AS MATERIALIZED (SELECT session_id, best_rowid, best_ordinal, best_rank
+	recentPageCTE := ""
+	var recentPageArgs []any
+	if len(recentIDs) > 0 {
+		values := make([]string, len(recentIDs))
+		recentPageArgs = make([]any, len(recentIDs))
+		for i, id := range recentIDs {
+			values[i] = "(?)"
+			recentPageArgs[i] = id
+		}
+		recentPageCTE = "recent_page(id) AS MATERIALIZED (VALUES " + strings.Join(values, ",") + "), "
+	}
+	bestRowsFrom := `FROM messages_fts
+					JOIN messages m2 ON messages_fts.rowid = m2.id
+					JOIN sessions s2 ON m2.session_id = s2.id`
+	bestRowsWhere := innerWhereSQL
+	if len(recentIDs) > 0 {
+		bestRowsWhere += ` AND m2.session_id IN (SELECT id FROM recent_page)`
+	}
+	args := recentPageArgs
+	args = append(args, ftsArgs...)
+	withSQL := `WITH ` + recentPageCTE + `best_rows AS MATERIALIZED (SELECT session_id, best_rowid, best_ordinal, best_rank
 				FROM (
 					SELECT m2.session_id,
 						messages_fts.rowid AS best_rowid,
@@ -585,10 +662,8 @@ func (db *DB) search(ctx context.Context, f SearchFilter, cjk bool) (SearchPage,
 							ORDER BY ` + bestTier + ` ASC, rank ASC, m2.ordinal ASC,
 								messages_fts.rowid ASC
 						) AS rn
-					FROM messages_fts
-					JOIN messages m2 ON messages_fts.rowid = m2.id
-					JOIN sessions s2 ON m2.session_id = s2.id
-					WHERE ` + innerWhereSQL + `
+					` + bestRowsFrom + `
+					WHERE ` + bestRowsWhere + `
 				)
 				WHERE rn = 1), `
 	bestSQL := "SELECT session_id, best_rowid, best_ordinal, best_rank, ? AS best_query FROM best_rows"
@@ -609,6 +684,12 @@ func (db *DB) search(ctx context.Context, f SearchFilter, cjk bool) (SearchPage,
 		 LEFT JOIN messages cm ON cm.id=tc.message_id
 		 JOIN messages im ON im.session_id=o.session_id AND im.ordinal=COALESCE(e.tool_call_message_ordinal,cm.ordinal)`
 	imageVisibilitySQL := `im.is_system = 0 AND ` + SystemPrefixSQL("im.content", "im.role")
+	imageCandidateClause := ""
+	nameCandidateClause := ""
+	if len(recentIDs) > 0 {
+		imageCandidateClause = "AND o.session_id IN (SELECT id FROM recent_page)"
+		nameCandidateClause = "AND s.id IN (SELECT id FROM recent_page)"
+	}
 	args = append(args, f.Query)
 	args = append(args, nameProjectArgs...)
 	imageBranchSQL := fmt.Sprintf(`
@@ -620,7 +701,7 @@ func (db *DB) search(ctx context.Context, f SearchFilter, cjk bool) (SearchPage,
 			 FROM messages_fts JOIN image_text_cache c ON c.rowid=messages_fts.rowid AND c.succeeded=1
 			 %s
 			 JOIN sessions s ON s.id=o.session_id
-			 WHERE messages_fts MATCH ? AND s.deleted_at IS NULL AND %s %s`, imageTier, imageOccurrenceSQL, imageVisibilitySQL, nameProjectClause)
+			 WHERE messages_fts MATCH ? AND s.deleted_at IS NULL AND %s %s %s`, imageTier, imageOccurrenceSQL, imageVisibilitySQL, nameProjectClause, imageCandidateClause)
 	nameBranchSQL := ""
 	if includeNames {
 		args = append(args, likePattern)        // CASE COALESCE(display_name,session_name) LIKE
@@ -658,9 +739,10 @@ func (db *DB) search(ctx context.Context, f SearchFilter, cjk bool) (SearchPage,
 					  AND `+SystemPrefixSQL("mx.content", "mx.role")+`
 				)
 				%s
+				%s
 				AND s.id NOT IN (
 					%s
-				)`, nameTier, nameProjectClause, ftsSessionsSQL)
+				)`, nameTier, nameProjectClause, nameCandidateClause, ftsSessionsSQL)
 	}
 	args = append(args, f.Limit+1, f.Cursor) // LIMIT / OFFSET
 	args = append(args, f.Query, f.Query)    // paged image and message snippet MATCH
@@ -719,7 +801,7 @@ func (db *DB) search(ctx context.Context, f SearchFilter, cjk bool) (SearchPage,
 
 	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
-		return SearchPage{}, fmt.Errorf("searching: %w", err)
+		return SearchPage{}, false, fmt.Errorf("searching: %w", err)
 	}
 	defer rows.Close()
 
@@ -732,21 +814,24 @@ func (db *DB) search(ctx context.Context, f SearchFilter, cjk bool) (SearchPage,
 			&r.SessionEndedAt, &r.Ordinal,
 			&r.Snippet, &r.Rank, &matchPos,
 		); err != nil {
-			return SearchPage{},
+			return SearchPage{}, false,
 				fmt.Errorf("scanning result: %w", err)
 		}
 		results = append(results, r)
 	}
 	if err := rows.Err(); err != nil {
-		return SearchPage{}, err
+		return SearchPage{}, false, err
 	}
 
-	page := SearchPage{Results: results}
+	if len(recentIDs) > 0 && len(results) <= f.Limit {
+		return SearchPage{}, true, nil
+	}
+	page = SearchPage{Results: results}
 	if len(results) > f.Limit {
 		page.Results = results[:f.Limit]
 		page.NextCursor = f.Cursor + f.Limit
 	}
-	return page, nil
+	return page, false, nil
 }
 
 // SearchSession performs a case-insensitive substring search within a single
