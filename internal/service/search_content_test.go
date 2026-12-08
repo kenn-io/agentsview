@@ -615,3 +615,39 @@ func TestDirectSearchContentConceptsConcurrent(t *testing.T) {
 		})
 	}
 }
+
+type cancelConceptStore struct {
+	db.Store
+	started  chan struct{}
+	canceled chan struct{}
+}
+
+func (s *cancelConceptStore) HasSemantic() bool { return true }
+func (s *cancelConceptStore) ReadOnly() bool    { return true }
+func (s *cancelConceptStore) SearchContent(ctx context.Context, f db.ContentSearchFilter) (db.ContentSearchPage, error) {
+	if f.Pattern == "fail" {
+		select {
+		case <-s.started:
+			return db.ContentSearchPage{}, errors.New("concept failed")
+		case <-ctx.Done():
+			return db.ContentSearchPage{}, ctx.Err()
+		}
+	}
+	close(s.started)
+	<-ctx.Done()
+	close(s.canceled)
+	return db.ContentSearchPage{}, ctx.Err()
+}
+
+func TestDirectSearchContentConceptsCancelsOtherLeg(t *testing.T) {
+	store := &cancelConceptStore{started: make(chan struct{}), canceled: make(chan struct{})}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	_, err := service.NewReadOnlyBackend(store).SearchContent(ctx, service.ContentSearchRequest{Concepts: []string{"fail", "blocked"}})
+	require.ErrorContains(t, err, "concept failed")
+	select {
+	case <-store.canceled:
+	default:
+		require.Fail(t, "blocked concept did not observe cancellation")
+	}
+}

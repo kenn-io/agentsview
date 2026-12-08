@@ -109,19 +109,33 @@ func TestPreparedSearchWindowParity(t *testing.T) {
 	for _, size := range []int{1, 2} {
 		want, exhausted, err := reader.SearchPage(ctx, enc, "needle", size)
 		require.NoError(t, err)
+		recorder.scans, recorder.windows = 0, 0
 		got, gotExhausted, err := kept(ctx, size)
 		require.NoError(t, err)
+		if size == 1 {
+			require.Equal(t, 1, recorder.scans)
+			require.Equal(t, 1, recorder.windows)
+		} else {
+			require.Zero(t, recorder.scans)
+		}
 		require.Equal(t, want, got)
 		require.Equal(t, exhausted, gotExhausted)
 	}
+	beforeWrite, beforeExhausted, err := kept(ctx, 3)
+	require.NoError(t, err)
 	recorder.scans, recorder.windows = 0, 0
 
+	src.rows[0].unit.Content = "changed beta document"
 	src.rows = append(src.rows, fakeUnit{unit: userDoc("s1", "u4", 3, "best topic"), endedAt: "2024-01-02T00:00:00Z"})
 	_, err = writer.Build(ctx, src, enc, gen, BuildOptions{})
 	require.NoError(t, err)
-	_, _, err = kept(ctx, 3)
+	got, exhausted, err = kept(ctx, 3)
 	require.NoError(t, err)
-	require.Zero(t, recorder.scans)
+	require.Equal(t, beforeWrite[1:], got)
+	require.Equal(t, beforeExhausted, exhausted)
+	want, _, err = reader.SearchPage(ctx, enc, "needle", 3)
+	require.NoError(t, err)
+	require.Equal(t, 3, want[0].Ordinal)
 	recorder.scans, recorder.windows = 0, 0
 	got, exhausted, err = search(ctx, 3)
 	require.NoError(t, err)

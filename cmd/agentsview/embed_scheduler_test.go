@@ -840,6 +840,8 @@ func TestLiveVectorServingNotify(t *testing.T) {
 	}
 }
 
+var _ db.ProjectConceptSearcher = searcherAdapter{}
+
 // --- searcherAdapter error taxonomy ---
 
 func TestTranslateSearchErrorMapsVectorErrorsToSemanticUnavailable(t *testing.T) {
