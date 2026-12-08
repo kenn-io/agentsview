@@ -273,6 +273,12 @@ func readAntigravitySummaries(ctx context.Context, path string) antigravitySumma
 	return summaries
 }
 
+// FileURIPath converts a file:// URI to a local filesystem path, or returns ""
+// when uri is not a file URI naming a local path.
+func FileURIPath(uri string) string {
+	return antigravityWorkspacePath(uri)
+}
+
 // antigravityWorkspacePath converts a recorded workspace URI to a local
 // folder path, or returns "" when the URI does not name a local folder.
 // Windows drive folders come back with backslashes, as Windows tools report

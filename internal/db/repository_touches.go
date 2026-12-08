@@ -10,7 +10,46 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/agentsview/internal/parser"
 )
+
+// IsRepositoryTouchAgent reports whether sync observes repository touches for agent.
+func IsRepositoryTouchAgent(agent string) bool {
+	switch agent {
+	case string(parser.AgentClaude), string(parser.AgentCodex), string(parser.AgentAntigravityCLI):
+		return true
+	default:
+		return false
+	}
+}
+
+// IsReadOnlyRepositoryTouchCall reports whether a tool call only inspects files
+// or directories without modifying a repository or executing commands.
+func IsReadOnlyRepositoryTouchCall(category, toolName string) bool {
+	if category == "" && toolName != "" {
+		category = parser.NormalizeToolCategory(toolName)
+	}
+	switch category {
+	case "Read", "Grep", "Glob":
+		return true
+	}
+	switch toolName {
+	case "view_image", "list_dir", "find_by_name":
+		return true
+	}
+	return false
+}
+
+func markRepositoryTouchesReadOnly(refs []export.ProjectReference) []export.ProjectReference {
+	if len(refs) == 0 {
+		return refs
+	}
+	marked := slices.Clone(refs)
+	for i := range marked {
+		marked[i].ReadOnly = true
+	}
+	return marked
+}
 
 // repositoryTouchOrderSQL keeps first-touch order consistent across exports.
 // Both callers join messages as m; the tool-call alias is supplied by the caller.
@@ -471,7 +510,7 @@ func restoreUsageRepositoryTouch(ctx context.Context, tx *sql.Tx, salt string, c
 			return nil
 		}
 	}
-	value, err := mergeRepositoryTouchValues(call.oldRaw, call.newRaw)
+	value, err := mergeRepositoryTouchValues(call.oldRaw, call.newRaw, IsReadOnlyRepositoryTouchCall(call.category, call.toolName))
 	if err != nil {
 		return err
 	}
@@ -480,10 +519,13 @@ func restoreUsageRepositoryTouch(ctx context.Context, tx *sql.Tx, salt string, c
 }
 
 // mergeRepositoryTouchValues merges stored evidence with a fresh observation.
-func mergeRepositoryTouchValues(savedRaw, observedRaw string) (any, error) {
+func mergeRepositoryTouchValues(savedRaw, observedRaw string, savedReadOnly bool) (any, error) {
 	saved, err := decodeRepositoryTouches(savedRaw)
 	if err != nil {
 		return nil, err
+	}
+	if savedReadOnly {
+		saved = markRepositoryTouchesReadOnly(saved)
 	}
 	observed, err := decodeRepositoryTouches(observedRaw)
 	if err != nil {
@@ -512,7 +554,7 @@ func copyRepositoryTouchRows(ctx context.Context, tx *sql.Tx) error {
 		if err := rows.Scan(&id, &oldRaw, &newRaw); err != nil {
 			return err
 		}
-		changes[id], err = mergeRepositoryTouchValues(oldRaw, newRaw)
+		changes[id], err = mergeRepositoryTouchValues(oldRaw, newRaw, false)
 		if err != nil {
 			return err
 		}
@@ -614,7 +656,7 @@ func copyUsageTouchesToFullRows(ctx context.Context, tx *sql.Tx) error {
 		if !ok {
 			continue
 		}
-		value, err := mergeRepositoryTouchValues(old.oldRaw, item.raw)
+		value, err := mergeRepositoryTouchValues(old.oldRaw, item.raw, false)
 		if err != nil {
 			return err
 		}
@@ -700,7 +742,9 @@ func promoteRepositoryTouchReferences(saved, observed []export.ProjectReference)
 		}
 		for _, fresh := range observed {
 			if fresh.Identity != nil && fresh.Identity.RootKey == old.Identity.RootKey {
-				saved[i], changed = fresh, true
+				promoted := fresh
+				promoted.ReadOnly = old.ReadOnly
+				saved[i], changed = promoted, true
 				break
 			}
 		}

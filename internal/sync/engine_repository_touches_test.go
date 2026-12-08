@@ -478,14 +478,17 @@ func TestRepositoryTouchesSyncAndExport(t *testing.T) {
 				builder.AddRaw(testjsonl.ClaudeUserJSON("first", "2026-07-28T12:00:00Z", app))
 				builder.AddRaw(testjsonl.ClaudeAssistantJSON([]map[string]any{
 					{"type": "tool_use", "id": "app", "name": "Read", "input": map[string]any{"file_path": filepath.Join(app, "file")}},
-					{"type": "tool_use", "id": "lib", "name": "Read", "input": map[string]any{"workdir": app, "file_path": filepath.Join(lib, "file")}},
+					{"type": "tool_use", "id": "lib", "name": "Edit", "input": map[string]any{"workdir": app, "file_path": filepath.Join(lib, "file")}},
 				}, "2026-07-28T12:01:00Z"))
 				builder.AddClaudeAssistantUsage("2026-07-28T12:01:01Z", "first answer", testjsonl.ClaudeAssistantUsage{MessageID: "m1", RequestID: "r1", Model: "model-a", OutputTokens: 5})
 				builder.AddRaw(testjsonl.ClaudeUserJSON("second", "2026-07-28T13:02:00Z", app))
-				builder.AddRaw(testjsonl.ClaudeAssistantJSON([]map[string]any{{"type": "tool_use", "id": "docs", "name": "Read", "input": map[string]any{"file_path": filepath.Join(docs, "file")}}}, "2026-07-28T13:03:00Z"))
+				builder.AddRaw(testjsonl.ClaudeAssistantJSON([]map[string]any{{"type": "tool_use", "id": "docs", "name": "Edit", "input": map[string]any{"file_path": filepath.Join(docs, "file")}}}, "2026-07-28T13:03:00Z"))
 				builder.AddClaudeAssistantUsage("2026-07-28T13:03:01Z", "second answer", testjsonl.ClaudeAssistantUsage{MessageID: "m2", RequestID: "r2", Model: "model-a", OutputTokens: 7})
 				builder.AddRaw(testjsonl.ClaudeUserJSON("third", "2026-07-28T14:04:00Z", app))
 				builder.AddClaudeAssistantUsage("2026-07-28T14:05:00Z", "third answer", testjsonl.ClaudeAssistantUsage{MessageID: "m3", RequestID: "r3", Model: "model-a", OutputTokens: 3})
+				builder.AddRaw(testjsonl.ClaudeUserJSON("fourth", "2026-07-28T15:04:00Z", app))
+				builder.AddRaw(testjsonl.ClaudeAssistantJSON([]map[string]any{{"type": "tool_use", "id": "docs_read", "name": "Read", "input": map[string]any{"file_path": filepath.Join(docs, "file")}}}, "2026-07-28T15:04:30Z"))
+				builder.AddClaudeAssistantUsage("2026-07-28T15:05:00Z", "fourth answer", testjsonl.ClaudeAssistantUsage{MessageID: "m4", RequestID: "r4", Model: "model-a", OutputTokens: 11})
 				body := builder.String()
 				require.NoError(t, os.WriteFile(source, []byte(body), 0o644))
 				database := openTestDB(t)
@@ -530,7 +533,7 @@ func TestRepositoryTouchesSyncAndExport(t *testing.T) {
 				date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
 				day, err := database.ExportReportingDay(t.Context(), db.ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true})
 				require.NoError(t, err)
-				for hour, want := range map[int]map[string]int64{12: {"lib": 5}, 13: {"docs": 7}, 14: {"app": 3}} {
+				for hour, want := range map[int]map[string]int64{12: {"lib": 5}, 13: {"docs": 7}, 14: {"app": 3}, 15: {"app": 11}} {
 					usage := map[string]int64{}
 					for _, row := range day.Hours[hour].Usage.ByProject {
 						usage[row.Project] += row.OutputTokens
@@ -575,4 +578,189 @@ func checkLocalChildTouch(t *testing.T) {
 	require.Len(t, touches, 1)
 	assert.Contains(t, touches[1], "Local repository")
 	assert.NotContains(t, touches[1], "example.com/team/parent")
+}
+
+func TestObserveRepositoryTouchesAntigravityCLI(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"app", "lib", "docs"} {
+		repo := filepath.Join(root, name)
+		require.NoError(t, os.MkdirAll(filepath.Join(repo, ".git"), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(repo, ".git", "config"), []byte("[remote \"origin\"]\nurl = https://example.com/"+name+".git\n"), 0o644))
+	}
+
+	t.Run("structured path extraction", func(t *testing.T) {
+		database := openTestDB(t)
+		e := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
+		t.Cleanup(e.Close)
+		msgs := []db.Message{{ToolCalls: []db.ToolCall{
+			{ToolName: "read_file", Category: "Read", InputJSON: fmt.Sprintf(`{"Path":%q}`, filepath.Join(root, "docs", "README.md"))},
+			{ToolName: "edit_file", Category: "Edit", InputJSON: fmt.Sprintf(`{"Path":%q,"Target":"a","Replacement":"b"}`, filepath.Join(root, "lib", "main.go"))},
+			{ToolName: "write_file", Category: "Write", InputJSON: fmt.Sprintf(`{"Path":%q,"Content":"ok"}`, filepath.Join(root, "app", "new.go"))},
+			{ToolName: "view_file", Category: "Read", InputJSON: fmt.Sprintf(`{"AbsolutePath":%q}`, filepath.Join(root, "docs", "spec.md"))},
+			{ToolName: "view_file", Category: "Read", InputJSON: fmt.Sprintf(`{"AbsolutePathURI":"file://%s"}`, filepath.ToSlash(filepath.Join(root, "lib", "doc.md")))},
+			{ToolName: "write_to_file", Category: "Write", InputJSON: fmt.Sprintf(`{"TargetFile":%q}`, filepath.Join(root, "lib", "created.go"))},
+			{ToolName: "list_dir", Category: "Other", InputJSON: fmt.Sprintf(`{"DirectoryPath":%q}`, filepath.Join(root, "docs"))},
+			{ToolName: "grep_search", Category: "Grep", InputJSON: fmt.Sprintf(`{"SearchPath":%q,"Query":"foo"}`, filepath.Join(root, "docs"))},
+			{ToolName: "run_command", Category: "Bash", InputJSON: `{"CommandLine":"cd lib && ls"}`},
+			{ToolName: "run_command", Category: "Bash", InputJSON: fmt.Sprintf(`{"CommandLine":"go test ./...","Cwd":%q}`, filepath.Join(root, "lib"))},
+		}}}
+		require.NoError(t, e.observeRepositoryTouches(t.Context(), db.Session{ID: "ag", Agent: string(parser.AgentAntigravityCLI), Machine: "local", Cwd: filepath.Join(root, "app")}, msgs))
+		assert.Equal(t, []string{"docs"}, touchLabels(msgs[0].ToolCalls[0]))
+		assert.Equal(t, []string{"lib"}, touchLabels(msgs[0].ToolCalls[1]))
+		assert.Equal(t, []string{"app"}, touchLabels(msgs[0].ToolCalls[2]))
+		assert.Equal(t, []string{"docs"}, touchLabels(msgs[0].ToolCalls[3]))
+		assert.Equal(t, []string{"lib"}, touchLabels(msgs[0].ToolCalls[4]))
+		assert.Equal(t, []string{"lib"}, touchLabels(msgs[0].ToolCalls[5]))
+		assert.Equal(t, []string{"docs"}, touchLabels(msgs[0].ToolCalls[6]))
+		assert.Equal(t, []string{"docs"}, touchLabels(msgs[0].ToolCalls[7]))
+		assert.Empty(t, msgs[0].ToolCalls[8].RepositoryTouches, "free-form CommandLine text must not be scraped")
+		assert.Equal(t, []string{"lib"}, touchLabels(msgs[0].ToolCalls[9]))
+	})
+
+	for _, policy := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentUsage} {
+		t.Run("reporting/"+string(policy), func(t *testing.T) {
+			database := openTestDB(t)
+			database.SetArchiveContent(policy)
+			require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
+			engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local", ArchiveContent: policy})
+			t.Cleanup(engine.Close)
+			start := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
+			appDir := filepath.Join(root, "app")
+			write := pendingWrite{
+				sess: parser.ParsedSession{
+					ID: "antigravity-cli:s1", Agent: parser.AgentAntigravityCLI, Machine: "local",
+					Project: "app", Cwd: appDir, StartedAt: start, EndedAt: start.Add(3 * time.Minute),
+					MessageCount: 4, UserMessageCount: 2,
+				},
+				msgs: []parser.ParsedMessage{
+					// Reply 1: read_file in docs does not steal a reply from resolved app.
+					{Ordinal: 0, Role: parser.RoleUser, Content: "check docs", Timestamp: start},
+					{Ordinal: 1, Role: parser.RoleAssistant, Content: "checked", HasToolUse: true, Timestamp: start.Add(time.Minute), Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`), ToolCalls: []parser.ParsedToolCall{
+						{ToolUseID: "ag1", ToolName: "read_file", Category: "Read", InputJSON: fmt.Sprintf(`{"Path":%q}`, filepath.Join(root, "docs", "README.md"))},
+					}},
+					// Reply 2: edit_file in lib followed by read_file in docs attributes to lib.
+					{Ordinal: 2, Role: parser.RoleUser, Content: "edit lib", Timestamp: start.Add(2 * time.Minute)},
+					{Ordinal: 3, Role: parser.RoleAssistant, Content: "edited", HasToolUse: true, Timestamp: start.Add(3 * time.Minute), Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":20}`), ToolCalls: []parser.ParsedToolCall{
+						{ToolUseID: "ag2", ToolName: "edit_file", Category: "Edit", InputJSON: fmt.Sprintf(`{"Path":%q,"Target":"a","Replacement":"b"}`, filepath.Join(root, "lib", "main.go"))},
+						{ToolUseID: "ag3", ToolName: "read_file", Category: "Read", InputJSON: fmt.Sprintf(`{"Path":%q}`, filepath.Join(root, "docs", "README.md"))},
+					}},
+				},
+			}
+			outcome := engine.writeBatchWithOutcome([]pendingWrite{write}, syncWriteDefault, true)
+			require.Zero(t, outcome.failedSessions)
+			require.Equal(t, 1, outcome.writtenSessions)
+
+			day, err := database.ExportReportingDay(t.Context(), db.ReportingExportOptions{
+				Date: start.Truncate(24 * time.Hour), Now: start.Add(24 * time.Hour),
+				SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true,
+			})
+			require.NoError(t, err)
+			got := map[string]int64{}
+			for _, row := range day.Hours[12].Usage.ByProject {
+				got[row.Project] += row.OutputTokens
+			}
+			assert.Equal(t, map[string]int64{"app": 10, "lib": 20}, got)
+		})
+	}
+}
+
+func TestObserveRepositoryTouchesCodexCodeMode(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"app", "lib", "docs"} {
+		repo := filepath.Join(root, name)
+		require.NoError(t, os.MkdirAll(filepath.Join(repo, ".git"), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(repo, ".git", "config"), []byte("[remote \"origin\"]\nurl = https://example.com/"+name+".git\n"), 0o644))
+	}
+
+	t.Run("structured code-mode extraction", func(t *testing.T) {
+		database := openTestDB(t)
+		e := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
+		t.Cleanup(e.Close)
+		libDir := filepath.Join(root, "lib")
+		docsDir := filepath.Join(root, "docs")
+		appDir := filepath.Join(root, "app")
+		msgs := []db.Message{{ToolCalls: []db.ToolCall{
+			{ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf(`await tools.exec_command({ cmd: "go test ./...", workdir: %q });`, libDir)},
+			{ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf(`await tools.exec_command({"cmd": "git status", "cwd": %q});`, docsDir)},
+			{ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf(`await tools.exec_command({ cmd: "ls", workdir: %q }); await tools.exec_command({ cmd: "ls", workdir: %q });`, appDir, libDir)},
+			{ToolName: "exec", Category: "Bash", InputJSON: "await tools.apply_patch(`*** Begin Patch\n*** Update File: lib/file.go\n@@\n-a\n+b\n*** End Patch`);"},
+			{ToolName: "exec", Category: "Bash", InputJSON: `await tools.apply_patch({ patch: "*** Begin Patch\n*** Add File: docs/a.md\n+hi\n*** End Patch" });`},
+			{ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf(`await tools.view_image({ path: %q });`, filepath.Join(docsDir, "diagram.png"))},
+			{ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf(`const patch = "*** Begin Patch\n*** Update File: %s\n@@\n-a\n+b\n*** End Patch"; await tools.apply_patch(patch);`, filepath.Join(libDir, "main.go"))},
+			{ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf(`const workdir = %q; await tools.exec_command({ cmd: "go test ./...", workdir });`, libDir)},
+			{ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf(`const dir = %q`+"\n"+`await tools.exec_command({ cmd: "git status", workdir: dir })`, docsDir)},
+			// Negative cases: shell text, comments, dynamic expressions, nested objects.
+			{ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf(`await tools.exec_command({ cmd: "cd %s && ls" });`, libDir)},
+			{ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf(`await tools.exec_command({ cmd: "echo 'workdir: %q'" });`, libDir)},
+			{ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf(`// await tools.exec_command({ workdir: %q });`, libDir)},
+			{ToolName: "exec", Category: "Bash", InputJSON: "await tools.exec_command({ cmd: \"ls\", workdir: `${root}/lib` });"},
+			{ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf(`await tools.exec_command({ cmd: "ls", workdir: %q + "/lib" });`, root)},
+			{ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf(`await tools.exec_command({ cmd: "ls", env: { workdir: %q } });`, libDir)},
+			{ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf(`const dir = %q + "/lib"; await tools.exec_command({ cmd: "ls", workdir: dir });`, root)},
+		}}}
+		require.NoError(t, e.observeRepositoryTouches(t.Context(), db.Session{ID: "cx", Agent: string(parser.AgentCodex), Machine: "local", Cwd: root}, msgs))
+		assert.Equal(t, []string{"lib"}, touchLabels(msgs[0].ToolCalls[0]))
+		assert.Equal(t, []string{"docs"}, touchLabels(msgs[0].ToolCalls[1]))
+		assert.Equal(t, []string{"app", "lib"}, touchLabels(msgs[0].ToolCalls[2]))
+		assert.Equal(t, []string{"lib"}, touchLabels(msgs[0].ToolCalls[3]))
+		assert.Equal(t, []string{"docs"}, touchLabels(msgs[0].ToolCalls[4]))
+		assert.Equal(t, []string{"docs"}, touchLabels(msgs[0].ToolCalls[5]))
+		require.Len(t, msgs[0].ToolCalls[5].RepositoryTouches, 1)
+		assert.True(t, msgs[0].ToolCalls[5].RepositoryTouches[0].ReadOnly, "tools.view_image inside exec must be marked read-only")
+		assert.Equal(t, []string{"lib"}, touchLabels(msgs[0].ToolCalls[6]))
+		assert.Equal(t, []string{"lib"}, touchLabels(msgs[0].ToolCalls[7]))
+		assert.Equal(t, []string{"docs"}, touchLabels(msgs[0].ToolCalls[8]))
+		for idx := 9; idx < len(msgs[0].ToolCalls); idx++ {
+			assert.Empty(t, msgs[0].ToolCalls[idx].RepositoryTouches, "call %d must not produce a touch", idx)
+		}
+	})
+
+	t.Run("reporting attribution", func(t *testing.T) {
+		database := openTestDB(t)
+		require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
+		engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
+		t.Cleanup(engine.Close)
+		start := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
+		appDir := filepath.Join(root, "app")
+		libDir := filepath.Join(root, "lib")
+		docsDir := filepath.Join(root, "docs")
+		write := pendingWrite{
+			sess: parser.ParsedSession{
+				ID: "codex-cm", Agent: parser.AgentCodex, Machine: "local",
+				Project: "app", Cwd: appDir, StartedAt: start, EndedAt: start.Add(5 * time.Minute),
+				MessageCount: 6, UserMessageCount: 3,
+			},
+			msgs: []parser.ParsedMessage{
+				// Reply 1: tools.view_image in docs is read-only -> stays on resolved app.
+				{Ordinal: 0, Role: parser.RoleUser, Content: "inspect image", Timestamp: start},
+				{Ordinal: 1, Role: parser.RoleAssistant, Content: "viewed", HasToolUse: true, Timestamp: start.Add(time.Minute), Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`), ToolCalls: []parser.ParsedToolCall{
+					{ToolUseID: "cx1", ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf(`await tools.view_image({ path: %q });`, filepath.Join(docsDir, "img.png"))},
+				}},
+				// Reply 2: tools.exec_command with workdir in lib -> attributes to lib.
+				{Ordinal: 2, Role: parser.RoleUser, Content: "test lib", Timestamp: start.Add(2 * time.Minute)},
+				{Ordinal: 3, Role: parser.RoleAssistant, Content: "tested", HasToolUse: true, Timestamp: start.Add(3 * time.Minute), Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":20}`), ToolCalls: []parser.ParsedToolCall{
+					{ToolUseID: "cx2", ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf(`await tools.exec_command({ cmd: "go test ./...", workdir: %q });`, libDir)},
+				}},
+				// Reply 3: tools.apply_patch on docs file -> attributes to docs.
+				{Ordinal: 4, Role: parser.RoleUser, Content: "patch docs", Timestamp: start.Add(4 * time.Minute)},
+				{Ordinal: 5, Role: parser.RoleAssistant, Content: "patched", HasToolUse: true, Timestamp: start.Add(5 * time.Minute), Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":30}`), ToolCalls: []parser.ParsedToolCall{
+					{ToolUseID: "cx3", ToolName: "exec", Category: "Bash", InputJSON: "await tools.apply_patch(`*** Begin Patch\n*** Update File: ../docs/guide.md\n@@\n-a\n+b\n*** End Patch`);"},
+				}},
+			},
+		}
+		outcome := engine.writeBatchWithOutcome([]pendingWrite{write}, syncWriteDefault, true)
+		require.Zero(t, outcome.failedSessions)
+		require.Equal(t, 1, outcome.writtenSessions)
+
+		day, err := database.ExportReportingDay(t.Context(), db.ReportingExportOptions{
+			Date: start.Truncate(24 * time.Hour), Now: start.Add(24 * time.Hour),
+			SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true,
+		})
+		require.NoError(t, err)
+		got := map[string]int64{}
+		for _, row := range day.Hours[12].Usage.ByProject {
+			got[row.Project] += row.OutputTokens
+		}
+		assert.Equal(t, map[string]int64{"app": 10, "lib": 20, "docs": 30}, got)
+	})
 }

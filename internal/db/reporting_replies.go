@@ -21,11 +21,13 @@ type reportingTouch struct {
 	timestamp string
 	reference export.ProjectReference
 	project   string
+	readOnly  bool
 }
 
 type reportingReply struct {
-	start, end int
-	touches    []reportingTouch
+	start, end      int
+	sessionResolved bool
+	touches         []reportingTouch
 }
 
 type reportingReplies map[string][]reportingReply
@@ -145,15 +147,15 @@ func loadReportingReplies(ctx context.Context, tx *sql.Tx, sessions []activity.S
 		if err := rows.Close(); err != nil {
 			return err
 		}
-		rows, err = tx.QueryContext(ctx, `SELECT t.session_id,m.ordinal,COALESCE(m.timestamp,''),t.repository_touches FROM tool_calls t JOIN messages m ON m.id=t.message_id WHERE t.session_id IN (SELECT value FROM json_each(?)) AND t.repository_touches IS NOT NULL ORDER BY `+repositoryTouchOrderSQL("t"), string(encoded))
+		rows, err = tx.QueryContext(ctx, `SELECT t.session_id,m.ordinal,COALESCE(m.timestamp,''),t.category,t.tool_name,t.repository_touches FROM tool_calls t JOIN messages m ON m.id=t.message_id WHERE t.session_id IN (SELECT value FROM json_each(?)) AND t.repository_touches IS NOT NULL ORDER BY `+repositoryTouchOrderSQL("t"), string(encoded))
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
-			var id, raw string
+			var id, category, toolName, raw string
 			var touch reportingTouch
-			if err := rows.Scan(&id, &touch.ordinal, &touch.timestamp, &raw); err != nil {
+			if err := rows.Scan(&id, &touch.ordinal, &touch.timestamp, &category, &toolName, &raw); err != nil {
 				rows.Close()
 				return err
 			}
@@ -167,8 +169,10 @@ func loadReportingReplies(ctx context.Context, tx *sql.Tx, sessions []activity.S
 			if i < 0 {
 				continue
 			}
+			callReadOnly := IsReadOnlyRepositoryTouchCall(category, toolName)
 			for _, ref := range references {
 				touch.reference = ref
+				touch.readOnly = callReadOnly || ref.ReadOnly
 				replies[i].touches = append(replies[i].touches, touch)
 			}
 		}
@@ -192,16 +196,35 @@ func appendReportingReply(replies []reportingReply, ordinal int) []reportingRepl
 	return append(replies, reportingReply{start: ordinal, end: math.MaxInt})
 }
 
+// attributedProject returns the project charged by a reply's touches.
+// Non-read-only touches take precedence over read-only lookups; read-only
+// touches attribute a reply only when the session does not belong to a
+// resolved repository.
+func (reply reportingReply) attributedProject() (string, bool) {
+	for _, touch := range slices.Backward(reply.touches) {
+		if !touch.readOnly {
+			return touch.project, true
+		}
+	}
+	if reply.sessionResolved || len(reply.touches) == 0 {
+		return "", false
+	}
+	return reply.touches[len(reply.touches)-1].project, true
+}
+
 func (r reportingReplies) project(sessionID string, ordinal int, fallback string) string {
 	replies := r[sessionID]
 	if replies == nil {
 		return fallback
 	}
 	i := sort.Search(len(replies), func(i int) bool { return replies[i].start > ordinal }) - 1
-	if i < 0 || ordinal >= replies[i].end || len(replies[i].touches) == 0 {
+	if i < 0 || ordinal >= replies[i].end {
 		return fallback
 	}
-	return replies[i].touches[len(replies[i].touches)-1].project
+	if project, ok := replies[i].attributedProject(); ok {
+		return project
+	}
+	return fallback
 }
 
 func reportingLocalProjectKeys(observations []export.ProjectIdentityObservation, scope export.IdentityScope) map[string]string {
@@ -274,16 +297,18 @@ func partitionTouchReportingProjects(sessions map[string]activity.SessionMeta, p
 		entry.DisplayLabel = export.LocalRepositoryLabel
 		projects[session.Project] = entry
 	}
-	return projects, references, labels, replies.partitionTouches(scope, projects, labels, localKeys)
+	return projects, references, labels, replies.partitionTouches(scope, projects, labels, localKeys, references)
 }
 
 // partitionTouches gives observations the same group keys as session projects.
-func (r reportingReplies) partitionTouches(scope export.IdentityScope, projects map[string]export.ProjectMapEntry, labels map[string]string, localKeys map[string]string) reportingReplies {
+func (r reportingReplies) partitionTouches(scope export.IdentityScope, projects map[string]export.ProjectMapEntry, labels map[string]string, localKeys map[string]string, references map[string]export.ProjectReference) reportingReplies {
 	result := make(reportingReplies, len(r))
 	cache := map[partitionTouchKey]touchPartition{}
 	for _, id := range SortedKeys(r) {
 		local := map[string]export.ProjectMapEntry{}
-		result[id] = partitionSessionTouches(r[id], scope, local, labels, cache, localKeys)
+		ref := references[id]
+		sessionResolved := ref.Resolution == export.ProjectResolutionResolved && ref.Identity != nil
+		result[id] = partitionSessionTouches(r[id], sessionResolved, scope, local, labels, cache, localKeys)
 		for key, entry := range local {
 			projects[key] = mergeTouchEntry(projects[key], entry)
 		}
@@ -291,10 +316,11 @@ func (r reportingReplies) partitionTouches(scope export.IdentityScope, projects 
 	return result
 }
 
-func partitionSessionTouches(replies []reportingReply, scope export.IdentityScope, projects map[string]export.ProjectMapEntry, labels map[string]string, cache map[partitionTouchKey]touchPartition, localKeys map[string]string) []reportingReply {
+func partitionSessionTouches(replies []reportingReply, sessionResolved bool, scope export.IdentityScope, projects map[string]export.ProjectMapEntry, labels map[string]string, cache map[partitionTouchKey]touchPartition, localKeys map[string]string) []reportingReply {
 	result := make([]reportingReply, len(replies))
 	for i, reply := range replies {
 		result[i] = reply
+		result[i].sessionResolved = sessionResolved
 		result[i].touches = append([]reportingTouch(nil), reply.touches...)
 		for j := range result[i].touches {
 			touch := &result[i].touches[j]
@@ -560,7 +586,10 @@ func (c *hourlyTouchCatalog) addFallbacks(contributing map[string]map[int]bool, 
 			continue
 		}
 		for index := range indices {
-			if index < 0 || index >= len(replies[id]) || len(replies[id][index].touches) != 0 {
+			if index < 0 || index >= len(replies[id]) {
+				continue
+			}
+			if _, attributed := replies[id][index].attributedProject(); attributed {
 				continue
 			}
 			c.add(id, reportingTouch{ordinal: replies[id][index].start, timestamp: c.start.Format(time.RFC3339Nano), project: session.Project, reference: references[id]})
