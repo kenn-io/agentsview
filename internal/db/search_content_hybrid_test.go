@@ -835,8 +835,10 @@ func TestSearchContentHybridVectorErrorWinsOverMissingFTS(t *testing.T) {
 func TestSearchContentHybridWordPreviews(t *testing.T) {
 	d := testDB(t)
 	requireFTS(t, d)
-	seedSearchSession(t, d, "stem", "project", [][2]string{{"user", "organizing schedules"}})
-	seedSearchSession(t, d, "phrase", "project", [][2]string{{"user", "a quoted phrase here"}})
+	prefix := "startmarker " + strings.Repeat("padding ", 80)
+	suffix := strings.Repeat(" padding", 80) + " endmarker"
+	seedSearchSession(t, d, "stem", "project", [][2]string{{"user", prefix + "organizing schedules" + suffix}})
+	seedSearchSession(t, d, "phrase", "project", [][2]string{{"user", prefix + "a quoted phrase here" + suffix}})
 	d.SetVectorSearcher(&fakeVectorSearcher{})
 	for _, tc := range []struct {
 		pattern string
@@ -849,7 +851,57 @@ func TestSearchContentHybridWordPreviews(t *testing.T) {
 			page, err := d.SearchContent(t.Context(), ContentSearchFilter{Mode: "hybrid", Pattern: tc.pattern})
 			require.NoError(t, err)
 			require.Len(t, page.Matches, 1)
-			assert.Equal(t, tc.preview, page.Matches[0].Snippet)
+			assert.Contains(t, page.Matches[0].Snippet, tc.preview)
+			assert.NotContains(t, page.Matches[0].Snippet, "startmarker")
+			assert.NotContains(t, page.Matches[0].Snippet, "endmarker")
 		})
 	}
+}
+
+func TestRunHybridLegsCancelsBlockedKeyword(t *testing.T) {
+	started := make(chan struct{})
+	stopped := make(chan struct{})
+	vectorErr := errors.New("vector failed")
+	err := RunHybridLegs(t.Context(), true, func(context.Context) error {
+		<-started
+		return vectorErr
+	}, func(ctx context.Context) error {
+		close(started)
+		<-ctx.Done()
+		close(stopped)
+		return ctx.Err()
+	})
+	require.ErrorIs(t, err, vectorErr)
+	select {
+	case <-stopped:
+	default:
+		t.Fatal("keyword did not stop before the search returned")
+	}
+}
+
+func TestSearchContentHybridFailureLeavesFallbackBudget(t *testing.T) {
+	d := testDB(t)
+	requireFTS(t, d)
+	seedSearchSession(t, d, "s1", "project", [][2]string{{"user", "needle"}})
+	vectorErr := errors.New("vector failed")
+	d.SetVectorSearcher(&fakeVectorSearcher{err: vectorErr})
+	ctx := WithContentScanBudget(t.Context())
+	_, err := d.SearchContent(ctx, ContentSearchFilter{Mode: "hybrid", Pattern: "needle"})
+	require.ErrorIs(t, err, vectorErr)
+	assert.True(t, ContentScanDeadline(ctx).IsZero())
+	page, err := d.SearchContent(ctx, ContentSearchFilter{Mode: "hybrid", Pattern: "needle", KeywordOnly: true})
+	require.NoError(t, err)
+	require.Len(t, page.Matches, 1)
+	assert.False(t, ContentScanDeadline(ctx).IsZero())
+}
+
+func TestSearchContentHybridSuccessSetsFollowupBudget(t *testing.T) {
+	d := testDB(t)
+	requireFTS(t, d)
+	seedSearchSession(t, d, "s1", "project", [][2]string{{"user", "needle"}})
+	d.SetVectorSearcher(&fakeVectorSearcher{})
+	ctx := WithContentScanBudget(t.Context())
+	_, err := d.SearchContent(ctx, ContentSearchFilter{Mode: "hybrid", Pattern: "needle"})
+	require.NoError(t, err)
+	assert.False(t, ContentScanDeadline(ctx).IsZero())
 }

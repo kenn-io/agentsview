@@ -1840,8 +1840,7 @@ func hydrateContentWordPage(
 			m.Snippet = wordPreview(f, targets, fr.body, func() string {
 				if ftsSnippetStmt == nil {
 					ftsSnippetStmt, snippetErr = tx.PrepareContext(ctx,
-						`SELECT snippet(messages_fts, 0, '', '', '...', 32)
-						FROM messages_fts WHERE rowid = ? AND messages_fts.content MATCH ?`)
+						wordSnippetSQL+`?`+wordSnippetMatchSQL)
 					if snippetErr != nil {
 						return ""
 					}
@@ -1858,6 +1857,9 @@ func hydrateContentWordPage(
 	}
 	return out, nil
 }
+
+const wordSnippetSQL = `SELECT snippet(messages_fts, 0, '', '', '...', 32) FROM messages_fts WHERE rowid = `
+const wordSnippetMatchSQL = ` AND messages_fts.content MATCH ?`
 
 func wordPreview(f ContentSearchFilter, targets []string, body string, fragment func() string) string {
 	if start, end, found := wordSnippetSpan(body, f.Pattern, targets); found {

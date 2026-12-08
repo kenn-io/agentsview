@@ -51,18 +51,21 @@ func (s *Store) searchContentHybrid(
 		}
 	}
 	k := max(f.Limit*4, db.SemanticOverfetchMin)
+	kf := f
+	kf.Mode = "fts"
+	_, words, ranked := db.RouteContentWords(kf)
 	var vecLeg, kwLeg hybridLeg
-	var vector func(context.Context) error
-	if searcher != nil {
-		vector = func(ctx context.Context) error {
+	vector := func(ctx context.Context) error {
+		if searcher != nil {
 			var err error
 			vecLeg, err = s.hybridVectorLeg(ctx, f, searcher, k)
 			return err
 		}
+		return nil
 	}
 	err := db.RunHybridLegs(ctx, searcher != nil, vector, func(ctx context.Context) error {
 		var err error
-		kwLeg, err = s.hybridKeywordLeg(ctx, f, searcher, k)
+		kwLeg, err = s.hybridKeywordLeg(ctx, f, searcher, words, ranked, k)
 		return err
 	})
 	if err != nil {
@@ -72,7 +75,7 @@ func (s *Store) searchContentHybrid(
 		return db.ContentSearchPage{}, nil
 	}
 	merged := db.RRFMerge([][]db.RankedUnit{vecLeg.ranked, kwLeg.ranked}, f.Limit)
-	return s.enrichHybridMatches(ctx, f, merged, vecLeg.display, kwLeg.display)
+	return s.enrichHybridMatches(ctx, f, words, ranked, merged, vecLeg.display, kwLeg.display)
 }
 
 // hybridVectorLeg over-fetches k semantic unit hits, drops any outside the
@@ -108,11 +111,11 @@ func (s *Store) hybridVectorLeg(
 // k with OFFSET continuation until the leg holds k entries, the stream is
 // exhausted, or maxHybridKeywordBatches is reached.
 func (s *Store) hybridKeywordLeg(
-	ctx context.Context, f db.ContentSearchFilter, searcher db.VectorSearcher, k int,
+	ctx context.Context, f db.ContentSearchFilter, searcher db.VectorSearcher, words db.ContentWords, ranked bool, k int,
 ) (hybridLeg, error) {
 	leg := hybridLeg{display: make(map[string]hybridDisplay, k)}
 	for batch := range maxHybridKeywordBatches {
-		hits, err := s.fetchHybridKeywordBatch(ctx, f, k, batch*k)
+		hits, err := s.fetchHybridKeywordBatch(ctx, f, words, ranked, k, batch*k)
 		if err != nil {
 			return hybridLeg{}, err
 		}
@@ -130,7 +133,7 @@ func (s *Store) hybridKeywordLeg(
 // keyword message rows starting at offset. (session_id, ordinal) is the
 // deterministic tiebreak so OFFSET continuation is stable across batches.
 func (s *Store) fetchHybridKeywordBatch(
-	ctx context.Context, f db.ContentSearchFilter, k, offset int,
+	ctx context.Context, f db.ContentSearchFilter, words db.ContentWords, ranked bool, k, offset int,
 ) ([]hybridDisplay, error) {
 	scopeWhere, scopeArgs := db.BuildSessionBaseFilterSQL(db.SemanticContentSessionFilter(f), db.ClickHouseQueryDialect())
 	scopeWhere, scopeArgs = db.AppendExcludeSessionIDs(scopeWhere, scopeArgs, "id", f.ExcludeSessionIDs)
@@ -151,7 +154,6 @@ func (s *Store) fetchHybridKeywordBatch(
 		ORDER BY COALESCE(s.ended_at, s.started_at, s.created_at) DESC NULLS LAST,
 			m.session_id ASC, m.ordinal ASC
 		LIMIT ? OFFSET ?` + systemPrefixSettings
-	_, words, ranked := db.RouteContentWords(kf)
 	if ranked {
 		// Natural queries rank by matched words, counted once per candidate.
 		column := "COALESCE(m.dialogue_text, m.content)"
@@ -296,7 +298,7 @@ func (s *Store) classifyUnitlessHybridHits(
 // on the keyword snippet and uses dialogue for presentation. Vector-only hits
 // use the anchor message's rendered content.
 func (s *Store) enrichHybridMatches(
-	ctx context.Context, f db.ContentSearchFilter, merged []db.FusedUnit,
+	ctx context.Context, f db.ContentSearchFilter, words db.ContentWords, ranked bool, merged []db.FusedUnit,
 	vecDisplay, kwDisplay map[string]hybridDisplay,
 ) (db.ContentSearchPage, error) {
 	displays := make([]hybridDisplay, len(merged))
@@ -323,9 +325,6 @@ func (s *Store) enrichHybridMatches(
 		content := info.content
 		if _, keyword := kwDisplay[m.Unit.Key]; keyword {
 			content = d.content
-			kf := f
-			kf.Mode = "fts"
-			_, words, ranked := db.RouteContentWords(kf)
 			start, end := db.FTSSnippetRange(f.Pattern, content)
 			if ranked {
 				start, end = db.WordSnippetRange(content, f.Pattern, words)

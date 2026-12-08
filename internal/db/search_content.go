@@ -403,7 +403,7 @@ func (db *DB) SearchContent(
 	if err := ApplyToolFilters(&f); err != nil {
 		return ContentSearchPage{}, err
 	}
-	if f.Mode != "semantic" && f.Mode != "fts" {
+	if f.Mode != "semantic" && f.Mode != "fts" && (f.Mode != "hybrid" || f.KeywordOnly) {
 		var cancel context.CancelFunc
 		ctx, cancel = WithContentScanDeadline(ctx)
 		defer cancel()
@@ -2026,15 +2026,27 @@ func (db *DB) searchContentHybrid(
 	}
 	k := max(f.Limit*4, SemanticOverfetchMin)
 	var vecLeg, ftsLeg hybridLeg
-	var vector func(context.Context) error
-	if searcher != nil {
-		vector = func(ctx context.Context) error {
-			var err error
-			vecLeg, err = db.hybridVectorLeg(ctx, f, searcher, k)
-			return err
+	var followupDeadline time.Time
+	vector := func(ctx context.Context) error {
+		if searcher == nil {
+			return nil
 		}
+		var err error
+		vecLeg, err = db.hybridVectorLeg(ctx, f, searcher, k)
+		if err == nil {
+			bounded, cancel := WithContentScanDeadline(ctx)
+			followupDeadline, _ = bounded.Deadline()
+			cancel()
+		}
+		return err
 	}
 	err := RunHybridLegs(ctx, searcher != nil, vector, func(ctx context.Context) error {
+		deadline := time.Now().Add(contentScanTimeout)
+		if shared := ContentScanDeadline(ctx); !shared.IsZero() && shared.Before(deadline) {
+			deadline = shared
+		}
+		ctx, cancel := context.WithDeadline(ctx, deadline)
+		defer cancel()
 		if !db.HasFTS(ctx) {
 			if err := ctx.Err(); err != nil {
 				return err
@@ -2055,6 +2067,11 @@ func (db *DB) searchContentHybrid(
 	if err != nil {
 		return ContentSearchPage{}, err
 	}
+	if !followupDeadline.IsZero() {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, followupDeadline)
+		defer cancel()
+	}
 	if len(vecLeg.ranked) == 0 && len(ftsLeg.ranked) == 0 {
 		return ContentSearchPage{}, nil
 	}
@@ -2066,10 +2083,8 @@ func (db *DB) searchContentHybrid(
 // RunHybridLegs runs the two search legs, giving vector errors precedence.
 func RunHybridLegs(ctx context.Context, concurrent bool, vector, keyword func(context.Context) error) error {
 	if !concurrent {
-		if vector != nil {
-			if err := vector(ctx); err != nil {
-				return err
-			}
+		if err := vector(ctx); err != nil {
+			return err
 		}
 		return keyword(ctx)
 	}
@@ -2077,10 +2092,7 @@ func RunHybridLegs(ctx context.Context, concurrent bool, vector, keyword func(co
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- keyword(ctx) }()
-	var vectorErr error
-	if vector != nil {
-		vectorErr = vector(ctx)
-	}
+	vectorErr := vector(ctx)
 	if vectorErr != nil {
 		cancel()
 	}
@@ -2364,16 +2376,6 @@ func (db *DB) enrichHybridMatches(
 	targets := wordSnippetTargets(q)
 	previewFilter := f
 	previewFilter.RevealSecrets = true
-	var snippetTx *sql.Tx
-	var snippetStmt *sql.Stmt
-	defer func() {
-		if snippetStmt != nil {
-			_ = snippetStmt.Close()
-		}
-		if snippetTx != nil {
-			_ = snippetTx.Rollback()
-		}
-	}()
 	out := make([]ContentMatch, 0, len(merged))
 	for i, m := range merged {
 		d := displays[i]
@@ -2387,20 +2389,16 @@ func (db *DB) enrichHybridMatches(
 			if d.matchedWords > 0 {
 				var snippetErr error
 				d.snippet = wordPreview(previewFilter, targets, content, func() string {
-					if snippetStmt == nil {
-						snippetTx, snippetErr = db.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-						if snippetErr != nil {
-							return ""
-						}
-						snippetStmt, snippetErr = snippetTx.PrepareContext(ctx, `SELECT snippet(messages_fts, 0, '', '', '...', 32)
-							FROM messages_fts WHERE rowid = (SELECT id FROM messages WHERE session_id = ? AND ordinal = ?)
-							AND messages_fts.content MATCH ?`)
-						if snippetErr != nil {
-							return ""
-						}
+					rows, err := db.getReader().Query(ctx, wordSnippetSQL+`(SELECT id FROM messages WHERE session_id = ? AND ordinal = ?)`+wordSnippetMatchSQL, d.sessionID, d.ordinal, q.snippetTerm())
+					if err != nil {
+						snippetErr = err
+						return ""
 					}
+					defer rows.Close()
 					var fragment string
-					_ = snippetStmt.QueryRowContext(ctx, d.sessionID, d.ordinal, q.snippetTerm()).Scan(&fragment)
+					if rows.Next() {
+						_ = rows.Scan(&fragment)
+					}
 					return fragment
 				})
 				if snippetErr != nil {

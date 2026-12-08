@@ -224,3 +224,24 @@ func TestClickHouseLongRequiredTextToolResults(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, page.Matches)
 }
+
+func TestClickHouseHybridLongKeywordPreview(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	store, syncer, local := newPushedStore(t)
+	messages, err := local.GetAllMessages(ctx, fixtureAlphaID)
+	require.NoError(t, err)
+	body := "startmarker " + strings.Repeat("padding ", 80) + "needle target" + strings.Repeat(" padding", 80) + " endmarker"
+	messages[0].Content = body
+	messages[0].DialogueText = new(body)
+	require.NoError(t, local.ReplaceSessionMessages(ctx, fixtureAlphaID, messages))
+	_, err = syncer.Push(ctx, false, nil)
+	require.NoError(t, err)
+	store.SetVectorSearcher(&activityVectorSearcher{})
+	page, err := store.SearchContent(ctx, db.ContentSearchFilter{Pattern: "needle target", Mode: "hybrid", IncludeOneShot: true})
+	require.NoError(t, err)
+	require.Len(t, page.Matches, 1)
+	assert.Contains(t, page.Matches[0].Snippet, "needle target")
+	assert.NotContains(t, page.Matches[0].Snippet, "startmarker")
+	assert.NotContains(t, page.Matches[0].Snippet, "endmarker")
+}
