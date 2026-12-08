@@ -402,7 +402,7 @@ func runExportSessions(cmd *cobra.Command, cfg exportSessionsConfig) error {
 	return bw.Flush()
 }
 
-const exportNDJSONBatchRows = 512
+const exportNDJSONBatchRows = 256
 
 // writeExportSessionNDJSONPages encodes session rows directly from pages using
 // a bounded parallel batch pipeline and buffer pool so large --all NDJSON
@@ -410,12 +410,22 @@ const exportNDJSONBatchRows = 512
 func writeExportSessionNDJSONPages(
 	bw *bufio.Writer, enc *jsontext.Encoder, pages []db.SessionExportResult,
 ) error {
+	return writeExportSessionNDJSONPagesWith(
+		bw, enc, pages, 1000, min(runtime.GOMAXPROCS(0), 8), exportNDJSONBatchRows,
+	)
+}
+
+func writeExportSessionNDJSONPagesWith(
+	bw *bufio.Writer,
+	enc *jsontext.Encoder,
+	pages []db.SessionExportResult,
+	parallelThreshold, workers, batchRows int,
+) error {
 	totalRows := 0
 	for i := range pages {
 		totalRows += len(pages[i].Rows)
 	}
-	workers := min(runtime.GOMAXPROCS(0), 8)
-	if totalRows < 1000 || workers <= 1 {
+	if totalRows < parallelThreshold || workers <= 1 {
 		for i := range pages {
 			for j := range pages[i].Rows {
 				if err := json.MarshalEncode(enc, &pages[i].Rows[j]); err != nil {
@@ -424,15 +434,6 @@ func writeExportSessionNDJSONPages(
 			}
 		}
 		return nil
-	}
-
-	batches := make([][]db.SessionSummaryRow, 0, (totalRows+exportNDJSONBatchRows-1)/exportNDJSONBatchRows)
-	for i := range pages {
-		rows := pages[i].Rows
-		for start := 0; start < len(rows); start += exportNDJSONBatchRows {
-			end := min(start+exportNDJSONBatchRows, len(rows))
-			batches = append(batches, rows[start:end])
-		}
 	}
 
 	type encodedBatch struct {
@@ -447,7 +448,7 @@ func writeExportSessionNDJSONPages(
 	bufPool := sync.Pool{
 		New: func() any {
 			b := new(bytes.Buffer)
-			b.Grow(exportNDJSONBatchRows * 1920)
+			b.Grow(batchRows * 1400)
 			return b
 		},
 	}
@@ -460,11 +461,7 @@ func writeExportSessionNDJSONPages(
 	for range workers {
 		workerWG.Go(func() {
 			for job := range jobs {
-				buf, _ := bufPool.Get().(*bytes.Buffer)
-				if buf == nil {
-					buf = new(bytes.Buffer)
-					buf.Grow(exportNDJSONBatchRows * 1920)
-				}
+				buf := bufPool.Get().(*bytes.Buffer)
 				buf.Reset()
 				batchEnc := jsontext.NewEncoder(buf)
 				var encodeErr error
@@ -480,21 +477,24 @@ func writeExportSessionNDJSONPages(
 	}
 
 	stop := make(chan struct{})
-	var prodWG sync.WaitGroup
-	prodWG.Go(func() {
+	go func() {
 		defer close(ordered)
 		defer close(jobs)
-		for _, batch := range batches {
-			select {
-			case <-stop:
-				return
-			default:
+		for i := range pages {
+			rows := pages[i].Rows
+			for start := 0; start < len(rows); start += batchRows {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				end := min(start+batchRows, len(rows))
+				done := make(chan encodedBatch, 1)
+				ordered <- done
+				jobs <- batchJob{rows: rows[start:end], done: done}
 			}
-			done := make(chan encodedBatch, 1)
-			ordered <- done
-			jobs <- batchJob{rows: batch, done: done}
 		}
-	})
+	}()
 
 	var writeErr error
 	for done := range ordered {
@@ -510,7 +510,6 @@ func writeExportSessionNDJSONPages(
 		}
 		bufPool.Put(res.buf)
 	}
-	prodWG.Wait()
 	workerWG.Wait()
 	return writeErr
 }
@@ -793,13 +792,7 @@ func buildExportSessionsMeta(
 		}
 		meta.Cursor.Next = page.NextCursor
 		if page.Pricing != nil {
-			if pricing != nil && len(page.Pricing.Models) == 0 &&
-				len(page.Pricing.Fallback.Models) == 0 &&
-				page.Pricing.CostSource == export.CostSourceComputed {
-				// Empty computed page pricing is a no-op merge.
-			} else {
-				pricing = mergeExportSessionsPricingInPlace(pricing, page.Pricing)
-			}
+			pricing = mergeExportSessionsPricingInPlace(pricing, page.Pricing)
 		}
 		if page.Projects != nil {
 			for key, next := range page.Projects {
@@ -848,18 +841,6 @@ func buildExportSessionsOutput(
 		Projects:      meta.Projects,
 		Sessions:      sessions,
 	}
-}
-
-func mergeExportSessionsPricing(
-	base, next *export.PricingBlock,
-) *export.PricingBlock {
-	if next == nil {
-		return cloneExportSessionsPricing(base)
-	}
-	if base == nil {
-		return cloneExportSessionsPricing(next)
-	}
-	return mergeExportSessionsPricingInPlace(cloneExportSessionsPricing(base), next)
 }
 
 // mergeExportSessionsPricingInPlace merges next into dst without deep-cloning
@@ -1002,12 +983,6 @@ func mergeExportSessionsModelProvenanceInPlace(
 		})
 	}
 	return merged
-}
-
-func mergeExportSessionsModelRate(
-	base, next export.EffectiveModelRate,
-) export.EffectiveModelRate {
-	return mergeExportSessionsModelRateInPlace(cloneExportSessionsModelRate(base), next)
 }
 
 func mergeExportSessionsModelRateInPlace(

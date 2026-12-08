@@ -1535,7 +1535,7 @@ func TestSessionExportUsageUsesPageReadSnapshot(t *testing.T) {
 	require.NoError(t, err, "mutate live usage after page snapshot")
 
 	rows := []SessionSummaryRow{{ID: "usage-snapshot"}}
-	_, err = d.attachSessionExportUsage(ctx, tx, rows)
+	_, err = d.attachSessionExportUsageWithCache(ctx, tx, rows, nil)
 	require.NoError(t, err, "attach usage from page snapshot")
 	require.NotNil(t, rows[0].ModelUsage)
 	assert.Equal(t, 100, rows[0].ModelUsage.InputTokens)

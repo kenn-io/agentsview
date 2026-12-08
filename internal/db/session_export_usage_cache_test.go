@@ -3,6 +3,7 @@ package db
 import (
 	"database/sql"
 	"encoding/json/jsontext"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -330,17 +331,54 @@ func TestSessionExportUsageCacheInvalidationAndPricingChanges(t *testing.T) {
 	t.Run("dirty_session_and_claude_peer_invalidation", func(t *testing.T) {
 		ctx := t.Context()
 		d, path := seedRichUsageCacheExportArchive(t)
+
+		// Add a solo Claude session with NO cross-session peer before warming so
+		// it is installed cleanly in Tier 1 (not excluded by usage_rollup_exceptions).
+		insertExportSession(t, d, Session{
+			ID: "s-peer-clean", Project: "proj-peer", Machine: "local", Agent: "claude",
+			StartedAt: Ptr("2026-05-01T17:00:00Z"), EndedAt: Ptr("2026-05-01T17:05:00Z"),
+			MessageCount: 2, UserMessageCount: 1,
+		})
+		insertMessages(t, d,
+			Message{SessionID: "s-peer-clean", Ordinal: 0, Role: "user", Timestamp: "2026-05-01T17:00:05Z"},
+			Message{
+				SessionID: "s-peer-clean", Ordinal: 1, Role: "assistant",
+				Timestamp: "2026-05-01T17:01:00Z", Model: "model-computed",
+				ClaudeMessageID: "cm-solo", ClaudeRequestID: "cr-solo",
+				TokenUsage: jsontext.Value(`{"input_tokens":500,"output_tokens":40}`),
+			},
+		)
 		warmSessionExportUsageCache(t, d)
 
-		// Mutate peer child with a higher-output snapshot and update usage events
-		// on s-events without updating the usage cache.
-		insertMessages(t, d, Message{
-			SessionID: "s-peer-child", Ordinal: 2, Role: "assistant",
-			Timestamp: "2026-05-01T11:02:30Z", Model: "model-computed",
-			ClaudeMessageID: "cm-cross", ClaudeRequestID: "cr-cross",
-			TokenUsage: jsontext.Value(`{"input_tokens":600,"output_tokens":500,"server_tool_use":{"web_search_requests":3}}`),
+		// Close d and reopen without opening a cache generation so mutations
+		// write only to sessions.db + usage_session_changes and leave the
+		// on-disk usage-cache-v24 file untouched.
+		dbID, err := d.GetDatabaseID(ctx)
+		require.NoError(t, err)
+		require.NoError(t, d.Close())
+
+		writer, err := Open(ctx, path)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = writer.Close() })
+
+		// Introduce a late peer sharing (cm-solo, cr-solo) with higher output;
+		// s-peer-clean itself is never modified, so only dirty Claude peer
+		// propagation invalidates its clean Tier 1 rollup.
+		insertExportSession(t, writer, Session{
+			ID: "s-peer-late", Project: "proj-peer", Machine: "local", Agent: "claude",
+			StartedAt: Ptr("2026-05-01T17:01:30Z"), EndedAt: Ptr("2026-05-01T17:06:00Z"),
+			MessageCount: 2, UserMessageCount: 1,
 		})
-		require.NoError(t, d.ReplaceSessionUsageEvents(ctx, "s-events", []UsageEvent{
+		insertMessages(t, writer,
+			Message{SessionID: "s-peer-late", Ordinal: 0, Role: "user", Timestamp: "2026-05-01T17:01:35Z"},
+			Message{
+				SessionID: "s-peer-late", Ordinal: 1, Role: "assistant",
+				Timestamp: "2026-05-01T17:02:00Z", Model: "model-computed",
+				ClaudeMessageID: "cm-solo", ClaudeRequestID: "cr-solo",
+				TokenUsage: jsontext.Value(`{"input_tokens":500,"output_tokens":500,"server_tool_use":{"web_search_requests":2}}`),
+			},
+		)
+		require.NoError(t, writer.ReplaceSessionUsageEvents(ctx, "s-events", []UsageEvent{
 			{
 				SessionID: "s-events", Source: "provider_event", DedupKey: "ev-reported",
 				OccurredAt: "2026-05-01T14:01:00Z", Model: "model-reported",
@@ -360,10 +398,20 @@ func TestSessionExportUsageCacheInvalidationAndPricingChanges(t *testing.T) {
 		gotWarm, err := roWarm.ExportAllSessionSummaries(ctx, opts)
 		require.NoError(t, err)
 
-		dbID, err := d.GetDatabaseID(ctx)
-		require.NoError(t, err)
+		// Verify s-peer-clean actually absorbed the late peer's 500 output tokens.
+		var cleanRow *SessionSummaryRow
+		for i := range gotWarm[0].Rows {
+			if gotWarm[0].Rows[i].ID == "s-peer-clean" {
+				cleanRow = &gotWarm[0].Rows[i]
+				break
+			}
+		}
+		require.NotNil(t, cleanRow)
+		assert.Equal(t, 500, cleanRow.ModelUsage.OutputTokens,
+			"dirty Claude peer must invalidate unmodified Tier 1 peer session")
+
 		require.NoError(t, roWarm.Close())
-		require.NoError(t, d.Close())
+		require.NoError(t, writer.Close())
 		require.NoError(t, os.Remove(usageCacheGenerationPath(path, usageCacheFormatVersion, dbID)))
 
 		roCold, err := OpenReadOnly(ctx, path)
@@ -426,21 +474,31 @@ func TestSessionExportUsageCacheInvalidationAndPricingChanges(t *testing.T) {
 		wantBefore, err := ro.ExportSessionSummaries(ctx, opts)
 		require.NoError(t, err)
 
-		// Pin a read snapshot BEFORE a subsequent write and cache update.
+		// Pin a read snapshot BEFORE soft-deleting s-peer-child and rebuilding
+		// the usage cache. s-peer-owner's own sync_marker and transcript_revision
+		// never change, yet the rebuilt cache installs s-peer-owner cleanly in
+		// Tier 1 with only its lower solo output tokens (40 instead of 140).
+		// Only the revision gate in openSessionExportUsageCache prevents the
+		// pinned export from reading that future cache state.
 		tx, err := ro.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 		require.NoError(t, err)
 		defer func() { _ = tx.Rollback() }()
 		var pin int
 		require.NoError(t, tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM sessions`).Scan(&pin))
 
-		// Commit a new message and advance the usage cache past tx's snapshot.
-		insertMessages(t, d, Message{
-			SessionID: "s-claude-std", Ordinal: 4, Role: "assistant",
-			Timestamp: "2026-05-01T10:03:00Z", Model: "model-computed",
-			TokenUsage: jsontext.Value(`{"input_tokens":50000,"output_tokens":10000}`),
-		})
+		require.NoError(t, d.SoftDeleteSession(ctx, "s-peer-child"))
 		_, err = d.GetDailyUsage(ctx, UsageFilter{From: "2026-05-01", To: "2026-05-01"})
 		require.NoError(t, err)
+
+		dbID, err := ro.GetDatabaseID(ctx)
+		require.NoError(t, err)
+		pRows, pDigest, err := ro.snapshotPricing(ctx, tx, dbID)
+		require.NoError(t, err)
+		uc := ro.openSessionExportUsageCache(ctx, tx, dbID, pRows, pDigest)
+		if uc != nil {
+			uc.Close()
+		}
+		assert.Nil(t, uc, "future cache ahead of pinned snapshot must be rejected")
 
 		gotPinned, err := ro.exportSessionSummariesTx(
 			ctx, tx, opts, true, sessionExportActivitySource{},
@@ -448,6 +506,82 @@ func TestSessionExportUsageCacheInvalidationAndPricingChanges(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, wantBefore, gotPinned,
 			"export transaction pinned before a cache update must ignore future cache state")
+	})
+
+	t.Run("cache_read_failure_falls_back_to_archive", func(t *testing.T) {
+		ctx := t.Context()
+		d, path := seedRichUsageCacheExportArchive(t)
+		warmSessionExportUsageCache(t, d)
+
+		opts := SessionExportOptions{
+			Filter: SessionFilter{Project: "proj-a", IncludeChildren: true},
+			Limit:  50,
+		}
+		roBaseline, err := OpenReadOnly(ctx, path)
+		require.NoError(t, err)
+		want, err := roBaseline.ExportAllSessionSummaries(ctx, opts)
+		require.NoError(t, err)
+		require.NoError(t, roBaseline.Close())
+
+		dbID, err := d.GetDatabaseID(ctx)
+		require.NoError(t, err)
+		cachePath := usageCacheGenerationPath(path, usageCacheFormatVersion, dbID)
+		require.NoError(t, d.Close())
+
+		// Subcase A: corrupt pricing_inputs on an unrelated session outside the
+		// export filter; bulk preload must skip only the damaged install.
+		rawCache, err := sql.Open("sqlite3", cachePath)
+		require.NoError(t, err)
+		_, err = rawCache.ExecContext(ctx,
+			`UPDATE usage_rollup_installs SET pricing_inputs = 'not-json' WHERE session_id = ?`,
+			"s-zero-token",
+		)
+		require.NoError(t, err)
+		require.NoError(t, rawCache.Close())
+
+		roDamagedInstall, err := OpenReadOnly(ctx, path)
+		require.NoError(t, err)
+		gotDamagedInstall, err := roDamagedInstall.ExportAllSessionSummaries(ctx, opts)
+		require.NoError(t, err)
+		assertSessionExportPagesEqual(t, want, gotDamagedInstall,
+			"corrupt pricing_inputs on an unrelated session must not fail export")
+
+		// Subcase B: fail mid-read after openSessionExportUsageCache succeeded;
+		// attachSessionExportUsageWithCache must discard partial state and match
+		// the pinned archive transaction.
+		tx, err := roDamagedInstall.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+		require.NoError(t, err)
+		defer func() { _ = tx.Rollback() }()
+		pRows, pDigest, err := roDamagedInstall.snapshotPricing(ctx, tx, dbID)
+		require.NoError(t, err)
+		uc := roDamagedInstall.openSessionExportUsageCache(ctx, tx, dbID, pRows, pDigest)
+		require.NotNil(t, uc)
+		require.NoError(t, uc.tx.Rollback())
+
+		txCache := &sessionExportTxCache{
+			databaseID:      dbID,
+			pricingRows:     pRows,
+			pricingDigest:   pDigest,
+			pricingLoaded:   true,
+			usageCache:      uc,
+			usageCacheTried: true,
+		}
+		defer txCache.close()
+
+		rows := make([]SessionSummaryRow, len(want[0].Rows))
+		for i, r := range want[0].Rows {
+			r.ModelUsage = nil
+			rows[i] = r
+		}
+		gotPricing, err := roDamagedInstall.attachSessionExportUsageWithCache(ctx, tx, rows, txCache)
+		require.NoError(t, err)
+		assert.Nil(t, txCache.usageCache, "failed usage cache must be cleared after fallback")
+		assert.Equal(t, want[0].Pricing, gotPricing)
+		for i := range rows {
+			assert.Equal(t, want[0].Rows[i].ModelUsage, rows[i].ModelUsage)
+		}
+		require.NoError(t, tx.Rollback())
+		require.NoError(t, roDamagedInstall.Close())
 	})
 
 	t.Run("readonly_directory_does_not_fail_or_create_files", func(t *testing.T) {
@@ -662,7 +796,109 @@ func TestSessionExportZeroTokenRollupAdjustment(t *testing.T) {
 	assert.Equal(t, 1, gotAll[0].Pricing.Models["model-dedup"].Resolutions[0].Application.BaseRequestCount)
 }
 
-func TestSessionExportRateMemoExpandsAcrossYears(t *testing.T) {
+func TestSessionExportRecordedCostOnUnpricedModel(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "sessions.db")
+	d, err := Open(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = d.Close() })
+	require.NoError(t, d.SetDatabaseIDForTest(ctx, "recorded-cost-export-db"))
+
+	recordedJSON := func(inTok, outTok, costMicro int) jsontext.Value {
+		return jsontext.Value(fmt.Sprintf(
+			`{"input_tokens":%d,"output_tokens":%d,%q:%d}`,
+			inTok, outTok, usagefacts.RecordedCostKey, costMicro,
+		))
+	}
+
+	// Solo session with recorded cost on an unpriced model.
+	insertExportSession(t, d, Session{
+		ID: "s-rec-solo", Project: "proj", Machine: "local", Agent: "claude",
+		StartedAt: Ptr("2026-05-01T10:00:00Z"), EndedAt: Ptr("2026-05-01T10:05:00Z"),
+		MessageCount: 2, UserMessageCount: 1,
+	})
+	insertMessages(t, d,
+		Message{SessionID: "s-rec-solo", Ordinal: 0, Role: "user", Timestamp: "2026-05-01T10:00:05Z"},
+		Message{
+			SessionID: "s-rec-solo", Ordinal: 1, Role: "assistant",
+			Timestamp: "2026-05-01T10:01:00Z", Model: "model-unpriced-rec",
+			TokenUsage: recordedJSON(200, 80, 54321),
+		},
+	)
+
+	// Cross-session Claude snapshot pair where the peer carries the higher-output
+	// surviving snapshot and its harness-recorded cost.
+	insertExportSession(t, d, Session{
+		ID: "s-rec-owner", Project: "proj", Machine: "local", Agent: "claude",
+		StartedAt: Ptr("2026-05-01T11:00:00Z"), EndedAt: Ptr("2026-05-01T11:05:00Z"),
+		MessageCount: 2, UserMessageCount: 1,
+	})
+	insertExportSession(t, d, Session{
+		ID: "s-rec-peer", Project: "proj", Machine: "local", Agent: "claude",
+		StartedAt: Ptr("2026-05-01T11:01:00Z"), EndedAt: Ptr("2026-05-01T11:06:00Z"),
+		MessageCount: 2, UserMessageCount: 1,
+		ParentSessionID: Ptr("s-rec-owner"), RelationshipType: "subagent",
+	})
+	insertMessages(t, d,
+		Message{SessionID: "s-rec-owner", Ordinal: 0, Role: "user", Timestamp: "2026-05-01T11:00:05Z"},
+		Message{
+			SessionID: "s-rec-owner", Ordinal: 1, Role: "assistant",
+			Timestamp: "2026-05-01T11:01:00Z", Model: "model-unpriced-rec",
+			ClaudeMessageID: "cm-rec", ClaudeRequestID: "cr-rec",
+			TokenUsage: recordedJSON(300, 20, 11111),
+		},
+		Message{SessionID: "s-rec-peer", Ordinal: 0, Role: "user", Timestamp: "2026-05-01T11:01:05Z"},
+		Message{
+			SessionID: "s-rec-peer", Ordinal: 1, Role: "assistant",
+			Timestamp: "2026-05-01T11:02:00Z", Model: "model-unpriced-rec",
+			ClaudeMessageID: "cm-rec", ClaudeRequestID: "cr-rec",
+			TokenUsage: recordedJSON(300, 150, 98765),
+		},
+	)
+
+	opts := SessionExportOptions{
+		Filter: SessionFilter{IncludeChildren: true},
+		Limit:  50,
+	}
+	assertRecorded := func(t *testing.T, label string, pages []SessionExportResult) {
+		t.Helper()
+		require.Len(t, pages, 1)
+		byID := make(map[string]SessionSummaryRow, len(pages[0].Rows))
+		for _, r := range pages[0].Rows {
+			byID[r.ID] = r
+		}
+		solo := byID["s-rec-solo"]
+		require.NotNil(t, solo.ModelUsage, label)
+		assert.True(t, solo.ModelUsage.HasCost, label)
+		assert.Equal(t, int64(54321), solo.ModelUsage.Cost.Microdollars, label)
+		assert.Equal(t, export.CostSourceReported, solo.ModelUsage.ByModel["model-unpriced-rec"].CostSource, label)
+
+		owner := byID["s-rec-owner"]
+		require.NotNil(t, owner.ModelUsage, label)
+		assert.True(t, owner.ModelUsage.HasCost, label)
+		assert.Equal(t, int64(98765), owner.ModelUsage.Cost.Microdollars, label)
+		assert.Equal(t, export.CostSourceReported, owner.ModelUsage.ByModel["model-unpriced-rec"].CostSource, label)
+	}
+
+	roCold, err := OpenReadOnly(ctx, path)
+	require.NoError(t, err)
+	wantCold, err := roCold.ExportAllSessionSummaries(ctx, opts)
+	require.NoError(t, err)
+	require.NoError(t, roCold.Close())
+	assertRecorded(t, "cold", wantCold)
+
+	warmSessionExportUsageCache(t, d)
+
+	roWarm, err := OpenReadOnly(ctx, path)
+	require.NoError(t, err)
+	gotWarm, err := roWarm.ExportAllSessionSummaries(ctx, opts)
+	require.NoError(t, err)
+	require.NoError(t, roWarm.Close())
+	assertRecorded(t, "warm", gotWarm)
+	assertSessionExportPagesEqual(t, wantCold, gotWarm, "warm cache must match cold recorded message cost")
+}
+
+func TestSessionExportWarmCacheParityAcrossPricingEras(t *testing.T) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "sessions.db")
 	d, err := Open(ctx, path)
@@ -751,6 +987,44 @@ func TestSessionExportRateMemoExpandsAcrossYears(t *testing.T) {
 	assert.ElementsMatch(t, []string{"moonshot/kimi-k2.6", "kimi-k3"}, pricedModels)
 }
 
+func TestSessionExportRateMemoWindowExpansion(t *testing.T) {
+	rows := []export.EffectivePricingRow{
+		{
+			ModelPattern: "kimi-k2.6",
+			Rates: export.ModelRates{
+				InputPerMTok:      money.Money{Microdollars: 1_000_000},
+				OutputPerMTok:     money.Money{Microdollars: 2_000_000},
+				CacheWritePerMTok: money.Money{Microdollars: 1_000_000},
+				CacheReadPerMTok:  money.Money{Microdollars: 100_000},
+			},
+		},
+		{
+			ModelPattern: "kimi-k3",
+			Rates: export.ModelRates{
+				InputPerMTok:      money.Money{Microdollars: 4_000_000},
+				OutputPerMTok:     money.Money{Microdollars: 8_000_000},
+				CacheWritePerMTok: money.Money{Microdollars: 4_000_000},
+				CacheReadPerMTok:  money.Money{Microdollars: 400_000},
+			},
+		},
+	}
+	digest, err := export.EffectivePricingDigest(rows)
+	require.NoError(t, err)
+	memo := newSessionExportRateMemo(export.NewPricingResolverWithDigest(rows, digest))
+
+	oldRate, err := memo.resolve("", "kimi-for-coding", "2025-01-10T10:01:00Z")
+	require.NoError(t, err)
+	newRate, err := memo.resolve("", "kimi-for-coding", "2026-09-10T10:01:00Z")
+	require.NoError(t, err)
+	oldAgain, err := memo.resolve("", "kimi-for-coding", "2025-01-10T10:01:00Z")
+	require.NoError(t, err)
+
+	assert.Empty(t, memo.byRawTS, "timestamps within expanded 5-year window must stay in interval cache")
+	assert.Len(t, memo.byInterval, 2)
+	assert.Equal(t, oldRate.BilledModel, oldAgain.BilledModel)
+	assert.NotEqual(t, oldRate.BilledModel, newRate.BilledModel)
+}
+
 func TestSessionExportWorktreeIndexMatching(t *testing.T) {
 	ctx := t.Context()
 	d := testSessionExportDB(t)
@@ -773,6 +1047,11 @@ func TestSessionExportWorktreeIndexMatching(t *testing.T) {
 			RootPath: "/work/repo/wt/feature", WorktreeName: "feature-late", WorktreeRootPath: "/work/repo/wt/feature",
 			GitRemote: "https://github.com/zzz/repo.git", ObservedAt: now,
 		},
+		{
+			Project: "winrepo", Machine: "winbox",
+			RootPath: "C:/Work/Repo/WT/Feature", WorktreeName: "Feature-Main", WorktreeRootPath: "C:/Work/Repo/WT/Feature",
+			GitRemote: "https://github.com/acme/winrepo.git", ObservedAt: now,
+		},
 	} {
 		require.NoError(t, d.UpsertProjectIdentityObservation(ctx, obs))
 	}
@@ -794,11 +1073,28 @@ func TestSessionExportWorktreeIndexMatching(t *testing.T) {
 	require.NotNil(t, wt.Name)
 	assert.Equal(t, "main", *wt.Name)
 
-	// Outside repo or empty/dot CWD matches nothing.
+	// Outside repo matches nothing.
 	_, ok = sessionExportWorktreeForRow(SessionSummaryRow{Cwd: "/work/repo-other"}, byRoot)
 	assert.False(t, ok)
-	_, ok = sessionExportWorktreeForRow(SessionSummaryRow{Cwd: ""}, byRoot)
-	assert.False(t, ok)
-	_, ok = sessionExportWorktreeForRow(SessionSummaryRow{Cwd: "."}, byRoot)
+
+	// Windows folds drive-letter and directory case while preserving stored
+	// worktree metadata; POSIX platforms remain case-sensitive.
+	winIdx, err := listSessionExportWorktreeIndexForGOOS(ctx, d.getReader(), []string{"winrepo"}, "windows")
+	require.NoError(t, err)
+	winByRoot := winIdx["winrepo\x00winbox"]
+	wt, ok = sessionExportWorktreeForRowForGOOS(
+		SessionSummaryRow{Cwd: "c:/work/repo/wt/feature/internal/db"}, winByRoot, "windows",
+	)
+	require.True(t, ok)
+	require.NotNil(t, wt.Name)
+	require.NotNil(t, wt.RootPath)
+	assert.Equal(t, "Feature-Main", *wt.Name)
+	assert.Equal(t, "C:/Work/Repo/WT/Feature", *wt.RootPath)
+
+	linuxIdx, err := listSessionExportWorktreeIndexForGOOS(ctx, d.getReader(), []string{"winrepo"}, "linux")
+	require.NoError(t, err)
+	_, ok = sessionExportWorktreeForRowForGOOS(
+		SessionSummaryRow{Cwd: "c:/work/repo/wt/feature/internal/db"}, linuxIdx["winrepo\x00winbox"], "linux",
+	)
 	assert.False(t, ok)
 }

@@ -321,19 +321,19 @@ func TestMergeExportSessionsPricingTreatsOnlyComputedNoModelPagesAsNeutral(
 		},
 	}
 
-	got := mergeExportSessionsPricing(noModels, reported)
+	got := mergeExportSessionsPricingInPlace(cloneExportSessionsPricing(noModels), reported)
 	assert.Equal(t, export.CostSourceReported, got.CostSource)
 
-	got = mergeExportSessionsPricing(reported, noModels)
+	got = mergeExportSessionsPricingInPlace(cloneExportSessionsPricing(reported), noModels)
 	assert.Equal(t, export.CostSourceReported, got.CostSource)
 
-	got = mergeExportSessionsPricing(noModels, noModels)
+	got = mergeExportSessionsPricingInPlace(cloneExportSessionsPricing(noModels), noModels)
 	assert.Equal(t, export.CostSourceComputed, got.CostSource)
 
-	got = mergeExportSessionsPricing(noModels, mixedNoModels)
+	got = mergeExportSessionsPricingInPlace(cloneExportSessionsPricing(noModels), mixedNoModels)
 	assert.Equal(t, export.CostSourceMixed, got.CostSource)
 
-	got = mergeExportSessionsPricing(mixedNoModels, noModels)
+	got = mergeExportSessionsPricingInPlace(cloneExportSessionsPricing(mixedNoModels), noModels)
 	assert.Equal(t, export.CostSourceMixed, got.CostSource)
 }
 
@@ -369,7 +369,7 @@ func TestMergeExportSessionsPricingCombinesReportedModelResolutions(t *testing.T
 		},
 	}
 
-	got := mergeExportSessionsPricing(base, next)
+	got := mergeExportSessionsPricingInPlace(cloneExportSessionsPricing(base), next)
 
 	require.Contains(t, got.Models, "kimi-for-coding")
 	provenance := got.Models["kimi-for-coding"]
@@ -408,7 +408,7 @@ func TestMergeExportSessionsModelRateSumsPricingApplications(t *testing.T) {
 		},
 	}
 
-	got := mergeExportSessionsModelRate(base, next)
+	got := mergeExportSessionsModelRateInPlace(cloneExportSessionsModelRate(base), next)
 	next.Bands[0].AboveInputTokens = 1
 	next.Application.Bands[0].RequestCount = 99
 
@@ -1708,7 +1708,7 @@ func TestExportLocalityCLI(t *testing.T) {
 }
 
 func TestWriteExportSessionNDJSONRowsParallelOrder(t *testing.T) {
-	const count = 2400
+	const count = 12
 	rows := make([]db.SessionSummaryRow, count)
 	for i := range rows {
 		rows[i] = db.SessionSummaryRow{
@@ -1719,16 +1719,14 @@ func TestWriteExportSessionNDJSONRowsParallelOrder(t *testing.T) {
 		}
 	}
 	pages := []db.SessionExportResult{
-		{Rows: rows[0:500]},
-		{Rows: rows[500:1000]},
-		{Rows: rows[1000:1600]},
-		{Rows: rows[1600:2100]},
-		{Rows: rows[2100:2400]},
+		{Rows: rows[0:5]},
+		{Rows: rows[5:9]},
+		{Rows: rows[9:12]},
 	}
 	var out bytes.Buffer
 	bw := bufio.NewWriter(&out)
 	enc := jsontext.NewEncoder(bw)
-	require.NoError(t, writeExportSessionNDJSONPages(bw, enc, pages))
+	require.NoError(t, writeExportSessionNDJSONPagesWith(bw, enc, pages, 2, 3, 2))
 	require.NoError(t, bw.Flush())
 
 	lines := nonEmptyLines(out.String())
@@ -1747,16 +1745,8 @@ func TestWriteExportSessionNDJSONRowsParallelOrder(t *testing.T) {
 
 	// Verify early write failure returns the underlying error without deadlocking.
 	boom := errors.New("broken pipe")
-	errBW := bufio.NewWriterSize(failingWriter{err: boom}, 16)
+	errBW := bufio.NewWriterSize(cliSearchFailWriter{err: boom}, 16)
 	errEnc := jsontext.NewEncoder(errBW)
-	err := writeExportSessionNDJSONPages(errBW, errEnc, pages)
+	err := writeExportSessionNDJSONPagesWith(errBW, errEnc, pages, 2, 3, 2)
 	require.ErrorIs(t, err, boom)
-}
-
-type failingWriter struct {
-	err error
-}
-
-func (w failingWriter) Write([]byte) (int, error) {
-	return 0, w.err
 }

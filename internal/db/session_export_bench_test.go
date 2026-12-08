@@ -95,8 +95,8 @@ func buildSessionExportBenchFixture(b *testing.B, warmCache bool) sessionExportB
 					100 + n.i * 10, 40 + n.i * 5)
 			ELSE '' END,
 			CASE WHEN n.i %% 2 = 1 AND s.agent = 'claude' THEN
-				CASE WHEN n.i = 1 AND CAST(substr(s.id, 5) AS INTEGER) %% 50 = 1
-					THEN printf('cmsg-%%05d-1', CAST(substr(s.id, 5) AS INTEGER) - 1)
+				CASE WHEN n.i = 1 AND CAST(substr(s.id, 5) AS INTEGER) %% 48 = 2
+					THEN printf('cmsg-exp-%%05d-1', CAST(substr(s.id, 5) AS INTEGER) - 1)
 					ELSE printf('cmsg-%%s-%%d', s.id, n.i)
 				END
 			ELSE '' END,
@@ -153,6 +153,18 @@ func buildSessionExportBenchFixture(b *testing.B, warmCache bool) sessionExportB
 		require.NoError(b, err)
 	}
 
+	// Verify cross-session Claude snapshot pairs were seeded as intended.
+	var sharedPairs int
+	require.NoError(b, d.getReader().QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM (
+			SELECT claude_message_id, claude_request_id
+			FROM messages
+			WHERE claude_message_id != ''
+			GROUP BY claude_message_id, claude_request_id
+			HAVING COUNT(DISTINCT session_id) > 1
+		)`).Scan(&sharedPairs))
+	require.Positive(b, sharedPairs)
+
 	// Add a few usage_events rows so event-backed sessions are also exercised.
 	require.NoError(b, d.ReplaceSessionUsageEvents(ctx, "exp-07990", []UsageEvent{{
 		Source: "request", Model: "gpt-5-codex",
@@ -202,39 +214,10 @@ func BenchmarkSessionExportLargeArchive(b *testing.B) {
 		}
 	}
 
-	runV7Paginated := func(b *testing.B, d *DB, activeSince string, want int) {
+	runPaginated := func(b *testing.B, d *DB, activeSince string, want, schemaVersion int) {
 		b.Helper()
 		baseOpts := SessionExportOptions{
-			Filter: SessionFilter{
-				ActiveSince:     activeSince,
-				IncludeChildren: true,
-			},
-			Limit:  MaxSessionLimit,
-			Format: "json",
-		}
-		b.ReportAllocs()
-		b.ResetTimer()
-		for b.Loop() {
-			opts := baseOpts
-			total := 0
-			for {
-				res, err := d.ExportSessionSummaries(b.Context(), opts)
-				require.NoError(b, err)
-				total += len(res.Rows)
-				if res.NextCursor == "" {
-					break
-				}
-				opts.Cursor = res.NextCursor
-				opts.UseCursorFilter = true
-			}
-			require.Equal(b, want, total)
-		}
-	}
-
-	runV8Paginated := func(b *testing.B, d *DB, activeSince string, want int) {
-		b.Helper()
-		baseOpts := SessionExportOptions{
-			SchemaVersion: export.SessionSummaryIDOrderSchemaVersion,
+			SchemaVersion: schemaVersion,
 			Filter: SessionFilter{
 				ActiveSince:     activeSince,
 				IncludeChildren: true,
@@ -280,13 +263,13 @@ func BenchmarkSessionExportLargeArchive(b *testing.B) {
 		ro, err := OpenReadOnly(b.Context(), f.path)
 		require.NoError(b, err)
 		b.Cleanup(func() { _ = ro.Close() })
-		runV7Paginated(b, ro, f.activeSince, f.activeCount)
+		runPaginated(b, ro, f.activeSince, f.activeCount, 0)
 	})
 	b.Run("v8_paginated_warm_cache", func(b *testing.B) {
 		f := buildSessionExportBenchFixture(b, true)
 		ro, err := OpenReadOnly(b.Context(), f.path)
 		require.NoError(b, err)
 		b.Cleanup(func() { _ = ro.Close() })
-		runV8Paginated(b, ro, f.activeSince, f.activeCount)
+		runPaginated(b, ro, f.activeSince, f.activeCount, export.SessionSummaryIDOrderSchemaVersion)
 	})
 }

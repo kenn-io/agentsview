@@ -1,7 +1,6 @@
 package db
 
 import (
-	"cmp"
 	"context"
 	"database/sql"
 	"fmt"
@@ -16,7 +15,10 @@ import (
 	"go.kenn.io/agentsview/internal/money"
 )
 
-const sessionExportMaxDirtyPropagation = 4096
+const (
+	sessionExportMaxDirtyPropagation = 4096
+	sessionExportRawFallbackBatch    = 250
+)
 
 // sessionExportUsageCache holds a read-only snapshot of an existing persistent
 // usage cache (usage-cache-v24) verified against the export's archive read
@@ -27,10 +29,8 @@ type sessionExportUsageCache struct {
 	lease             *flock.Flock
 	releaseInMemory   func()
 	zoneID            int64
-	zoneChangeRev     int64
 	hasAnyExceptions  bool
-	factsDirty        map[string]bool
-	rollupDirty       map[string]bool
+	dirty             map[string]bool
 	pricingIdentities *usagePricingIdentities
 }
 
@@ -157,8 +157,7 @@ func (db *DB) openSessionExportUsageCache(
 		return nil
 	}
 
-	factsDirty := make(map[string]bool)
-	rollupDirty := make(map[string]bool)
+	dirty := make(map[string]bool)
 	archiveDirty := make(map[string]bool)
 
 	if zoneChangeRev < txChangeRev {
@@ -171,8 +170,7 @@ func (db *DB) openSessionExportUsageCache(
 		}
 		for _, id := range changed {
 			archiveDirty[id] = true
-			factsDirty[id] = true
-			rollupDirty[id] = true
+			dirty[id] = true
 		}
 	}
 	if cacheDeletionRev < txDeletionRev {
@@ -183,8 +181,7 @@ func (db *DB) openSessionExportUsageCache(
 		}
 		for _, id := range deleted {
 			archiveDirty[id] = true
-			factsDirty[id] = true
-			rollupDirty[id] = true
+			dirty[id] = true
 		}
 	}
 	invalidated, err := loadSessionExportInvalidatedRollups(ctx, cacheTx, zoneID)
@@ -193,7 +190,7 @@ func (db *DB) openSessionExportUsageCache(
 		return nil
 	}
 	for _, id := range invalidated {
-		rollupDirty[id] = true
+		dirty[id] = true
 	}
 
 	if len(archiveDirty) > sessionExportMaxDirtyPropagation {
@@ -208,8 +205,7 @@ func (db *DB) openSessionExportUsageCache(
 			return nil
 		}
 		for _, peerID := range peers {
-			factsDirty[peerID] = true
-			rollupDirty[peerID] = true
+			dirty[peerID] = true
 		}
 	}
 
@@ -226,10 +222,8 @@ func (db *DB) openSessionExportUsageCache(
 		lease:             lease,
 		releaseInMemory:   releaseInMemory,
 		zoneID:            zoneID,
-		zoneChangeRev:     zoneChangeRev,
 		hasAnyExceptions:  hasAnyExceptions,
-		factsDirty:        factsDirty,
-		rollupDirty:       rollupDirty,
+		dirty:             dirty,
 		pricingIdentities: newUsagePricingIdentities(resolver),
 	}
 }
@@ -412,12 +406,6 @@ func findSessionExportDirtyClaudePeers(
 	return SortedKeys(peerSet), nil
 }
 
-func (db *DB) attachSessionExportUsage(
-	ctx context.Context, q sessionExportQuerier, rows []SessionSummaryRow,
-) (*export.PricingBlock, error) {
-	return db.attachSessionExportUsageWithCache(ctx, q, rows, nil)
-}
-
 func (db *DB) attachSessionExportUsageWithCache(
 	ctx context.Context, q sessionExportQuerier, rows []SessionSummaryRow,
 	txCache *sessionExportTxCache,
@@ -459,7 +447,6 @@ func (db *DB) attachSessionExportUsageWithCache(
 	} else {
 		rateMemo = newSessionExportRateMemo(resolver)
 	}
-	accum := make(map[string]*sessionExportUsageAccum)
 
 	var usageCache *sessionExportUsageCache
 	if txCache != nil {
@@ -476,66 +463,52 @@ func (db *DB) attachSessionExportUsageWithCache(
 
 	var remaining []string
 	if usageCache != nil {
-		var err error
-		if txCache != nil && txCache.bulkUsageCache != nil {
-			remaining, err = usageCache.fillSessionExportUsageFromBulk(
-				ctx, q, rows, txCache.bulkUsageCache, accum, resolver, rateMemo,
-			)
-		} else {
-			remaining, err = usageCache.fillSessionExportUsage(
-				ctx, q, rows, accum, resolver, rateMemo,
-			)
+		var preloaded *sessionExportBulkUsageCache
+		if txCache != nil {
+			preloaded = txCache.bulkUsageCache
 		}
-		if err != nil {
-			return nil, err
+		var cacheErr error
+		remaining, cacheErr = usageCache.fillSessionExportUsage(
+			ctx, rows, preloaded, resolver, rateMemo,
+		)
+		if txCache != nil {
+			txCache.bulkUsageCache = nil
+		}
+		if cacheErr != nil {
+			if ctx.Err() != nil {
+				return nil, cacheErr
+			}
+			// Degrade cleanly to the pinned archive transaction if a cache
+			// read fails after open (e.g., damaged cache page). Reset partial
+			// usage and provenance so no rows are double-counted.
+			for i := range rows {
+				rows[i].ModelUsage = nil
+			}
+			resolver = export.NewPricingResolverWithDigest(pricingRows, pricingDigest)
+			rateMemo = newSessionExportRateMemo(resolver)
+			if txCache != nil {
+				txCache.rateMemo = rateMemo
+				txCache.bulkUsageCache = nil
+				txCache.usageCache.Close()
+				txCache.usageCache = nil
+			}
+			remaining = sessionExportIDs(rows)
 		}
 	} else {
 		remaining = sessionExportIDs(rows)
 	}
 
 	if len(remaining) > 0 {
-		remainingSet := make(map[string]struct{}, len(remaining))
-		for _, id := range remaining {
-			remainingSet[id] = struct{}{}
-			if accum[id] == nil {
-				accum[id] = newSessionExportUsageAccum()
-			}
-		}
-		knownMeta := make(map[string]sessionExportUsageSessionMeta, len(remaining))
-		for i := range rows {
-			if _, ok := remainingSet[rows[i].ID]; !ok {
-				continue
-			}
-			startedAt := ""
-			if rows[i].StartedAt != nil {
-				startedAt = *rows[i].StartedAt
-			}
-			knownMeta[rows[i].ID] = sessionExportUsageSessionMeta{
-				agent:     rows[i].Agent,
-				startedAt: startedAt,
-			}
-		}
-		if err := forEachSessionUsageCreditWithMemo(
-			ctx, q, remaining, knownMeta, resolver, rateMemo,
-			func(credit sessionUsageCredit) error {
-				a, ok := accum[credit.owner]
-				if !ok {
-					return nil
-				}
-				return a.add(credit)
-			}); err != nil {
+		if err := attachSessionExportRawUsageBatched(
+			ctx, q, rows, remaining, resolver, rateMemo,
+		); err != nil {
 			return nil, err
 		}
 	}
 
 	for i := range rows {
-		if a, ok := accum[rows[i].ID]; ok {
-			rows[i].ModelUsage = a.modelUsage()
-		} else if rows[i].ModelUsage == nil {
-			rows[i].ModelUsage = &SessionModelUsage{
-				Models:  []string{},
-				ByModel: map[string]SessionModelUsageBreakdown{},
-			}
+		if rows[i].ModelUsage == nil {
+			rows[i].ModelUsage = emptySessionModelUsage()
 		}
 	}
 	block, err := resolver.BuildBlock()
@@ -545,206 +518,60 @@ func (db *DB) attachSessionExportUsageWithCache(
 	return &block, nil
 }
 
-// fillSessionExportUsage populates accum and resolver from the usage cache:
-// Tier 1 reads pre-priced usage_daily_rollups for clean, fresh, price-matched
-// sessions; Tier 2 reads pre-parsed usage_facts for sessions whose facts are
-// fresh but whose rollups are stale/exceptional/zero-token/authoritative.
-// Returns the remaining session IDs that must fall back to raw archive queries.
-func (c *sessionExportUsageCache) fillSessionExportUsage(
+// attachSessionExportRawUsageBatched resolves usage for fallback sessions from
+// the pinned archive transaction in bounded batches so cold-cache bulk exports
+// do not retain raw message rows for the entire archive at once.
+func attachSessionExportRawUsageBatched(
 	ctx context.Context,
-	archiveQ sessionExportQuerier,
+	q sessionExportQuerier,
 	rows []SessionSummaryRow,
-	accum map[string]*sessionExportUsageAccum,
+	remaining []string,
 	resolver *export.PricingResolver,
 	rateMemo *sessionExportRateMemo,
-) ([]string, error) {
-	rowByID := make(map[string]*SessionSummaryRow, len(rows))
-	cleanFactCandidates := make([]string, 0, len(rows))
-	var fallbackIDs []string
+) error {
+	rowIdxByID := make(map[string]int, len(rows))
 	for i := range rows {
-		r := &rows[i]
-		rowByID[r.ID] = r
-		if c.factsDirty[r.ID] {
-			fallbackIDs = append(fallbackIDs, r.ID)
-			continue
-		}
-		cleanFactCandidates = append(cleanFactCandidates, r.ID)
+		rowIdxByID[rows[i].ID] = i
 	}
-	if len(cleanFactCandidates) == 0 {
-		return fallbackIDs, nil
-	}
-
-	// SQLite triggers on usage_events record every insert/update/delete in
-	// usage_session_changes, so sessions absent from factsDirty have unchanged
-	// usage_events since zoneChangeRev.
-
-	// Tier 1 candidates: cleanFactCandidates not in rollupDirty.
-	rollupCandidates := make([]string, 0, len(cleanFactCandidates))
-	for _, id := range cleanFactCandidates {
-		if !c.rollupDirty[id] {
-			rollupCandidates = append(rollupCandidates, id)
-		}
-	}
-
-	// Load zero-token non-contributing fact adjustments for rollup candidates.
-	// Un-deduped zero-token facts are subtracted directly in Tier 1 so giant
-	// sessions with an occasional empty-usage message do not fall into Tier 2.
-	zeroTokens, err := c.loadZeroTokenDataForSessions(ctx, rollupCandidates)
-	if err != nil {
-		return nil, err
-	}
-
-	// Load usage_rollup_installs and usage_daily_rollups in a single LEFT JOIN
-	// per chunk so Tier 1 hits the cache once per page instead of twice.
-	tier1Resolved := make(map[string]bool, len(rollupCandidates))
-	bySession := make(map[string][]sessionExportDailyRollupRow, len(rollupCandidates))
-	revertSet := make(map[string]bool)
-
-	if len(rollupCandidates) > 0 {
-		exceptionExpr := "0"
-		if c.hasAnyExceptions {
-			exceptionExpr = "EXISTS(SELECT 1 FROM usage_rollup_exceptions e WHERE e.rollup_install_id = i.id)"
-		}
-		err = queryChunked(rollupCandidates, func(chunk []string) error {
-			placeholders, args := InPlaceholders(chunk)
-			queryArgs := append([]any{c.zoneID}, args...)
-			sqlRows, err := c.tx.QueryContext(ctx, `
-				SELECT i.id, i.session_id, i.source_sync_marker, i.source_transcript_rev,
-					i.has_authoritative, i.pricing_inputs, i.pricing_hash, `+exceptionExpr+`,
-					r.reported_model, r.provider_id, r.rate_ok, r.rate_hash, r.pricing_timestamp,
-					r.band_threshold, r.input_tokens, r.output_tokens, r.reasoning_tokens,
-					r.cache_creation_tokens, r.cache_read_tokens, r.web_search_requests,
-					r.estimated_cost_microdollars, r.computed_request_count,
-					r.computed_aggregate_count, r.reported_count, r.base_request_count
-				FROM usage_rollup_installs i
-				LEFT JOIN usage_daily_rollups r ON r.rollup_install_id = i.id
-				WHERE i.timezone_id = ? AND i.session_id IN `+placeholders,
-				queryArgs...)
-			if err != nil {
-				return fmt.Errorf("reading cached rollups for export: %w", err)
-			}
-			defer sqlRows.Close()
-			checkedInstall := make(map[int64]bool, len(chunk))
-			for sqlRows.Next() {
-				var installID int64
-				var sessionID, syncMarker, transcriptRev string
-				var pricingInputs, pricingHash string
-				var hasAuthoritative, hasExceptions int
-				var reportedModel, providerID, rateHash, pricingTS sql.NullString
-				var rateOK, bandThreshold sql.NullInt64
-				var inTok, outTok, reasonTok, crTok, rdTok, webSearch, costMicro sql.NullInt64
-				var compReq, compAgg, repCnt, baseReq sql.NullInt64
-				if err := sqlRows.Scan(
-					&installID, &sessionID, &syncMarker, &transcriptRev,
-					&hasAuthoritative, &pricingInputs, &pricingHash, &hasExceptions,
-					&reportedModel, &providerID, &rateOK, &rateHash, &pricingTS,
-					&bandThreshold, &inTok, &outTok, &reasonTok,
-					&crTok, &rdTok, &webSearch, &costMicro,
-					&compReq, &compAgg, &repCnt, &baseReq,
-				); err != nil {
-					return fmt.Errorf("scanning cached rollup for export: %w", err)
+	for start := 0; start < len(remaining); start += sessionExportRawFallbackBatch {
+		end := min(start+sessionExportRawFallbackBatch, len(remaining))
+		batchIDs := remaining[start:end]
+		accum := make(map[string]*sessionExportUsageAccum, len(batchIDs))
+		knownMeta := make(map[string]sessionExportUsageSessionMeta, len(batchIDs))
+		for _, id := range batchIDs {
+			accum[id] = newSessionExportUsageAccum()
+			if idx, ok := rowIdxByID[id]; ok {
+				startedAt := ""
+				if rows[idx].StartedAt != nil {
+					startedAt = *rows[idx].StartedAt
 				}
-				eligible, seenInstall := checkedInstall[installID]
-				if !seenInstall {
-					row := rowByID[sessionID]
-					if row != nil && hasAuthoritative == 0 && hasExceptions == 0 && !zeroTokens.fallback[sessionID] &&
-						syncMarker == row.syncMarker &&
-						transcriptRev == row.TranscriptRevision {
-						expectedHash, err := c.pricingIdentities.forEncoded(pricingInputs)
-						if err != nil {
-							return err
-						}
-						if pricingHash == expectedHash {
-							eligible = true
-							tier1Resolved[sessionID] = true
-						}
-					}
-					checkedInstall[installID] = eligible
+				knownMeta[id] = sessionExportUsageSessionMeta{
+					agent:     rows[idx].Agent,
+					startedAt: startedAt,
 				}
-				if !eligible || !reportedModel.Valid {
-					continue
+			}
+		}
+		if err := forEachSessionUsageCreditWithMemo(
+			ctx, q, batchIDs, knownMeta, resolver, rateMemo,
+			func(credit sessionUsageCredit) error {
+				a, ok := accum[credit.owner]
+				if !ok {
+					return nil
 				}
-				r := sessionExportDailyRollupRow{
-					reportedModel:          reportedModel.String,
-					providerID:             providerID.String,
-					rateHash:               rateHash.String,
-					pricingTimestamp:       pricingTS.String,
-					rateOK:                 rateOK.Int64 != 0,
-					bandThreshold:          int(bandThreshold.Int64),
-					inputTokens:            inTok.Int64,
-					outputTokens:           outTok.Int64,
-					reasoningTokens:        reasonTok.Int64,
-					cacheCreationTokens:    crTok.Int64,
-					cacheReadTokens:        rdTok.Int64,
-					webSearchRequests:      webSearch.Int64,
-					costMicrodollars:       costMicro.Int64,
-					computedRequestCount:   int(compReq.Int64),
-					computedAggregateCount: int(compAgg.Int64),
-					reportedCount:          int(repCnt.Int64),
-					baseRequestCount:       int(baseReq.Int64),
+				return a.add(credit)
+			},
+		); err != nil {
+			return err
+		}
+		for _, id := range batchIDs {
+			if idx, ok := rowIdxByID[id]; ok {
+				if a := accum[id]; a != nil {
+					rows[idx].ModelUsage = a.modelUsage()
 				}
-				if r.costMicrodollars < 0 || (!r.rateOK && r.reportedCount > 0 &&
-					(r.computedRequestCount > 0 || r.computedAggregateCount > 0) &&
-					r.webSearchRequests > 0) {
-					revertSet[sessionID] = true
-					continue
-				}
-				bySession[sessionID] = append(bySession[sessionID], r)
-			}
-			return sqlRows.Err()
-		})
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	if len(bySession) > 0 || len(revertSet) > 0 {
-		applyZeroTokenAdjustmentsToMap(bySession, zeroTokens.adjust, revertSet)
-		for sid := range revertSet {
-			delete(tier1Resolved, sid)
-		}
-		if rateMemo == nil {
-			rateMemo = newSessionExportRateMemo(resolver)
-		}
-		rollupRates := make(map[sessionExportRollupRateKey]export.UsageRate, 64)
-		for sid, sessionRows := range bySession {
-			if revertSet[sid] {
-				continue
-			}
-			row := rowByID[sid]
-			if row == nil {
-				continue
-			}
-			mu, err := applySessionDailyRollupRows(sessionRows, resolver, rateMemo, rollupRates, nil)
-			if err != nil {
-				return nil, err
-			}
-			row.ModelUsage = mu
-		}
-	}
-
-	// Tier 2: sessions in cleanFactCandidates not resolved by Tier 1.
-	tier2Candidates := make([]string, 0, len(cleanFactCandidates)-len(tier1Resolved))
-	for _, id := range cleanFactCandidates {
-		if !tier1Resolved[id] {
-			tier2Candidates = append(tier2Candidates, id)
-			if accum[id] == nil {
-				accum[id] = newSessionExportUsageAccum()
 			}
 		}
 	}
-	if len(tier2Candidates) == 0 {
-		return fallbackIDs, nil
-	}
-
-	tier2Fallback, err := c.fillFromCachedFacts(
-		ctx, archiveQ, tier2Candidates, rowByID, accum, resolver, rateMemo,
-	)
-	if err != nil {
-		return nil, err
-	}
-	fallbackIDs = append(fallbackIDs, tier2Fallback...)
-	return fallbackIDs, nil
+	return nil
 }
 
 type sessionExportZeroTokenKey struct {
@@ -762,25 +589,32 @@ type sessionExportZeroTokenData struct {
 	fallback map[string]bool
 }
 
-func scanSessionExportZeroTokenRows(rows *sql.Rows) (sessionExportZeroTokenData, error) {
-	data := sessionExportZeroTokenData{
-		adjust:   make(map[string]map[sessionExportZeroTokenKey]sessionExportZeroTokenCounts),
-		fallback: make(map[string]bool),
-	}
+const sessionExportZeroTokenBaseSQL = `
+	SELECT cs.session_id, f.model, f.provider_id, f.request_scoped,
+		(f.claude_message_id != '' OR f.source_uuid != '' OR f.usage_dedup_key != '')
+	FROM usage_facts f
+	JOIN usage_cached_sessions cs ON cs.id = f.cached_session_id
+	WHERE f.token_eligible = 1
+	  AND f.reported_cost_microdollars IS NULL
+	  AND f.input_tokens = 0 AND f.output_tokens = 0
+	  AND f.reasoning_tokens = 0 AND f.cache_creation_tokens = 0
+	  AND f.cache_read_tokens = 0 AND f.web_search_requests = 0`
+
+func scanSessionExportZeroTokenRows(rows *sql.Rows, dst *sessionExportZeroTokenData) error {
 	for rows.Next() {
 		var sid, model, providerID string
 		var reqScoped, hasDedup int
 		if err := rows.Scan(&sid, &model, &providerID, &reqScoped, &hasDedup); err != nil {
-			return data, err
+			return err
 		}
 		if hasDedup != 0 {
-			data.fallback[sid] = true
+			dst.fallback[sid] = true
 			continue
 		}
-		byModel := data.adjust[sid]
+		byModel := dst.adjust[sid]
 		if byModel == nil {
-			byModel = make(map[sessionExportZeroTokenKey]sessionExportZeroTokenCounts)
-			data.adjust[sid] = byModel
+			byModel = make(map[sessionExportZeroTokenKey]sessionExportZeroTokenCounts, 1)
+			dst.adjust[sid] = byModel
 		}
 		k := sessionExportZeroTokenKey{model: model, providerID: providerID}
 		cnt := byModel[k]
@@ -791,80 +625,43 @@ func scanSessionExportZeroTokenRows(rows *sql.Rows) (sessionExportZeroTokenData,
 		}
 		byModel[k] = cnt
 	}
-	return data, rows.Err()
+	return rows.Err()
 }
 
-func (c *sessionExportUsageCache) loadZeroTokenDataForSessions(
+func (c *sessionExportUsageCache) loadZeroTokenData(
 	ctx context.Context, sessionIDs []string,
 ) (sessionExportZeroTokenData, error) {
 	out := sessionExportZeroTokenData{
 		adjust:   make(map[string]map[sessionExportZeroTokenKey]sessionExportZeroTokenCounts),
 		fallback: make(map[string]bool),
 	}
+	if sessionIDs == nil {
+		rows, err := c.tx.QueryContext(ctx, sessionExportZeroTokenBaseSQL)
+		if err != nil {
+			return out, fmt.Errorf("scanning zero-token cached facts: %w", err)
+		}
+		defer rows.Close()
+		if err := scanSessionExportZeroTokenRows(rows, &out); err != nil {
+			return out, fmt.Errorf("scanning zero-token cached facts: %w", err)
+		}
+		return out, nil
+	}
 	if len(sessionIDs) == 0 {
 		return out, nil
 	}
 	err := queryChunked(sessionIDs, func(chunk []string) error {
 		placeholders, args := InPlaceholders(chunk)
-		rows, err := c.tx.QueryContext(ctx, `
-			SELECT cs.session_id, f.model, f.provider_id, f.request_scoped,
-				(f.claude_message_id != '' OR f.source_uuid != '' OR f.usage_dedup_key != '')
-			FROM usage_cached_sessions cs
-			JOIN usage_facts f ON f.cached_session_id = cs.id
-			WHERE cs.session_id IN `+placeholders+`
-			  AND f.token_eligible = 1
-			  AND f.reported_cost_microdollars IS NULL
-			  AND f.input_tokens = 0 AND f.output_tokens = 0
-			  AND f.reasoning_tokens = 0 AND f.cache_creation_tokens = 0
-			  AND f.cache_read_tokens = 0 AND f.web_search_requests = 0`,
-			args...)
+		rows, err := c.tx.QueryContext(ctx,
+			sessionExportZeroTokenBaseSQL+` AND cs.session_id IN `+placeholders,
+			args...,
+		)
 		if err != nil {
 			return fmt.Errorf("checking zero-token cached facts: %w", err)
 		}
 		defer rows.Close()
-		part, err := scanSessionExportZeroTokenRows(rows)
-		if err != nil {
-			return err
-		}
-		for sid := range part.fallback {
-			out.fallback[sid] = true
-		}
-		for sid, byModel := range part.adjust {
-			dst := out.adjust[sid]
-			if dst == nil {
-				out.adjust[sid] = byModel
-				continue
-			}
-			for k, cnt := range byModel {
-				prev := dst[k]
-				prev.req += cnt.req
-				prev.agg += cnt.agg
-				dst[k] = prev
-			}
-		}
-		return nil
+		return scanSessionExportZeroTokenRows(rows, &out)
 	})
 	return out, err
-}
-
-func (c *sessionExportUsageCache) loadZeroTokenDataBulk(
-	ctx context.Context,
-) (sessionExportZeroTokenData, error) {
-	rows, err := c.tx.QueryContext(ctx, `
-		SELECT cs.session_id, f.model, f.provider_id, f.request_scoped,
-			(f.claude_message_id != '' OR f.source_uuid != '' OR f.usage_dedup_key != '')
-		FROM usage_facts f
-		JOIN usage_cached_sessions cs ON cs.id = f.cached_session_id
-		WHERE f.token_eligible = 1
-		  AND f.reported_cost_microdollars IS NULL
-		  AND f.input_tokens = 0 AND f.output_tokens = 0
-		  AND f.reasoning_tokens = 0 AND f.cache_creation_tokens = 0
-		  AND f.cache_read_tokens = 0 AND f.web_search_requests = 0`)
-	if err != nil {
-		return sessionExportZeroTokenData{}, fmt.Errorf("scanning zero-token cached facts: %w", err)
-	}
-	defer rows.Close()
-	return scanSessionExportZeroTokenRows(rows)
 }
 
 func sessionExportDailyRollupHasTokens(r *sessionExportDailyRollupRow) bool {
@@ -872,12 +669,18 @@ func sessionExportDailyRollupHasTokens(r *sessionExportDailyRollupRow) bool {
 		r.cacheCreationTokens != 0 || r.cacheReadTokens != 0 || r.webSearchRequests != 0
 }
 
+func rollupRowNeedsFallback(r *sessionExportDailyRollupRow) bool {
+	return r.costMicrodollars < 0 || (!r.rateOK && r.reportedCount > 0 &&
+		(r.computedRequestCount > 0 || r.computedAggregateCount > 0) &&
+		r.webSearchRequests > 0)
+}
+
 // applyZeroTokenAdjustments subtracts un-deduped zero-token fact counts from
 // matching base-band rollup rows for one session. Pure zero-token rows are
 // decremented first; rows carrying non-zero tokens retain at least one
 // computed row unless covered by a reported row, so non-zero tokens are never
 // dropped. Returns false when the session spans multiple rate_hash buckets or
-// underflows and must fall back to Tier 2.
+// underflows and must fall back to the archive transaction.
 func applyZeroTokenAdjustments(
 	sessionRows []sessionExportDailyRollupRow,
 	byModel map[sessionExportZeroTokenKey]sessionExportZeroTokenCounts,
@@ -961,27 +764,6 @@ func applyZeroTokenAdjustments(
 	return true
 }
 
-func applyZeroTokenAdjustmentsToMap(
-	bySession map[string][]sessionExportDailyRollupRow,
-	adjust map[string]map[sessionExportZeroTokenKey]sessionExportZeroTokenCounts,
-	revertSet map[string]bool,
-) {
-	for sid, byModel := range adjust {
-		if revertSet[sid] {
-			continue
-		}
-		sessionRows, ok := bySession[sid]
-		if !ok {
-			continue
-		}
-		if !applyZeroTokenAdjustments(sessionRows, byModel) {
-			revertSet[sid] = true
-			continue
-		}
-		bySession[sid] = sessionRows
-	}
-}
-
 type sessionExportBulkInstall struct {
 	syncMarker    string
 	transcriptRev string
@@ -996,20 +778,48 @@ type sessionExportBulkUsageCache struct {
 	zeroTokens        sessionExportZeroTokenData
 }
 
+const sessionExportRollupSelectSQL = `
+	SELECT i.id, i.session_id, i.source_sync_marker, i.source_transcript_rev,
+		i.has_authoritative, i.pricing_inputs, i.pricing_hash,
+		r.reported_model, r.provider_id, r.rate_ok, r.rate_hash, r.pricing_timestamp,
+		r.band_threshold, r.input_tokens, r.output_tokens, r.reasoning_tokens,
+		r.cache_creation_tokens, r.cache_read_tokens, r.web_search_requests,
+		r.estimated_cost_microdollars, r.computed_request_count,
+		r.computed_aggregate_count, r.reported_count, r.base_request_count
+	FROM usage_rollup_installs i
+	LEFT JOIN usage_daily_rollups r ON r.rollup_install_id = i.id
+	WHERE i.timezone_id = ?`
+
 // loadBulkUsageCache sequentially preloads Tier 1 rollup metadata, daily rows,
-// and zero-token adjustments from usage-cache-v24.db. Sessions that are dirty,
-// authoritative, exceptional, or price-mismatched are skipped during scan so
-// only Tier 1-eligible entries occupy memory. It uses only c.tx on the separate
-// usage-cache database, so ExportAllSessionSummaries can run it concurrently
-// alongside archive reads on sessions.db.
+// and zero-token adjustments for the whole rollup zone from usage-cache-v24.db.
+// It uses only c.tx on the separate usage-cache database, so
+// ExportAllSessionSummaries can run it concurrently with archive queries.
 func (c *sessionExportUsageCache) loadBulkUsageCache(
 	ctx context.Context,
 ) (*sessionExportBulkUsageCache, error) {
+	return c.loadRollupCache(ctx, nil)
+}
+
+// loadRollupCache loads Tier 1-eligible installs, daily rollups, and zero-token
+// adjustments for either the whole zone (sessionIDs == nil) or a chunked set of
+// session IDs. Ineligible sessions (dirty, authoritative, exceptional,
+// price-mismatched, or undecodable pricing_inputs) are skipped during scan so
+// they fall back cleanly to the pinned archive transaction.
+func (c *sessionExportUsageCache) loadRollupCache(
+	ctx context.Context, sessionIDs []string,
+) (*sessionExportBulkUsageCache, error) {
+	instCap := 32768
+	rollupCap := 65536
+	if sessionIDs != nil {
+		instCap = len(sessionIDs)
+		rollupCap = len(sessionIDs) * 2
+	}
 	bulk := &sessionExportBulkUsageCache{
-		installsBySession: make(map[string]sessionExportBulkInstall, 32768),
-		rollups:           make([]sessionExportDailyRollupRow, 0, 65536),
+		installsBySession: make(map[string]sessionExportBulkInstall, instCap),
+		rollups:           make([]sessionExportDailyRollupRow, 0, rollupCap),
 		rateTimestamps:    make(map[sessionExportRollupRateKey]string, 64),
 	}
+
 	var exceptionInstalls map[int64]bool
 	if c.hasAnyExceptions {
 		excRows, err := c.tx.QueryContext(ctx, `SELECT DISTINCT rollup_install_id FROM usage_rollup_exceptions`)
@@ -1034,33 +844,22 @@ func (c *sessionExportUsageCache) loadBulkUsageCache(
 		}
 	}
 
-	sqlRows, err := c.tx.QueryContext(ctx, `
-		SELECT i.id, i.session_id, i.source_sync_marker, i.source_transcript_rev,
-			i.has_authoritative, i.pricing_inputs, i.pricing_hash,
-			r.reported_model, r.provider_id, r.rate_ok, r.rate_hash, r.pricing_timestamp,
-			r.band_threshold, r.input_tokens, r.output_tokens, r.reasoning_tokens,
-			r.cache_creation_tokens, r.cache_read_tokens, r.web_search_requests,
-			r.estimated_cost_microdollars, r.computed_request_count,
-			r.computed_aggregate_count, r.reported_count, r.base_request_count
-		FROM usage_rollup_installs i
-		LEFT JOIN usage_daily_rollups r ON r.rollup_install_id = i.id
-		WHERE i.timezone_id = ?`, c.zoneID)
-	if err != nil {
-		return nil, fmt.Errorf("bulk reading cached rollups for export: %w", err)
-	}
-	func() {
-		defer sqlRows.Close()
-		internPool := make(map[string]string, 128)
-		intern := func(s string) string {
-			if s == "" {
-				return ""
-			}
-			if v, ok := internPool[s]; ok {
-				return v
-			}
-			internPool[s] = s
-			return s
+	internPool := make(map[string]string, 128)
+	intern := func(s string) string {
+		if v, ok := internPool[s]; ok {
+			return v
 		}
+		internPool[s] = s
+		return s
+	}
+
+	scanRollupQuery := func(query string, args ...any) error {
+		sqlRows, err := c.tx.QueryContext(ctx, query, args...)
+		if err != nil {
+			return fmt.Errorf("reading cached rollups for export: %w", err)
+		}
+		defer sqlRows.Close()
+
 		var lastInstallID int64 = -1
 		var lastSessionID string
 		var lastEligible bool
@@ -1080,30 +879,24 @@ func (c *sessionExportUsageCache) loadBulkUsageCache(
 			var rateOK, bandThreshold sql.NullInt64
 			var inTok, outTok, reasonTok, crTok, rdTok, webSearch, costMicro sql.NullInt64
 			var compReq, compAgg, repCnt, baseReq sql.NullInt64
-			if scanErr := sqlRows.Scan(
+			if err := sqlRows.Scan(
 				&installID, &sessionID, &syncMarker, &transcriptRev,
 				&hasAuthoritative, &pricingInputs, &pricingHash,
 				&reportedModel, &providerID, &rateOK, &rateHash, &pricingTS,
 				&bandThreshold, &inTok, &outTok, &reasonTok,
 				&crTok, &rdTok, &webSearch, &costMicro,
 				&compReq, &compAgg, &repCnt, &baseReq,
-			); scanErr != nil {
-				err = scanErr
-				return
+			); err != nil {
+				return fmt.Errorf("scanning cached rollups for export: %w", err)
 			}
 			if installID != lastInstallID {
 				flush()
 				lastInstallID = installID
 				lastSessionID = sessionID
 				lastEligible = false
-				if hasAuthoritative == 0 && !exceptionInstalls[installID] &&
-					!c.factsDirty[sessionID] && !c.rollupDirty[sessionID] {
+				if hasAuthoritative == 0 && !exceptionInstalls[installID] && !c.dirty[sessionID] {
 					expectedHash, hashErr := c.pricingIdentities.forEncoded(pricingInputs)
-					if hashErr != nil {
-						err = hashErr
-						return
-					}
-					if pricingHash == expectedHash {
+					if hashErr == nil && pricingHash == expectedHash {
 						lastEligible = true
 						curInst = sessionExportBulkInstall{
 							syncMarker:    syncMarker,
@@ -1153,88 +946,101 @@ func (c *sessionExportUsageCache) loadBulkUsageCache(
 			})
 		}
 		flush()
-		err = sqlRows.Err()
-	}()
-	if err != nil {
-		return nil, fmt.Errorf("bulk scanning cached rollups for export: %w", err)
+		return sqlRows.Err()
 	}
 
-	bulk.zeroTokens, err = c.loadZeroTokenDataBulk(ctx)
+	if sessionIDs == nil {
+		if err := scanRollupQuery(sessionExportRollupSelectSQL, c.zoneID); err != nil {
+			return nil, err
+		}
+	} else if len(sessionIDs) > 0 {
+		const chunkSize = maxSQLVars - 1
+		if err := QueryChunkedSize(sessionIDs, chunkSize, func(chunk []string) error {
+			placeholders, idArgs := InPlaceholders(chunk)
+			args := make([]any, 0, len(idArgs)+1)
+			args = append(args, c.zoneID)
+			args = append(args, idArgs...)
+			return scanRollupQuery(
+				sessionExportRollupSelectSQL+` AND i.session_id IN `+placeholders,
+				args...,
+			)
+		}); err != nil {
+			return nil, err
+		}
+	}
+
+	var err error
+	bulk.zeroTokens, err = c.loadZeroTokenData(ctx, sessionIDs)
 	if err != nil {
 		return nil, err
 	}
 	return bulk, nil
 }
 
-func (c *sessionExportUsageCache) fillSessionExportUsageFromBulk(
+// fillSessionExportUsage populates ModelUsage directly on rows from Tier 1
+// pre-priced usage_daily_rollups (either preloaded in bulk or loaded per
+// chunk) and returns the session IDs that must fall back to the pinned archive
+// transaction.
+func (c *sessionExportUsageCache) fillSessionExportUsage(
 	ctx context.Context,
-	archiveQ sessionExportQuerier,
 	rows []SessionSummaryRow,
-	bulk *sessionExportBulkUsageCache,
-	accum map[string]*sessionExportUsageAccum,
+	preloaded *sessionExportBulkUsageCache,
 	resolver *export.PricingResolver,
 	rateMemo *sessionExportRateMemo,
 ) ([]string, error) {
-	if rateMemo == nil {
-		rateMemo = newSessionExportRateMemo(resolver)
-	}
-	rollupRates := make(map[sessionExportRollupRateKey]export.UsageRate, 64)
-	var fallbackIDs []string
-	var tier2Candidates []string
-	var tier2RowByID map[string]*SessionSummaryRow
-	addTier2 := func(r *SessionSummaryRow) {
-		tier2Candidates = append(tier2Candidates, r.ID)
-		if tier2RowByID == nil {
-			tier2RowByID = make(map[string]*SessionSummaryRow, 64)
+	bulk := preloaded
+	if bulk == nil {
+		candidates := make([]string, 0, len(rows))
+		for i := range rows {
+			if !c.dirty[rows[i].ID] {
+				candidates = append(candidates, rows[i].ID)
+			}
 		}
-		tier2RowByID[r.ID] = r
-		if accum[r.ID] == nil {
-			accum[r.ID] = newSessionExportUsageAccum()
+		if len(candidates) == 0 {
+			return sessionExportIDs(rows), nil
+		}
+		var err error
+		bulk, err = c.loadRollupCache(ctx, candidates)
+		if err != nil {
+			return nil, err
 		}
 	}
 
+	rollupRates := make(map[sessionExportRollupRateKey]export.UsageRate, 64)
+	var fallbackIDs []string
 	var scratch []sessionExportDailyRollupRow
+
 	for i := range rows {
 		r := &rows[i]
-		if c.factsDirty[r.ID] {
+		if c.dirty[r.ID] || bulk.zeroTokens.fallback[r.ID] {
 			fallbackIDs = append(fallbackIDs, r.ID)
-			continue
-		}
-		if c.rollupDirty[r.ID] || bulk.zeroTokens.fallback[r.ID] {
-			addTier2(r)
 			continue
 		}
 		inst, ok := bulk.installsBySession[r.ID]
 		if !ok || inst.syncMarker != r.syncMarker || inst.transcriptRev != r.TranscriptRevision {
-			addTier2(r)
+			fallbackIDs = append(fallbackIDs, r.ID)
 			continue
 		}
 		rollups := bulk.rollups[inst.rollupStart:inst.rollupEnd]
 		if len(rollups) == 0 {
-			r.ModelUsage = &SessionModelUsage{
-				Models:  []string{},
-				ByModel: map[string]SessionModelUsageBreakdown{},
-			}
+			r.ModelUsage = emptySessionModelUsage()
 			continue
 		}
 		reverted := false
 		for j := range rollups {
-			dr := &rollups[j]
-			if dr.costMicrodollars < 0 || (!dr.rateOK && dr.reportedCount > 0 &&
-				(dr.computedRequestCount > 0 || dr.computedAggregateCount > 0) &&
-				dr.webSearchRequests > 0) {
+			if rollupRowNeedsFallback(&rollups[j]) {
 				reverted = true
 				break
 			}
 		}
 		if reverted {
-			addTier2(r)
+			fallbackIDs = append(fallbackIDs, r.ID)
 			continue
 		}
 		if adj, hasZero := bulk.zeroTokens.adjust[r.ID]; hasZero {
 			scratch = append(scratch[:0], rollups...)
 			if !applyZeroTokenAdjustments(scratch, adj) {
-				addTier2(r)
+				fallbackIDs = append(fallbackIDs, r.ID)
 				continue
 			}
 			rollups = scratch
@@ -1246,16 +1052,6 @@ func (c *sessionExportUsageCache) fillSessionExportUsageFromBulk(
 		r.ModelUsage = mu
 	}
 
-	if len(tier2Candidates) == 0 {
-		return fallbackIDs, nil
-	}
-	tier2Fallback, err := c.fillFromCachedFacts(
-		ctx, archiveQ, tier2Candidates, tier2RowByID, accum, resolver, rateMemo,
-	)
-	if err != nil {
-		return nil, err
-	}
-	fallbackIDs = append(fallbackIDs, tier2Fallback...)
 	return fallbackIDs, nil
 }
 
@@ -1483,13 +1279,9 @@ func applySessionDailyRollupRows(
 	}
 
 	if !contributing {
-		return &SessionModelUsage{
-			Models:  []string{},
-			ByModel: map[string]SessionModelUsageBreakdown{},
-		}, nil
+		return emptySessionModelUsage(), nil
 	}
 	if byModel == nil {
-		hasCost := allPriced
 		return &SessionModelUsage{
 			Models:                   []string{firstModel},
 			InputTokens:              totalIn,
@@ -1498,7 +1290,7 @@ func applySessionDailyRollupRows(
 			CacheReadInputTokens:     totalRD,
 			ReasoningTokens:          totalReason,
 			Cost:                     totalCost,
-			HasCost:                  hasCost,
+			HasCost:                  allPriced,
 			ByModel: map[string]SessionModelUsageBreakdown{
 				firstModel: {
 					Model:                    firstModel,
@@ -1530,369 +1322,6 @@ func applySessionDailyRollupRows(
 		HasCost:                  allPriced,
 		ByModel:                  sessionExportModelUsageBreakdowns(byModel),
 	}, nil
-}
-
-// fillFromCachedFacts computes exact session export usage from pre-parsed
-// usage_facts in the usage cache for sessions whose cached facts match the
-// archive snapshot. Returns any sessions not cached or mismatched.
-func (c *sessionExportUsageCache) fillFromCachedFacts(
-	ctx context.Context,
-	archiveQ sessionExportQuerier,
-	candidateIDs []string,
-	rowByID map[string]*SessionSummaryRow,
-	accum map[string]*sessionExportUsageAccum,
-	resolver *export.PricingResolver,
-	rateMemo *sessionExportRateMemo,
-) ([]string, error) {
-	cachedIDBySession := make(map[string]int64, len(candidateIDs))
-	freshIDs := make([]string, 0, len(candidateIDs))
-	var fallbackIDs []string
-
-	err := queryChunked(candidateIDs, func(chunk []string) error {
-		placeholders, args := InPlaceholders(chunk)
-		rows, err := c.tx.QueryContext(ctx, `
-			SELECT id, session_id, source_sync_marker, source_transcript_rev
-			FROM usage_cached_sessions
-			WHERE session_id IN `+placeholders, args...)
-		if err != nil {
-			return fmt.Errorf("reading cached sessions for export facts: %w", err)
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var cachedID int64
-			var sessionID, syncMarker, transcriptRev string
-			if err := rows.Scan(&cachedID, &sessionID, &syncMarker, &transcriptRev); err != nil {
-				return err
-			}
-			row := rowByID[sessionID]
-			if row != nil && syncMarker == row.syncMarker &&
-				transcriptRev == row.TranscriptRevision {
-				cachedIDBySession[sessionID] = cachedID
-			}
-		}
-		return rows.Err()
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	freshCachedIDs := make([]int64, 0, len(cachedIDBySession))
-	freshCachedSet := make(map[int64]bool, len(cachedIDBySession))
-	for _, id := range candidateIDs {
-		if cid, ok := cachedIDBySession[id]; ok {
-			freshIDs = append(freshIDs, id)
-			freshCachedIDs = append(freshCachedIDs, cid)
-			freshCachedSet[cid] = true
-		} else {
-			fallbackIDs = append(fallbackIDs, id)
-		}
-	}
-	if len(freshIDs) == 0 {
-		return fallbackIDs, nil
-	}
-
-	type cachedFactRow struct {
-		cachedSessionID       int64
-		sessionID             string
-		agent                 string
-		source                string
-		messageOrdinal        sql.NullInt64
-		ts                    string
-		pricingTS             string
-		model                 string
-		providerID            string
-		inputTokens           int
-		outputTokens          int
-		reasoningTokens       int
-		cacheCreationTokens   int
-		cacheCreation1hTokens int
-		cacheReadTokens       int
-		webSearchRequests     int
-		cost                  sql.NullInt64
-		costSource            string
-		costStatus            string
-		requestScoped         bool
-		claudeMessageID       string
-		claudeRequestID       string
-		sourceUUID            string
-		usageDedupKey         string
-	}
-
-	var factRows []cachedFactRow
-	for start := 0; start < len(freshCachedIDs); start += maxSQLVars {
-		end := min(start+maxSQLVars, len(freshCachedIDs))
-		chunk := freshCachedIDs[start:end]
-		if err := func() error {
-			placeholders := make([]string, len(chunk))
-			args := make([]any, len(chunk))
-			for i, id := range chunk {
-				placeholders[i] = "?"
-				args[i] = id
-			}
-			rows, err := c.tx.QueryContext(ctx, `
-				SELECT cs.id, cs.session_id, f.source, f.message_ordinal,
-					f.raw_timestamp, f.uses_session_start, f.model, f.provider_id,
-					f.input_tokens, f.output_tokens, f.reasoning_tokens,
-					f.cache_creation_tokens, f.cache_creation_1h_tokens,
-					f.cache_read_tokens, f.web_search_requests,
-					f.reported_cost_microdollars, f.cost_source, f.cost_status,
-					f.request_scoped, f.claude_message_id, f.claude_request_id,
-					f.source_uuid, f.usage_dedup_key
-				FROM usage_cached_sessions cs
-				JOIN usage_facts f ON f.cached_session_id = cs.id
-				WHERE cs.id IN (`+strings.Join(placeholders, ",")+`)
-				  AND f.token_eligible = 1`, args...)
-			if err != nil {
-				return fmt.Errorf("reading cached facts for export: %w", err)
-			}
-			defer rows.Close()
-			for rows.Next() {
-				var f cachedFactRow
-				var usesStart, reqScoped int
-				if err := rows.Scan(
-					&f.cachedSessionID, &f.sessionID, &f.source, &f.messageOrdinal,
-					&f.pricingTS, &usesStart, &f.model, &f.providerID,
-					&f.inputTokens, &f.outputTokens, &f.reasoningTokens,
-					&f.cacheCreationTokens, &f.cacheCreation1hTokens,
-					&f.cacheReadTokens, &f.webSearchRequests,
-					&f.cost, &f.costSource, &f.costStatus,
-					&reqScoped, &f.claudeMessageID, &f.claudeRequestID,
-					&f.sourceUUID, &f.usageDedupKey,
-				); err != nil {
-					return fmt.Errorf("scanning cached fact for export: %w", err)
-				}
-				f.requestScoped = reqScoped != 0
-				f.ts = f.pricingTS
-				if row := rowByID[f.sessionID]; row != nil {
-					f.agent = row.Agent
-					if usesStart != 0 && row.StartedAt != nil {
-						f.ts = *row.StartedAt
-					}
-				}
-				factRows = append(factRows, f)
-			}
-			return rows.Err()
-		}(); err != nil {
-			return nil, err
-		}
-	}
-
-	// Sort candidate facts in the same order as sessionExportUsageQuery:
-	// (session_id ASC, ts ASC, COALESCE(message_ordinal, -1) ASC).
-	slices.SortStableFunc(factRows, func(a, b cachedFactRow) int {
-		if d := cmp.Compare(a.sessionID, b.sessionID); d != 0 {
-			return d
-		}
-		if d := cmp.Compare(a.ts, b.ts); d != 0 {
-			return d
-		}
-		ao, bo := int64(-1), int64(-1)
-		if a.messageOrdinal.Valid {
-			ao = a.messageOrdinal.Int64
-		}
-		if b.messageOrdinal.Valid {
-			bo = b.messageOrdinal.Int64
-		}
-		return cmp.Compare(ao, bo)
-	})
-
-	// Load Claude snapshot peers from usage_facts for any Claude facts.
-	type claudePair struct{ msg, req string }
-	pairSet := make(map[claudePair]struct{})
-	for i := range factRows {
-		if factRows[i].claudeMessageID != "" {
-			pairSet[claudePair{factRows[i].claudeMessageID, factRows[i].claudeRequestID}] = struct{}{}
-		}
-	}
-	if len(pairSet) > 0 {
-		pairs := make([]claudePair, 0, len(pairSet))
-		for p := range pairSet {
-			pairs = append(pairs, p)
-		}
-		sort.Slice(pairs, func(i, j int) bool {
-			if pairs[i].msg != pairs[j].msg {
-				return pairs[i].msg < pairs[j].msg
-			}
-			return pairs[i].req < pairs[j].req
-		})
-		var peerRows []cachedFactRow
-		peerUsesStart := make([]bool, 0)
-		peerSessionSet := make(map[string]struct{})
-		const pairChunk = maxSQLVars / 2
-		for i := 0; i < len(pairs); i += pairChunk {
-			end := min(i+pairChunk, len(pairs))
-			if err := func() error {
-				tuples := make([]string, 0, end-i)
-				args := make([]any, 0, (end-i)*2)
-				for _, p := range pairs[i:end] {
-					tuples = append(tuples, "(?, ?)")
-					args = append(args, p.msg, p.req)
-				}
-				rows, err := c.tx.QueryContext(ctx, `
-					SELECT cs.id, cs.session_id, f.source, f.message_ordinal,
-						f.raw_timestamp, f.uses_session_start, f.model, f.provider_id,
-						f.input_tokens, f.output_tokens, f.reasoning_tokens,
-						f.cache_creation_tokens, f.cache_creation_1h_tokens,
-						f.cache_read_tokens, f.web_search_requests,
-						f.reported_cost_microdollars, f.cost_source, f.cost_status,
-						f.request_scoped, f.claude_message_id, f.claude_request_id,
-						f.source_uuid, f.usage_dedup_key
-					FROM usage_facts f
-					JOIN usage_cached_sessions cs ON cs.id = f.cached_session_id
-					WHERE f.claude_message_id != ''
-					  AND f.token_eligible = 1 AND f.source = 'message'
-					  AND (f.claude_message_id, f.claude_request_id) IN (VALUES `+strings.Join(tuples, ", ")+`)`,
-					args...)
-				if err != nil {
-					return fmt.Errorf("reading cached Claude snapshot peers for export: %w", err)
-				}
-				defer rows.Close()
-				for rows.Next() {
-					var f cachedFactRow
-					var usesStart, reqScoped int
-					if err := rows.Scan(
-						&f.cachedSessionID, &f.sessionID, &f.source, &f.messageOrdinal,
-						&f.pricingTS, &usesStart, &f.model, &f.providerID,
-						&f.inputTokens, &f.outputTokens, &f.reasoningTokens,
-						&f.cacheCreationTokens, &f.cacheCreation1hTokens,
-						&f.cacheReadTokens, &f.webSearchRequests,
-						&f.cost, &f.costSource, &f.costStatus,
-						&reqScoped, &f.claudeMessageID, &f.claudeRequestID,
-						&f.sourceUUID, &f.usageDedupKey,
-					); err != nil {
-						return fmt.Errorf("scanning cached Claude snapshot peer for export: %w", err)
-					}
-					if freshCachedSet[f.cachedSessionID] {
-						continue
-					}
-					f.requestScoped = reqScoped != 0
-					f.ts = f.pricingTS
-					peerRows = append(peerRows, f)
-					peerUsesStart = append(peerUsesStart, usesStart != 0)
-					peerSessionSet[f.sessionID] = struct{}{}
-				}
-				return rows.Err()
-			}(); err != nil {
-				return nil, err
-			}
-		}
-		if len(peerRows) > 0 {
-			peerMeta, err := loadSessionExportUsageSessionMeta(ctx, archiveQ, SortedKeys(peerSessionSet))
-			if err != nil {
-				return nil, err
-			}
-			livePeers := peerRows[:0]
-			for i := range peerRows {
-				m, ok := peerMeta[peerRows[i].sessionID]
-				if !ok {
-					continue
-				}
-				peerRows[i].agent = m.agent
-				if peerUsesStart[i] {
-					peerRows[i].ts = m.startedAt
-				}
-				livePeers = append(livePeers, peerRows[i])
-			}
-			peerRows = livePeers
-		}
-		slices.SortStableFunc(peerRows, func(a, b cachedFactRow) int {
-			if d := cmp.Compare(a.sessionID, b.sessionID); d != 0 {
-				return d
-			}
-			if d := cmp.Compare(a.ts, b.ts); d != 0 {
-				return d
-			}
-			ao, bo := int64(-1), int64(-1)
-			if a.messageOrdinal.Valid {
-				ao = a.messageOrdinal.Int64
-			}
-			if b.messageOrdinal.Valid {
-				bo = b.messageOrdinal.Int64
-			}
-			return cmp.Compare(ao, bo)
-		})
-		factRows = append(factRows, peerRows...)
-	}
-
-	snapshotRows := make([]activity.UsageRow, len(factRows))
-	for i := range factRows {
-		f := &factRows[i]
-		ordinal := int64(-1)
-		if f.messageOrdinal.Valid {
-			ordinal = f.messageOrdinal.Int64
-		}
-		snapshotRows[i] = activity.UsageRow{
-			SessionID:         f.sessionID,
-			Timestamp:         f.ts,
-			MessageOrdinal:    ordinal,
-			OutputTokens:      f.outputTokens,
-			WebSearchRequests: f.webSearchRequests,
-			ClaudeMessageID:   f.claudeMessageID,
-			ClaudeRequestID:   f.claudeRequestID,
-		}
-	}
-	snapshotMask, snapshotAttribution, snapshotWebSearches := activity.ClaudeSnapshotSurvivorSelection(snapshotRows)
-	seen := make(map[string]map[activity.UsageDedupToken]struct{}, len(freshIDs))
-	for _, id := range freshIDs {
-		seen[id] = make(map[activity.UsageDedupToken]struct{})
-	}
-	if rateMemo == nil {
-		rateMemo = newSessionExportRateMemo(resolver)
-	}
-	for i := range factRows {
-		if !snapshotMask[i] {
-			continue
-		}
-		owner := snapshotAttribution[i]
-		ownerSeen, ok := seen[owner]
-		if !ok {
-			continue
-		}
-		f := &factRows[i]
-		ident := activity.UsageIdentity{
-			UsageSource:     f.source,
-			Agent:           f.agent,
-			ClaudeMessageID: f.claudeMessageID,
-			ClaudeRequestID: f.claudeRequestID,
-			SourceUUID:      f.sourceUUID,
-			UsageDedupKey:   f.usageDedupKey,
-		}
-		if !activity.KeepSessionUsageRow(ownerSeen, ident) {
-			continue
-		}
-		credit := sessionUsageCredit{
-			owner:                    owner,
-			row:                      usageScanRow{sessionID: f.sessionID, messageOrdinal: f.messageOrdinal, model: f.model},
-			inputTokens:              f.inputTokens,
-			outputTokens:             f.outputTokens,
-			cacheCreationInputTokens: f.cacheCreationTokens,
-			cacheReadInputTokens:     f.cacheReadTokens,
-			reasoningTokens:          f.reasoningTokens,
-		}
-		cost := f.cost
-		if f.costSource == CopilotReportedCostSource && cost.Valid {
-			credit.authoritative = &money.Money{Microdollars: cost.Int64}
-			cost = sql.NullInt64{}
-			resolver.RecordUnattributedReported()
-		}
-		var priceErr error
-		credit.cost, credit.priced, credit.contributes, credit.reported, priceErr = priceSessionExportTokens(
-			f.providerID, f.model, f.pricingTS,
-			f.inputTokens, f.outputTokens, f.reasoningTokens,
-			f.cacheCreationTokens, f.cacheCreation1hTokens, f.cacheReadTokens,
-			snapshotWebSearches[i], f.requestScoped,
-			cost, f.costStatus, resolver, rateMemo,
-		)
-		if priceErr != nil {
-			return nil, priceErr
-		}
-		if a := accum[owner]; a != nil {
-			if err := a.add(credit); err != nil {
-				return nil, err
-			}
-		}
-	}
-	return fallbackIDs, nil
 }
 
 // sessionExportRateMemo caches resolved catalog and billed rates across usage
@@ -1931,15 +1360,6 @@ func newSessionExportRateMemo(resolver *export.PricingResolver) *sessionExportRa
 func (m *sessionExportRateMemo) resolve(
 	providerID, model, pricingTS string,
 ) (export.UsageRate, error) {
-	if pricingTS == "" {
-		k := sessionExportRateKey{providerID: providerID, model: model, interval: -1}
-		if rate, ok := m.byInterval[k]; ok {
-			return rate, rate.BilledErr
-		}
-		rate := m.resolver.UsageRateAt(providerID, model, time.Time{})
-		m.byInterval[k] = rate
-		return rate, rate.BilledErr
-	}
 	ts := usagePricingTimestamp(pricingTS)
 	if ts.IsZero() {
 		k := sessionExportRateKey{providerID: providerID, model: model, interval: -1}
