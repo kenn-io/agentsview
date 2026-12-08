@@ -25,12 +25,15 @@ const substringWalkFirstBatch = 16384
 // fetches full bodies only for page rows. Stopping when a batch fills the page
 // avoids checking older sessions.
 func walkContentSessions(
-	ctx context.Context, q messageRowsQuerier, f ContentSearchFilter,
+	ctx context.Context, q messageRowsQuerier, f ContentSearchFilter, sessions []contentSession,
 	visit func(scope string, args []any) (bool, error),
 ) error {
-	sessions, err := listContentSessions(ctx, q, f)
-	if err != nil {
-		return err
+	if sessions == nil {
+		var err error
+		sessions, err = listContentSessions(ctx, q, f)
+		if err != nil {
+			return err
+		}
 	}
 	budget := substringWalkFirstBatch
 	for len(sessions) > 0 {
@@ -73,7 +76,7 @@ func listContentSessions(
 		return nil, fmt.Errorf("listing search sessions: %w", err)
 	}
 	defer rows.Close()
-	var sessions []contentSession
+	sessions := make([]contentSession, 0)
 	for rows.Next() {
 		var s contentSession
 		if err := rows.Scan(&s.id, &s.messages); err != nil {

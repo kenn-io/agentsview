@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"go.kenn.io/agentsview/internal/config"
 
@@ -1556,29 +1557,116 @@ func TestSubstringCandidatesShareSearchSnapshot(t *testing.T) {
 }
 
 func TestToolSubstringCandidateCapMatchesScan(t *testing.T) {
-	for _, count := range []int{0, 3, 4, 5} {
+	for _, count := range []int{0, 3, 4, 5, 6, 1025, 1026} {
 		t.Run(strconv.Itoa(count), func(t *testing.T) {
 			d := testDB(t)
 			ctx := t.Context()
 			seedSearchSession(t, d, "tools", "proj", [][2]string{{"assistant", "running"}})
-			_, err := d.getWriter().ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<20)
-    INSERT INTO tool_calls(message_id,session_id,tool_name,category,input_json)
-    SELECT m.id,m.session_id,'Read','Read',CASE WHEN i<=? THEN 'review agent' ELSE 'other' END FROM messages m,n WHERE m.session_id='tools'`, count)
-			require.NoError(t, err)
-			for _, cursor := range []int{0, 2} {
-				f := ContentSearchFilter{Pattern: "review agent", Sources: []string{"tool_input"}, Limit: 2, Cursor: cursor}
-				snapshot, err := d.BeginMessageSnapshot(ctx)
-				require.NoError(t, err)
-				candidates, err := d.substringCandidates(ctx, snapshot.tx, f, []string{f.Pattern}, 3)
-				require.NoError(t, err)
-				indexed, total, err := exactContentRows(ctx, snapshot.tx, f, candidates, 2)
-				require.NoError(t, err)
-				scanned, scanTotal, err := exactContentRows(ctx, snapshot.tx, f, substringCandidateFilters{}, 2)
-				require.NoError(t, err)
-				require.Equal(t, scanned, indexed)
-				require.Equal(t, scanTotal, total)
-				require.NoError(t, snapshot.Close())
+			rows := 20
+			if count > 1000 {
+				rows = 4100
 			}
+			_, err := d.getWriter().ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<?)
+    INSERT INTO tool_calls(message_id,session_id,tool_name,category,input_json,result_content)
+    SELECT m.id,m.session_id,'Read','Read',CASE WHEN i<=? THEN 'review agent' ELSE 'other' END,CASE WHEN i<=? THEN 'review agent' ELSE 'other' END FROM messages m,n WHERE m.session_id='tools'`, rows, count, count)
+			require.NoError(t, err)
+			_, err = d.getWriter().ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<?)
+    INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index)
+    SELECT 'tools',0,'','stdout','success',CASE WHEN i<=? THEN 'review agent' ELSE 'other' END,12,i FROM n`, rows, count)
+			require.NoError(t, err)
+			for _, source := range []string{"tool_input", "tool_result"} {
+				for _, cursor := range []int{0, 2} {
+					f := ContentSearchFilter{Pattern: "review agent", Sources: []string{source}, Limit: 2, Cursor: cursor}
+					snapshot, err := d.BeginMessageSnapshot(ctx)
+					require.NoError(t, err)
+					candidates, err := d.substringCandidates(ctx, snapshot.tx, f, []string{f.Pattern}, 3)
+					require.NoError(t, err)
+					indexed, total, err := exactContentRows(ctx, snapshot.tx, f, candidates, 2)
+					require.NoError(t, err)
+					scanned, scanTotal, err := exactContentRows(ctx, snapshot.tx, f, substringCandidateFilters{}, 2)
+					require.NoError(t, err)
+					require.Equal(t, scanned, indexed)
+					require.Equal(t, scanTotal, total)
+					if count == 4 || count == 1025 {
+						filter, table, alias := candidates.toolInput, "tool_calls", "tc"
+						if source == "tool_result" {
+							filter, table, alias = candidates.toolEvent, "tool_result_events", "tre"
+						}
+						rows, err := snapshot.tx.QueryContext(ctx, "EXPLAIN QUERY PLAN SELECT * FROM "+table+" "+alias+" WHERE session_id IN (SELECT value FROM json_each(?))"+filter.sql, `["tools"]`)
+						require.NoError(t, err)
+						defer rows.Close()
+						var details []string
+						for rows.Next() {
+							var id, parent, unused int
+							var detail string
+							require.NoError(t, rows.Scan(&id, &parent, &unused, &detail))
+							details = append(details, detail)
+						}
+						require.NoError(t, rows.Err())
+						require.NoError(t, rows.Close())
+						require.Contains(t, strings.Join(details, " "), "SEARCH "+alias+" USING INDEX idx_"+table+"_session")
+					}
+					require.NoError(t, snapshot.Close())
+				}
+			}
+		})
+	}
+}
+
+func TestToolSubstringCandidateScope(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		filter ContentSearchFilter
+		update string
+	}{
+		{"project", ContentSearchFilter{Project: "local"}, ""},
+		{"date", ContentSearchFilter{DateFrom: "2026-01-01"}, ""},
+		{"excluded session", ContentSearchFilter{ExcludeSessionIDs: []string{"remote"}}, ""},
+		{"activity cutoff", ContentSearchFilter{ExcludeActiveSince: time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)}, "UPDATE sessions SET started_at='2026-07-01T00:00:00Z', ended_at='2026-07-01T00:00:00Z' WHERE id='remote'"},
+		{"subagent", ContentSearchFilter{}, "UPDATE sessions SET parent_session_id='local', relationship_type='subagent' WHERE id='remote'"},
+		{"empty", ContentSearchFilter{Project: "absent"}, ""},
+		{"failed only", ContentSearchFilter{Project: "local", FailedOnly: true}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := testDB(t)
+			ctx := t.Context()
+			seedSearchSession(t, d, "local", "local", [][2]string{{"assistant", "running"}})
+			seedSearchSession(t, d, "remote", "remote", [][2]string{{"assistant", "running"}})
+			_, err := d.getWriter().ExecContext(ctx, `UPDATE sessions SET started_at=CASE id WHEN 'local' THEN '2026-02-01T00:00:00Z' ELSE '2025-01-01T00:00:00Z' END, ended_at=CASE id WHEN 'local' THEN '2026-02-01T00:00:00Z' ELSE '2025-01-01T00:00:00Z' END`)
+			require.NoError(t, err)
+			if tc.update != "" {
+				_, err = d.getWriter().ExecContext(ctx, tc.update)
+				require.NoError(t, err)
+			}
+			_, err = d.getWriter().ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<20)
+INSERT INTO tool_calls(message_id,session_id,tool_name,category,input_json)
+SELECT m.id,m.session_id,'Read','Read',CASE WHEN m.session_id='local' AND i<=2 THEN 'review agent' ELSE 'other' END FROM messages m,n WHERE m.session_id='remote' OR i<=4`)
+			require.NoError(t, err)
+			_, err = d.getWriter().ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<20)
+INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index)
+SELECT s.id,0,'','stdout','errored',CASE WHEN s.id='local' AND i<=2 THEN 'review agent' ELSE 'other' END,12,i FROM sessions s,n WHERE s.id='remote' OR i<=4`)
+			require.NoError(t, err)
+			f := tc.filter
+			f.Pattern, f.Sources, f.Limit = "review agent", []string{"tool_input"}, 10
+			if f.FailedOnly {
+				f.Sources = []string{"tool_result"}
+			}
+			snapshot, err := d.BeginMessageSnapshot(ctx)
+			require.NoError(t, err)
+			defer snapshot.Close()
+			candidates, err := d.substringCandidates(ctx, snapshot.tx, f, []string{f.Pattern}, 3)
+			require.NoError(t, err)
+			if f.FailedOnly {
+				require.Empty(t, candidates.toolEvent.sql)
+			} else {
+				require.Empty(t, candidates.toolInput.sql)
+			}
+			indexed, total, err := exactContentRows(ctx, snapshot.tx, f, candidates, 2)
+			require.NoError(t, err)
+			scanned, scanTotal, err := exactContentRows(ctx, snapshot.tx, f, substringCandidateFilters{}, 2)
+			require.NoError(t, err)
+			require.Equal(t, scanned, indexed)
+			require.Equal(t, scanTotal, total)
 		})
 	}
 }
