@@ -32,7 +32,7 @@ case "${1:?prepare or build required}" in
     cp -a frontend/dist internal/web/dist
     printf '%s\n' 'keep embed dir for generated frontend assets' > internal/web/dist/.keep
     go build -trimpath -tags 'fts5,kit_posthog_disabled' \
-      -ldflags "-s -w -X main.version=$AV_VERSION -X main.commit=$AV_COMMIT -X main.buildDate=$AV_BUILD_DATE" \
+      -ldflags "-s -w -X main.buildDate=$AV_BUILD_DATE" \
       -o /out/agentsview ./cmd/agentsview
     cp -a internal/web/dist /out/frontend
     ;;
