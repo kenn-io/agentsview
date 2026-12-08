@@ -142,8 +142,8 @@ describe("PublishModal", () => {
       [m.publish_view_url(), `${baseUrl}/view`],
       [m.publish_gist_url(), baseUrl],
     ] as const) {
-      const copy = document.querySelector<HTMLButtonElement>(
-        `button[aria-label="${m.publish_copy_url({ label, url })}"]`,
+      const copy = document.querySelector<HTMLElement>(
+        `[role="button"][aria-label="${m.publish_copy_url({ label, url })}"]`,
       );
       expect(copy).not.toBeNull();
       copy!.click();
