@@ -189,7 +189,9 @@ describe("SemanticSetupHelp", () => {
     configCopy.click();
     await settle();
     expect(writeText).toHaveBeenCalledWith("[vector]\nenabled = true");
-    const commandCopy = screen.getByRole("button", { name: "Copy command: agentsview index embeddings build" });
+    const commandCopy = screen.getByRole("button", {
+      name: "Copy command: agentsview index embeddings build",
+    });
     await fireEvent.keyDown(commandCopy, { key: "Enter" });
     await settle();
     expect(writeText).toHaveBeenCalledWith("agentsview index embeddings build");
@@ -211,12 +213,12 @@ describe("SemanticSetupHelp", () => {
     const { component } = mountHelp();
     try {
       await settle();
-      screen.getByRole("button", { name: "Copy command: agentsview index embeddings build" }).click();
+      screen
+        .getByRole("button", { name: "Copy command: agentsview index embeddings build" })
+        .click();
       await settle();
       expect(writeText).toHaveBeenCalledWith("agentsview index embeddings build");
-      expect(screen.getByRole("status").textContent).toBe(
-        "Couldn't copy",
-      );
+      expect(screen.getByRole("status").textContent).toBe("Couldn't copy");
       expect(text()).not.toContain("Copied!");
     } finally {
       unmount(component);
