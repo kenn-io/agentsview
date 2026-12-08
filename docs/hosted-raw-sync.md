@@ -714,43 +714,42 @@ hosted parsing on `main`. The client captures the original JSONL and parent
 files inside the configured root. It omits a parent outside that root or one
 whose path would make the primary transcript ambiguous; a parent outside that
 root may leave a dangling link until multi-root capture is supported. It also
-omits a parent whose path, or a directory on that path, differs from an
-already captured file or directory only by letter case, because servers that
-compare case and servers that ignore it would read such a manifest
-differently. That parent ends the lookup: capture records no other candidate
-in its place, so the child uploads without a hosted parent link, and
-multi-root capture does not change it. An ambiguous parent filename that differs only by letter
-case may likewise have no hosted parent link. Hosted parsing uses the captured
-files and derives project and skill names without reading the client working
-directory. It finds a captured file only by the exact path the client
-recorded, whatever the server filesystem's case handling. A lookup that a
-case-insensitive client satisfied through a spelling that differs only by
-letter case finds no file in hosted parsing, which can drop a parent link or a
-subagent run. A parent whose
+omits a parent whose path, or a directory on that path, differs from an already
+captured file or directory only by letter case, because servers that compare
+case and servers that ignore it would read such a manifest differently. That
+parent ends the lookup: capture records no other candidate in its place, so the
+child uploads without a hosted parent link, and multi-root capture does not
+change it. An ambiguous parent filename that differs only by letter case may
+likewise have no hosted parent link. Hosted parsing uses the captured files and
+derives project and skill names without reading the client working directory. It
+finds a captured file only by the exact path the client recorded, whatever the
+server filesystem's case handling. A lookup that a case-insensitive client
+satisfied through a spelling that differs only by letter case finds no file in
+hosted parsing, which can drop a parent link or a subagent run. A parent whose
 session header follows a record over 64 MiB resolves as local parsing does,
-while the capture still holds its bytes. Captured parent bytes count against
-the capture budget, so a child plus its parent can exceed the default 1 GiB
-outbox. The capture is marked degraded when it exceeds the outbox limit.
-Periodic audits refresh parent dependencies.
+while the capture still holds its bytes. Captured parent bytes count against the
+capture budget, so a child plus its parent can exceed the default 1 GiB outbox.
+The capture is marked degraded when it exceeds the outbox limit. Periodic audits
+refresh parent dependencies.
 
 Captures without root aliases use manifest v1, including queued captures from
-older clients. A Pi-family capture whose parent needs an alternate root
-spelling uses manifest v2, so upgrade the server first. The client records a
-spelling only after the filesystem confirms that it names the configured root:
-a symlink to it, or a spelling that differs only by letter case on a
-case-insensitive POSIX filesystem. Windows compares paths without regard to
-case, so it needs no alias for that spelling. A parent that the capture already
-holds under the configured spelling needs no alias and keeps the capture on v1.
-When only the verified aliases change, the client publishes a new generation
-that reuses the existing objects instead of uploading their bytes again.
-On a case-sensitive filesystem, a directory whose name differs only by letter
-case is a different directory, so a parent in it is outside the root. An older
-server rejects the entire v2 capture, including the primary transcript. After
-the upgrade, a later capture or audit replaces it.
+older clients. A Pi-family capture whose parent needs an alternate root spelling
+uses manifest v2, so upgrade the server first. The client records a spelling
+only after the filesystem confirms that it names the configured root: a symlink
+to it, or a spelling that differs only by letter case on a case-insensitive
+POSIX filesystem. Windows compares paths without regard to case, so it needs no
+alias for that spelling. A parent that the capture already holds under the
+configured spelling needs no alias and keeps the capture on v1. When only the
+verified aliases change, the client publishes a new generation that reuses the
+existing objects instead of uploading their bytes again. On a case-sensitive
+filesystem, a directory whose name differs only by letter case is a different
+directory, so a parent in it is outside the root. An older server rejects the
+entire v2 capture, including the primary transcript. After the upgrade, a later
+capture or audit replaces it.
 
-For appends, the client can reuse existing objects and upload only new bytes.
-It still reads and hashes the existing prefix of each appendable file, and it
-may upload the full capture if incremental validation falls back.
+For appends, the client can reuse existing objects and upload only new bytes. It
+still reads and hashes the existing prefix of each appendable file, and it may
+upload the full capture if incremental validation falls back.
 
 You can pass the server URL and device ID as flags or environment variables. The
 device credential is environment-only so it does not appear in process

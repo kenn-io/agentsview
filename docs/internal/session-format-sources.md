@@ -3864,50 +3864,49 @@ schemas keep their existing ordering behavior.
 
 - **Raw capture (2026-11-03):** Reverified against the pinned upstream sources
   below and synthetic capture/upload/hosted replay fixtures for direct and
-  recursive sessions, including pi-subagents directory parents, case-insensitive
-  path aliases, and parents preceded by oversized lines. Hosted replay and
-  capture look up a parent's header like local parsing: an oversized record
-  before the header leaves the parent on its filename identity while its bytes
-  stay captured, and the exact child-directory sibling outranks a case-folded
-  persisted path. Hosted replay and plan reconstruction match a captured file
-  only by the exact spelling recorded in the manifest, never through the
-  server filesystem's case folding, so a case-sensitive and a
-  case-insensitive server replay one manifest alike. A readable parent
-  candidate whose path collides with an entry already in the plan, or with a
-  directory of one, only by letter case (or that doubles as such a directory)
-  cannot be recorded alike on every server: it ends the lineage lookup, no
-  lower-priority candidate is captured, and the child still uploads with that
-  parent unresolved in hosted replay. Capture never fails for letter case.
-  The manifest cannot
-  tell a verified case-insensitive alias from a case-sensitive client whose
-  case-different reference names nothing, so hosted replay never treats an
-  unresolved case-only reference as the structural parent: an OMP parent stays
-  empty and Pi and OMO keep the reference's filename identity, as local parsing
-  does on a case-sensitive client. A verified alias therefore replays without
-  its OMP parent link, or on the filename identity for Pi and OMO, while the
-  subagent relationship stays. Exact stored links and stored Windows keys that
-  resolve onto the structural entry still keep the reference's filename
-  identity. Configured-root symlinks retain in-root parent dependencies under
-  stable root-relative paths, with canonical target confinement. A root spelling
-  that differs only by letter case counts as the configured root only when
-  filesystem identity confirms it, and records a root alias only for a parent
-  not already captured under the configured spelling. Readable V1 parents
-  without header IDs use filename fallback, and a readable sibling's identity,
-  including that fallback, outranks structural recovery in hosted replay, which
-  probes the sibling by the original reference's file name.
-  A parent present only under the reference's own spelling resolves by that
-  exact link. For Pi and OMO, only the structural parent's own file may claim
-  the structural parent's name: a reference that spells that name through a
-  symlink and `..` but resolves to another file or to no file is omitted
-  together with the structural dependency, so hosted replay keeps filename
-  identity and the fork relationship instead of inventing or misbinding the
-  delegation. Raw plans preserve physical JSONL bytes, including malformed
-  files, and include existing parent transcripts whose headers the parser
-  consults.
-  Dependencies must remain within the primary configured root. Hosted replay
-  uses captured parents and lexical project/skill metadata; it does not read
-  client working directories, skill files, or producer blobs.
-  Coverage: `TestPiRawCaptureFamily`,
+  recursive sessions, including pi-subagents directory parents,
+  case-insensitive path aliases, and parents preceded by oversized lines.
+  Hosted replay and capture look up a parent's header like local parsing: an
+  oversized record before the header leaves the parent on its filename
+  identity while its bytes stay captured, and the exact child-directory
+  sibling outranks a case-folded persisted path. Hosted replay and plan
+  reconstruction match a captured file only by the exact spelling recorded in
+  the manifest, never through the server filesystem's case folding, so a
+  case-sensitive and a case-insensitive server replay one manifest alike. A
+  readable parent candidate whose path collides with an entry already in the
+  plan, or with a directory of one, only by letter case (or that doubles as such
+  a directory) cannot be recorded alike on every server: it ends the lineage
+  lookup, no lower-priority candidate is captured, and the child still uploads
+  with that parent unresolved in hosted replay. Capture never fails for letter
+  case. The manifest cannot tell a verified case-insensitive alias from a
+  case-sensitive client whose case-different reference names nothing, so
+  hosted replay never treats an unresolved case-only reference as the
+  structural parent: an OMP parent stays empty and Pi and OMO keep the
+  reference's filename identity, as local parsing does on a case-sensitive
+  client. A verified alias therefore replays without its OMP parent link, or
+  on the filename identity for Pi and OMO, while the subagent relationship
+  stays. Exact stored links and stored Windows keys that resolve onto the
+  structural entry still keep the reference's filename identity. Configured-root
+  symlinks retain in-root parent dependencies under stable root-relative
+  paths, with canonical target confinement. A root spelling that differs only
+  by letter case counts as the configured root only when filesystem identity
+  confirms it, and records a root alias only for a parent not already captured
+  under the configured spelling. Readable V1 parents without header IDs use
+  filename fallback, and a readable sibling's identity, including that fallback,
+  outranks structural recovery in hosted replay, which probes the sibling by
+  the original reference's file name. A parent present only under the
+  reference's own spelling resolves by that exact link. For Pi and OMO, only
+  the structural parent's own file may claim the structural parent's name: a
+  reference that spells that name through a symlink and `..` but resolves to
+  another file or to no file is omitted together with the structural
+  dependency, so hosted replay keeps filename identity and the fork
+  relationship instead of inventing or misbinding the delegation. Raw plans
+  preserve physical JSONL bytes, including malformed files, and include
+  existing parent transcripts whose headers the parser consults. Dependencies
+  must remain within the primary configured root. Hosted replay uses captured
+  parents and lexical project/skill metadata; it does not read client working
+  directories, skill files, or producer blobs. Coverage:
+  `TestPiRawCaptureFamily`,
   `TestPiRawCaptureDeduplicatesEquivalentParentReads`,
   `TestPiRawCaptureOmitsAmbiguousPrimarySuffix`,
   `TestPiRawCaptureOmitsCaseCollidingHardLinks`,
@@ -3925,17 +3924,15 @@ schemas keep their existing ordering behavior.
   `TestPiParentExactSiblingBeatsCaseFoldedPersistedPath`,
   `TestProviderParserHostedParentMatchesRecordedSpellingOnly`,
   `TestProviderParserHostedUnrecordableParentEndsLookup`,
-  `TestLocalReparseKeepsPiParentLinks`,
-  `TestImporterKeepsPiParentLinks`,
+  `TestLocalReparseKeepsPiParentLinks`, `TestImporterKeepsPiParentLinks`,
   `TestPiRawCaptureCaseOnlyRootSpelling`,
   `TestPiRawCaptureCaseDistinctRootIsOutside`,
   `TestPiRawCaptureCaseDistinctRootIsOutsideOnCaseSensitiveWindowsDirectory`,
-  `TestPiRootRelative`,
-  `TestProviderParserHostedPiSymlinkRootResolution`,
+  `TestPiRootRelative`, `TestProviderParserHostedPiSymlinkRootResolution`,
   `TestProviderParserHostedPiCaseOnlyRootSpellingResolution`,
   `TestProviderParserHostedPiFamilyReadableSiblingLineage`,
-  `TestProviderParserHostedPiStructuralNameCollisionOmitsConflict`,
-  and `TestPiRawSyncCaptureUploadDeriveLifecycle`.
+  `TestProviderParserHostedPiStructuralNameCollisionOmitsConflict`, and
+  `TestPiRawSyncCaptureUploadDeriveLifecycle`.
 - **Dialogue projection:** Reverified 2026-10-17 against Pi block-order and
   ingest fixtures. Text blocks retain quoted markers, thinking blocks populate
   `thinking_text`, and tool calls retain their separate inputs and results.
@@ -4086,17 +4083,17 @@ schemas keep their existing ordering behavior.
 
 ## Prime Agent (`prime-agent`)
 
-- **Raw capture (2026-11-02):** Reverified against the pinned upstream
-  sources below and synthetic capture/upload/hosted replay fixtures for
-  flat session roots and path-valued fork parents.
-  Raw plans preserve physical JSONL bytes, including malformed files, and
-  include existing parent transcripts whose headers the parser consults.
-  Dependencies must remain within the primary configured root. Hosted
-  replay uses captured parents and lexical project/skill metadata; it
-  does not read client working directories, skill files, or producer
-  blobs. Coverage: `TestPiRawCaptureFamily`,
+- **Raw capture (2026-11-02):** Reverified against the pinned upstream sources
+  below and synthetic capture/upload/hosted replay fixtures for flat session
+  roots and path-valued fork parents. Raw plans preserve physical JSONL bytes,
+  including malformed files, and include existing parent transcripts whose
+  headers the parser consults. Dependencies must remain within the primary
+  configured root. Hosted replay uses captured parents and lexical
+  project/skill metadata; it does not read client working directories, skill
+  files, or producer blobs. Coverage: `TestPiRawCaptureFamily`,
   `TestProviderParserHostedPiFamilyParents`, and
   `TestPiRawSyncCaptureUploadDeriveLifecycle`.
+
 - **Format:** Pi-family, tree-structured JSONL with current saved sessions
   stored directly under a flat session directory.
 
@@ -4142,17 +4139,17 @@ schemas keep their existing ordering behavior.
 
 ## OMO (`omo`)
 
-- **Raw capture (2026-11-02):** Reverified against the pinned upstream
-  sources below and synthetic capture/upload/hosted replay fixtures for
-  recursive senpi sessions and Pi-compatible parent headers.
-  Raw plans preserve physical JSONL bytes, including malformed files, and
-  include existing parent transcripts whose headers the parser consults.
-  Dependencies must remain within the primary configured root. Hosted
-  replay uses captured parents and lexical project/skill metadata; it
-  does not read client working directories, skill files, or producer
-  blobs. Coverage: `TestPiRawCaptureFamily`,
+- **Raw capture (2026-11-02):** Reverified against the pinned upstream sources
+  below and synthetic capture/upload/hosted replay fixtures for recursive
+  senpi sessions and Pi-compatible parent headers. Raw plans preserve physical
+  JSONL bytes, including malformed files, and include existing parent
+  transcripts whose headers the parser consults. Dependencies must remain
+  within the primary configured root. Hosted replay uses captured parents and
+  lexical project/skill metadata; it does not read client working directories,
+  skill files, or producer blobs. Coverage: `TestPiRawCaptureFamily`,
   `TestProviderParserHostedPiFamilyParents`, and
   `TestPiRawSyncCaptureUploadDeriveLifecycle`.
+
 - **Format:** Pi-family, tree-structured JSONL, one file per session under an
   encoded working-directory folder below `~/.omo/agent/sessions/`.
 
@@ -4187,18 +4184,17 @@ schemas keep their existing ordering behavior.
 
 ## Oh My Pi (`omp`)
 
-- **Raw capture (2026-11-02):** Reverified against the pinned upstream
-  sources below and synthetic capture/upload/hosted replay fixtures for
-  project sessions, nested task parents, leading title slots, and title
-  rewrites.
-  Raw plans preserve physical JSONL bytes, including malformed files, and
-  include existing parent transcripts whose headers the parser consults.
-  Dependencies must remain within the primary configured root. Hosted
-  replay uses captured parents and lexical project/skill metadata; it
-  does not read client working directories, skill files, or producer
-  blobs. Coverage: `TestPiRawCaptureFamily`,
-  `TestProviderParserHostedPiFamilyParents`, and
+- **Raw capture (2026-11-02):** Reverified against the pinned upstream sources
+  below and synthetic capture/upload/hosted replay fixtures for project
+  sessions, nested task parents, leading title slots, and title rewrites. Raw
+  plans preserve physical JSONL bytes, including malformed files, and include
+  existing parent transcripts whose headers the parser consults. Dependencies
+  must remain within the primary configured root. Hosted replay uses captured
+  parents and lexical project/skill metadata; it does not read client working
+  directories, skill files, or producer blobs. Coverage:
+  `TestPiRawCaptureFamily`, `TestProviderParserHostedPiFamilyParents`, and
   `TestPiRawSyncCaptureUploadDeriveLifecycle`.
+
 - **Format:** Pi-family JSONL with Oh My Pi session entry and persistence
   extensions.
 
@@ -4258,17 +4254,17 @@ schemas keep their existing ordering behavior.
 
 ## StepCode (`stepcode`)
 
-- **Raw capture (2026-11-02):** Reverified against the pinned upstream
-  sources below and synthetic capture/upload/hosted replay fixtures for
-  recursive project sessions and the unchanged Pi parent format.
-  Raw plans preserve physical JSONL bytes, including malformed files, and
-  include existing parent transcripts whose headers the parser consults.
-  Dependencies must remain within the primary configured root. Hosted
-  replay uses captured parents and lexical project/skill metadata; it
-  does not read client working directories, skill files, or producer
-  blobs. Coverage: `TestPiRawCaptureFamily`,
+- **Raw capture (2026-11-02):** Reverified against the pinned upstream sources
+  below and synthetic capture/upload/hosted replay fixtures for recursive
+  project sessions and the unchanged Pi parent format. Raw plans preserve
+  physical JSONL bytes, including malformed files, and include existing parent
+  transcripts whose headers the parser consults. Dependencies must remain
+  within the primary configured root. Hosted replay uses captured parents and
+  lexical project/skill metadata; it does not read client working directories,
+  skill files, or producer blobs. Coverage: `TestPiRawCaptureFamily`,
   `TestProviderParserHostedPiFamilyParents`, and
   `TestPiRawSyncCaptureUploadDeriveLifecycle`.
+
 - **Format:** Pi-family JSONL. StepCode distributes the Pi coding-agent harness
   as a product, so it reuses Pi's session file, entry types, and tree
   structure without modification.
