@@ -338,6 +338,7 @@ func TestUploadSessionPrivacyPolicy(t *testing.T) {
 			messages, err := te.db.GetAllMessages(t.Context(), "incoming")
 			require.NoError(t, err)
 			require.NotEmpty(t, messages)
+			assert.Equal(t, len(messages), session.MessageCount)
 			var calls []db.ToolCall
 			for _, message := range messages {
 				calls = append(calls, message.ToolCalls...)

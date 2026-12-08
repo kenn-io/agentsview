@@ -3958,7 +3958,26 @@ func TestSettingsRestartRequired(t *testing.T) {
 		assertStatus(t, w, http.StatusOK)
 		check(false)
 	}
-
+	t.Run("reordered project folders", func(t *testing.T) {
+		root := t.TempDir()
+		first, second := filepath.Join(root, "first"), filepath.Join(root, "second")
+		te := setup(t, func(cfg *config.Config) {
+			cfg.SyncIncludeCwdPrefixes = []string{first, second, first}
+		})
+		body, err := json.Marshal(map[string]any{"sync_include_cwd_prefixes": []string{second, first}})
+		require.NoError(t, err)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/v1/settings", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", "http://127.0.0.1:0")
+		w := httptest.NewRecorder()
+		te.handler.ServeHTTP(w, req)
+		assertStatus(t, w, http.StatusOK)
+		var settings struct {
+			RestartRequired bool `json:"restart_required"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &settings))
+		assert.False(t, settings.RestartRequired)
+	})
 }
 
 func TestSettingsInsightDefaultAgent(t *testing.T) {

@@ -163,7 +163,7 @@ func (s *Server) humaGetSettings(
 		resp.RestartRequired = toolResultImagesValue(s.cfg.ToolResultImages) != toolResultImagesValue(active.ToolResultImages())
 	}
 	resp.RestartRequired = resp.RestartRequired || archiveContentValue(s.cfg.ArchiveContent) != archiveContentValue(s.activeArchiveContent) ||
-		!slices.Equal(s.cfg.SyncIncludeCwdPrefixes, s.activeCwdPrefixes) ||
+		!slices.Equal(slices.Compact(slices.Sorted(slices.Values(s.cfg.SyncIncludeCwdPrefixes))), slices.Compact(slices.Sorted(slices.Values(s.activeCwdPrefixes)))) ||
 		!slices.Equal(slices.Sorted(slices.Values(s.cfg.ResultContentBlockedCategories)), slices.Sorted(slices.Values(s.activeBlockedCategories)))
 	if isLocalhostContext(ctx) {
 		resp.AuthToken = s.cfg.AuthToken

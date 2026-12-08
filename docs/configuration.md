@@ -2712,7 +2712,8 @@ not match `/home/me/oss`. Matching is path-boundary aware (`/home/me/oss` matche
 `/home/me/oss/repo` but not `/home/me/oss-other`), case-sensitive, and uses your
 operating system's path separator (on Linux and macOS, a backslash is an
 ordinary filename character rather than a directory boundary). Use absolute
-paths in the config file; it does not expand `~`. Settings expands `~` when you save a folder.
+paths or `~/` paths in the config file. AgentsView expands `~/` to the home
+directory when it loads the config or saves a folder in Settings.
 
 Keep these details in mind:
 
