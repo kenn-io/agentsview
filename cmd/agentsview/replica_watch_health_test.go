@@ -437,3 +437,62 @@ url = "postgres://archive"
 		})
 	}
 }
+
+func TestReplicaWatchProgressAvoidsStaleFailureAndFalseStall(t *testing.T) {
+	dir := t.TempDir()
+	path := replicaWatchHealthPath(dir, "pg")
+	clock := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
+	now := func() time.Time { return clock }
+	target := storage.ConfiguredReplica{
+		Name:   "hub",
+		Target: storage.ReplicaTarget{URL: "postgres://db.example:5432/av", Schema: "agentsview"},
+	}
+
+	h := newReplicaWatchHealth(dir, "pg", target, 15*time.Minute, now)
+	h.start()
+	h.finish(errors.New("context canceled"))
+
+	// Start a long push 30 minutes later.
+	clock = clock.Add(30 * time.Minute)
+	h.start()
+	// Before any progress arrives, the 30-minute failure streak still reports failing.
+	rec, err := loadReplicaWatchRecord(path)
+	require.NoError(t, err)
+	assert.Contains(t, replicaWatchStall(rec, clock, 10*time.Minute), "pushes have failed since")
+
+	// Once progress arrives, the push is actively advancing even after 25 minutes.
+	clock = clock.Add(25 * time.Minute)
+	h.progress(storage.PushProgress{SessionsDone: 150, SessionsTotal: 50212})
+	rec, err = loadReplicaWatchRecord(path)
+	require.NoError(t, err)
+	assert.Empty(t, replicaWatchStall(rec, clock.Add(time.Minute), 10*time.Minute),
+		"actively progressing push must not false-alarm --max-stale")
+
+	rows := replicaWatchRows(rec, clock.Add(time.Minute))
+	var labels []string
+	var runningVal string
+	for _, r := range rows {
+		labels = append(labels, r.Label)
+		if r.Label == "Watcher push running:" {
+			runningVal = r.Value
+		}
+	}
+	assert.Contains(t, runningVal, "pushing 150/50212 sessions")
+	assert.NotContains(t, labels, "Watcher failing since:",
+		"progressing push must not report Watcher failing since")
+	assert.Contains(t, labels, "Watcher previous error:")
+
+	// If progress then freezes past the limit, stall detection still catches it.
+	assert.Contains(t, replicaWatchStall(rec, clock.Add(15*time.Minute), 10*time.Minute),
+		"has not made progress since")
+
+	// Finishing clears progress state and error streak.
+	clock = clock.Add(time.Minute)
+	h.finish(nil)
+	done, err := loadReplicaWatchRecord(path)
+	require.NoError(t, err)
+	assert.True(t, done.LastProgressAt.IsZero())
+	assert.Empty(t, done.PushPhase)
+	assert.Zero(t, done.SessionsDone)
+	assert.True(t, done.FailingSince.IsZero())
+}
