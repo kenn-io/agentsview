@@ -758,6 +758,8 @@ func TestRawParityColumnCoverage(t *testing.T) {
 		},
 		"friction_findings": {
 			"id": true, "tenant_id": true, "session_id": true, "created_at": true,
+			// Ordinary source pushes carry this derived key; hosted raw projection does not.
+			"error_group_key": true,
 		},
 	}
 

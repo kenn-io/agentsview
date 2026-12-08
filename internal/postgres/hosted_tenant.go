@@ -71,13 +71,15 @@ func EnsureHostedTenant(ctx context.Context, database *sql.DB, schema, tenant st
 		if err = migratePricingLayoutPG(ctx, tx); err != nil {
 			return err
 		}
+		// The raw projection upgrade also migrates shared columns, including
+		// columns on friction tables that older hosted schemas may lack.
+		if err = installHostedFrictionUpgrade(ctx, tx, schema, tenant); err != nil {
+			return err
+		}
 		if err = installRawProjectionUpgrade(ctx, tx, schema, tenant); err != nil {
 			return err
 		}
 		if err = migrateAccountUsageCountersPG(ctx, tx); err != nil {
-			return err
-		}
-		if err = installHostedFrictionUpgrade(ctx, tx, schema, tenant); err != nil {
 			return err
 		}
 		if _, err = tx.ExecContext(ctx, hostedLegacyRevisionDDL); err != nil {

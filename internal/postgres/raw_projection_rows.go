@@ -245,7 +245,8 @@ func (s *RawProjectionStore) refreshStaleRawFriction(
 	); err != nil {
 		return err
 	}
-	return insertPGFrictionFindings(ctx, tx, id, p.Friction.Findings)
+	// Hosted raw writes retain compatibility with pre-group tenant schemas.
+	return insertPGFrictionFindings(ctx, tx, id, p.Friction.Findings, false)
 }
 
 // syncRawDialogue runs under Project's group locks and lease fence. It keeps
@@ -389,7 +390,7 @@ func (s *RawProjectionStore) writePayload(ctx context.Context, tx *sql.Tx, id, g
 			return err
 		}
 	}
-	return insertPGFrictionFindings(ctx, tx, id, p.Friction.Findings)
+	return insertPGFrictionFindings(ctx, tx, id, p.Friction.Findings, false)
 }
 
 func refreshRawSessionAutomation(s db.Session, messages []db.Message, usageOnly bool) bool {
