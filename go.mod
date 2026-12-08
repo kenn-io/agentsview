@@ -45,7 +45,7 @@ require (
 	github.com/thlib/go-timezone-local v0.0.9
 	github.com/tidwall/gjson v1.20.0
 	github.com/yuin/goldmark/v2 v2.1.16
-	go.kenn.io/docbank v0.19.1-0.20261208052206-f0d9df72c08e
+	go.kenn.io/docbank v0.19.1-0.20261208113330-659a83e079be
 	go.kenn.io/kata v0.25.0
 	go.kenn.io/kit v0.66.0
 	go.yaml.in/yaml/v3 v3.0.6
