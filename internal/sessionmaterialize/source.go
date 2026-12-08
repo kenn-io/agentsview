@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/agentsview/internal/ctxio"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/pathutil"
 	"go.kenn.io/agentsview/internal/remotesync"
 )
 
@@ -240,6 +241,30 @@ func storedSource(session *db.Session, host string) (string, error) {
 	return "", sourceReadError(errSourceUnavailable)
 }
 
+// pathMachine returns the machine ingestion attributes a source path to: the
+// longest labeled root containing the path as discovered, compared without
+// resolving symlinks (sync's Engine.configuredMachineForPath), else the local
+// machine. A project linked into another machine's root stays this root's.
+func pathMachine(cfg config.Config, agent parser.AgentType, name string) string {
+	machine := cfg.LocalSessionMachine()
+	key, err := pathutil.LocalComparisonKey(name)
+	if err != nil {
+		return machine
+	}
+	best := ""
+	for root, candidate := range cfg.SourceMachines[agent] {
+		rootKey, err := pathutil.LocalComparisonKey(root)
+		if err != nil || len(rootKey) <= len(best) {
+			continue
+		}
+		if rel, err := filepath.Rel(rootKey, key); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			continue
+		}
+		best, machine = rootKey, candidate
+	}
+	return machine
+}
+
 func isLocalSessionMachine(cfg config.Config, machine string) bool {
 	return machine == "" || machine == "local" || machine == cfg.LocalSessionMachine() || (cfg.LocalMachineName != "" && machine == cfg.LocalMachineName)
 }
@@ -249,30 +274,19 @@ func isLocalSessionMachine(cfg config.Config, machine string) bool {
 // directory reads must stay within.
 func findLocalSource(ctx context.Context, cfg config.Config, session *db.Session, agent parser.AgentType, stored string, match func(string) (bool, error)) (name, boundary string, err error) {
 	localMachine := cfg.LocalSessionMachine()
-	owns := func(root string) bool {
-		machine := rootMachine(cfg, agent, root)
+	owns := func(machine string) bool {
 		return machine == session.Machine || (machine == localMachine && isLocalSessionMachine(cfg, session.Machine))
 	}
 	var roots []string
 	for _, root := range cfg.ResolveDirs(agent) {
-		if !strings.HasPrefix(root, "s3://") && owns(root) {
+		if !strings.HasPrefix(root, "s3://") && owns(rootMachine(cfg, agent, root)) {
 			roots = append(roots, root)
 		}
 	}
-	// Ingestion attributes a file to the most specific configured root that
-	// contains it, so a nested root labeled for another machine keeps its
-	// files out of this session even under a root this machine owns.
+	// A nested root labeled for another machine keeps its files out of this
+	// session even under a root this machine owns, as in ingestion.
 	owned := func(name string) bool {
-		best, bestLen := "", -1
-		for _, root := range cfg.ResolveDirs(agent) {
-			if strings.HasPrefix(root, "s3://") || !within(root, name) {
-				continue
-			}
-			if resolved, err := filepath.EvalSymlinks(root); err == nil && len(resolved) > bestLen {
-				best, bestLen = root, len(resolved)
-			}
-		}
-		return best == "" || owns(best)
+		return owns(pathMachine(cfg, agent, name))
 	}
 	provider, ok := parser.NewProvider(agent, parser.ProviderConfig{Roots: roots, Machine: localMachine, SourceMachines: cfg.SourceMachines[agent]})
 	if !ok {
