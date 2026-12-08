@@ -649,7 +649,8 @@ func (db *DB) searchAttempt(
 	if len(recentIDs) > 0 {
 		bestRowsWhere += ` AND m2.session_id IN (SELECT id FROM recent_page)`
 	}
-	args := append(recentPageArgs, ftsArgs...)
+	args := recentPageArgs
+	args = append(args, ftsArgs...)
 	withSQL := `WITH ` + recentPageCTE + `best_rows AS MATERIALIZED (SELECT session_id, best_rowid, best_ordinal, best_rank
 				FROM (
 					SELECT m2.session_id,
