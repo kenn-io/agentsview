@@ -772,9 +772,12 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (213: observe repository touches for Antigravity CLI tool calls and Codex
 // code-mode exec tool calls. Re-parse Codex and Antigravity CLI sources in
 // place; source and session identities are unchanged.)
+// (214: mark the Antigravity CLI no-tool-call runner nudge as a system row so
+// it no longer counts as a user turn. Re-parse Antigravity CLI sources in
+// place; source and session identities are unchanged.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 213
+	dataVersion                         = 214
 )
 
 const archiveOnlyVersionBase = 1 << 20
