@@ -577,7 +577,7 @@ describe("MessageContent folded harness envelopes", () => {
     expect(fold?.open).toBe(false);
     expect(toggle?.getAttribute("title")).toBe("Expand <t3_code_instructions>");
     expect(toggle?.getAttribute("aria-label")).toBe("t3 code instructions");
-    expect(toggle?.textContent).toContain("<t3_code_instructions>");
+    expect(toggle?.textContent).toContain("<t3_code_instructions ... />");
     expect(document.body.textContent).not.toContain("Harness rules body");
     expect(text(".text-content")).toContain("Please fix the bug");
 
@@ -592,15 +592,16 @@ describe("MessageContent folded harness envelopes", () => {
     expect(document.querySelector(".xml-fold-body")).toBeNull();
   });
 
-  it("never shows the closing tag, and shows the ellipsis only while folded", async () => {
+  it("reads <tag ... /> while folded, and <tag> over the text and </tag> while open", async () => {
     await render(message({ role: "user", content }));
     const fold = document.querySelector<HTMLDetailsElement>("details.xml-fold");
+    const tag = () => fold?.querySelector("summary .tag")?.textContent;
+    expect(tag()).toBe("<t3_code_instructions ... />");
     expect(fold?.textContent).not.toContain("</t3_code_instructions>");
-    expect(fold?.querySelector(".ellipsis")?.textContent).toBe("⋯");
 
     await toggleFold(fold);
-    expect(fold?.textContent).not.toContain("</t3_code_instructions>");
-    expect(fold?.querySelector(".ellipsis")).toBeNull();
+    expect(tag()).toBe("<t3_code_instructions>");
+    expect(text(".xml-fold .closing")).toBe("</t3_code_instructions>");
   });
 
   it("folds the blocks that end a message after the typed request", async () => {
@@ -610,7 +611,11 @@ describe("MessageContent folded harness envelopes", () => {
     const labels = [...document.querySelectorAll("details.xml-fold summary")].map(
       (summary) => summary.querySelector(".tag")?.textContent,
     );
-    expect(labels).toEqual(["<t3_code_instructions>", "<runtime_info>", "<pull_request_linking>"]);
+    expect(labels).toEqual([
+      "<t3_code_instructions ... />",
+      "<runtime_info ... />",
+      "<pull_request_linking ... />",
+    ]);
     expect(text(".text-content")).toContain("Please fix the bug");
     expect(document.body.textContent).not.toContain("links");
   });

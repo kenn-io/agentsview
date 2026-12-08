@@ -835,12 +835,12 @@ the transcript.
 T3 Code writes its own agent instructions into user messages for Antigravity
 CLI, Copilot, Grok, and Muse sessions, wrapped in `<t3_code_instructions>`,
 `<runtime_info>`, and `<pull_request_linking>` elements. These blocks show
-folded, the way VS Code folds an element: a chevron, the opening tag, and `⋯`.
-Click the tag to read the raw text, and click it again to fold it. In-session
-search skips them. Turning off **System boundaries** hides them, and turning off
-**User messages** hides them with the rest of the turn. Only the exact layout
-T3 Code writes folds, so the same tags typed or pasted into a message stay
-ordinary text.
+folded, as `<t3_code_instructions ... />`. Click one to read its raw text
+between its opening and closing tags, and click the opening tag to fold it
+again. In-session search skips them. Turning off **System boundaries** hides
+them, and turning off **User messages** hides them with the rest of the turn.
+Only the exact layout T3 Code writes folds, so the same tags typed or pasted
+into a message stay ordinary text.
 
 All categories are visible by default. To restore them all at once, click **Show
 all** in the menu.
