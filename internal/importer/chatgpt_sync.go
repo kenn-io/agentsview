@@ -296,6 +296,7 @@ func syncChatGPTConversation(ctx context.Context, store db.Store, result parser.
 	if err != nil {
 		return importSkipped, err
 	}
+	result = alignChatGPTLegacyReplies(store, result, archived)
 	keepChatGPTImages(result.Messages, archived)
 	for _, message := range result.Messages {
 		if message.Role == parser.RoleUser && !message.IsSystem && message.Content != "" {

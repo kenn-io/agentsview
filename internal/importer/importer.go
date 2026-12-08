@@ -430,7 +430,6 @@ func upsertChatGPTConversation(
 	sync bool,
 ) (importStatus, error) {
 	s := result.Session
-	msgs := identityMessages(s.ID, result.Messages)
 
 	existing, err := store.GetSession(ctx, s.ID)
 	if err != nil {
@@ -438,7 +437,7 @@ func upsertChatGPTConversation(
 	}
 	if existing == nil {
 		fts.suspend(ctx)
-		err := rewriteSessionMessages(ctx, store, importedSession(s), msgs)
+		err := rewriteSessionMessages(ctx, store, importedSession(s), identityMessages(s.ID, result.Messages))
 		if errors.Is(err, db.ErrSessionExcluded) {
 			return importSkipped, nil
 		}
@@ -464,6 +463,9 @@ func upsertChatGPTConversation(
 	if err != nil {
 		return importNew, fmt.Errorf("loading existing messages: %w", err)
 	}
+	aligned := alignChatGPTLegacyReplies(store, result, archived)
+	s = aligned.Session
+	msgs := identityMessages(s.ID, aligned.Messages)
 	// Compare against the export as it would be stored, not as parsed:
 	// the write path sanitizes and projects rows, so raw parser output
 	// can differ from an unchanged archived copy.
@@ -474,7 +476,8 @@ func upsertChatGPTConversation(
 			len(canonical), len(archived),
 		))
 	}
-	if len(canonical) != len(msgs) {
+	if len(canonical) != len(msgs) ||
+		(len(aligned.Messages) != len(result.Messages) && sourceIdentityChanged(archived, canonical)) {
 		return importNew, refuse(RefusalDiverged, errors.New(
 			"export history diverges from the archived messages",
 		))
@@ -526,6 +529,66 @@ func upsertChatGPTConversation(
 	return importUpdated, nil
 }
 
+// alignChatGPTLegacyReplies restores omitted rows that match the archive.
+// The normal prefix comparison still verifies the resulting history before
+// it can be appended. Usage-only archives have sparse ordinals and only
+// retain the projected metadata.
+func alignChatGPTLegacyReplies(store db.Store, result parser.ParseResult, archived []db.Message) parser.ParseResult {
+	if len(result.ChatGPTOmittedReplies) == 0 || len(archived) == 0 {
+		return result
+	}
+	// Prefer the filtered transcript whenever it already explains the archive.
+	// In usage-only storage, an empty answer can otherwise be mistaken for an
+	// omitted reply with the same timestamp.
+	filtered := storedFormMessages(store, identityMessages(result.Session.ID, result.Messages))
+	if len(filtered) >= len(archived) {
+		if _, ok := compareSyncedPrefix(archived, filtered[:len(archived)], true); ok {
+			return result
+		}
+	}
+	usageOnly := storeArchiveContent(store).UsageOnly()
+	aligned := make([]parser.ParsedMessage, 0, len(result.Messages))
+	copied, saved := 0, 0
+	for i, reply := range result.ChatGPTOmittedReplies {
+		next := reply.Ordinal - i
+		aligned = append(aligned, result.Messages[copied:next]...)
+		copied = next
+		ordinal := len(aligned)
+		for saved < len(archived) && archived[saved].Ordinal < ordinal {
+			saved++
+		}
+		if saved == len(archived) {
+			break
+		}
+		row := archived[saved]
+		reply.Ordinal = ordinal
+		incoming := identityMessages(result.Session.ID, []parser.ParsedMessage{reply})[0]
+		db.SanitizeMessage(&incoming)
+		if usageOnly {
+			_, projected := db.ProjectSessionForStoragePolicy(db.Session{}, []db.Message{incoming}, config.ArchiveContentUsage)
+			if len(projected) == 0 {
+				continue
+			}
+			incoming = projected[0]
+			incoming.PriorContent = ""
+		}
+		if sameTurn(row, incoming) && row.HasThinking == incoming.HasThinking &&
+			row.ThinkingText == "" && !row.HasToolUse && len(row.ToolCalls) == 0 &&
+			row.SourceUUID == "" &&
+			(row.Content == "" && row.ContentLength == 0 || db.CompletesStoredText(row.Content, incoming)) {
+			aligned = append(aligned, reply)
+		}
+	}
+	aligned = append(aligned, result.Messages[copied:]...)
+	for i := range aligned {
+		aligned[i].Ordinal = i
+	}
+	result.Messages = aligned
+	result.Session.MessageCount = len(aligned)
+	result.ChatGPTOmittedReplies = nil
+	return result
+}
+
 func importedSession(s parser.ParsedSession) db.Session {
 	sess := db.Session{
 		ID:               s.ID,
@@ -560,6 +623,7 @@ func identityMessages(
 			HasThinking:      m.HasThinking,
 			HasToolUse:       m.HasToolUse,
 			ContentLength:    m.ContentLength,
+			PriorContent:     m.PriorContent,
 			IsSystem:         m.IsSystem,
 			Model:            m.Model,
 			ToolCalls:        convertToolCalls(sessionID, m.ToolCalls),
@@ -795,7 +859,8 @@ func sameToolCalls(existing, incoming []db.ToolCall) bool {
 // compareSyncedPrefix reports whether the export still starts with the
 // archived messages and which archived rows the export completes: a result
 // that was empty when archived and is filled now, archived text the export
-// extends or whose missing images it restores (db.CompletesText), and with sync a missing model or missing
+// completes or that is an earlier rendering of the same message
+// (db.CompletesStoredText), and with sync a missing model or missing
 // source identities. It compares turn fields, conflicting source IDs (with
 // sync), text and length, and each archived call's name, category, and
 // whether its result is empty.
@@ -810,8 +875,8 @@ func compareSyncedPrefix(
 		if !sameTurn(a, b) || sync && a.SourceUUID != "" && b.SourceUUID != "" && a.SourceUUID != b.SourceUUID {
 			return nil, false
 		}
-		extended := db.CompletesText(a.Content, b.Content)
-		if !extended && (a.Content != b.Content || a.ContentLength != b.ContentLength) {
+		replaceText := db.CompletesStoredText(a.Content, b)
+		if !replaceText && (a.Content != b.Content || a.ContentLength != b.ContentLength) {
 			return nil, false
 		}
 		if len(incoming[i].ToolCalls) < len(existing[i].ToolCalls) {
@@ -827,7 +892,7 @@ func compareSyncedPrefix(
 				fill = true
 			}
 		}
-		if fill || extended || sync && (b.Model != "" && a.Model == "" || missingSourceIdentity(a, b)) {
+		if fill || replaceText || sync && (b.Model != "" && a.Model == "" || missingSourceIdentity(a, b)) {
 			completed = append(completed, i)
 		}
 	}

@@ -616,6 +616,16 @@ func CompletesText(stored, incoming string) bool {
 	return IsTextExtension(stored, incoming) || RestoresImages(stored, incoming)
 }
 
+// CompletesStoredText reports whether incoming completes the stored text of
+// the same message: its text completes the stored text (CompletesText), or
+// it replaces an earlier rendering of the same source message whose text
+// (PriorContent) equals or extends the stored text.
+func CompletesStoredText(stored string, incoming Message) bool {
+	return CompletesText(stored, incoming.Content) ||
+		stored != "" && stored != incoming.Content &&
+			(stored == incoming.PriorContent || IsTextExtension(stored, incoming.PriorContent))
+}
+
 func messagePinIdentityStable(
 	old, incoming Message,
 	oldUUIDCounts, incomingUUIDCounts map[string]int,
