@@ -355,6 +355,9 @@ func installCodex(ctx context.Context, cwd, source, requestedID, thread string, 
 			return Result{}, fmt.Errorf("invalid native Codex destination: %w", err)
 		}
 		dest := filepath.Join(root, filepath.FromSlash(rel))
+		if err := rejectLinkedCodexDateDirs(root, date); err != nil {
+			return Result{}, err
+		}
 		files = append(files, installFile{dest, page.data})
 		paths = append(paths, dest)
 	}
@@ -425,6 +428,28 @@ func installCodex(ctx context.Context, cwd, source, requestedID, thread string, 
 		RequestedID:   requestedID,
 		InstalledPage: path.Base(pages[len(pages)-1].name),
 	}, nil
+}
+
+// rejectLinkedCodexDateDirs refuses an existing year, month, or day folder
+// under root that is not a plain directory. Codex discovery and the
+// duplicate-bytes check skip linked folders, so installing through one would
+// report a thread Codex cannot find. A linked sessions root is followed.
+func rejectLinkedCodexDateDirs(root, date string) error {
+	dir := root
+	for _, part := range strings.Split(date, "/") {
+		dir = filepath.Join(dir, part)
+		info, err := os.Lstat(dir)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() {
+			return fmt.Errorf("invalid native Codex destination: %s is not a plain directory", dir)
+		}
+	}
+	return nil
 }
 
 // codexResumeCommand prints the shell line that resumes the thread in cwd.

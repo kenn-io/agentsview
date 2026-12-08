@@ -1043,3 +1043,42 @@ func TestCodexResumeCommandQuotesPaths(t *testing.T) {
 	assert.Equal(t, "codex resume thread -C '/work dir'", codexResumeCommand("thread", "/work dir", false))
 	assert.Equal(t, "codex resume 'thread' -C 'C:\\work dir'", codexResumeCommand("thread", `C:\work dir`, true))
 }
+
+func TestInstallCodexRejectsLinkedDateDirectories(t *testing.T) {
+	// Codex discovery and the duplicate-bytes check skip linked year, month,
+	// and day directories, so installing through one would report a thread
+	// Codex cannot find. A linked sessions root is still followed.
+	const thread = "11111111-1111-4111-8111-111111111111"
+	name := "rollout-2026-01-02T01-00-00-" + thread + ".jsonl"
+	data := []byte(`{"type":"session_meta","payload":{"id":"` + thread + `"}}` + "\n")
+	pages := []codexPage{{name: name, thread: thread, rollout: thread, data: data}}
+	for _, linked := range []string{"2026", filepath.Join("2026", "01"), filepath.Join("2026", "01", "02")} {
+		t.Run(filepath.ToSlash(linked), func(t *testing.T) {
+			home, outside := t.TempDir(), t.TempDir()
+			t.Setenv("CODEX_HOME", home)
+			link := filepath.Join(home, "sessions", linked)
+			require.NoError(t, os.MkdirAll(filepath.Dir(link), 0o700))
+			if err := os.Symlink(outside, link); err != nil {
+				t.Skipf("symlinks unavailable: %v", err)
+			}
+			_, err := installCodex(t.Context(), t.TempDir(), "fixture", "codex:"+thread, thread, pages)
+			require.ErrorContains(t, err, "invalid native Codex destination")
+			entries, err := os.ReadDir(outside)
+			require.NoError(t, err)
+			assert.Empty(t, entries)
+		})
+	}
+	t.Run("linked sessions root", func(t *testing.T) {
+		home, target := t.TempDir(), t.TempDir()
+		t.Setenv("CODEX_HOME", home)
+		if err := os.Symlink(target, filepath.Join(home, "sessions")); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		result, err := installCodex(t.Context(), t.TempDir(), "fixture", "codex:"+thread, thread, pages)
+		require.NoError(t, err)
+		assert.Equal(t, "installed", result.Status)
+		got, err := os.ReadFile(filepath.Join(target, "2026", "01", "02", name))
+		require.NoError(t, err)
+		assert.Equal(t, data, got)
+	})
+}
