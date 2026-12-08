@@ -573,7 +573,7 @@ describe("MessageContent folded harness envelopes", () => {
     const toggle = fold?.querySelector("summary");
     expect(fold?.open).toBe(false);
     expect(toggle?.getAttribute("title")).toBe("Expand <t3_code_instructions>");
-    expect(toggle?.getAttribute("aria-label")).toBe("Expand <t3_code_instructions>");
+    expect(toggle?.getAttribute("aria-label")).toBe("<t3_code_instructions>");
     expect(toggle?.textContent).toContain("<t3_code_instructions>");
     expect(document.body.textContent).not.toContain("Harness rules body");
     expect(text(".text-content")).toContain("Please fix the bug");
@@ -582,6 +582,7 @@ describe("MessageContent folded harness envelopes", () => {
     expect(fold?.open).toBe(true);
     expect(text(".xml-fold-body")).toBe("Harness rules body");
     expect(toggle?.getAttribute("title")).toBe("Collapse <t3_code_instructions>");
+    expect(toggle?.getAttribute("aria-label")).toBe("<t3_code_instructions>");
 
     await toggleFold(fold);
     expect(fold?.open).toBe(false);

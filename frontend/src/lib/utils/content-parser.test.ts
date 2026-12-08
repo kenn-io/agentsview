@@ -180,8 +180,7 @@ describe("parseContent - folded harness envelopes", () => {
   const request = (body: string) => `<user_request>\n${body}\n</user_request>`;
   const tail =
     "<runtime_info>harness</runtime_info>\n\n<pull_request_linking>\nlinks\n</pull_request_linking>";
-  const muse =
-    "<runtime_info>harness</runtime_info>\n\n<pull_request_linking>\nlinks\n</pull_request_linking>";
+  const muse = tail;
 
   it("folds the leading block and keeps the typed request as text", () => {
     expect(fold(`${instructions}\n\n${request("Fix the flaky test")}`)).toEqual([
@@ -257,6 +256,17 @@ describe("parseContent - folded harness envelopes", () => {
     ["an unlisted tag", "<rules>\nbody\n</rules>"],
   ])("leaves a message that starts with %s unfolded", (_, content) => {
     expect(folds(content)).toEqual([]);
+  });
+
+  it("adds no empty text between or after folds", () => {
+    const pair = "<runtime_info>a</runtime_info> <pull_request_linking>b</pull_request_linking>";
+    expect(fold(`${pair}Hi`).map((segment) => segment.type)).toEqual([
+      "xml-fold",
+      "xml-fold",
+      "text",
+    ]);
+    const onlyFolds = makeMsg({ role: "user", content: `${pair}\n  ` });
+    expect(hasVisibleSegments(onlyFolds, (type) => type === "user")).toBe(false);
   });
 
   it("strips CRLF line breaks around a folded body", () => {

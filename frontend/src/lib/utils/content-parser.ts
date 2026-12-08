@@ -86,7 +86,8 @@ function envelopeRun(text: string, from: number, tags: string[], tail: boolean):
 
 /** Parses the text between folded envelopes on its own, so no marker spans a fold. */
 function segmentsAroundFolds(text: string, folds: Match[], hasToolUse: boolean): ContentSegment[] {
-  const between = (gap: string) => parseContent(gap.replace(/^\s*\n/, ""), hasToolUse);
+  const between = (gap: string) =>
+    gap.trim() ? parseContent(gap.replace(/^\s*\n/, ""), hasToolUse) : [];
   const segments: ContentSegment[] = [];
   let pos = 0;
   for (const fold of folds) {

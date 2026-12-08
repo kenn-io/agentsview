@@ -16,7 +16,7 @@
 
 <!-- Folds like an XML element in a code editor. The body mounts only while
      open, because a long session repeats an 11 KB block on every turn. -->
-<Disclosure variant="bare" bind:open class="xml-fold" summaryAttributes={{ class: "xml-fold-toggle", title: hint, "aria-label": hint }}>
+<Disclosure variant="bare" bind:open class="xml-fold" summaryAttributes={{ class: "xml-fold-toggle", title: hint, "aria-label": `<${tag}>` }}>
   {#snippet summary()}
     <span class="gutter" aria-hidden="true">
       {#if open}
