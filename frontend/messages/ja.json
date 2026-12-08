@@ -3339,7 +3339,7 @@
   "settings_privacy_content_transcripts_hint": "メッセージと推論のテキスト（エージェントがメッセージ内で繰り返したツール出力を含む）と、実行したツールを保存します。構造化されたツールの入力と結果は保存しません。",
   "settings_privacy_content_usage_hint": "トークンとコストのレポートに必要な情報だけを保存します。",
   "settings_privacy_blocked_label": "結果を除外するツール",
-  "settings_privacy_blocked_tool": "スキル、Web、計画",
+  "settings_privacy_blocked_tool": "スキル、Web、計画、一部の MCP ツール",
   "settings_privacy_blocked_other": "その他すべて (ほとんどの MCP ツールを含む)",
   "settings_privacy_blocked_disabled_hint": "この内容設定では構造化されたツール結果を保存しません。",
   "settings_privacy_blocked_full_hint": "除外されるのは構造化されたツール結果のみです。エージェントがそのテキストを繰り返す場合があります。",

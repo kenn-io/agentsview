@@ -3271,7 +3271,7 @@
   "settings_privacy_content_transcripts_hint": "메시지와 추론 텍스트(에이전트가 메시지에서 반복한 도구 출력 포함)와 실행한 도구를 저장합니다. 구조화된 도구 입력과 결과는 저장하지 않습니다.",
   "settings_privacy_content_usage_hint": "토큰 및 비용 보고서에 필요한 정보만 저장합니다.",
   "settings_privacy_blocked_label": "결과를 제외할 도구",
-  "settings_privacy_blocked_tool": "스킬, 웹, 계획",
+  "settings_privacy_blocked_tool": "스킬, 웹, 계획 및 일부 MCP 도구",
   "settings_privacy_blocked_other": "그 외 모두(대부분의 MCP 도구 포함)",
   "settings_privacy_blocked_disabled_hint": "이 내용 설정은 구조화된 도구 결과를 저장하지 않습니다.",
   "settings_privacy_blocked_full_hint": "구조화된 도구 결과만 제외됩니다. 에이전트가 해당 텍스트를 반복할 수 있습니다.",

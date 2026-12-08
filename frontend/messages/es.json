@@ -3416,7 +3416,7 @@
   "settings_privacy_content_transcripts_hint": "Guarda el texto de mensajes y razonamiento, incluida la salida de herramientas que un agente repite en un mensaje, y qué herramientas se usaron. Se omiten las entradas y los resultados estructurados de herramientas.",
   "settings_privacy_content_usage_hint": "Guarda solo lo que necesitan los informes de tokens y costes.",
   "settings_privacy_blocked_label": "Omitir resultados de",
-  "settings_privacy_blocked_tool": "Habilidades, web y planificación",
+  "settings_privacy_blocked_tool": "Habilidades, web, planificación y algunas herramientas MCP",
   "settings_privacy_blocked_other": "Todo lo demás, incluida la mayoría de herramientas MCP",
   "settings_privacy_blocked_disabled_hint": "Este ajuste de contenido no guarda resultados estructurados de herramientas.",
   "settings_privacy_blocked_full_hint": "Solo se excluyen resultados estructurados de herramientas; los agentes pueden repetir su texto.",

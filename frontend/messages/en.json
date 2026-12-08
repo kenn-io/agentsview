@@ -3390,7 +3390,7 @@
   "settings_privacy_content_transcripts_hint": "Stores message and reasoning text, including tool output an agent repeats in a message, and which tools ran. Structured tool inputs and results are left out.",
   "settings_privacy_content_usage_hint": "Stores only what token and cost reports need.",
   "settings_privacy_blocked_label": "Leave out results from",
-  "settings_privacy_blocked_tool": "Skills, web, and planning",
+  "settings_privacy_blocked_tool": "Skills, web, planning, and some MCP tools",
   "settings_privacy_blocked_other": "Everything else, including most MCP tools",
   "settings_privacy_blocked_disabled_hint": "This content setting stores no structured tool results.",
   "settings_privacy_blocked_full_hint": "Only structured tool results are excluded; agents may repeat their text.",

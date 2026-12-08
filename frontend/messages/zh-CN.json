@@ -3265,7 +3265,7 @@
   "settings_privacy_content_transcripts_hint": "存储消息和推理文本（包括智能体在消息中重复的工具输出）以及运行过哪些工具，不存储结构化的工具输入和结果。",
   "settings_privacy_content_usage_hint": "仅存储令牌和费用报告所需的内容。",
   "settings_privacy_blocked_label": "排除以下工具的结果",
-  "settings_privacy_blocked_tool": "技能、网页和规划",
+  "settings_privacy_blocked_tool": "技能、网页、规划和部分 MCP 工具",
   "settings_privacy_blocked_other": "其他所有工具，包括大多数 MCP 工具",
   "settings_privacy_blocked_disabled_hint": "此内容设置不存储结构化的工具结果。",
   "settings_privacy_blocked_full_hint": "仅排除结构化的工具结果；智能体仍可能重复其中的文本。",

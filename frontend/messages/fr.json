@@ -3416,7 +3416,7 @@
   "settings_privacy_content_transcripts_hint": "Conserve le texte des messages et du raisonnement, y compris la sortie d’outil qu’un agent répète dans un message, et les outils utilisés. Les entrées et résultats d’outils structurés sont exclus.",
   "settings_privacy_content_usage_hint": "Conserve uniquement ce dont les rapports de jetons et de coûts ont besoin.",
   "settings_privacy_blocked_label": "Omettre les résultats de",
-  "settings_privacy_blocked_tool": "Compétences, web et planification",
+  "settings_privacy_blocked_tool": "Compétences, web, planification et certains outils MCP",
   "settings_privacy_blocked_other": "Tout le reste, y compris la plupart des outils MCP",
   "settings_privacy_blocked_disabled_hint": "Ce réglage de contenu ne conserve aucun résultat d’outil structuré.",
   "settings_privacy_blocked_full_hint": "Seuls les résultats d’outils structurés sont exclus ; les agents peuvent en répéter le texte.",
