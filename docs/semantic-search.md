@@ -1264,6 +1264,11 @@ documents stay searchable; a later push using an affected generation restores
 its coverage. Changes to document position or other metadata also invalidate
 the affected document.
 
+Generations sharing a PostgreSQL database should use the same `agents` and
+`roles` settings. Different document sets can cause pushes to remove one
+another's documents and search coverage; an affected generation recovers its
+coverage on its next push.
+
 In memory status and search responses, PostgreSQL semantic coverage reports
 `ready` with `counts_unavailable`, omits `embedded` and `missing`, and cannot
 report `partial` because it cannot measure source sessions that have not been

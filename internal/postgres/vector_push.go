@@ -1100,12 +1100,16 @@ func writeVectorPushSession(ctx context.Context, tx *sql.Tx, scope vectorPushSco
 }
 
 func writeSessionVectorsKeeping(ctx context.Context, tx *sql.Tx, scope vectorPushScope, sessionID, aggHash string, docs, covered []storage.VectorPushDoc, loadChunks func(string) ([]storage.VectorPushChunk, error)) (vectorSessionOutcome, error) {
+	genIDs, err := existingChunkGenerationsTx(ctx, tx)
+	if err != nil {
+		return vectorSessionOutcome{}, err
+	}
 	changed, changedKeys, err := hostedDocumentMetadataChanged(ctx, tx, sessionID, append(slices.Clone(docs), covered...))
 	if err != nil {
 		return vectorSessionOutcome{}, err
 	}
 	if len(changedKeys) > 0 {
-		for _, generationID := range scope.genIDs {
+		for _, generationID := range genIDs {
 			if generationID == scope.gen.id {
 				continue
 			}
@@ -1131,13 +1135,18 @@ func writeSessionVectorsKeeping(ctx context.Context, tx *sql.Tx, scope vectorPus
 	if err != nil {
 		return vectorSessionOutcome{}, err
 	}
-	deleted, err := deleteParkedVectorDocs(ctx, tx, sessionID, scope.genIDs)
+	deleted, err := deleteParkedVectorDocs(ctx, tx, sessionID, genIDs)
 	if err != nil {
 		return vectorSessionOutcome{}, err
 	}
 	if deleted > 0 || changed {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM vector_push_state WHERE session_id=$1 AND generation_id<>$2`, sessionID, scope.gen.id); err != nil {
-			return vectorSessionOutcome{}, err
+		for _, generationID := range genIDs {
+			if generationID == scope.gen.id {
+				continue
+			}
+			if _, err := tx.ExecContext(ctx, `DELETE FROM vector_push_state WHERE generation_id=$1 AND session_id=$2`, generationID, sessionID); err != nil {
+				return vectorSessionOutcome{}, err
+			}
 		}
 	}
 	if _, err := tx.ExecContext(ctx, `

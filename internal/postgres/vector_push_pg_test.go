@@ -2660,3 +2660,78 @@ func TestVectorPushChangedDocumentInvalidatesOtherGeneration(t *testing.T) {
 	assert.Equal(t, 1, countRows(t, pg, `SELECT COUNT(*) FROM `+vectorChunkTable(genA)+` WHERE doc_key=$1`, "X#0"))
 	assert.Equal(t, 1, countRows(t, pg, `SELECT COUNT(*) FROM vector_push_state WHERE generation_id=$1 AND session_id=$2`, genA, "X"))
 }
+
+func TestVectorPushRefreshesGenerationsAndUsesStatePrimaryKey(t *testing.T) {
+	t.Parallel()
+	sync, localDB, pg := newVectorPushTestSync(t)
+	ctx := t.Context()
+	seedVectorSession(t, localDB, "X")
+	fake := &fakeVectorSource{
+		gen: storage.VectorGenerationInfo{Fingerprint: "late-a", Model: "m", Dimension: 4}, hasGen: true,
+		hashes: map[string]string{"X": "old"},
+		docs: map[string][]storage.VectorPushDoc{"X": {
+			vdoc("X", "X#0", 0, "old", "old", []float32{1, 0, 0, 0}),
+			vdoc("X", "X#1", 1, "removed", "removed", []float32{0, 1, 0, 0}),
+		}},
+	}
+	sync.vectorSource = fake
+	_, err := sync.Push(ctx, false, nil)
+	require.NoError(t, err)
+	genA, _, ok, err := LookupVectorGeneration(ctx, pg, "late-a")
+	require.NoError(t, err)
+	require.True(t, ok)
+	owner, err := sync.vectorOwnerIdentity(ctx)
+	require.NoError(t, err)
+	scope := vectorPushScope{gen: vectorGeneration{id: genA}, genIDs: []int64{genA}, owner: owner}
+
+	// Generation B appears after A's push has captured its scope.
+	fake.gen.Fingerprint = "late-b"
+	_, err = sync.Push(ctx, false, nil)
+	require.NoError(t, err)
+	genB, _, ok, err := LookupVectorGeneration(ctx, pg, "late-b")
+	require.NoError(t, err)
+	require.True(t, ok)
+	_, err = pg.ExecContext(ctx, `
+CREATE TABLE state_delete_queries (query text NOT NULL);
+CREATE FUNCTION record_state_delete() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  INSERT INTO state_delete_queries VALUES (current_query());
+  RETURN NULL;
+END $$;
+CREATE TRIGGER record_state_delete BEFORE DELETE ON vector_push_state
+FOR EACH STATEMENT EXECUTE FUNCTION record_state_delete()`)
+	require.NoError(t, err)
+	fake.hashes["X"] = "new"
+	fake.docs["X"] = []storage.VectorPushDoc{vdoc("X", "X#0", 0, "new", "new", []float32{1, 0, 0, 0})}
+	_, err = sync.pushVectorSession(ctx, &scope, &fakeVectorExport{source: fake}, "X", "new")
+	require.NoError(t, err)
+	assert.Equal(t, 0, countRows(t, pg, `SELECT count(*) FROM `+vectorChunkTable(genB)+` WHERE doc_key IN ('X#0','X#1')`))
+	assert.Equal(t, 0, countRows(t, pg, `SELECT count(*) FROM vector_push_state WHERE generation_id=$1 AND session_id='X'`, genB))
+	assert.Equal(t, 1, countRows(t, pg, `SELECT count(*) FROM state_delete_queries WHERE query ~* 'generation_id\s*=\s*\$1\s+AND\s+session_id\s*=\s*\$2'`))
+	assert.Equal(t, 1, countRows(t, pg, `SELECT count(*) FROM state_delete_queries`))
+}
+
+func TestVectorPushAppendPreservesOtherGenerationState(t *testing.T) {
+	t.Parallel()
+	sync, localDB, pg := newVectorPushTestSync(t)
+	ctx := t.Context()
+	seedVectorSession(t, localDB, "X")
+	fake := &fakeVectorSource{
+		gen: storage.VectorGenerationInfo{Fingerprint: "append-a", Model: "m", Dimension: 4}, hasGen: true,
+		hashes: map[string]string{"X": "old"},
+		docs:   map[string][]storage.VectorPushDoc{"X": {vdoc("X", "X#0", 0, "first", "first", []float32{1, 0, 0, 0})}},
+	}
+	sync.vectorSource = fake
+	_, err := sync.Push(ctx, false, nil)
+	require.NoError(t, err)
+	genA, _, ok, err := LookupVectorGeneration(ctx, pg, "append-a")
+	require.NoError(t, err)
+	require.True(t, ok)
+	fake.gen.Fingerprint = "append-b"
+	fake.hashes["X"] = "new"
+	fake.docs["X"] = append(fake.docs["X"], vdoc("X", "X#1", 1, "second", "second", []float32{0, 1, 0, 0}))
+	_, err = sync.Push(ctx, false, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 1, countRows(t, pg, `SELECT count(*) FROM vector_push_state WHERE generation_id=$1 AND session_id='X'`, genA))
+	assert.Equal(t, 1, countRows(t, pg, `SELECT count(*) FROM `+vectorChunkTable(genA)+` WHERE doc_key='X#0'`))
+}

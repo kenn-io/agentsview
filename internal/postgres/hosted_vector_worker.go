@@ -259,33 +259,33 @@ func hostedDocumentMetadataChanged(ctx context.Context, tx *sql.Tx, sessionID st
 	for _, doc := range docs {
 		desired[doc.DocKey] = doc
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT doc_key,session_id,source_uuid,ordinal,ordinal_end,subordinate,offsets,content,content_hash FROM vector_documents WHERE session_id=$1 AND ordinal>=0`, sessionID)
+	rows, err := tx.QueryContext(ctx, `SELECT doc_key,session_id,source_uuid,ordinal,ordinal_end,subordinate,offsets,content_hash FROM vector_documents WHERE session_id=$1 AND ordinal>=0`, sessionID)
 	if err != nil {
 		return false, nil, err
 	}
 	defer func() { _ = rows.Close() }()
 	var changedKeys []string
+	removed := false
 	for rows.Next() {
 		var existing storage.VectorPushDoc
-		if err := rows.Scan(&existing.DocKey, &existing.SessionID, &existing.SourceUUID, &existing.Ordinal, &existing.OrdinalEnd, &existing.Subordinate, &existing.OffsetsJSON, &existing.Content, &existing.ContentHash); err != nil {
+		if err := rows.Scan(&existing.DocKey, &existing.SessionID, &existing.SourceUUID, &existing.Ordinal, &existing.OrdinalEnd, &existing.Subordinate, &existing.OffsetsJSON, &existing.ContentHash); err != nil {
 			return false, nil, err
 		}
 		doc, ok := desired[existing.DocKey]
 		if !ok {
-			changedKeys = append(changedKeys, existing.DocKey)
+			removed = true
 			continue
 		}
-		delete(desired, existing.DocKey)
 		offsets := doc.OffsetsJSON
 		if offsets == "" {
 			offsets = "[]"
 		}
-		if existing.SessionID != doc.SessionID || existing.SourceUUID != sanitizePG(doc.SourceUUID) || existing.Ordinal != doc.Ordinal || existing.OrdinalEnd != doc.OrdinalEnd || existing.Subordinate != doc.Subordinate || existing.OffsetsJSON != sanitizePG(offsets) || existing.Content != sanitizePG(doc.Content) || existing.ContentHash != doc.ContentHash {
+		if existing.SessionID != doc.SessionID || existing.SourceUUID != sanitizePG(doc.SourceUUID) || existing.Ordinal != doc.Ordinal || existing.OrdinalEnd != doc.OrdinalEnd || existing.Subordinate != doc.Subordinate || existing.OffsetsJSON != sanitizePG(offsets) || existing.ContentHash != doc.ContentHash {
 			changedKeys = append(changedKeys, existing.DocKey)
 		}
 	}
 	if err := rows.Err(); err != nil {
 		return false, nil, err
 	}
-	return len(changedKeys) > 0 || len(desired) > 0, changedKeys, nil
+	return removed || len(changedKeys) > 0, changedKeys, nil
 }
