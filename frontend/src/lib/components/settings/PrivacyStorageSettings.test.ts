@@ -155,7 +155,7 @@ describe("PrivacyStorageSettings", () => {
   });
 
   it("shows a lowercase saved category as its one control and saves normalized names", async () => {
-    setSaved({ result_content_blocked_categories: ["read", "MCP", "mcp_custom"] });
+    setSaved({ result_content_blocked_categories: ["read", "mcp", "mcp_custom"] });
     settingsService.putApiV1Settings.mockResolvedValue(
       response({ ...DEFAULTS, result_content_blocked_categories: ["MCP", "Mcp_custom"] }, true),
     );

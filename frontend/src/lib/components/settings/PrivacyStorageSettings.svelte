@@ -48,13 +48,11 @@
   const CONTENT_RANK: Record<ArchiveContentPolicy, number> = { full: 2, transcripts: 1, usage: 0 };
 
   /**
-   * The names ingest.BlockedCategorySet matches: a known category as written,
-   * so "MCP" stays MCP, and anything else title-cased, so "read" blocks Read.
+   * Match known categories without regard to case; title-case other names.
    */
   function normalizeCategory(value: string): string {
     const v = value.trim();
-    if (CATEGORIES.some((c) => c.value === v)) return v;
-    return v.slice(0, 1).toUpperCase() + v.slice(1).toLowerCase();
+    return CATEGORIES.find((c) => c.value.toLowerCase() === v.toLowerCase())?.value ?? v.slice(0, 1).toUpperCase() + v.slice(1).toLowerCase();
   }
 
   const saved: Draft = $derived({
