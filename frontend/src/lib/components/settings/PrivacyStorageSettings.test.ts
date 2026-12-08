@@ -112,7 +112,9 @@ describe("PrivacyStorageSettings", () => {
       "Full Resync restores content only in sessions it reads again from source files.",
     );
     await fireEvent.click(getByRole("checkbox", { name: "Bash" }));
-    expect(pendingText(container)).toContain("Stored results stay until Full Resync");
+    expect(pendingText(container)).toContain(
+      "Stored results stay until a sync rewrites the session, which an ordinary sync can do. Full Resync removes them only from sessions it reads again.",
+    );
     expect(pendingText(container)).toContain(
       "Sessions it only copies, such as ones outside your chosen folders or with missing source files, keep them.",
     );
@@ -152,7 +154,16 @@ describe("PrivacyStorageSettings", () => {
     await fireEvent.click(getByRole("radio", { name: "Transcripts" }));
     expect(container.textContent).not.toContain(hint);
     expect((getByRole("checkbox", { name: "Bash" }) as HTMLInputElement).disabled).toBe(true);
-    expect(container.textContent).toContain("This content setting stores no tool results.");
+    expect(container.textContent).toContain("including tool output an agent repeats in a message");
+    expect(container.textContent).toContain("Structured tool inputs and results are left out.");
+    expect(container.textContent).toContain(
+      "This content setting stores no structured tool results.",
+    );
+
+    await fireEvent.click(getByRole("radio", { name: "Usage only" }));
+    expect(container.textContent).toContain(
+      "This content setting stores no structured tool results.",
+    );
   });
 
   it("explains changes to folders", async () => {
