@@ -118,8 +118,10 @@ type ContextPressureResult struct {
 	PressureMax     *float64 // nil when data unavailable
 }
 
-// contextWindowSizes maps model name prefixes to their context
-// window sizes in tokens.
+// contextWindowSizes maps model name prefixes to the maximum input
+// tokens the model accepts, which is what context pressure divides by.
+// Values follow max_input_tokens in LiteLLM's
+// model_prices_and_context_window.json.
 var contextWindowSizes = map[string]int{
 	"claude-opus-5":     1_000_000,
 	"claude-opus-4-8":   1_000_000,
@@ -133,15 +135,15 @@ var contextWindowSizes = map[string]int{
 	"claude-3-5-sonnet": 200_000,
 	"claude-3-opus":     200_000,
 	"claude-3-haiku":    200_000,
-	"gpt-6":             1_050_000,
-	"gpt-5.6":           1_050_000,
-	"gpt-5.5":           1_000_000,
-	"gpt-5.4-mini":      400_000,
-	"gpt-5.4-nano":      400_000,
+	"gpt-6":             922_000,
+	"gpt-5.6":           922_000,
+	"gpt-5.5":           1_050_000,
+	"gpt-5.4-mini":      272_000,
+	"gpt-5.4-nano":      272_000,
 	"gpt-5.4":           1_050_000,
-	"gpt-5.3-codex":     400_000,
+	"gpt-5.3-codex":     272_000,
 	"gpt-5.3":           128_000,
-	"gpt-5":             400_000,
+	"gpt-5":             272_000,
 	"gpt-4o-mini":       128_000,
 	"gpt-4o":            128_000,
 	"gpt-4-turbo":       128_000,

@@ -312,11 +312,9 @@ func (m *incrementalSignalMaintainer) MaintainTx(
 	// When the session has explicit compact boundaries the full compute
 	// derives the compaction count from the boundary count and ignores
 	// token-drop compactions; the fold must match by not adding the
-	// token-drop delta on top. Agents without conversation context
-	// (Direct API) likewise ignore heuristic token-drop deltas.
+	// token-drop delta on top.
 	compactionCount := sess.CompactionCount
-	if !nextState.HasExplicitBoundaries &&
-		parser.AgentType(sess.Agent).HasConversationContext() {
+	if !nextState.HasExplicitBoundaries {
 		compactionCount += compactionDelta
 	}
 	midTaskCount := sess.MidTaskCompactionCount +

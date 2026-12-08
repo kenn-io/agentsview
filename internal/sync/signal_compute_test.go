@@ -376,7 +376,7 @@ func TestComputeSignalsFromMessages_DirectAPISkipsTokenDropCompactions(t *testin
 		{Ordinal: 4, Role: "assistant", Model: "gpt-6-luna", HasContextTokens: true, ContextTokens: 15_000},
 	}
 	directAPI := computeSignalsFromMessages(
-		db.Session{ID: "direct-api:batch", Agent: string(parser.AgentDirectAPI), MessageCount: len(msgs), PeakContextTokens: 105_000},
+		db.Session{ID: "direct-api:batch", Agent: string(parser.AgentDirectAPI), MessageCount: len(msgs), PeakContextTokens: 92_200},
 		msgs,
 	)
 	assert.Zero(t, directAPI.CompactionCount)
@@ -384,7 +384,7 @@ func TestComputeSignalsFromMessages_DirectAPISkipsTokenDropCompactions(t *testin
 	assert.InDelta(t, 0.1, *directAPI.ContextPressureMax, 1e-9)
 
 	interactive := computeSignalsFromMessages(
-		db.Session{ID: "pi:interactive", Agent: string(parser.AgentPi), MessageCount: len(msgs), PeakContextTokens: 105_000},
+		db.Session{ID: "pi:interactive", Agent: string(parser.AgentPi), MessageCount: len(msgs), PeakContextTokens: 92_200},
 		msgs,
 	)
 	assert.Equal(t, 2, interactive.CompactionCount)
