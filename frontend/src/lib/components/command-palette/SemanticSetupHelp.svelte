@@ -1,11 +1,10 @@
 <script lang="ts">
   import { resolvedBuildIds, resolvedBuildKey } from "./semanticSetupRetries.js";
   import { onMount } from "svelte";
-  import { Button, CopyButton, overlayScrollbars, Spinner } from "@kenn-io/kit-ui";
+  import { Button, CodeBlock, CopyCommand, Spinner } from "@kenn-io/kit-ui";
   import { getLocale, m } from "../../i18n/index.js";
   import { EmbeddingsService, type VectorBuildStatus } from "../../api/generated/index.js";
   import { ApiError, isAbortError } from "../../api/runtime.js";
-  import { copyToClipboard } from "../../utils/clipboard.js";
   import SearchByMeaningControl from "../shared/SearchByMeaningControl.svelte";
 
   let setupStatus = $state<VectorBuildStatus | null>(null);
@@ -69,18 +68,12 @@ enabled = true`;
 
   let timer: ReturnType<typeof setTimeout> | null = null;
   let disposed = false;
-  let copiedConfig = $state(false);
-  let copiedCommand = $state(false);
-  let configSnippetEl = $state<HTMLDivElement>();
-  let commandSnippetEl = $state<HTMLDivElement>();
-  let copyTimer: ReturnType<typeof setTimeout> | null = null;
 
   onMount(() => {
     void probe();
     return () => {
       disposed = true;
       if (timer !== null) clearTimeout(timer);
-      if (copyTimer !== null) clearTimeout(copyTimer);
     };
   });
 
@@ -182,17 +175,7 @@ enabled = true`;
     }
   }
 
-  async function copy(text: string, which: "config" | "command"): Promise<void> {
-    const ok = await copyToClipboard(text);
-    if (!ok || disposed) return;
-    if (copyTimer !== null) clearTimeout(copyTimer);
-    copiedConfig = which === "config";
-    copiedCommand = which === "command";
-    copyTimer = setTimeout(() => {
-      copiedConfig = false;
-      copiedCommand = false;
-    }, 1500);
-  }
+
 </script>
 
 <div class="semantic-setup" role="alert">
@@ -206,31 +189,20 @@ enabled = true`;
   {:else if phase === "unconfigured" && !setupStatus?.setup}
     <strong>{m.command_palette_semantic_setup_title()}</strong>
     <span class="setup-text">{m.command_palette_semantic_setup_config_step()}</span>
-    <div class="setup-snippet" bind:this={configSnippetEl}>
-      <CopyButton
-        class="setup-copy"
-        copied={copiedConfig}
-        ariaLabel={m.command_palette_semantic_copy_config()}
-        copiedAriaLabel={m.command_palette_semantic_copied()}
-        title={m.command_palette_semantic_copy_config()}
-        copiedTitle={m.command_palette_semantic_copied()}
-        onclick={() => void copy(CONFIG_SNIPPET, "config")}
-      />
-      <pre {@attach overlayScrollbars({ axis: "x", host: configSnippetEl })}>{CONFIG_SNIPPET}</pre>
-    </div>
+    <CodeBlock
+      code={CONFIG_SNIPPET}
+      wrapToggle={false}
+      copyLabel={m.command_palette_semantic_copy_config()}
+      copiedLabel={m.command_palette_semantic_copied()}
+    />
     <span class="setup-text">{m.command_palette_semantic_setup_build_step()}</span>
-    <div class="setup-snippet" bind:this={commandSnippetEl}>
-      <CopyButton
-        class="setup-copy"
-        copied={copiedCommand}
-        ariaLabel={m.command_palette_semantic_copy_command()}
-        copiedAriaLabel={m.command_palette_semantic_copied()}
-        title={m.command_palette_semantic_copy_command()}
-        copiedTitle={m.command_palette_semantic_copied()}
-        onclick={() => void copy(BUILD_COMMAND, "command")}
-      />
-      <pre {@attach overlayScrollbars({ axis: "x", host: commandSnippetEl })}>{BUILD_COMMAND}</pre>
-    </div>
+    <CopyCommand
+      command={BUILD_COMMAND}
+      width="fill"
+      ariaLabel={m.command_palette_semantic_copy_command()}
+      copiedLabel={m.command_palette_semantic_copied()}
+      failedLabel={m.command_palette_semantic_copy_failed()}
+    />
     <span class="setup-text">
       {m.command_palette_semantic_setup_local()}
       <a href="https://agentsview.io/docs/semantic-search/#named-embeddings-servers" target="_blank" rel="noreferrer">{m.command_palette_semantic_setup_local_link()}</a>
@@ -317,34 +289,6 @@ enabled = true`;
 
   .setup-row.centered {
     justify-content: center;
-  }
-
-  .setup-snippet {
-    position: relative;
-    background: var(--code-bg);
-    border-radius: var(--radius-md);
-    overflow: hidden;
-  }
-
-  .setup-snippet pre {
-    margin: 0;
-    padding: 8px 12px;
-    font-family: var(--font-mono);
-    font-size: 11px;
-    line-height: 1.5;
-    color: var(--code-text);
-    overflow-x: auto;
-  }
-
-  :global(.setup-copy.kit-copy-btn) {
-    position: absolute;
-    top: 4px;
-    right: 4px;
-    z-index: 1;
-  }
-
-  .setup-snippet:hover :global(.setup-copy.kit-copy-btn) {
-    opacity: 1;
   }
 
   .setup-action {

@@ -171,6 +171,7 @@
   "command_palette_semantic_copy_config": "Copy config snippet",
   "command_palette_semantic_copy_command": "Copy command",
   "command_palette_semantic_copied": "Copied!",
+  "command_palette_semantic_copy_failed": "Couldn't copy. Select the command and copy it.",
   "command_palette_semantic_disabled_title": "Semantic search is disabled",
   "command_palette_semantic_ready_title": "Semantic index not built yet",
   "command_palette_semantic_ready_intro": "Semantic search is configured, but the embeddings index hasn't been built for this archive.",

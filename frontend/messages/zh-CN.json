@@ -168,6 +168,7 @@
   "command_palette_semantic_copy_config": "复制配置片段",
   "command_palette_semantic_copy_command": "复制命令",
   "command_palette_semantic_copied": "已复制！",
+  "command_palette_semantic_copy_failed": "无法复制。请选中命令并复制。",
   "command_palette_semantic_disabled_title": "语义搜索已禁用",
   "command_palette_semantic_ready_title": "语义索引尚未构建",
   "command_palette_semantic_ready_intro": "语义搜索已配置，但尚未为此归档构建嵌入索引。",

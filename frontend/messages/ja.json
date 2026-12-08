@@ -171,6 +171,7 @@
   "command_palette_semantic_copy_config": "設定スニペットをコピーする",
   "command_palette_semantic_copy_command": "コピーコマンド",
   "command_palette_semantic_copied": "コピーしました！",
+  "command_palette_semantic_copy_failed": "コピーできませんでした。コマンドを選択してコピーしてください。",
   "command_palette_semantic_disabled_title": "セマンティック検索が無効になっています",
   "command_palette_semantic_ready_title": "セマンティックインデックスはまだ構築されていません",
   "command_palette_semantic_ready_intro": "セマンティック検索は設定されていますが、このアーカイブには埋め込みインデックスが構築されていません。",

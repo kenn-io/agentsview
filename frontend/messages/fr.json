@@ -171,6 +171,7 @@
   "command_palette_semantic_copy_config": "Copier l'extrait de configuration",
   "command_palette_semantic_copy_command": "Copier la commande",
   "command_palette_semantic_copied": "Copié !",
+  "command_palette_semantic_copy_failed": "Copie impossible. Sélectionnez la commande et copiez-la.",
   "command_palette_semantic_disabled_title": "La recherche sémantique est désactivée",
   "command_palette_semantic_ready_title": "Index sémantique pas encore construit",
   "command_palette_semantic_ready_intro": "La recherche sémantique est configurée, mais l'index d'embeddings n'a pas encore été construit pour cette archive.",

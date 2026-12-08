@@ -410,8 +410,12 @@ github.com/yusufpapurcu/wmi v1.2.4 h1:zFUKzehAFReQwLys1b/iSMl+JQGSCSjtVqQn9bBrPo
 github.com/yusufpapurcu/wmi v1.2.4/go.mod h1:SBZ9tNy3G9/m5Oi98Zks0QjeHVDvuK0qfxQmPyzfmi0=
 go.kenn.io/docbank v0.19.1-0.20261204044412-1b0baf995f01 h1:45G0sXlZN3WCfbGtsOruBdstK+yqzY7NmWqACmAHJes=
 go.kenn.io/docbank v0.19.1-0.20261204044412-1b0baf995f01/go.mod h1:iIZ5LQ1tWk7QpWHakIBW2RSHAybZK4fM67DvGLfYXCE=
+go.kenn.io/docbank v0.19.1-0.20261208010549-d3d5fa2fba17 h1:BWMTHNr86p0GAXLBmI3ohCSg4Pn5K31aMcdgLbyikoA=
+go.kenn.io/docbank v0.19.1-0.20261208010549-d3d5fa2fba17/go.mod h1:nL4eruPqvTOsE2bVvdCr1HeA9jnw1Qz+PC6qzy5slfU=
 go.kenn.io/kata v0.24.0 h1:tWLZeGWFRtOCg5dUlffT68kbSD60YBE25WO/WTPSRKU=
 go.kenn.io/kata v0.24.0/go.mod h1:nHuuNQ5S+JF0TJCvJaaT2YTt67khDfHFNrBaGXHUudA=
+go.kenn.io/kata v0.25.0 h1:fEkvsTNiK6dhzvGtESIc5LrUA7MuLgflvGSL4xekSSo=
+go.kenn.io/kata v0.25.0/go.mod h1:u6iXdIN2DIylNj7g/3kXwLzcK6CCVA2NlzdhY5C+Y8k=
 go.kenn.io/kit v0.66.0 h1:QPEtZWDQtZh3FXWP9JKoX1ddMZHWvFprbUZCNuvpfNA=
 go.kenn.io/kit v0.66.0/go.mod h1:waRL8saJaaP26jtXIxR7r8thdC19x7Sku3pPuZqiAn8=
 go.mongodb.org/mongo-driver/v2 v2.10.0 h1:BYJLuVSu3/xDvToG+VQyoTPS+jxq9tuQDf+1nAlFKSE=

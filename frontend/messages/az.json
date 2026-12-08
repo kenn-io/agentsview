@@ -173,6 +173,7 @@
   "command_palette_semantic_copy_config": "Konfiqurasiya parçasını kopyala",
   "command_palette_semantic_copy_command": "Əmri kopyala",
   "command_palette_semantic_copied": "Kopyalandı!",
+  "command_palette_semantic_copy_failed": "Kopyalamaq mümkün olmadı. Əmri seçin və kopyalayın.",
   "command_palette_semantic_disabled_title": "Semantik axtarış deaktivdir",
   "command_palette_semantic_ready_title": "Semantik indeks hələ qurulmayıb",
   "command_palette_semantic_ready_intro": "Semantik axtarış konfiqurasiya edilib, lakin bu arxiv üçün semantik vektorlar indeksi qurulmayıb.",
