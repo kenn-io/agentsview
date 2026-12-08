@@ -507,7 +507,9 @@ func (s kiroSourceSet) setSourceMTime(source *SourceRef) {
 }
 
 func (s kiroSourceSet) DiscoverEach(ctx context.Context, yield func(SourceRef) error) error {
-	var firstErr error
+	// Join every root failure so a permission denial, which sync degrades
+	// to a warning, cannot hide a later non-permission failure.
+	var discoveryErr error
 	for _, root := range s.roots {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -519,9 +521,7 @@ func (s kiroSourceSet) DiscoverEach(ctx context.Context, yield func(SourceRef) e
 		if dbPath != "" {
 			store, err := OpenKiroSQLiteStore(dbPath)
 			if err != nil {
-				if firstErr == nil {
-					firstErr = err
-				}
+				discoveryErr = errors.Join(discoveryErr, err)
 				continue
 			}
 			err = store.ForEachSessionMeta(ctx, func(meta KiroSQLiteSessionMeta) error {
@@ -534,32 +534,24 @@ func (s kiroSourceSet) DiscoverEach(ctx context.Context, yield func(SourceRef) e
 			})
 			closeErr := store.Close()
 			if err != nil {
-				if firstErr == nil {
-					firstErr = err
-				}
+				discoveryErr = errors.Join(discoveryErr, err)
 				continue
 			}
 			if closeErr != nil {
-				if firstErr == nil {
-					firstErr = closeErr
-				}
+				discoveryErr = errors.Join(discoveryErr, closeErr)
 				continue
 			}
 		}
 		if err := s.discoverLegacyJSONLEach(ctx, root, yield); err != nil {
-			if firstErr == nil {
-				firstErr = err
-			}
+			discoveryErr = errors.Join(discoveryErr, err)
 			continue
 		}
 		if err := s.discoverCurrentJSONLEach(ctx, root, yield); err != nil {
-			if firstErr == nil {
-				firstErr = err
-			}
+			discoveryErr = errors.Join(discoveryErr, err)
 			continue
 		}
 	}
-	return firstErr
+	return discoveryErr
 }
 
 func (s kiroSourceSet) WatchPlan(context.Context) (WatchPlan, error) {

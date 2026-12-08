@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -1254,4 +1255,31 @@ func TestKiroProviderIgnoresBareShmSibling(t *testing.T) {
 	after, err := provider.Fingerprint(t.Context(), sources[0])
 	require.NoError(t, err)
 	assert.Equal(t, before.MTimeNS, after.MTimeNS)
+}
+
+// TestKiroProviderDiscoveryKeepsLaterFailureAfterPermissionDenial covers a
+// permission-denied first root followed by a malformed database in a second
+// root: sync degrades permission-only errors to warnings, so the later
+// failure must survive in the returned error instead of being dropped.
+func TestKiroProviderDiscoveryKeepsLaterFailureAfterPermissionDenial(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("POSIX chmod 0000 permission test requires non-root Unix")
+	}
+	deniedRoot := t.TempDir()
+	deniedDB := filepath.Join(deniedRoot, kiroSQLiteDBName)
+	writeSourceFile(t, deniedDB, "unreadable")
+	require.NoError(t, os.Chmod(deniedDB, 0o000))
+	t.Cleanup(func() { _ = os.Chmod(deniedDB, 0o600) })
+	corruptRoot := t.TempDir()
+	writeSourceFile(t, filepath.Join(corruptRoot, kiroSQLiteDBName), "not a sqlite database")
+	provider, ok := NewProvider(AgentKiro, ProviderConfig{Roots: []string{deniedRoot, corruptRoot}})
+	require.True(t, ok)
+
+	err := provider.(interface {
+		DiscoverEach(context.Context, func(SourceRef) error) error
+	}).DiscoverEach(t.Context(), func(SourceRef) error { return nil })
+	require.Error(t, err)
+	_, permErr, otherErr := SplitDiscoveryPermissionErrors(err)
+	require.Error(t, permErr)
+	require.Error(t, otherErr, "malformed database in a later root must not be hidden behind the permission error")
 }
