@@ -1526,6 +1526,28 @@ func TestAntigravityCLIBrainTranscriptAndFailClosed(t *testing.T) {
 			assert.Equal(t, res.Messages[1].Ordinal, *res.UsageEvents[0].MessageOrdinal)
 		})
 	}
+
+	t.Run("pb with metadata-only sidecar resolves ordinal from brain transcript", func(t *testing.T) {
+		f := antigravityCLIBrainFixture{
+			pb:      true,
+			sidecar: `{"trajectoryId":"t","cascadeId":"` + id + `","steps":[],"generatorMetadata":[{"stepIndices":[1,2],"chatModel":{"model":"test-gemini-3.5","chatStartMetadata":{"createdAt":"2026-10-19T10:00:05Z"},"usage":{"inputTokens":"900","outputTokens":"45"}}}]}`,
+			transcript: `{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","created_at":"2026-10-19T10:00:00Z","content":"Edit lib"}` + "\n" +
+				`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","created_at":"2026-10-19T10:00:05Z","content":"Done."}` + "\n",
+		}
+		pbPath := f.write(t, id)
+		root := filepath.Dir(filepath.Dir(pbPath))
+		provider, _ := NewProvider(AgentAntigravityCLI, ProviderConfig{Roots: []string{root}, Machine: "devbox"})
+		source, ok, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: id})
+		require.NoError(t, err)
+		require.True(t, ok)
+		outcome, err := provider.Parse(t.Context(), ParseRequest{Source: source})
+		require.NoError(t, err)
+		res := outcome.Results[0].Result
+		require.Len(t, res.Messages, 2)
+		require.Len(t, res.UsageEvents, 1)
+		require.NotNil(t, res.UsageEvents[0].MessageOrdinal)
+		assert.Equal(t, res.Messages[1].Ordinal, *res.UsageEvents[0].MessageOrdinal)
+	})
 }
 
 // antigravityCLIBrainFixture describes one CLI conversation. A nil setupDB
