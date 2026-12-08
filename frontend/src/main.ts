@@ -21,4 +21,13 @@ if (!target) {
 installPerfFetchInstrumentation();
 initI18n();
 
+const hostThemeChoice = (
+  globalThis as typeof globalThis & {
+    __KIT_UI_HOST_THEME_CHOICE__?: { subscribe?: unknown };
+  }
+).__KIT_UI_HOST_THEME_CHOICE__;
+if (typeof hostThemeChoice?.subscribe === "function") {
+  document.documentElement.setAttribute("data-kit-host", "");
+}
+
 mount(App, { target });
