@@ -707,13 +707,32 @@ func (db *DB) substringCandidates(
 			if !hasSource(f, branch.source) {
 				continue
 			}
-			n, err := materializeSubstringCandidates(ctx, tx, branch.field.index, branch.temp, query, limit)
+			initialLimit := min(limit, int64(1024))
+			n, err := materializeSubstringCandidates(ctx, tx, branch.field.index, branch.temp, query, initialLimit)
 			if err != nil {
 				return out, err
 			}
 			if n == 0 {
 				branch.filter.empty = true
 				continue
+			}
+			if n > initialLimit && initialLimit < limit {
+				var rows int64
+				args := append(append([]any(nil), scopeArgs...), limit*substringIndexMaxShare)
+				if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM (SELECT 1 FROM `+branch.field.source+` WHERE `+scope+` LIMIT ?)`, args...).Scan(&rows); err != nil {
+					return out, fmt.Errorf("sizing tool substring scope: %w", err)
+				}
+				branchLimit := min(limit, rows/substringIndexMaxShare)
+				if n > branchLimit {
+					continue
+				}
+				n, err = materializeSubstringCandidates(ctx, tx, branch.field.index, branch.temp, query, branchLimit)
+				if err != nil {
+					return out, err
+				}
+				if n > branchLimit && branchLimit < limit {
+					continue
+				}
 			}
 			selective, err := db.toolSubstringIndexSelective(ctx, tx, branch.field, query, scope, scopeArgs, n, limit)
 			if err != nil {
