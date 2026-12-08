@@ -1708,7 +1708,7 @@ func TestExportLocalityCLI(t *testing.T) {
 }
 
 func TestWriteExportSessionNDJSONRowsParallelOrder(t *testing.T) {
-	const count = 1250
+	const count = 2400
 	rows := make([]db.SessionSummaryRow, count)
 	for i := range rows {
 		rows[i] = db.SessionSummaryRow{
@@ -1718,10 +1718,17 @@ func TestWriteExportSessionNDJSONRowsParallelOrder(t *testing.T) {
 			MessageCount:       i + 1,
 		}
 	}
+	pages := []db.SessionExportResult{
+		{Rows: rows[0:500]},
+		{Rows: rows[500:1000]},
+		{Rows: rows[1000:1600]},
+		{Rows: rows[1600:2100]},
+		{Rows: rows[2100:2400]},
+	}
 	var out bytes.Buffer
 	bw := bufio.NewWriter(&out)
 	enc := jsontext.NewEncoder(bw)
-	require.NoError(t, writeExportSessionNDJSONRows(bw, enc, rows))
+	require.NoError(t, writeExportSessionNDJSONPages(bw, enc, pages))
 	require.NoError(t, bw.Flush())
 
 	lines := nonEmptyLines(out.String())
@@ -1737,4 +1744,19 @@ func TestWriteExportSessionNDJSONRowsParallelOrder(t *testing.T) {
 		assert.Equal(t, strconv.Itoa(i), got.TranscriptRevision)
 		assert.Equal(t, i+1, got.MessageCount)
 	}
+
+	// Verify early write failure returns the underlying error without deadlocking.
+	boom := errors.New("broken pipe")
+	errBW := bufio.NewWriterSize(failingWriter{err: boom}, 16)
+	errEnc := jsontext.NewEncoder(errBW)
+	err := writeExportSessionNDJSONPages(errBW, errEnc, pages)
+	require.ErrorIs(t, err, boom)
+}
+
+type failingWriter struct {
+	err error
+}
+
+func (w failingWriter) Write([]byte) (int, error) {
+	return 0, w.err
 }

@@ -552,6 +552,7 @@ func (db *DB) exportAllSessionSummariesBulk(
 	if err := db.attachSessionExportWorktreesWithCache(ctx, tx, rows, txCache); err != nil {
 		return nil, err
 	}
+	txCache.worktrees = nil
 
 	if bulkDone != nil {
 		<-bulkDone
@@ -559,6 +560,7 @@ func (db *DB) exportAllSessionSummariesBulk(
 			return nil, bulkErr
 		}
 		txCache.bulkUsageCache = bulkData
+		bulkData = nil
 	} else if txCache.usageCache != nil && len(rows) > 4000 {
 		bulk, err := txCache.usageCache.loadBulkUsageCache(ctx)
 		if err != nil {
@@ -571,6 +573,10 @@ func (db *DB) exportAllSessionSummariesBulk(
 	if err != nil {
 		return nil, err
 	}
+	txCache.bulkUsageCache = nil
+	txCache.rateMemo = nil
+	txCache.pricingRows = nil
+	txCache.projectRefMemo = nil
 	if err := attachSessionExportPlanUsageBulk(ctx, tx, rows); err != nil {
 		return nil, err
 	}

@@ -715,7 +715,7 @@ func (c *sessionExportUsageCache) fillSessionExportUsage(
 			if row == nil {
 				continue
 			}
-			mu, err := applySessionDailyRollupRows(sessionRows, resolver, rateMemo, rollupRates)
+			mu, err := applySessionDailyRollupRows(sessionRows, resolver, rateMemo, rollupRates, nil)
 			if err != nil {
 				return nil, err
 			}
@@ -983,40 +983,40 @@ func applyZeroTokenAdjustmentsToMap(
 }
 
 type sessionExportBulkInstall struct {
-	id               int64
-	syncMarker       string
-	transcriptRev    string
-	hasAuthoritative bool
-	pricingInputs    string
-	pricingHash      string
-	rollupStart      int32
-	rollupEnd        int32
+	syncMarker    string
+	transcriptRev string
+	rollupStart   int32
+	rollupEnd     int32
 }
 
 type sessionExportBulkUsageCache struct {
-	exceptionInstalls map[int64]bool
 	installsBySession map[string]sessionExportBulkInstall
 	rollups           []sessionExportDailyRollupRow
+	rateTimestamps    map[sessionExportRollupRateKey]string
 	zeroTokens        sessionExportZeroTokenData
 }
 
 // loadBulkUsageCache sequentially preloads Tier 1 rollup metadata, daily rows,
-// exception install IDs, and zero-token adjustments from usage-cache-v24.db.
-// It uses only c.tx on the separate usage-cache database, so ExportAllSessionSummaries
-// can run it concurrently alongside archive reads on sessions.db.
+// and zero-token adjustments from usage-cache-v24.db. Sessions that are dirty,
+// authoritative, exceptional, or price-mismatched are skipped during scan so
+// only Tier 1-eligible entries occupy memory. It uses only c.tx on the separate
+// usage-cache database, so ExportAllSessionSummaries can run it concurrently
+// alongside archive reads on sessions.db.
 func (c *sessionExportUsageCache) loadBulkUsageCache(
 	ctx context.Context,
 ) (*sessionExportBulkUsageCache, error) {
 	bulk := &sessionExportBulkUsageCache{
 		installsBySession: make(map[string]sessionExportBulkInstall, 32768),
 		rollups:           make([]sessionExportDailyRollupRow, 0, 65536),
+		rateTimestamps:    make(map[sessionExportRollupRateKey]string, 64),
 	}
+	var exceptionInstalls map[int64]bool
 	if c.hasAnyExceptions {
 		excRows, err := c.tx.QueryContext(ctx, `SELECT DISTINCT rollup_install_id FROM usage_rollup_exceptions`)
 		if err != nil {
 			return nil, fmt.Errorf("reading cached rollup exceptions: %w", err)
 		}
-		bulk.exceptionInstalls = make(map[int64]bool, 256)
+		exceptionInstalls = make(map[int64]bool, 256)
 		func() {
 			defer excRows.Close()
 			for excRows.Next() {
@@ -1025,7 +1025,7 @@ func (c *sessionExportUsageCache) loadBulkUsageCache(
 					err = scanErr
 					return
 				}
-				bulk.exceptionInstalls[id] = true
+				exceptionInstalls[id] = true
 			}
 			err = excRows.Err()
 		}()
@@ -1050,11 +1050,23 @@ func (c *sessionExportUsageCache) loadBulkUsageCache(
 	}
 	func() {
 		defer sqlRows.Close()
+		internPool := make(map[string]string, 128)
+		intern := func(s string) string {
+			if s == "" {
+				return ""
+			}
+			if v, ok := internPool[s]; ok {
+				return v
+			}
+			internPool[s] = s
+			return s
+		}
 		var lastInstallID int64 = -1
 		var lastSessionID string
+		var lastEligible bool
 		var curInst sessionExportBulkInstall
 		flush := func() {
-			if lastInstallID >= 0 {
+			if lastInstallID >= 0 && lastEligible {
 				curInst.rollupEnd = int32(len(bulk.rollups))
 				bulk.installsBySession[lastSessionID] = curInst
 			}
@@ -1083,24 +1095,48 @@ func (c *sessionExportUsageCache) loadBulkUsageCache(
 				flush()
 				lastInstallID = installID
 				lastSessionID = sessionID
-				curInst = sessionExportBulkInstall{
-					id:               installID,
-					syncMarker:       syncMarker,
-					transcriptRev:    transcriptRev,
-					hasAuthoritative: hasAuthoritative != 0,
-					pricingInputs:    pricingInputs,
-					pricingHash:      pricingHash,
-					rollupStart:      int32(len(bulk.rollups)),
+				lastEligible = false
+				if hasAuthoritative == 0 && !exceptionInstalls[installID] &&
+					!c.factsDirty[sessionID] && !c.rollupDirty[sessionID] {
+					expectedHash, hashErr := c.pricingIdentities.forEncoded(pricingInputs)
+					if hashErr != nil {
+						err = hashErr
+						return
+					}
+					if pricingHash == expectedHash {
+						lastEligible = true
+						curInst = sessionExportBulkInstall{
+							syncMarker:    syncMarker,
+							transcriptRev: transcriptRev,
+							rollupStart:   int32(len(bulk.rollups)),
+						}
+					}
 				}
 			}
-			if !reportedModel.Valid {
+			if !lastEligible || !reportedModel.Valid {
 				continue
 			}
+			rm := intern(reportedModel.String)
+			pid := intern(providerID.String)
+			rh := intern(rateHash.String)
+			ts := ""
+			if rh != "" {
+				rk := sessionExportRollupRateKey{
+					providerID:    pid,
+					reportedModel: rm,
+					rateHash:      rh,
+				}
+				if _, ok := bulk.rateTimestamps[rk]; !ok {
+					bulk.rateTimestamps[rk] = pricingTS.String
+				}
+			} else {
+				ts = pricingTS.String
+			}
 			bulk.rollups = append(bulk.rollups, sessionExportDailyRollupRow{
-				reportedModel:          reportedModel.String,
-				providerID:             providerID.String,
-				rateHash:               rateHash.String,
-				pricingTimestamp:       pricingTS.String,
+				reportedModel:          rm,
+				providerID:             pid,
+				rateHash:               rh,
+				pricingTimestamp:       ts,
 				rateOK:                 rateOK.Int64 != 0,
 				bandThreshold:          int(bandThreshold.Int64),
 				inputTokens:            inTok.Int64,
@@ -1169,16 +1205,7 @@ func (c *sessionExportUsageCache) fillSessionExportUsageFromBulk(
 			continue
 		}
 		inst, ok := bulk.installsBySession[r.ID]
-		if !ok || inst.hasAuthoritative || bulk.exceptionInstalls[inst.id] ||
-			inst.syncMarker != r.syncMarker || inst.transcriptRev != r.TranscriptRevision {
-			addTier2(r)
-			continue
-		}
-		expectedHash, err := c.pricingIdentities.forEncoded(inst.pricingInputs)
-		if err != nil {
-			return nil, err
-		}
-		if inst.pricingHash != expectedHash {
+		if !ok || inst.syncMarker != r.syncMarker || inst.transcriptRev != r.TranscriptRevision {
 			addTier2(r)
 			continue
 		}
@@ -1212,7 +1239,7 @@ func (c *sessionExportUsageCache) fillSessionExportUsageFromBulk(
 			}
 			rollups = scratch
 		}
-		mu, err := applySessionDailyRollupRows(rollups, resolver, rateMemo, rollupRates)
+		mu, err := applySessionDailyRollupRows(rollups, resolver, rateMemo, rollupRates, bulk.rateTimestamps)
 		if err != nil {
 			return nil, err
 		}
@@ -1262,6 +1289,7 @@ func resolveSessionExportRollupRate(
 	r *sessionExportDailyRollupRow,
 	rateMemo *sessionExportRateMemo,
 	rollupRates map[sessionExportRollupRateKey]export.UsageRate,
+	rateTimestamps map[sessionExportRollupRateKey]string,
 ) (export.UsageRate, error) {
 	if r.rateHash != "" {
 		k := sessionExportRollupRateKey{
@@ -1272,7 +1300,11 @@ func resolveSessionExportRollupRate(
 		if rate, ok := rollupRates[k]; ok {
 			return rate, rate.BilledErr
 		}
-		rate, err := rateMemo.resolve(r.providerID, r.reportedModel, r.pricingTimestamp)
+		ts := r.pricingTimestamp
+		if ts == "" && rateTimestamps != nil {
+			ts = rateTimestamps[k]
+		}
+		rate, err := rateMemo.resolve(r.providerID, r.reportedModel, ts)
 		rollupRates[k] = rate
 		return rate, err
 	}
@@ -1287,6 +1319,7 @@ func applySessionDailyRollupRows(
 	resolver *export.PricingResolver,
 	rateMemo *sessionExportRateMemo,
 	rollupRates map[sessionExportRollupRateKey]export.UsageRate,
+	rateTimestamps map[sessionExportRollupRateKey]string,
 ) (*SessionModelUsage, error) {
 	var (
 		contributing bool
@@ -1419,7 +1452,7 @@ func applySessionDailyRollupRows(
 			}
 		}
 
-		rate, rateErr := resolveSessionExportRollupRate(r, rateMemo, rollupRates)
+		rate, rateErr := resolveSessionExportRollupRate(r, rateMemo, rollupRates, rateTimestamps)
 		if reported {
 			resolver.RecordResolvedCounts(
 				r.reportedModel, rate.CatalogModel, rate.Catalog,

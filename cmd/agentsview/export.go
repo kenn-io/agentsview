@@ -384,80 +384,135 @@ func runExportSessions(cmd *cobra.Command, cfg exportSessionsConfig) error {
 		return err
 	}
 
-	output := buildExportSessionsOutput(pages)
 	bw := bufio.NewWriterSize(cmd.OutOrStdout(), 256*1024)
 	enc := jsontext.NewEncoder(bw)
 	if cfg.Format == "ndjson" {
-		if err := json.MarshalEncode(enc, exportSessionsMetaOutput{
-			Type:          "meta",
-			SchemaVersion: output.SchemaVersion,
-			ArchiveID:     output.ArchiveID,
-			DatabaseID:    output.DatabaseID,
-			Cursor:        output.Cursor,
-			Pricing:       output.Pricing,
-			Projects:      output.Projects,
-		}); err != nil {
+		if err := json.MarshalEncode(enc, buildExportSessionsMeta(pages)); err != nil {
 			return err
 		}
-		if err := writeExportSessionNDJSONRows(bw, enc, output.Sessions); err != nil {
+		if err := writeExportSessionNDJSONPages(bw, enc, pages); err != nil {
 			return err
 		}
 		return bw.Flush()
 	}
+	output := buildExportSessionsOutput(pages)
 	if err := json.MarshalEncode(enc, output); err != nil {
 		return err
 	}
 	return bw.Flush()
 }
 
-func writeExportSessionNDJSONRows(
-	bw *bufio.Writer, enc *jsontext.Encoder, sessions []db.SessionSummaryRow,
+const exportNDJSONBatchRows = 512
+
+// writeExportSessionNDJSONPages encodes session rows directly from pages using
+// a bounded parallel batch pipeline and buffer pool so large --all NDJSON
+// exports stay parallel without copying rows or holding the full output in RAM.
+func writeExportSessionNDJSONPages(
+	bw *bufio.Writer, enc *jsontext.Encoder, pages []db.SessionExportResult,
 ) error {
+	totalRows := 0
+	for i := range pages {
+		totalRows += len(pages[i].Rows)
+	}
 	workers := min(runtime.GOMAXPROCS(0), 8)
-	if len(sessions) < 1000 || workers <= 1 {
-		for i := range sessions {
-			if err := json.MarshalEncode(enc, &sessions[i]); err != nil {
-				return err
+	if totalRows < 1000 || workers <= 1 {
+		for i := range pages {
+			for j := range pages[i].Rows {
+				if err := json.MarshalEncode(enc, &pages[i].Rows[j]); err != nil {
+					return err
+				}
 			}
 		}
 		return nil
 	}
-	chunkSize := (len(sessions) + workers - 1) / workers
-	type encodedChunk struct {
-		buf bytes.Buffer
+
+	batches := make([][]db.SessionSummaryRow, 0, (totalRows+exportNDJSONBatchRows-1)/exportNDJSONBatchRows)
+	for i := range pages {
+		rows := pages[i].Rows
+		for start := 0; start < len(rows); start += exportNDJSONBatchRows {
+			end := min(start+exportNDJSONBatchRows, len(rows))
+			batches = append(batches, rows[start:end])
+		}
+	}
+
+	type encodedBatch struct {
+		buf *bytes.Buffer
 		err error
 	}
-	chunks := make([]encodedChunk, 0, workers)
-	for start := 0; start < len(sessions); start += chunkSize {
-		chunks = append(chunks, encodedChunk{})
+	type batchJob struct {
+		rows []db.SessionSummaryRow
+		done chan encodedBatch
 	}
-	var wg sync.WaitGroup
-	for idx := range chunks {
-		start := idx * chunkSize
-		end := min(start+chunkSize, len(sessions))
-		wg.Add(1)
-		go func(i, lo, hi int) {
-			defer wg.Done()
-			chunks[i].buf.Grow((hi - lo) * 1920)
-			chunkEnc := jsontext.NewEncoder(&chunks[i].buf)
-			for j := lo; j < hi; j++ {
-				if err := json.MarshalEncode(chunkEnc, &sessions[j]); err != nil {
-					chunks[i].err = err
-					return
+
+	bufPool := sync.Pool{
+		New: func() any {
+			b := new(bytes.Buffer)
+			b.Grow(exportNDJSONBatchRows * 1920)
+			return b
+		},
+	}
+
+	inFlight := workers * 2
+	jobs := make(chan batchJob, inFlight)
+	ordered := make(chan chan encodedBatch, inFlight)
+
+	var workerWG sync.WaitGroup
+	for range workers {
+		workerWG.Go(func() {
+			for job := range jobs {
+				buf, _ := bufPool.Get().(*bytes.Buffer)
+				if buf == nil {
+					buf = new(bytes.Buffer)
+					buf.Grow(exportNDJSONBatchRows * 1920)
 				}
+				buf.Reset()
+				batchEnc := jsontext.NewEncoder(buf)
+				var encodeErr error
+				for j := range job.rows {
+					if err := json.MarshalEncode(batchEnc, &job.rows[j]); err != nil {
+						encodeErr = err
+						break
+					}
+				}
+				job.done <- encodedBatch{buf: buf, err: encodeErr}
 			}
-		}(idx, start, end)
+		})
 	}
-	wg.Wait()
-	for i := range chunks {
-		if chunks[i].err != nil {
-			return chunks[i].err
+
+	stop := make(chan struct{})
+	var prodWG sync.WaitGroup
+	prodWG.Go(func() {
+		defer close(ordered)
+		defer close(jobs)
+		for _, batch := range batches {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			done := make(chan encodedBatch, 1)
+			ordered <- done
+			jobs <- batchJob{rows: batch, done: done}
 		}
-		if _, err := bw.Write(chunks[i].buf.Bytes()); err != nil {
-			return err
+	})
+
+	var writeErr error
+	for done := range ordered {
+		res := <-done
+		if writeErr == nil {
+			if res.err != nil {
+				writeErr = res.err
+				close(stop)
+			} else if _, err := bw.Write(res.buf.Bytes()); err != nil {
+				writeErr = err
+				close(stop)
+			}
 		}
+		bufPool.Put(res.buf)
 	}
-	return nil
+	prodWG.Wait()
+	workerWG.Wait()
+	return writeErr
 }
 
 func unknownExportBackfillState(state string) error {
@@ -694,9 +749,9 @@ func splitExportSessionsCSV(s string) []string {
 	return out
 }
 
-func buildExportSessionsOutput(
+func buildExportSessionsMeta(
 	pages []db.SessionExportResult,
-) exportSessionsOutput {
+) exportSessionsMetaOutput {
 	if len(pages) == 1 {
 		page := pages[0]
 		schemaVersion := export.SessionSummarySchemaVersion
@@ -711,41 +766,32 @@ func buildExportSessionsOutput(
 		if projects == nil {
 			projects = map[string]export.ProjectMapEntry{}
 		}
-		sessions := page.Rows
-		if sessions == nil {
-			sessions = []db.SessionSummaryRow{}
-		}
-		return exportSessionsOutput{
+		return exportSessionsMetaOutput{
+			Type:          "meta",
 			SchemaVersion: schemaVersion,
 			ArchiveID:     page.ArchiveID,
 			DatabaseID:    page.DatabaseID,
 			Cursor:        exportSessionsOutputCursor{Next: page.NextCursor},
 			Pricing:       pricing,
 			Projects:      projects,
-			Sessions:      sessions,
 		}
 	}
 	var pricing *export.PricingBlock
-	totalRows := 0
-	for i := range pages {
-		totalRows += len(pages[i].Rows)
-	}
-	output := exportSessionsOutput{
+	meta := exportSessionsMetaOutput{
+		Type:          "meta",
 		SchemaVersion: export.SessionSummarySchemaVersion,
 		Cursor:        exportSessionsOutputCursor{},
 		Pricing:       map[string]any{},
 		Projects:      map[string]export.ProjectMapEntry{},
-		Sessions:      make([]db.SessionSummaryRow, 0, totalRows),
 	}
 	for _, page := range pages {
-		output.ArchiveID = page.ArchiveID
-		output.DatabaseID = page.DatabaseID
-		if output.SchemaVersion == export.SessionSummarySchemaVersion &&
+		meta.ArchiveID = page.ArchiveID
+		meta.DatabaseID = page.DatabaseID
+		if meta.SchemaVersion == export.SessionSummarySchemaVersion &&
 			page.SchemaVersion != 0 {
-			output.SchemaVersion = page.SchemaVersion
+			meta.SchemaVersion = page.SchemaVersion
 		}
-		output.Sessions = append(output.Sessions, page.Rows...)
-		output.Cursor.Next = page.NextCursor
+		meta.Cursor.Next = page.NextCursor
 		if page.Pricing != nil {
 			if pricing != nil && len(page.Pricing.Models) == 0 &&
 				len(page.Pricing.Fallback.Models) == 0 &&
@@ -757,20 +803,51 @@ func buildExportSessionsOutput(
 		}
 		if page.Projects != nil {
 			for key, next := range page.Projects {
-				if existing, ok := output.Projects[key]; ok {
-					output.Projects[key] = db.MergeSessionProjectCatalogEntry(
+				if existing, ok := meta.Projects[key]; ok {
+					meta.Projects[key] = db.MergeSessionProjectCatalogEntry(
 						existing, next,
 					)
 					continue
 				}
-				output.Projects[key] = next
+				meta.Projects[key] = next
 			}
 		}
 	}
 	if pricing != nil {
-		output.Pricing = pricing
+		meta.Pricing = pricing
 	}
-	return output
+	return meta
+}
+
+func buildExportSessionsOutput(
+	pages []db.SessionExportResult,
+) exportSessionsOutput {
+	meta := buildExportSessionsMeta(pages)
+	var sessions []db.SessionSummaryRow
+	if len(pages) == 1 {
+		sessions = pages[0].Rows
+		if sessions == nil {
+			sessions = []db.SessionSummaryRow{}
+		}
+	} else {
+		totalRows := 0
+		for i := range pages {
+			totalRows += len(pages[i].Rows)
+		}
+		sessions = make([]db.SessionSummaryRow, 0, totalRows)
+		for i := range pages {
+			sessions = append(sessions, pages[i].Rows...)
+		}
+	}
+	return exportSessionsOutput{
+		SchemaVersion: meta.SchemaVersion,
+		ArchiveID:     meta.ArchiveID,
+		DatabaseID:    meta.DatabaseID,
+		Cursor:        meta.Cursor,
+		Pricing:       meta.Pricing,
+		Projects:      meta.Projects,
+		Sessions:      sessions,
+	}
 }
 
 func mergeExportSessionsPricing(
