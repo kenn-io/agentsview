@@ -282,6 +282,14 @@ describe("parseContent - folded harness envelopes", () => {
     ],
     ["an unclosed block", "<t3_code_instructions>\nno end"],
     [
+      "a pasted turn whose follow-up names the closing tag",
+      "<t3_code_instructions>\nrules\n</t3_code_instructions>\n\n<user_request>\nFix it\n</user_request>\nExplain the last tag </user_request>",
+    ],
+    [
+      "an indented request",
+      "<t3_code_instructions>\nrules\n</t3_code_instructions>\n\n    <user_request>\nFix it\n</user_request>",
+    ],
+    [
       "a request that never closes",
       "<t3_code_instructions>\nrules\n</t3_code_instructions>\n\n<user_request>\nFix it",
     ],

@@ -40,13 +40,21 @@ function foldedXmlMatches(text: string): Match[] {
   const head = envelopeRun(text, 0, T3_HEAD, "head");
   const lead = head?.at(-1);
   if (!head || !lead) return [];
+  // T3 Code writes both request delimiters at the start of a line.
   const requestStart = lead.end + leadingSpace(text, lead.end);
-  const requestEnd = text.lastIndexOf(USER_REQUEST_CLOSE);
-  if (!text.startsWith(USER_REQUEST_OPEN, requestStart) || requestEnd < requestStart) return [];
+  const requestEnd = text.lastIndexOf(`\n${USER_REQUEST_CLOSE}`) + 1;
+  const opensLine = text[requestStart - 1] === "\n";
+  if (
+    !opensLine ||
+    !text.startsWith(USER_REQUEST_OPEN, requestStart) ||
+    requestEnd <= requestStart
+  ) {
+    return [];
+  }
   // After the request comes nothing (Antigravity CLI) or the full trailing
   // pair (Copilot, Grok). Anything else is a person's text, so nothing folds.
   const afterRequest = requestEnd + USER_REQUEST_CLOSE.length;
-  if (text.slice(afterRequest).trim() === "") return head;
+  if (afterRequest + leadingSpace(text, afterRequest) === text.length) return head;
   const tail = envelopeRun(text, afterRequest, T3_TAIL, "tail");
   return tail ? [...head, ...tail] : [];
 }
