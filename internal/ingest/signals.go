@@ -224,11 +224,6 @@ func ComputeToolObservations(session db.Session, rows []signals.ToolCallRow) []d
 	return observations
 }
 
-// ComputeMessageToolObservations derives observations from retained messages.
-func ComputeMessageToolObservations(session db.Session, messages []db.Message) []db.ToolObservation {
-	return ComputeToolObservations(session, ExtractToolCallRows(messages))
-}
-
 // RefreshSignalRecencyAt settles only clock-derived state using the same stable
 // signal counters and retained transcript. It does not rescan secrets or tools.
 func RefreshSignalRecencyAt(session db.Session, messages []db.Message, update db.SessionSignalUpdate, now time.Time) db.SessionSignalUpdate {

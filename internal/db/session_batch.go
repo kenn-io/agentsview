@@ -82,10 +82,10 @@ func (db *DB) projectSessionBatchMessages(write SessionBatchWrite) []Message {
 	return projected
 }
 
-// SetBlockedResultFilter sets the startup policy for result content.
-func (db *DB) SetBlockedResultFilter(filter func([]Message) []Message, observations func(Session, []Message) []ToolObservation) {
+// SetBlockedResultFilter sets the startup policy and imported-session signal calculation.
+func (db *DB) SetBlockedResultFilter(filter func([]Message) []Message, signals func(Session, []Message) SessionSignalUpdate) {
 	db.blockedResultFilter = filter
-	db.importedObservations = observations
+	db.importedSignals = signals
 }
 
 // FilterBlockedResults applies the configured result filter to messages.
@@ -118,8 +118,8 @@ func (db *DB) storageImportedSessionBatchWrite(write SessionBatchWrite) SessionB
 		write.Signals = SessionSignalUpdate{}
 		write.Findings = nil
 		write.SkipSignalUpdates = false
-	} else if !db.usageOnlyStorage() && db.importedObservations != nil {
-		write.Signals.ToolObservations = db.importedObservations(write.Session, write.Messages)
+	} else if !db.usageOnlyStorage() && db.importedSignals != nil {
+		write.Signals = db.importedSignals(write.Session, write.Messages)
 	}
 	return write
 }
