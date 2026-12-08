@@ -435,6 +435,24 @@ func TestSubstringCandidatesOnlyForSelectivePatterns(t *testing.T) {
 	require.NotEmpty(t, got.message.sql)
 }
 
+func TestSubstringCandidatesAboveCacheLimit(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	insertSession(t, d, "s1", "proj", func(s *Session) { s.MessageCount = 20 })
+	for i := range 5 {
+		insertMessages(t, d, asstMsg("s1", i, "rare-token here"))
+	}
+	_, err := d.getWriter().ExecContext(ctx, `UPDATE sessions SET message_count=20, user_message_count=4 WHERE id='s1'`)
+	require.NoError(t, err)
+	snapshot, err := d.BeginMessageSnapshot(ctx)
+	require.NoError(t, err)
+	defer snapshot.Close()
+	f := ContentSearchFilter{Sources: []string{"messages"}}
+	got, err := d.substringCandidates(ctx, snapshot.tx, f, []string{"rare-token"}, 3)
+	require.NoError(t, err)
+	assert.Contains(t, got.message.sql, "MATCH ?")
+}
+
 // An archive import drops the index with the other FTS tables. A search that
 // chose index filters just before the drop must rerun as a scan instead of
 // failing on the missing tables.
@@ -1478,7 +1496,12 @@ func TestSubstringCandidatesLookUpOnce(t *testing.T) {
 	ctx := t.Context()
 	seedSearchSession(t, d, "tools", "proj", [][2]string{{"assistant", "running"}})
 	seedToolSubstringRows(t, d, "review agent", "review agent", "review agent")
-	reader := d.rawReader()
+	reader := d.openReaderDSN(makeDSN(d.path, true))
+	original := d.reader.Swap(reader)
+	defer func() {
+		d.reader.Store(original)
+		require.NoError(t, reader.Close())
+	}()
 	reader.SetMaxOpenConns(1)
 	conn, err := reader.Conn(ctx)
 	require.NoError(t, err)

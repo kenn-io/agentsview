@@ -690,6 +690,16 @@ func (db *DB) substringCandidates(
 			branch.filter.empty = true
 			continue
 		}
+		if n > branchLimit && branchLimit < scopeMessages/substringIndexMaxShare {
+			selective, err := db.substringIndexSelective(ctx, tx, branch.table, query, scopeMessages)
+			if err != nil {
+				return out, err
+			}
+			if selective {
+				*branch.filter = candidateFilter(branch.table, branch.temp, "m", query, n, branchLimit)
+			}
+			continue
+		}
 		if n <= branchLimit {
 			*branch.filter = candidateFilter(branch.table, branch.temp, "m", query, n, branchLimit)
 		}
