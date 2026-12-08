@@ -255,7 +255,7 @@ func TestIngestionConfigKeepsPrivacySettingsUntilRestart(t *testing.T) {
 		)), 0o600))
 	}
 	engine := s.syncEngineForLocal(t.Context(), database)
-	t.Cleanup(func() { assert.NoError(t, s.Shutdown(context.Background())) })
+	t.Cleanup(func() { assert.NoError(t, s.Shutdown(context.WithoutCancel(t.Context()))) })
 	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
 	page, err := database.ListSessions(t.Context(), db.SessionFilter{Limit: 10})
 	require.NoError(t, err)
@@ -268,7 +268,7 @@ func TestIngestionConfigKeepsPrivacySettingsUntilRestart(t *testing.T) {
 	require.NoError(t, s.Shutdown(t.Context()))
 	loaded.AgentDirs = map[parser.AgentType][]string{parser.AgentCodex: {root}}
 	restarted := New(loaded, database, nil)
-	t.Cleanup(func() { assert.NoError(t, restarted.Shutdown(context.Background())) })
+	t.Cleanup(func() { assert.NoError(t, restarted.Shutdown(context.WithoutCancel(t.Context()))) })
 	engine = restarted.syncEngineForLocal(t.Context(), database)
 	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
 	page, err = database.ListSessions(t.Context(), db.SessionFilter{Limit: 10})
