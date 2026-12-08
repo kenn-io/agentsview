@@ -885,12 +885,16 @@ fixtures retain this field; missing identities remain source-local.
   the live SQLite `logs` schema provides `id`, `ts`, `ts_nanos`, `thread_id`,
   `level`, `target` and `feedback_log_body`. For the `WARN` retry event
   described in [#3656](https://github.com/kenn-io/agentsview/issues/3656), the
-  formatted body carries `retries`, `max_retries`, `wait` and trailing
-  `sampling_error`. The owning thread comes from the SQLite column and the
-  turn, when present, comes from the tracing span. This input is not part of
-  the rollout parser or its data-version digest. Data version 213 protects
-  stored retry diagnostics from older archive writers without a rollout
-  reparse. See `TestReadCodexRetryLogWAL` for the synthetic replay fixture.
+  codex-cli 0.173.0 binary declares the event at `responses_retry.rs:188` with
+  fields `retries`, `max_retries` and `sampling_error`; the wait appears only
+  in the message, `retrying sampling request (N/M in <Duration Debug>)...`, so
+  the body reads
+  `...(1/5 in 183ms)... retries=1 max_retries=5 sampling_error=...`. The
+  owning thread comes from the SQLite column and the turn, when present, comes
+  from the tracing span. This input is not part of the rollout parser or its
+  data-version digest. Data version 213 protects stored retry diagnostics from
+  older archive writers without a rollout reparse. See
+  `TestReadCodexRetryLogWAL` for the synthetic replay fixture.
 
 - **Launched runs (rechecked 2026-11-30):** The pinned
   [exec event schema](https://github.com/openai/codex/blob/87b7bdbf2efb9cb6fb15d821ef535061012c0138/codex-rs/exec/src/exec_events.rs)

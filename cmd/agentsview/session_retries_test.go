@@ -295,7 +295,7 @@ func newSessionRetryLog(t *testing.T, home string) *sql.DB {
 
 func writeSessionRetryWarning(t *testing.T, store *sql.DB, thread, turn, reason string, at time.Time) {
 	t.Helper()
-	body := `turn{turn.id="` + turn + `"}: retries=1 max_retries=5 wait=183ms sampling_error=` + reason
+	body := `turn{turn.id="` + turn + `"}: stream disconnected - retrying sampling request (1/5 in 183ms)... retries=1 max_retries=5 sampling_error=` + reason
 	_, err := store.ExecContext(t.Context(), `INSERT INTO logs (ts, ts_nanos, level, target, feedback_log_body, thread_id)
 		VALUES (?, 1, 'WARN', 'codex_core::responses_retry', ?, ?)`, at.Unix(), body, thread)
 	require.NoError(t, err)

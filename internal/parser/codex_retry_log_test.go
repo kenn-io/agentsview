@@ -27,14 +27,16 @@ func TestReadCodexRetryLogWAL(t *testing.T) {
 	const thread = "00000000-0000-4000-8000-000000000001"
 	const turn = "00000000-0000-4000-8000-000000000002"
 	const otherTurn = "00000000-0000-4000-8000-000000000003"
-	const capacity = `session_loop{thread_id=` + thread + `}:turn{turn.id="` + turn + `"}: stream disconnected - retrying sampling request (1/5) retries=1 max_retries=5 wait=331.995495834s sampling_error=Selected model is at capacity.`
-	const transport = `turn{turn_id=` + turn + `}: stream disconnected - retrying sampling request (2/5) retries=2 max_retries=5 wait=183ms sampling_error=Transport error` + "\n" + `turn_id=` + otherTurn
+	const capacity = `session_loop{thread_id=` + thread + `}:turn{turn.id="` + turn + `"}: stream disconnected - retrying sampling request (1/5 in 331.995495834s)... retries=1 max_retries=5 sampling_error=Selected model is at capacity.`
+	const transport = `turn{turn_id=` + turn + `}: stream disconnected - retrying sampling request (2/5 in 183ms)... retries=2 max_retries=5 sampling_error=Transport error` + "\n" + `turn_id=` + otherTurn
 	for _, tc := range []struct{ level, target, body string }{
 		{"WARN", "codex_core::responses_retry", capacity},
 		{"WARN", "codex_core::responses_retry", transport},
 		{"INFO", "codex_core::responses_retry", capacity},
 		{"WARN", "codex_core::different", capacity},
-		{"WARN", "codex_core::responses_retry", `retries=2 max_retries=5 wait=? sampling_error=malformed`},
+		{"WARN", "codex_core::responses_retry", `stream disconnected - retrying sampling request (2/5 in ?)... retries=2 max_retries=5 sampling_error=malformed`},
+		// Shape reported in #3656: the turn field follows the message.
+		{"WARN", "codex_core::responses_retry", `stream disconnected - retrying sampling request (3/5 in 1.5µs)... turn_id=` + otherTurn + ` retries=3 max_retries=5 sampling_error=Selected model is at capacity. Please try a different model.`},
 	} {
 		_, err := store.ExecContext(t.Context(), `INSERT INTO logs(ts, ts_nanos, level, target, feedback_log_body, thread_id) VALUES (1700000000, 123, ?, ?, ?, ?)`, tc.level, tc.target, tc.body, thread)
 		require.NoError(t, err)
@@ -48,7 +50,7 @@ func TestReadCodexRetryLogWAL(t *testing.T) {
 		return nil
 	}
 	require.NoError(t, ReadCodexRetryLog(t.Context(), path, cursor, collect))
-	require.Len(t, got, 2)
+	require.Len(t, got, 3)
 	assert.Equal(t, thread, got[0].ThreadID)
 	assert.Equal(t, turn, got[0].TurnID)
 	assert.Equal(t, turn, got[1].TurnID, "turn ID embedded inside reason cannot change ownership")
@@ -60,9 +62,13 @@ func TestReadCodexRetryLogWAL(t *testing.T) {
 	assert.Equal(t, 183*time.Millisecond, got[1].Wait)
 	assert.Equal(t, "Transport error\nturn_id="+otherTurn, got[1].Reason)
 	assert.NotEqual(t, got[0].Key, got[1].Key)
-	assert.EqualValues(t, 5, cursor.ID, "irrelevant/malformed rows are not reread")
+	assert.Equal(t, otherTurn, got[2].TurnID)
+	assert.Equal(t, 3, got[2].Retries)
+	assert.Equal(t, 1500*time.Nanosecond, got[2].Wait)
+	assert.Equal(t, "Selected model is at capacity. Please try a different model.", got[2].Reason)
+	assert.EqualValues(t, 6, cursor.ID, "irrelevant/malformed rows are not reread")
 	require.NoError(t, ReadCodexRetryLog(t.Context(), path, cursor, collect))
-	assert.Len(t, got, 2)
+	assert.Len(t, got, 3)
 }
 
 func TestReadCodexRetryLogResumesAtCommittedPage(t *testing.T) {
@@ -78,7 +84,7 @@ func TestReadCodexRetryLogResumesAtCommittedPage(t *testing.T) {
 	WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n < 300)
 	INSERT INTO logs(ts, ts_nanos, level, target, feedback_log_body, thread_id)
 	SELECT 1700000000, n, 'WARN', 'codex_core::responses_retry',
-		'retries=1 max_retries=5 wait=183ms sampling_error=Transport error.',
+		'stream disconnected - retrying sampling request (1/5 in 183ms)... retries=1 max_retries=5 sampling_error=Transport error.',
 		'00000000-0000-4000-8000-000000000001' FROM seq;`)
 	require.NoError(t, err)
 	var committed CodexRetryLogCursor

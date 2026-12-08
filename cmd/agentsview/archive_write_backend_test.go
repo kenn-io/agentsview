@@ -1590,7 +1590,7 @@ func TestCodexRetryLogArchiveWatchSyncsWithoutPush(t *testing.T) {
 		CREATE TABLE logs (id INTEGER PRIMARY KEY, ts INTEGER, ts_nanos INTEGER, level TEXT,
 			target TEXT, feedback_log_body TEXT, thread_id TEXT);
 		INSERT INTO logs VALUES (1, 1700000000, 0, 'WARN', 'codex_core::responses_retry',
-			'retries=1 max_retries=5 wait=183ms sampling_error=Transport error.', '00000000-0000-4000-8000-000000000001')`)
+			'stream disconnected - retrying sampling request (1/5 in 183ms)... retries=1 max_retries=5 sampling_error=Transport error.', '00000000-0000-4000-8000-000000000001')`)
 	require.NoError(t, err)
 	require.NoError(t, lane.watchCallback(cfg)(ctx, syncpkg.WatchBatch{Paths: []string{path + "-wal"}}))
 	events, err := archive.ListCodexRetryEvents(ctx, db.CodexRetryFilter{})

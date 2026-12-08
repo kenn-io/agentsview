@@ -43,7 +43,7 @@ func TestPollProviderRootsGroupedCodexRetryWALLifecycle(t *testing.T) {
 		t.Helper()
 		_, err := source.ExecContext(ctx, `INSERT INTO logs (ts, ts_nanos, level, target, feedback_log_body, thread_id)
 			VALUES (1704103200, ?, 'WARN', 'codex_core::responses_retry', ?, ?)`, nanos,
-			"retries=1 max_retries=5 wait=183ms sampling_error="+reason, id)
+			"stream disconnected - retrying sampling request (1/5 in 183ms)... retries=1 max_retries=5 sampling_error="+reason, id)
 		require.NoError(t, err)
 	}
 	source := openWAL()

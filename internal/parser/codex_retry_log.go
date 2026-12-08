@@ -160,7 +160,10 @@ func readCodexRetryLogPage(ctx context.Context, tx *sql.Tx, after int64, last Co
 }
 
 var (
-	codexRetryFields = regexp.MustCompile(`(?s)\bretries=([0-9]+)\s+max_retries=([0-9]+)\s+wait=(\S+)\s+sampling_error=(.+)$`)
+	// Codex formats the wait only into the message, as a Rust Duration Debug
+	// value such as 331.995495834s or 183ms; the event fields are retries,
+	// max_retries and sampling_error.
+	codexRetryFields = regexp.MustCompile(`(?s)retrying sampling request \([0-9]+/[0-9]+ in ([^)\s]+)\)\.\.\..*?\bretries=([0-9]+)\s+max_retries=([0-9]+)\s+sampling_error=(.+)$`)
 	codexRetryTurn   = regexp.MustCompile(`\bturn(?:_id|\.id)="?([a-fA-F0-9-]{36})\b`)
 )
 
@@ -176,17 +179,17 @@ func parseCodexRetryLogEvent(row CodexRetryLogCursor, thread, body string) (Code
 	if fields == nil {
 		return CodexRetryLogEvent{}, false
 	}
-	retries, retryErr := strconv.Atoi(body[fields[2]:fields[3]])
-	maxRetries, maxErr := strconv.Atoi(body[fields[4]:fields[5]])
-	wait, waitErr := time.ParseDuration(body[fields[6]:fields[7]])
+	wait, waitErr := time.ParseDuration(body[fields[2]:fields[3]])
+	retries, retryErr := strconv.Atoi(body[fields[4]:fields[5]])
+	maxRetries, maxErr := strconv.Atoi(body[fields[6]:fields[7]])
 	reason := strings.TrimSpace(body[fields[8]:fields[9]])
 	if retryErr != nil || maxErr != nil || waitErr != nil || wait < 0 || retries <= 0 || retries > maxRetries || reason == "" {
 		return CodexRetryLogEvent{}, false
 	}
 	var turn string
-	// Span fields precede the retry event; a turn identifier in an error
+	// Span fields precede the retry fields; a turn identifier in an error
 	// message must not become the event's owning turn.
-	matches := codexRetryTurn.FindAllStringSubmatch(body[:fields[0]], -1)
+	matches := codexRetryTurn.FindAllStringSubmatch(body[:fields[4]], -1)
 	if len(matches) > 0 && isCodexHistorySessionID(matches[len(matches)-1][1]) {
 		turn = matches[len(matches)-1][1]
 	}

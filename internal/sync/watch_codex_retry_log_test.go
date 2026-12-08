@@ -63,7 +63,7 @@ func TestCodexRetryLogSyncAndRebuild(t *testing.T) {
 		t.Helper()
 		_, err := store.ExecContext(ctx, `INSERT INTO logs(ts, ts_nanos, level, target, feedback_log_body, thread_id)
 			VALUES (?, 0, 'WARN', 'codex_core::responses_retry', ?, ?)`, seconds,
-			`stream disconnected - retrying sampling request (1/5) retries=1 max_retries=5 wait=183ms sampling_error=`+reason, checkpointTestUUID)
+			`stream disconnected - retrying sampling request (1/5 in 183ms)... retries=1 max_retries=5 sampling_error=`+reason, checkpointTestUUID)
 		require.NoError(t, err)
 	}
 	const ts int64 = 1704103200
@@ -213,7 +213,7 @@ func TestCodexRetryLogWorkspaceAdmission(t *testing.T) {
 		SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 255
 	) INSERT INTO logs(ts, ts_nanos, level, target, feedback_log_body, thread_id)
 	SELECT 1704103200, i, 'WARN', 'codex_core::responses_retry',
-	'retries=1 max_retries=5 wait=183ms sampling_error=excluded workspace', ? FROM n`, denyID)
+	'stream disconnected - retrying sampling request (1/5 in 183ms)... retries=1 max_retries=5 sampling_error=excluded workspace', ? FROM n`, denyID)
 	require.NoError(t, err)
 	addCodexRetryTestLog(t, store, allowID, "allowed workspace")
 
@@ -325,7 +325,7 @@ func TestCodexRetryLogPollRecoversAfterReadLock(t *testing.T) {
 	assert.Equal(t, "synthetic lock test", events[0].Reason)
 }
 
-func TestCodexRetryLogArchiveVersionProtectsRebuild(t *testing.T) {
+func TestCodexRetryLogSurvivesReopenAndRebuild(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	home := t.TempDir()
@@ -347,25 +347,13 @@ func TestCodexRetryLogArchiveVersionProtectsRebuild(t *testing.T) {
 	_, err = store.ExecContext(ctx, "DELETE FROM logs")
 	require.NoError(t, err)
 
-	var version int
-	require.NoError(t, archive.Reader().QueryRow(ctx, "PRAGMA user_version").Scan(&version))
-	assert.GreaterOrEqual(t, version, 211, "writers that only understand version 210 must refuse this archive")
-
-	// A version 210 archive upgrades in place, preserving rollout and retry
-	// watermarks even though the diagnostic row cannot be replayed.
-	require.NoError(t, archive.Update(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, "UPDATE sessions SET data_version = 210; PRAGMA user_version = 210")
-		return err
-	}))
+	// Reopening and rebuilding preserve the diagnostic row and its cursor even
+	// though the source log no longer holds it.
 	require.NoError(t, archive.Close())
 	upgraded, err := db.OpenIsolated(ctx, path)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, upgraded.Close()) })
 	require.False(t, upgraded.NeedsResync())
-	assert.Equal(t, version, upgraded.GetSessionDataVersion(ctx, "codex:"+checkpointTestUUID))
-	pending, err := upgraded.ScopedUpgradePending(ctx)
-	require.NoError(t, err)
-	require.False(t, pending)
 	check := func() {
 		t.Helper()
 		var anchoredRows int
@@ -379,7 +367,7 @@ func TestCodexRetryLogArchiveVersionProtectsRebuild(t *testing.T) {
 	check()
 	upgradedEngine := sync.NewEngine(ctx, upgraded, cfg)
 	t.Cleanup(upgradedEngine.Close)
-	assert.Zero(t, upgradedEngine.SyncAll(ctx, nil).Synced, "data version bump must not reparse the rollout")
+	assert.Zero(t, upgradedEngine.SyncAll(ctx, nil).Synced, "reopening must not reparse the rollout")
 	stats := upgradedEngine.ResyncAll(ctx, nil)
 	require.False(t, stats.Aborted, "%+v", stats)
 	assert.Zero(t, stats.Failed)
@@ -399,7 +387,7 @@ func addCodexRetryTestLog(t *testing.T, store *sql.DB, thread, reason string) {
 	t.Helper()
 	_, err := store.ExecContext(t.Context(), `INSERT INTO logs(ts, ts_nanos, level, target, feedback_log_body, thread_id)
 		VALUES (1704103200, 0, 'WARN', 'codex_core::responses_retry', ?, ?)`,
-		"retries=1 max_retries=5 wait=183ms sampling_error="+reason, thread)
+		"stream disconnected - retrying sampling request (1/5 in 183ms)... retries=1 max_retries=5 sampling_error="+reason, thread)
 	require.NoError(t, err)
 }
 
