@@ -43,8 +43,12 @@ function foldedXmlMatches(text: string): Match[] {
   const requestStart = lead.end + leadingSpace(text, lead.end);
   const requestEnd = text.lastIndexOf(USER_REQUEST_CLOSE);
   if (!text.startsWith(USER_REQUEST_OPEN, requestStart) || requestEnd < requestStart) return [];
-  const tail = envelopeRun(text, requestEnd + USER_REQUEST_CLOSE.length, T3_TAIL, true);
-  return tail ? [...head, ...tail] : head;
+  // After the request comes nothing (Antigravity CLI) or the full trailing
+  // pair (Copilot, Grok). Anything else is a person's text, so nothing folds.
+  const afterRequest = requestEnd + USER_REQUEST_CLOSE.length;
+  if (text.slice(afterRequest).trim() === "") return head;
+  const tail = envelopeRun(text, afterRequest, T3_TAIL, true);
+  return tail ? [...head, ...tail] : [];
 }
 
 const SPACE_RE = /\s*/y;

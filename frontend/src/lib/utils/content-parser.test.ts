@@ -218,15 +218,16 @@ describe("parseContent - folded harness envelopes", () => {
   });
 
   it.each([
-    ["text after it", `${tail}\nmore typed text`],
+    ["the pair with text after it", `${tail}\nmore typed text`],
     [
-      "its tags reversed",
+      "the pair reversed",
       "<pull_request_linking>\nlinks\n</pull_request_linking>\n\n<runtime_info>harness</runtime_info>",
     ],
-    ["only one of its tags", "<runtime_info>harness</runtime_info>"],
-  ])("leaves a trailing pair with %s as text", (_, after) => {
+    ["half of the pair", "<runtime_info>harness</runtime_info>"],
+    ["a question", "Why was this injected?"],
+  ])("leaves a whole message as text when %s follows the request", (_, after) => {
     const text = `${instructions}\n\n${request("Fix it")}\n\n${after}`;
-    expect(folds(text).map((segment) => segment.label)).toEqual(["t3_code_instructions"]);
+    expect(folds(text)).toEqual([]);
   });
 
   it("leaves a trailing pair after a request with no instructions block as text", () => {
@@ -315,8 +316,8 @@ describe("parseContent - folded harness envelopes", () => {
   });
 
   it("folds nothing unless asked, as for assistant messages", () => {
-    const text = "<t3_code_instructions>\nrules\n</t3_code_instructions>";
-    expect(parseContent(text)).toEqual([{ type: "text", content: text }]);
+    const text = `${instructions}\n\n${request("Fix it")}`;
+    expect(parseContent(text).some((segment) => segment.type === "xml-fold")).toBe(false);
   });
 
   it("follows the system filter only for a user message", () => {
