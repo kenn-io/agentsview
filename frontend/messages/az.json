@@ -3383,7 +3383,7 @@
   "settings_privacy_blocked_other": "Qalan hər şey, əksər MCP alətləri daxil",
   "settings_privacy_blocked_disabled_hint": "Bu məzmun ayarı strukturlu alət nəticələrini saxlamır.",
   "settings_privacy_blocked_full_hint": "Yalnız strukturlu alət nəticələri çıxarılır; agentlər onların mətnini təkrarlaya bilər.",
-  "settings_privacy_upload_hint": "Yüklənən fayllar arxivdən çıxarılan məzmun da daxil olmaqla, yenidən sinxronizasiya üçün göndərildiyi kimi saxlanılır.",
+  "settings_privacy_upload_hint": "Yüklənən fayllar arxivdən çıxarılan məzmun da daxil olmaqla, göndərildiyi kimi saxlanılır. Yenidən sinxronizasiya onları oxumur.",
   "settings_privacy_projects_title": "Layihələr",
   "settings_privacy_collect_label": "Haradan toplansın",
   "settings_privacy_collect_all": "Bütün qovluqlar",

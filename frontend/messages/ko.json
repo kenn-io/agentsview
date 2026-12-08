@@ -3275,7 +3275,7 @@
   "settings_privacy_blocked_other": "그 외 모두(대부분의 MCP 도구 포함)",
   "settings_privacy_blocked_disabled_hint": "이 내용 설정은 구조화된 도구 결과를 저장하지 않습니다.",
   "settings_privacy_blocked_full_hint": "구조화된 도구 결과만 제외됩니다. 에이전트가 해당 텍스트를 반복할 수 있습니다.",
-  "settings_privacy_upload_hint": "업로드한 파일은 아카이브에서 제외된 내용을 포함해 재동기화용으로 보낸 그대로 저장됩니다.",
+  "settings_privacy_upload_hint": "업로드한 파일은 아카이브에서 제외된 내용을 포함해 보낸 그대로 저장됩니다. 재동기화는 이 파일을 읽지 않습니다.",
   "settings_privacy_projects_title": "프로젝트",
   "settings_privacy_collect_label": "수집 위치",
   "settings_privacy_collect_all": "모든 폴더",

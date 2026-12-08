@@ -1425,9 +1425,9 @@ curl -F "file=@session.jsonl" \
   "http://127.0.0.1:8080/api/v1/sessions/upload?project=myapp"
 ```
 
-AgentsView keeps each uploaded JSONL file as sent in `~/.agentsview/uploads/` as
-the source for resync. The file includes any content excluded by your archive
-settings. Database rows follow the selected archive content policy.
+AgentsView stores each uploaded JSONL file as sent in `~/.agentsview/uploads/`,
+including any content your archive settings exclude. Resync doesn't read these
+files. Database rows follow the selected archive content policy.
 
 Replacing an existing session with fewer messages returns `409 Conflict` without
 changing the stored transcript. To allow an intentional shorter rewrite, add

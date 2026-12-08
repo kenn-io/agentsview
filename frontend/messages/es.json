@@ -3420,7 +3420,7 @@
   "settings_privacy_blocked_other": "Todo lo demás, incluida la mayoría de herramientas MCP",
   "settings_privacy_blocked_disabled_hint": "Este ajuste de contenido no guarda resultados estructurados de herramientas.",
   "settings_privacy_blocked_full_hint": "Solo se excluyen resultados estructurados de herramientas; los agentes pueden repetir su texto.",
-  "settings_privacy_upload_hint": "Los archivos subidos se guardan tal como se envían para volver a sincronizarlos, incluido el contenido excluido del archivo.",
+  "settings_privacy_upload_hint": "Los archivos subidos se guardan tal como se envían, incluido el contenido excluido del archivo. La resincronización no los lee.",
   "settings_privacy_projects_title": "Proyectos",
   "settings_privacy_collect_label": "Recopilar de",
   "settings_privacy_collect_all": "Todas las carpetas",

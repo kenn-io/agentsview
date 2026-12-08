@@ -3420,7 +3420,7 @@
   "settings_privacy_blocked_other": "Tout le reste, y compris la plupart des outils MCP",
   "settings_privacy_blocked_disabled_hint": "Ce réglage de contenu ne conserve aucun résultat d’outil structuré.",
   "settings_privacy_blocked_full_hint": "Seuls les résultats d’outils structurés sont exclus ; les agents peuvent en répéter le texte.",
-  "settings_privacy_upload_hint": "Les fichiers envoyés sont conservés tels quels pour la resynchronisation, y compris le contenu exclu de l’archive.",
+  "settings_privacy_upload_hint": "Les fichiers envoyés restent stockés tels quels, y compris le contenu exclu de l’archive. La resynchronisation ne les lit pas.",
   "settings_privacy_projects_title": "Projets",
   "settings_privacy_collect_label": "Collecter depuis",
   "settings_privacy_collect_all": "Tous les dossiers",

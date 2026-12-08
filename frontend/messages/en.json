@@ -3394,7 +3394,7 @@
   "settings_privacy_blocked_other": "Everything else, including most MCP tools",
   "settings_privacy_blocked_disabled_hint": "This content setting stores no structured tool results.",
   "settings_privacy_blocked_full_hint": "Only structured tool results are excluded; agents may repeat their text.",
-  "settings_privacy_upload_hint": "Uploaded files are kept as sent for resync, including content excluded from the archive.",
+  "settings_privacy_upload_hint": "Uploaded files stay stored as sent, including content excluded from the archive. Resync doesn't read them.",
   "settings_privacy_projects_title": "Projects",
   "settings_privacy_collect_label": "Collect from",
   "settings_privacy_collect_all": "All folders",

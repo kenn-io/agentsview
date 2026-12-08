@@ -3343,7 +3343,7 @@
   "settings_privacy_blocked_other": "その他すべて (ほとんどの MCP ツールを含む)",
   "settings_privacy_blocked_disabled_hint": "この内容設定では構造化されたツール結果を保存しません。",
   "settings_privacy_blocked_full_hint": "除外されるのは構造化されたツール結果のみです。エージェントがそのテキストを繰り返す場合があります。",
-  "settings_privacy_upload_hint": "アップロードしたファイルは、アーカイブから除外した内容も含め、再同期用に送信時のまま保存されます。",
+  "settings_privacy_upload_hint": "アップロードしたファイルは、アーカイブから除外した内容も含め、送信時のまま保存されます。再同期ではこれらのファイルを読み込みません。",
   "settings_privacy_projects_title": "プロジェクト",
   "settings_privacy_collect_label": "収集元",
   "settings_privacy_collect_all": "すべてのフォルダー",
