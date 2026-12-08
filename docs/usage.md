@@ -638,11 +638,15 @@ grade badge, and a copyable **Session ID**. Click the ID to copy it to your
 clipboard for sharing or lookup, or click the grade badge to toggle the signal
 panel.
 
-The model badge shows the model used most often in assistant messages. For
-Claude Code and Codex, it also shows the recorded reasoning effort, such as
-`high`, when that value is the most common effort for the displayed model.
-Effort is a model setting rather than a measured token count. Upgrading resyncs
-existing sessions to populate it when the source files remain available.
+The model badge shows the model used most often in assistant messages. When
+[`[model_aliases]`](/docs/token-usage/#model-aliases) is configured, the header
+badge, off-model message chips, inline subagent badges, and session usage
+breakdown show the group name, while the **Resume** menu keeps the reported
+model name. For Claude Code and Codex, the badge also shows the recorded
+reasoning effort, such as `high`, when that value is the most common effort for
+the displayed model. Effort is a model setting rather than a measured token
+count. Upgrading resyncs existing sessions to populate it when the source files
+remain available.
 
 If a parser skipped malformed source lines, records larger than 64 MiB, or
 database rows it could not decode while still recovering the session, the header
@@ -704,7 +708,9 @@ your clipboard; a checkmark confirms the copy for 1.5 seconds.
 
 Inline `<teammate-message>` content and messages from teammate session ancestry
 carry a **Teammate** label, keeping peer-agent replies separate from user
-prompts and ordinary subagent output.
+prompts and ordinary subagent output. In Antigravity CLI subagent sessions,
+delegation messages appear as expandable **Message from another session** cards
+that you can search within the session and toggle with the System filter.
 
 Claude Code sessions also include a fork action in each message header when the
 local server can launch or return a command. Click it to start a new Claude run

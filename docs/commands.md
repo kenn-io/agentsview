@@ -56,7 +56,7 @@ report can still be present with exit 3.
 | --- | --- |
 | 0 | Success. An empty result can still succeed. |
 | 1 | General error, authentication or policy rejection, a server conflict, or an existing command-specific failure. |
-| 2 | Session not found for `session usage` / `token-use`; `raw-sync backfill` also uses 2 for failure. |
+| 2 | Session not found for `session usage` / `token-use`; `source raw backfill` uses 2 for incomplete/failed runs, and `replica pg raw-parity` uses 2 when parity fails after printing the report. |
 | 3 | `session usage` / `token-use` found no usage figures, or `serve --check-data-version` found a newer database format. |
 | 4 | Export cursor reset or conversation reconciliation required. |
 | 5 | An exported conversation revision changed. |
@@ -486,6 +486,7 @@ hosted custody:
 export AGENTSVIEW_RAW_SYNC_URL=https://agents.example.com
 export AGENTSVIEW_RAW_SYNC_DEVICE_ID=device-id
 export AGENTSVIEW_RAW_SYNC_CREDENTIAL=device-credential
+agentsview source raw backfill --run-id laptop-history-1 --provider claude --provider codex
 agentsview source raw watch
 agentsview source raw status
 agentsview source raw server-status
@@ -507,8 +508,13 @@ variables with `--server` and `--device-id`.
 | `--audit-limit`         | `128`       | Watch only, max source work per audit |
 
 `raw-sync status` reads the checkpoint without creating one and prints
-path-free JSON with capture, queue, retry, failure, and coverage state. Raw
-sync does not capture S3 roots. `raw-sync server-status` reads hosted status
+path-free JSON with capture, queue, retry, failure, and coverage state,
+including `unsupported_enabled_providers` when enabled providers have
+raw-capture coverage gaps. Raw sync does not capture S3 roots. Use
+`agentsview source raw backfill --run-id <id> --provider <agent>` for a finite
+initial upload of existing local roots (including `--provider hermes`); see
+[Backfill existing laptop sources](/docs/hosted-raw-sync/#backfill-existing-laptop-sources).
+`raw-sync server-status` reads hosted status
 with the `status` token scope and prints the server fields along with
 `pipeline_depth` and `last_parse_latency_seconds`. That latency measures the
 most recently completed current head, not the age of pending work. It reads its
@@ -1889,6 +1895,34 @@ agentsview replica pg vectors drop <id> [flags]
 
 ______________________________________________________________________
 
+<a id="agentsview-pg-raw-parity"></a>
+
+### `agentsview replica pg raw-parity`
+
+Compare legacy `replica pg push` sessions against hosted raw-sync projections
+before switching readers over. Runs in read-only `REPEATABLE READ` transactions
+and emits a report without transcript text, paths, or connection strings. See
+[Verify parity before cutover](/docs/hosted-raw-sync/#verify-parity-before-cutover).
+
+```bash
+agentsview replica pg raw-parity --legacy <legacy-target> [hosted-target] [flags]
+```
+
+| Flag         | Default | Description                                                                               |
+| ------------ | ------- | ----------------------------------------------------------------------------------------- |
+| `--legacy`   |         | Legacy PostgreSQL target name to compare against (required; pass the same hosted target for an adopted schema) |
+| `--machine`  |         | Limit legacy sessions to one machine name (must be paired with `--device`)                |
+| `--device`   |         | Limit hosted sources and sessions to one enrolled device ID (must be paired with `--machine`) |
+| `--provider` |         | Limit comparison to one provider                                                          |
+| `--format`   | `text`  | Output format: `text` or `json`                                                           |
+| `--json`     | `false` | Alias for `--format json`                                                                 |
+
+Omitting `hosted-target` uses `default_pg`. Exits `0` when parity passes, `2`
+after writing the full report when parity fails, and `1` on configuration,
+privilege, or database errors.
+
+______________________________________________________________________
+
 <a id="agentsview-clickhouse"></a>
 
 ### `agentsview replica clickhouse`
@@ -2251,7 +2285,8 @@ To profile performance, `export sessions`, `export hour`, `export day`, and
 stdout.
 
 When you pass `--cursor`, you can combine it only with `--format`, `--json`,
-`--limit`, `--wait`, and the profiling flags. With a cursor, `--wait`
+`--limit`, `--wait`, `--start-folders`, `--include-locality`, and the profiling
+flags. With a cursor, `--wait`
 suppresses progress output so stderr stays machine-readable. Cursor reset
 errors write structured JSON to stderr, leave stdout empty, and exit with
 code 4:
@@ -2277,6 +2312,8 @@ still needs writable access.
 agentsview export conversations changes
 agentsview export conversations changes --checkpoint SAVED_CHECKPOINT
 agentsview export conversations changes --tool-summaries
+agentsview export conversations changes --text-mode visible --machines --display-names
+agentsview export conversations changes --include-locality
 agentsview export conversations message SESSION_ID MESSAGE_ID \
   --database-id DATABASE_ID --revision REVISION
 agentsview export conversations session SESSION_ID --text-mode visible
@@ -2289,6 +2326,11 @@ These commands read the local archive and do not send content to another
 system. Pass `--tool-summaries` to include each session's tool call totals and
 skills in the listing; see
 [Session tool summaries](/docs/conversation-export/#session-tool-summaries).
+On `changes`, pass `--include-locality` to report whether each session is
+`local`, `foreign`, or `unknown`. In `--text-mode visible`, pass `--machines`
+and `--display-names` to `changes` or `session` to include each session's
+originating machine ID and display name; see
+[Session context in visible exports](/docs/conversation-export/#session-context-in-visible-exports).
 `message` and `session` mask detected secrets by default and mark redacted
 bodies with `redacted: true`; pass `--reveal` to return the stored text
 unchanged. Existing session summary and activity exports stay content-free.
@@ -2350,6 +2392,7 @@ agentsview session compactions --active-since 2024-01-01T00:00:00Z --json
 agentsview session commits <id>          # commits and their prompts
 agentsview session tool-calls <id>       # flat tool-call list
 agentsview session export <id>           # stream raw source, secrets masked
+agentsview session materialize <id> --cwd <path>  # install Claude source into a checkout
 agentsview session sync <path-or-id>     # parse + insert
 agentsview session watch <id>            # NDJSON event stream
 agentsview session search <pattern>      # content search across sessions
@@ -2368,9 +2411,14 @@ parser upgrade. It reads the current source file.
 `session materialize <id> --cwd <path>` installs the original Claude Code
 transcript and its native companions for an existing local checkout, then
 prints a resume command. It reads the local archive without starting a daemon
-and finds originals in configured local roots, remote mirrors, or configured
-S3 roots. It does not recover retained or attached captures yet; Pi and Codex
-are not yet supported. Archive-only fork sessions cannot be installed; select a
+and finds originals in configured local roots, remote mirrors, configured S3
+roots, or configured archive snapshots (`[[archive_sources]]` with `snapshot`
+and `repository`). For a snapshot-backed session, it installs the transcript
+and companions kept by that snapshot without changing the archive or keeping an
+on-disk cache, and refuses when the snapshot is unconfigured, missing, or busy,
+or when saved records are ambiguous. Directory captures cannot materialize
+native sessions, and Pi and Codex are not yet supported. Archive-only fork
+sessions cannot be installed; select a
 session with a native Claude UUID. The transcript and companions together are
 limited to 512 MiB. `--server`, `--server-token-file`, and `--pg` are
 unavailable. Use `--json` for the source, installed paths, checkout, command,
@@ -3085,6 +3133,7 @@ agentsview help
 | `FACTORY_DIR`                         | `~/.factory/sessions`                                                           | Factory Droid sessions directory                                                                                |
 | `FORGE_DIR`                           | `~/.forge`                                                                      | Forge directory (contains `.forge.db`)                                                                          |
 | `FREEBUFF_CONFIG_DIR`                 | unset                                                                           | Freebuff config home that re-roots the default `projects/` discovery path                                       |
+| `FREEBUFF_DESKTOP_DIR`                | `~/.config/freebuff-desktop/projects`                                           | Freebuff Desktop projects directory, project directory, or `desktop-v2.db` file                                 |
 | `GEMINI_DIR`                          | `~/.gemini`                                                                     | Gemini CLI directory                                                                                            |
 | `GOOSE_PATH_ROOT`                     | (platform-specific)                                                             | Goose path root; sessions are read from `<root>/data/sessions/sessions.db`                                      |
 | `GPTME_DIR`                           | `~/.local/share/gptme/logs`                                                     | gptme logs directory                                                                                            |
@@ -3162,6 +3211,8 @@ agentsview help
 | `AGENTSVIEW_GITHUB_TOKEN`             |                                                                                 | GitHub token used for local Gist publishing fallback and `agentsview report stats` PR aggregation               |
 | `AGENTSVIEW_DISABLE_UPDATE_CHECK`     |                                                                                 | Set to `1` to disable the update check                                                                          |
 | `AGENTSVIEW_ARCHIVE_CONTENT`          | `full`                                                                          | Archive storage policy when `config.toml` sets none: `full`, `transcripts`, or `usage`                          |
+| `AGENTSVIEW_PUSH_TOKEN`               |                                                                                 | Default receiver bearer token for `agentsview push` (overridable with `--token-env` or `--token-file`)          |
+| `AGENTSVIEW_RAW_SYNC_HOSTED`          |                                                                                 | Boolean override for `[raw_sync] hosted` to stop local derivation while keeping `source raw` uploads running    |
 | `AGENTSVIEW_NO_DAEMON`                |                                                                                 | Set to `1`, `true`, `yes`, or `on` to disable CLI daemon auto-start                                             |
 | `AGENTSVIEW_DAEMON_IDLE_TIMEOUT`      | `20m`                                                                           | Override idle self-shutdown duration for automatically started and `serve --background` daemons                 |
 

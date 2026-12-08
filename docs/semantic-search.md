@@ -587,13 +587,13 @@ Ollama model right away. If the observed retention is at least four minutes and
 50 seconds, AgentsView treats it as Ollama's default five minutes or longer and
 checks every four minutes after that. If an embedding finishes during a check,
 AgentsView keeps the previous classification and checks again later. If a check
-finds shorter retention, including `OLLAMA_KEEP_ALIVE=0s`, AgentsView leaves the setting
-unchanged and skips warm requests. While retention is classified as short, each
-later successful query triggers another check. At Ollama's default five minutes,
-AgentsView refreshes the loaded model before it expires without sending its own
-`keep_alive`, so the model unloads within five minutes
-after AgentsView exits. A longer setting stays in effect. After AgentsView
-restarts, another successful query starts the checks again.
+finds shorter retention, including `OLLAMA_KEEP_ALIVE=0s`, AgentsView leaves the
+setting unchanged and skips warm requests. While retention is classified as
+short, each later successful query triggers another check. At Ollama's default
+five minutes, AgentsView refreshes the loaded model before it expires without
+sending its own `keep_alive`, so the model unloads within five minutes after
+AgentsView exits. A longer setting stays in effect. After AgentsView restarts,
+another successful query starts the checks again.
 
 The encoder POSTs `{"model": ..., "input": [...]}` to `<endpoint>/embeddings`
 and expects `{"data": [{"index": 0, "embedding": [...]}]}` in response. That
@@ -1279,7 +1279,9 @@ Semantic search degrades cleanly when the extension is absent or too old.
 fails, for example on CockroachDB (which has no pgvector), on a database where
 the extension package is not installed, or with a role lacking `CREATE`
 privilege, schema setup logs a one-line notice, continues, and skips the vector
-phase. Semantic search needs pgvector 0.8.0 or newer. Because
+phase. Semantic search needs pgvector 0.8.0 or newer (managed PostgreSQL
+versions with extra numeric revision components such as `0.8.1.3` are accepted
+when their base version is 0.8.0 or later). Because
 `CREATE EXTENSION IF NOT EXISTS` never upgrades an existing extension object,
 when an older version is installed `pg push` attempts
 `ALTER EXTENSION vector UPDATE` (healing servers whose pgvector package was
