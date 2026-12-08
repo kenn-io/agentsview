@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -341,37 +340,51 @@ func TestSyncWorkerResyncUsesRunningPrivacyPolicy(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, database.Close())
 	require.NoError(t, cfg.SaveSettings(map[string]any{"archive_content": config.ArchiveContentUsage, "tool_result_images": config.ToolResultImagesDrop}))
-	privacy, err := json.Marshal(syncWorkerPrivacy{ArchiveContent: config.ArchiveContentFull, ToolResultImages: config.ToolResultImagesKeep})
-	require.NoError(t, err)
-	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestSyncWorkerMainHelperProcess$", "--", "sync-worker", "--mode", "resync-build")
-	home := t.TempDir()
-	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "USERPROFILE=" + home,
-		"AGENTSVIEW_SYNC_WORKER_MAIN_HELPER=1", "AGENTSVIEW_DATA_DIR=" + cfg.DataDir,
-		"CLAUDE_PROJECTS_DIR=" + cfg.AgentDirs[parser.AgentClaude][0], syncWorkerPrivacyEnvVar + "=" + string(privacy)}
-	cmd.Env = append(cmd.Env, testRuntimeRootEnv()...)
-	for _, key := range []string{"SYSTEMROOT", "TEMP", "TMP"} {
-		if value := os.Getenv(key); value != "" {
-			cmd.Env = append(cmd.Env, key+"="+value)
-		}
+	// The worker receives the running policy even after different settings are saved.
+	for i := range 2 {
+		path := filepath.Join(cfg.AgentDirs[parser.AgentClaude][0], fmt.Sprintf("-home-proj%d", i), fmt.Sprintf("session%d.jsonl", i))
+		content := fmt.Sprintf(`{"type":"user","uuid":"u1","cwd":"/work/proj%d","timestamp":"2026-01-01T00:00:00Z","message":{"role":"user","content":"changed"}}
+{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2026-01-01T00:00:01Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"call-bash","name":"Bash","input":{"command":"echo example"}}]}}
+{"type":"user","uuid":"r1","parentUuid":"a1","timestamp":"2026-01-01T00:00:02Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"call-bash","content":"example output"}]}}
+`, i)
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
 	}
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	require.NoError(t, cmd.Run(), stderr.String())
-	require.Equal(t, "ok", decodeSingleResult(t, &stdout).Status)
+	require.NoError(t, cfg.SaveSettings(map[string]any{"archive_content": config.ArchiveContentUsage, "tool_result_images": config.ToolResultImagesDrop, "sync_include_cwd_prefixes": []string{"/no-match"}, "result_content_blocked_categories": []string{}}))
+	cfg.ArchiveContent = config.ArchiveContentFull
+	cfg.ToolResultImages = config.ToolResultImagesKeep
+	cfg.SyncIncludeCwdPrefixes = []string{"/work/proj0"}
+	cfg.ResultContentBlockedCategories = []string{"Bash"}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("AGENTSVIEW_TEST_REAL_CLI", "1")
+	t.Setenv("CLAUDE_PROJECTS_DIR", cfg.AgentDirs[parser.AgentClaude][0])
+	result, err := launchSyncWorkerProcess(t.Context(), cfg, syncWorkerRequest{Mode: "resync-build"}, nil)
+	require.NoError(t, err)
+	require.Equal(t, "ok", result.Status)
 	rebuilt, err := db.OpenReadOnly(t.Context(), cfg.DBPath+"-resync")
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, rebuilt.Close()) })
 	page, err := rebuilt.ListSessions(t.Context(), db.SessionFilter{Limit: 10})
 	require.NoError(t, err)
 	require.Len(t, page.Sessions, 4)
-	var foundImage bool
+	var foundImage, foundBash bool
 	for _, session := range page.Sessions {
 		messages, err := rebuilt.GetAllMessages(t.Context(), session.ID)
 		require.NoError(t, err)
 		require.NotEmpty(t, messages)
-		assert.Equal(t, "hello", messages[0].Content)
+		if session.ID == "session0" {
+			assert.Equal(t, "changed", messages[0].Content)
+		} else {
+			assert.Equal(t, "hello", messages[0].Content)
+		}
 		for _, message := range messages {
 			for _, call := range message.ToolCalls {
+				if call.ToolUseID == "call-bash" {
+					foundBash = true
+					assert.Empty(t, call.ResultContent)
+					assert.Positive(t, call.ResultContentLength)
+				}
 				if call.ToolUseID == "call-image" {
 					foundImage = true
 					assert.Contains(t, call.ResultContent, "data:image")
@@ -380,6 +393,7 @@ func TestSyncWorkerResyncUsesRunningPrivacyPolicy(t *testing.T) {
 		}
 	}
 	assert.True(t, foundImage)
+	assert.True(t, foundBash)
 }
 
 func TestSyncWorkerResyncBuildUsesConfiguredImagePolicy(t *testing.T) {

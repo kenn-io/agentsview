@@ -27,7 +27,6 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
-	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
@@ -9417,32 +9416,6 @@ func (p *lookupSourceProvider) Parse(
 	parser.ParseRequest,
 ) (parser.ParseOutcome, error) {
 	return parser.ParseOutcome{}, nil
-}
-
-func TestBlockedCategorySet(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		name  string
-		input []string
-		check string
-		want  bool
-	}{
-		{"exact match", []string{"Read"}, "Read", true},
-		{"lowercase normalized", []string{"read"}, "Read", true},
-		{"uppercase normalized", []string{"GLOB"}, "Glob", true},
-		{"trimmed", []string{" Read "}, "Read", true},
-		{"empty entry skipped", []string{""}, "Read", false},
-		{"nil input", nil, "Read", false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			m := ingest.BlockedCategorySet(tt.input)
-			got := m[tt.check]
-			assert.Equal(t, tt.want, got,
-				"blockedCategorySet(%v)[%q]", tt.input, tt.check)
-		})
-	}
 }
 
 func TestOpenCodeLegacyArchiveLooksIncomplete(t *testing.T) {

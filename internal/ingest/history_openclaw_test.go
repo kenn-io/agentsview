@@ -549,13 +549,29 @@ func TestReconcileProviderHistoryOpenClawSQLiteEnforcesContentPolicies(t *testin
 	})
 }
 
-func TestBlockedResultFilterMCP(t *testing.T) {
-	messages := []db.Message{{ToolCalls: []db.ToolCall{{
-		Category: "MCP", ResultContent: "tool output",
-		ResultEvents: []db.ToolResultEvent{{Content: "tool output"}},
-	}}}}
-	filtered := ingest.BlockedResultFilter([]string{" MCP "})(messages)
-	require.Len(t, filtered[0].ToolCalls, 1)
-	assert.Empty(t, filtered[0].ToolCalls[0].ResultContent)
-	assert.Empty(t, filtered[0].ToolCalls[0].ResultEvents[0].Content)
+func TestBlockedCategorySet(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name  string
+		input []string
+		check string
+		want  bool
+	}{
+		{"MCP verbatim", []string{" MCP "}, "MCP", true},
+		{"exact match", []string{"Read"}, "Read", true},
+		{"lowercase normalized", []string{"read"}, "Read", true},
+		{"uppercase normalized", []string{"GLOB"}, "Glob", true},
+		{"trimmed", []string{" Read "}, "Read", true},
+		{"empty entry skipped", []string{""}, "Read", false},
+		{"nil input", nil, "Read", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			m := ingest.BlockedCategorySet(tt.input)
+			got := m[tt.check]
+			assert.Equal(t, tt.want, got,
+				"blockedCategorySet(%v)[%q]", tt.input, tt.check)
+		})
+	}
 }

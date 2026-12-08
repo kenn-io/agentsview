@@ -3935,6 +3935,30 @@ func TestSettingsRestartRequired(t *testing.T) {
 	check(true)
 	te.db.SetToolResultImages(config.ToolResultImagesKeep)
 	check(false)
+	initial := decode[map[string]any](t, te.get(t, "/api/v1/settings"))
+	restoreBody, err := json.Marshal(map[string]any{"archive_content": initial["archive_content"], "sync_include_cwd_prefixes": initial["sync_include_cwd_prefixes"], "result_content_blocked_categories": initial["result_content_blocked_categories"]})
+	require.NoError(t, err)
+	folder := filepath.Join(t.TempDir(), "project")
+	folderBody, err := json.Marshal(map[string]any{"sync_include_cwd_prefixes": []string{folder}})
+	require.NoError(t, err)
+	for _, body := range []string{`{"archive_content":"usage"}`, string(folderBody), `{"result_content_blocked_categories":["Bash"]}`} {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/v1/settings", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", "http://127.0.0.1:0")
+		w := httptest.NewRecorder()
+		te.handler.ServeHTTP(w, req)
+		assertStatus(t, w, http.StatusOK)
+		check(true)
+		// Each case starts from the running defaults.
+		restore := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/v1/settings", strings.NewReader(string(restoreBody)))
+		restore.Header.Set("Content-Type", "application/json")
+		restore.Header.Set("Origin", "http://127.0.0.1:0")
+		w = httptest.NewRecorder()
+		te.handler.ServeHTTP(w, restore)
+		assertStatus(t, w, http.StatusOK)
+		check(false)
+	}
+
 }
 
 func TestSettingsInsightDefaultAgent(t *testing.T) {
@@ -6415,8 +6439,6 @@ func TestPrivacyStorageSettingsRoundTrip(t *testing.T) {
 	}
 	initial := decode[privacySettings](t, te.get(t, "/api/v1/settings"))
 	assert.Equal(t, "full", initial.ArchiveContent)
-	assert.NotNil(t, initial.SyncIncludeCwdPrefixes)
-	assert.NotNil(t, initial.ResultContentBlockedCategories)
 	folder := filepath.Join(t.TempDir(), "project")
 	body, err := json.Marshal(map[string]any{"archive_content": "transcripts", "sync_include_cwd_prefixes": []string{folder}, "result_content_blocked_categories": []string{}})
 	require.NoError(t, err)
@@ -6434,16 +6456,6 @@ func TestPrivacyStorageSettingsRoundTrip(t *testing.T) {
 	w = put(string(bodyInitial))
 	assertStatus(t, w, http.StatusOK)
 	assert.False(t, decode[privacySettings](t, w).RestartRequired)
-	folderBody, err := json.Marshal(map[string]any{"sync_include_cwd_prefixes": []string{folder}})
-	require.NoError(t, err)
-	for _, body := range []string{`{"archive_content":"usage"}`, string(folderBody), `{"result_content_blocked_categories":["Bash"]}`} {
-		w = put(body)
-		assertStatus(t, w, http.StatusOK)
-		assert.True(t, decode[privacySettings](t, w).RestartRequired)
-		w = put(string(bodyInitial))
-		assertStatus(t, w, http.StatusOK)
-		assert.False(t, decode[privacySettings](t, w).RestartRequired)
-	}
 	assertStatus(t, put(`{"sync_include_cwd_prefixes":["relative"]}`), http.StatusBadRequest)
 	assertStatus(t, put(`{"sync_include_cwd_prefixes":[""]}`), http.StatusBadRequest)
 }

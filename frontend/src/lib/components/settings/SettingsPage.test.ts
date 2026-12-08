@@ -144,6 +144,9 @@ describe("SettingsPage", () => {
       expect(document.querySelector(".settings-panel:not([hidden])")?.textContent).toContain(
         "Session content",
       );
+      const panel = document.querySelector<HTMLElement>(".settings-panel:not([hidden])")!;
+      expect(panel.querySelector('[role="radiogroup"][aria-label="When saving"]')).not.toBeNull();
+      expect(panel.querySelector(".tool-image-cleanup")).not.toBeNull();
     } finally {
       unmount(component);
     }
@@ -528,8 +531,7 @@ describe("SettingsPage", () => {
     unmount(component);
   });
 
-  it("opens Privacy & storage, image controls included, from a tool-result-images link", async () => {
-    router.params = { panel: "tool-result-images" };
+  it("finds Privacy & storage by its search keywords", async () => {
     settingsService.getApiV1Settings.mockResolvedValue({
       agent_dirs: {},
       chart_palette: "agentsview",
@@ -547,14 +549,6 @@ describe("SettingsPage", () => {
     const component = mount(SettingsPage, { target: document.body });
     await tick();
     await tick();
-
-    const panel = document.body.querySelector<HTMLElement>(".settings-panel:not([hidden])")!;
-    expect(panel.querySelector("h2, h3")?.textContent).toContain("Privacy & storage");
-    expect(panel.querySelector('[role="radiogroup"][aria-label="Session content"]')).not.toBeNull();
-    expect(
-      panel.querySelector('[role="radiogroup"][aria-label="When saving"]'),
-    ).not.toBeNull();
-    expect(panel.querySelector(".tool-image-cleanup")).not.toBeNull();
 
     // The words that found the image and archive settings find this panel.
     const nav = document.body.querySelector('nav[aria-label="Settings"]')!;

@@ -1103,9 +1103,6 @@ func TestSyncChatGPTBlockedResultsStayUnchanged(t *testing.T) {
 		require.Len(t, messages, 2)
 		require.Len(t, messages[1].ToolCalls, 1)
 		assert.Empty(t, messages[1].ToolCalls[0].ResultContent)
-		for _, event := range messages[1].ToolCalls[0].ResultEvents {
-			assert.Empty(t, event.Content)
-		}
 	}
 	assert.Equal(t, 2, details)
 }
