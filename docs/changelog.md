@@ -142,7 +142,7 @@ The latest release is
 
 - PostgreSQL semantic search no longer matches outdated embeddings to changed
   document text when machines use different embedding configurations. See
-  [shared generations](semantic-search.md#shared-generations-across-machines)
+  [shared generations](/docs/semantic-search/#shared-generations-across-machines)
   for recovery and repair instructions.
 - Claude.ai chats now show the tools Claude ran and their output, including
   failed runs. Cowork's agentic work now happens in ordinary Claude.ai chats,

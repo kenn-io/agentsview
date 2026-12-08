@@ -1260,8 +1260,10 @@ lexically through the hybrid keyword leg before its vectors arrive.
 
 When a push changes a document's text, its vectors in other generations are
 removed so searches cannot match old embeddings to the updated text. Unchanged
-documents stay searchable. An affected generation recovers on its next
-generation-wide push under its own configuration. For `pg push --watch --embed`,
+documents stay searchable. Adding a document also clears other generations'
+session state so they can retry missing embeddings, while preserving their
+existing vectors for unchanged documents. An affected generation recovers on
+its next generation-wide push under its own configuration. For `pg push --watch --embed`,
 that is the [interval push](/docs/pg-sync/#automatic-push-watcher), not a
 change-triggered push.
 

@@ -241,7 +241,7 @@ func coveredHostedDocuments(ctx context.Context, pg *sql.DB, generation int64, s
 	return covered, pending, nil
 }
 
-// changedVectorDocuments identifies changed content and documents no longer present.
+// changedVectorDocuments identifies changes to the document set and content.
 func changedVectorDocuments(ctx context.Context, tx *sql.Tx, sessionID string, docs []storage.VectorPushDoc) (bool, []string, error) {
 	desired := make(map[string]string, len(docs))
 	for _, doc := range docs {
@@ -265,9 +265,10 @@ func changedVectorDocuments(ctx context.Context, tx *sql.Tx, sessionID string, d
 		} else if hash != desiredHash {
 			changedKeys = append(changedKeys, key)
 		}
+		delete(desired, key)
 	}
 	if err := rows.Err(); err != nil {
 		return false, nil, err
 	}
-	return removed || len(changedKeys) > 0, changedKeys, nil
+	return removed || len(changedKeys) > 0 || len(desired) > 0, changedKeys, nil
 }

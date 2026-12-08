@@ -2648,12 +2648,12 @@ func TestVectorPushOtherGenerationInvalidation(t *testing.T) {
 			staleScope: true, wantChunks: map[string]int{"X#0": 0, "X#1": 0}, wantState: 0,
 		},
 		{
-			name: "append preserves existing vectors and state",
+			name: "append preserves existing vectors but clears state",
 			docs: []storage.VectorPushDoc{vdoc("X", "X#0", 0, "first", "first", []float32{1, 0, 0, 0})},
 			mutate: func(fake *fakeVectorSource) {
 				fake.docs["X"] = append(fake.docs["X"], vdoc("X", "X#1", 1, "second", "second", []float32{0, 1, 0, 0}))
 			},
-			wantChunks: map[string]int{"X#0": 1}, wantState: 1,
+			wantChunks: map[string]int{"X#0": 1}, wantState: 0,
 		},
 		{
 			name:       "ordinal change preserves existing vectors and state",
