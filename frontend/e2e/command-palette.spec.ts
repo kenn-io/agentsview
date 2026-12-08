@@ -57,6 +57,11 @@ test.describe("mobile search", () => {
     expect(bounds.dateLeft).toBeGreaterThanOrEqual(bounds.containerLeft);
     expect(bounds.dateRight).toBeLessThanOrEqual(bounds.containerRight);
     await expect(page.locator(".item-id .kit-copy-value__icon").first()).toBeVisible();
+    const idValue = page.locator(".item-id .kit-copy-value__value").first();
+    await expect(idValue).toHaveText("codex:0123456789abcdef");
+    expect(
+      await idValue.evaluate((element) => element.getBoundingClientRect().width),
+    ).toBeGreaterThan(50);
     expect(await idOverlapsDate(page)).toBe(0);
   });
 });
@@ -84,6 +89,17 @@ const datedResult = {
 
 test("a keyboard-selected result ID leaves the date uncovered", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("agentsview-always-show-year", "true"));
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: (text: string) => {
+          (window as Window & { copiedId?: string }).copiedId = text;
+          return Promise.resolve();
+        },
+      },
+      configurable: true,
+    });
+  });
   await page.route("**/api/v1/search?**", (route) =>
     route.fulfill({ json: { results: [datedResult] } }),
   );
@@ -96,6 +112,12 @@ test("a keyboard-selected result ID leaves the date uncovered", async ({ page })
   await expect(page.locator(`[id="${activeId}"]`)).toHaveAccessibleName("Copy session ID 01234567");
   await expect(page.locator(".item-id.active .kit-copy-value__icon")).toBeVisible();
   expect(await idOverlapsDate(page)).toBe(0);
+  await page.keyboard.press("Enter");
+  await expect
+    .poll(() => page.evaluate(() => (window as Window & { copiedId?: string }).copiedId))
+    .toBe(datedResult.session_id);
+  await expect(page.locator('.item-id [role="status"]')).toHaveText("Copied!");
+  await expect(page.locator('.item-id [role="button"]')).toHaveAttribute("tabindex", "-1");
 });
 
 for (const theme of ["light", "dark"] as const) {

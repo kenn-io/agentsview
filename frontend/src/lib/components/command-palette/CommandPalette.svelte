@@ -220,7 +220,7 @@
       if (activeColumn === 1) {
         document
           .getElementById(cellId(selectedIndex, 1))
-          ?.querySelector<HTMLButtonElement>("button")
+          ?.querySelector<HTMLElement>('[role="button"]')
           ?.click();
       } else {
         selectCurrent();
@@ -231,7 +231,7 @@
   // The copy control inside a cell stays out of the tab order, like the
   // cells themselves: the input drives the grid.
   function untabbable(cell: HTMLElement) {
-    const button = cell.querySelector("button");
+    const button = cell.querySelector<HTMLElement>('[role="button"]');
     if (button) button.tabIndex = -1;
   }
 
@@ -995,12 +995,16 @@
     text-indent: calc(-1 * var(--id-prefix, 0ch));
   }
 
+  .item-id :global(.kit-copy-value__feedback:not(:has(.visible))) {
+    display: none;
+  }
+
   .item-id.active :global(.kit-copy-value) {
     background: var(--bg-surface-hover);
   }
 
   .item-id.active :global(.kit-copy-value__icon) {
-    display: inline-flex;
+    visibility: visible;
   }
 
   /* Phones: the agent, metadata, and ID would leave the title and snippet
