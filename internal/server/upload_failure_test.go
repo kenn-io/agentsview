@@ -302,12 +302,11 @@ func TestUploadSessionPrivacyPolicy(t *testing.T) {
 		name    string
 		content config.ArchiveContent
 		blocked []string
-		status  int
 	}{
 		// Uploaded source files are intentionally kept as sent, even when rows are filtered.
-		{name: "default categories", content: config.ArchiveContentFull, blocked: []string{"Read", "Glob"}, status: http.StatusOK},
-		{name: "transcripts", content: config.ArchiveContentTranscripts, status: http.StatusForbidden},
-		{name: "usage", content: config.ArchiveContentUsage, status: http.StatusForbidden},
+		{name: "default categories", content: config.ArchiveContentFull, blocked: []string{"Read", "Glob"}},
+		{name: "transcripts", content: config.ArchiveContentTranscripts},
+		{name: "usage", content: config.ArchiveContentUsage},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			te := setup(t, func(cfg *config.Config) {
@@ -319,16 +318,21 @@ func TestUploadSessionPrivacyPolicy(t *testing.T) {
 				AddRaw(`{"type":"assistant","uuid":"a1","timestamp":"2024-01-01T10:00:01Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"call-1","name":"Read","input":{"file_path":"example"}}]}}`).
 				AddRaw(`{"type":"user","uuid":"r1","parentUuid":"a1","timestamp":"2024-01-01T10:00:02Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"call-1","content":"private output"}]}}`).String()
 			w := te.upload(t, "incoming.jsonl", content, "project=myproj")
-			assertStatus(t, w, tc.status)
+			assertStatus(t, w, http.StatusOK)
 			session, err := te.db.GetSessionFull(t.Context(), "incoming")
 			require.NoError(t, err)
 			path := filepath.Join(te.dataDir, "uploads", "myproj", "incoming.jsonl")
-			if tc.status == http.StatusForbidden {
-				assert.Nil(t, session)
-				assert.NoDirExists(t, filepath.Join(te.dataDir, "uploads"))
-				return
-			}
 			require.NotNil(t, session)
+			messages, err := te.db.GetAllMessages(t.Context(), session.ID)
+			require.NoError(t, err)
+			if tc.content == config.ArchiveContentUsage {
+				for _, message := range messages {
+					assert.Empty(t, message.Content)
+				}
+			} else {
+				require.NotEmpty(t, messages)
+				assert.Equal(t, "hello", messages[0].Content)
+			}
 			source, err := os.ReadFile(path)
 			require.NoError(t, err)
 			assert.Equal(t, content, string(source))

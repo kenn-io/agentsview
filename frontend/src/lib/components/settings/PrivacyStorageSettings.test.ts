@@ -186,6 +186,13 @@ describe("PrivacyStorageSettings", () => {
     );
   });
 
+  it("explains which sessions bypass the folder limit and where uploads are saved", async () => {
+    const { container, getByRole } = render(PrivacyStorageSettings);
+    await fireEvent.click(getByRole("radio", { name: "Chosen folders" }));
+    expect(container.textContent).toContain("Imports, uploads, and remote pushes aren't limited.");
+    expect(container.textContent).toContain("Uploaded files are kept as sent for resync");
+  });
+
   it("blocks Save while Chosen folders has no folder", async () => {
     const { container, getByRole, getByText } = render(PrivacyStorageSettings);
 

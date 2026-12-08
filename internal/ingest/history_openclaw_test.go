@@ -558,6 +558,7 @@ func TestBlockedCategorySet(t *testing.T) {
 		want  bool
 	}{
 		{"MCP verbatim", []string{" MCP "}, "MCP", true},
+		{"lowercase MCP", []string{"mcp"}, "MCP", true},
 		{"exact match", []string{"Read"}, "Read", true},
 		{"lowercase normalized", []string{"read"}, "Read", true},
 		{"uppercase normalized", []string{"GLOB"}, "Glob", true},
@@ -574,4 +575,13 @@ func TestBlockedCategorySet(t *testing.T) {
 				"blockedCategorySet(%v)[%q]", tt.input, tt.check)
 		})
 	}
+}
+
+func TestBlockedResultFilterMatchesMCPCase(t *testing.T) {
+	filter := ingest.BlockedResultFilter([]string{"mCp"})
+	filtered := filter([]db.Message{{ToolCalls: []db.ToolCall{{Category: "MCP", ResultContent: "example result"}}}})
+	require.Len(t, filtered, 1)
+	require.Len(t, filtered[0].ToolCalls, 1)
+	assert.Empty(t, filtered[0].ToolCalls[0].ResultContent)
+	assert.Equal(t, len("example result"), filtered[0].ToolCalls[0].ResultContentLength)
 }

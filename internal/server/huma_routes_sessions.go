@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
-	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/ingest"
@@ -1676,10 +1675,6 @@ func (s *Server) humaUploadSession(
 	if s.db.ReadOnly() {
 		return nil, apiError(http.StatusNotImplemented,
 			"uploads are not available in read-only mode")
-	}
-	if archiveContentValue(s.activeArchiveContent) != config.ArchiveContentFull {
-		return nil, apiError(http.StatusForbidden,
-			"uploads require full archive content")
 	}
 	if err := s.requireSourceSync(ctx); err != nil {
 		return nil, err
