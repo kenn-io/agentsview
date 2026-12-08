@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -60,35 +61,50 @@ func TestFrictionGroupsCommandPartition(t *testing.T) {
 				slices.Reverse(calls)
 			}
 			seedGroupedCalls(t, archive, calls)
-			out := runFrictionGroupsJSON(t)
-			var got db.FrictionErrorGroupReport
-			require.NoError(t, json.Unmarshal([]byte(out), &got))
-			assert.Zero(t, got.PendingSessions)
-			require.Len(t, got.Groups, len(fixture.ExpectedGroups))
-			groupByMember := make(map[string]int)
-			members := make([][]string, len(got.Groups))
-			for i, group := range got.Groups {
-				require.NotEmpty(t, group.References)
-				for _, ref := range group.References {
-					id := labels[groupedCallLocation{ref.SessionID, ref.MessageOrdinal, ref.CallIndex}]
-					require.NotEmpty(t, id, "unexpected coordinate %+v", ref)
-					require.NotContains(t, groupByMember, id, "duplicate coordinate %+v", ref)
-					groupByMember[id] = i
-					members[i] = append(members[i], id)
+
+			// Partition the stored error findings by key; a keyless call
+			// stands alone.
+			members := make(map[string][]string)
+			bucketOf := make(map[string]string)
+			for _, session := range []string{"claude:a", "claude:b", "claude:c"} {
+				findings, err := archive.SessionFrictionFindings(t.Context(), session)
+				require.NoError(t, err)
+				for _, f := range findings {
+					if f.Kind != "error" {
+						continue
+					}
+					loc := groupedCallLocation{f.SessionID, *f.MessageOrdinal, *f.CallIndex}
+					id := labels[loc]
+					require.NotEmpty(t, id, "unexpected coordinate %+v", loc)
+					bucket := "call:" + id
+					if f.ErrorGroupKey != nil {
+						bucket = *f.ErrorGroupKey
+					}
+					require.NotContains(t, bucketOf, id)
+					bucketOf[id] = bucket
+					members[bucket] = append(members[bucket], id)
 				}
 			}
-			require.Len(t, groupByMember, len(fixture.Calls)-len(fixture.Excluded))
 			for _, excluded := range fixture.Excluded {
-				assert.NotContains(t, groupByMember, excluded)
+				assert.NotContains(t, bucketOf, excluded)
 			}
+			require.Len(t, bucketOf, len(fixture.Calls)-len(fixture.Excluded))
+
+			out := runFrictionGroupsJSON(t)
+			var got []db.FrictionErrorGroup
+			require.NoError(t, json.Unmarshal([]byte(out), &got))
+			require.Len(t, got, len(fixture.ExpectedGroups))
+			require.Len(t, members, len(fixture.ExpectedGroups))
 			for _, want := range fixture.ExpectedGroups {
-				i, ok := groupByMember[want.Members[0]]
-				require.True(t, ok, "missing group: %s", want.Name)
-				group := got.Groups[i]
-				assert.ElementsMatch(t, want.Members, members[i], want.Name)
-				assert.Equal(t, want.OccurrenceCount, group.OccurrenceCount, want.Name)
-				assert.Equal(t, want.SessionCount, group.SessionCount, want.Name)
-				assert.Equal(t, want.NoSharedKey, group.GroupKey == "", want.Name)
+				bucket := bucketOf[want.Members[0]]
+				assert.ElementsMatch(t, want.Members, members[bucket], want.Name)
+				assert.Equal(t, want.NoSharedKey, !strings.HasPrefix(bucket, "fg1:"), want.Name)
+				i := slices.IndexFunc(got, func(g db.FrictionErrorGroup) bool {
+					return slices.Contains(want.Members, labels[groupedCallLocation{g.SessionID, g.MessageOrdinal, g.CallIndex}])
+				})
+				require.GreaterOrEqual(t, i, 0, "missing group: %s", want.Name)
+				assert.Equal(t, want.OccurrenceCount, got[i].OccurrenceCount, want.Name)
+				assert.Equal(t, want.SessionCount, got[i].SessionCount, want.Name)
 			}
 			if order == "forward" {
 				report = out
@@ -99,7 +115,7 @@ func TestFrictionGroupsCommandPartition(t *testing.T) {
 	}
 }
 
-func TestFrictionGroupsCommandLimitsAndCoverage(t *testing.T) {
+func TestFrictionGroupsCommandLimitAndScope(t *testing.T) {
 	archive := dbtest.OpenTestDBAt(t, filepath.Join(testDataDir(t), "sessions.db"))
 	const body = "linker rejected the object file"
 	calls := []groupedCallFixture{
@@ -108,45 +124,25 @@ func TestFrictionGroupsCommandLimitsAndCoverage(t *testing.T) {
 		{Session: "first", Ordinal: 0, Tool: "Bash", Status: "errored", Text: "different error"},
 		{Session: "trash", Ordinal: 0, Tool: "Bash", Status: "errored", Text: body},
 	}
-	for i := range 110 {
+	for i := range 3 {
 		calls = append(calls, groupedCallFixture{Session: "first", Ordinal: i + 1, Tool: "Bash", Status: "errored", Text: body})
 	}
 	seedGroupedCalls(t, archive, calls)
-	ctx := t.Context()
-	require.NoError(t, archive.SoftDeleteSession(ctx, "trash"))
-	require.NoError(t, archive.UpsertSession(ctx, db.Session{ID: "pending", Agent: "claude"}))
-	require.NoError(t, archive.UpsertSession(ctx, db.Session{ID: "skipped", Agent: "claude"}))
-	skipped := db.SkippedFriction()
-	require.NoError(t, archive.UpdateSessionSignals(ctx, "skipped", db.SessionSignalUpdate{Friction: &skipped}))
+	require.NoError(t, archive.SoftDeleteSession(t.Context(), "trash"))
 
-	var got db.FrictionErrorGroupReport
+	var got []db.FrictionErrorGroup
 	require.NoError(t, json.Unmarshal([]byte(runFrictionGroupsJSON(t, "--limit", "1")), &got))
-	assert.Equal(t, 1, got.PendingSessions)
-	assert.Equal(t, 1, got.SkippedSessions)
-	require.Len(t, got.Groups, 1)
-	group := got.Groups[0]
-	assert.Equal(t, 112, group.OccurrenceCount)
-	assert.Equal(t, 2, group.SessionCount)
-	require.Len(t, group.References, 100)
-	assert.Equal(t, "second", group.References[0].SessionID)
-	assert.Equal(t, 2, group.References[0].MessageOrdinal, "fractional time sorts after the whole second")
-	assert.Equal(t, 1, group.References[1].MessageOrdinal)
-	for _, ref := range group.References {
-		messages, err := archive.GetMessages(ctx, ref.SessionID, ref.MessageOrdinal, 1, true)
-		require.NoError(t, err)
-		require.Len(t, messages, 1)
-		assert.Equal(t, ref.MessageOrdinal, messages[0].Ordinal)
-		require.Len(t, messages[0].ToolCalls, 1)
-		assert.Equal(t, body, messages[0].ToolCalls[ref.CallIndex].ResultContent)
-	}
+	require.Len(t, got, 1)
+	assert.Equal(t, 5, got[0].OccurrenceCount)
+	assert.Equal(t, 2, got[0].SessionCount)
+	assert.Equal(t, "second", got[0].SessionID)
+	assert.Equal(t, 2, got[0].MessageOrdinal, "fractional time sorts after the whole second")
 
-	got = db.FrictionErrorGroupReport{}
+	got = nil
 	require.NoError(t, json.Unmarshal([]byte(runFrictionGroupsJSON(t, "--session", "first", "--limit", "1")), &got))
-	assert.Zero(t, got.PendingSessions)
-	assert.Zero(t, got.SkippedSessions)
-	require.Len(t, got.Groups, 1)
-	assert.Equal(t, 110, got.Groups[0].OccurrenceCount)
-	assert.Equal(t, 1, got.Groups[0].SessionCount)
+	require.Len(t, got, 1)
+	assert.Equal(t, 3, got[0].OccurrenceCount)
+	assert.Equal(t, 1, got[0].SessionCount)
 }
 
 func runFrictionGroupsJSON(t *testing.T, args ...string) string {

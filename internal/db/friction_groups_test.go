@@ -46,8 +46,7 @@ func TestOldReadOnlyArchiveCanStillListFriction(t *testing.T) {
 	for _, d := range []*DB{copied, upgraded} {
 		got, err := d.FrictionErrorGroups(ctx, "", 100)
 		require.NoError(t, err)
-		assert.Equal(t, 1, got.PendingSessions)
-		assert.Empty(t, got.Groups)
+		assert.Empty(t, got, "the copied finding stays pending until backfill")
 		gotFindings, err := d.SessionFrictionFindings(ctx, "old")
 		require.NoError(t, err)
 		require.Len(t, gotFindings, len(findings))
@@ -83,11 +82,9 @@ func TestFrictionErrorGroupsCountOnlyLiveCallCoordinates(t *testing.T) {
 	for _, d := range []*DB{archive, restored} {
 		got, err := d.FrictionErrorGroups(ctx, "", 100)
 		require.NoError(t, err)
-		assert.Zero(t, got.PendingSessions)
-		require.Len(t, got.Groups, 1)
-		assert.Equal(t, FrictionErrorGroup{
+		assert.Equal(t, []FrictionErrorGroup{{
 			GroupKey: key, ToolName: "Bash", Title: "build error", OccurrenceCount: 1, SessionCount: 1,
-			References: []FrictionErrorRef{{SessionID: "s1", MessageOrdinal: 0, CallIndex: 0}},
-		}, got.Groups[0])
+			SessionID: "s1", MessageOrdinal: 0, CallIndex: 0,
+		}}, got)
 	}
 }

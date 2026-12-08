@@ -36,14 +36,14 @@ func newFrictionGroupsCommand() *cobra.Command {
 				return err
 			}
 			defer cleanup()
-			report, err := reader.FrictionErrorGroups(cmd.Context(), sessionID, limit)
+			groups, err := reader.FrictionErrorGroups(cmd.Context(), sessionID, limit)
 			if err != nil {
 				return err
 			}
 			if asJSON || format == "json" {
-				return json.MarshalEncode(jsontext.NewEncoder(cmd.OutOrStdout()), report)
+				return json.MarshalEncode(jsontext.NewEncoder(cmd.OutOrStdout()), groups)
 			}
-			return printFrictionGroups(cmd.OutOrStdout(), report)
+			return printFrictionGroups(cmd.OutOrStdout(), groups)
 		},
 	}
 	cmd.Flags().StringVar(&sessionID, "session", "", "Only calls in this session ID")
@@ -93,22 +93,16 @@ func openFrictionGroupReader(cmd *cobra.Command) (db.FrictionErrorGroupReader, f
 	return archive, func() { _ = archive.Close() }, nil
 }
 
-func printFrictionGroups(out io.Writer, report db.FrictionErrorGroupReport) error {
-	if report.PendingSessions != 0 || report.SkippedSessions != 0 {
-		if _, err := fmt.Fprintf(out, "Coverage: %d pending, %d skipped session(s).\n", report.PendingSessions, report.SkippedSessions); err != nil {
-			return err
-		}
-	}
-	if len(report.Groups) == 0 {
+func printFrictionGroups(out io.Writer, groups []db.FrictionErrorGroup) error {
+	if len(groups) == 0 {
 		_, err := fmt.Fprintln(out, "(no current friction error groups)")
 		return err
 	}
 	w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
 	_, _ = fmt.Fprintln(w, "CALLS\tSESSIONS\tLATEST CALL (SESSION / MESSAGE / CALL)\tERROR")
-	for _, group := range report.Groups {
-		ref := group.References[0]
-		_, _ = fmt.Fprintf(w, "%d\t%d\t%s / %d / %d\t%s\n", group.OccurrenceCount, group.SessionCount,
-			friction.SanitizeDisplay(ref.SessionID), ref.MessageOrdinal, ref.CallIndex, friction.SanitizeDisplay(group.Title))
+	for _, g := range groups {
+		_, _ = fmt.Fprintf(w, "%d\t%d\t%s / %d / %d\t%s\n", g.OccurrenceCount, g.SessionCount,
+			friction.SanitizeDisplay(g.SessionID), g.MessageOrdinal, g.CallIndex, friction.SanitizeDisplay(g.Title))
 	}
 	return w.Flush()
 }

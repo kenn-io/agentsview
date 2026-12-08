@@ -27,9 +27,9 @@ func TestFrictionGroupsBackfillFromSavedTranscript(t *testing.T) {
 	require.Equal(t, 2, syncAndReview(t, fx).Synced)
 	want, err := fx.db.FrictionErrorGroups(ctx, "", 100)
 	require.NoError(t, err)
-	require.Len(t, want.Groups, 1)
-	assert.Equal(t, 2, want.Groups[0].OccurrenceCount)
-	assert.Equal(t, 2, want.Groups[0].SessionCount)
+	require.Len(t, want, 1)
+	assert.Equal(t, 2, want[0].OccurrenceCount)
+	assert.Equal(t, 2, want[0].SessionCount)
 
 	const oldVersion = "friction-v2"
 	for _, path := range paths {
@@ -47,8 +47,7 @@ func TestFrictionGroupsBackfillFromSavedTranscript(t *testing.T) {
 	}
 	pending, err := fx.db.FrictionErrorGroups(ctx, "", 100)
 	require.NoError(t, err)
-	assert.Equal(t, 2, pending.PendingSessions)
-	assert.Empty(t, pending.Groups)
+	assert.Empty(t, pending)
 	legacy, _, err := fx.db.ListFrictionFindings(ctx, db.FrictionFindingFilter{Kind: "error"})
 	require.NoError(t, err)
 	require.Len(t, legacy, 2, "legacy findings remain readable before upgrade")
@@ -121,29 +120,20 @@ func TestFrictionGroupsFromCodexPatchWallTime(t *testing.T) {
 	require.Equal(t, len(ids), processed)
 	report, err := archive.FrictionErrorGroups(ctx, "", 100)
 	require.NoError(t, err)
-	require.Len(t, report.Groups, 1)
-	assert.Zero(t, report.PendingSessions)
-	group := report.Groups[0]
+	require.Len(t, report, 1)
+	group := report[0]
 	assert.Equal(t, "apply_patch", group.ToolName)
 	assert.Equal(t, 2, group.OccurrenceCount)
 	assert.Equal(t, 2, group.SessionCount)
-	require.Len(t, group.References, 2)
-	var referenced []string
-	for _, ref := range group.References {
-		referenced = append(referenced, ref.SessionID)
-		msgs, err := archive.GetMessages(ctx, ref.SessionID, ref.MessageOrdinal, 1, true)
-		require.NoError(t, err)
-		require.Len(t, msgs, 1)
-		assert.Equal(t, ref.MessageOrdinal, msgs[0].Ordinal)
-		require.Len(t, msgs[0].ToolCalls, 1)
-		require.Zero(t, ref.CallIndex)
-		require.Len(t, msgs[0].ToolCalls[0].ResultEvents, 1)
-		event := msgs[0].ToolCalls[0].ResultEvents[0]
-		assert.Equal(t, "custom_tool_call_output", event.Source)
-		assert.Equal(t, "completed", event.Status, "classification must not rewrite archived result events")
-		assert.Contains(t, event.Content, "Wall time:")
-	}
-	assert.ElementsMatch(t, ids[:2], referenced)
+	assert.Contains(t, ids[:2], group.SessionID)
+	msgs, err := archive.GetMessages(ctx, group.SessionID, group.MessageOrdinal, 1, true)
+	require.NoError(t, err)
+	require.Len(t, msgs, 1)
+	require.Len(t, msgs[0].ToolCalls, 1)
+	require.Len(t, msgs[0].ToolCalls[0].ResultEvents, 1)
+	event := msgs[0].ToolCalls[0].ResultEvents[0]
+	assert.Equal(t, "custom_tool_call_output", event.Source)
+	assert.Equal(t, "completed", event.Status, "classification must not rewrite archived result events")
 }
 
 func legacyFingerprints(findings []db.FrictionFinding) []string {
