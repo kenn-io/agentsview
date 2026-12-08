@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	gosync "sync"
@@ -230,108 +231,358 @@ func patchedFileTouchTargets(base, patch string) []repositoryTouchLocation {
 	return locations
 }
 
+type jsConstBinding struct {
+	value string
+	valid bool
+}
+
+type jsConstScopes []map[string]jsConstBinding
+
+func (s *jsConstScopes) push() {
+	*s = append(*s, nil)
+}
+
+func (s *jsConstScopes) pop() {
+	if len(*s) > 1 {
+		*s = (*s)[:len(*s)-1]
+	}
+}
+
+func (s *jsConstScopes) set(name, value string, valid bool) {
+	if len(*s) == 0 {
+		*s = append(*s, nil)
+	}
+	top := len(*s) - 1
+	if (*s)[top] == nil {
+		(*s)[top] = map[string]jsConstBinding{}
+	}
+	(*s)[top][name] = jsConstBinding{value: value, valid: valid}
+}
+
+func (s *jsConstScopes) lookup(name string) (string, bool) {
+	for _, scope := range slices.Backward(*s) {
+		if binding, ok := scope[name]; ok {
+			return binding.value, binding.valid
+		}
+	}
+	return "", false
+}
+
+type jsCodeModeScanner struct {
+	script     string
+	sessionCwd string
+	scopes     jsConstScopes
+	locations  []repositoryTouchLocation
+}
+
 // codexCodeModeTouchTargets extracts structured workdir/cwd, file-path, and
 // apply_patch arguments passed to tools.<name>(...) calls in a Codex code-mode
-// exec script, including literal const string bindings referenced by those
-// calls. Shell command strings (cmd/command) are never inspected.
+// exec script, including block-scoped literal const string bindings referenced
+// by those calls. Shell command strings (cmd/command) are never inspected.
 func codexCodeModeTouchTargets(sessionCwd, script string) []repositoryTouchLocation {
-	var locations []repositoryTouchLocation
-	consts := map[string]string{}
-	for i := 0; i < len(script); {
-		switch script[i] {
+	sc := jsCodeModeScanner{
+		script:     script,
+		sessionCwd: sessionCwd,
+		scopes:     jsConstScopes{nil},
+	}
+	sc.scan(0, false)
+	return sc.locations
+}
+
+// scan advances through script collecting tool targets and block-scoped const
+// bindings. When stopAtExprEnd is true, it stops at the end of a const
+// initializer (comma, semicolon, closing outer brace, or statement-ending
+// newline at depth 0).
+func (sc *jsCodeModeScanner) scan(i int, stopAtExprEnd bool) int {
+	s := sc.script
+	depth := 0
+	lastContinues := false
+	for i < len(s) {
+		c := s[i]
+		if c == ' ' || c == '\t' {
+			i++
+			continue
+		}
+		if c == '\r' || c == '\n' {
+			if stopAtExprEnd && depth == 0 && !lastContinues {
+				next := skipJSWhitespaceAndComments(s, i)
+				if next >= len(s) || s[next] == ';' || s[next] == ',' || s[next] == '}' || !isJSLineContinuation(s, next) {
+					return next
+				}
+				i = next
+				continue
+			}
+			i++
+			continue
+		}
+		switch c {
 		case '"', '\'', '`':
-			i = skipJSString(script, i)
+			i = skipJSString(s, i)
+			lastContinues = false
 			continue
 		case '/':
-			if next, ok := skipJSComment(script, i); ok {
+			if next, ok := skipJSComment(s, i); ok {
+				if stopAtExprEnd && depth == 0 && !lastContinues && strings.ContainsAny(s[i:next], "\r\n") {
+					after := skipJSWhitespaceAndComments(s, next)
+					if after >= len(s) || s[after] == ';' || s[after] == ',' || s[after] == '}' || !isJSLineContinuation(s, after) {
+						return after
+					}
+					i = after
+					continue
+				}
 				i = next
 				continue
 			}
 			i++
+			lastContinues = true
 			continue
-		}
-		if matchesJSKeyword(script, i, "const") {
-			i = parseJSConstStringBindings(script, i+len("const"), consts)
-			continue
-		}
-		if !matchesJSKeyword(script, i, "tools") {
+		case '{':
+			sc.scopes.push()
+			depth++
 			i++
+			lastContinues = false
+			continue
+		case '}':
+			if stopAtExprEnd && depth == 0 {
+				return i
+			}
+			sc.scopes.pop()
+			if depth > 0 {
+				depth--
+			}
+			i++
+			lastContinues = false
+			continue
+		case '(', '[':
+			depth++
+			i++
+			lastContinues = false
+			continue
+		case ')', ']':
+			if stopAtExprEnd && depth == 0 {
+				return i
+			}
+			if depth > 0 {
+				depth--
+			}
+			i++
+			lastContinues = false
+			continue
+		case ',', ';':
+			if stopAtExprEnd && depth == 0 {
+				return i
+			}
+			i++
+			lastContinues = false
 			continue
 		}
-		pos := skipJSWhitespaceAndComments(script, i+len("tools"))
-		if pos >= len(script) || script[pos] != '.' {
-			i += len("tools")
+		if matchesJSKeyword(s, i, "const") {
+			i = sc.scanConstDeclaration(i + len("const"))
+			lastContinues = false
 			continue
 		}
-		pos = skipJSWhitespaceAndComments(script, pos+1)
-		toolName, pos, ok := scanJSIdent(script, pos)
-		if !ok {
-			i = pos
+		if matchesJSKeyword(s, i, "tools") {
+			if next, unclosedParen, ok := sc.scanToolsCall(i); ok {
+				if unclosedParen {
+					depth++
+				}
+				i = next
+				lastContinues = false
+				continue
+			}
+		}
+		if isJSIdentStart(c) {
+			ident, next, _ := scanJSIdent(s, i)
+			lastContinues = ident == "await" || ident == "typeof" || ident == "void" || ident == "new" || ident == "delete" || ident == "return" || ident == "yield"
+			i = next
 			continue
 		}
-		pos = skipJSWhitespaceAndComments(script, pos)
-		if pos >= len(script) || script[pos] != '(' {
-			i = pos
-			continue
+		lastContinues = isJSBinaryOperatorChar(c)
+		i++
+	}
+	return i
+}
+
+func (sc *jsCodeModeScanner) scanToolsCall(i int) (int, bool, bool) {
+	s := sc.script
+	pos := skipJSWhitespaceAndComments(s, i+len("tools"))
+	if pos >= len(s) || s[pos] != '.' {
+		return i, false, false
+	}
+	pos = skipJSWhitespaceAndComments(s, pos+1)
+	toolName, pos, ok := scanJSIdent(s, pos)
+	if !ok {
+		return i, false, false
+	}
+	pos = skipJSWhitespaceAndComments(s, pos)
+	if pos >= len(s) || s[pos] != '(' {
+		return i, false, false
+	}
+	argStart := skipJSWhitespaceAndComments(s, pos+1)
+	if argStart >= len(s) {
+		return argStart, true, true
+	}
+	finishCall := func(next int) (int, bool, bool) {
+		after := skipJSWhitespaceAndComments(s, next)
+		if after < len(s) && s[after] == ')' {
+			return after + 1, false, true
 		}
-		argStart := skipJSWhitespaceAndComments(script, pos+1)
-		if argStart >= len(script) {
+		return next, true, true
+	}
+	if toolName == "apply_patch" {
+		switch {
+		case s[argStart] == '"' || s[argStart] == '\'' || s[argStart] == '`':
+			patch, next, litOK := decodeJSStringLiteral(s, argStart)
+			if litOK {
+				after := skipJSWhitespaceAndComments(s, next)
+				if after < len(s) && (s[after] == ')' || s[after] == ',') {
+					sc.locations = append(sc.locations, patchedFileTouchTargets(sc.sessionCwd, patch)...)
+				}
+			}
+			return finishCall(next)
+		case s[argStart] == '{':
+			fields, next := parseJSObjectStringFields(s, argStart, &sc.scopes)
+			if patch := fields["patch"]; patch != "" {
+				sc.locations = append(sc.locations, patchedFileTouchTargets(sc.sessionCwd, patch)...)
+			}
+			return finishCall(next)
+		case isJSIdentStart(s[argStart]):
+			ident, next, _ := scanJSIdent(s, argStart)
+			after := skipJSWhitespaceAndComments(s, next)
+			if after < len(s) && (s[after] == ')' || s[after] == ',') {
+				if patch, exists := sc.scopes.lookup(ident); exists && patch != "" {
+					sc.locations = append(sc.locations, patchedFileTouchTargets(sc.sessionCwd, patch)...)
+				}
+			}
+			return finishCall(next)
+		}
+	}
+	if s[argStart] != '{' {
+		return argStart, true, true
+	}
+	fields, next := parseJSObjectStringFields(s, argStart, &sc.scopes)
+	callReadOnly := db.IsReadOnlyRepositoryTouchCall("", toolName)
+	base := sc.sessionCwd
+	for _, key := range []string{"workdir", "cwd"} {
+		if value := fields[key]; strings.TrimSpace(value) != "" {
+			base = joinTouchPath(sc.sessionCwd, value)
+			sc.locations = append(sc.locations, repositoryTouchLocation{path: base, readOnly: callReadOnly})
 			break
 		}
-		if toolName == "apply_patch" {
-			switch {
-			case script[argStart] == '"' || script[argStart] == '\'' || script[argStart] == '`':
-				patch, next, litOK := decodeJSStringLiteral(script, argStart)
-				if litOK {
-					after := skipJSWhitespaceAndComments(script, next)
-					if after < len(script) && (script[after] == ')' || script[after] == ',') {
-						locations = append(locations, patchedFileTouchTargets(sessionCwd, patch)...)
-					}
+	}
+	for _, key := range []string{"file_path", "path", "filePath", "file"} {
+		if value := fields[key]; strings.TrimSpace(value) != "" {
+			sc.locations = append(sc.locations, repositoryTouchLocation{path: joinTouchPath(base, value), readOnly: callReadOnly})
+			break
+		}
+	}
+	return finishCall(next)
+}
+
+func (sc *jsCodeModeScanner) scanConstDeclaration(i int) int {
+	s := sc.script
+	for i < len(s) {
+		i = skipJSWhitespaceAndComments(s, i)
+		if i >= len(s) {
+			return i
+		}
+		var name string
+		switch {
+		case isJSIdentStart(s[i]):
+			name, i, _ = scanJSIdent(s, i)
+		case s[i] == '{' || s[i] == '[':
+			i = skipJSBalancedBindingPattern(s, i)
+		default:
+			return i
+		}
+		i = skipJSWhitespaceAndComments(s, i)
+		if i >= len(s) || s[i] != '=' {
+			return i
+		}
+		i = skipJSWhitespaceAndComments(s, i+1)
+		if i >= len(s) {
+			if name != "" {
+				sc.scopes.set(name, "", false)
+			}
+			return i
+		}
+		if name != "" && (s[i] == '"' || s[i] == '\'' || s[i] == '`') {
+			val, next, litOK := decodeJSStringLiteral(s, i)
+			after := skipJSWhitespaceAndComments(s, next)
+			if litOK && isJSLiteralTerminator(s, next, after) {
+				sc.scopes.set(name, val, true)
+				i = after
+				if i < len(s) && s[i] == ',' {
+					i++
+					continue
 				}
-				i = next
-				continue
-			case script[argStart] == '{':
-				fields, next := parseJSObjectStringFields(script, argStart, consts)
-				if patch := fields["patch"]; patch != "" {
-					locations = append(locations, patchedFileTouchTargets(sessionCwd, patch)...)
+				if i < len(s) && s[i] == ';' {
+					i++
 				}
-				i = next
-				continue
-			case isJSIdentStart(script[argStart]):
-				ident, next, _ := scanJSIdent(script, argStart)
-				after := skipJSWhitespaceAndComments(script, next)
-				if after < len(script) && (script[after] == ')' || script[after] == ',') {
-					if patch := consts[ident]; patch != "" {
-						locations = append(locations, patchedFileTouchTargets(sessionCwd, patch)...)
-					}
-				}
-				i = next
-				continue
+				return i
 			}
 		}
-		if script[argStart] != '{' {
-			i = argStart
+		if name != "" {
+			sc.scopes.set(name, "", false)
+		}
+		i = sc.scan(i, true)
+		if i < len(s) && s[i] == ',' {
+			i++
 			continue
 		}
-		fields, next := parseJSObjectStringFields(script, argStart, consts)
-		callReadOnly := db.IsReadOnlyRepositoryTouchCall("", toolName)
-		base := sessionCwd
-		for _, key := range []string{"workdir", "cwd"} {
-			if value := fields[key]; strings.TrimSpace(value) != "" {
-				base = joinTouchPath(sessionCwd, value)
-				locations = append(locations, repositoryTouchLocation{path: base, readOnly: callReadOnly})
-				break
-			}
+		if i < len(s) && s[i] == ';' {
+			i++
 		}
-		for _, key := range []string{"file_path", "path", "filePath", "file"} {
-			if value := fields[key]; strings.TrimSpace(value) != "" {
-				locations = append(locations, repositoryTouchLocation{path: joinTouchPath(base, value), readOnly: callReadOnly})
-				break
-			}
-		}
-		i = next
+		return i
 	}
-	return locations
+	return i
+}
+
+func skipJSBalancedBindingPattern(s string, i int) int {
+	depth := 0
+	for i < len(s) {
+		switch s[i] {
+		case '"', '\'', '`':
+			i = skipJSString(s, i)
+		case '/':
+			if next, ok := skipJSComment(s, i); ok {
+				i = next
+			} else {
+				i++
+			}
+		case '{', '[', '(':
+			depth++
+			i++
+		case '}', ']', ')':
+			depth--
+			i++
+			if depth <= 0 {
+				return i
+			}
+		default:
+			i++
+		}
+	}
+	return i
+}
+
+func isJSLineContinuation(s string, i int) bool {
+	if i >= len(s) {
+		return false
+	}
+	switch s[i] {
+	case '+', '-', '*', '/', '%', '.', '[', '(', '?', ':', '&', '|', '=', '<', '>', '!':
+		return true
+	}
+	return false
+}
+
+func isJSBinaryOperatorChar(c byte) bool {
+	switch c {
+	case '+', '-', '*', '%', '=', '?', ':', '&', '|', '<', '>', '!', '~', '^', '.':
+		return true
+	}
+	return false
 }
 
 func matchesJSKeyword(s string, i int, keyword string) bool {
@@ -356,35 +607,6 @@ func scanJSIdent(s string, i int) (string, int, bool) {
 	return s[start:i], i, true
 }
 
-func parseJSConstStringBindings(s string, i int, consts map[string]string) int {
-	i = skipJSWhitespaceAndComments(s, i)
-	name, pos, ok := scanJSIdent(s, i)
-	if !ok {
-		return i
-	}
-	pos = skipJSWhitespaceAndComments(s, pos)
-	if pos >= len(s) || s[pos] != '=' {
-		return pos
-	}
-	pos = skipJSWhitespaceAndComments(s, pos+1)
-	if pos >= len(s) {
-		delete(consts, name)
-		return pos
-	}
-	if s[pos] == '"' || s[pos] == '\'' || s[pos] == '`' {
-		val, next, litOK := decodeJSStringLiteral(s, pos)
-		after := skipJSWhitespaceAndComments(s, next)
-		if litOK && isJSLiteralTerminator(s, next, after) {
-			consts[name] = val
-		} else {
-			delete(consts, name)
-		}
-		return next
-	}
-	delete(consts, name)
-	return pos
-}
-
 func isJSLiteralTerminator(s string, next, after int) bool {
 	if after >= len(s) {
 		return true
@@ -398,7 +620,7 @@ func isJSLiteralTerminator(s string, next, after int) bool {
 	return strings.ContainsAny(s[next:after], "\r\n")
 }
 
-func parseJSObjectStringFields(s string, i int, consts map[string]string) (map[string]string, int) {
+func parseJSObjectStringFields(s string, i int, scopes *jsConstScopes) (map[string]string, int) {
 	fields := map[string]string{}
 	if i >= len(s) || s[i] != '{' {
 		return fields, i
@@ -411,6 +633,16 @@ func parseJSObjectStringFields(s string, i int, consts map[string]string) (map[s
 		}
 		if s[i] == '}' {
 			return fields, i + 1
+		}
+		if strings.HasPrefix(s[i:], "...") {
+			clear(fields)
+			i = skipJSObjectMember(s, i+3)
+			continue
+		}
+		if s[i] == '[' {
+			clear(fields)
+			i = skipJSObjectMember(s, i)
+			continue
 		}
 		var key string
 		var quoted, ok bool
@@ -434,36 +666,53 @@ func parseJSObjectStringFields(s string, i int, consts map[string]string) (map[s
 		}
 		if s[i] != ':' {
 			if !quoted && (s[i] == ',' || s[i] == '}') {
-				if val, exists := consts[key]; exists {
-					if _, seen := fields[key]; !seen {
-						fields[key] = val
-					}
+				if val, exists := scopes.lookup(key); exists {
+					fields[key] = val
+				} else {
+					delete(fields, key)
 				}
 				if s[i] == ',' {
 					i++
 				}
 				continue
+			}
+			if !quoted && (key == "get" || key == "set") && s[i] != '(' {
+				switch {
+				case s[i] == '[':
+					clear(fields)
+				case s[i] == '"' || s[i] == '\'':
+					if prop, next, propOK := decodeJSStringLiteral(s, i); propOK {
+						delete(fields, prop)
+						i = next
+					}
+				case isJSIdentStart(s[i]):
+					prop, next, _ := scanJSIdent(s, i)
+					delete(fields, prop)
+					i = next
+				}
+			} else {
+				delete(fields, key)
 			}
 			i = skipJSObjectMember(s, i)
 			continue
 		}
 		i = skipJSWhitespaceAndComments(s, i+1)
 		if i >= len(s) {
+			delete(fields, key)
 			return fields, i
 		}
 		if s[i] == '"' || s[i] == '\'' || s[i] == '`' {
 			val, next, litOK := decodeJSStringLiteral(s, i)
 			after := skipJSWhitespaceAndComments(s, next)
 			if litOK && after < len(s) && (s[after] == ',' || s[after] == '}') {
-				if _, seen := fields[key]; !seen {
-					fields[key] = val
-				}
+				fields[key] = val
 				i = after
 				if s[i] == ',' {
 					i++
 				}
 				continue
 			}
+			delete(fields, key)
 			i = skipJSObjectMember(s, next)
 			continue
 		}
@@ -471,10 +720,10 @@ func parseJSObjectStringFields(s string, i int, consts map[string]string) (map[s
 			ident, next, _ := scanJSIdent(s, i)
 			after := skipJSWhitespaceAndComments(s, next)
 			if after < len(s) && (s[after] == ',' || s[after] == '}') {
-				if val, exists := consts[ident]; exists {
-					if _, seen := fields[key]; !seen {
-						fields[key] = val
-					}
+				if val, exists := scopes.lookup(ident); exists {
+					fields[key] = val
+				} else {
+					delete(fields, key)
 				}
 				i = after
 				if s[i] == ',' {
@@ -482,9 +731,11 @@ func parseJSObjectStringFields(s string, i int, consts map[string]string) (map[s
 				}
 				continue
 			}
+			delete(fields, key)
 			i = skipJSObjectMember(s, next)
 			continue
 		}
+		delete(fields, key)
 		i = skipJSObjectMember(s, i)
 	}
 	return fields, i

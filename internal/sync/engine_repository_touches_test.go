@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"encoding/json/jsontext"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -597,7 +599,7 @@ func TestObserveRepositoryTouchesAntigravityCLI(t *testing.T) {
 			{ToolName: "edit_file", Category: "Edit", InputJSON: fmt.Sprintf(`{"Path":%q,"Target":"a","Replacement":"b"}`, filepath.Join(root, "lib", "main.go"))},
 			{ToolName: "write_file", Category: "Write", InputJSON: fmt.Sprintf(`{"Path":%q,"Content":"ok"}`, filepath.Join(root, "app", "new.go"))},
 			{ToolName: "view_file", Category: "Read", InputJSON: fmt.Sprintf(`{"AbsolutePath":%q}`, filepath.Join(root, "docs", "spec.md"))},
-			{ToolName: "view_file", Category: "Read", InputJSON: fmt.Sprintf(`{"AbsolutePathURI":"file://%s"}`, filepath.ToSlash(filepath.Join(root, "lib", "doc.md")))},
+			{ToolName: "view_file", Category: "Read", InputJSON: fmt.Sprintf(`{"AbsolutePathURI":%q}`, (&url.URL{Scheme: "file", Path: "/" + strings.TrimPrefix(filepath.ToSlash(filepath.Join(root, "lib", "doc.md")), "/")}).String())},
 			{ToolName: "write_to_file", Category: "Write", InputJSON: fmt.Sprintf(`{"TargetFile":%q}`, filepath.Join(root, "lib", "created.go"))},
 			{ToolName: "list_dir", Category: "Other", InputJSON: fmt.Sprintf(`{"DirectoryPath":%q}`, filepath.Join(root, "docs"))},
 			{ToolName: "grep_search", Category: "Grep", InputJSON: fmt.Sprintf(`{"SearchPath":%q,"Query":"foo"}`, filepath.Join(root, "docs"))},
@@ -686,17 +688,29 @@ func TestObserveRepositoryTouchesCodexCodeMode(t *testing.T) {
 			{ToolName: "exec", Category: "Bash", InputJSON: "await tools.apply_patch(`*** Begin Patch\n*** Update File: lib/file.go\n@@\n-a\n+b\n*** End Patch`);"},
 			{ToolName: "exec", Category: "Bash", InputJSON: `await tools.apply_patch({ patch: "*** Begin Patch\n*** Add File: docs/a.md\n+hi\n*** End Patch" });`},
 			{ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf(`await tools.view_image({ path: %q });`, filepath.Join(docsDir, "diagram.png"))},
-			{ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf(`const patch = "*** Begin Patch\n*** Update File: %s\n@@\n-a\n+b\n*** End Patch"; await tools.apply_patch(patch);`, filepath.Join(libDir, "main.go"))},
+			{ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf(`const patch = %q; await tools.apply_patch(patch);`, "*** Begin Patch\n*** Update File: "+filepath.Join(libDir, "main.go")+"\n@@\n-a\n+b\n*** End Patch")},
 			{ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf(`const workdir = %q; await tools.exec_command({ cmd: "go test ./...", workdir });`, libDir)},
 			{ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf(`const dir = %q`+"\n"+`await tools.exec_command({ cmd: "git status", workdir: dir })`, docsDir)},
-			// Negative cases: shell text, comments, dynamic expressions, nested objects.
+			// Block-scoped const shadowing restores outer binding after inner block.
+			{ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf(`const dir = %q; { const dir = %q; await tools.exec_command({ cmd: "pwd", workdir: dir }); } await tools.exec_command({ cmd: "pwd", workdir: dir });`, libDir, docsDir)},
+			{ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf(`const dir = %q; { const dir = getDir(); await tools.exec_command({ cmd: "pwd", workdir: dir }); } await tools.exec_command({ cmd: "pwd", workdir: dir });`, libDir)},
+			// JS object literal last-wins and spread-before-literal behavior.
+			{ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf(`await tools.exec_command({ cmd: "pwd", workdir: %q, workdir: %q });`, appDir, libDir)},
+			{ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf(`await tools.exec_command({ ...options, workdir: %q });`, libDir)},
+			// Multi-declarator const statements, including tool calls inside non-literal initializers.
+			{ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf(`const cmd = "pwd", workdir = %q; await tools.exec_command({ cmd, workdir });`, libDir)},
+			{ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf(`const res = await tools.exec_command({ cmd: "pwd", workdir: %q }), workdir = %q; await tools.exec_command({ cmd: "go test", workdir });`, appDir, libDir)},
+			// Negative cases: shell text, comments, dynamic expressions inside an existing repo, nested objects, and overridden object keys.
 			{ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf(`await tools.exec_command({ cmd: "cd %s && ls" });`, libDir)},
 			{ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf(`await tools.exec_command({ cmd: "echo 'workdir: %q'" });`, libDir)},
 			{ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf(`// await tools.exec_command({ workdir: %q });`, libDir)},
-			{ToolName: "exec", Category: "Bash", InputJSON: "await tools.exec_command({ cmd: \"ls\", workdir: `${root}/lib` });"},
-			{ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf(`await tools.exec_command({ cmd: "ls", workdir: %q + "/lib" });`, root)},
+			{ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf("await tools.exec_command({ cmd: \"ls\", workdir: `%s/${sub}` });", filepath.ToSlash(libDir))},
+			{ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf(`await tools.exec_command({ cmd: "ls", workdir: %q + "/sub" });`, libDir)},
 			{ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf(`await tools.exec_command({ cmd: "ls", env: { workdir: %q } });`, libDir)},
-			{ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf(`const dir = %q + "/lib"; await tools.exec_command({ cmd: "ls", workdir: dir });`, root)},
+			{ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf(`const dir = %q + "/sub"; await tools.exec_command({ cmd: "ls", workdir: dir });`, libDir)},
+			{ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf(`await tools.exec_command({ workdir: %q, ...options });`, appDir)},
+			{ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf(`await tools.exec_command({ workdir: %q, workdir: getDir() });`, appDir)},
+			{ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf(`await tools.exec_command({ workdir: %q, [key]: %q });`, appDir, docsDir)},
 		}}}
 		require.NoError(t, e.observeRepositoryTouches(t.Context(), db.Session{ID: "cx", Agent: string(parser.AgentCodex), Machine: "local", Cwd: root}, msgs))
 		assert.Equal(t, []string{"lib"}, touchLabels(msgs[0].ToolCalls[0]))
@@ -710,7 +724,13 @@ func TestObserveRepositoryTouchesCodexCodeMode(t *testing.T) {
 		assert.Equal(t, []string{"lib"}, touchLabels(msgs[0].ToolCalls[6]))
 		assert.Equal(t, []string{"lib"}, touchLabels(msgs[0].ToolCalls[7]))
 		assert.Equal(t, []string{"docs"}, touchLabels(msgs[0].ToolCalls[8]))
-		for idx := 9; idx < len(msgs[0].ToolCalls); idx++ {
+		assert.Equal(t, []string{"docs", "lib"}, touchLabels(msgs[0].ToolCalls[9]))
+		assert.Equal(t, []string{"lib"}, touchLabels(msgs[0].ToolCalls[10]))
+		assert.Equal(t, []string{"lib"}, touchLabels(msgs[0].ToolCalls[11]))
+		assert.Equal(t, []string{"lib"}, touchLabels(msgs[0].ToolCalls[12]))
+		assert.Equal(t, []string{"lib"}, touchLabels(msgs[0].ToolCalls[13]))
+		assert.Equal(t, []string{"app", "lib"}, touchLabels(msgs[0].ToolCalls[14]))
+		for idx := 15; idx < len(msgs[0].ToolCalls); idx++ {
 			assert.Empty(t, msgs[0].ToolCalls[idx].RepositoryTouches, "call %d must not produce a touch", idx)
 		}
 	})
