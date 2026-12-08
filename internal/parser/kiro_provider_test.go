@@ -1258,28 +1258,58 @@ func TestKiroProviderIgnoresBareShmSibling(t *testing.T) {
 }
 
 // TestKiroProviderDiscoveryKeepsLaterFailureAfterPermissionDenial covers a
-// permission-denied first root followed by a malformed database in a second
-// root: sync degrades permission-only errors to warnings, so the later
-// failure must survive in the returned error instead of being dropped.
+// permission-denied root (an unreadable database file or an untraversable
+// root directory) next to a malformed database in another root: sync degrades
+// permission-only errors to warnings, so the malformed database must survive
+// in the returned error in either root order instead of being dropped.
 func TestKiroProviderDiscoveryKeepsLaterFailureAfterPermissionDenial(t *testing.T) {
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("POSIX chmod 0000 permission test requires non-root Unix")
 	}
-	deniedRoot := t.TempDir()
-	deniedDB := filepath.Join(deniedRoot, kiroSQLiteDBName)
-	writeSourceFile(t, deniedDB, "unreadable")
-	require.NoError(t, os.Chmod(deniedDB, 0o000))
-	t.Cleanup(func() { _ = os.Chmod(deniedDB, 0o600) })
-	corruptRoot := t.TempDir()
-	writeSourceFile(t, filepath.Join(corruptRoot, kiroSQLiteDBName), "not a sqlite database")
-	provider, ok := NewProvider(AgentKiro, ProviderConfig{Roots: []string{deniedRoot, corruptRoot}})
-	require.True(t, ok)
+	for _, tc := range []struct {
+		name        string
+		deny        func(t *testing.T, root string) string
+		deniedFirst bool
+	}{
+		{"unreadable database first", denyKiroDB, true},
+		{"unreadable database last", denyKiroDB, false},
+		{"untraversable root first", denyKiroRootDir, true},
+		{"untraversable root last", denyKiroRootDir, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			deniedRoot := t.TempDir()
+			denied := tc.deny(t, deniedRoot)
+			require.NoError(t, os.Chmod(denied, 0o000))
+			t.Cleanup(func() { _ = os.Chmod(denied, 0o700) })
+			corruptRoot := t.TempDir()
+			writeSourceFile(t, filepath.Join(corruptRoot, kiroSQLiteDBName), "not a sqlite database")
+			roots := []string{corruptRoot, deniedRoot}
+			if tc.deniedFirst {
+				roots = []string{deniedRoot, corruptRoot}
+			}
+			provider, ok := NewProvider(AgentKiro, ProviderConfig{Roots: roots})
+			require.True(t, ok)
 
-	err := provider.(interface {
-		DiscoverEach(context.Context, func(SourceRef) error) error
-	}).DiscoverEach(t.Context(), func(SourceRef) error { return nil })
-	require.Error(t, err)
-	_, permErr, otherErr := SplitDiscoveryPermissionErrors(err)
-	require.Error(t, permErr)
-	require.Error(t, otherErr, "malformed database in a later root must not be hidden behind the permission error")
+			err := provider.(interface {
+				DiscoverEach(context.Context, func(SourceRef) error) error
+			}).DiscoverEach(t.Context(), func(SourceRef) error { return nil })
+			require.Error(t, err)
+			_, permErr, otherErr := SplitDiscoveryPermissionErrors(err)
+			require.Error(t, permErr)
+			require.Error(t, otherErr, "malformed database must not be hidden behind the permission error")
+		})
+	}
+}
+
+func denyKiroDB(t *testing.T, root string) string {
+	t.Helper()
+	path := filepath.Join(root, kiroSQLiteDBName)
+	writeSourceFile(t, path, "unreadable")
+	return path
+}
+
+func denyKiroRootDir(t *testing.T, root string) string {
+	t.Helper()
+	writeSourceFile(t, filepath.Join(root, kiroSQLiteDBName), "unreachable")
+	return root
 }

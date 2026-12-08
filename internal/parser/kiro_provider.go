@@ -516,7 +516,8 @@ func (s kiroSourceSet) DiscoverEach(ctx context.Context, yield func(SourceRef) e
 		}
 		dbPath, dbPathErr := kiroSQLiteDBPathChecked(root)
 		if dbPathErr != nil {
-			return dbPathErr
+			discoveryErr = errors.Join(discoveryErr, dbPathErr)
+			continue
 		}
 		if dbPath != "" {
 			store, err := OpenKiroSQLiteStore(dbPath)
