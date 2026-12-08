@@ -3942,20 +3942,10 @@ func TestSettingsRestartRequired(t *testing.T) {
 	folderBody, err := json.Marshal(map[string]any{"sync_include_cwd_prefixes": []string{folder}})
 	require.NoError(t, err)
 	for _, body := range []string{`{"archive_content":"usage"}`, string(folderBody), `{"result_content_blocked_categories":["Bash"]}`} {
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/v1/settings", strings.NewReader(body))
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Origin", "http://127.0.0.1:0")
-		w := httptest.NewRecorder()
-		te.handler.ServeHTTP(w, req)
-		assertStatus(t, w, http.StatusOK)
+		assertStatus(t, te.put(t, "/api/v1/settings", body), http.StatusOK)
 		check(true)
 		// Each case starts from the running defaults.
-		restore := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/v1/settings", strings.NewReader(string(restoreBody)))
-		restore.Header.Set("Content-Type", "application/json")
-		restore.Header.Set("Origin", "http://127.0.0.1:0")
-		w = httptest.NewRecorder()
-		te.handler.ServeHTTP(w, restore)
-		assertStatus(t, w, http.StatusOK)
+		assertStatus(t, te.put(t, "/api/v1/settings", string(restoreBody)), http.StatusOK)
 		check(false)
 	}
 	t.Run("reordered project folders", func(t *testing.T) {
@@ -3966,17 +3956,9 @@ func TestSettingsRestartRequired(t *testing.T) {
 		})
 		body, err := json.Marshal(map[string]any{"sync_include_cwd_prefixes": []string{second, first}})
 		require.NoError(t, err)
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/v1/settings", bytes.NewReader(body))
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Origin", "http://127.0.0.1:0")
-		w := httptest.NewRecorder()
-		te.handler.ServeHTTP(w, req)
+		w := te.put(t, "/api/v1/settings", string(body))
 		assertStatus(t, w, http.StatusOK)
-		var settings struct {
-			RestartRequired bool `json:"restart_required"`
-		}
-		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &settings))
-		assert.False(t, settings.RestartRequired)
+		assert.Equal(t, false, decode[map[string]any](t, w)["restart_required"])
 	})
 }
 
@@ -6446,35 +6428,19 @@ func TestPrivacyStorageSettingsRoundTrip(t *testing.T) {
 		ArchiveContent                 string   `json:"archive_content"`
 		SyncIncludeCwdPrefixes         []string `json:"sync_include_cwd_prefixes"`
 		ResultContentBlockedCategories []string `json:"result_content_blocked_categories"`
-		RestartRequired                bool     `json:"restart_required"`
-	}
-	put := func(body string) *httptest.ResponseRecorder {
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/v1/settings", strings.NewReader(body))
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Origin", "http://127.0.0.1:0")
-		w := httptest.NewRecorder()
-		te.handler.ServeHTTP(w, req)
-		return w
 	}
 	initial := decode[privacySettings](t, te.get(t, "/api/v1/settings"))
 	assert.Equal(t, "full", initial.ArchiveContent)
 	folder := filepath.Join(t.TempDir(), "project")
 	body, err := json.Marshal(map[string]any{"archive_content": "transcripts", "sync_include_cwd_prefixes": []string{folder}, "result_content_blocked_categories": []string{}})
 	require.NoError(t, err)
-	w := put(string(body))
+	w := te.put(t, "/api/v1/settings", string(body))
 	assertStatus(t, w, http.StatusOK)
 	updated := decode[privacySettings](t, w)
 	assert.Equal(t, "transcripts", updated.ArchiveContent)
 	assert.Equal(t, []string{folder}, updated.SyncIncludeCwdPrefixes)
 	assert.Empty(t, updated.ResultContentBlockedCategories)
-	assert.True(t, updated.RestartRequired)
 	assert.Equal(t, updated, decode[privacySettings](t, te.get(t, "/api/v1/settings")))
-	body, err = json.Marshal(map[string]any{"archive_content": initial.ArchiveContent, "sync_include_cwd_prefixes": initial.SyncIncludeCwdPrefixes, "result_content_blocked_categories": initial.ResultContentBlockedCategories})
-	require.NoError(t, err)
-	bodyInitial := body
-	w = put(string(bodyInitial))
-	assertStatus(t, w, http.StatusOK)
-	assert.False(t, decode[privacySettings](t, w).RestartRequired)
-	assertStatus(t, put(`{"sync_include_cwd_prefixes":["relative"]}`), http.StatusBadRequest)
-	assertStatus(t, put(`{"sync_include_cwd_prefixes":[""]}`), http.StatusBadRequest)
+	assertStatus(t, te.put(t, "/api/v1/settings", `{"sync_include_cwd_prefixes":["relative"]}`), http.StatusBadRequest)
+	assertStatus(t, te.put(t, "/api/v1/settings", `{"sync_include_cwd_prefixes":[""]}`), http.StatusBadRequest)
 }

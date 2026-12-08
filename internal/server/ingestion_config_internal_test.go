@@ -3,12 +3,9 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -246,15 +243,9 @@ func TestSavedProjectFolderFiltersSessionsAfterRestart(t *testing.T) {
 	dataDir, root, project, other := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
 	database := dbtest.OpenTestDB(t)
 	s := New(config.Config{Host: "127.0.0.1", DataDir: dataDir, AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, SyncIncludeCwdPrefixes: []string{other}}, database, nil)
-	body, err := json.Marshal(map[string]any{"sync_include_cwd_prefixes": []string{project}})
+	folders := []string{project}
+	_, err := s.humaUpdateSettings(t.Context(), &settingsInput{Body: settingsUpdateRequest{SyncIncludeCwdPrefixes: &folders}})
 	require.NoError(t, err)
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/v1/settings", strings.NewReader(string(body)))
-	req.Host = "127.0.0.1:0"
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Origin", "http://127.0.0.1:0")
-	w := httptest.NewRecorder()
-	s.Handler().ServeHTTP(w, req)
-	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 
 	for _, session := range []struct{ id, cwd string }{
 		{"019eb791-cf7d-75c1-8439-9ed74c1229e1", project},

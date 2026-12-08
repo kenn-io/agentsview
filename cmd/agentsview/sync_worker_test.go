@@ -329,8 +329,6 @@ func TestSyncWorkerResyncUsesRunningPrivacyPolicy(t *testing.T) {
 	require.Equal(t, 3, engine.SyncAll(t.Context(), nil).Synced)
 	engine.Close()
 	require.NoError(t, database.Close())
-	require.NoError(t, cfg.SaveSettings(map[string]any{"archive_content": config.ArchiveContentUsage, "tool_result_images": config.ToolResultImagesDrop}))
-	// The worker receives the running policy even after different settings are saved.
 	for i := range 2 {
 		path := filepath.Join(cfg.AgentDirs[parser.AgentClaude][0], fmt.Sprintf("-home-proj%d", i), fmt.Sprintf("session%d.jsonl", i))
 		content := fmt.Sprintf(`{"type":"user","uuid":"u1","cwd":"/work/proj%d","timestamp":"2026-01-01T00:00:00Z","message":{"role":"user","content":"changed"}}
@@ -339,6 +337,7 @@ func TestSyncWorkerResyncUsesRunningPrivacyPolicy(t *testing.T) {
 `, i)
 		require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
 	}
+	// The worker receives the running policy even after different settings are saved.
 	require.NoError(t, cfg.SaveSettings(map[string]any{"archive_content": config.ArchiveContentUsage, "sync_include_cwd_prefixes": []string{"/no-match"}, "result_content_blocked_categories": []string{}}))
 	cfg.ArchiveContent = config.ArchiveContentFull
 	cfg.SyncIncludeCwdPrefixes = []string{"/work/proj0"}

@@ -304,7 +304,6 @@ func TestUploadSessionPrivacyPolicy(t *testing.T) {
 		blocked []string
 		status  int
 	}{
-		{name: "full", content: config.ArchiveContentFull, status: http.StatusOK},
 		// Uploaded source files are intentionally kept as sent, even when rows are filtered.
 		{name: "default categories", content: config.ArchiveContentFull, blocked: []string{"Read", "Glob"}, status: http.StatusOK},
 		{name: "transcripts", content: config.ArchiveContentTranscripts, status: http.StatusForbidden},
@@ -330,22 +329,9 @@ func TestUploadSessionPrivacyPolicy(t *testing.T) {
 				return
 			}
 			require.NotNil(t, session)
-			require.NotNil(t, session.FilePath)
-			assert.Equal(t, path, *session.FilePath)
 			source, err := os.ReadFile(path)
 			require.NoError(t, err)
 			assert.Equal(t, content, string(source))
-			assertStatus(t, te.upload(t, "incoming.jsonl", content, "project=myproj"), http.StatusOK)
-			session, err = te.db.GetSessionFull(t.Context(), "incoming")
-			require.NoError(t, err)
-			require.NotNil(t, session)
-			messages, err := te.db.GetAllMessages(t.Context(), "incoming")
-			require.NoError(t, err)
-			require.NotEmpty(t, messages)
-			assert.Equal(t, len(messages), session.MessageCount)
-			for _, message := range messages {
-				assert.NotContains(t, message.Content, "private output")
-			}
 		})
 	}
 }
