@@ -473,22 +473,23 @@ type Engine struct {
 	// session sources, reloaded when a file changes.
 	sourceIdentities sourceIdentityCache
 
-	providerWatchRootsMu    gosync.Mutex
-	providerWatchRoots      map[parser.AgentType][]parser.WatchRoot
-	projectIdentityMu       gosync.Mutex
-	projectIdentityCache    map[string]projectIdentityCacheEntry
-	projectIdentityWritten  map[string]struct{}
-	startupMaintenanceOnce  gosync.Once
-	startupMaintenanceReady chan struct{}
-	startupReconciledOnce   gosync.Once
-	startupReconciledReady  chan struct{}
-	startupAttemptOnce      gosync.Once
-	startupAttemptReady     chan struct{}
-	startupReconciledStats  SyncStats
-	startupReconciledErr    error
-	startupCallbackOnce     gosync.Once
-	onStartupReconciled     func(SyncStats, error)
-	onRebuildDeferred       func(WatchBatch)
+	providerWatchRootsMu          gosync.Mutex
+	providerWatchRoots            map[parser.AgentType][]parser.WatchRoot
+	projectIdentityMu             gosync.Mutex
+	projectIdentityCache          map[string]projectIdentityCacheEntry
+	projectIdentityWritten        map[string]projectIdentityWrittenEntry
+	projectIdentityCheckoutRemote map[string]string
+	startupMaintenanceOnce        gosync.Once
+	startupMaintenanceReady       chan struct{}
+	startupReconciledOnce         gosync.Once
+	startupReconciledReady        chan struct{}
+	startupAttemptOnce            gosync.Once
+	startupAttemptReady           chan struct{}
+	startupReconciledStats        SyncStats
+	startupReconciledErr          error
+	startupCallbackOnce           gosync.Once
+	onStartupReconciled           func(SyncStats, error)
+	onRebuildDeferred             func(WatchBatch)
 	// writeBatchOverride is a test seam for exercising reconciliation archive
 	// write failures after discovery and parse have succeeded.
 	writeBatchOverride func([]pendingWrite, syncWriteMode, bool) (int, int, int, int)
@@ -862,30 +863,31 @@ func NewEngine(ctx context.Context,
 		discardWritesOnCancel:   cfg.DiscardPendingWritesOnCancel,
 		disableSignalRecompute: cfg.DisableSignalRecomputation ||
 			database.ArchiveContent().UsageOnly(),
-		disableProjectDiscovery: cfg.DisableFilesystemProjectDiscovery,
-		originMetadata:          cfg.OriginMetadata,
-		frictionEnabled:         cfg.FrictionEnabled,
-		stableSourceSnapshots:   cfg.StableSourceSnapshots,
-		idPrefix:                cfg.IDPrefix,
-		archiveSessionPolicy:    cfg.ArchiveSessionPolicy,
-		archiveWriteProvenance:  cfg.ArchiveWriteProvenance,
-		rebuildSources:          cfg.RebuildSources,
-		parserExclusionPolicy:   cfg.ParserExclusionPolicy,
-		pathRewriter:            cfg.PathRewriter,
-		storedPathResolver:      cfg.StoredPathResolver,
-		completeSourceMirror:    cfg.CompleteSourceMirror,
-		emitter:                 cfg.Emitter,
-		providerMigrationModes:  providerModes,
-		digestVerifiedAt:        make(map[string]time.Time),
-		providerWatchRoots:      make(map[parser.AgentType][]parser.WatchRoot),
-		projectIdentityCache:    make(map[string]projectIdentityCacheEntry),
-		projectIdentityWritten:  make(map[string]struct{}),
-		startupMaintenanceReady: make(chan struct{}),
-		startupReconciledReady:  make(chan struct{}),
-		startupAttemptReady:     make(chan struct{}),
-		onStartupReconciled:     cfg.OnStartupReconciled,
-		onRebuildDeferred:       cfg.OnRebuildDeferred,
-		progressStallAfter:      progressStallAfter,
+		disableProjectDiscovery:       cfg.DisableFilesystemProjectDiscovery,
+		originMetadata:                cfg.OriginMetadata,
+		frictionEnabled:               cfg.FrictionEnabled,
+		stableSourceSnapshots:         cfg.StableSourceSnapshots,
+		idPrefix:                      cfg.IDPrefix,
+		archiveSessionPolicy:          cfg.ArchiveSessionPolicy,
+		archiveWriteProvenance:        cfg.ArchiveWriteProvenance,
+		rebuildSources:                cfg.RebuildSources,
+		parserExclusionPolicy:         cfg.ParserExclusionPolicy,
+		pathRewriter:                  cfg.PathRewriter,
+		storedPathResolver:            cfg.StoredPathResolver,
+		completeSourceMirror:          cfg.CompleteSourceMirror,
+		emitter:                       cfg.Emitter,
+		providerMigrationModes:        providerModes,
+		digestVerifiedAt:              make(map[string]time.Time),
+		providerWatchRoots:            make(map[parser.AgentType][]parser.WatchRoot),
+		projectIdentityCache:          make(map[string]projectIdentityCacheEntry),
+		projectIdentityWritten:        make(map[string]projectIdentityWrittenEntry),
+		projectIdentityCheckoutRemote: make(map[string]string),
+		startupMaintenanceReady:       make(chan struct{}),
+		startupReconciledReady:        make(chan struct{}),
+		startupAttemptReady:           make(chan struct{}),
+		onStartupReconciled:           cfg.OnStartupReconciled,
+		onRebuildDeferred:             cfg.OnRebuildDeferred,
+		progressStallAfter:            progressStallAfter,
 		reconciliationSpoolFactory: func(ctx context.Context, path string) (reconciliationSpoolStore, error) {
 			return newReconciliationSpool(ctx, path)
 		},

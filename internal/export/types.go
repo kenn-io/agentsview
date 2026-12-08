@@ -216,6 +216,9 @@ type ProjectIdentityObservation struct {
 	// SourceRecorded marks a repository URL the session source recorded,
 	// which may repair a stored snapshot that lacks one. It is not stored.
 	SourceRecorded bool `json:"-"`
+	// OriginImported marks an authoritative per-session identity loaded from
+	// origin metadata, exempting it from local checkout freshness checks.
+	OriginImported bool `json:"-"`
 }
 
 type SessionExportCursor struct {
