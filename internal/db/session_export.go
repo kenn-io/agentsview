@@ -58,7 +58,7 @@ type sessionExportTxCache struct {
 	rateMemo        *sessionExportRateMemo
 	usageCache      *sessionExportUsageCache
 	usageCacheTried bool
-	worktrees       map[string][]sessionExportWorktreeCandidate
+	worktrees       map[string]map[string]sessionExportWorktreeValue
 	worktreesLoaded bool
 	projectRefMemo  map[sessionExportProjectRefKey]export.ProjectReference
 	allPages        bool
@@ -74,11 +74,9 @@ func (c *sessionExportTxCache) close() {
 	}
 }
 
-type sessionExportWorktreeCandidate struct {
-	name          string
-	rootPath      string
-	cleanWTRoot   string
-	cleanRootPath string
+type sessionExportWorktreeValue struct {
+	name     string
+	rootPath string
 }
 
 type sessionExportProjectRefKey struct {
@@ -2356,7 +2354,7 @@ func (db *DB) attachSessionExportWorktreesWithCache(
 	if len(rows) == 0 {
 		return nil
 	}
-	var byProjectMachine map[string][]sessionExportWorktreeCandidate
+	var byProjectMachine map[string]map[string]sessionExportWorktreeValue
 	if txCache != nil && txCache.allPages && txCache.worktreesLoaded {
 		byProjectMachine = txCache.worktrees
 	} else {
@@ -2365,7 +2363,7 @@ func (db *DB) attachSessionExportWorktreesWithCache(
 			labels = SortedKeys(sessionExportProjectLabels(rows))
 		}
 		var err error
-		byProjectMachine, err = listSessionExportWorktreeCandidates(ctx, q, labels)
+		byProjectMachine, err = listSessionExportWorktreeIndex(ctx, q, labels)
 		if err != nil {
 			return err
 		}
@@ -2388,10 +2386,13 @@ func (db *DB) attachSessionExportWorktreesWithCache(
 	return nil
 }
 
-func listSessionExportWorktreeCandidates(
+// listSessionExportWorktreeIndex indexes worktree observations by
+// (project, machine) -> cleaned root path -> first candidate in deterministic
+// SQL order so per-session matching walks ancestor directories in O(depth).
+func listSessionExportWorktreeIndex(
 	ctx context.Context, q sessionExportQuerier, labels []string,
-) (map[string][]sessionExportWorktreeCandidate, error) {
-	out := make(map[string][]sessionExportWorktreeCandidate)
+) (map[string]map[string]sessionExportWorktreeValue, error) {
+	out := make(map[string]map[string]sessionExportWorktreeValue)
 	loadChunk := func(chunk []string) error {
 		query := `SELECT project, machine, root_path, worktree_name, worktree_root_path
 			FROM project_identity_observations
@@ -2417,18 +2418,25 @@ func listSessionExportWorktreeCandidates(
 			if err := sqlRows.Scan(&project, &machine, &rootPath, &wtName, &wtRoot); err != nil {
 				return fmt.Errorf("scanning project identity observation: %w", err)
 			}
-			cand := sessionExportWorktreeCandidate{
-				name:     wtName,
-				rootPath: wtRoot,
+			key := project + "\x00" + machine
+			byRoot := out[key]
+			if byRoot == nil {
+				byRoot = make(map[string]sessionExportWorktreeValue)
+				out[key] = byRoot
 			}
+			val := sessionExportWorktreeValue{name: wtName, rootPath: wtRoot}
 			if wtRoot != "" {
-				cand.cleanWTRoot = filepath.Clean(wtRoot)
+				cleanWT := filepath.Clean(wtRoot)
+				if _, exists := byRoot[cleanWT]; !exists {
+					byRoot[cleanWT] = val
+				}
 			}
 			if rootPath != "" {
-				cand.cleanRootPath = filepath.Clean(rootPath)
+				cleanRoot := filepath.Clean(rootPath)
+				if _, exists := byRoot[cleanRoot]; !exists {
+					byRoot[cleanRoot] = val
+				}
 			}
-			key := project + "\x00" + machine
-			out[key] = append(out[key], cand)
 		}
 		return sqlRows.Err()
 	}
@@ -2753,47 +2761,28 @@ func sessionExportCostSource(computed, reported bool) export.CostSource {
 
 func sessionExportWorktreeForRow(
 	row SessionSummaryRow,
-	candidates []sessionExportWorktreeCandidate,
+	byCleanRoot map[string]sessionExportWorktreeValue,
 ) (SessionExportWorktree, bool) {
-	if len(candidates) == 0 {
+	if len(byCleanRoot) == 0 || row.Cwd == "" {
 		return SessionExportWorktree{}, false
 	}
 	cwd := filepath.Clean(row.Cwd)
-	var best *sessionExportWorktreeCandidate
-	bestLen := -1
-	for i := range candidates {
-		cand := &candidates[i]
-		for _, cleanRoot := range [2]string{cand.cleanWTRoot, cand.cleanRootPath} {
-			if cleanRoot == "" || !cleanPathHasPrefix(cwd, cleanRoot) {
-				continue
-			}
-			if len(cleanRoot) > bestLen {
-				best = cand
-				bestLen = len(cleanRoot)
-			}
-		}
-	}
-	if best == nil {
+	if cwd == "." {
 		return SessionExportWorktree{}, false
 	}
-	return SessionExportWorktree{
-		Name:     optionalStringPtr(best.name),
-		RootPath: optionalStringPtr(best.rootPath),
-	}, true
-}
-
-func cleanPathHasPrefix(cleanPath, cleanPrefix string) bool {
-	if cleanPath == "." || cleanPrefix == "" {
-		return false
+	for dir := cwd; ; {
+		if best, ok := byCleanRoot[dir]; ok {
+			return SessionExportWorktree{
+				Name:     optionalStringPtr(best.name),
+				RootPath: optionalStringPtr(best.rootPath),
+			}, true
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return SessionExportWorktree{}, false
+		}
+		dir = parent
 	}
-	if cleanPath == cleanPrefix {
-		return true
-	}
-	rel, err := filepath.Rel(cleanPrefix, cleanPath)
-	if err != nil {
-		return false
-	}
-	return rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 func sessionExportDurationSeconds(
