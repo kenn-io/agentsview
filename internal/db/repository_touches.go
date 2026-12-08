@@ -686,7 +686,7 @@ func promoteIncrementalRepositoryTouches(tx transactionQueries, sessionID string
 			}
 		}
 	}
-	return promoteSessionRepositoryTouches(tx, sessionID, observed, false)
+	return promoteSessionRepositoryTouches(tx, sessionID, observed, false, false, "")
 }
 
 func promoteSessionRepositoryTouches(
@@ -694,6 +694,8 @@ func promoteSessionRepositoryTouches(
 	sessionID string,
 	observed []export.ProjectReference,
 	preserveTouchLabel bool,
+	matchRemote bool,
+	onlyRemote string,
 ) error {
 	var roots []string
 	for _, ref := range observed {
@@ -727,7 +729,7 @@ func promoteSessionRepositoryTouches(
 		if err != nil {
 			return err
 		}
-		if !promoteRepositoryTouchReferences(saved, observed, preserveTouchLabel) {
+		if !promoteRepositoryTouchReferences(saved, observed, preserveTouchLabel, matchRemote, onlyRemote) {
 			continue
 		}
 		value, err := encodeRepositoryTouches(ToolCall{RepositoryTouches: saved})
@@ -756,6 +758,8 @@ func promoteSessionRepositoryTouches(
 func promoteRepositoryTouchReferences(
 	saved, observed []export.ProjectReference,
 	preserveTouchLabel bool,
+	matchRemote bool,
+	onlyRemote string,
 ) bool {
 	changed := false
 	for i, old := range saved {
@@ -764,6 +768,15 @@ func promoteRepositoryTouchReferences(
 		}
 		if old.Identity.Kind != export.ProjectKindMachineRoot && old.Identity.Kind != export.ProjectKindGitRemote {
 			continue
+		}
+		if matchRemote {
+			if onlyRemote == "" {
+				if old.Identity.Kind != export.ProjectKindMachineRoot {
+					continue
+				}
+			} else if old.Identity.Kind != export.ProjectKindGitRemote || old.Identity.NormalizedRemote != onlyRemote {
+				continue
+			}
 		}
 		for _, fresh := range slices.Backward(observed) {
 			if fresh.Identity != nil && fresh.Identity.RootKey == old.Identity.RootKey {

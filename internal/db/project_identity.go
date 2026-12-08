@@ -912,6 +912,14 @@ func (db *DB) upsertProjectIdentityObservationTxContext(
 	return err
 }
 
+type liveTouchPromotion struct {
+	obs            export.ProjectIdentityObservation
+	matchRemote    bool
+	onlyRemote     string
+	fromLiveUpdate bool
+	fromRemote     string
+}
+
 func (db *DB) upsertProjectIdentityObservationWithSnapshotProjectTxContext(
 	ctx context.Context,
 	tx *sql.Tx,
@@ -920,7 +928,7 @@ func (db *DB) upsertProjectIdentityObservationWithSnapshotProjectTxContext(
 	sessionInserted bool,
 	allowSnapshotProjectCorrection bool,
 	recordedProject bool,
-) (bool, *export.ProjectIdentityObservation, error) {
+) (bool, *liveTouchPromotion, error) {
 	normalized, err := normalizeProjectIdentityObservation(obs)
 	if err != nil {
 		return false, nil, err
@@ -945,7 +953,22 @@ func (db *DB) upsertProjectIdentityObservationWithSnapshotProjectTxContext(
 			normalized.SessionID, export.ProjectResolutionUnknown,
 		).Scan(&hasSnap)
 		if snapErr == nil {
-			return false, nil, nil
+			canonical := normalized
+			canonical.GitRemote = newer.gitRemote
+			canonical.GitRemoteName = newer.gitRemoteName
+			canonical.ObservedAt = newer.observedAt
+			canonical.NormalizedRemote = ""
+			canonical.KeySource = ""
+			canonical.Key = ""
+			canonical, err = normalizeProjectIdentityObservation(canonical)
+			if err != nil {
+				return false, nil, err
+			}
+			return false, &liveTouchPromotion{
+				obs:         canonical,
+				matchRemote: true,
+				onlyRemote:  normalized.NormalizedRemote,
+			}, nil
 		}
 		if !errors.Is(snapErr, sql.ErrNoRows) {
 			return false, nil, fmt.Errorf("checking existing snapshot before stale rejection: %w", snapErr)
@@ -983,16 +1006,16 @@ func (db *DB) upsertProjectIdentityObservationWithSnapshotProjectTxContext(
 		return false, nil, err
 	}
 	if promoted == nil && adopted {
-		obsCopy := normalized
-		promoted = &obsCopy
+		promoted = &liveTouchPromotion{obs: normalized}
 	}
 	return true, promoted, nil
 }
 
 type newerLiveCheckoutRemote struct {
-	gitRemote     string
-	gitRemoteName string
-	observedAt    time.Time
+	gitRemote        string
+	gitRemoteName    string
+	normalizedRemote string
+	observedAt       time.Time
 }
 
 // findNewerLiveCheckoutRemoteTx checks the latest live snapshot per checkout
@@ -1011,13 +1034,7 @@ func findNewerLiveCheckoutRemoteTx(
 		obs.ObservedAt.IsZero() {
 		return nil, nil
 	}
-	type candidate struct {
-		gitRemote        string
-		gitRemoteName    string
-		normalizedRemote string
-		observedAt       time.Time
-	}
-	fetchLatest := func(query string, matchPath string) (*candidate, error) {
+	fetchLatest := func(query string, matchPath string) (*newerLiveCheckoutRemote, error) {
 		if matchPath == "" {
 			return nil, nil
 		}
@@ -1032,7 +1049,7 @@ func findNewerLiveCheckoutRemoteTx(
 			return nil, fmt.Errorf("checking live checkout freshness: %w", err)
 		}
 		if t, parseErr := time.Parse(time.RFC3339Nano, observedAtStr); parseErr == nil {
-			return &candidate{
+			return &newerLiveCheckoutRemote{
 				gitRemote:        gitRemote,
 				gitRemoteName:    gitRemoteName,
 				normalizedRemote: normalizedRemote,
@@ -1067,11 +1084,7 @@ func findNewerLiveCheckoutRemoteTx(
 		best = repoLatest
 	}
 	if best != nil && best.normalizedRemote != obs.NormalizedRemote && obs.ObservedAt.Before(best.observedAt) {
-		return &newerLiveCheckoutRemote{
-			gitRemote:     best.gitRemote,
-			gitRemoteName: best.gitRemoteName,
-			observedAt:    best.observedAt,
-		}, nil
+		return best, nil
 	}
 	return nil, nil
 }
@@ -1084,7 +1097,7 @@ func writeSessionProjectIdentitySnapshotExec(
 	snapshotProject string,
 	sessionInserted bool,
 	allowProjectCorrection bool,
-) (*export.ProjectIdentityObservation, error) {
+) (*liveTouchPromotion, error) {
 	snapshotProject = strings.TrimSpace(snapshotProject)
 	if snapshotProject == "" {
 		if !sessionInserted {
@@ -1340,7 +1353,7 @@ func upsertSessionProjectIdentitySnapshotExec(
 	queryRow contextQueryRow,
 	obs export.ProjectIdentityObservation,
 	allowProjectCorrection bool,
-) (*export.ProjectIdentityObservation, error) {
+) (*liveTouchPromotion, error) {
 	if obs.SessionID == "" {
 		return nil, nil
 	}
@@ -1526,7 +1539,11 @@ func upsertSessionProjectIdentitySnapshotExec(
 		if err := promoteLiveSnapshotRepositoryTouchesTx(ctx, tx, obs); err != nil {
 			return nil, fmt.Errorf("promoting stored touches for updated checkout remote: %w", err)
 		}
-		return &obs, nil
+		return &liveTouchPromotion{
+			obs:            obs,
+			fromLiveUpdate: true,
+			fromRemote:     existingNormalizedRemote,
+		}, nil
 	}
 	return nil, nil
 }
@@ -1632,14 +1649,36 @@ func promoteLiveSnapshotRepositoryTouchesTx(
 	tx *sql.Tx,
 	obs export.ProjectIdentityObservation,
 ) error {
-	archiveID, archiveSalt, err := reportingArchiveScope(ctx, tx)
+	return promoteLiveSnapshotRepositoryTouchesFilteredTx(ctx, tx, obs, false, "")
+}
+
+func promoteLiveTouchPromotionTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	promo *liveTouchPromotion,
+) error {
+	if promo == nil {
+		return nil
+	}
+	return promoteLiveSnapshotRepositoryTouchesFilteredTx(
+		ctx, tx, promo.obs, promo.matchRemote, promo.onlyRemote,
+	)
+}
+
+func promoteLiveSnapshotRepositoryTouchesFilteredTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	obs export.ProjectIdentityObservation,
+	matchRemote bool,
+	onlyRemote string,
+) error {
+	scope, err := loadExportArchiveScope(ctx, tx)
 	if errors.Is(err, ErrArchiveIDMissing) || errors.Is(err, ErrArchiveSaltMissing) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	scope := export.IdentityScope{ArchiveID: archiveID, ArchiveSalt: archiveSalt}
 	var observed []export.ProjectReference
 	for _, rootPath := range slices.Compact([]string{obs.RootPath, obs.RepositoryPath}) {
 		if rootPath == "" {
@@ -1659,7 +1698,7 @@ func promoteLiveSnapshotRepositoryTouchesTx(
 	if len(observed) == 0 {
 		return nil
 	}
-	return promoteSessionRepositoryTouches(tx, obs.SessionID, observed, true)
+	return promoteSessionRepositoryTouches(tx, obs.SessionID, observed, true, matchRemote, onlyRemote)
 }
 
 type contextQueryRow func(context.Context, string, ...any) rowScanner

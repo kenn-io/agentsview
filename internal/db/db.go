@@ -2283,17 +2283,11 @@ CREATE INDEX IF NOT EXISTS idx_session_project_identity_snapshots_evidence
 CREATE INDEX IF NOT EXISTS idx_session_project_identity_snapshots_root_obs
     ON session_project_identity_snapshots(
         machine, root_path, observed_at DESC
-    ) WHERE root_path != ''
-        AND recorded_git_remote = ''
-        AND remote_resolution = 'resolved'
-        AND git_remote != '';
+    ) WHERE root_path != '';
 CREATE INDEX IF NOT EXISTS idx_session_project_identity_snapshots_repo
     ON session_project_identity_snapshots(
         machine, repository_path, observed_at DESC
-    ) WHERE repository_path != ''
-        AND recorded_git_remote = ''
-        AND remote_resolution = 'resolved'
-        AND git_remote != '';
+    ) WHERE repository_path != '';
 
 CREATE TABLE IF NOT EXISTS background_migrations (
     name            TEXT PRIMARY KEY,
@@ -4235,17 +4229,11 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 		CREATE INDEX IF NOT EXISTS idx_session_project_identity_snapshots_root_obs
 			ON session_project_identity_snapshots(
 				machine, root_path, observed_at DESC
-			) WHERE root_path != ''
-				AND recorded_git_remote = ''
-				AND remote_resolution = 'resolved'
-				AND git_remote != '';
+			) WHERE root_path != '';
 		CREATE INDEX IF NOT EXISTS idx_session_project_identity_snapshots_repo
 			ON session_project_identity_snapshots(
 				machine, repository_path, observed_at DESC
-			) WHERE repository_path != ''
-				AND recorded_git_remote = ''
-				AND remote_resolution = 'resolved'
-				AND git_remote != '';
+			) WHERE repository_path != '';
 	`); err != nil {
 		return fmt.Errorf(
 			"creating project identity metadata: %w", err,

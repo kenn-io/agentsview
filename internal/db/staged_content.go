@@ -11,8 +11,6 @@ import (
 	"log"
 	"slices"
 	"strconv"
-
-	"go.kenn.io/agentsview/internal/export"
 )
 
 // StagedToolResults is the publish-side handle for tool-result rows staged
@@ -344,7 +342,7 @@ func (db *DB) commitStagedDerivedStateAndCheckpoint(
 		return err
 	}
 	if liveIdentityObs != nil {
-		if err := promoteLiveSnapshotRepositoryTouchesTx(ctx, tx, *liveIdentityObs); err != nil {
+		if err := promoteLiveTouchPromotionTx(ctx, tx, liveIdentityObs); err != nil {
 			return err
 		}
 	}
@@ -502,7 +500,7 @@ func (db *DB) replaceSessionContentStaged(
 		return err
 	}
 	if liveIdentityObs != nil {
-		if err := promoteLiveSnapshotRepositoryTouchesTx(ctx, tx, *liveIdentityObs); err != nil {
+		if err := promoteLiveTouchPromotionTx(ctx, tx, liveIdentityObs); err != nil {
 			return err
 		}
 	}
@@ -803,7 +801,7 @@ func (db *DB) WriteSessionBatchStaged(ctx context.Context, write SessionBatchWri
 	return nil
 }
 
-func (db *DB) publishStagedSessionMetadataTx(ctx context.Context, tx *sql.Tx, sessionID string, write *SessionBatchWrite) (*export.ProjectIdentityObservation, error) {
+func (db *DB) publishStagedSessionMetadataTx(ctx context.Context, tx *sql.Tx, sessionID string, write *SessionBatchWrite) (*liveTouchPromotion, error) {
 	if write == nil {
 		return nil, checkSessionPushReservationTx(ctx, tx, sessionID)
 	}
@@ -812,7 +810,7 @@ func (db *DB) publishStagedSessionMetadataTx(ctx context.Context, tx *sql.Tx, se
 		return nil, err
 	}
 	queries := contextTransaction{ctx: ctx, tx: tx}
-	liveIdentityObs, err := db.writeSessionBatchMetadataTx(ctx, tx, queries, *write, result)
+	liveIdentityObs, err := db.writeSessionBatchMetadataTx(ctx, tx, queries, *write, result, nil)
 	if err != nil {
 		return nil, err
 	}

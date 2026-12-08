@@ -1809,12 +1809,27 @@ func TestLiveCheckoutRemoteChangeUpdatesSnapshotAndAggregate(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "example.com/org/origin-name", snaps["origin-old"].NormalizedRemote)
 
-	// Freshness compares root_path and repository_path chronologically across worktrees.
-	seedLiveCheckoutSession(t, d, "wt-1", "wt-proj", "/workspace/wt-repo/wt1", "/workspace/wt-repo", "https://example.com/org/wt-b.git", false, now.Add(2*time.Hour))
-	seedLiveCheckoutSession(t, d, "wt-2", "wt-proj", "/workspace/wt-repo/wt2", "/workspace/wt-repo", "https://example.com/org/wt-a.git", false, now.Add(3*time.Hour))
-	seedLiveCheckoutSession(t, d, "wt-stale", "wt-proj", "/workspace/wt-repo/wt1", "/workspace/wt-repo", "https://example.com/org/wt-c.git", false, now.Add(time.Hour))
-	snaps, err = d.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"wt-stale"})
+	// Freshness compares root_path and repository_path chronologically across real linked worktrees.
+	for _, wt := range []struct {
+		id, root, remote string
+		at               time.Time
+	}{
+		{"wt-1", "/workspace/wt-repo/wt1", "https://example.com/org/wt-b.git", now.Add(2 * time.Hour)},
+		{"wt-2", "/workspace/wt-repo/wt2", "https://example.com/org/wt-a.git", now.Add(3 * time.Hour)},
+		{"wt-stale", "/workspace/wt-repo/wt1", "https://example.com/org/wt-c.git", now.Add(time.Hour)},
+	} {
+		require.NoError(t, d.UpsertSession(ctx, Session{ID: wt.id, Project: "wt-proj", Machine: "local", Agent: "claude", Cwd: wt.root}))
+		require.NoError(t, d.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{
+			SessionID: wt.id, Project: "wt-proj", Machine: "local",
+			RootPath: wt.root, RepositoryPath: "/workspace/wt-repo",
+			WorktreeRelationship: export.WorktreeLinked, GitRemote: wt.remote, GitRemoteName: "origin",
+			RemoteResolution: export.ProjectResolutionResolved, ObservedAt: wt.at,
+		}))
+	}
+	snaps, err = d.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"wt-1", "wt-2", "wt-stale"})
 	require.NoError(t, err)
+	assert.Equal(t, "example.com/org/wt-b", snaps["wt-1"].NormalizedRemote)
+	assert.Equal(t, "example.com/org/wt-a", snaps["wt-2"].NormalizedRemote)
 	assert.Equal(t, "example.com/org/wt-a", snaps["wt-stale"].NormalizedRemote)
 
 	obs, err := d.ListProjectIdentityObservations(ctx, []string{"old-name"})
@@ -2035,4 +2050,77 @@ func TestWriteSessionBatchPromotesCarriedStaleTouchesToLiveRemote(t *testing.T) 
 	require.NoError(t, err)
 	require.Len(t, stored, 1)
 	assert.Equal(t, "example.com/org/other-new", stored[0].Identity.NormalizedRemote)
+
+	// A delayed stale-rejected batch must not replace saved new-name touches with old-name.
+	delayedObs := oldObs
+	delayedObs.ObservedAt = now.Add(30 * time.Minute)
+	_, err = d.WriteSessionBatchContext(ctx, []SessionBatchWrite{{
+		Session: Session{
+			ID: "batch-1", Project: "repo", Machine: "local", Agent: "claude", Cwd: "/workspace/repo",
+			StartedAt: Ptr("2026-07-28T12:00:00Z"), EndedAt: Ptr("2026-07-28T12:03:00Z"),
+		},
+		Messages: []Message{
+			{SessionID: "batch-1", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"},
+			{SessionID: "batch-1", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", ToolCalls: []ToolCall{{ToolUseID: "t0", ToolName: "Edit", RepositoryTouches: staleTouches}}},
+		},
+		ReplaceMessages:         true,
+		IdentityObservation:     delayedObs,
+		IdentitySnapshotProject: &snapProj,
+	}})
+	require.NoError(t, err)
+	require.NoError(t, d.getReader().QueryRowContext(ctx,
+		`SELECT repository_touches FROM tool_calls WHERE session_id = 'batch-1'`,
+	).Scan(&raw))
+	stored, err = decodeRepositoryTouches(raw)
+	require.NoError(t, err)
+	require.Len(t, stored, 1)
+	assert.Equal(t, "example.com/org/new-name", stored[0].Identity.NormalizedRemote)
+
+	// Two existing sibling sessions arriving in one batch with fresh B and cached A touches both end on B.
+	sibOld := export.ProjectIdentityObservation{
+		SessionID: "sib-1", Project: "sib", Machine: "local",
+		RootPath: "/workspace/sib", RepositoryPath: "/workspace/sib",
+		WorktreeRelationship: export.WorktreeMain, GitRemote: "https://example.com/org/sib-old.git",
+		GitRemoteName: "origin", RemoteResolution: export.ProjectResolutionResolved, ObservedAt: now,
+	}
+	sibStaleTouches := repositoryTouchRefsWithRoot(t, d, sibOld)
+	seedTouchSession(t, d, "sib-1", "claude", "sib", "/workspace/sib", sibOld, [][]export.ProjectReference{sibStaleTouches})
+	sibOld2 := sibOld
+	sibOld2.SessionID = "sib-2"
+	seedTouchSession(t, d, "sib-2", "claude", "sib", "/workspace/sib", sibOld2, [][]export.ProjectReference{sibStaleTouches})
+
+	sibNew1 := sibOld
+	sibNew1.GitRemote = "https://example.com/org/sib-new.git"
+	sibNew1.ObservedAt = now.Add(time.Hour)
+	sibNew2 := sibNew1
+	sibNew2.SessionID = "sib-2"
+	sibProj := "sib"
+	_, err = d.WriteSessionBatchContext(ctx, []SessionBatchWrite{
+		{
+			Session: Session{ID: "sib-1", Project: "sib", Machine: "local", Agent: "claude", Cwd: "/workspace/sib", StartedAt: Ptr("2026-07-28T12:00:00Z"), EndedAt: Ptr("2026-07-28T12:02:00Z")},
+			Messages: []Message{
+				{SessionID: "sib-1", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"},
+				{SessionID: "sib-1", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", ToolCalls: []ToolCall{{ToolUseID: "t0", ToolName: "Edit", RepositoryTouches: sibStaleTouches}}},
+			},
+			ReplaceMessages: true, IdentityObservation: sibNew1, IdentitySnapshotProject: &sibProj,
+		},
+		{
+			Session: Session{ID: "sib-2", Project: "sib", Machine: "local", Agent: "claude", Cwd: "/workspace/sib", StartedAt: Ptr("2026-07-28T12:00:00Z"), EndedAt: Ptr("2026-07-28T12:02:00Z")},
+			Messages: []Message{
+				{SessionID: "sib-2", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"},
+				{SessionID: "sib-2", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", ToolCalls: []ToolCall{{ToolUseID: "t0", ToolName: "Edit", RepositoryTouches: sibStaleTouches}}},
+			},
+			ReplaceMessages: true, IdentityObservation: sibNew2, IdentitySnapshotProject: &sibProj,
+		},
+	})
+	require.NoError(t, err)
+	for _, id := range []string{"sib-1", "sib-2"} {
+		require.NoError(t, d.getReader().QueryRowContext(ctx,
+			`SELECT repository_touches FROM tool_calls WHERE session_id = ?`, id,
+		).Scan(&raw))
+		stored, err = decodeRepositoryTouches(raw)
+		require.NoError(t, err)
+		require.Len(t, stored, 1, "session %s", id)
+		assert.Equal(t, "example.com/org/sib-new", stored[0].Identity.NormalizedRemote, "session %s", id)
+	}
 }

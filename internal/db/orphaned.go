@@ -2333,14 +2333,22 @@ func reconcileRebuiltCheckoutRemotesTx(ctx context.Context, tx *sql.Tx) error {
 	if err := rows.Close(); err != nil {
 		return fmt.Errorf("closing rebuilt checkout remote updates: %w", err)
 	}
+	type rebuiltSiblingKey struct {
+		machine, root, repo, oldRemote string
+	}
+	reconciledSiblings := make(map[rebuiltSiblingKey]bool)
 	for _, u := range updates {
 		exactCheckout := (u.oldRoot != "" && u.oldRoot == u.obs.RootPath) ||
 			(u.oldRepoPath != "" && u.oldRepoPath == u.obs.RepositoryPath)
 		if exactCheckout {
-			if err := reconcileSiblingCheckoutSnapshotsTx(
-				ctx, tx, u.obs, u.obs.Machine, u.obs.RootPath, u.obs.RepositoryPath, u.oldNormRem,
-			); err != nil {
-				return fmt.Errorf("reconciling rebuilt sibling checkout snapshots: %w", err)
+			key := rebuiltSiblingKey{u.obs.Machine, u.obs.RootPath, u.obs.RepositoryPath, u.oldNormRem}
+			if !reconciledSiblings[key] {
+				reconciledSiblings[key] = true
+				if err := reconcileSiblingCheckoutSnapshotsTx(
+					ctx, tx, u.obs, u.obs.Machine, u.obs.RootPath, u.obs.RepositoryPath, u.oldNormRem,
+				); err != nil {
+					return fmt.Errorf("reconciling rebuilt sibling checkout snapshots: %w", err)
+				}
 			}
 			if err := promoteLiveSnapshotRepositoryTouchesTx(ctx, tx, u.obs); err != nil {
 				return fmt.Errorf("promoting rebuilt session touches: %w", err)
