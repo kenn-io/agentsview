@@ -1258,23 +1258,22 @@ construction: a session becomes semantically searchable only after the machine
 that owns it pushes its embeddings, so a freshly pushed session's text can match
 lexically through the hybrid keyword leg before its vectors arrive.
 
-When a push changes a document's text, its vectors in other
-generations are removed so searches cannot match old embeddings to the updated
-text. Unchanged documents stay searchable. An affected generation recovers on
-its next generation-wide push under its own configuration. For
-`pg push --watch --embed`, this is the interval pass (15 minutes by default),
-not an unrelated change-triggered push.
+When a push changes a document's text, its vectors in other generations are
+removed so searches cannot match old embeddings to the updated text. Unchanged
+documents stay searchable. An affected generation recovers on its next
+generation-wide push under its own configuration. For `pg push --watch --embed`,
+that is the [interval push](/docs/pg-sync/#automatic-push-watcher), not a
+change-triggered push.
 
 Documents already stale from earlier pushes with different configurations are
-not invalidated retroactively and can still return old matches. The owner can
-repair them by running `pg push --full --embed` under each affected generation's
-configuration, which re-pushes and replaces their vectors. A plain push skips
-sessions whose local aggregate matches the saved push state.
+not invalidated retroactively and can still return old matches. To repair them,
+run `pg push --full --embed` under each affected generation's configuration. A
+plain push skips sessions whose local aggregate matches the saved push state.
 
 Generations sharing a PostgreSQL database should use the same `agents` and
 `roles` settings. As before, different document sets can cause pushes to remove
-one another's documents and search coverage. Clearing the affected generations'
-push state now lets them recover on their next generation-wide push.
+one another's documents and search coverage. Each affected generation recovers
+on its next generation-wide push.
 
 In memory status and search responses, PostgreSQL semantic coverage reports
 `ready` with `counts_unavailable`, omits `embedded` and `missing`, and cannot

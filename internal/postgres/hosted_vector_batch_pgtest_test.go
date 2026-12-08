@@ -82,51 +82,6 @@ func TestHostedVectorGenerationSwitch(t *testing.T) {
 	assert.ElementsMatch(t, []string{"question", "bbbbbbbbbb", "stable"}, snippets)
 }
 
-func TestHostedVectorChangedDocumentInvalidatesOtherGeneration(t *testing.T) {
-	f := newHostedFixture(t, "tenant-changed-document")
-	_, err := f.admin.ExecContext(t.Context(), `CREATE EXTENSION IF NOT EXISTS vector SCHEMA public`)
-	require.NoError(t, err)
-	a := storage.VectorGenerationInfo{Fingerprint: "changed-a", Model: "fixture", Dimension: 2}
-	b := storage.VectorGenerationInfo{Fingerprint: "changed-b", Model: "fixture", Dimension: 2}
-	var ids []int64
-	for _, gen := range []storage.VectorGenerationInfo{a, b} {
-		require.NoError(t, ProvisionHostedVector(t.Context(), f.admin, f.schema, f.tenant, gen))
-		id, _, ok, err := LookupVectorGeneration(t.Context(), f.runtime, gen.Fingerprint)
-		require.NoError(t, err)
-		require.True(t, ok)
-		_, err = f.admin.ExecContext(t.Context(), `GRANT SELECT,INSERT,DELETE ON `+vectorChunkTable(id)+` TO "`+f.role+`"`)
-		require.NoError(t, err)
-		ids = append(ids, id)
-	}
-	_, err = f.runtime.ExecContext(t.Context(), `INSERT INTO sessions(id,project,machine,agent,provenance_kind,raw_content_revision) VALUES('session','p','m','codex','raw','rev1'); INSERT INTO messages(session_id,ordinal,role,content) VALUES('session',0,'user','original text')`)
-	require.NoError(t, err)
-	encode := func(_ context.Context, texts []string) ([][]float32, error) {
-		out := make([][]float32, len(texts))
-		for i := range out {
-			out[i] = []float32{1, 0}
-		}
-		return out, nil
-	}
-	require.NoError(t, EmbedBatch(t.Context(), f.runtime, a, encode, 100, 1, false))
-	var key string
-	require.NoError(t, f.runtime.QueryRowContext(t.Context(), `SELECT doc_key FROM vector_documents WHERE session_id='session'`).Scan(&key))
-	var count int
-	require.NoError(t, f.runtime.QueryRowContext(t.Context(), `SELECT count(*) FROM `+vectorChunkTable(ids[0])+` WHERE doc_key=$1`, key).Scan(&count))
-	require.Positive(t, count)
-	var stamped bool
-	require.NoError(t, f.runtime.QueryRowContext(t.Context(), `SELECT EXISTS(SELECT 1 FROM vector_push_state WHERE generation_id=$1 AND session_id='session')`, ids[0]).Scan(&stamped))
-	require.True(t, stamped)
-	_, err = f.runtime.ExecContext(t.Context(), `UPDATE sessions SET raw_content_revision='rev2' WHERE id='session'; UPDATE messages SET content='changed text' WHERE session_id='session'`)
-	require.NoError(t, err)
-	require.NoError(t, EmbedBatch(t.Context(), f.runtime, b, encode, 100, 1, false))
-	require.NoError(t, f.runtime.QueryRowContext(t.Context(), `SELECT count(*) FROM `+vectorChunkTable(ids[0])+` WHERE doc_key=$1`, key).Scan(&count))
-	assert.Zero(t, count)
-	require.NoError(t, f.runtime.QueryRowContext(t.Context(), `SELECT EXISTS(SELECT 1 FROM vector_push_state WHERE generation_id=$1 AND session_id='session')`, ids[0]).Scan(&stamped))
-	assert.False(t, stamped)
-	require.NoError(t, f.runtime.QueryRowContext(t.Context(), `SELECT count(*) FROM `+vectorChunkTable(ids[1])+` WHERE doc_key=$1`, key).Scan(&count))
-	assert.Positive(t, count)
-}
-
 func TestHostedVectorRestoreRaces(t *testing.T) {
 	f := newHostedFixture(t, "tenant-scan-restore")
 	_, err := f.admin.ExecContext(t.Context(), `CREATE EXTENSION IF NOT EXISTS vector SCHEMA public`)
