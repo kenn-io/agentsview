@@ -201,7 +201,9 @@ describe("PrivacyStorageSettings", () => {
 
     await fireEvent.click(getByRole("radio", { name: "Chosen folders" }));
     expect(container.textContent).toContain("Imports, uploads, and remote pushes aren't limited.");
-    expect(container.textContent).toContain("Uploaded files are kept as sent for resync");
+    expect(container.textContent).toContain(
+      "Uploaded files stay stored as sent, including content excluded from the archive. Resync doesn't read them.",
+    );
     expect(container.textContent).toContain("Add a folder, or collect from all folders.");
     expect((getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
     const add = getByRole("textbox", { name: "Folder to add" });
