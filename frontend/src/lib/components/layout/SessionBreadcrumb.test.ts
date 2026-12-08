@@ -1235,7 +1235,9 @@ describe("SessionBreadcrumb", () => {
         '.session-id [role="button"]': "id",
       };
       const all = Array.from(
-        document.querySelectorAll<HTMLElement>('.session-breadcrumb button, .session-breadcrumb [role="button"]'),
+        document.querySelectorAll<HTMLElement>(
+          '.session-breadcrumb button, .session-breadcrumb [role="button"]',
+        ),
       );
       return all.flatMap((element) => {
         const hit = Object.entries(names).find(([selector]) => element.matches(selector));
