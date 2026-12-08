@@ -905,3 +905,54 @@ func TestSearchContentHybridSuccessSetsFollowupBudget(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, ContentScanDeadline(ctx).IsZero())
 }
+
+type delayedMeaningSearcher struct {
+	resolved chan time.Time
+	release  chan struct{}
+}
+
+func (s *delayedMeaningSearcher) PrepareSemanticSearch(context.Context, string) (VectorSearchPage, int, error) {
+	return func(ctx context.Context, _ int) ([]VectorHit, bool, error) {
+		select {
+		case <-s.release:
+			return nil, true, nil
+		case <-ctx.Done():
+			return nil, false, ctx.Err()
+		}
+	}, 0, nil
+}
+
+func (s *delayedMeaningSearcher) ResolveMessageUnits(ctx context.Context, _ []MessageRef) ([]UnitRef, error) {
+	deadline, _ := ctx.Deadline()
+	s.resolved <- deadline
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func TestSearchContentHybridWordBudgetStartsAfterMeaning(t *testing.T) {
+	d := testDB(t)
+	requireFTS(t, d)
+	seedSearchSession(t, d, "s1", "project", [][2]string{{"user", "needle"}})
+	searcher := &delayedMeaningSearcher{resolved: make(chan time.Time, 1), release: make(chan struct{})}
+	d.SetVectorSearcher(searcher)
+	previous := contentScanTimeout
+	contentScanTimeout = -time.Second
+	t.Cleanup(func() { contentScanTimeout = previous })
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	result := make(chan error, 1)
+	go func() {
+		_, err := d.SearchContent(ctx, ContentSearchFilter{Mode: "hybrid", Pattern: "needle"})
+		result <- err
+	}()
+	select {
+	case deadline := <-searcher.resolved:
+		callerDeadline, _ := ctx.Deadline()
+		assert.Equal(t, callerDeadline, deadline, "word search keeps the caller deadline while meaning search waits")
+	case <-ctx.Done():
+		<-result
+		t.Fatal("word search did not progress while meaning search waited")
+	}
+	close(searcher.release)
+	require.ErrorIs(t, <-result, context.DeadlineExceeded)
+}

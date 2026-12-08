@@ -1820,7 +1820,10 @@ func hydrateContentWordPage(
 		return nil, fmt.Errorf("closing word matches: %w", err)
 	}
 
-	targets := wordSnippetTargets(q)
+	var targets []string
+	if f.Mode != "hybrid" {
+		targets = wordSnippetTargets(q)
+	}
 	out := make([]ContentMatch, 0, len(picked))
 	var ftsSnippetStmt *sql.Stmt
 	defer func() {

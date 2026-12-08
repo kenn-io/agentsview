@@ -2026,7 +2026,15 @@ func (db *DB) searchContentHybrid(
 	}
 	k := max(f.Limit*4, SemanticOverfetchMin)
 	var vecLeg, ftsLeg hybridLeg
-	var followupDeadline time.Time
+	wordCtx, cancelWord := context.WithCancelCause(ctx)
+	defer cancelWord(nil)
+	var followup context.Context
+	var cancelFollowup context.CancelFunc
+	defer func() {
+		if cancelFollowup != nil {
+			cancelFollowup()
+		}
+	}()
 	vector := func(ctx context.Context) error {
 		if searcher == nil {
 			return nil
@@ -2034,43 +2042,42 @@ func (db *DB) searchContentHybrid(
 		var err error
 		vecLeg, err = db.hybridVectorLeg(ctx, f, searcher, k)
 		if err == nil {
-			bounded, cancel := WithContentScanDeadline(ctx)
-			followupDeadline, _ = bounded.Deadline()
-			cancel()
+			followup, cancelFollowup = WithContentScanDeadline(wordCtx)
+			context.AfterFunc(followup, func() { cancelWord(context.Cause(followup)) })
 		}
 		return err
 	}
 	err := RunHybridLegs(ctx, searcher != nil, vector, func(ctx context.Context) error {
-		deadline := time.Now().Add(contentScanTimeout)
-		if shared := ContentScanDeadline(ctx); !shared.IsZero() && shared.Before(deadline) {
-			deadline = shared
-		}
-		ctx, cancel := context.WithDeadline(ctx, deadline)
-		defer cancel()
-		if !db.HasFTS(ctx) {
-			if err := ctx.Err(); err != nil {
-				return err
+		stop := context.AfterFunc(ctx, func() { cancelWord(context.Cause(ctx)) })
+		defer stop()
+		err := func(ctx context.Context) error {
+			if !db.HasFTS(ctx) {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				return errFTSUnavailable
 			}
-			return errFTSUnavailable
-		}
-		if f.SessionID == "" {
-			release, err := db.acquireFTSLane(ctx)
-			if err != nil {
-				return err
+			if f.SessionID == "" {
+				release, err := db.acquireFTSLane(ctx)
+				if err != nil {
+					return err
+				}
+				defer release()
 			}
-			defer release()
+			var err error
+			ftsLeg, err = db.hybridFTSLeg(ctx, f, searcher, k)
+			return err
+		}(wordCtx)
+		if errors.Is(err, context.Canceled) && errors.Is(context.Cause(wordCtx), context.DeadlineExceeded) {
+			return context.DeadlineExceeded
 		}
-		var err error
-		ftsLeg, err = db.hybridFTSLeg(ctx, f, searcher, k)
 		return err
 	})
 	if err != nil {
 		return ContentSearchPage{}, err
 	}
-	if !followupDeadline.IsZero() {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithDeadline(ctx, followupDeadline)
-		defer cancel()
+	if followup != nil {
+		ctx = followup
 	}
 	if len(vecLeg.ranked) == 0 && len(ftsLeg.ranked) == 0 {
 		return ContentSearchPage{}, nil
