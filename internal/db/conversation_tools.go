@@ -316,6 +316,7 @@ func attachConversationToolSummaries(ctx context.Context, tx *sql.Tx, changes []
 					continue
 				}
 				seen[sessionID][ref.Identity.Key] = true
+				ref.ReadOnly = false
 				refsBySession[sessionID] = append(refsBySession[sessionID], ref)
 			}
 		}

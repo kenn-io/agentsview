@@ -1213,8 +1213,8 @@ func (hs RemoteSync) prepareMirror(
 		return nil, err
 	}
 	dataRebuildRequested := hs.forceFullParseAfterCacheRequested()
-	scopedProviders := db.ScopedDataVersionProviders(
-		importedDataVersion, currentDataVersion,
+	scopedProviders := db.ScopedDataVersionProvidersForArchive(
+		importedDataVersion, currentDataVersion, hs.DB.ArchiveContent().UsageOnly(),
 	)
 	if bootstrap || hs.Full || fullReason != "" || journal.FullImport {
 		scopedProviders = nil

@@ -108,7 +108,8 @@ var dataVersionScopes = map[int][]parser.AgentType{
 	210:                    {parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter},
 	211:                    {}, // The PR link index uses stored data; no source reparse.
 	212:                    {parser.AgentAntigravityCLI},
-	213:                    {}, // Older writers cannot preserve Codex retry diagnostics; nothing to reparse.
+	213:                    {parser.AgentCodex, parser.AgentAntigravityCLI}, // Observe touched repositories for Antigravity CLI and Codex code-mode calls.
+	214:                    {}, // Older writers cannot preserve Codex retry diagnostics; nothing to reparse.
 }
 
 // dataVersionSessionScopes optionally narrows a scoped version to sessions
@@ -122,6 +123,22 @@ var dataVersionSessionScopes = map[int]string{
 
 // dataVersionUsageOnlyScopes limits projection upgrades to usage-only archives.
 var dataVersionUsageOnlyScopes = map[int]bool{codexUsageClassificationDataVersion: true}
+
+// dataVersionUsageOnlyProviders adds providers that need reparsing on a version
+// only when the archive strips tool metadata under archive_content="usage".
+var dataVersionUsageOnlyProviders = map[int][]parser.AgentType{
+	213: {parser.AgentClaude},
+}
+
+func versionScopedProviders(version int, usageOnly bool) []parser.AgentType {
+	if dataVersionUsageOnlyScopes[version] && !usageOnly {
+		return nil
+	}
+	if usageOnly {
+		return slices.Concat(dataVersionScopes[version], dataVersionUsageOnlyProviders[version])
+	}
+	return dataVersionScopes[version]
+}
 
 // transcriptContains matches raw transcript bytes. Use plain ASCII without JSON
 // escape characters, and test any encoded forms a provider may write.
@@ -279,6 +296,24 @@ func ScopedDataVersionProviders(from, to int) []parser.AgentType {
 	return slices.Compact(affected)
 }
 
+// ScopedDataVersionProvidersForArchive returns the providers to reparse for a
+// full or usage-only archive moving between parser versions. It returns nil
+// when any version in the range requires a full rebuild.
+func ScopedDataVersionProvidersForArchive(from, to int, usageOnly bool) []parser.AgentType {
+	if from <= 0 || from >= to {
+		return nil
+	}
+	affected := []parser.AgentType{}
+	for version := from + 1; version <= to; version++ {
+		if _, ok := dataVersionScopes[version]; !ok {
+			return nil
+		}
+		affected = append(affected, versionScopedProviders(version, usageOnly)...)
+	}
+	slices.Sort(affected)
+	return slices.Compact(affected)
+}
+
 // AgentDataVersion returns the newest parser version that changed an agent.
 func AgentDataVersion(agent parser.AgentType) int { return agentDataVersion(agent, false) }
 
@@ -383,15 +418,16 @@ func advanceDataVersionForArchive(ctx context.Context, tx *sql.Tx, target int, u
 	}
 	providers := ScopedDataVersionProviders(current, target)
 	conditioned := false
-	if len(providers) > 0 {
+	if providers != nil {
 		var allAgents, cacheAgents []parser.AgentType
 		for version := current + 1; version <= target; version++ {
-			if dataVersionUsageOnlyScopes[version] && !usageOnly {
+			versionProviders := versionScopedProviders(version, usageOnly)
+			if len(versionProviders) == 0 {
 				continue
 			}
 			_, hasCondition := dataVersionSessionScopes[version]
 			conditioned = conditioned || hasCondition
-			for _, provider := range dataVersionScopes[version] {
+			for _, provider := range versionProviders {
 				agents := parser.ProviderStoredAgents(provider)
 				allAgents = append(allAgents, agents...)
 				if !hasCondition {
@@ -416,8 +452,6 @@ func advanceDataVersionForArchive(ctx context.Context, tx *sql.Tx, target int, u
 				return fmt.Errorf("recording pending scoped upgrade: %w", err)
 			}
 		}
-	}
-	if providers != nil {
 		if err := promoteUnaffectedSessions(ctx, tx, current, target, usageOnly); err != nil {
 			return err
 		}
@@ -468,23 +502,25 @@ func promoteUnaffectedSessions(ctx context.Context, tx *sql.Tx, current, target 
 	var affected []string
 	for version := current + 1; version <= target; version++ {
 		var agents []parser.AgentType
-		for _, provider := range dataVersionScopes[version] {
+		for _, provider := range versionScopedProviders(version, usageOnly) {
 			agents = append(agents, parser.ProviderStoredAgents(provider)...)
+		}
+		if len(agents) == 0 {
+			continue
 		}
 		for _, agent := range agents {
 			args = append(args, string(agent))
 		}
 		clause := "agent IN (" + strings.TrimSuffix(strings.Repeat("?,", len(agents)), ",") + ")"
-		if dataVersionUsageOnlyScopes[version] && !usageOnly {
-			clause += " AND 0"
-		}
 		if condition, ok := dataVersionSessionScopes[version]; ok {
 			clause += " AND COALESCE((" + condition + "), 0)"
 		}
 		affected = append(affected, "("+clause+")")
 	}
 	query := `UPDATE sessions SET data_version = ? WHERE data_version >= ? AND data_version < ?`
-	query += " AND NOT (" + strings.Join(affected, " OR ") + ")"
+	if len(affected) > 0 {
+		query += " AND NOT (" + strings.Join(affected, " OR ") + ")"
+	}
 	if _, err := tx.ExecContext(ctx, query, args...); err != nil {
 		return fmt.Errorf("advancing unaffected parser versions: %w", err)
 	}

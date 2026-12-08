@@ -16,7 +16,10 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 )
 
-const repositoryTouchKeyPrefix = "touch:"
+const (
+	repositoryTouchKeyPrefix     = "touch:"
+	usageRebuildReadOnlyCategory = "read_only_rebuild_touch"
+)
 
 // PrepareUsageRepositoryTouchKey replaces the source call ID with an opaque,
 // archive-scoped key before the usage-only storage projection.
@@ -31,6 +34,13 @@ func PrepareUsageRepositoryTouchKey(call *ToolCall, sessionID, salt string) {
 // KeepUsageRebuildTouch keeps an opaque call until rebuild evidence is copied.
 func KeepUsageRebuildTouch(call *ToolCall) {
 	call.usageRebuildTouch = true
+}
+
+// MarkUsageRepositoryTouchReadOnly preserves read-only classification across
+// usage-only projection so carried touches keep the flag even when a checkout
+// no longer exists on disk.
+func MarkUsageRepositoryTouchReadOnly(call *ToolCall) {
+	call.usageTouchReadOnly = true
 }
 
 func usageRepositoryTouchKey(id, sessionID, salt string) string {
@@ -183,7 +193,7 @@ func (db *DB) messagesForStorage(ctx context.Context, messages []Message) []Mess
 }
 
 func repositoryTouchAgent(agent string) bool {
-	return agent == string(parser.AgentClaude) || agent == string(parser.AgentCodex)
+	return IsRepositoryTouchAgent(agent)
 }
 
 func codexUsageAgent(agent string) bool {
@@ -456,12 +466,19 @@ func usageOnlyToolCall(call ToolCall) (ToolCall, bool) {
 	if !subagent && len(call.RepositoryTouches) == 0 && !opaque {
 		return ToolCall{}, false
 	}
-	item := ToolCall{CallIndex: call.CallIndex, RepositoryTouches: call.RepositoryTouches, usageTouchCandidate: opaque, usageRebuildTouch: call.usageRebuildTouch}
+	readOnly := call.usageTouchReadOnly || IsReadOnlyRepositoryTouchCall(call.Category, call.ToolName)
+	touches := call.RepositoryTouches
+	if len(touches) > 0 && readOnly {
+		touches = markRepositoryTouchesReadOnly(touches)
+	}
+	item := ToolCall{CallIndex: call.CallIndex, RepositoryTouches: touches, usageTouchCandidate: opaque, usageRebuildTouch: call.usageRebuildTouch, usageTouchReadOnly: readOnly}
 	if opaque || subagent {
 		item.ToolUseID = call.ToolUseID
 	}
 	if subagent {
 		item.ToolName, item.Category, item.SubagentSessionID = "subagent", "Task", call.SubagentSessionID
+	} else if call.usageRebuildTouch && readOnly {
+		item.Category = usageRebuildReadOnlyCategory
 	}
 	return item, true
 }
@@ -772,19 +789,19 @@ func prepareCopiedUsageTouches(ctx context.Context, tx *sql.Tx, inCopied string)
 	if _, err := tx.ExecContext(ctx, `UPDATE conversation_messages SET body=NULL,digest='',text_bytes=0,gap='archive_content_excluded' WHERE session_id`+inCopied); err != nil {
 		return err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT id,session_id,COALESCE(tool_use_id,'') FROM tool_calls WHERE session_id`+inCopied+` AND repository_touches IS NOT NULL AND tool_name<>'' AND COALESCE(subagent_session_id,'')='' AND category<>'Task' AND tool_name NOT LIKE '%subagent%'`)
+	rows, err := tx.QueryContext(ctx, `SELECT id,session_id,COALESCE(tool_use_id,''),tool_name,category,repository_touches FROM tool_calls WHERE session_id`+inCopied+` AND repository_touches IS NOT NULL AND tool_name<>'' AND COALESCE(subagent_session_id,'')='' AND category<>'Task' AND tool_name NOT LIKE '%subagent%'`)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	type copiedCall struct {
-		id                int64
-		sessionID, callID string
+		id                                         int64
+		sessionID, callID, toolName, category, raw string
 	}
 	var calls []copiedCall
 	for rows.Next() {
 		var call copiedCall
-		if err := rows.Scan(&call.id, &call.sessionID, &call.callID); err != nil {
+		if err := rows.Scan(&call.id, &call.sessionID, &call.callID, &call.toolName, &call.category, &call.raw); err != nil {
 			return err
 		}
 		calls = append(calls, call)
@@ -797,7 +814,25 @@ func prepareCopiedUsageTouches(ctx context.Context, tx *sql.Tx, inCopied string)
 		return err
 	}
 	for _, call := range calls {
-		if _, err := tx.ExecContext(ctx, `UPDATE tool_calls SET tool_use_id=? WHERE id=?`, nilIfEmpty(usageRepositoryTouchKey(call.callID, call.sessionID, salt)), call.id); err != nil {
+		key := nilIfEmpty(usageRepositoryTouchKey(call.callID, call.sessionID, salt))
+		if IsReadOnlyRepositoryTouchCall(call.category, call.toolName) {
+			refs, err := decodeRepositoryTouches(call.raw)
+			if err != nil {
+				return err
+			}
+			encoded, err := encodeRepositoryTouches(ToolCall{RepositoryTouches: markRepositoryTouchesReadOnly(refs)})
+			if err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE tool_calls SET tool_use_id=?,repository_touches=? WHERE id=?`, key, encoded, call.id); err != nil {
+				return err
+			}
+			continue
+		}
+		if key == nil {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE tool_calls SET tool_use_id=? WHERE id=?`, key, call.id); err != nil {
 			return err
 		}
 	}
@@ -813,7 +848,7 @@ func compactCopiedSessionsForUsageTx(
 		agents = append(agents, "'"+string(agent)+"'")
 	}
 	codexSessions := `SELECT id FROM sessions WHERE agent IN (` + strings.Join(agents, ",") + `)`
-	boundarySessions := `SELECT id FROM sessions WHERE agent = 'claude' OR agent IN (` + strings.Join(agents, ",") + `)`
+	boundarySessions := `SELECT id FROM sessions WHERE agent IN ('` + string(parser.AgentClaude) + `','` + string(parser.AgentAntigravityCLI) + `') OR agent IN (` + strings.Join(agents, ",") + `)`
 	if err := prepareCopiedUsageTouches(ctx, tx, inCopied); err != nil {
 		return err
 	}

@@ -3063,8 +3063,8 @@ func TestCodexSlashCommandUpgradeRetitlesInPlace(t *testing.T) {
 func TestCodexRetryDataVersionUpgradeInPlace(t *testing.T) {
 	ctx := t.Context()
 	const (
-		oldVersion = 212
-		newVersion = 213
+		oldVersion = 213
+		newVersion = 214
 		thread     = "00000000-0000-4000-8000-000000000001"
 		sessionID  = "codex:" + thread
 		body       = "archived transcript without a source"
@@ -3081,7 +3081,7 @@ func TestCodexRetryDataVersionUpgradeInPlace(t *testing.T) {
 	// Model the pre-diagnostics archive, including the absence of retry tables.
 	require.NoError(t, archive.Update(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `DROP TABLE codex_retry_events;
-			DROP TABLE codex_retry_cursors; PRAGMA user_version = 212`)
+			DROP TABLE codex_retry_cursors; PRAGMA user_version = 213`)
 		return err
 	}))
 	path := archive.Path()

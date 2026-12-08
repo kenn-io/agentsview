@@ -365,8 +365,8 @@ github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWD
 github.com/stretchr/testify v1.12.1/go.mod h1:MDEgiDPPsNp5cuIrHPPCyornHKgEVbtFUmoNlxoYthg=
 github.com/tailscale/hujson v0.0.0-20260727124030-b80ff77dac4f h1:9hiVElpCmKzsBKQHkBqZ8LGzt82iLfM8egxr4sew+Ys=
 github.com/tailscale/hujson v0.0.0-20260727124030-b80ff77dac4f/go.mod h1:8/zr1Tv0+cKpVtGCEB/7YfRXr2TszsMxMXLaT8YuBgU=
-github.com/tdewolff/parse/v2 v2.8.20 h1:eU+UStwuoeHnXdaSBIoEfNnj33URx24gJDdNViHHYwM=
-github.com/tdewolff/parse/v2 v2.8.20/go.mod h1:OemXEPll2+Sn7pQ6xFxC9cEm1wDnNt1hC2q3jIh+OoI=
+github.com/tdewolff/parse/v2 v2.25.0 h1:a5gjBNi5lNyrtUxM3Npxqm/BsFCtJ7LwPQJkmLUDFeE=
+github.com/tdewolff/parse/v2 v2.25.0/go.mod h1:OemXEPll2+Sn7pQ6xFxC9cEm1wDnNt1hC2q3jIh+OoI=
 github.com/tdewolff/test v1.0.12 h1:7F21DqIajswxuche0geHdrUZRCWE4oko4b7bcmkkrxk=
 github.com/tdewolff/test v1.0.12/go.mod h1:XPuWBzvdUzhCuxWO1ojpXsyzsA5bFoS3tO/Q3kFuTG8=
 github.com/teambition/rrule-go v1.8.2 h1:lIjpjvWTj9fFUZCmuoVDrKVOtdiyzbzc93qTmRVe/J8=
@@ -412,6 +412,8 @@ go.kenn.io/docbank v0.19.1-0.20261208052206-f0d9df72c08e h1:Xo3IwfytY1Po/M5FKgS4
 go.kenn.io/docbank v0.19.1-0.20261208052206-f0d9df72c08e/go.mod h1:C1RtQTY5EF2Y9UrOKlNmHM8vtCwqABOvO5IA66nN50c=
 go.kenn.io/docbank v0.19.1-0.20261208113330-659a83e079be h1:fa1WLauN8A9epapeADacSuk60aFSLeabZgZlshUMJCw=
 go.kenn.io/docbank v0.19.1-0.20261208113330-659a83e079be/go.mod h1:C1RtQTY5EF2Y9UrOKlNmHM8vtCwqABOvO5IA66nN50c=
+go.kenn.io/docbank v0.19.1-0.20261208132651-d42806c14969 h1:V9oDsTwxYK0rlIimPDjFVnDCvrxluuw71pcgnjdgamM=
+go.kenn.io/docbank v0.19.1-0.20261208132651-d42806c14969/go.mod h1:C1RtQTY5EF2Y9UrOKlNmHM8vtCwqABOvO5IA66nN50c=
 go.kenn.io/kata v0.25.0 h1:fEkvsTNiK6dhzvGtESIc5LrUA7MuLgflvGSL4xekSSo=
 go.kenn.io/kata v0.25.0/go.mod h1:u6iXdIN2DIylNj7g/3kXwLzcK6CCVA2NlzdhY5C+Y8k=
 go.kenn.io/kit v0.66.0 h1:QPEtZWDQtZh3FXWP9JKoX1ddMZHWvFprbUZCNuvpfNA=

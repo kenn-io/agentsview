@@ -40,12 +40,13 @@ require (
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/pflag v1.1.0
 	github.com/stretchr/testify v1.12.1
+	github.com/tdewolff/parse/v2 v2.25.0
 	github.com/testcontainers/testcontainers-go v0.44.0
 	github.com/testcontainers/testcontainers-go/modules/postgres v0.44.0
 	github.com/thlib/go-timezone-local v0.0.9
 	github.com/tidwall/gjson v1.20.0
 	github.com/yuin/goldmark/v2 v2.1.16
-	go.kenn.io/docbank v0.19.1-0.20261208113330-659a83e079be
+	go.kenn.io/docbank v0.19.1-0.20261208132651-d42806c14969
 	go.kenn.io/kata v0.25.0
 	go.kenn.io/kit v0.66.0
 	go.yaml.in/yaml/v3 v3.0.6
@@ -175,7 +176,6 @@ require (
 	github.com/spf13/pathologize v1.1.0 // indirect
 	github.com/sqlc-dev/meyer v0.1.2 // indirect
 	github.com/tailscale/hujson v0.0.0-20260727124030-b80ff77dac4f // indirect
-	github.com/tdewolff/parse/v2 v2.8.20 // indirect
 	github.com/tetratelabs/wazero v1.12.0 // indirect
 	github.com/tidwall/match v1.2.0 // indirect
 	github.com/tidwall/pretty v1.2.2 // indirect

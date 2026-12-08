@@ -1535,7 +1535,7 @@ func TestSessionExportUsageUsesPageReadSnapshot(t *testing.T) {
 	require.NoError(t, err, "mutate live usage after page snapshot")
 
 	rows := []SessionSummaryRow{{ID: "usage-snapshot"}}
-	_, err = d.attachSessionExportUsage(ctx, tx, rows)
+	_, err = d.attachSessionExportUsageWithCache(ctx, tx, rows, nil)
 	require.NoError(t, err, "attach usage from page snapshot")
 	require.NotNil(t, rows[0].ModelUsage)
 	assert.Equal(t, 100, rows[0].ModelUsage.InputTokens)
@@ -1706,11 +1706,13 @@ func TestSessionExportClaudeSnapshotPeersUsesSnapshotIndex(t *testing.T) {
 		ctx, capture, pageRows, []string{"page-owned"},
 	)
 	require.NoError(t, err)
-	require.Len(t, capture.queries, 2)
+	// Two chunked covering-index probes + one session-meta lookup + one peer-row hydration.
+	require.Len(t, capture.queries, 4)
 	require.Len(t, capture.queries[0].args, maxSQLVars)
 	require.Len(t, capture.queries[1].args, 2)
 
-	for i, captured := range capture.queries {
+	for i := range 2 {
+		captured := capture.queries[i]
 		assert.Contains(t, captured.query, "m.claude_message_id != ''")
 		assert.Contains(t, captured.query,
 			"(m.claude_message_id, m.claude_request_id) IN (VALUES")
@@ -1722,12 +1724,21 @@ func TestSessionExportClaudeSnapshotPeersUsesSnapshotIndex(t *testing.T) {
 		defer planRows.Close()
 		details := explainQueryPlanDetails(t, planRows)
 		plan := strings.Join(details, "\n")
-		t.Logf("captured production query %d: args=%d plan=%s",
+		t.Logf("captured production probe %d: args=%d plan=%s",
 			i+1, len(captured.args), strings.Join(details, " | "))
 		assert.Contains(t, plan,
 			"SEARCH m USING INDEX idx_messages_claude_snapshot (claude_message_id=? AND claude_request_id=?)",
-			"query %d must use both Claude snapshot identity columns", i)
+			"probe %d must use both Claude snapshot identity columns", i)
 	}
+	hydratePlanRows, hydratePlanErr := d.getReader().QueryContext(
+		ctx, "EXPLAIN QUERY PLAN "+capture.queries[3].query, capture.queries[3].args...,
+	)
+	require.NoError(t, hydratePlanErr)
+	defer hydratePlanRows.Close()
+	hydratePlan := strings.Join(explainQueryPlanDetails(t, hydratePlanRows), "\n")
+	assert.Contains(t, hydratePlan,
+		"(session_id=? AND ordinal=?)",
+		"peer hydration must seek discovered (session_id, ordinal) pairs directly")
 
 	require.Len(t, peers, 2)
 	gotIDs := make([]string, 0, len(peers))

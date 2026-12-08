@@ -769,11 +769,14 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // messages or usage events. Re-parse zero-message antigravity-cli implicit
 // rows in place so existing placeholders are removed while non-empty sessions
 // keep their identities unchanged.)
-// (213: prevent older writers from dropping archived Codex retry diagnostics
+// (213: observe repository touches for Antigravity CLI tool calls and Codex
+// code-mode exec tool calls. Re-parse Codex and Antigravity CLI sources in
+// place; source and session identities are unchanged.)
+// (214: prevent older writers from dropping archived Codex retry diagnostics
 // during a rebuild. No source reparse.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 213
+	dataVersion                         = 214
 )
 
 const archiveOnlyVersionBase = 1 << 20

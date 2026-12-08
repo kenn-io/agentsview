@@ -1,6 +1,7 @@
 package db
 
 import (
+	"cmp"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -12,6 +13,8 @@ import (
 	"fmt"
 	"hash"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -21,6 +24,7 @@ import (
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/usagefacts"
 )
 
 const (
@@ -38,6 +42,49 @@ type sessionExportActivitySource struct {
 	where        string
 	args         []any
 	observe      func(string, []any)
+	cache        *sessionExportTxCache
+}
+
+type sessionExportTxCache struct {
+	databaseID      string
+	archiveID       string
+	archiveSalt     string
+	archiveScope    export.IdentityScope
+	metadataLoaded  bool
+	ids             machineIdentities
+	idsLoaded       bool
+	pricingRows     []export.EffectivePricingRow
+	pricingDigest   string
+	pricingLoaded   bool
+	rateMemo        *sessionExportRateMemo
+	usageCache      *sessionExportUsageCache
+	usageCacheTried bool
+	bulkUsageCache  *sessionExportBulkUsageCache
+	worktrees       map[string]map[string]sessionExportWorktreeValue
+	worktreesLoaded bool
+	projectRefMemo  map[export.ProjectIdentityObservation]export.ProjectReference
+	allPages        bool
+}
+
+func (c *sessionExportTxCache) close() {
+	if c == nil {
+		return
+	}
+	if c.usageCache != nil {
+		c.usageCache.Close()
+		c.usageCache = nil
+	}
+}
+
+type sessionExportWorktreeValue struct {
+	name     string
+	rootPath string
+}
+
+type sessionExportOrderedEntry struct {
+	id               string
+	lastActivityAt   string
+	lastActivitySort float64
 }
 
 type sessionExportQuerier interface {
@@ -109,6 +156,7 @@ type SessionSummaryRow struct {
 	PlanUsage        *PlanUsageView       `json:"plan_usage,omitempty"`
 	CaptureCoverage  *CaptureCoverageView `json:"capture_coverage,omitempty"`
 	lastActivitySort float64
+	syncMarker       string
 }
 
 type SessionModelUsage struct {
@@ -227,8 +275,10 @@ func (db *DB) ExportSessionSummaries(
 			"starting session export snapshot: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	txCache := &sessionExportTxCache{}
+	defer txCache.close()
 	result, err := db.exportSessionSummariesTx(
-		ctx, tx, opts, true, sessionExportActivitySource{},
+		ctx, tx, opts, true, sessionExportActivitySource{cache: txCache},
 	)
 	if err != nil {
 		return SessionExportResult{}, err
@@ -257,6 +307,10 @@ func (db *DB) exportAllSessionSummaries(
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	if afterPage == nil && observe == nil &&
+		opts.SchemaVersion != export.SessionSummaryIDOrderSchemaVersion {
+		return db.exportAllSessionSummariesBulk(ctx, opts)
+	}
 	tx, err := db.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, fmt.Errorf("starting complete session export snapshot: %w", err)
@@ -272,12 +326,15 @@ func (db *DB) exportAllSessionSummaries(
 	); err != nil {
 		return nil, err
 	}
+	txCache := &sessionExportTxCache{allPages: true}
+	defer txCache.close()
 	pages := []SessionExportResult{}
 	for {
 		result, err := db.exportSessionSummariesTx(
 			ctx, tx, opts, false,
 			sessionExportActivitySource{
 				materialized: true, where: where, args: args, observe: observe,
+				cache: txCache,
 			},
 		)
 		if err != nil {
@@ -303,10 +360,9 @@ func (db *DB) exportAllSessionSummaries(
 	return pages, nil
 }
 
-func (db *DB) exportSessionSummariesTx(
-	ctx context.Context, tx *sql.Tx, opts SessionExportOptions,
-	cursorIntegrity bool, activitySource sessionExportActivitySource,
-) (SessionExportResult, error) {
+func (db *DB) normalizeSessionExportRequest(
+	opts SessionExportOptions, allowIDOrder bool,
+) (SessionExportOptions, string, sessionExportCursorPayload, sessionExportCursorFilters, error) {
 	if opts.Limit <= 0 || opts.Limit > MaxSessionLimit {
 		opts.Limit = MaxSessionLimit
 	}
@@ -316,177 +372,648 @@ func (db *DB) exportSessionSummariesTx(
 	if opts.SchemaVersion == 0 {
 		opts.SchemaVersion = export.SessionSummarySchemaVersion
 	}
-	if opts.SchemaVersion != export.SessionSummarySchemaVersion && opts.SchemaVersion != export.SessionSummaryIDOrderSchemaVersion {
-		return SessionExportResult{}, fmt.Errorf("unsupported session export schema version: %d", opts.SchemaVersion)
-	}
 	order := sessionExportOrder
-	if opts.SchemaVersion == export.SessionSummaryIDOrderSchemaVersion {
+	switch opts.SchemaVersion {
+	case export.SessionSummarySchemaVersion:
+	case export.SessionSummaryIDOrderSchemaVersion:
+		if !allowIDOrder {
+			return opts, "", sessionExportCursorPayload{}, sessionExportCursorFilters{},
+				fmt.Errorf("unsupported session export schema version: %d", opts.SchemaVersion)
+		}
 		order = sessionExportIDOrder
+	default:
+		return opts, "", sessionExportCursorPayload{}, sessionExportCursorFilters{},
+			fmt.Errorf("unsupported session export schema version: %d", opts.SchemaVersion)
 	}
 	opts.Filter = canonicalSessionExportFilter(opts.Filter)
-
 	filters := sessionExportFilters(opts.Filter)
 
 	var cursor sessionExportCursorPayload
-	var err error
 	if opts.Cursor != "" {
+		var err error
 		cursor, err = db.decodeSessionExportCursor(opts.Cursor)
 		if err != nil {
-			return SessionExportResult{}, err
+			return opts, "", cursor, filters, err
 		}
 		switch cursor.Order {
 		case sessionExportOrder:
 			opts.SchemaVersion = export.SessionSummarySchemaVersion
 		case sessionExportIDOrder:
+			if !allowIDOrder {
+				return opts, "", cursor, filters, fmt.Errorf("%w: order changed", ErrSessionExportCursorConflict)
+			}
 			opts.SchemaVersion = export.SessionSummaryIDOrderSchemaVersion
 		default:
-			return SessionExportResult{}, fmt.Errorf(
-				"%w: order changed", ErrSessionExportCursorConflict)
+			return opts, "", cursor, filters, fmt.Errorf("%w: order changed", ErrSessionExportCursorConflict)
 		}
 		order = cursor.Order
 		if opts.UseCursorFilter {
 			opts.Filter = sessionExportFilterFromCursor(cursor.Filters)
 			filters = cursor.Filters
 		} else if !sessionExportFiltersEqual(cursor.Filters, filters) {
-			return SessionExportResult{}, fmt.Errorf(
-				"%w: filters changed", ErrSessionExportCursorConflict)
+			return opts, "", cursor, filters, fmt.Errorf("%w: filters changed", ErrSessionExportCursorConflict)
+		}
+	}
+	return opts, order, cursor, filters, nil
+}
+
+func resolveSessionExportProjectRef(
+	obs export.ProjectIdentityObservation,
+	scope export.IdentityScope,
+	memo map[export.ProjectIdentityObservation]export.ProjectReference,
+) export.ProjectReference {
+	key := obs
+	key.SessionID = ""
+	if ref, ok := memo[key]; ok {
+		return ref
+	}
+	ref := export.ResolveProjectReferenceFromObservation(obs, scope)
+	memo[key] = ref
+	return ref
+}
+
+func addSessionExportProjectEntry(
+	projects map[string]export.ProjectMapEntry,
+	ref export.ProjectReference,
+) {
+	next := export.ProjectMapEntry{
+		DisplayLabel: ref.DisplayLabel,
+		ProjectKey:   ref.ProjectKey,
+		Resolution:   ref.Resolution,
+		Identity:     export.ProjectCatalogIdentity(ref.Identity),
+	}
+	if existing, ok := projects[ref.ProjectKey]; ok {
+		projects[ref.ProjectKey] = MergeSessionProjectCatalogEntry(existing, next)
+	} else {
+		projects[ref.ProjectKey] = next
+	}
+}
+
+// exportAllSessionSummariesBulk serves ExportAllSessionSummaries in one pass
+// without materializing a temporary sort table or looping 500-row SQL queries.
+// When a snapshot-consistent usage-cache-v24 exists and the filter is broad,
+// it preloads the separate usage-cache database concurrently alongside the
+// archive reads on sessions.db.
+func (db *DB) exportAllSessionSummariesBulk(
+	ctx context.Context, opts SessionExportOptions,
+) ([]SessionExportResult, error) {
+	opts, _, cursor, filters, err := db.normalizeSessionExportRequest(opts, false)
+	if err != nil {
+		return nil, err
+	}
+
+	tx, err := db.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, fmt.Errorf("starting complete session export snapshot: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	databaseID, err := sessionExportMetadataValue(
+		ctx, tx, archiveMetadataDatabaseIDKey, ErrDatabaseIDMissing, "database id",
+	)
+	if err != nil {
+		return nil, err
+	}
+	archiveID, err := sessionExportMetadataValue(
+		ctx, tx, archiveMetadataArchiveIDKey, ErrArchiveIDMissing, "archive id",
+	)
+	if err != nil {
+		return nil, err
+	}
+	if opts.Cursor != "" && cursor.DatabaseID != databaseID {
+		return nil, fmt.Errorf(
+			"%w: cursor database %q does not match %q",
+			ErrSessionExportCursorReset, cursor.DatabaseID, databaseID,
+		)
+	}
+	archiveSalt, err := sessionExportMetadataValue(
+		ctx, tx, archiveMetadataArchiveSaltKey, ErrArchiveSaltMissing, "archive salt",
+	)
+	if err != nil {
+		return nil, err
+	}
+	archiveSalt, err = validateArchiveSalt(archiveSalt)
+	if err != nil {
+		return nil, err
+	}
+	archiveScope := export.IdentityScope{ArchiveID: archiveID, ArchiveSalt: archiveSalt}
+
+	pricingRows, pricingDigest, err := db.snapshotPricing(ctx, tx, databaseID)
+	if err != nil {
+		return nil, fmt.Errorf("loading pricing: %w", err)
+	}
+
+	txCache := &sessionExportTxCache{
+		databaseID:      databaseID,
+		archiveID:       archiveID,
+		archiveSalt:     archiveSalt,
+		archiveScope:    archiveScope,
+		metadataLoaded:  true,
+		pricingRows:     pricingRows,
+		pricingDigest:   pricingDigest,
+		pricingLoaded:   true,
+		usageCacheTried: true,
+		projectRefMemo:  make(map[export.ProjectIdentityObservation]export.ProjectReference, 64),
+		allPages:        true,
+	}
+	defer txCache.close()
+	txCache.usageCache = db.openSessionExportUsageCache(
+		ctx, tx, databaseID, pricingRows, pricingDigest,
+	)
+
+	// Start bulk preloading the separate usage-cache database concurrently
+	// with archive queries whenever the filter can match a large slice.
+	var bulkDone chan struct{}
+	var bulkData *sessionExportBulkUsageCache
+	var bulkErr error
+	allowBulk := !hasNarrowSessionExportIndex(opts.Filter)
+	hasTimeFilter := opts.Filter.Date != "" || opts.Filter.DateFrom != "" ||
+		opts.Filter.DateTo != "" || opts.Filter.ActiveSince != ""
+	speculateBulk := txCache.usageCache != nil &&
+		allowBulk &&
+		opts.Filter.Date == "" &&
+		(!hasTimeFilter || (!opts.Filter.ExcludeOneShot && !opts.Filter.ExcludeAutomated && opts.Filter.IncludeChildren))
+	if speculateBulk {
+		uc := txCache.usageCache
+		bulkCtx, cancelBulk := context.WithCancel(ctx)
+		bulkDone = make(chan struct{})
+		go func() {
+			defer close(bulkDone)
+			bulkData, bulkErr = uc.loadBulkUsageCache(bulkCtx)
+		}()
+		// Ensure goroutine finishes before defer txCache.close() runs.
+		defer func() {
+			cancelBulk()
+			<-bulkDone
+		}()
+	}
+
+	where, args := buildSessionExportFilterForAlias(opts.Filter, "sessions")
+	initCap := 4096
+	if !hasTimeFilter && allowBulk {
+		initCap = 65536
+	} else if speculateBulk {
+		initCap = 32768
+	}
+	rows, projects, err := db.querySessionExportAllRows(
+		ctx, tx, where, args, cursor, archiveScope, txCache.projectRefMemo,
+		opts.StartFolders, initCap,
+	)
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) == 0 {
+		if err := tx.Commit(); err != nil {
+			return nil, fmt.Errorf("committing complete session export snapshot: %w", err)
+		}
+		return []SessionExportResult{{
+			SchemaVersion: opts.SchemaVersion,
+			ArchiveID:     archiveID,
+			DatabaseID:    databaseID,
+			Rows:          []SessionSummaryRow{},
+			Projects:      map[string]export.ProjectMapEntry{},
+		}}, nil
+	}
+
+	if err := attachSessionExportAssistantCountsBulk(ctx, tx, rows, allowBulk); err != nil {
+		return nil, err
+	}
+	var ids machineIdentities
+	if opts.StartFolders || opts.Locality {
+		if ids, err = loadMachineIdentities(ctx, tx); err != nil {
+			return nil, err
+		}
+	}
+	local := db.reportingMachine
+	for i := range rows {
+		row := &rows[i]
+		if opts.Locality {
+			row.Locality = ids.locality(row.Agent, row.Machine, archiveID, local)
+		}
+		if !opts.StartFolders || local == "" || ids.origin(row.Machine, archiveID) != local {
+			row.StartFolder = ""
 		}
 	}
 
+	if err := db.attachSessionExportWorktreesWithCache(ctx, tx, rows, txCache); err != nil {
+		return nil, err
+	}
+	txCache.worktrees = nil
+
+	if bulkDone != nil {
+		<-bulkDone
+		if bulkErr != nil {
+			if ctx.Err() != nil {
+				return nil, bulkErr
+			}
+			// Degrade cleanly to the pinned archive transaction if preloading
+			// the separate usage cache fails after open.
+			txCache.close()
+		} else {
+			txCache.bulkUsageCache = bulkData
+			bulkData = nil
+		}
+	} else if allowBulk && txCache.usageCache != nil && len(rows) > 4000 {
+		bulk, err := txCache.usageCache.loadBulkUsageCache(ctx)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, err
+			}
+			txCache.close()
+		} else {
+			txCache.bulkUsageCache = bulk
+		}
+	}
+
+	pricing, err := db.attachSessionExportUsageWithCache(ctx, tx, rows, txCache)
+	if err != nil {
+		return nil, err
+	}
+	txCache.bulkUsageCache = nil
+	txCache.rateMemo = nil
+	txCache.pricingRows = nil
+	txCache.projectRefMemo = nil
+	if err := attachSessionExportPlanUsageBulk(ctx, tx, rows, allowBulk); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("committing complete session export snapshot: %w", err)
+	}
+
+	watermark := cursor.Watermark
+	watermarkSort := cursor.WatermarkSort
+	if watermark == "" {
+		watermark = rows[0].LastActivityAt
+		watermarkSort = rows[0].lastActivitySort
+	}
+	pageCount := (len(rows) + opts.Limit - 1) / opts.Limit
+	pages := make([]SessionExportResult, 0, pageCount)
+	for start := 0; start < len(rows); start += opts.Limit {
+		end := min(start+opts.Limit, len(rows))
+		pageRows := rows[start:end]
+		next := ""
+		if end < len(rows) {
+			last := pageRows[len(pageRows)-1]
+			next = db.encodeSessionExportCursor(sessionExportCursorPayload{
+				DatabaseID:       databaseID,
+				Filters:          filters,
+				Order:            sessionExportOrder,
+				Watermark:        watermark,
+				WatermarkSort:    watermarkSort,
+				LastActivityAt:   last.LastActivityAt,
+				LastActivitySort: last.lastActivitySort,
+				LastID:           last.ID,
+				Limit:            opts.Limit,
+			})
+		}
+		pagePricing := pricing
+		pageProjects := projects
+		if start > 0 {
+			pageProjects = map[string]export.ProjectMapEntry{}
+			if pricing != nil {
+				clone := *pricing
+				clone.Models = map[string]export.ModelPricingProvenance{}
+				pagePricing = &clone
+			}
+		}
+		pages = append(pages, SessionExportResult{
+			SchemaVersion: opts.SchemaVersion,
+			ArchiveID:     archiveID,
+			DatabaseID:    databaseID,
+			Rows:          pageRows,
+			NextCursor:    next,
+			Pricing:       pagePricing,
+			Projects:      pageProjects,
+		})
+	}
+	return pages, nil
+}
+
+func (db *DB) querySessionExportAllRows(
+	ctx context.Context,
+	q sessionExportQuerier,
+	where string,
+	args []any,
+	cursor sessionExportCursorPayload,
+	archiveScope export.IdentityScope,
+	projectRefMemo map[export.ProjectIdentityObservation]export.ProjectReference,
+	includeStartFolder bool,
+	initCap int,
+) ([]SessionSummaryRow, map[string]export.ProjectMapEntry, error) {
+	activityExpr := sessionExportLastActivityExprFor("sessions")
+	activitySortExpr := sessionExportLastActivitySortExprFor("sessions")
+	startCwdExpr := "''"
+	if includeStartFolder {
+		startCwdExpr = "sessions.start_cwd"
+	}
+	query := `
+SELECT
+	sessions.id,
+	sessions.transcript_revision,
+	COALESCE(sessions.sync_marker, ''),
+	sessions.local_modified_at,
+	sessions.project,
+	sessions.machine,
+	sessions.agent,
+	sessions.cwd,
+	` + startCwdExpr + `,
+	sessions.git_branch,
+	sessions.started_at,
+	sessions.ended_at,
+	` + activityExpr + ` AS last_activity_at,
+	` + activitySortExpr + ` AS last_activity_sort,
+	sessions.message_count,
+	sessions.user_message_count,
+	sessions.is_automated AS is_automated,
+	sessions.parent_session_id,
+	sessions.relationship_type,
+	sessions.total_output_tokens,
+	sessions.peak_context_tokens,
+	sessions.has_total_output_tokens,
+	sessions.has_peak_context_tokens,
+	p.session_id IS NOT NULL,
+	COALESCE(p.project, ''),
+	COALESCE(p.machine, ''),
+	COALESCE(p.root_path, ''),
+	COALESCE(p.git_remote, ''),
+	COALESCE(p.git_remote_name, ''),
+	COALESCE(p.repository_path, ''),
+	COALESCE(p.worktree_name, ''),
+	COALESCE(p.worktree_root_path, ''),
+	COALESCE(p.worktree_relationship, ''),
+	COALESCE(p.checkout_state, ''),
+	COALESCE(p.git_branch, ''),
+	COALESCE(p.remote_resolution, '')
+FROM sessions
+LEFT JOIN session_project_identity_snapshots p ON p.session_id = sessions.id
+WHERE ` + where
+	sqlRows, err := q.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, nil, fmt.Errorf("querying all session summary export rows: %w", err)
+	}
+	defer sqlRows.Close()
+
+	hasCursorBound := cursor.LastActivityAt != "" || cursor.LastID != ""
+	out := make([]SessionSummaryRow, 0, initCap)
+	for sqlRows.Next() {
+		var row SessionSummaryRow
+		var startedAt, endedAt sql.NullString
+		var localModifiedAt sql.NullString
+		var parentID, relationship sql.NullString
+		var automated bool
+		var activitySort sql.NullFloat64
+		var hasSnapshot bool
+		var obs export.ProjectIdentityObservation
+		if err := sqlRows.Scan(
+			&row.ID,
+			&row.TranscriptRevision,
+			&row.syncMarker,
+			&localModifiedAt,
+			&row.Project,
+			&row.Machine,
+			&row.Agent,
+			&row.Cwd,
+			&row.StartFolder,
+			&row.GitBranch,
+			&startedAt,
+			&endedAt,
+			&row.LastActivityAt,
+			&activitySort,
+			&row.MessageCount,
+			&row.UserMessageCount,
+			&automated,
+			&parentID,
+			&relationship,
+			&row.TotalOutputTokens,
+			&row.PeakContextTokens,
+			&row.HasTotalOutputTokens,
+			&row.HasPeakContextTokens,
+			&hasSnapshot,
+			&obs.Project,
+			&obs.Machine,
+			&obs.RootPath,
+			&obs.GitRemote,
+			&obs.GitRemoteName,
+			&obs.RepositoryPath,
+			&obs.WorktreeName,
+			&obs.WorktreeRootPath,
+			&obs.WorktreeRelationship,
+			&obs.CheckoutState,
+			&obs.GitBranch,
+			&obs.RemoteResolution,
+		); err != nil {
+			return nil, nil, fmt.Errorf("scanning all session summary export rows: %w", err)
+		}
+		if !activitySort.Valid {
+			continue
+		}
+		row.lastActivitySort = activitySort.Float64
+		if cursor.WatermarkSort != 0 && row.lastActivitySort > cursor.WatermarkSort {
+			continue
+		}
+		if hasCursorBound && (row.lastActivitySort > cursor.LastActivitySort ||
+			(row.lastActivitySort == cursor.LastActivitySort && row.ID <= cursor.LastID)) {
+			continue
+		}
+		finishSessionSummaryRow(&row, startedAt, localModifiedAt, endedAt, parentID, relationship, automated)
+		if !hasSnapshot {
+			obs = export.ProjectIdentityObservation{
+				Project: row.Project,
+				Machine: row.Machine,
+			}
+		} else {
+			obs.SessionID = row.ID
+		}
+		row.ProjectReference = resolveSessionExportProjectRef(obs, archiveScope, projectRefMemo)
+		out = append(out, row)
+	}
+	if err := sqlRows.Err(); err != nil {
+		return nil, nil, fmt.Errorf("iterating all session summary export rows: %w", err)
+	}
+	slices.SortFunc(out, func(a, b SessionSummaryRow) int {
+		if d := cmp.Compare(b.lastActivitySort, a.lastActivitySort); d != 0 {
+			return d
+		}
+		return cmp.Compare(a.ID, b.ID)
+	})
+	projects := make(map[string]export.ProjectMapEntry, 64)
+	for i := range out {
+		addSessionExportProjectEntry(projects, out[i].ProjectReference)
+	}
+	return out, projects, nil
+}
+
+func attachSessionExportAssistantCountsBulk(
+	ctx context.Context,
+	q sessionExportQuerier,
+	rows []SessionSummaryRow,
+	allowBulk bool,
+) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	if !allowBulk || len(rows) <= 4000 {
+		for start := 0; start < len(rows); start += maxSQLVars {
+			end := min(start+maxSQLVars, len(rows))
+			if err := attachSessionExportAssistantCounts(ctx, q, rows[start:end]); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	return attachSessionExportAssistantCountsWhere(
+		ctx, q, rows, "role = 'assistant' AND is_system = 0", nil,
+	)
+}
+
+func attachSessionExportPlanUsageBulk(
+	ctx context.Context,
+	q sessionExportQuerier,
+	rows []SessionSummaryRow,
+	allowBulk bool,
+) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	if !allowBulk || len(rows) <= 2000 {
+		for start := 0; start < len(rows); start += maxSQLVars {
+			end := min(start+maxSQLVars, len(rows))
+			if err := attachSessionExportPlanUsage(ctx, q, rows[start:end]); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	return attachSessionExportPlanUsageQuery(
+		ctx, q, rows,
+		`SELECT session_id, `+SessionPlanUsageColumns+` FROM session_plan_usage`,
+		nil, 256,
+	)
+}
+
+func (db *DB) exportSessionSummariesTx(
+	ctx context.Context, tx *sql.Tx, opts SessionExportOptions,
+	cursorIntegrity bool, activitySource sessionExportActivitySource,
+) (SessionExportResult, error) {
+	opts, order, cursor, filters, err := db.normalizeSessionExportRequest(opts, true)
+	if err != nil {
+		return SessionExportResult{}, err
+	}
+
+	txCache := activitySource.cache
+	if txCache == nil {
+		txCache = &sessionExportTxCache{}
+		defer txCache.close()
+	}
 	// Reuse the materialization filter so time-based termination cutoffs
 	// cannot change between pages of the same export snapshot.
 	where, args := activitySource.where, activitySource.args
 	if !activitySource.materialized {
-		where, args = buildSessionExportFilterForAlias(
-			opts.Filter, activitySource.sessionAlias(),
+		if order == sessionExportIDOrder && cursor.LastID != "" &&
+			!hasNarrowSessionExportIndex(opts.Filter) {
+			where, args = buildSessionExportIDOrderFilterForAlias(
+				opts.Filter, activitySource.sessionAlias(),
+			)
+		} else {
+			where, args = buildSessionExportFilterForAlias(
+				opts.Filter, activitySource.sessionAlias(),
+			)
+		}
+	}
+	if !txCache.metadataLoaded {
+		txCache.databaseID, err = sessionExportMetadataValue(
+			ctx, tx, archiveMetadataDatabaseIDKey, ErrDatabaseIDMissing,
+			"database id",
 		)
+		if err != nil {
+			return SessionExportResult{}, err
+		}
+		txCache.archiveID, err = sessionExportMetadataValue(
+			ctx, tx, archiveMetadataArchiveIDKey, ErrArchiveIDMissing,
+			"archive id",
+		)
+		if err != nil {
+			return SessionExportResult{}, err
+		}
+		txCache.metadataLoaded = true
 	}
-	databaseID, err := sessionExportMetadataValue(
-		ctx, tx, archiveMetadataDatabaseIDKey, ErrDatabaseIDMissing,
-		"database id",
-	)
-	if err != nil {
-		return SessionExportResult{}, err
-	}
+	databaseID := txCache.databaseID
+	archiveID := txCache.archiveID
 	if opts.Cursor != "" && cursor.DatabaseID != databaseID {
 		return SessionExportResult{}, fmt.Errorf(
 			"%w: cursor database %q does not match %q",
 			ErrSessionExportCursorReset, cursor.DatabaseID, databaseID,
 		)
 	}
-	archiveID, err := sessionExportMetadataValue(
-		ctx, tx, archiveMetadataArchiveIDKey, ErrArchiveIDMissing,
-		"archive id",
-	)
-	if err != nil {
-		return SessionExportResult{}, err
-	}
-
-	watermark := cursor.Watermark
-	watermarkSort := cursor.WatermarkSort
-	if watermark == "" {
-		watermark, watermarkSort, err = db.sessionExportWatermarkFrom(ctx, tx, where, args, activitySource, order)
-		if err != nil {
-			return SessionExportResult{}, err
-		}
-	}
-	if watermark == "" {
+	emptyResult := func() SessionExportResult {
 		return SessionExportResult{
 			SchemaVersion: opts.SchemaVersion,
 			ArchiveID:     archiveID,
 			DatabaseID:    databaseID,
 			Rows:          []SessionSummaryRow{},
 			Projects:      map[string]export.ProjectMapEntry{},
-		}, nil
+		}
 	}
-	var verifiedSnapshot bool
-	var verifiedSnapshotCount int
-	var verifiedSnapshotDigest string
-	var verifiedPrefixCount int
-	var verifiedPrefixHash hash.Hash
+
+	watermark := cursor.Watermark
+	watermarkSort := cursor.WatermarkSort
 	needSnapshot := cursorIntegrity && (cursor.SnapshotDigest != "" || cursor.SnapshotCount != 0)
 	needPrefix := cursorIntegrity && (cursor.PrefixDigest != "" || cursor.PrefixCount != 0)
-	if needSnapshot {
-		snapCount, snapDigest, prefCount, prefDigest, prefHash, err := db.sessionExportSnapshotAndPrefixFingerprint(
-			ctx, tx, where, args, watermarkSort,
-			needPrefix, cursor.LastActivitySort, cursor.LastID, activitySource.observe)
+
+	var resultRows []SessionSummaryRow
+	var next string
+
+	// V7 paginated calls with cursor integrity scan the filtered snapshot once
+	// to compute watermark, snapshot/prefix fingerprints, and the exact page IDs,
+	// then hydrate only the <= limit emitted rows by primary key.
+	useSinglePassV7 := cursorIntegrity && order == sessionExportOrder &&
+		!activitySource.materialized && (opts.Cursor == "" || needSnapshot)
+	if useSinglePassV7 {
+		scan, err := db.sessionExportSinglePassV7(
+			ctx, tx, where, args, opts.Cursor == "", watermarkSort,
+			needPrefix, cursor.LastActivitySort, cursor.LastID,
+			opts.Limit, activitySource.observe,
+		)
 		if err != nil {
 			return SessionExportResult{}, err
 		}
-		if snapCount != cursor.SnapshotCount || snapDigest != cursor.SnapshotDigest {
-			return SessionExportResult{}, fmt.Errorf(
-				"%w: session export snapshot changed",
-				ErrSessionExportCursorReset,
-			)
-		}
-		verifiedSnapshot = true
-		verifiedSnapshotCount = snapCount
-		verifiedSnapshotDigest = snapDigest
-		if needPrefix {
-			if prefCount != cursor.PrefixCount || prefDigest != cursor.PrefixDigest {
+		if opts.Cursor == "" {
+			if scan.snapCount == 0 {
+				return emptyResult(), nil
+			}
+			watermark = scan.watermark
+			watermarkSort = scan.watermarkSort
+		} else {
+			if scan.snapCount != cursor.SnapshotCount || scan.snapDigest != cursor.SnapshotDigest {
 				return SessionExportResult{}, fmt.Errorf(
 					"%w: session export snapshot changed",
 					ErrSessionExportCursorReset,
 				)
 			}
-			verifiedPrefixCount = prefCount
-			verifiedPrefixHash = prefHash
+			if needPrefix && (scan.prefCount != cursor.PrefixCount || scan.prefDigest != cursor.PrefixDigest) {
+				return SessionExportResult{}, fmt.Errorf(
+					"%w: session export snapshot changed",
+					ErrSessionExportCursorReset,
+				)
+			}
 		}
-	} else if needPrefix {
-		count, digest, prefHash, err := db.sessionExportPrefixFingerprintWithHash(
-			ctx, tx, where, args, watermarkSort,
-			cursor.LastActivitySort, cursor.LastID, activitySource.observe)
+		resultRows, err = db.hydrateSessionExportRowsByID(ctx, tx, scan.pageEntries)
 		if err != nil {
 			return SessionExportResult{}, err
 		}
-		if count != cursor.PrefixCount || digest != cursor.PrefixDigest {
-			return SessionExportResult{}, fmt.Errorf(
-				"%w: session export snapshot changed",
-				ErrSessionExportCursorReset,
-			)
-		}
-		verifiedPrefixCount = count
-		verifiedPrefixHash = prefHash
-	}
-
-	if order == sessionExportIDOrder {
-		cursor.Order, cursor.Watermark = order, watermark
-	}
-	rows, err := db.querySessionExportRowsFrom(
-		ctx, tx, where, args, watermarkSort, cursor, opts.Limit,
-		activitySource,
-	)
-	if err != nil {
-		return SessionExportResult{}, err
-	}
-
-	resultRows := rows
-	var next string
-	if len(resultRows) > opts.Limit {
-		resultRows = resultRows[:opts.Limit]
-		last := resultRows[len(resultRows)-1]
-		var snapshotCount, prefixCount int
-		var snapshotDigest, prefixDigest string
-		if cursorIntegrity && order == sessionExportOrder {
-			if verifiedSnapshot {
-				snapshotCount = verifiedSnapshotCount
-				snapshotDigest = verifiedSnapshotDigest
-			} else {
-				snapshotCount, snapshotDigest, err = db.sessionExportSnapshotFingerprint(
-					ctx, tx, where, args, watermarkSort, activitySource.observe)
-				if err != nil {
-					return SessionExportResult{}, err
-				}
-			}
+		if scan.hasMore && len(resultRows) > 0 {
+			last := resultRows[len(resultRows)-1]
+			var prefixCount int
+			var prefixDigest string
 			switch {
 			case last.lastActivitySort == 0 || last.ID == "":
 				prefixCount, prefixDigest = 0, ""
-			case verifiedPrefixHash != nil:
-				prefixCount, prefixDigest = extendSessionExportPrefixFingerprint(
-					verifiedPrefixHash, verifiedPrefixCount, resultRows)
 			case opts.Cursor == "":
+				prefixCount = scan.prefCount
+				prefixDigest = scan.prefDigest
+			case scan.prefHash != nil:
 				prefixCount, prefixDigest = extendSessionExportPrefixFingerprint(
-					sha256.New(), 0, resultRows)
+					scan.prefHash, scan.prefCount, resultRows)
 			default:
 				prefixCount, prefixDigest, _, err = db.sessionExportPrefixFingerprintWithHash(
 					ctx, tx, where, args, watermarkSort, last.lastActivitySort, last.ID, activitySource.observe)
@@ -494,33 +1021,123 @@ func (db *DB) exportSessionSummariesTx(
 					return SessionExportResult{}, err
 				}
 			}
+			next = db.encodeSessionExportCursor(sessionExportCursorPayload{
+				SchemaVersion:    0,
+				DatabaseID:       databaseID,
+				Filters:          filters,
+				Order:            order,
+				Watermark:        watermark,
+				WatermarkSort:    watermarkSort,
+				LastActivityAt:   last.LastActivityAt,
+				LastActivitySort: last.lastActivitySort,
+				LastID:           last.ID,
+				Limit:            opts.Limit,
+				SnapshotCount:    scan.snapCount,
+				SnapshotDigest:   scan.snapDigest,
+				PrefixCount:      prefixCount,
+				PrefixDigest:     prefixDigest,
+			})
 		}
-		cursorVersion := 0
+	} else {
+		if watermark == "" {
+			watermark, watermarkSort, err = db.sessionExportWatermarkFrom(ctx, tx, where, args, activitySource, order)
+			if err != nil {
+				return SessionExportResult{}, err
+			}
+		}
+		if watermark == "" {
+			return emptyResult(), nil
+		}
+		var verifiedPrefixCount int
+		var verifiedPrefixHash hash.Hash
+		if needPrefix {
+			count, digest, prefHash, err := db.sessionExportPrefixFingerprintWithHash(
+				ctx, tx, where, args, watermarkSort,
+				cursor.LastActivitySort, cursor.LastID, activitySource.observe)
+			if err != nil {
+				return SessionExportResult{}, err
+			}
+			if count != cursor.PrefixCount || digest != cursor.PrefixDigest {
+				return SessionExportResult{}, fmt.Errorf(
+					"%w: session export snapshot changed",
+					ErrSessionExportCursorReset,
+				)
+			}
+			verifiedPrefixCount = count
+			verifiedPrefixHash = prefHash
+		}
+
 		if order == sessionExportIDOrder {
-			cursorVersion = opts.SchemaVersion
+			cursor.Order, cursor.Watermark = order, watermark
 		}
-		next = db.encodeSessionExportCursor(sessionExportCursorPayload{
-			SchemaVersion:    cursorVersion,
-			DatabaseID:       databaseID,
-			Filters:          filters,
-			Order:            order,
-			Watermark:        watermark,
-			WatermarkSort:    watermarkSort,
-			LastActivityAt:   last.LastActivityAt,
-			LastActivitySort: last.lastActivitySort,
-			LastID:           last.ID,
-			Limit:            opts.Limit,
-			SnapshotCount:    snapshotCount,
-			SnapshotDigest:   snapshotDigest,
-			PrefixCount:      prefixCount,
-			PrefixDigest:     prefixDigest,
-		})
+		rows, err := db.querySessionExportRowsFrom(
+			ctx, tx, where, args, watermarkSort, cursor, opts.Limit,
+			activitySource,
+		)
+		if err != nil {
+			return SessionExportResult{}, err
+		}
+
+		resultRows = rows
+		if len(resultRows) > opts.Limit {
+			resultRows = resultRows[:opts.Limit]
+			last := resultRows[len(resultRows)-1]
+			var snapshotCount, prefixCount int
+			var snapshotDigest, prefixDigest string
+			if cursorIntegrity && order == sessionExportOrder {
+				snapshotCount, snapshotDigest, err = db.sessionExportSnapshotFingerprint(
+					ctx, tx, where, args, watermarkSort, activitySource.observe)
+				if err != nil {
+					return SessionExportResult{}, err
+				}
+				switch {
+				case last.lastActivitySort == 0 || last.ID == "":
+					prefixCount, prefixDigest = 0, ""
+				case verifiedPrefixHash != nil:
+					prefixCount, prefixDigest = extendSessionExportPrefixFingerprint(
+						verifiedPrefixHash, verifiedPrefixCount, resultRows)
+				default:
+					prefixCount, prefixDigest, _, err = db.sessionExportPrefixFingerprintWithHash(
+						ctx, tx, where, args, watermarkSort, last.lastActivitySort, last.ID, activitySource.observe)
+					if err != nil {
+						return SessionExportResult{}, err
+					}
+				}
+			}
+			cursorVersion := 0
+			if order == sessionExportIDOrder {
+				cursorVersion = opts.SchemaVersion
+			}
+			next = db.encodeSessionExportCursor(sessionExportCursorPayload{
+				SchemaVersion:    cursorVersion,
+				DatabaseID:       databaseID,
+				Filters:          filters,
+				Order:            order,
+				Watermark:        watermark,
+				WatermarkSort:    watermarkSort,
+				LastActivityAt:   last.LastActivityAt,
+				LastActivitySort: last.lastActivitySort,
+				LastID:           last.ID,
+				Limit:            opts.Limit,
+				SnapshotCount:    snapshotCount,
+				SnapshotDigest:   snapshotDigest,
+				PrefixCount:      prefixCount,
+				PrefixDigest:     prefixDigest,
+			})
+		}
+	}
+	if err := attachSessionExportAssistantCounts(ctx, tx, resultRows); err != nil {
+		return SessionExportResult{}, err
 	}
 	var ids machineIdentities
 	if opts.StartFolders || opts.Locality {
-		if ids, err = loadMachineIdentities(ctx, tx); err != nil {
-			return SessionExportResult{}, err
+		if !txCache.idsLoaded {
+			if txCache.ids, err = loadMachineIdentities(ctx, tx); err != nil {
+				return SessionExportResult{}, err
+			}
+			txCache.idsLoaded = true
 		}
+		ids = txCache.ids
 	}
 	local := db.reportingMachine
 	for i := range resultRows {
@@ -532,11 +1149,11 @@ func (db *DB) exportSessionSummariesTx(
 			row.StartFolder = ""
 		}
 	}
-	pricing, err := db.attachSessionExportUsage(ctx, tx, resultRows)
+	pricing, err := db.attachSessionExportUsageWithCache(ctx, tx, resultRows, txCache)
 	if err != nil {
 		return SessionExportResult{}, err
 	}
-	if err := db.attachSessionExportWorktrees(ctx, tx, resultRows); err != nil {
+	if err := db.attachSessionExportWorktreesWithCache(ctx, tx, resultRows, txCache); err != nil {
 		return SessionExportResult{}, err
 	}
 	if err := attachSessionExportPlanUsage(ctx, tx, resultRows); err != nil {
@@ -546,24 +1163,31 @@ func (db *DB) exportSessionSummariesTx(
 	for i := range resultRows {
 		sessionIDs[i] = resultRows[i].ID
 	}
-	snapshots, err := db.listSessionProjectIdentitySnapshotsFrom(
+	snapshots, err := db.listSessionExportProjectIdentityFrom(
 		ctx, tx, sessionIDs)
 	if err != nil {
 		return SessionExportResult{}, err
 	}
-	archiveSalt, err := sessionExportMetadataValue(
-		ctx, tx, archiveMetadataArchiveSaltKey, ErrArchiveSaltMissing,
-		"archive salt",
-	)
-	if err != nil {
-		return SessionExportResult{}, err
+	if txCache.archiveSalt == "" {
+		archiveSalt, err := sessionExportMetadataValue(
+			ctx, tx, archiveMetadataArchiveSaltKey, ErrArchiveSaltMissing,
+			"archive salt",
+		)
+		if err != nil {
+			return SessionExportResult{}, err
+		}
+		archiveSalt, err = validateArchiveSalt(archiveSalt)
+		if err != nil {
+			return SessionExportResult{}, err
+		}
+		txCache.archiveSalt = archiveSalt
+		txCache.archiveScope = export.IdentityScope{
+			ArchiveID: archiveID, ArchiveSalt: archiveSalt,
+		}
 	}
-	archiveSalt, err = validateArchiveSalt(archiveSalt)
-	if err != nil {
-		return SessionExportResult{}, err
-	}
-	archiveScope := export.IdentityScope{
-		ArchiveID: archiveID, ArchiveSalt: archiveSalt,
+	archiveScope := txCache.archiveScope
+	if txCache.projectRefMemo == nil {
+		txCache.projectRefMemo = make(map[export.ProjectIdentityObservation]export.ProjectReference, 64)
 	}
 	projects := make(map[string]export.ProjectMapEntry, len(resultRows))
 	for i := range resultRows {
@@ -574,21 +1198,9 @@ func (db *DB) exportSessionSummariesTx(
 				Machine: resultRows[i].Machine,
 			}
 		}
-		resultRows[i].ProjectReference = export.ResolveProjectReferenceFromObservation(obs, archiveScope)
-		reference := resultRows[i].ProjectReference
-		next := export.ProjectMapEntry{
-			DisplayLabel: reference.DisplayLabel,
-			ProjectKey:   reference.ProjectKey,
-			Resolution:   reference.Resolution,
-			Identity:     export.ProjectCatalogIdentity(reference.Identity),
-		}
-		if existing, ok := projects[reference.ProjectKey]; ok {
-			projects[reference.ProjectKey] = MergeSessionProjectCatalogEntry(
-				existing, next,
-			)
-		} else {
-			projects[reference.ProjectKey] = next
-		}
+		reference := resolveSessionExportProjectRef(obs, archiveScope, txCache.projectRefMemo)
+		resultRows[i].ProjectReference = reference
+		addSessionExportProjectEntry(projects, reference)
 	}
 	return SessionExportResult{
 		SchemaVersion: opts.SchemaVersion,
@@ -677,12 +1289,101 @@ func (db *DB) resolveSessionExportFilter(
 	return opts.Filter, nil
 }
 
+func sessionExportBaseDialect() QueryDialect {
+	d := SQLiteQueryDialect()
+	// Prevent idx_sessions_message_count (which matches ~99% of sessions) from
+	// hijacking broad scans and causing random table lookups.
+	d.nonEmptyPredicate = func(col string) string { return "+" + col + " > 0" }
+	return d
+}
+
+func sessionExportSQLiteDialect() QueryDialect {
+	d := sessionExportBaseDialect()
+	// Let ActiveSince / DateFrom seek idx_sessions_search_recency for closed
+	// sessions while falling back to the message-aware expression only for
+	// rows with missing or unparseable ended_at (indexed by idx_sessions_ended
+	// and idx_sessions_search_recency).
+	baseDateEnd := d.dateEndExpr
+	d.dateEndGTE = func(q func(string) string, b *QueryBuilder, ts string) string {
+		ended := q("ended_at")
+		started := q("started_at")
+		recency := "julianday(COALESCE(" + ended + ", " + started + "))"
+		p1 := "julianday(" + b.Add(ts) + ")"
+		p2 := "julianday(" + b.Add(ts) + ")"
+		p3 := "julianday(" + b.Add(ts) + ")"
+		p4 := "julianday(" + b.Add(ts) + ")"
+		fallback := baseDateEnd(q)
+		return "((" + ended + " IS NOT NULL AND " + ended + " != '' AND " +
+			recency + " >= " + p1 + ")" +
+			" OR (" + ended + " IS NULL AND " + fallback + " >= " + p2 + ")" +
+			" OR (" + ended + " = '' AND " + fallback + " >= " + p3 + ")" +
+			" OR (" + recency + " IS NULL AND " + fallback + " >= " + p4 + "))"
+	}
+	return d
+}
+
 func buildSessionExportFilterForAlias(
 	f SessionFilter, qualifier string,
 ) (string, []any) {
-	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
+	b := NewQueryBuilder(sessionExportSQLiteDialect(), 0)
 	where := buildSessionFilterWithBuilder(f, b, qualifier)
 	return where, b.Args()
+}
+
+func hasNarrowSessionExportIndex(f SessionFilter) bool {
+	return f.Project != "" || f.Machine != "" || f.Agent != "" ||
+		f.GitBranch != "" || f.HasSecret || f.Starred
+}
+
+// buildSessionExportIDOrderFilterForAlias omits the multi-index OR recency
+// rewrite so paginated ID-order scans walk sessions' primary key (id > ?) in
+// order without materializing a temp B-tree sort of every matching row.
+func buildSessionExportIDOrderFilterForAlias(
+	f SessionFilter, qualifier string,
+) (string, []any) {
+	b := NewQueryBuilder(sessionExportBaseDialect(), 0)
+	where := buildSessionFilterWithBuilder(f, b, qualifier)
+	return where, b.Args()
+}
+
+func (db *DB) listSessionExportProjectIdentityFrom(
+	ctx context.Context,
+	q sessionExportQuerier,
+	sessionIDs []string,
+) (map[string]export.ProjectIdentityObservation, error) {
+	out := make(map[string]export.ProjectIdentityObservation, len(sessionIDs))
+	if len(sessionIDs) == 0 {
+		return out, nil
+	}
+	placeholders, args := InPlaceholders(sessionIDs)
+	rows, err := q.QueryContext(ctx, `
+		SELECT session_id, project, machine, root_path, git_remote,
+			git_remote_name, repository_path, worktree_name,
+			worktree_root_path, worktree_relationship, checkout_state,
+			git_branch, remote_resolution
+		FROM session_project_identity_snapshots
+		WHERE session_id IN `+placeholders, args...)
+	if err != nil {
+		return nil, fmt.Errorf("listing session project identity snapshots: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var obs export.ProjectIdentityObservation
+		if err := rows.Scan(
+			&obs.SessionID, &obs.Project, &obs.Machine, &obs.RootPath,
+			&obs.GitRemote, &obs.GitRemoteName, &obs.RepositoryPath,
+			&obs.WorktreeName, &obs.WorktreeRootPath,
+			&obs.WorktreeRelationship, &obs.CheckoutState, &obs.GitBranch,
+			&obs.RemoteResolution,
+		); err != nil {
+			return nil, fmt.Errorf("scanning session project identity snapshot: %w", err)
+		}
+		out[obs.SessionID] = obs
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterating session project identity snapshots: %w", err)
+	}
+	return out, nil
 }
 
 func (db *DB) materializeSessionExportActivitySort(
@@ -843,6 +1544,303 @@ func (db *DB) sessionExportSnapshotFingerprint(
 	return count, digest, err
 }
 
+type sessionExportV7ScanResult struct {
+	watermark     string
+	watermarkSort float64
+	snapCount     int
+	snapDigest    string
+	prefCount     int
+	prefDigest    string
+	prefHash      hash.Hash
+	pageEntries   []sessionExportOrderedEntry
+	hasMore       bool
+}
+
+// sessionExportSinglePassV7 scans the filtered snapshot once in exact
+// (last_activity_sort DESC, id ASC) order, computing watermark (on page 1),
+// snapshot and prefix SHA-256 digests, and capturing the <= limit page entries
+// so callers can hydrate only those rows by primary key instead of rescanning.
+func (db *DB) sessionExportSinglePassV7(
+	ctx context.Context,
+	q sessionExportQuerier,
+	where string,
+	args []any,
+	firstPage bool,
+	watermarkSort float64,
+	includePrefix bool,
+	lastActivitySort float64,
+	lastID string,
+	limit int,
+	observe func(string, []any),
+) (sessionExportV7ScanResult, error) {
+	if !firstPage && watermarkSort == 0 {
+		return sessionExportV7ScanResult{}, nil
+	}
+	activityExpr := sessionExportLastActivityExpr()
+	activitySortExpr := sessionExportLastActivitySortExpr()
+	queryArgs := append([]any{}, args...)
+	whereClause := where
+	if !firstPage {
+		whereClause += " AND " + activitySortExpr + " <= ?"
+		queryArgs = append(queryArgs, watermarkSort)
+	}
+	query := `
+SELECT id,
+       ` + activityExpr + ` AS last_activity_at,
+       ` + activitySortExpr + ` AS last_activity_sort
+FROM sessions
+WHERE ` + whereClause + `
+ORDER BY last_activity_sort DESC, id ASC`
+	if observe != nil {
+		observe(query, append([]any(nil), queryArgs...))
+	}
+	rows, err := q.QueryContext(ctx, query, queryArgs...)
+	if err != nil {
+		return sessionExportV7ScanResult{}, fmt.Errorf("querying session export cursor snapshot: %w", err)
+	}
+	defer rows.Close()
+
+	snapHash := sha256.New()
+	var prefHash hash.Hash
+	if firstPage || (includePrefix && lastActivitySort != 0 && lastID != "") {
+		prefHash = sha256.New()
+	}
+	res := sessionExportV7ScanResult{
+		pageEntries: make([]sessionExportOrderedEntry, 0, min(limit, 64)),
+	}
+	for rows.Next() {
+		var id, activity string
+		var activitySort sql.NullFloat64
+		if err := rows.Scan(&id, &activity, &activitySort); err != nil {
+			return sessionExportV7ScanResult{}, fmt.Errorf("scanning session export cursor snapshot: %w", err)
+		}
+		if !activitySort.Valid {
+			continue
+		}
+		sortVal := activitySort.Float64
+		if firstPage && res.snapCount == 0 {
+			res.watermark = activity
+			res.watermarkSort = sortVal
+		}
+		res.snapCount++
+		writeSessionExportFingerprintRow(snapHash, sortVal, activity, id)
+		if firstPage {
+			if len(res.pageEntries) < limit {
+				res.pageEntries = append(res.pageEntries, sessionExportOrderedEntry{
+					id: id, lastActivityAt: activity, lastActivitySort: sortVal,
+				})
+				if prefHash != nil {
+					res.prefCount++
+					writeSessionExportFingerprintRow(prefHash, sortVal, activity, id)
+				}
+			} else {
+				res.hasMore = true
+			}
+			continue
+		}
+		inPrefix := lastActivitySort != 0 && lastID != "" &&
+			(sortVal > lastActivitySort || (sortVal == lastActivitySort && id <= lastID))
+		if inPrefix {
+			if prefHash != nil {
+				res.prefCount++
+				writeSessionExportFingerprintRow(prefHash, sortVal, activity, id)
+			}
+			continue
+		}
+		if len(res.pageEntries) < limit {
+			res.pageEntries = append(res.pageEntries, sessionExportOrderedEntry{
+				id: id, lastActivityAt: activity, lastActivitySort: sortVal,
+			})
+		} else {
+			res.hasMore = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return sessionExportV7ScanResult{}, fmt.Errorf("iterating session export cursor snapshot: %w", err)
+	}
+	res.snapDigest = hex.EncodeToString(snapHash.Sum(nil))
+	if prefHash != nil {
+		res.prefDigest = hex.EncodeToString(prefHash.Sum(nil))
+		res.prefHash = prefHash
+	}
+	return res, nil
+}
+
+func (db *DB) hydrateSessionExportRowsByID(
+	ctx context.Context,
+	q sessionExportQuerier,
+	entries []sessionExportOrderedEntry,
+) ([]SessionSummaryRow, error) {
+	if len(entries) == 0 {
+		return []SessionSummaryRow{}, nil
+	}
+	indexByID := make(map[string]int, len(entries))
+	ids := make([]string, len(entries))
+	for i, e := range entries {
+		indexByID[e.id] = i
+		ids[i] = e.id
+	}
+	placeholders, args := InPlaceholders(ids)
+	query := `
+SELECT
+	sessions.id,
+	sessions.transcript_revision,
+	COALESCE(sessions.sync_marker, ''),
+	sessions.local_modified_at,
+	sessions.project,
+	sessions.machine,
+	sessions.agent,
+	sessions.cwd,
+	sessions.start_cwd,
+	sessions.git_branch,
+	sessions.started_at,
+	sessions.ended_at,
+	sessions.message_count,
+	sessions.user_message_count,
+	sessions.is_automated AS is_automated,
+	sessions.parent_session_id,
+	sessions.relationship_type,
+	sessions.total_output_tokens,
+	sessions.peak_context_tokens,
+	sessions.has_total_output_tokens,
+	sessions.has_peak_context_tokens
+FROM sessions
+WHERE sessions.id IN ` + placeholders
+	sqlRows, err := q.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("hydrating session summary export: %w", err)
+	}
+	defer sqlRows.Close()
+
+	out := make([]SessionSummaryRow, len(entries))
+	present := make([]bool, len(entries))
+	for sqlRows.Next() {
+		var row SessionSummaryRow
+		var startedAt, endedAt sql.NullString
+		var localModifiedAt sql.NullString
+		var parentID, relationship sql.NullString
+		var automated bool
+		if err := sqlRows.Scan(
+			&row.ID,
+			&row.TranscriptRevision,
+			&row.syncMarker,
+			&localModifiedAt,
+			&row.Project,
+			&row.Machine,
+			&row.Agent,
+			&row.Cwd,
+			&row.StartFolder,
+			&row.GitBranch,
+			&startedAt,
+			&endedAt,
+			&row.MessageCount,
+			&row.UserMessageCount,
+			&automated,
+			&parentID,
+			&relationship,
+			&row.TotalOutputTokens,
+			&row.PeakContextTokens,
+			&row.HasTotalOutputTokens,
+			&row.HasPeakContextTokens,
+		); err != nil {
+			return nil, fmt.Errorf("scanning hydrated session summary export: %w", err)
+		}
+		idx, ok := indexByID[row.ID]
+		if !ok {
+			continue
+		}
+		row.LastActivityAt = entries[idx].lastActivityAt
+		row.lastActivitySort = entries[idx].lastActivitySort
+		finishSessionSummaryRow(&row, startedAt, localModifiedAt, endedAt, parentID, relationship, automated)
+		row.ModelUsage = emptySessionModelUsage()
+		out[idx] = row
+		present[idx] = true
+	}
+	if err := sqlRows.Err(); err != nil {
+		return nil, fmt.Errorf("iterating hydrated session summary export: %w", err)
+	}
+	compacted := out[:0]
+	for i, ok := range present {
+		if ok {
+			compacted = append(compacted, out[i])
+		}
+	}
+	return compacted, nil
+}
+
+func finishSessionSummaryRow(
+	row *SessionSummaryRow,
+	startedAt, localModifiedAt, endedAt, parentID, relationship sql.NullString,
+	automated bool,
+) {
+	row.StartedAt = nullStringPtr(startedAt)
+	row.LocalModifiedAt = nullStringPtr(localModifiedAt)
+	row.EndedAt = nullStringPtr(endedAt)
+	row.DurationSeconds = sessionExportDurationSeconds(
+		row.StartedAt, row.EndedAt, row.LastActivityAt)
+	row.TurnCount = row.UserMessageCount
+	row.ParentSessionID = nullStringPtr(parentID)
+	row.RelationshipType = nonEmptyNullStringPtr(relationship)
+	row.Classification = export.SessionClassificationInteractive
+	if automated {
+		row.Classification = export.SessionClassificationAutomated
+	}
+	row.IsAutomated = row.Classification ==
+		export.SessionClassificationAutomated
+}
+
+func attachSessionExportAssistantCounts(
+	ctx context.Context, q sessionExportQuerier, rows []SessionSummaryRow,
+) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	placeholders, args := InPlaceholders(sessionExportIDs(rows))
+	return attachSessionExportAssistantCountsWhere(
+		ctx, q, rows,
+		`session_id IN `+placeholders+` AND role = 'assistant' AND is_system = 0`,
+		args,
+	)
+}
+
+func attachSessionExportAssistantCountsWhere(
+	ctx context.Context,
+	q sessionExportQuerier,
+	rows []SessionSummaryRow,
+	where string,
+	args []any,
+) error {
+	indexByID := make(map[string]int, len(rows))
+	for i := range rows {
+		indexByID[rows[i].ID] = i
+	}
+	sqlRows, err := q.QueryContext(ctx,
+		`SELECT session_id, COUNT(*)
+		 FROM messages
+		 WHERE `+where+`
+		 GROUP BY session_id`,
+		args...,
+	)
+	if err != nil {
+		return fmt.Errorf("querying session export assistant counts: %w", err)
+	}
+	defer sqlRows.Close()
+	for sqlRows.Next() {
+		var sessionID string
+		var count int
+		if err := sqlRows.Scan(&sessionID, &count); err != nil {
+			return fmt.Errorf("scanning session export assistant count: %w", err)
+		}
+		if idx, ok := indexByID[sessionID]; ok {
+			rows[idx].AssistantMessageCount = count
+		}
+	}
+	if err := sqlRows.Err(); err != nil {
+		return fmt.Errorf("iterating session export assistant counts: %w", err)
+	}
+	return nil
+}
+
 func (db *DB) sessionExportSnapshotAndPrefixFingerprint(
 	ctx context.Context,
 	q sessionExportQuerier,
@@ -975,15 +1973,20 @@ func sessionExportRowsQuery(
 	idColumn := "sessions.id"
 	from := "sessions"
 	orderBy := "last_activity_sort DESC, sessions.id ASC"
+	cursorWhere := where + " AND " + activitySortColumn + " <= ?"
 	if source.materialized {
+		// _export_activity_sort already contains the exact filtered snapshot,
+		// so drive from its activity index and look up sessions by primary key.
 		activityAtColumn = "activity.last_activity_at"
 		activitySortColumn = "activity.last_activity_sort"
-		from = "sessions\nJOIN " + sessionExportActivityTable +
+		idColumn = "activity.id"
+		from = sessionExportActivityTable +
 			" AS activity INDEXED BY " + sessionExportActivityIndex +
-			" ON activity.id = sessions.id"
+			"\nCROSS JOIN sessions ON sessions.id = activity.id"
 		orderBy = "activity.last_activity_sort DESC, activity.id ASC"
+		queryArgs = nil
+		cursorWhere = activitySortColumn + " <= ?"
 	}
-	cursorWhere := where + " AND " + activitySortColumn + " <= ?"
 	queryArgs = append(queryArgs, watermarkSort)
 	if cursor.LastActivityAt != "" || cursor.LastID != "" {
 		cursorWhere += " AND ((" + activitySortColumn + " < ?) OR (" +
@@ -992,6 +1995,10 @@ func sessionExportRowsQuery(
 			cursor.LastActivitySort, cursor.LastActivitySort, cursor.LastID)
 	}
 	if cursor.Order == sessionExportIDOrder {
+		from = "sessions"
+		idColumn = "sessions.id"
+		activityAtColumn = sessionExportLastActivityExpr()
+		activitySortColumn = sessionExportLastActivitySortExpr()
 		cursorWhere = where + " AND sessions.created_at <= ? AND sessions.id > ?"
 		queryArgs = append(append([]any{}, args...), cursor.Watermark, cursor.LastID)
 		orderBy = "sessions.id ASC"
@@ -1001,6 +2008,7 @@ func sessionExportRowsQuery(
 SELECT
 	` + idColumn + `,
 	sessions.transcript_revision,
+	COALESCE(sessions.sync_marker, ''),
 	sessions.local_modified_at,
 	sessions.project,
 	sessions.machine,
@@ -1014,11 +2022,6 @@ SELECT
 	` + activitySortColumn + ` AS last_activity_sort,
 	sessions.message_count,
 	sessions.user_message_count,
-	(SELECT COUNT(*)
-	 FROM messages m
-	 WHERE m.session_id = sessions.id
-	   AND m.role = 'assistant'
-	   AND m.is_system = 0) AS assistant_message_count,
 	sessions.is_automated AS is_automated,
 	sessions.parent_session_id,
 	sessions.relationship_type,
@@ -1066,6 +2069,7 @@ func (db *DB) querySessionExportRowsFrom(
 		if err := sqlRows.Scan(
 			&row.ID,
 			&row.TranscriptRevision,
+			&row.syncMarker,
 			&localModifiedAt,
 			&row.Project,
 			&row.Machine,
@@ -1079,7 +2083,6 @@ func (db *DB) querySessionExportRowsFrom(
 			&row.lastActivitySort,
 			&row.MessageCount,
 			&row.UserMessageCount,
-			&row.AssistantMessageCount,
 			&automated,
 			&parentID,
 			&relationship,
@@ -1090,20 +2093,7 @@ func (db *DB) querySessionExportRowsFrom(
 		); err != nil {
 			return nil, fmt.Errorf("scanning session summary export: %w", err)
 		}
-		row.StartedAt = nullStringPtr(startedAt)
-		row.LocalModifiedAt = nullStringPtr(localModifiedAt)
-		row.EndedAt = nullStringPtr(endedAt)
-		row.DurationSeconds = sessionExportDurationSeconds(
-			row.StartedAt, row.EndedAt, row.LastActivityAt)
-		row.TurnCount = row.UserMessageCount
-		row.ParentSessionID = nullStringPtr(parentID)
-		row.RelationshipType = nonEmptyNullStringPtr(relationship)
-		row.Classification = export.SessionClassificationInteractive
-		if automated {
-			row.Classification = export.SessionClassificationAutomated
-		}
-		row.IsAutomated = row.Classification ==
-			export.SessionClassificationAutomated
+		finishSessionSummaryRow(&row, startedAt, localModifiedAt, endedAt, parentID, relationship, automated)
 		row.ModelUsage = emptySessionModelUsage()
 		out = append(out, row)
 	}
@@ -1111,43 +2101,6 @@ func (db *DB) querySessionExportRowsFrom(
 		return nil, fmt.Errorf("iterating session summary export: %w", err)
 	}
 	return out, nil
-}
-
-func (db *DB) attachSessionExportUsage(
-	ctx context.Context, q sessionExportQuerier, rows []SessionSummaryRow,
-) (*export.PricingBlock, error) {
-	if len(rows) == 0 {
-		return nil, nil
-	}
-	pricingRows, err := db.loadPricingMapFrom(ctx, q)
-	if err != nil {
-		return nil, fmt.Errorf("loading pricing: %w", err)
-	}
-	resolver := export.NewPricingResolver(pricingRows)
-	accum := make(map[string]*sessionExportUsageAccum, len(rows))
-	for i := range rows {
-		accum[rows[i].ID] = newSessionExportUsageAccum()
-	}
-	if err := forEachSessionUsageCredit(ctx, q, sessionExportIDs(rows), resolver,
-		func(credit sessionUsageCredit) error {
-			a, ok := accum[credit.owner]
-			if !ok {
-				return nil
-			}
-			return a.add(credit)
-		}); err != nil {
-		return nil, err
-	}
-	for i := range rows {
-		if a, ok := accum[rows[i].ID]; ok {
-			rows[i].ModelUsage = a.modelUsage()
-		}
-	}
-	block, err := resolver.BuildBlock()
-	if err != nil {
-		return nil, fmt.Errorf("building pricing block: %w", err)
-	}
-	return &block, nil
 }
 
 // sessionUsageCredit is one deduplicated, priced usage row and the session
@@ -1171,74 +2124,129 @@ type sessionUsageCredit struct {
 	authoritative *money.Money
 }
 
+type sessionExportUsageSessionMeta struct {
+	agent     string
+	startedAt string
+}
+
 // forEachSessionUsageCredit applies session export's usage deduplication and
 // pricing to the given sessions and passes each surviving row to fn.
 func forEachSessionUsageCredit(
 	ctx context.Context, q sessionExportQuerier, sessionIDs []string,
 	resolver *export.PricingResolver, fn func(sessionUsageCredit) error,
 ) error {
-	query, args := sessionExportUsageQuery(sessionIDs)
-	usageRows, err := querySessionExportUsageRows(ctx, q, query, args)
-	if err != nil {
-		return err
-	}
-	peers, err := sessionExportClaudeSnapshotPeers(ctx, q, usageRows, sessionIDs)
-	if err != nil {
-		return err
-	}
-	usageRows = append(usageRows, peers...)
+	return forEachSessionUsageCreditWithMemo(
+		ctx, q, sessionIDs, nil, resolver, newSessionExportRateMemo(resolver), fn,
+	)
+}
 
-	snapshotRows := make([]activity.UsageRow, len(usageRows))
-	for i, r := range usageRows {
-		_, outputTok, _, _, _ := sessionExportUsageTokens(r)
-		ordinal := int64(-1)
-		if r.messageOrdinal.Valid {
-			ordinal = r.messageOrdinal.Int64
-		}
-		snapshotRows[i] = activity.UsageRow{
-			SessionID:         r.sessionID,
-			Timestamp:         r.ts,
-			MessageOrdinal:    ordinal,
-			OutputTokens:      outputTok,
-			WebSearchRequests: scanRowWebSearchRequests(r),
-			ClaudeMessageID:   r.claudeMessageID,
-			ClaudeRequestID:   r.claudeRequestID,
+func forEachSessionUsageCreditWithMemo(
+	ctx context.Context, q sessionExportQuerier, sessionIDs []string,
+	knownMeta map[string]sessionExportUsageSessionMeta,
+	resolver *export.PricingResolver, rateMemo *sessionExportRateMemo,
+	fn func(sessionUsageCredit) error,
+) error {
+	usageRows, err := querySessionExportUsageForSessions(ctx, q, sessionIDs, knownMeta)
+	if err != nil {
+		return err
+	}
+	hasClaudeSnapshot := false
+	for i := range usageRows {
+		if usageRows[i].claudeMessageID != "" {
+			hasClaudeSnapshot = true
+			break
 		}
 	}
-	snapshotMask, snapshotAttribution, snapshotWebSearchRequests := activity.ClaudeSnapshotSurvivorSelection(snapshotRows)
+	var snapshotMask []bool
+	var snapshotAttribution []string
+	var snapshotWebSearchRequests []int
+	if hasClaudeSnapshot {
+		peers, err := sessionExportClaudeSnapshotPeers(ctx, q, usageRows, sessionIDs)
+		if err != nil {
+			return err
+		}
+		usageRows = append(usageRows, peers...)
+
+		snapshotRows := make([]activity.UsageRow, len(usageRows))
+		for i := range usageRows {
+			r := &usageRows[i]
+			_, outputTok, _, _, _ := sessionExportUsageTokens(*r)
+			ordinal := int64(-1)
+			if r.messageOrdinal.Valid {
+				ordinal = r.messageOrdinal.Int64
+			}
+			snapshotRows[i] = activity.UsageRow{
+				SessionID:         r.sessionID,
+				Timestamp:         r.ts,
+				MessageOrdinal:    ordinal,
+				OutputTokens:      outputTok,
+				WebSearchRequests: scanRowWebSearchRequests(*r),
+				ClaudeMessageID:   r.claudeMessageID,
+				ClaudeRequestID:   r.claudeRequestID,
+			}
+		}
+		snapshotMask, snapshotAttribution, snapshotWebSearchRequests = activity.ClaudeSnapshotSurvivorSelection(snapshotRows)
+	}
 	seen := make(map[string]map[activity.UsageDedupToken]struct{}, len(sessionIDs))
 	for _, id := range sessionIDs {
 		seen[id] = make(map[activity.UsageDedupToken]struct{})
 	}
-	for i, r := range usageRows {
-		if !snapshotMask[i] {
-			continue
+	if rateMemo == nil {
+		rateMemo = newSessionExportRateMemo(resolver)
+	}
+	for i := range usageRows {
+		var owner string
+		var webSearches int
+		if snapshotMask != nil && snapshotAttribution != nil && snapshotWebSearchRequests != nil {
+			if !snapshotMask[i] {
+				continue
+			}
+			owner = snapshotAttribution[i]
+			webSearches = snapshotWebSearchRequests[i]
+		} else {
+			owner = usageRows[i].sessionID
+			webSearches = scanRowWebSearchRequests(usageRows[i])
 		}
-		owner := snapshotAttribution[i]
 		ownerSeen, ok := seen[owner]
 		if !ok {
 			continue
 		}
+		r := usageRows[i]
 		if !activity.KeepSessionUsageRow(ownerSeen, r.UsageIdentity()) {
 			continue
 		}
 		credit := sessionUsageCredit{owner: owner, row: r}
-		credit.inputTokens, credit.outputTokens, credit.cacheCreationInputTokens,
-			credit.cacheReadInputTokens, credit.reasoningTokens = sessionExportUsageTokens(r)
-		costRow := r
-		if r.costSource == CopilotReportedCostSource && r.cost.Valid {
-			credit.authoritative = &money.Money{Microdollars: r.cost.Int64}
-			costRow.cost = sql.NullInt64{}
+		var cr1hTok int
+		if r.usageSource == "message" {
+			tokens := r.tokenUsage()
+			credit.inputTokens, credit.outputTokens, credit.cacheCreationInputTokens,
+				credit.cacheReadInputTokens, credit.reasoningTokens = clampedUsageTokenCountersWithReasoning(tokens)
+			cr1hTok = clampedCacheCreation1hTokens(tokens)
+		} else {
+			credit.inputTokens, credit.outputTokens, credit.cacheCreationInputTokens,
+				credit.cacheReadInputTokens = UsageEventRowTokens(
+				r.usageSource, r.inputTokens, r.outputTokens,
+				r.cacheCreationInputTokens, r.cacheReadInputTokens,
+			)
+			credit.reasoningTokens = r.reasoningTokens
+		}
+		cost := r.cost
+		if r.costSource == CopilotReportedCostSource && cost.Valid {
+			credit.authoritative = &money.Money{Microdollars: cost.Int64}
+			cost = sql.NullInt64{}
 			resolver.RecordUnattributedReported()
 		}
-		costRow.cost = ReportedCostForPricing(costRow.cost, costRow.costStatus,
-			catalogPricesAt(resolver, costRow.model, costRow.pricingTS))
-		credit.cost, credit.priced, credit.contributes, err = sessionRowCostWithWebSearchRequests(
-			costRow, snapshotWebSearchRequests[i], resolver)
+		requestScoped := UsageRowIsRequestScoped(r.usageSource, r.messageOrdinal)
+		credit.cost, credit.priced, credit.contributes, credit.reported, err = priceSessionExportTokens(
+			r.providerID, r.model, r.pricingTS,
+			credit.inputTokens, credit.outputTokens, credit.reasoningTokens,
+			credit.cacheCreationInputTokens, cr1hTok, credit.cacheReadInputTokens,
+			webSearches, requestScoped,
+			cost, r.costStatus, resolver, rateMemo,
+		)
 		if err != nil {
 			return err
 		}
-		credit.reported = costRow.cost.Valid
 		if err := fn(credit); err != nil {
 			return err
 		}
@@ -1339,39 +2347,235 @@ func (a *sessionExportUsageAccum) modelUsage() *SessionModelUsage {
 	}
 }
 
-func sessionExportUsageQuery(sessionIDs []string) (string, []any) {
-	placeholders := make([]string, len(sessionIDs))
-	args := make([]any, len(sessionIDs))
-	for i, id := range sessionIDs {
-		placeholders[i] = "?"
-		args[i] = id
+func loadSessionExportUsageSessionMeta(
+	ctx context.Context, q sessionExportQuerier, sessionIDs []string,
+) (map[string]sessionExportUsageSessionMeta, error) {
+	meta := make(map[string]sessionExportUsageSessionMeta, len(sessionIDs))
+	if len(sessionIDs) == 0 {
+		return meta, nil
 	}
-	query := usageRowSelect() + `
-	AND u.session_id IN (` + strings.Join(placeholders, ",") + `)
-	ORDER BY u.session_id ASC, u.ts ASC, COALESCE(u.message_ordinal, -1) ASC`
-	return query, args
+	err := queryChunked(sessionIDs, func(chunk []string) error {
+		placeholders, args := InPlaceholders(chunk)
+		rows, err := q.QueryContext(ctx,
+			`SELECT id, agent, COALESCE(started_at, '')
+			 FROM sessions
+			 WHERE id IN `+placeholders+`
+			   AND deleted_at IS NULL`, args...)
+		if err != nil {
+			return fmt.Errorf("querying session export usage metadata: %w", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id, agent, startedAt string
+			if err := rows.Scan(&id, &agent, &startedAt); err != nil {
+				return fmt.Errorf("scanning session export usage metadata: %w", err)
+			}
+			meta[id] = sessionExportUsageSessionMeta{agent: agent, startedAt: startedAt}
+		}
+		return rows.Err()
+	})
+	return meta, err
 }
 
-func querySessionExportUsageRows(
-	ctx context.Context, q sessionExportQuerier, query string, args []any,
-) ([]usageScanRow, error) {
-	sqlRows, err := q.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("querying session export usage: %w", err)
+func sortSessionExportUsageRows(rows []usageScanRow) {
+	slices.SortStableFunc(rows, func(a, b usageScanRow) int {
+		if d := cmp.Compare(a.sessionID, b.sessionID); d != 0 {
+			return d
+		}
+		if d := cmp.Compare(a.ts, b.ts); d != 0 {
+			return d
+		}
+		ao, bo := int64(-1), int64(-1)
+		if a.messageOrdinal.Valid {
+			ao = a.messageOrdinal.Int64
+		}
+		if b.messageOrdinal.Valid {
+			bo = b.messageOrdinal.Int64
+		}
+		return cmp.Compare(ao, bo)
+	})
+}
+
+const sessionExportMessageUsageSelectSQL = `
+	SELECT
+		m.session_id,
+		m.ordinal,
+		COALESCE(m.timestamp, ''),
+		m.model,
+		m.provider_id,
+		m.token_usage,
+		m.claude_message_id,
+		m.claude_request_id,
+		m.source_uuid
+	FROM messages m`
+
+func scanSessionExportMessageUsage(
+	sqlRows *sql.Rows,
+	meta map[string]sessionExportUsageSessionMeta,
+) (usageScanRow, bool, error) {
+	var r usageScanRow
+	var ordinal int64
+	if err := sqlRows.Scan(
+		&r.sessionID,
+		&ordinal,
+		&r.pricingTS,
+		&r.model,
+		&r.providerID,
+		&r.tokenJSON,
+		&r.claudeMessageID,
+		&r.claudeRequestID,
+		&r.sourceUUID,
+	); err != nil {
+		return usageScanRow{}, false, err
 	}
-	defer sqlRows.Close()
+	m, ok := meta[r.sessionID]
+	if !ok {
+		return usageScanRow{}, false, nil
+	}
+	r.messageOrdinal = sql.NullInt64{Int64: ordinal, Valid: true}
+	r.usageSource = "message"
+	r.agent = m.agent
+	r.ts = r.pricingTS
+	if r.ts == "" {
+		r.ts = m.startedAt
+	}
+	if r.tokenJSON != "" {
+		r.tokens = usagefacts.ParseTokenUsage(r.tokenJSON)
+		r.tokensParsed = true
+		r.cost, r.costStatus = recordedCost(r.tokens)
+		r.tokenJSON = ""
+	}
+	return r, true, nil
+}
+
+func querySessionExportUsageForSessions(
+	ctx context.Context,
+	q sessionExportQuerier,
+	sessionIDs []string,
+	knownMeta map[string]sessionExportUsageSessionMeta,
+) ([]usageScanRow, error) {
+	if len(sessionIDs) == 0 {
+		return nil, nil
+	}
+	meta := knownMeta
+	if meta == nil {
+		var err error
+		meta, err = loadSessionExportUsageSessionMeta(ctx, q, sessionIDs)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if len(meta) == 0 {
+		return nil, nil
+	}
+	liveIDs := make([]string, 0, len(sessionIDs))
+	for _, id := range sessionIDs {
+		if _, ok := meta[id]; ok {
+			liveIDs = append(liveIDs, id)
+		}
+	}
+	if len(liveIDs) == 0 {
+		return nil, nil
+	}
 
 	usageRows := []usageScanRow{}
-	for sqlRows.Next() {
-		r, scanErr := scanUsageRow(sqlRows)
-		if scanErr != nil {
-			return nil, fmt.Errorf("scanning session export usage: %w", scanErr)
+
+	// Messages branch: hits covering index idx_messages_usage_session_covering
+	// without touching message bodies or sessions.first_message.
+	if err := queryChunked(liveIDs, func(chunk []string) error {
+		placeholders, args := InPlaceholders(chunk)
+		sqlRows, err := q.QueryContext(ctx, sessionExportMessageUsageSelectSQL+`
+			WHERE m.session_id IN `+placeholders+`
+			  AND `+usageMessageSourceEligibility, args...)
+		if err != nil {
+			return fmt.Errorf("querying session export message usage: %w", err)
 		}
-		usageRows = append(usageRows, r)
+		defer sqlRows.Close()
+		for sqlRows.Next() {
+			r, ok, err := scanSessionExportMessageUsage(sqlRows, meta)
+			if err != nil {
+				return fmt.Errorf("scanning session export message usage: %w", err)
+			}
+			if ok {
+				usageRows = append(usageRows, r)
+			}
+		}
+		return sqlRows.Err()
+	}); err != nil {
+		return nil, err
 	}
-	if err := sqlRows.Err(); err != nil {
-		return nil, fmt.Errorf("iterating session export usage: %w", err)
+
+	// Usage events branch: hits idx_usage_events_session.
+	if err := queryChunked(liveIDs, func(chunk []string) error {
+		placeholders, args := InPlaceholders(chunk)
+		sqlRows, err := q.QueryContext(ctx, `
+			SELECT
+				ue.session_id,
+				ue.message_ordinal,
+				ue.source,
+				ue.occurred_at,
+				ue.model,
+				ue.provider_id,
+				ue.input_tokens,
+				ue.output_tokens,
+				ue.cache_creation_input_tokens,
+				ue.cache_read_input_tokens,
+				ue.reasoning_tokens,
+				ue.cost_microdollars,
+				ue.cost_status,
+				ue.cost_source,
+				CASE
+					WHEN ue.dedup_key != '' THEN ue.session_id || ':' || ue.source || ':' || ue.dedup_key
+					ELSE ue.session_id || ':' || ue.source || ':id:' || ue.id
+				END
+			FROM usage_events ue
+			WHERE ue.session_id IN `+placeholders+`
+			  AND `+usageEventSourceEligibility, args...)
+		if err != nil {
+			return fmt.Errorf("querying session export usage events: %w", err)
+		}
+		defer sqlRows.Close()
+		for sqlRows.Next() {
+			var r usageScanRow
+			var occurredAt sql.NullString
+			if err := sqlRows.Scan(
+				&r.sessionID,
+				&r.messageOrdinal,
+				&r.usageSource,
+				&occurredAt,
+				&r.model,
+				&r.providerID,
+				&r.inputTokens,
+				&r.outputTokens,
+				&r.cacheCreationInputTokens,
+				&r.cacheReadInputTokens,
+				&r.reasoningTokens,
+				&r.cost,
+				&r.costStatus,
+				&r.costSource,
+				&r.usageDedupKey,
+			); err != nil {
+				return fmt.Errorf("scanning session export usage event: %w", err)
+			}
+			m, ok := meta[r.sessionID]
+			if !ok {
+				continue
+			}
+			r.agent = m.agent
+			if occurredAt.Valid {
+				r.pricingTS = occurredAt.String
+				r.ts = occurredAt.String
+			} else {
+				r.ts = m.startedAt
+			}
+			usageRows = append(usageRows, r)
+		}
+		return sqlRows.Err()
+	}); err != nil {
+		return nil, err
 	}
+
+	sortSessionExportUsageRows(usageRows)
 	return usageRows, nil
 }
 
@@ -1386,14 +2590,17 @@ func sessionExportClaudeSnapshotPeers(
 		requestID string
 	}
 	keySet := make(map[snapshotKey]struct{})
-	for _, row := range pageRows {
-		if row.claudeMessageID == "" {
+	for i := range pageRows {
+		if pageRows[i].claudeMessageID == "" {
 			continue
 		}
 		keySet[snapshotKey{
-			messageID: row.claudeMessageID,
-			requestID: row.claudeRequestID,
+			messageID: pageRows[i].claudeMessageID,
+			requestID: pageRows[i].claudeRequestID,
 		}] = struct{}{}
+	}
+	if len(keySet) == 0 {
+		return nil, nil
 	}
 	keys := make([]snapshotKey, 0, len(keySet))
 	for key := range keySet {
@@ -1410,36 +2617,120 @@ func sessionExportClaudeSnapshotPeers(
 		pageIDs[id] = struct{}{}
 	}
 
-	peers := []usageScanRow{}
+	// Step 1: Probe idx_messages_claude_snapshot as a covering index to find
+	// only non-page (session_id, ordinal) peers without reading message rows.
+	type peerKey struct {
+		sessionID string
+		ordinal   int64
+	}
+	peerKeySet := make(map[peerKey]struct{})
+	peerSessionSet := make(map[string]struct{})
 	const snapshotKeyChunk = maxSQLVars / 2
 	for i := 0; i < len(keys); i += snapshotKeyChunk {
 		end := min(i+snapshotKeyChunk, len(keys))
-		tuples := make([]string, 0, end-i)
-		args := make([]any, 0, (end-i)*2)
-		for _, key := range keys[i:end] {
-			tuples = append(tuples, "(?, ?)")
-			args = append(args, key.messageID, key.requestID)
-		}
-		rowsSQL := usageRowsSQLWithWhere(
-			usageMessageEligibility+
-				" AND m.claude_message_id != ''"+
-				" AND (m.claude_message_id, m.claude_request_id) IN (VALUES "+
-				strings.Join(tuples, ", ")+")",
-			usageEventEligibility+" AND 1 = 0")
-		query := usageRowSelectFromRows(rowsSQL) + `
-			ORDER BY u.session_id ASC, u.ts ASC,
-				COALESCE(u.message_ordinal, -1) ASC`
-		matching, err := querySessionExportUsageRows(ctx, q, query, args)
-		if err != nil {
-			return nil, fmt.Errorf("loading Claude snapshot peers: %w", err)
-		}
-		for _, row := range matching {
-			if _, pageOwned := pageIDs[row.sessionID]; pageOwned {
-				continue
+		if err := func() error {
+			tuples := make([]string, 0, end-i)
+			args := make([]any, 0, (end-i)*2)
+			for _, key := range keys[i:end] {
+				tuples = append(tuples, "(?, ?)")
+				args = append(args, key.messageID, key.requestID)
 			}
-			peers = append(peers, row)
+			query := `
+				SELECT m.session_id, m.ordinal
+				FROM messages m
+				WHERE ` + usageMessageSourceEligibility + `
+				  AND m.claude_message_id != ''
+				  AND (m.claude_message_id, m.claude_request_id) IN (VALUES ` +
+				strings.Join(tuples, ", ") + `)`
+			rows, err := q.QueryContext(ctx, query, args...)
+			if err != nil {
+				return fmt.Errorf("probing Claude snapshot peers: %w", err)
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var sid string
+				var ordinal int64
+				if err := rows.Scan(&sid, &ordinal); err != nil {
+					return fmt.Errorf("scanning Claude snapshot peer key: %w", err)
+				}
+				if _, pageOwned := pageIDs[sid]; pageOwned {
+					continue
+				}
+				peerKeySet[peerKey{sessionID: sid, ordinal: ordinal}] = struct{}{}
+				peerSessionSet[sid] = struct{}{}
+			}
+			if err := rows.Err(); err != nil {
+				return fmt.Errorf("iterating Claude snapshot peer keys: %w", err)
+			}
+			return nil
+		}(); err != nil {
+			return nil, err
 		}
 	}
+	if len(peerKeySet) == 0 {
+		return nil, nil
+	}
+
+	// Step 2: Hydrate only live non-page peers using covering usage index.
+	peerMeta, err := loadSessionExportUsageSessionMeta(ctx, q, SortedKeys(peerSessionSet))
+	if err != nil {
+		return nil, err
+	}
+	if len(peerMeta) == 0 {
+		return nil, nil
+	}
+	livePeerKeys := make([]peerKey, 0, len(peerKeySet))
+	for pk := range peerKeySet {
+		if _, live := peerMeta[pk.sessionID]; live {
+			livePeerKeys = append(livePeerKeys, pk)
+		}
+	}
+	if len(livePeerKeys) == 0 {
+		return nil, nil
+	}
+	sort.Slice(livePeerKeys, func(i, j int) bool {
+		if livePeerKeys[i].sessionID != livePeerKeys[j].sessionID {
+			return livePeerKeys[i].sessionID < livePeerKeys[j].sessionID
+		}
+		return livePeerKeys[i].ordinal < livePeerKeys[j].ordinal
+	})
+
+	peers := make([]usageScanRow, 0, len(livePeerKeys))
+	for i := 0; i < len(livePeerKeys); i += snapshotKeyChunk {
+		end := min(i+snapshotKeyChunk, len(livePeerKeys))
+		if err := func() error {
+			tuples := make([]string, 0, end-i)
+			args := make([]any, 0, (end-i)*2)
+			for _, pk := range livePeerKeys[i:end] {
+				tuples = append(tuples, "(?, ?)")
+				args = append(args, pk.sessionID, pk.ordinal)
+			}
+			rows, err := q.QueryContext(ctx, sessionExportMessageUsageSelectSQL+`
+				WHERE `+usageMessageSourceEligibility+`
+				  AND (m.session_id, m.ordinal) IN (VALUES `+strings.Join(tuples, ", ")+`)`,
+				args...)
+			if err != nil {
+				return fmt.Errorf("loading Claude snapshot peers: %w", err)
+			}
+			defer rows.Close()
+			for rows.Next() {
+				r, ok, err := scanSessionExportMessageUsage(rows, peerMeta)
+				if err != nil {
+					return fmt.Errorf("scanning Claude snapshot peer: %w", err)
+				}
+				if ok {
+					peers = append(peers, r)
+				}
+			}
+			if err := rows.Err(); err != nil {
+				return fmt.Errorf("iterating Claude snapshot peers: %w", err)
+			}
+			return nil
+		}(); err != nil {
+			return nil, err
+		}
+	}
+	sortSessionExportUsageRows(peers)
 	return peers, nil
 }
 
@@ -1465,21 +2756,29 @@ func attachSessionExportPlanUsage(
 	if len(rows) == 0 {
 		return nil
 	}
-	ids := sessionExportIDs(rows)
-	args := make([]any, len(ids))
-	for i, id := range ids {
-		args[i] = id
-	}
-	planRows, err := q.QueryContext(ctx,
+	placeholders, args := InPlaceholders(sessionExportIDs(rows))
+	return attachSessionExportPlanUsageQuery(
+		ctx, q, rows,
 		`SELECT session_id, `+SessionPlanUsageColumns+` FROM session_plan_usage
-		WHERE session_id IN (`+strings.TrimSuffix(strings.Repeat("?,", len(args)), ",")+`)`,
-		args...,
+		WHERE session_id IN `+placeholders,
+		args, len(rows),
 	)
+}
+
+func attachSessionExportPlanUsageQuery(
+	ctx context.Context,
+	q sessionExportQuerier,
+	rows []SessionSummaryRow,
+	query string,
+	args []any,
+	mapCap int,
+) error {
+	planRows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
 		return fmt.Errorf("querying session export plan usage: %w", err)
 	}
 	defer planRows.Close()
-	byID := make(map[string]*SessionPlanUsage, len(rows))
+	byID := make(map[string]*SessionPlanUsage, mapCap)
 	for planRows.Next() {
 		sessionID, p, err := scanSessionIDAndPlanUsage(planRows)
 		if err != nil {
@@ -1515,34 +2814,120 @@ func scanSessionIDAndPlanUsage(rows *sql.Rows) (string, *SessionPlanUsage, error
 	return sessionID, p, err
 }
 
-func (db *DB) attachSessionExportWorktrees(
+func (db *DB) attachSessionExportWorktreesWithCache(
 	ctx context.Context, q sessionExportQuerier, rows []SessionSummaryRow,
+	txCache *sessionExportTxCache,
 ) error {
 	if len(rows) == 0 {
 		return nil
 	}
-	labels := SortedKeys(sessionExportProjectLabels(rows))
-	observations, err := db.listProjectIdentityObservationsFrom(ctx, q, labels)
-	if err != nil {
-		return err
-	}
-	byProjectMachine := make(map[string][]export.ProjectIdentityObservation)
-	for _, obs := range observations {
-		if obs.WorktreeName == "" && obs.WorktreeRootPath == "" {
-			continue
+	var byProjectMachine map[string]map[string]sessionExportWorktreeValue
+	if txCache != nil && txCache.allPages && txCache.worktreesLoaded {
+		byProjectMachine = txCache.worktrees
+	} else {
+		var labels []string
+		if txCache == nil || !txCache.allPages {
+			labels = SortedKeys(sessionExportProjectLabels(rows))
 		}
-		key := obs.Project + "\x00" + obs.Machine
-		byProjectMachine[key] = append(byProjectMachine[key], obs)
+		var err error
+		byProjectMachine, err = listSessionExportWorktreeIndex(ctx, q, labels)
+		if err != nil {
+			return err
+		}
+		if txCache != nil && txCache.allPages {
+			txCache.worktrees = byProjectMachine
+			txCache.worktreesLoaded = true
+		}
+	}
+	if len(byProjectMachine) == 0 {
+		return nil
 	}
 	for i := range rows {
-		if wt, ok := sessionExportWorktreeForRow(
-			rows[i], byProjectMachine[rows[i].Project+"\x00"+rows[i].Machine],
-		); ok {
+		byRoot := byProjectMachine[rows[i].Project+"\x00"+rows[i].Machine]
+		if len(byRoot) == 0 {
+			continue
+		}
+		if wt, ok := sessionExportWorktreeForRow(rows[i], byRoot); ok {
 			w := wt
 			rows[i].Worktree = &w
 		}
 	}
 	return nil
+}
+
+func sessionExportWorktreeKeyForGOOS(cleanPath, goos string) string {
+	if goos == "windows" {
+		return strings.ToLower(cleanPath)
+	}
+	return cleanPath
+}
+
+// listSessionExportWorktreeIndex indexes worktree observations by
+// (project, machine) -> cleaned root path -> first candidate in deterministic
+// SQL order so per-session matching walks ancestor directories in O(depth).
+func listSessionExportWorktreeIndex(
+	ctx context.Context, q sessionExportQuerier, labels []string,
+) (map[string]map[string]sessionExportWorktreeValue, error) {
+	return listSessionExportWorktreeIndexForGOOS(ctx, q, labels, runtime.GOOS)
+}
+
+func listSessionExportWorktreeIndexForGOOS(
+	ctx context.Context, q sessionExportQuerier, labels []string, goos string,
+) (map[string]map[string]sessionExportWorktreeValue, error) {
+	out := make(map[string]map[string]sessionExportWorktreeValue)
+	loadChunk := func(chunk []string) error {
+		query := `SELECT project, machine, root_path, worktree_name, worktree_root_path
+			FROM project_identity_observations
+			WHERE (worktree_name != '' OR worktree_root_path != '')`
+		var args []any
+		if len(chunk) > 0 {
+			var placeholders string
+			placeholders, args = InPlaceholders(chunk)
+			query += ` AND project IN ` + placeholders
+		}
+		query += ` ORDER BY project, machine, root_path, git_remote`
+		sqlRows, err := q.QueryContext(ctx, query, args...)
+		if err != nil {
+			return fmt.Errorf("listing project identity observations: %w", err)
+		}
+		defer sqlRows.Close()
+		for sqlRows.Next() {
+			var project, machine, rootPath, wtName, wtRoot string
+			if err := sqlRows.Scan(&project, &machine, &rootPath, &wtName, &wtRoot); err != nil {
+				return fmt.Errorf("scanning project identity observation: %w", err)
+			}
+			key := project + "\x00" + machine
+			byRoot := out[key]
+			if byRoot == nil {
+				byRoot = make(map[string]sessionExportWorktreeValue)
+				out[key] = byRoot
+			}
+			val := sessionExportWorktreeValue{name: wtName, rootPath: wtRoot}
+			for _, root := range [2]string{wtRoot, rootPath} {
+				if root == "" {
+					continue
+				}
+				clean := sessionExportWorktreeKeyForGOOS(filepath.Clean(root), goos)
+				if _, exists := byRoot[clean]; !exists {
+					byRoot[clean] = val
+				}
+			}
+		}
+		return sqlRows.Err()
+	}
+	if labels == nil {
+		if err := loadChunk(nil); err != nil {
+			return nil, err
+		}
+		return out, nil
+	}
+	if len(labels) == 0 {
+		return out, nil
+	}
+	if err := queryChunked(labels, loadChunk); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (db *DB) encodeSessionExportCursor(c sessionExportCursorPayload) string {
@@ -1851,50 +3236,33 @@ func sessionExportCostSource(computed, reported bool) export.CostSource {
 
 func sessionExportWorktreeForRow(
 	row SessionSummaryRow,
-	observations []export.ProjectIdentityObservation,
+	byCleanRoot map[string]sessionExportWorktreeValue,
 ) (SessionExportWorktree, bool) {
-	if len(observations) == 0 {
-		return SessionExportWorktree{}, false
-	}
-	cwd := filepath.Clean(row.Cwd)
-	var best *export.ProjectIdentityObservation
-	bestLen := -1
-	for i := range observations {
-		obs := &observations[i]
-		for _, root := range []string{obs.WorktreeRootPath, obs.RootPath} {
-			if root == "" || !pathHasPrefix(cwd, root) {
-				continue
-			}
-			cleanRoot := filepath.Clean(root)
-			if len(cleanRoot) > bestLen {
-				best = obs
-				bestLen = len(cleanRoot)
-			}
-		}
-	}
-	if best == nil {
-		return SessionExportWorktree{}, false
-	}
-	return SessionExportWorktree{
-		Name:     optionalStringPtr(best.WorktreeName),
-		RootPath: optionalStringPtr(best.WorktreeRootPath),
-	}, true
+	return sessionExportWorktreeForRowForGOOS(row, byCleanRoot, runtime.GOOS)
 }
 
-func pathHasPrefix(path, prefix string) bool {
-	if path == "." || prefix == "" {
-		return false
+func sessionExportWorktreeForRowForGOOS(
+	row SessionSummaryRow,
+	byCleanRoot map[string]sessionExportWorktreeValue,
+	goos string,
+) (SessionExportWorktree, bool) {
+	cwd := filepath.Clean(row.Cwd)
+	if cwd == "." {
+		return SessionExportWorktree{}, false
 	}
-	cleanPath := filepath.Clean(path)
-	cleanPrefix := filepath.Clean(prefix)
-	if cleanPath == cleanPrefix {
-		return true
+	for dir := cwd; ; {
+		if best, ok := byCleanRoot[sessionExportWorktreeKeyForGOOS(dir, goos)]; ok {
+			return SessionExportWorktree{
+				Name:     optionalStringPtr(best.name),
+				RootPath: optionalStringPtr(best.rootPath),
+			}, true
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return SessionExportWorktree{}, false
+		}
+		dir = parent
 	}
-	rel, err := filepath.Rel(cleanPrefix, cleanPath)
-	if err != nil {
-		return false
-	}
-	return rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 func sessionExportDurationSeconds(

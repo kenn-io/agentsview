@@ -849,6 +849,15 @@ fixtures retain this field; missing identities remain source-local.
 
 ## Codex (`codex`)
 
+- **Code-mode tool paths (checked 2026-12-08):** Local Codex code-mode rollouts
+  record `exec` `custom_tool_call` inputs as JavaScript scripts calling
+  `tools.exec_command({...})`, `tools.apply_patch(...)`, and
+  `tools.view_image({...})`, including literal `const` bindings passed to
+  those calls. Reporting sync extracts literal `workdir`/`cwd`, file-path, and
+  `apply_patch` file headers from those structured `tools.*` arguments without
+  inspecting `cmd`/`command` shell text. Data version 213 reparses Codex
+  sources in place.
+
 - **Imported Claude Code sessions (rechecked 2026-12-05 at
   `c0d47262f33fdb866e2012baad52cf6584e37c03`):** Codex imports sessions from
   other agents as native rollouts. For a Claude Code transcript, the pinned
@@ -892,7 +901,7 @@ fixtures retain this field; missing identities remain source-local.
   `...(1/5 in 183ms)... retries=1 max_retries=5 sampling_error=...`. The
   owning thread comes from the SQLite column and the turn, when present, comes
   from the tracing span. This input is not part of the rollout parser or its
-  data-version digest. Data version 213 protects stored retry diagnostics from
+  data-version digest. Data version 214 protects stored retry diagnostics from
   older archive writers without a rollout reparse. See
   `TestReadCodexRetryLogWAL` for the synthetic replay fixture.
 
@@ -5880,7 +5889,9 @@ schemas keep their existing ordering behavior.
 
 - **Format:** Newer per-session SQLite databases or older encrypted protobuf
   files, with trajectory/history/brain sidecars when present.
+
 - **Evidence:** `no-public-source`.
+
 - **Upstream:** Google's Antigravity product documentation and public
   repositories were searched 2026-07-19; no CLI persistence source, encryption
   specification, or authoritative protobuf schema was found. The independent
@@ -5895,6 +5906,7 @@ schemas keep their existing ordering behavior.
   `third_party/jetski/codeium_common_pb/codeium_common.proto`. These compiled
   descriptors name the fields consumed below, but the persistence writer
   remains closed source, so the evidence class remains `no-public-source`.
+
 - **Usage and cost:** SQLite `gen_metadata` and trajectory sidecars can carry
   input, output, thinking-output, cache-read, and model fields; output already
   includes thinking. In CLI 1.1.5 SQLite,
@@ -5919,6 +5931,7 @@ schemas keep their existing ordering behavior.
   (such as `gemini-2.0-flash-exp`). Data version 186 reparses existing
   `antigravity` and `antigravity-cli` sources in place. Agentsview avoids
   double counting and catalog-prices usage. No provider USD cost is consumed.
+
 - **Prompt envelope (checked 2026-11-01):** The brain transcript reported in
   [agentsview#2548](https://github.com/kenn-io/agentsview/issues/2548) wraps
   CLI prompts in `<USER_REQUEST>` alongside injected `<ADDITIONAL_METADATA>`
@@ -5931,6 +5944,7 @@ schemas keep their existing ordering behavior.
   rows, literal tags, incomplete envelopes, and empty requests retain their
   text. Evidence remains `no-public-source`. Ordinary sync repairs existing
   CLI messages and titles in place, even when source files are unchanged.
+
 - **Agentsview:** `internal/parser/antigravity_cli.go`,
   `internal/parser/antigravity_crypto.go`,
   `internal/parser/antigravity_brain_transcript.go`, and
@@ -5959,6 +5973,7 @@ schemas keep their existing ordering behavior.
   when the value is missing or relative. The exact absolute workspace remains
   the CWD. The project label is derived from the path text without probing the
   recorded folder when filesystem discovery is disabled.
+
 - **Brain transcript tool outputs (checked 2026-12-01):** Antigravity CLI 1.5.15
   brain transcripts written under T3 Code ACP profiles and
   `~/.gemini/antigravity-cli/` log each tool call's output as its own
@@ -5979,6 +5994,7 @@ schemas keep their existing ordering behavior.
   steps, such as quota errors, and names no call IDs, so with a database it
   supplies only the content of cleared steps, as described under the
   `antigravity` entry.
+
 - **Change detection (checked 2026-10-20):** SQLite's
   [WAL-index format](https://sqlite.org/walformat.html#the_wal_index_or_shm_file)
   describes `-shm` as a transient index rather than database content.
@@ -5987,6 +6003,17 @@ schemas keep their existing ordering behavior.
   Main-database and WAL changes still resolve to their conversation. These are
   import-routing rules; the closed producer format and its evidence
   classification are unchanged.
+
+- **Tool paths (checked 2026-12-08):** Local Antigravity CLI tool calls record
+  file and directory paths in structured JSON arguments (`Path` on
+  `read_file`, `edit_file`, and `write_file`; `TargetFile` on `write_to_file`,
+  `replace_file_content`, and `multi_replace_file_content`; `AbsolutePath` /
+  `AbsolutePathURI` on `view_file`; `DirectoryPath` / `DirectoryPathURI` on
+  `list_dir`; `SearchPath` / `SearchPathURI` on `grep_search`; and `Cwd` when
+  a working directory is specified). Reporting sync extracts these structured
+  paths for repository touch observation. Data version 213 reparses
+  Antigravity CLI sources in place.
+
 - **Meta-harness ACP isolation (checked 2026-11-23):** Verified on Linux and
   macOS against T3 Code 0.1.11 launching `agy acp` (`cli-1.5.13`) with
   `--gemini-dir <stateDir>/providers/antigravity/<sha256(instanceId)>` and

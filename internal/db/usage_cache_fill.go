@@ -1122,7 +1122,7 @@ func (c *usageFillCoordinator) installSpoolBatch(
 	if err := deleteUsageCachedSessions(ctx, conn, eligibleDeleted, spool.changeRevision); err != nil {
 		return nil, nil, err
 	}
-	if c.archive.usageSource != nil && len(eligibleDeleted)+len(eligibleStable) > 0 {
+	if len(eligibleDeleted)+len(eligibleStable) > 0 {
 		if err := recordUsageSourceMutation(ctx, conn, spool.changeRevision); err != nil {
 			return nil, nil, err
 		}
@@ -1999,7 +1999,7 @@ func (c *usageFillCoordinator) deleteNotificationSessions(ids []string, revision
 	if err := deleteUsageCachedSessions(c.ctx, conn, ids, revision); err != nil {
 		return err
 	}
-	if c.archive.usageSource != nil && len(ids) > 0 {
+	if len(ids) > 0 {
 		if err := recordUsageSourceMutation(c.ctx, conn, revision); err != nil {
 			return err
 		}

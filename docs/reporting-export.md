@@ -26,16 +26,22 @@ most 31 dates.
 By default, `hour`, `day`, and `digest` use schema version 3, and you can also
 pass `--schema-version 5` for joint cells or `--schema-version 6 --by-machine`
 for Cursor account usage, or `--schema-version 7 --by-machine` for Cursor event
-evidence. Use `--schema-version 8 --by-machine` to attribute Claude Code and
-Codex replies to repositories their tools touched. Versions 1, 2, and 4 are no
-longer available. Any unsupported schema version fails before the command opens
-the archive or writes output. If your integration is pinned to version 1 or 2,
-update it to version 3; if it is pinned to version 4, update it to version 5. In
-either case, refresh your saved digests.
+evidence. Use `--schema-version 8 --by-machine` to attribute Claude Code, Codex,
+and Antigravity CLI replies to repositories their tools touched. Versions 1, 2,
+and 4 are no longer available. Any unsupported schema version fails before the
+command opens the archive or writes output. If your integration is pinned to
+version 1 or 2, update it to version 3; if it is pinned to version 4, update it
+to version 5. In either case, refresh your saved digests.
 
 Schema 8 assigns each reply's tokens, cost, and inferred agent time to the last
-repository its tools touched. A reply without a known repository stays under the
-session's starting project.
+attributing repository its tools touched. For a session that already belongs to
+a resolved repository, read-only lookups (`Read`, `Grep`, `Glob`, and equivalent
+inspection calls) do not override that repository; edits, writes, and command
+working directories still reattribute cross-repo work. For a session without a
+resolved repository, any touched repository can attribute the reply, with
+non-read-only touches taking precedence over read-only lookups in the same
+reply. A reply without an attributing touch stays under the session's starting
+project.
 
 - A tool call's working directory counts before its file target, and a relative
   file target resolves against that working directory. A directory change in
@@ -45,8 +51,9 @@ session's starting project.
   checkout adopts its current remote, and a newly discovered nested checkout
   replaces its parent. A checkout deleted before sync first saw it cannot be
   identified.
-- The upgrade reparses Claude and Codex sessions in place. Sessions whose source
-  or checkout is gone stay under the starting repository.
+- The upgrade reparses affected Claude, Codex, and Antigravity CLI sessions in
+  place. Sessions whose source or checkout is gone stay under the starting
+  repository.
 - Each hour's project catalog includes repositories touched in that hour or by
   replies contributing to it, even when they have no charged cell.
 - Repositories without a configured remote, or with an ambiguous one, appear as

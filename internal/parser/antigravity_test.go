@@ -2268,7 +2268,8 @@ func TestAntigravityCLIPBSidecarEmitsUsageEvents(t *testing.T) {
 	assert.Equal(t, "2026-06-10T20:40:30Z", evA.OccurredAt,
 		"chatStartMetadata.createdAt formatted RFC3339Nano")
 	assert.Empty(t, evA.DedupKey)
-	assert.Nil(t, evA.MessageOrdinal)
+	require.NotNil(t, evA.MessageOrdinal)
+	assert.Equal(t, 1, *evA.MessageOrdinal)
 	assert.Equal(t, sess.ID, evA.SessionID)
 
 	evB := usageEvents[1]
@@ -2279,6 +2280,7 @@ func TestAntigravityCLIPBSidecarEmitsUsageEvents(t *testing.T) {
 	assert.Equal(t, 18661, evB.CacheReadInputTokens)
 	assert.Empty(t, evB.OccurredAt,
 		"no chatStartMetadata and no mapped planner step")
+	assert.Nil(t, evB.MessageOrdinal)
 	assert.Equal(t, sess.ID, evB.SessionID)
 
 	// Gen A attributes its tokens to the planner message.
