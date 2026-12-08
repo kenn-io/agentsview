@@ -51,15 +51,20 @@ func (s *Store) searchContentHybrid(
 		}
 	}
 	k := max(f.Limit*4, db.SemanticOverfetchMin)
-	var vecLeg hybridLeg
-	var err error
+	var vecLeg, kwLeg hybridLeg
+	var vector func(context.Context) error
 	if searcher != nil {
-		vecLeg, err = s.hybridVectorLeg(ctx, f, searcher, k)
-		if err != nil {
-			return db.ContentSearchPage{}, err
+		vector = func(ctx context.Context) error {
+			var err error
+			vecLeg, err = s.hybridVectorLeg(ctx, f, searcher, k)
+			return err
 		}
 	}
-	kwLeg, err := s.hybridKeywordLeg(ctx, f, searcher, k)
+	err := db.RunHybridLegs(ctx, searcher != nil, vector, func(ctx context.Context) error {
+		var err error
+		kwLeg, err = s.hybridKeywordLeg(ctx, f, searcher, k)
+		return err
+	})
 	if err != nil {
 		return db.ContentSearchPage{}, err
 	}
@@ -183,13 +188,7 @@ func (s *Store) fetchHybridKeywordBatch(
 			return nil, fmt.Errorf("scanning clickhouse hybrid keyword hit: %w", err)
 		}
 		hit.ordinal = int(ordinal)
-		start, end := db.FTSSnippetRange(f.Pattern, content)
-		if ranked {
-			start, end = db.WordSnippetRange(content, f.Pattern, words)
-		}
-		lo, hi := db.SnippetBounds(content, start, end, db.ContentSnippetRadius)
 		hit.content = content
-		hit.snippet = content[lo:hi]
 		hits = append(hits, hit)
 	}
 	return hits, rows.Err()
@@ -324,6 +323,15 @@ func (s *Store) enrichHybridMatches(
 		content := info.content
 		if _, keyword := kwDisplay[m.Unit.Key]; keyword {
 			content = d.content
+			kf := f
+			kf.Mode = "fts"
+			_, words, ranked := db.RouteContentWords(kf)
+			start, end := db.FTSSnippetRange(f.Pattern, content)
+			if ranked {
+				start, end = db.WordSnippetRange(content, f.Pattern, words)
+			}
+			lo, hi := db.SnippetBounds(content, start, end, db.ContentSnippetRadius)
+			d.snippet = content[lo:hi]
 		}
 		snippet := f.SemanticSnippet(content, d.snippet)
 		score := m.Score

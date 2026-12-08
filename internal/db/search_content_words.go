@@ -1779,9 +1779,13 @@ func hydrateContentWordPage(
 	if err != nil {
 		return nil, err
 	}
+	bodyColumn := "COALESCE(m.dialogue_text, m.content)"
+	if f.Mode == "hybrid" {
+		bodyColumn = "''"
+	}
 	rows, err := tx.QueryContext(ctx,
 		`SELECT m.id, m.session_id, s.project, s.agent, s.transcript_revision,
-			m.role, m.ordinal, COALESCE(m.timestamp,''), COALESCE(m.dialogue_text, m.content)
+			m.role, m.ordinal, COALESCE(m.timestamp,''), `+bodyColumn+`
 		FROM json_each(?) j
 		CROSS JOIN messages m ON m.id = j.value
 		CROSS JOIN sessions s ON s.id = m.session_id`,
@@ -1831,25 +1835,35 @@ func hydrateContentWordPage(
 		}
 		m := fr.match
 		m.MatchedWords = c.n
-		if start, end, found := wordSnippetSpan(fr.body, f.Pattern, targets); found {
-			m.Snippet = f.BuildSnippet(fr.body, start, end)
-		} else {
-			if ftsSnippetStmt == nil {
-				ftsSnippetStmt, err = tx.PrepareContext(ctx,
-					`SELECT snippet(messages_fts, 0, '', '', '...', 32)
-					FROM messages_fts WHERE rowid = ? AND messages_fts.content MATCH ?`,
-				)
-				if err != nil {
-					return nil, fmt.Errorf("preparing word snippet: %w", err)
+		if f.Mode != "hybrid" {
+			var snippetErr error
+			m.Snippet = wordPreview(f, targets, fr.body, func() string {
+				if ftsSnippetStmt == nil {
+					ftsSnippetStmt, snippetErr = tx.PrepareContext(ctx,
+						`SELECT snippet(messages_fts, 0, '', '', '...', 32)
+						FROM messages_fts WHERE rowid = ? AND messages_fts.content MATCH ?`)
+					if snippetErr != nil {
+						return ""
+					}
 				}
+				var fragment string
+				_ = ftsSnippetStmt.QueryRowContext(ctx, c.id, q.snippetTerm()).Scan(&fragment)
+				return fragment
+			})
+			if snippetErr != nil {
+				return nil, fmt.Errorf("preparing word snippet: %w", snippetErr)
 			}
-			var fragment string
-			_ = ftsSnippetStmt.QueryRowContext(ctx, c.id, q.snippetTerm()).Scan(&fragment)
-			m.Snippet = f.SemanticSnippet(fr.body, fragment)
 		}
 		out = append(out, m)
 	}
 	return out, nil
+}
+
+func wordPreview(f ContentSearchFilter, targets []string, body string, fragment func() string) string {
+	if start, end, found := wordSnippetSpan(body, f.Pattern, targets); found {
+		return f.BuildSnippet(body, start, end)
+	}
+	return f.SemanticSnippet(body, fragment())
 }
 
 // lexicalMessageFilter is the scope, system, and anchor filter the substring

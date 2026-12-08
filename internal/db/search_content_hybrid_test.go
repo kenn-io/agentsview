@@ -1,8 +1,12 @@
 package db
 
 import (
+	"context"
+	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -757,5 +761,95 @@ func TestSearchContentHybridKeywordOnlyIgnoresMirrorScope(t *testing.T) {
 	require.Len(t, page.Matches, 2)
 	for _, match := range page.Matches {
 		assert.Equal(t, [2]int{1, 2}, match.OrdinalRange)
+	}
+}
+
+type overlappingHybridSearcher struct {
+	resolved chan struct{}
+	count    atomic.Int32
+}
+
+func (s *overlappingHybridSearcher) PrepareSemanticSearch(ctx context.Context, _ string) (VectorSearchPage, int, error) {
+	return func(ctx context.Context, _ int) ([]VectorHit, bool, error) {
+		select {
+		case <-s.resolved:
+		case <-ctx.Done():
+			return nil, false, ctx.Err()
+		}
+		return []VectorHit{{SessionID: "s1", Ordinal: 0}}, true, nil
+	}, 0, nil
+}
+
+func (s *overlappingHybridSearcher) ResolveMessageUnits(_ context.Context, refs []MessageRef) ([]UnitRef, error) {
+	if s.count.Add(1) == 3 {
+		close(s.resolved)
+	}
+	return make([]UnitRef, len(refs)), nil
+}
+
+func TestSearchContentHybridOverlapsWithoutHoldingFTSSlots(t *testing.T) {
+	d := testDB(t)
+	requireFTS(t, d)
+	seedSearchSession(t, d, "s1", "project", [][2]string{{"user", "needle"}})
+	searcher := &overlappingHybridSearcher{resolved: make(chan struct{})}
+	d.SetVectorSearcher(searcher)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	results := make(chan error, 3)
+	for range 3 {
+		go func() {
+			_, err := d.SearchContent(ctx, ContentSearchFilter{Mode: "hybrid", Pattern: "needle"})
+			results <- err
+		}()
+	}
+	for range 3 {
+		require.NoError(t, <-results)
+	}
+}
+
+func TestRunHybridLegsErrorPrecedence(t *testing.T) {
+	vectorErr := errors.New("vector failed")
+	keywordErr := errors.New("keyword failed")
+	called := false
+	err := RunHybridLegs(t.Context(), false, func(context.Context) error { return vectorErr }, func(context.Context) error {
+		called = true
+		return keywordErr
+	})
+	assert.ErrorIs(t, err, vectorErr)
+	assert.False(t, called)
+	err = RunHybridLegs(t.Context(), true, func(context.Context) error { return vectorErr }, func(context.Context) error { return keywordErr })
+	assert.ErrorIs(t, err, vectorErr)
+}
+
+func TestSearchContentHybridVectorErrorWinsOverMissingFTS(t *testing.T) {
+	d := testDB(t)
+	requireFTS(t, d)
+	_, err := d.rawWriter().ExecContext(t.Context(), "DROP TABLE messages_fts")
+	require.NoError(t, err)
+	vectorErr := errors.New("vector failed")
+	d.SetVectorSearcher(&fakeVectorSearcher{err: vectorErr})
+	_, err = d.SearchContent(t.Context(), ContentSearchFilter{Mode: "hybrid", Pattern: "needle"})
+	assert.ErrorIs(t, err, vectorErr)
+}
+
+func TestSearchContentHybridWordPreviews(t *testing.T) {
+	d := testDB(t)
+	requireFTS(t, d)
+	seedSearchSession(t, d, "stem", "project", [][2]string{{"user", "organizing schedules"}})
+	seedSearchSession(t, d, "phrase", "project", [][2]string{{"user", "a quoted phrase here"}})
+	d.SetVectorSearcher(&fakeVectorSearcher{})
+	for _, tc := range []struct {
+		pattern string
+		preview string
+	}{
+		{"organization absentword", "organizing schedules"},
+		{`"quoted phrase"`, "a quoted phrase here"},
+	} {
+		t.Run(tc.pattern, func(t *testing.T) {
+			page, err := d.SearchContent(t.Context(), ContentSearchFilter{Mode: "hybrid", Pattern: tc.pattern})
+			require.NoError(t, err)
+			require.Len(t, page.Matches, 1)
+			assert.Equal(t, tc.preview, page.Matches[0].Snippet)
+		})
 	}
 }

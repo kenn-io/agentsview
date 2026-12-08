@@ -657,8 +657,8 @@ func (a searcherAdapter) PrepareSemanticSearch(
 // index's resolver, translating its error taxonomy (notably
 // vector.ErrMirrorVersionMismatch from a version-mismatched read-only
 // vectors.db) the same way PrepareSemanticSearch does. It needs no staleness
-// gate of its own: the hybrid path always calls PrepareSemanticSearch, which
-// enforces the gate, before resolving FTS hits.
+// gate of its own: the hybrid path also calls PrepareSemanticSearch, whose
+// staleness error takes precedence over a resolver error.
 func (a searcherAdapter) ResolveMessageUnits(
 	ctx context.Context, refs []db.MessageRef,
 ) ([]db.UnitRef, error) {

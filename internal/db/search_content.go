@@ -403,7 +403,7 @@ func (db *DB) SearchContent(
 	if err := ApplyToolFilters(&f); err != nil {
 		return ContentSearchPage{}, err
 	}
-	if f.Mode != "semantic" && f.Mode != "fts" && (f.Mode != "hybrid" || f.KeywordOnly) {
+	if f.Mode != "semantic" && f.Mode != "fts" {
 		var cancel context.CancelFunc
 		ctx, cancel = WithContentScanDeadline(ctx)
 		defer cancel()
@@ -2025,33 +2025,33 @@ func (db *DB) searchContentHybrid(
 		}
 	}
 	k := max(f.Limit*4, SemanticOverfetchMin)
-	var vecLeg hybridLeg
-	var err error
+	var vecLeg, ftsLeg hybridLeg
+	var vector func(context.Context) error
 	if searcher != nil {
-		vecLeg, err = db.hybridVectorLeg(ctx, f, searcher, k)
-		if err != nil {
-			return ContentSearchPage{}, err
+		vector = func(ctx context.Context) error {
+			var err error
+			vecLeg, err = db.hybridVectorLeg(ctx, f, searcher, k)
+			return err
 		}
 	}
-	if searcher != nil {
-		var cancel context.CancelFunc
-		ctx, cancel = WithContentScanDeadline(ctx)
-		defer cancel()
-	}
-	if !db.HasFTS(ctx) {
-		if err := ctx.Err(); err != nil {
-			return ContentSearchPage{}, err
+	err := RunHybridLegs(ctx, searcher != nil, vector, func(ctx context.Context) error {
+		if !db.HasFTS(ctx) {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			return errFTSUnavailable
 		}
-		return ContentSearchPage{}, errFTSUnavailable
-	}
-	if f.SessionID == "" {
-		release, err := db.acquireFTSLane(ctx)
-		if err != nil {
-			return ContentSearchPage{}, err
+		if f.SessionID == "" {
+			release, err := db.acquireFTSLane(ctx)
+			if err != nil {
+				return err
+			}
+			defer release()
 		}
-		defer release()
-	}
-	ftsLeg, err := db.hybridFTSLeg(ctx, f, searcher, k)
+		var err error
+		ftsLeg, err = db.hybridFTSLeg(ctx, f, searcher, k)
+		return err
+	})
 	if err != nil {
 		return ContentSearchPage{}, err
 	}
@@ -2061,6 +2061,34 @@ func (db *DB) searchContentHybrid(
 
 	merged := RRFMerge([][]RankedUnit{vecLeg.ranked, ftsLeg.ranked}, f.Limit)
 	return db.enrichHybridMatches(ctx, f, merged, vecLeg.display, ftsLeg.display)
+}
+
+// RunHybridLegs runs the two search legs, giving vector errors precedence.
+func RunHybridLegs(ctx context.Context, concurrent bool, vector, keyword func(context.Context) error) error {
+	if !concurrent {
+		if vector != nil {
+			if err := vector(ctx); err != nil {
+				return err
+			}
+		}
+		return keyword(ctx)
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- keyword(ctx) }()
+	var vectorErr error
+	if vector != nil {
+		vectorErr = vector(ctx)
+	}
+	if vectorErr != nil {
+		cancel()
+	}
+	keywordErr := <-done
+	if vectorErr != nil {
+		return vectorErr
+	}
+	return keywordErr
 }
 
 // hybridVectorLeg over-fetches k semantic unit hits, drops any whose session
@@ -2179,9 +2207,6 @@ func (db *DB) hybridWordHits(
 		sessionsWhere: sessionsWhere, sessionsArgs: sessionsArgs,
 		where: "m.role IN ('user','assistant') AND m.is_system = 0 AND " + SystemPrefixSQL("m.content", "m.role"),
 	}
-	// Keep the fragment unredacted until enrichment locates it in the full
-	// message. The final snippet is redacted against that full message.
-	f.RevealSecrets = true
 	matches, err := selectContentWordPage(ctx, snapshot.tx, f, q, filter, 0, limit)
 	if err != nil {
 		return nil, err
@@ -2335,6 +2360,20 @@ func (db *DB) enrichHybridMatches(
 		return ContentSearchPage{}, err
 	}
 
+	q, _ := contentWordsQuery(f.Pattern)
+	targets := wordSnippetTargets(q)
+	previewFilter := f
+	previewFilter.RevealSecrets = true
+	var snippetTx *sql.Tx
+	var snippetStmt *sql.Stmt
+	defer func() {
+		if snippetStmt != nil {
+			_ = snippetStmt.Close()
+		}
+		if snippetTx != nil {
+			_ = snippetTx.Rollback()
+		}
+	}()
 	out := make([]ContentMatch, 0, len(merged))
 	for i, m := range merged {
 		d := displays[i]
@@ -2345,6 +2384,29 @@ func (db *DB) enrichHybridMatches(
 		content := info.content
 		if _, fromFTS := ftsDisplay[m.Unit.Key]; fromFTS {
 			content = info.dialogueContent
+			if d.matchedWords > 0 {
+				var snippetErr error
+				d.snippet = wordPreview(previewFilter, targets, content, func() string {
+					if snippetStmt == nil {
+						snippetTx, snippetErr = db.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+						if snippetErr != nil {
+							return ""
+						}
+						snippetStmt, snippetErr = snippetTx.PrepareContext(ctx, `SELECT snippet(messages_fts, 0, '', '', '...', 32)
+							FROM messages_fts WHERE rowid = (SELECT id FROM messages WHERE session_id = ? AND ordinal = ?)
+							AND messages_fts.content MATCH ?`)
+						if snippetErr != nil {
+							return ""
+						}
+					}
+					var fragment string
+					_ = snippetStmt.QueryRowContext(ctx, d.sessionID, d.ordinal, q.snippetTerm()).Scan(&fragment)
+					return fragment
+				})
+				if snippetErr != nil {
+					return ContentSearchPage{}, fmt.Errorf("preparing word snippet: %w", snippetErr)
+				}
+			}
 		}
 		score := m.Score
 		out = append(out, ContentMatch{
