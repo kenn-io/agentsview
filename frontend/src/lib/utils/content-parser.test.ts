@@ -209,6 +209,30 @@ describe("parseContent - folded harness envelopes", () => {
     ]);
   });
 
+  it("folds the leading pair when the typed text starts on the next line", () => {
+    expect(fold(`${muse}\nReview the change.`)).toEqual([
+      { type: "xml-fold", label: "runtime_info", content: "harness" },
+      { type: "xml-fold", label: "pull_request_linking", content: "links" },
+      { type: "text", content: "Review the change." },
+    ]);
+  });
+
+  it.each([
+    ["text after it", `${tail}\nmore typed text`],
+    [
+      "its tags reversed",
+      "<pull_request_linking>\nlinks\n</pull_request_linking>\n\n<runtime_info>harness</runtime_info>",
+    ],
+    ["only one of its tags", "<runtime_info>harness</runtime_info>"],
+  ])("leaves a trailing pair with %s as text", (_, after) => {
+    const text = `${instructions}\n\n${request("Fix it")}\n\n${after}`;
+    expect(folds(text).map((segment) => segment.label)).toEqual(["t3_code_instructions"]);
+  });
+
+  it("leaves a trailing pair after a request with no instructions block as text", () => {
+    expect(folds(`${request("Fix it")}\n\n${tail}`)).toEqual([]);
+  });
+
   it("keeps a tag typed right after the leading pair as text", () => {
     const typed = "<runtime_info>my example</runtime_info> is the tag.";
     expect(fold(`${muse}${typed}`).at(-1)).toEqual({ type: "text", content: typed });

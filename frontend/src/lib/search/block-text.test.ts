@@ -112,9 +112,29 @@ describe("collectSearchBlocks", () => {
     expect(blocks.map((block) => block.text).join(" ")).toContain("typedneedle");
   });
 
+  it("leaves the trailing pair after a request out of find", () => {
+    const text =
+      "<t3_code_instructions>\nrules\n</t3_code_instructions>\n\n<user_request>\nrequestneedle\n</user_request>\n\n<runtime_info>\ntailneedle\n</runtime_info>\n\n<pull_request_linking>\nlinks\n</pull_request_linking>";
+    const found = collectSearchBlocks(message(text, { role: "user" }))
+      .map((block) => block.text)
+      .join(" ");
+    expect(found).toContain("requestneedle");
+    expect(found).not.toContain("tailneedle");
+  });
+
   it("keeps the same envelope searchable in an assistant answer", () => {
-    const blocks = collectSearchBlocks(message("<runtime_info>\nanswerneedle\n</runtime_info>"));
-    expect(blocks.map((block) => block.text).join(" ")).toContain("answerneedle");
+    const pair =
+      "<runtime_info>\nanswerneedle\n</runtime_info>\n\n<pull_request_linking>\nlinks\n</pull_request_linking>Hi";
+    expect(
+      collectSearchBlocks(message(pair, { role: "user" }))
+        .map((block) => block.text)
+        .join(" "),
+    ).not.toContain("answerneedle");
+    expect(
+      collectSearchBlocks(message(pair))
+        .map((block) => block.text)
+        .join(" "),
+    ).toContain("answerneedle");
   });
 
   it("keeps code and thinking raw and renders skill Markdown", () => {

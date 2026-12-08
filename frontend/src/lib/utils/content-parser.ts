@@ -47,8 +47,12 @@ function foldedXmlMatches(text: string): Match[] {
   return tail ? [...head, ...tail] : head;
 }
 
+const SPACE_RE = /\s*/y;
+
+/** Counts whitespace at `from` without copying the rest of a long message. */
 function leadingSpace(text: string, from: number): number {
-  return /^\s*/.exec(text.slice(from))?.[0].length ?? 0;
+  SPACE_RE.lastIndex = from;
+  return SPACE_RE.exec(text)?.[0].length ?? 0;
 }
 
 /**

@@ -74,8 +74,8 @@
     border-radius: var(--radius-sm);
   }
 
-  /* Before the shared hover rule, which must win over this reset. */
-  .xml-fold-close {
+  /* Zero specificity, so the shared hover rule wins in any order. */
+  :global(:where(.xml-fold-close)) {
     border: none;
     background: transparent;
     color: inherit;
