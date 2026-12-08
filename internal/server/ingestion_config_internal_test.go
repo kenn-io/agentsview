@@ -240,48 +240,12 @@ func TestIngestionConfigKeepsPrivacySettingsUntilRestart(t *testing.T) {
 	again := s.ingestionConfig()
 	assert.Equal(t, startup.SyncIncludeCwdPrefixes, again.SyncIncludeCwdPrefixes)
 	assert.Equal(t, startup.ResultContentBlockedCategories, again.ResultContentBlockedCategories)
-	t.Run("first on-demand sync", func(t *testing.T) {
-		dataDir, root, project, other := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
-		const sessionID = "019eb791-cf7d-75c1-8439-9ed74c1229e1"
-		path := filepath.Join(root, "2026", "08", "31", "rollout-2026-08-31T10-00-00-"+sessionID+".jsonl")
-		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
-		require.NoError(t, os.WriteFile(path, []byte(testjsonl.JoinJSONL(
-			testjsonl.CodexSessionMetaJSON(sessionID, project, "codex_cli_rs", "2026-08-31T10:00:00Z"),
-			testjsonl.CodexMsgJSON("user", "example prompt", "2026-08-31T10:00:01Z"),
-			testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "call-1", map[string]any{"cmd": "echo example"}, "2026-08-31T10:00:02Z"),
-			testjsonl.CodexFunctionCallOutputJSON("call-1", "example output", "2026-08-31T10:00:03Z"),
-		)), 0o600))
-		database := dbtest.OpenTestDB(t)
-		s := New(config.Config{DataDir: dataDir, AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, ArchiveContent: config.ArchiveContentFull, SyncIncludeCwdPrefixes: []string{project}, ResultContentBlockedCategories: []string{"Bash"}}, database, nil)
-		content, folders, categories := "usage", []string{other}, []string{}
-		_, err := s.humaUpdateSettings(t.Context(), &settingsInput{Body: settingsUpdateRequest{ArchiveContent: &content, SyncIncludeCwdPrefixes: &folders, ResultContentBlockedCategories: &categories}})
-		require.NoError(t, err)
-		engine := s.syncEngineForLocal(t.Context(), database)
-		t.Cleanup(engine.Close)
-		require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
-		page, err := database.ListSessions(t.Context(), db.SessionFilter{Limit: 10})
-		require.NoError(t, err)
-		require.Len(t, page.Sessions, 1)
-		messages, err := database.GetAllMessages(t.Context(), page.Sessions[0].ID)
-		require.NoError(t, err)
-		var promptFound, blockedResultFound bool
-		for _, msg := range messages {
-			promptFound = promptFound || strings.Contains(msg.Content, "example prompt")
-			for _, call := range msg.ToolCalls {
-				if call.ToolName == "exec_command" {
-					blockedResultFound = call.ResultContent == "" && call.ResultContentLength > 0
-				}
-			}
-		}
-		assert.True(t, promptFound)
-		assert.True(t, blockedResultFound)
-	})
 }
 
 func TestSavedProjectFolderFiltersSessionsAfterRestart(t *testing.T) {
 	dataDir, root, project, other := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
 	database := dbtest.OpenTestDB(t)
-	s := New(config.Config{Host: "127.0.0.1", DataDir: dataDir}, database, nil)
+	s := New(config.Config{Host: "127.0.0.1", DataDir: dataDir, AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, SyncIncludeCwdPrefixes: []string{other}}, database, nil)
 	body, err := json.Marshal(map[string]any{"sync_include_cwd_prefixes": []string{project}})
 	require.NoError(t, err)
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/v1/settings", strings.NewReader(string(body)))
@@ -292,10 +256,6 @@ func TestSavedProjectFolderFiltersSessionsAfterRestart(t *testing.T) {
 	s.Handler().ServeHTTP(w, req)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 
-	// A restarted server reads the persisted policy and discovers new sessions.
-	loaded, err := config.LoadReadOnlyAt(dataDir)
-	require.NoError(t, err)
-	loaded.AgentDirs = map[parser.AgentType][]string{parser.AgentCodex: {root}}
 	for _, session := range []struct{ id, cwd string }{
 		{"019eb791-cf7d-75c1-8439-9ed74c1229e1", project},
 		{"019eb791-cf7d-75c1-8439-9ed74c1229e2", other},
@@ -307,12 +267,23 @@ func TestSavedProjectFolderFiltersSessionsAfterRestart(t *testing.T) {
 			testjsonl.CodexMsgJSON("user", "example prompt", "2026-08-31T10:00:01Z"),
 		)), 0o600))
 	}
-	restarted := New(loaded, database, nil)
-	engine := restarted.syncEngineForLocal(t.Context(), database)
+	engine := s.syncEngineForLocal(t.Context(), database)
 	t.Cleanup(engine.Close)
-	stats := engine.SyncAll(t.Context(), nil)
-	require.Zero(t, stats.Failed)
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
 	page, err := database.ListSessions(t.Context(), db.SessionFilter{Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, page.Sessions, 1)
+	assert.Equal(t, other, page.Sessions[0].Cwd)
+
+	loaded, err := config.LoadReadOnlyAt(dataDir)
+	require.NoError(t, err)
+	loaded.AgentDirs = map[parser.AgentType][]string{parser.AgentCodex: {root}}
+	restartedDB := dbtest.OpenTestDB(t)
+	restarted := New(loaded, restartedDB, nil)
+	restartedEngine := restarted.syncEngineForLocal(t.Context(), restartedDB)
+	t.Cleanup(restartedEngine.Close)
+	require.Equal(t, 1, restartedEngine.SyncAll(t.Context(), nil).Synced)
+	page, err = restartedDB.ListSessions(t.Context(), db.SessionFilter{Limit: 10})
 	require.NoError(t, err)
 	require.Len(t, page.Sessions, 1)
 	assert.Equal(t, project, page.Sessions[0].Cwd)

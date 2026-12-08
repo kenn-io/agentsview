@@ -153,7 +153,9 @@ describe("PrivacyStorageSettings", () => {
     expect(settingsService.putApiV1Settings).toHaveBeenCalledWith({
       result_content_blocked_categories: ["Glob", "Mcp_custom"],
     });
-    cleanup();
+  });
+
+  it("keeps MCP verbatim when saving categories", async () => {
     setSaved({ result_content_blocked_categories: ["MCP", "Read"] });
     settingsService.putApiV1Settings.mockResolvedValue(
       response({ ...DEFAULTS, result_content_blocked_categories: ["MCP"] }, true),
@@ -230,7 +232,7 @@ describe("PrivacyStorageSettings", () => {
   it("sends only the changed fields and offers the restart after Save", async () => {
     const saved: Saved = { ...DEFAULTS, sync_include_cwd_prefixes: ["/work/a"] };
     settingsService.putApiV1Settings.mockResolvedValue(response(saved, true));
-    const { container, getByRole, findByRole } = render(PrivacyStorageSettings);
+    const { container, getByRole, findByRole, queryByRole } = render(PrivacyStorageSettings);
 
     await fireEvent.click(getByRole("radio", { name: "Chosen folders" }));
     const add = getByRole("textbox", { name: "Folder to add" });
@@ -245,6 +247,11 @@ describe("PrivacyStorageSettings", () => {
       "Saved changes apply after AgentsView restarts.",
     );
     expect(container.querySelector(".pending")).toBeNull();
+    settingsService.putApiV1Settings.mockResolvedValue(response(DEFAULTS, false));
+    await fireEvent.click(getByRole("radio", { name: "All folders" }));
+    await fireEvent.click(getByRole("button", { name: "Save" }));
+    expect(queryByRole("button", { name: "Restart now" })).toBeNull();
+    expect(queryByRole("status")).toBeNull();
   });
 
   it("keeps the draft and reports the error when Save fails", async () => {
