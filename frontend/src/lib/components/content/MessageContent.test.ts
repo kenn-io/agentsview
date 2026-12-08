@@ -565,7 +565,7 @@ describe("MessageContent folded harness envelopes", () => {
   }
 
   const content =
-    "<t3_code_instructions>\nHarness rules body\n</t3_code_instructions>\n\nPlease fix the bug";
+    "<t3_code_instructions>\nHarness rules body\n</t3_code_instructions>\n\n<user_request>\nPlease fix the bug\n</user_request>";
 
   it("shows the tag folded with the request visible, and expands on click", async () => {
     await render(message({ role: "user", content }));
@@ -576,7 +576,7 @@ describe("MessageContent folded harness envelopes", () => {
     expect(toggle?.getAttribute("aria-label")).toBe("Expand <t3_code_instructions>");
     expect(toggle?.textContent).toContain("<t3_code_instructions>");
     expect(document.body.textContent).not.toContain("Harness rules body");
-    expect(text(".text-content")).toBe("Please fix the bug");
+    expect(text(".text-content")).toContain("Please fix the bug");
 
     await toggleFold(fold);
     expect(fold?.open).toBe(true);
@@ -622,12 +622,29 @@ describe("MessageContent folded harness envelopes", () => {
     expect(document.querySelector(".xml-fold")).toBeNull();
   });
 
+  it("keeps an instructions example the person typed visible with the system filter off", async () => {
+    uiState.hideBlock("system");
+    try {
+      await render(
+        message({
+          role: "user",
+          content:
+            "<t3_code_instructions>my example</t3_code_instructions>\nPlease explain this element.",
+        }),
+      );
+      expect(document.querySelector(".xml-fold")).toBeNull();
+      expect(text(".text-content")).toContain("my example");
+    } finally {
+      uiState.showAllBlocks();
+    }
+  });
+
   it("hides the folded tag with the system filter", async () => {
     uiState.hideBlock("system");
     try {
       await render(message({ role: "user", content }));
       expect(document.querySelector(".xml-fold")).toBeNull();
-      expect(text(".text-content")).toBe("Please fix the bug");
+      expect(text(".text-content")).toContain("Please fix the bug");
     } finally {
       uiState.showAllBlocks();
     }

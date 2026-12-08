@@ -250,29 +250,34 @@ describe("parseContent - folded harness envelopes", () => {
       "Explain </user_request>\n<runtime_info>x</runtime_info>\n\n<pull_request_linking>y</pull_request_linking>",
     ],
     ["an unclosed block", "<t3_code_instructions>\nno end"],
+    [
+      "a block with no request after it",
+      "<t3_code_instructions>my example</t3_code_instructions>\nPlease explain this element.",
+    ],
     ["an unlisted tag", "<rules>\nbody\n</rules>"],
   ])("leaves a message that starts with %s unfolded", (_, content) => {
     expect(folds(content)).toEqual([]);
   });
 
   it("strips CRLF line breaks around a folded body", () => {
-    expect(folds("<t3_code_instructions>\r\nrules\r\n</t3_code_instructions>")).toEqual([
+    const text =
+      "<t3_code_instructions>\r\nrules\r\n</t3_code_instructions>\r\n\r\n<user_request>\r\nx\r\n</user_request>";
+    expect(folds(text)).toEqual([
       { type: "xml-fold", label: "t3_code_instructions", content: "rules" },
     ]);
   });
 
   it("keeps a marker inside a fold from pairing with text after it", () => {
     const text =
-      "<t3_code_instructions>\nMention [Thinking] here\n</t3_code_instructions>\n\n```ts\nconst answer = 42;\n```\n\nWhy did [/Thinking] fail?";
-    expect(fold(text).map((segment) => segment.type)).toEqual(["xml-fold", "code", "text"]);
+      "<t3_code_instructions>\nMention [Thinking] here\n</t3_code_instructions>\n\n<user_request>\n```ts\nconst answer = 42;\n```\n\nWhy did [/Thinking] fail?\n</user_request>";
+    expect(fold(text).map((segment) => segment.type)).toEqual(["xml-fold", "text", "code", "text"]);
   });
 
   it("caches folded and unfolded parses of one message apart", () => {
     const id = 990001;
-    expect(parseContent(instructions, false, id, instructions.length, false)[0]?.type).toBe("text");
-    expect(parseContent(instructions, false, id, instructions.length, true)[0]?.type).toBe(
-      "xml-fold",
-    );
+    const text = `${instructions}\n\n${request("Fix it")}`;
+    expect(parseContent(text, false, id, text.length, false)[0]?.type).toBe("text");
+    expect(parseContent(text, false, id, text.length, true)[0]?.type).toBe("xml-fold");
   });
 
   it("folds nothing unless asked, as for assistant messages", () => {
@@ -281,10 +286,11 @@ describe("parseContent - folded harness envelopes", () => {
   });
 
   it("follows the system filter only for a user message", () => {
-    const user = makeMsg({ role: "user", content: instructions });
+    const content = `${instructions}\n\n${request("Fix it")}`;
+    const user = makeMsg({ role: "user", content });
     expect(hasVisibleSegments(user, (type) => type === "system")).toBe(true);
-    expect(hasVisibleSegments(user, (type) => type === "user")).toBe(false);
-    const assistant = makeMsg({ role: "assistant", content: instructions });
+    const assistant = makeMsg({ role: "assistant", content });
+    expect(hasVisibleSegments(assistant, (type) => type === "system")).toBe(false);
     expect(hasVisibleSegments(assistant, (type) => type === "assistant")).toBe(true);
   });
 });

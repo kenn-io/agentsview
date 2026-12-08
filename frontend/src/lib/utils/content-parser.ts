@@ -42,7 +42,7 @@ function foldedXmlMatches(text: string): Match[] {
   if (!head || !lead) return [];
   const requestStart = lead.end + leadingSpace(text, lead.end);
   const requestEnd = text.lastIndexOf(USER_REQUEST_CLOSE);
-  if (!text.startsWith(USER_REQUEST_OPEN, requestStart) || requestEnd < requestStart) return head;
+  if (!text.startsWith(USER_REQUEST_OPEN, requestStart) || requestEnd < requestStart) return [];
   const tail = envelopeRun(text, requestEnd + USER_REQUEST_CLOSE.length, T3_TAIL, true);
   return tail ? [...head, ...tail] : head;
 }

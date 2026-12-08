@@ -90,11 +90,26 @@ describe("collectSearchBlocks", () => {
 
   it("leaves folded harness envelopes out of find", () => {
     const blocks = collectSearchBlocks(
-      message("<t3_code_instructions>\nfoldedneedle\n</t3_code_instructions>\n\nvisibleneedle", {
-        role: "user",
-      }),
+      message(
+        "<t3_code_instructions>\nfoldedneedle\n</t3_code_instructions>\n\n<user_request>\nvisibleneedle\n</user_request>",
+        { role: "user" },
+      ),
     );
-    expect(blocks.map((block) => block.text.trim())).toEqual(["visibleneedle"]);
+    const text = blocks.map((block) => block.text).join(" ");
+    expect(text).toContain("visibleneedle");
+    expect(text).not.toContain("foldedneedle");
+  });
+
+  it("keeps an unwrapped instructions example the person typed findable", () => {
+    const blocks = collectSearchBlocks(
+      message(
+        "<t3_code_instructions>typedneedle</t3_code_instructions>\nPlease explain this element.",
+        {
+          role: "user",
+        },
+      ),
+    );
+    expect(blocks.map((block) => block.text).join(" ")).toContain("typedneedle");
   });
 
   it("keeps the same envelope searchable in an assistant answer", () => {
