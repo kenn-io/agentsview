@@ -57,7 +57,10 @@ func TestReaderLaneWaitDiagnostics(t *testing.T) {
 			},
 			lane:  func(d *DB) *readerLane { return &d.contentScans },
 			stats: func(diag *walDiagnostics) *sql.DBStats { return &diag.contentStats },
-			cases: []waitCase{{"admitted wait", false, 2 * time.Second, true, false, false}},
+			cases: []waitCase{
+				{"admitted wait", false, 2 * time.Second, true, false, false},
+				{"canceled wait", true, 2 * time.Second, true, false, false},
+			},
 		},
 	}
 	for _, lane := range lanes {
@@ -81,7 +84,7 @@ func TestReaderLaneWaitDiagnostics(t *testing.T) {
 							release()
 						}
 					}()
-					ctx, cancel := context.WithCancel(t.Context())
+					ctx, cancel := context.WithCancel(WithContentScanBudget(t.Context()))
 					defer cancel()
 					done := make(chan error, 1)
 					go func() {
@@ -109,6 +112,7 @@ func TestReaderLaneWaitDiagnostics(t *testing.T) {
 						releases = releases[1:]
 						require.NoError(t, <-done)
 					}
+					assert.Equal(t, tc.wait, ContentScanWait(ctx))
 					activeLane := lane.lane(d)
 					activeLane.waitMu.Lock()
 					waitCount, waitDuration := activeLane.waitCount, activeLane.waitDuration
@@ -137,6 +141,38 @@ func TestReaderLaneWaitDiagnostics(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestFTSLaneContentScanWait(t *testing.T) {
+	d := testDB(t)
+	synctest.Test(t, func(t *testing.T) {
+		var releases []func()
+		for range ftsSearchSlots {
+			release, err := d.acquireFTSLane(t.Context())
+			require.NoError(t, err)
+			releases = append(releases, release)
+		}
+		defer func() {
+			for _, release := range releases {
+				release()
+			}
+		}()
+		ctx := WithContentScanBudget(t.Context())
+		done := make(chan error, 1)
+		go func() {
+			release, err := d.acquireFTSLane(ctx)
+			if release != nil {
+				release()
+			}
+			done <- err
+		}()
+		synctest.Wait()
+		time.Sleep(2 * time.Second)
+		releases[0]()
+		releases = releases[1:]
+		require.NoError(t, <-done)
+		assert.Equal(t, 2*time.Second, ContentScanWait(ctx))
+	})
 }
 
 func TestWALStallReportedWhileReaderHoldsSnapshot(t *testing.T) {

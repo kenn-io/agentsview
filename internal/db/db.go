@@ -1614,16 +1614,21 @@ func (lane *readerLane) acquire(ctx context.Context, size int, recordWait bool) 
 	if release, ok := lane.tryAcquire(size); ok {
 		return release, nil
 	}
-	if recordWait {
-		started := time.Now()
-		defer func() {
-			waited := time.Since(started)
+	started := time.Now()
+	defer func() {
+		waited := time.Since(started)
+		if budget, ok := ctx.Value(contentScanBudgetKey{}).(*contentScanBudget); ok && budget != nil {
+			budget.mu.Lock()
+			budget.wait += waited
+			budget.mu.Unlock()
+		}
+		if recordWait {
 			lane.waitMu.Lock()
 			lane.waitCount++
 			lane.waitDuration += waited
 			lane.waitMu.Unlock()
-		}()
-	}
+		}
+	}()
 	select {
 	case lane.slots <- struct{}{}:
 		return func() { <-lane.slots }, nil
@@ -1646,6 +1651,11 @@ func (db *DB) acquireFTSLane(ctx context.Context) (func(), error) {
 
 func (db *DB) acquireContentScanLane(ctx context.Context) (func(), error) {
 	return db.contentScans.acquire(ctx, contentScanSlots, true)
+}
+
+// TryHoldContentScanSlotForTest holds a content scan slot until released.
+func (db *DB) TryHoldContentScanSlotForTest() (func(), bool) {
+	return db.contentScans.tryAcquire(contentScanSlots)
 }
 
 // Open creates or opens a SQLite database at the given path.
