@@ -16,7 +16,7 @@
 
 <!-- Folds like an XML element in a code editor. The body mounts only while
      open, because a long session repeats an 11 KB block on every turn. -->
-<Disclosure variant="bare" bind:open class="xml-fold" summaryAttributes={{ class: "xml-fold-toggle", title: hint, "aria-label": tag }}>
+<Disclosure variant="bare" bind:open class="xml-fold" summaryAttributes={{ class: "xml-fold-toggle", title: hint, "aria-label": tag.replaceAll("_", " ") }}>
   {#snippet summary()}
     <span class="gutter" aria-hidden="true">
       {#if open}
@@ -118,7 +118,7 @@
      kit-ui-check-ignore: an inline marker inside the summary row; kit-ui Card is a block <div> */
   .ellipsis {
     flex-shrink: 0;
-    padding: 0 5px;
+    padding: 0 var(--space-2);
     border: 1px solid var(--border-muted);
     border-radius: var(--radius-sm);
     background: var(--bg-inset);
@@ -126,8 +126,8 @@
   }
 
   .xml-fold-body {
-    margin: 2px 0 2px calc(var(--xml-fold-pad) + var(--xml-fold-icon) / 2);
-    padding: 4px 0 4px calc(var(--xml-fold-tag-indent) - var(--xml-fold-pad) - var(--xml-fold-icon) / 2 - var(--xml-fold-guide));
+    margin: var(--space-1) 0 var(--space-1) calc(var(--xml-fold-pad) + var(--xml-fold-icon) / 2);
+    padding: var(--space-2) 0 var(--space-2) calc(var(--xml-fold-tag-indent) - var(--xml-fold-pad) - var(--xml-fold-icon) / 2 - var(--xml-fold-guide));
     border-left: var(--xml-fold-guide) solid var(--border-muted);
     color: var(--text-secondary);
     font: inherit;

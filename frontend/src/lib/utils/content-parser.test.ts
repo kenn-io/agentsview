@@ -286,6 +286,14 @@ describe("parseContent - folded harness envelopes", () => {
       "<t3_code_instructions>\nrules\n</t3_code_instructions>\n\n<user_request>\nFix it\n</user_request>\nExplain the last tag </user_request>",
     ],
     [
+      "a pasted turn whose follow-up ends with the closing tag on its own line",
+      "<t3_code_instructions>\nrules\n</t3_code_instructions>\n\n<user_request>\nFix it\n</user_request>\nExplain this last tag:\n</user_request>",
+    ],
+    [
+      "a request opener with text on its line",
+      "<t3_code_instructions>\nMy example rule\n</t3_code_instructions>\n\n<user_request>Explain the rule above.\n</user_request>",
+    ],
+    [
       "an indented request",
       "<t3_code_instructions>\nrules\n</t3_code_instructions>\n\n    <user_request>\nFix it\n</user_request>",
     ],
@@ -319,6 +327,16 @@ describe("parseContent - folded harness envelopes", () => {
     ]);
     const onlyFolds = makeMsg({ role: "user", content: `${pair}\n  ` });
     expect(hasVisibleSegments(onlyFolds, (type) => type === "user")).toBe(false);
+  });
+
+  it("folds a trailing pair that quotes the request's closing tag at a line start", () => {
+    const quoting =
+      "<runtime_info>\nsee\n</user_request>\n</runtime_info>\n\n<pull_request_linking>\nlinks\n</pull_request_linking>";
+    expect(
+      folds(`${instructions}\n\n${request("Fix it")}\n\n${quoting}`).map(
+        (segment) => segment.label,
+      ),
+    ).toEqual(["t3_code_instructions", "runtime_info", "pull_request_linking"]);
   });
 
   it("strips CRLF line breaks around a folded body", () => {

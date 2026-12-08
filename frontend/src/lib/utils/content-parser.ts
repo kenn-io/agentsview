@@ -18,7 +18,7 @@ export type SegmentType = "text" | "thinking" | "tool" | "code" | "skill" | "xml
  */
 const T3_HEAD = ["t3_code_instructions"];
 const T3_TAIL = ["runtime_info", "pull_request_linking"];
-const MUSE_HEAD = T3_TAIL;
+const MUSE_HEAD = ["runtime_info", "pull_request_linking"];
 const USER_REQUEST_OPEN = "<user_request>";
 const USER_REQUEST_CLOSE = "</user_request>";
 
@@ -33,8 +33,9 @@ const USER_REQUEST_CLOSE = "</user_request>";
  *   start the typed text on that same line, and T3 Code can add a feedback
  *   line there, so no shape is required after it.
  *
- * The typed request is never scanned, so a tag, fence, or marker a person
- * wrote cannot move a boundary.
+ * The request ends at its first `</user_request>` at a line start. If a person
+ * typed that tag themselves, the rest no longer matches a layout and nothing
+ * folds. Markdown and markers inside the request are never scanned here.
  */
 function foldedXmlMatches(text: string): Match[] {
   const muse = envelopeRun(text, 0, MUSE_HEAD, "head");
@@ -42,13 +43,15 @@ function foldedXmlMatches(text: string): Match[] {
   const head = envelopeRun(text, 0, T3_HEAD, "head");
   const lead = head?.at(-1);
   if (!head || !lead) return [];
-  // T3 Code writes both request delimiters at the start of a line.
+  // T3 Code writes each request delimiter on its own line start, and the
+  // typed text on the line after the opener.
   const requestStart = lead.end + leadingSpace(text, lead.end);
-  const requestEnd = text.lastIndexOf(`\n${USER_REQUEST_CLOSE}`) + 1;
-  const opensLine = text[requestStart - 1] === "\n";
+  const bodyStart = requestStart + USER_REQUEST_OPEN.length;
+  const requestEnd = text.indexOf(`\n${USER_REQUEST_CLOSE}`, requestStart) + 1;
   if (
-    !opensLine ||
+    text[requestStart - 1] !== "\n" ||
     !text.startsWith(USER_REQUEST_OPEN, requestStart) ||
+    !/^\r?\n/.test(text.slice(bodyStart, bodyStart + 2)) ||
     requestEnd <= requestStart
   ) {
     return [];
