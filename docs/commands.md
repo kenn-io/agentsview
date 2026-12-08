@@ -2412,12 +2412,13 @@ parser upgrade. It reads the current source file.
 transcript, and Claude's native companions, for an existing local checkout,
 then prints a resume command. It reads the local archive without starting a
 daemon and finds originals in configured local roots, remote mirrors,
-configured S3 roots, or configured archive snapshots (`[[archive_sources]]`
-with `snapshot` and `repository`). For a snapshot-backed session, it installs
-the transcript and companions kept by that snapshot without changing the
-archive or keeping an on-disk cache, and refuses when the snapshot is
-unconfigured, missing, or busy, or when saved records are ambiguous. Directory
-captures cannot materialize native sessions, and Codex is not yet supported.
+configured S3 roots, or, for Claude, configured archive snapshots
+(`[[archive_sources]]` with `snapshot` and `repository`). For a
+snapshot-backed Claude session, it installs the transcript and companions kept
+by that snapshot without changing the archive or keeping an on-disk cache, and
+refuses when the snapshot is unconfigured, missing, or busy, or when saved
+records are ambiguous. Directory captures cannot materialize native sessions,
+Pi sessions are not installed from snapshots, and Codex is not yet supported.
 Archive-only Claude fork sessions cannot be installed; select a
 session with a native Claude UUID. The transcript and companions together are
 limited to 512 MiB. `--server`, `--server-token-file`, and `--pg` are
