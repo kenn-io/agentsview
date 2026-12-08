@@ -37,7 +37,11 @@
     <!-- The closing tag also collapses, so a reader at the end of a long
          body does not scroll back up to fold it. -->
     <button type="button" class="xml-fold-toggle xml-fold-close" title={collapseHint} aria-label={collapseHint}
-      onclick={() => { open = false; }}>
+      onclick={(event) => {
+        // This button unmounts on close, so hand focus to the summary above.
+        event.currentTarget.closest("details")?.querySelector("summary")?.focus();
+        open = false;
+      }}>
       <span class="gutter" aria-hidden="true"><SquareMinusIcon size="13" strokeWidth="1.8" /></span>
       <span class="icon-space" aria-hidden="true"></span>
       <span class="tag" aria-hidden="true">&lt;/{tag}&gt;</span>

@@ -593,10 +593,12 @@ describe("MessageContent folded harness envelopes", () => {
     await toggleFold(fold);
     const close = document.querySelector<HTMLButtonElement>(".xml-fold-close");
     expect(close?.getAttribute("aria-label")).toBe("Collapse <t3_code_instructions>");
+    close?.focus();
     close?.click();
     await tick();
     expect(fold?.open).toBe(false);
     expect(document.querySelector(".xml-fold-body")).toBeNull();
+    expect(document.activeElement).toBe(fold?.querySelector("summary"));
   });
 
   it("does not fold the same block in an assistant answer", async () => {
