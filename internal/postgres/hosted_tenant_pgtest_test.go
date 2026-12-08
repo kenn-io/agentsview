@@ -539,6 +539,25 @@ func TestHostedTenantUpgradeInstallsTablesBeforeCatalogCheck(t *testing.T) {
 	}
 }
 
+func TestHostedTenantUpgradePreservesLegacyFrictionFindings(t *testing.T) {
+	t.Parallel()
+	f := newHostedFixture(t, "tenant-a")
+	ctx := t.Context()
+	_, err := f.admin.ExecContext(ctx, `ALTER TABLE friction_findings DROP COLUMN error_group_key`)
+	require.NoError(t, err)
+	_, err = f.runtime.ExecContext(ctx, `INSERT INTO sessions(id,project,machine,agent) VALUES ('legacy','p','m','claude');
+		INSERT INTO friction_findings(session_id,kind,detector,title,fingerprint,seq,rules_version)
+		VALUES ('legacy','error','tool_error','legacy failure','fp',0,'friction-v2')`)
+	require.NoError(t, err)
+
+	require.NoError(t, EnsureHostedTenant(ctx, f.admin, f.schema, f.tenant))
+	require.NoError(t, CheckHostedTenant(ctx, f.runtime, f.schema, f.tenant))
+	var groupKey sql.NullString
+	require.NoError(t, f.runtime.QueryRowContext(ctx, `SELECT error_group_key FROM friction_findings
+		WHERE session_id='legacy' AND title='legacy failure'`).Scan(&groupKey))
+	assert.False(t, groupKey.Valid, "legacy findings start without a grouping key")
+}
+
 // Hosted schemas provisioned before pricing_meta kept the OpenRouter
 // ownership list as a model_pricing row and the pricing times as text.
 // Provisioning, for an adopted mirror and for an already bound tenant,
