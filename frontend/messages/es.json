@@ -401,6 +401,8 @@
   "tool_block_image_open": "Ver la imagen a tamaño completo",
   "tool_block_image_close": "Cerrar la imagen a tamaño completo",
   "thinking_block_label": "Razonamiento",
+  "xml_fold_expand": "Expandir <{tag}>",
+  "xml_fold_collapse": "Contraer <{tag}>",
   "compact_boundary_title": "Ventana de contexto compactada en este punto",
   "compact_boundary_label": "Contexto compactado",
   "transcript_empty_messages": [

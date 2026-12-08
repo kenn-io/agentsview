@@ -9,7 +9,20 @@ import {
   systemBoundarySubtype,
 } from "./messages.js";
 
-export type SegmentType = "text" | "thinking" | "tool" | "code" | "skill";
+export type SegmentType = "text" | "thinking" | "tool" | "code" | "skill" | "xml-fold";
+
+/**
+ * Harness instruction envelopes that clients inject into user turns. T3 Code
+ * writes these around and after the typed request for Antigravity CLI, Copilot,
+ * Grok, and Muse sessions. They render folded and stay out of in-session find.
+ */
+export const FOLDED_XML_TAGS = ["t3_code_instructions", "runtime_info", "pull_request_linking"];
+
+/** A folded block opens at a line start and closes at a line end. */
+const FOLDED_XML_RE = new RegExp(
+  `^<(${FOLDED_XML_TAGS.join("|")})>\\n?([\\s\\S]*?)\\n?</\\1>[ \\t]*$`,
+  "gm",
+);
 
 export interface ContentSegment {
   type: SegmentType;
@@ -276,8 +289,20 @@ function extractMatches(text: string, parseTools = true): Match[] {
   // false-positive marker matches inside backtick-quoted
   // text (e.g. `` `[Thinking]` `` in prose).
   const codeSpans = scanInlineCodeSpans(text);
+  const codeBlocks = codeBlockMatches(text);
 
-  // Marked blocks first (explicit [/Thinking] delimiters)
+  // Folded envelopes first, so markers inside their bodies stay folded.
+  for (const m of text.matchAll(FOLDED_XML_RE)) {
+    const start = m.index!;
+    if (codeBlocks.some((c) => start >= c.start && start < c.end)) continue;
+    matches.push({
+      start,
+      end: start + m[0].length,
+      segment: { type: "xml-fold", content: m[2] ?? "", label: m[1] ?? "" },
+    });
+  }
+
+  // Marked blocks (explicit [/Thinking] delimiters)
   for (const m of text.matchAll(THINKING_MARKED_RE)) {
     if (insideInlineCode(m.index!, codeSpans)) continue;
     matches.push({
@@ -344,7 +369,7 @@ function extractMatches(text: string, parseTools = true): Match[] {
     }
   }
 
-  for (const m of codeBlockMatches(text)) {
+  for (const m of codeBlocks) {
     const idx = m.start;
     const insideOther = matches.some((o) => idx >= o.start && idx < o.end);
     if (insideOther) continue;
@@ -580,6 +605,7 @@ export function hasVisibleSegments(msg: Message, isVisible: (type: BlockType) =>
   return segs.some((s) => {
     if (s.type === "text") return isVisible(role);
     if (s.type === "skill") return isVisible(role);
+    if (s.type === "xml-fold") return isVisible("system");
     return isVisible(s.type);
   });
 }

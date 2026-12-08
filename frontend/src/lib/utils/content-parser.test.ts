@@ -171,6 +171,46 @@ describe("parseContent", () => {
   });
 });
 
+describe("parseContent - folded harness envelopes", () => {
+  const envelope =
+    "<t3_code_instructions>\n## Interaction mode\n\n[Thinking] not thinking\n</t3_code_instructions>\n\n" +
+    "<user_request>\nFix the flaky test\n</user_request>\n\n" +
+    "<runtime_info>Running in a harness.</runtime_info>";
+
+  it("folds each injected block and keeps the typed request as text", () => {
+    expect(parseContent(envelope)).toEqual([
+      {
+        type: "xml-fold",
+        label: "t3_code_instructions",
+        content: "## Interaction mode\n\n[Thinking] not thinking",
+      },
+      { type: "text", content: "<user_request>\nFix the flaky test\n</user_request>" },
+      { type: "xml-fold", label: "runtime_info", content: "Running in a harness." },
+    ]);
+  });
+
+  it("leaves a tag inside a code fence or mid-line as text", () => {
+    const fenced = "```xml\n<runtime_info>x</runtime_info>\n```";
+    expect(parseContent(fenced)).toEqual([
+      { type: "code", label: "xml", content: "<runtime_info>x</runtime_info>\n" },
+    ]);
+    const inline = "See <runtime_info>x</runtime_info> here";
+    expect(parseContent(inline)).toEqual([{ type: "text", content: inline }]);
+  });
+
+  it("leaves an unclosed or unlisted tag as text", () => {
+    for (const content of ["<t3_code_instructions>\nno end", "<rules>\nbody\n</rules>"]) {
+      expect(parseContent(content)).toEqual([{ type: "text", content }]);
+    }
+  });
+
+  it("follows the system filter for a message holding only a folded block", () => {
+    const msg = makeMsg({ role: "user", content: "<runtime_info>x</runtime_info>" });
+    expect(hasVisibleSegments(msg, (type) => type === "system")).toBe(true);
+    expect(hasVisibleSegments(msg, (type) => type === "user")).toBe(false);
+  });
+});
+
 describe("parseContent - thinking blocks", () => {
   it("separates thinking from following text at blank line", () => {
     const text = "[Thinking]\nsome thoughts\n\nHere is my response";

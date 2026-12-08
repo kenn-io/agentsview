@@ -553,6 +553,39 @@ describe("MessageContent", () => {
   });
 });
 
+describe("MessageContent folded harness envelopes", () => {
+  const content =
+    "<t3_code_instructions>\nHarness rules body\n</t3_code_instructions>\n\nPlease fix the bug";
+
+  it("shows the tag folded with the request visible, and expands on click", async () => {
+    await render(message({ role: "user", content }));
+    const toggle = document.querySelector<HTMLButtonElement>(".xml-fold-toggle");
+    expect(toggle?.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle?.getAttribute("aria-label")).toBe("Expand <t3_code_instructions>");
+    expect(toggle?.textContent).toContain("<t3_code_instructions>");
+    expect(document.body.textContent).not.toContain("Harness rules body");
+    expect(text(".text-content")).toBe("Please fix the bug");
+
+    await click(".xml-fold-toggle");
+    expect(toggle?.getAttribute("aria-expanded")).toBe("true");
+    expect(text(".xml-fold-body")).toBe("Harness rules body");
+
+    await click(".xml-fold-toggle");
+    expect(document.querySelector(".xml-fold-body")).toBeNull();
+  });
+
+  it("hides the folded tag with the system filter", async () => {
+    uiState.hideBlock("system");
+    try {
+      await render(message({ role: "user", content }));
+      expect(document.querySelector(".xml-fold")).toBeNull();
+      expect(text(".text-content")).toBe("Please fix the bug");
+    } finally {
+      uiState.showAllBlocks();
+    }
+  });
+});
+
 describe("MessageContent filtered code fences", () => {
   function renderFilteredMessage(content: string, props: Record<string, unknown> = {}) {
     return mount(MessageContent, {

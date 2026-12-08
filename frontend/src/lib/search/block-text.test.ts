@@ -88,6 +88,15 @@ describe("collectSearchBlocks", () => {
     expect(block?.text).not.toContain("**");
   });
 
+  it("leaves folded harness envelopes out of find", () => {
+    const blocks = collectSearchBlocks(
+      message("<t3_code_instructions>\nfoldedneedle\n</t3_code_instructions>\n\nvisibleneedle", {
+        role: "user",
+      }),
+    );
+    expect(blocks.map((block) => block.text.trim())).toEqual(["visibleneedle"]);
+  });
+
   it("keeps code and thinking raw and renders skill Markdown", () => {
     const blocks = collectSearchBlocks(
       message(

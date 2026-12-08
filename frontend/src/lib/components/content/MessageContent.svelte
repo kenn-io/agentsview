@@ -23,6 +23,7 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
   import CodeBlock from "./CodeBlock.svelte";
   import MermaidBlock from "./MermaidBlock.svelte";
   import SkillBlock from "./SkillBlock.svelte";
+  import XmlFoldBlock from "./XmlFoldBlock.svelte";
   import { Button, CopyButton } from "@kenn-io/kit-ui";
   import { ui, type BlockType } from "../../stores/ui.svelte.js";
   import { pins } from "../../stores/pins.svelte.js";
@@ -270,7 +271,7 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
       </div>
     {/if}
     {#each segments as segment, segmentIndex}
-      {@const searchKey = activeSearchOrdinal === undefined || segment.type === "tool"
+      {@const searchKey = activeSearchOrdinal === undefined || segment.type === "tool" || segment.type === "xml-fold"
         ? undefined : blockKey(activeSearchOrdinal, segment.type, segmentIndex)}
       {#if segment.type === "thinking"}
         {#if blockVisible("thinking")}
@@ -278,6 +279,10 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
         {/if}
       {:else if segment.type === "tool"}
         <!-- Structured and legacy tool calls are rendered after prose. -->
+      {:else if segment.type === "xml-fold"}
+        {#if blockVisible("system")}
+          <XmlFoldBlock tag={segment.label ?? ""} content={segment.content} />
+        {/if}
       {:else if segment.type === "code"}
         {@const codeLabel = segment.label?.trim().toLowerCase()}
         {@const language = segment.label?.trim() ?? ""}

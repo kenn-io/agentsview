@@ -92,7 +92,7 @@ export function collectSearchBlocks(
     });
   };
   segments.forEach((segment, index) => {
-    if (segment.type === "tool") return;
+    if (segment.type === "tool" || segment.type === "xml-fold") return;
     const text =
       segment.type === "text" || segment.type === "skill"
         ? renderedText(segment.content, options)

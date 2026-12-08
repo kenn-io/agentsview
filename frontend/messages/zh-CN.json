@@ -387,6 +387,8 @@
   "tool_block_image_open": "查看原尺寸图片",
   "tool_block_image_close": "关闭原尺寸图片",
   "thinking_block_label": "思考",
+  "xml_fold_expand": "展开 <{tag}>",
+  "xml_fold_collapse": "折叠 <{tag}>",
   "compact_boundary_title": "上下文窗口在此处被压缩",
   "compact_boundary_label": "上下文已压缩",
   "transcript_empty_messages": [
