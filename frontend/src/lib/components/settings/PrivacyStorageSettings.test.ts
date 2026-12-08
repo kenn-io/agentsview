@@ -89,8 +89,9 @@ describe("PrivacyStorageSettings", () => {
       tool_result_images: "keep",
     });
     await settings.load();
-    const { getByText, queryByRole, queryByText } = render(PrivacyStorageSettings);
+    const { getByRole, getByText, queryByRole, queryByText } = render(PrivacyStorageSettings);
     expect(getByText("Tool-result images")).toBeTruthy();
+    expect(getByRole("radiogroup", { name: "When saving" })).toBeTruthy();
     expect(queryByRole("radio", { name: "Full" })).toBeNull();
     expect(queryByText("Projects")).toBeNull();
     expect(queryByText("Pending changes")).toBeNull();
