@@ -1232,9 +1232,11 @@ describe("SessionBreadcrumb", () => {
         ".view-trigger": "view",
         '[aria-label="Copy link to session"]': "actions",
         ".grade-badge": "grade",
-        ".session-id button": "id",
+        '.session-id [role="button"]': "id",
       };
-      const all = Array.from(document.querySelectorAll<HTMLElement>(".session-breadcrumb button"));
+      const all = Array.from(
+        document.querySelectorAll<HTMLElement>('.session-breadcrumb button, .session-breadcrumb [role="button"]'),
+      );
       return all.flatMap((element) => {
         const hit = Object.entries(names).find(([selector]) => element.matches(selector));
         return hit ? [hit[1]] : [];
