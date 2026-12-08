@@ -359,7 +359,7 @@ func TestBuildSessionFilterSQLPRHost(t *testing.T) {
 			where, args := BuildSessionFilterSQL(SessionFilter{PR: PRFilter{Number: 12}}, dialect)
 			assert.Equal(t, []any{12}, args)
 			numberPredicate := map[string]string{
-				"sqlite":     "EXISTS (SELECT 1 FROM json_each(NULLIF(pr_links, '')) pl WHERE 1=1 AND json_extract(pl.value, '$.number') = ?)",
+				"sqlite":     "id IN (SELECT session_id FROM session_pr_links WHERE 1=1 AND number = ?)",
 				"postgres":   "EXISTS (SELECT 1 FROM jsonb_array_elements(NULLIF(pr_links, '')::jsonb) pl WHERE TRUE AND (pl->>'number')::bigint = $1)",
 				"clickhouse": "arrayExists(pl -> true AND JSONExtractInt(pl, 'number') = ?, JSONExtractArrayRaw(pr_links))",
 			}

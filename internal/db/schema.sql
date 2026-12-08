@@ -831,6 +831,17 @@ CREATE TABLE IF NOT EXISTS session_labels (
     PRIMARY KEY (session_id, label)
 );
 
+-- Keep number untyped so JSON text and numeric values compare as before.
+CREATE TABLE IF NOT EXISTS session_pr_links (
+    session_id TEXT NOT NULL,
+    host,
+    repository,
+    number
+);
+CREATE INDEX IF NOT EXISTS idx_session_pr_links_session ON session_pr_links(session_id);
+CREATE INDEX IF NOT EXISTS idx_session_pr_links_repo_number_host ON session_pr_links(repository, number, host);
+CREATE INDEX IF NOT EXISTS idx_session_pr_links_number ON session_pr_links(number);
+
 -- Launcher-supplied parent links. Linking passes recompute them from current
 -- evidence: a link is the session's parent only while the transcript gives
 -- none, no tool-call spawn edge claims the session, and the link's chain

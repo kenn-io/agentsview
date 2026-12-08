@@ -321,6 +321,31 @@ func TestSyncWorkerResyncBuildModeBuildsReplacement(t *testing.T) {
 		"worker must leave the built replacement for the daemon to swap")
 }
 
+func TestSyncWorkerResyncBuildReadsPreparedOldArchive(t *testing.T) {
+	cfg := testConfigWithClaudeFixture(t)
+	database, err := db.Open(t.Context(), cfg.DBPath)
+	require.NoError(t, err)
+	engine := sync.NewEngine(t.Context(), database, workerEngineConfig(cfg))
+	require.Equal(t, 3, engine.SyncAll(t.Context(), nil).Synced)
+	engine.Close()
+	require.NoError(t, database.Close())
+	conn, err := sql.Open("sqlite3", cfg.DBPath)
+	require.NoError(t, err)
+	_, err = conn.ExecContext(t.Context(), `DELETE FROM session_pr_links; DELETE FROM stats WHERE key = 'session_pr_links_index_ready'; PRAGMA user_version = 129`)
+	require.NoError(t, err)
+	require.NoError(t, conn.Close())
+	// The daemon prepares the old archive before the rebuild worker reads it.
+	database, err = db.Open(t.Context(), cfg.DBPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	var out bytes.Buffer
+	require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "resync-build"}, &out))
+	result := decodeSingleResult(t, &out)
+	assert.Equal(t, "ok", result.Status)
+	assert.True(t, result.DiscoveryComplete)
+	assert.FileExists(t, cfg.DBPath+"-resync")
+}
+
 func TestSyncWorkerResyncBuildUsesConfiguredImagePolicy(t *testing.T) {
 	cfg := testConfigWithClaudeFixture(t)
 	claudeRoot := cfg.AgentDirs[parser.AgentClaude][0]
