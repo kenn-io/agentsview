@@ -3,8 +3,10 @@ package sync
 import (
 	"path/filepath"
 	"testing"
+	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/parser"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -49,4 +51,99 @@ func TestApplyWorktreeMappingToSingleSessionUsesSameFileSiblingForEmptyCwd(
 	require.NotNil(t, sibling)
 	assert.Equal(t, "branch", sibling.Project,
 		"same-file sibling supplies evidence but remains outside session scope")
+}
+
+func TestIncrementalWorktreeMappingRetractsRecallPastWatermark(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	database := openTestDB(t)
+	const machine, sessionID, generation = "test-host", "sample-session", "fp-a"
+	prefix := filepath.Join(t.TempDir(), "repo.worktrees")
+	cwd := filepath.Join(prefix, "branch")
+	database.SetExtractProjectFilter(nil, []string{"private"})
+	require.NoError(t, database.UpsertSession(ctx, db.Session{
+		ID: sessionID, Agent: "claude", Machine: machine, Project: "branch", Cwd: cwd,
+	}))
+	_, err := database.CreateWorktreeProjectMapping(ctx, db.WorktreeProjectMapping{
+		Machine: machine, PathPrefix: prefix, Project: "private", Enabled: true,
+	})
+	require.NoError(t, err)
+	_, err = database.EnsureExtractGeneration(ctx, db.ExtractGeneration{
+		Fingerprint: generation, Model: "test-model", Segmenter: "turns-v1",
+	})
+	require.NoError(t, err)
+	_, err = database.UpsertExtractProgress(ctx, db.ExtractProgressUpsert{
+		SessionID: sessionID, Fingerprint: generation, ContentDigest: "dg",
+		UnitsTotal: 1, StampedAt: time.Now(),
+	})
+	require.NoError(t, err)
+	inserted, err := database.InsertExtractedRecallEntries(ctx, []db.RecallEntry{
+		{
+			ID: "auto", SourceSessionID: sessionID, SourceRunID: generation,
+			Type: "fact", Scope: "project", Status: "accepted", ProvenanceOK: true,
+			ReviewState: "unreviewed_auto", Title: "lesson", Body: "generated",
+		},
+		{
+			ID: "reviewed", SourceSessionID: sessionID, SourceRunID: generation,
+			Type: "fact", Scope: "project", Status: "accepted", ProvenanceOK: true,
+			ReviewState: "human_reviewed", Title: "lesson", Body: "curated",
+		},
+	})
+	require.NoError(t, err)
+	require.Equal(t, 2, inserted)
+	reviewed, err := database.GetRecallEntry(ctx, "reviewed")
+	require.NoError(t, err)
+	require.NotNil(t, reviewed)
+
+	// Use only the reconciliation path, as with extraction disabled. Run
+	// its first pass in the gap between the append commit and project mapping.
+	var watermark time.Time
+	var appendStamp string
+	engine := NewEngine(ctx, database, EngineConfig{
+		Machine: machine, DisableSignalRecomputation: true,
+	})
+	t.Cleanup(engine.Close)
+	engine.incrementalCommittedHook = func(id string) {
+		require.Equal(t, sessionID, id)
+		committed, err := database.GetSessionFull(ctx, id)
+		require.NoError(t, err)
+		require.NotNil(t, committed)
+		require.Equal(t, "branch", committed.Project)
+		require.Equal(t, 1, committed.MessageCount)
+		require.NotNil(t, committed.LocalModifiedAt)
+		appendStamp = *committed.LocalModifiedAt
+		stamp, err := time.Parse(time.RFC3339Nano, appendStamp)
+		require.NoError(t, err)
+		rows, entries, err := database.ReconcileIneligibleExtractSessions(ctx, time.Time{})
+		require.NoError(t, err)
+		require.Zero(t, rows)
+		require.Zero(t, entries)
+		// Put the next pass's watermark past the append without a wall-clock wait.
+		watermark = stamp.Add(time.Millisecond)
+	}
+	now := time.Now()
+	require.NoError(t, engine.writeIncremental(ctx, &incrementalUpdate{
+		agent: parser.AgentClaude, sessionID: sessionID, machine: machine, cwd: cwd,
+		msgs:     []parser.ParsedMessage{{Role: parser.RoleUser, Content: "append", Timestamp: now}},
+		msgCount: 1, userMsgCount: 1, endedAt: now, nextOrdinal: 1,
+	}))
+	require.False(t, watermark.IsZero(), "the first pass ran before mapping")
+	mapped, err := database.GetSessionFull(ctx, sessionID)
+	require.NoError(t, err)
+	require.NotNil(t, mapped)
+	assert.Equal(t, "private", mapped.Project)
+	require.NotNil(t, mapped.LocalModifiedAt)
+	assert.Equal(t, appendStamp, *mapped.LocalModifiedAt, "sync mapping is not a local edit")
+
+	_, _, err = database.ReconcileIneligibleExtractSessions(ctx, watermark)
+	require.NoError(t, err)
+	auto, err := database.GetRecallEntry(ctx, "auto")
+	require.NoError(t, err)
+	assert.Nil(t, auto, "the generated entry must not outlive the mapping")
+	_, found, err := database.ExtractProgress(ctx, sessionID, generation)
+	require.NoError(t, err)
+	assert.False(t, found, "the excluded session must lose its generation progress")
+	kept, err := database.GetRecallEntry(ctx, "reviewed")
+	require.NoError(t, err)
+	assert.Equal(t, reviewed, kept, "human-reviewed entries must be left intact")
 }

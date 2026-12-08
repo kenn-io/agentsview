@@ -1847,8 +1847,9 @@ func extractSessionIneligibleSQL(allowCandidates bool, projects extractProjectSc
 // rediscovered and re-extracted from scratch. Both deletes are set-based —
 // no per-session host parameters, so retraction cannot be blocked by
 // SQLite's parameter limit however many sessions match. changedSince bounds
-// the walk: every ineligibility write records a local write, so the zero
-// value (fresh manager) is the only unbounded path. Returns how many
+// the walk by local write time. Worktree mapping can change a project without
+// a local write stamp, so it retracts excluded sessions in its own transaction.
+// The zero value (fresh manager) is the only unbounded path. Returns how many
 // progress rows were removed and how many entries were deleted.
 func (db *DB) ReconcileIneligibleExtractSessions(
 	ctx context.Context, changedSince time.Time,
@@ -1887,16 +1888,37 @@ func (db *DB) reconcileIneligibleExtractSessions(
 	predicate, bound := extractSessionIneligibleSQL(
 		db.ExtractCandidateFindingsAllowed(), db.extractProjectScope())
 	ineligible := `SELECT s.id FROM sessions s WHERE (` + predicate + `)` + scopeSQL
-	bound = append(bound, scopeArgs...)
-	entryArgs := make([]any, 0, len(bound)+1)
+	rows, entries, err := retractExtractOutputTx(ctx, tx, "recall_entries", ineligible,
+		append(bound, scopeArgs...)...)
+	if err != nil {
+		return 0, 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, 0, fmt.Errorf("commit extract reconcile: %w", err)
+	}
+	return rows, entries, nil
+}
+
+// retractExtractSessionOutputTx is for a session the caller already knows is
+// ineligible. Seek its entries directly instead of walking all generations.
+func retractExtractSessionOutputTx(ctx context.Context, tx *sql.Tx, sessionID string) error {
+	_, _, err := retractExtractOutputTx(ctx, tx,
+		"recall_entries INDEXED BY idx_recall_entries_source_session", "?", sessionID)
+	return err
+}
+
+func retractExtractOutputTx(
+	ctx context.Context, tx *sql.Tx, entryTable, sessionIDs string, args ...any,
+) (int, int, error) {
+	entryArgs := make([]any, 0, len(args)+1)
 	entryArgs = append(entryArgs, corerecall.ReviewStateUnreviewedAuto)
-	entryArgs = append(entryArgs, bound...)
+	entryArgs = append(entryArgs, args...)
 	result, err := tx.ExecContext(ctx, `
-		DELETE FROM recall_entries
+		DELETE FROM `+entryTable+`
 		WHERE review_state = ?
 		  AND source_run_id IN
 		      (SELECT fingerprint FROM recall_extract_generations)
-		  AND source_session_id IN (`+ineligible+`)`, entryArgs...)
+		  AND source_session_id IN (`+sessionIDs+`)`, entryArgs...)
 	if err != nil {
 		return 0, 0, fmt.Errorf("deleting ineligible entries: %w", err)
 	}
@@ -1906,16 +1928,13 @@ func (db *DB) reconcileIneligibleExtractSessions(
 	}
 	result, err = tx.ExecContext(ctx, `
 		DELETE FROM recall_extract_progress
-		WHERE session_id IN (`+ineligible+`)`, bound...)
+		WHERE session_id IN (`+sessionIDs+`)`, args...)
 	if err != nil {
 		return 0, 0, fmt.Errorf("removing ineligible progress rows: %w", err)
 	}
 	rowsRemoved, err := result.RowsAffected()
 	if err != nil {
 		return 0, 0, fmt.Errorf("counting reconciled progress rows: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, 0, fmt.Errorf("commit extract reconcile: %w", err)
 	}
 	return int(rowsRemoved), int(entriesDeleted), nil
 }
