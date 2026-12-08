@@ -35,47 +35,60 @@ import (
 // Keychain via `security find-generic-password`. Tracked.
 
 var (
-	agKeyOnce sync.Once
-	agKeyVal  []byte
-	errAGKey  error
+	agKeyMu     sync.RWMutex
+	agKeyLoaded bool
+	agKeyRaw    string
+	agKeyVal    []byte
+	errAGKey    error
 )
 
 // loadAntigravityKey returns the AES key (16, 24, or 32 bytes)
-// or an error explaining why no key was found. Cached for the
-// life of the process — agents only re-resolve the key on
-// restart.
+// or an error explaining why no key was found. The decoded key is
+// cached for the current ANTIGRAVITY_KEY value.
 func loadAntigravityKey() ([]byte, error) {
-	agKeyOnce.Do(func() {
-		raw := os.Getenv("ANTIGRAVITY_KEY")
-		if raw == "" {
-			errAGKey = errors.New(
-				"ANTIGRAVITY_KEY env var not set; set it " +
-					"to the base64-encoded key to decrypt " +
-					"Antigravity CLI conversations",
-			)
-			return
-		}
-		key, err := base64.StdEncoding.DecodeString(raw)
-		if err != nil {
-			errAGKey = errors.New(
-				"ANTIGRAVITY_KEY is not valid base64",
-			)
-			return
-		}
-		switch len(key) {
-		case 16, 24, 32:
-			agKeyVal = key
-		default:
-			errAGKey = errors.New(
-				"ANTIGRAVITY_KEY decodes to an unsupported " +
-					"AES key length (need 16/24/32 bytes)",
-			)
-		}
-	})
-	if errAGKey != nil {
+	raw := os.Getenv("ANTIGRAVITY_KEY")
+	agKeyMu.RLock()
+	if agKeyLoaded && agKeyRaw == raw {
+		key, err := agKeyVal, errAGKey
+		agKeyMu.RUnlock()
+		return key, err
+	}
+	agKeyMu.RUnlock()
+
+	agKeyMu.Lock()
+	defer agKeyMu.Unlock()
+	if agKeyLoaded && agKeyRaw == raw {
+		return agKeyVal, errAGKey
+	}
+	agKeyRaw = raw
+	agKeyLoaded = true
+	agKeyVal = nil
+	errAGKey = nil
+	if raw == "" {
+		errAGKey = errors.New(
+			"ANTIGRAVITY_KEY env var not set; set it " +
+				"to the base64-encoded key to decrypt " +
+				"Antigravity CLI conversations",
+		)
 		return nil, errAGKey
 	}
-	return agKeyVal, nil
+	key, err := base64.StdEncoding.DecodeString(raw)
+	if err != nil {
+		errAGKey = errors.New(
+			"ANTIGRAVITY_KEY is not valid base64",
+		)
+		return nil, errAGKey
+	}
+	switch len(key) {
+	case 16, 24, 32:
+		agKeyVal = key
+	default:
+		errAGKey = errors.New(
+			"ANTIGRAVITY_KEY decodes to an unsupported " +
+				"AES key length (need 16/24/32 bytes)",
+		)
+	}
+	return agKeyVal, errAGKey
 }
 
 // hasAntigravityKey reports whether decryption is currently

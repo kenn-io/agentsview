@@ -1598,7 +1598,8 @@ func (db *DB) DeleteParserExcludedSessions(ctx context.Context, ids []string) (i
 // emptyPlaceholderSessionPredicateSQL matches stored sessions that are verified
 // to be empty, uncurated placeholders: zero messages, zero saved usage, no
 // custom display_name, not trashed, and no stars, pinned messages, labels,
-// manual project assignments, commit links, or recall references.
+// manual project assignments, commit links, recall references, or external
+// parent links.
 const emptyPlaceholderSessionPredicateSQL = `
 	message_count = 0
 	AND total_output_tokens = 0
@@ -1615,7 +1616,9 @@ const emptyPlaceholderSessionPredicateSQL = `
 	AND NOT EXISTS (SELECT 1 FROM session_project_assignments spa WHERE spa.session_id = sessions.id)
 	AND NOT EXISTS (SELECT 1 FROM commit_links cl WHERE cl.session_id = sessions.id)
 	AND NOT EXISTS (SELECT 1 FROM recall_entries re WHERE re.source_session_id = sessions.id)
-	AND NOT EXISTS (SELECT 1 FROM recall_evidence rev WHERE rev.session_id = sessions.id)`
+	AND NOT EXISTS (SELECT 1 FROM recall_evidence rev WHERE rev.session_id = sessions.id)
+	AND NOT EXISTS (SELECT 1 FROM session_external_parents ep WHERE ep.session_id = sessions.id)
+	AND NOT EXISTS (SELECT 1 FROM session_external_parents ep WHERE ep.parent_session_id = sessions.id)`
 
 // EmptyPlaceholderSessionIDs returns the subset of ids whose stored row in
 // sessions is verified to be an empty, uncurated placeholder eligible for
@@ -1649,10 +1652,10 @@ func (db *DB) EmptyPlaceholderSessionIDs(ctx context.Context, ids []string) ([]s
 // DeleteEmptyPlaceholderSessions deletes rows from ids only when each stored
 // row is verified to be an empty, uncurated placeholder: zero messages, zero
 // saved usage, no custom display_name, not trashed, and no stars, pinned
-// messages, labels, manual project assignments, commit links, or recall
-// references. Previously populated or curated rows are preserved intact, and
-// deleted rows are not added to excluded_sessions so future syncs can import
-// them if source content appears later.
+// messages, labels, manual project assignments, commit links, recall
+// references, or external parent links. Previously populated or curated rows
+// are preserved intact, and deleted rows are not added to excluded_sessions so
+// future syncs can import them if source content appears later.
 func (db *DB) DeleteEmptyPlaceholderSessions(ctx context.Context, ids []string) ([]string, error) {
 	if err := db.requireWritable(); err != nil {
 		return nil, err

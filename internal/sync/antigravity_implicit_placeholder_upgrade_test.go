@@ -1,12 +1,13 @@
 package sync_test
 
 import (
-	"context"
+	"crypto/aes"
+	"crypto/cipher"
 	"database/sql"
+	"encoding/base64"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -15,38 +16,6 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
 )
-
-type antigravityParseCountingFactory struct {
-	parser.ProviderFactory
-	parses *atomic.Int64
-}
-
-func (f antigravityParseCountingFactory) NewProvider(cfg parser.ProviderConfig) parser.Provider {
-	return &antigravityParseCountingProvider{
-		Provider: f.ProviderFactory.NewProvider(cfg),
-		parses:   f.parses,
-	}
-}
-
-type antigravityParseCountingProvider struct {
-	parser.Provider
-	parses *atomic.Int64
-}
-
-func (p *antigravityParseCountingProvider) DiscoverEach(
-	ctx context.Context,
-	yield func(parser.SourceRef) error,
-) error {
-	return p.Provider.(parser.StreamingDiscoverer).DiscoverEach(ctx, yield)
-}
-
-func (p *antigravityParseCountingProvider) Parse(
-	ctx context.Context,
-	req parser.ParseRequest,
-) (parser.ParseOutcome, error) {
-	p.parses.Add(1)
-	return p.Provider.Parse(ctx, req)
-}
 
 func TestSyncAntigravityCLIImplicitEmptyPlaceholderSkippedAndRecovered(t *testing.T) {
 	t.Parallel()
@@ -62,12 +31,17 @@ func TestSyncAntigravityCLIImplicitEmptyPlaceholderSkippedAndRecovered(t *testin
 
 	baseFactory, ok := parser.ProviderFactoryByType(parser.AgentAntigravityCLI)
 	require.True(t, ok)
-	var parses atomic.Int64
+	counting := &parseCountingProvider{
+		Provider: baseFactory.NewProvider(parser.ProviderConfig{
+			Roots:   []string{root},
+			Machine: "local",
+		}),
+	}
 	cfg := sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentAntigravityCLI: {root}},
 		Machine:   "local",
 		ProviderFactories: []parser.ProviderFactory{
-			antigravityParseCountingFactory{ProviderFactory: baseFactory, parses: &parses},
+			parseCountingFactory{provider: counting},
 		},
 	}
 	engine := sync.NewEngine(t.Context(), database, cfg)
@@ -75,7 +49,7 @@ func TestSyncAntigravityCLIImplicitEmptyPlaceholderSkippedAndRecovered(t *testin
 
 	stats := engine.SyncAll(t.Context(), nil)
 	assert.Zero(t, stats.Synced)
-	assert.Equal(t, int64(1), parses.Load(), "initial sync should parse the empty implicit file once")
+	assert.Equal(t, int64(1), counting.parseCalls.Load(), "initial sync should parse the empty implicit file once")
 
 	sessionID := "antigravity-cli:implicit-" + id
 	sess, err := database.GetSession(t.Context(), sessionID)
@@ -91,14 +65,14 @@ func TestSyncAntigravityCLIImplicitEmptyPlaceholderSkippedAndRecovered(t *testin
 	unchanged := engine.SyncAll(t.Context(), nil)
 	assert.Zero(t, unchanged.Synced)
 	assert.Equal(t, 1, unchanged.Skipped)
-	assert.Equal(t, int64(1), parses.Load(), "unchanged warm sync must hit skipped_files without reparsing")
+	assert.Equal(t, int64(1), counting.parseCalls.Load(), "unchanged warm sync must hit skipped_files without reparsing")
 
 	reloaded := sync.NewEngine(t.Context(), database, cfg)
 	t.Cleanup(reloaded.Close)
 	unchangedCold := reloaded.SyncAll(t.Context(), nil)
 	assert.Zero(t, unchangedCold.Synced)
 	assert.Equal(t, 1, unchangedCold.Skipped)
-	assert.Equal(t, int64(1), parses.Load(), "unchanged cold sync must reuse persisted skipped_files without reparsing")
+	assert.Equal(t, int64(1), counting.parseCalls.Load(), "unchanged cold sync must reuse persisted skipped_files without reparsing")
 
 	// When history.jsonl later records a prompt for this implicit UUID, the
 	// composite fingerprint changes and the next sync reparses and imports it.
@@ -107,7 +81,7 @@ func TestSyncAntigravityCLIImplicitEmptyPlaceholderSkippedAndRecovered(t *testin
 
 	recovered := engine.SyncAll(t.Context(), nil)
 	assert.Equal(t, 1, recovered.Synced)
-	assert.Equal(t, int64(2), parses.Load(), "adding history.jsonl must invalidate the skip cache and reparse once")
+	assert.Equal(t, int64(2), counting.parseCalls.Load(), "adding history.jsonl must invalidate the skip cache and reparse once")
 
 	sess, err = database.GetSession(t.Context(), sessionID)
 	require.NoError(t, err)
@@ -727,4 +701,174 @@ func TestSyncAntigravityCLIImplicitCleanupOnlyEmitsSyncNotification(t *testing.T
 	assert.Zero(t, second.PlaceholdersDeleted())
 	assert.False(t, second.ChangedArchive())
 	assert.Equal(t, []string{"sessions"}, emitter.got())
+}
+
+func TestSyncAntigravityCLIImplicitPlaceholderPreservesExternalParentLinks(t *testing.T) {
+	t.Parallel()
+	const (
+		childLinkID  = "d1d1aaaa-1111-2222-3333-444455556666"
+		parentLinkID = "d2d2bbbb-1111-2222-3333-555566667777"
+		emptyID      = "d3d3cccc-1111-2222-3333-666677778888"
+	)
+	root := t.TempDir()
+	implDir := filepath.Join(root, "implicit")
+	require.NoError(t, os.MkdirAll(implDir, 0o755))
+
+	childLinkPath := filepath.Join(implDir, childLinkID+".pb")
+	parentLinkPath := filepath.Join(implDir, parentLinkID+".pb")
+	emptyPath := filepath.Join(implDir, emptyID+".pb")
+	for _, p := range []string{childLinkPath, parentLinkPath, emptyPath} {
+		require.NoError(t, os.WriteFile(p, []byte("opaque-encrypted-pb"), 0o600))
+	}
+
+	archivePath := filepath.Join(t.TempDir(), "archive.db")
+	database, err := db.OpenIsolated(t.Context(), archivePath)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, database.Close()) })
+
+	childLinkSessionID := "antigravity-cli:implicit-" + childLinkID
+	parentLinkSessionID := "antigravity-cli:implicit-" + parentLinkID
+	emptySessionID := "antigravity-cli:implicit-" + emptyID
+
+	raw, err := sql.Open("sqlite3", archivePath)
+	require.NoError(t, err)
+	_, err = raw.ExecContext(t.Context(), `
+		INSERT INTO sessions(id, project, machine, agent, message_count, started_at, ended_at, file_path, data_version)
+		VALUES
+			(?, '', 'local', 'antigravity-cli', 0, '2026-07-28T09:00:00Z', '2026-07-28T09:00:00Z', ?, 211),
+			(?, '', 'local', 'antigravity-cli', 0, '2026-07-28T09:00:00Z', '2026-07-28T09:00:00Z', ?, 211),
+			(?, '', 'local', 'antigravity-cli', 0, '2026-07-28T09:00:00Z', '2026-07-28T09:00:00Z', ?, 211),
+			('claude:parent-owner', 'proj', 'local', 'claude', 1, '2026-07-28T09:00:00Z', '2026-07-28T09:01:00Z', NULL, 212),
+			('claude:populated-child', 'proj', 'local', 'claude', 1, '2026-07-28T09:02:00Z', '2026-07-28T09:03:00Z', NULL, 212)`,
+		childLinkSessionID, childLinkPath,
+		parentLinkSessionID, parentLinkPath,
+		emptySessionID, emptyPath)
+	require.NoError(t, err)
+	_, err = raw.ExecContext(t.Context(), `
+		INSERT INTO session_external_parents(session_id, parent_session_id)
+		VALUES
+			(?, 'claude:parent-owner'),
+			('claude:populated-child', ?)`,
+		childLinkSessionID, parentLinkSessionID)
+	require.NoError(t, err)
+	require.NoError(t, raw.Close())
+
+	eligible, err := database.EmptyPlaceholderSessionIDs(t.Context(), []string{
+		childLinkSessionID, parentLinkSessionID, emptySessionID,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{emptySessionID}, eligible,
+		"external-parent child and parent rows must not be eligible for placeholder deletion")
+
+	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentAntigravityCLI: {root}},
+		Machine:   "local",
+	})
+	t.Cleanup(engine.Close)
+
+	diffReport, err := engine.ParseDiff(t.Context(), sync.ParseDiffOptions{
+		Agents: []parser.AgentType{parser.AgentAntigravityCLI},
+	})
+	require.NoError(t, err)
+	diffByID := make(map[string]sync.SessionDiff, len(diffReport.Sessions))
+	for _, s := range diffReport.Sessions {
+		diffByID[s.SessionID] = s
+	}
+	assert.Equal(t, sync.DiffSkipped, diffByID[childLinkSessionID].Class)
+	assert.Equal(t, sync.DiffSkipped, diffByID[parentLinkSessionID].Class)
+	assert.Equal(t, sync.DiffExcluded, diffByID[emptySessionID].Class)
+
+	stats := engine.SyncAll(t.Context(), nil)
+	assert.Equal(t, 1, stats.PlaceholdersDeleted())
+
+	for _, keptID := range []string{childLinkSessionID, parentLinkSessionID} {
+		kept, getErr := database.GetSession(t.Context(), keptID)
+		require.NoError(t, getErr)
+		assert.NotNil(t, kept, "external-parent linked session %s must be preserved", keptID)
+	}
+	gone, err := database.GetSession(t.Context(), emptySessionID)
+	require.NoError(t, err)
+	assert.Nil(t, gone, "unannotated empty placeholder must be deleted")
+}
+
+func encryptSyntheticAntigravityPB(t *testing.T, key []byte, text string) []byte {
+	t.Helper()
+	require.Less(t, len(text), 128, "single-byte varint length for test fixture")
+	plain := append([]byte{0x0a, byte(len(text))}, []byte(text)...)
+	nonce := []byte("0123456789abcdef")
+	block, err := aes.NewCipher(key)
+	require.NoError(t, err)
+	ciphertext := make([]byte, len(plain))
+	cipher.NewCTR(block, nonce).XORKeyStream(ciphertext, plain)
+	return append(append([]byte(nil), nonce...), ciphertext...)
+}
+
+func TestSyncAntigravityCLIImplicitEmptyPlaceholderRecoveredWhenKeyConfigured(t *testing.T) {
+	const id = "e4e4dddd-1111-2222-3333-777788889999"
+	const promptText = "Recovered encrypted implicit conversation prompt text for key reload test"
+	key := []byte("0123456789abcdef")
+	encodedKey := base64.StdEncoding.EncodeToString(key)
+
+	t.Setenv("ANTIGRAVITY_KEY", "")
+
+	root := t.TempDir()
+	implPath := filepath.Join(root, "implicit", id+".pb")
+	require.NoError(t, os.MkdirAll(filepath.Dir(implPath), 0o755))
+	require.NoError(t, os.WriteFile(implPath, encryptSyntheticAntigravityPB(t, key, promptText), 0o600))
+
+	database, err := db.OpenIsolated(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, database.Close()) })
+
+	baseFactory, ok := parser.ProviderFactoryByType(parser.AgentAntigravityCLI)
+	require.True(t, ok)
+	counting := &parseCountingProvider{
+		Provider: baseFactory.NewProvider(parser.ProviderConfig{
+			Roots:   []string{root},
+			Machine: "local",
+		}),
+	}
+	cfg := sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentAntigravityCLI: {root}},
+		Machine:   "local",
+		ProviderFactories: []parser.ProviderFactory{
+			parseCountingFactory{provider: counting},
+		},
+	}
+
+	firstEngine := sync.NewEngine(t.Context(), database, cfg)
+	t.Cleanup(firstEngine.Close)
+
+	initial := firstEngine.SyncAll(t.Context(), nil)
+	assert.Zero(t, initial.Synced)
+	assert.Equal(t, int64(1), counting.parseCalls.Load())
+
+	unchanged := firstEngine.SyncAll(t.Context(), nil)
+	assert.Zero(t, unchanged.Synced)
+	assert.Equal(t, 1, unchanged.Skipped)
+	assert.Equal(t, int64(1), counting.parseCalls.Load(), "unchanged .pb stays cached while key is unset")
+
+	sessionID := "antigravity-cli:implicit-" + id
+	sess, err := database.GetSession(t.Context(), sessionID)
+	require.NoError(t, err)
+	assert.Nil(t, sess)
+
+	// Configure ANTIGRAVITY_KEY and build a fresh engine against the same
+	// database (simulating restart) without modifying the .pb file on disk.
+	t.Setenv("ANTIGRAVITY_KEY", encodedKey)
+	restarted := sync.NewEngine(t.Context(), database, cfg)
+	t.Cleanup(restarted.Close)
+
+	recovered := restarted.SyncAll(t.Context(), nil)
+	assert.Equal(t, 1, recovered.Synced)
+	assert.Equal(t, int64(2), counting.parseCalls.Load(), "setting ANTIGRAVITY_KEY must invalidate the rowless .pb skip entry")
+
+	sess, err = database.GetSession(t.Context(), sessionID)
+	require.NoError(t, err)
+	require.NotNil(t, sess)
+	assert.Equal(t, 1, sess.MessageCount)
+	msgs, err := database.GetAllMessages(t.Context(), sessionID)
+	require.NoError(t, err)
+	require.Len(t, msgs, 1)
+	assert.Contains(t, msgs[0].Content, promptText)
 }

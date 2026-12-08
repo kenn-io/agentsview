@@ -1283,6 +1283,14 @@ func antigravityCLICompositeHash(ctx context.Context, path, id, workspace string
 			); err != nil {
 				return err
 			}
+			// Setting ANTIGRAVITY_KEY enables in-process .pb decryption; mix a
+			// non-secret presence marker so rowless skipped .pb entries
+			// invalidate after restart once a key is configured.
+			if strings.EqualFold(filepath.Ext(path), ".pb") && hasAntigravityKey() {
+				if _, err := h.Write([]byte("antigravity-key\x001\x00")); err != nil {
+					return err
+				}
+			}
 			if workspace == "" {
 				return nil
 			}
