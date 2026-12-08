@@ -242,6 +242,14 @@ func TestLookupWindowSize(t *testing.T) {
 		{"gpt-5.2 via gpt-5 dot delimiter", "gpt-5.2", 272_000},
 		{"gemini-4-argon prefix", "gemini-4-argon", 1_000_000},
 		{"gemini-3.7-flash prefix", "gemini-3.7-flash", 1_000_000},
+		{"gemini-3.8-live-extended-thinking", "gemini-3.8-live-extended-thinking", 131_072},
+		{"gemini-4-live-translate before gemini-4-live", "gemini-4-live-translate", 16_384},
+		{"gemini-3.1-flash-image-preview before image", "gemini-3.1-flash-image-preview", 65_536},
+		{"gemini-3-pro-image-preview", "gemini-3-pro-image-preview", 65_536},
+		{"gpt-5.6-cyber before gpt-5.6", "gpt-5.6-cyber", 272_000},
+		{"gpt-5.1-codex-max", "gpt-5.1-codex-max", 400_000},
+		{"gpt-5.2-chat-latest", "gpt-5.2-chat-latest", 128_000},
+		{"gpt-5-pro dated", "gpt-5-pro-2025-10-06", 400_000},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
