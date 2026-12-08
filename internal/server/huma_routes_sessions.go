@@ -1743,8 +1743,7 @@ func (s *Server) humaUploadSession(
 	writes := make([]db.SessionBatchWrite, len(results))
 	for i, pr := range results {
 		pr.Session.File.Path = upload.finalPath
-		writes[i], err = sessionBatchWriteFromParsed(ctx, pr.Session, pr.Messages)
-		if err != nil {
+		if writes[i], err = sessionBatchWriteFromParsed(ctx, pr.Session, pr.Messages); err != nil {
 			return nil, err
 		}
 		writes[i].RejectMessageCountDecrease = !in.AllowShorter
