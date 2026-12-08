@@ -1,7 +1,7 @@
 import type { DisplayItem, MessageItem } from "./display-items.js";
 import type { DbMessage as Message } from "../api/generated/index.js";
 import { HOOK_SUBTYPES, systemBoundarySubtype } from "./messages.js";
-import { parseContent } from "./content-parser.js";
+import { parseMessageContent } from "./content-parser.js";
 
 // System rows that arrive while the assistant is still working on the
 // current prompt. The Claude parser keeps them on role "user" so analytics
@@ -22,7 +22,7 @@ function isMidTurnSystemMessage(m: Message): boolean {
 // outside its thinking blocks.
 function isThinkingOnly(m: Message): boolean {
   if (!m.has_thinking || m.has_tool_use) return false;
-  return parseContent(m.content, m.has_tool_use, m.id, m.content_length).every(
+  return parseMessageContent(m).every(
     (segment) => segment.type === "thinking" || segment.content.trim() === "",
   );
 }

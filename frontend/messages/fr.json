@@ -420,6 +420,8 @@
   "tool_block_image_open": "Afficher l'image en taille réelle",
   "tool_block_image_close": "Fermer l'image en taille réelle",
   "thinking_block_label": "Réflexion",
+  "xml_fold_expand": "Développer <{tag}>",
+  "xml_fold_collapse": "Réduire <{tag}>",
   "compact_boundary_title": "Fenêtre de contexte compactée à ce stade",
   "compact_boundary_label": "Contexte compacté",
   "transcript_empty_messages": [

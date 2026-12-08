@@ -420,6 +420,8 @@
   "tool_block_image_open": "Show image at full size",
   "tool_block_image_close": "Close full-size image",
   "thinking_block_label": "Thinking",
+  "xml_fold_expand": "Expand <{tag}>",
+  "xml_fold_collapse": "Collapse <{tag}>",
   "compact_boundary_title": "Context window compacted at this point",
   "compact_boundary_label": "Context compacted",
   "transcript_empty_messages": [

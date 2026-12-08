@@ -1,5 +1,5 @@
 import type { DbMessage as Message } from "../api/generated/index.js";
-import { enrichSegments, parseContent } from "./content-parser.js";
+import { enrichSegments, parseMessageContent } from "./content-parser.js";
 
 /** Tool calls a long tool group shows before its "show more" footer, and how
  *  many more each "show more" adds. */
@@ -10,10 +10,9 @@ export const TOOL_GROUP_PAGE_CALLS = 8;
 export function messageToolCount(message: Message): number {
   const structured = message.tool_calls?.length ?? 0;
   if (structured > 0) return structured;
-  return enrichSegments(
-    parseContent(message.content, message.has_tool_use, message.id, message.content_length),
-    message.tool_calls,
-  ).filter((segment) => segment.type === "tool").length;
+  return enrichSegments(parseMessageContent(message), message.tool_calls).filter(
+    (segment) => segment.type === "tool",
+  ).length;
 }
 
 /** The leading messages of a tool group, in display order, that fit `limit`

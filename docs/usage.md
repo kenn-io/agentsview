@@ -817,15 +817,15 @@ so matches can be highlighted.
 Open the **View** menu in the session header to find the **Block Visibility**
 group, which toggles seven content categories:
 
-| Category          | What It Controls          |
-| ----------------- | ------------------------- |
-| User messages     | User messages             |
-| Assistant text    | Assistant responses       |
-| Thinking blocks   | Thinking/reasoning blocks |
-| Tool calls        | Tool call blocks          |
-| Code blocks       | Code blocks               |
-| System boundaries | System boundary cards     |
-| Hooks             | Hook output cards         |
+| Category          | What It Controls                                      |
+| ----------------- | ----------------------------------------------------- |
+| User messages     | User messages                                         |
+| Assistant text    | Assistant responses                                   |
+| Thinking blocks   | Thinking/reasoning blocks                             |
+| Tool calls        | Tool call blocks                                      |
+| Code blocks       | Code blocks                                           |
+| System boundaries | System boundary cards and folded T3 Code instructions |
+| Hooks             | Hook output cards                                     |
 
 Turning off **Code blocks** collapses each fenced block into an inline
 placeholder with its language and an **Expand** button. You can expand or
@@ -837,6 +837,16 @@ System boundary cards are the compact rows that mark a session continuation or
 resume, an interrupted request, a task notification, or stop hook feedback.
 Hiding **System boundaries** removes all of them without affecting the rest of
 the transcript.
+
+T3 Code writes its own agent instructions into user messages for Antigravity
+CLI, Copilot, Grok, and Muse sessions, wrapped in `<t3_code_instructions>`,
+`<runtime_info>`, and `<pull_request_linking>` elements. These blocks show
+folded, as `<t3_code_instructions ... />`. Click one to read its raw text
+between its opening and closing tags, and click the opening tag to fold it
+again. In-session search skips them. Turning off **System boundaries** hides
+them, and turning off **User messages** hides them with the rest of the turn.
+Only the exact layout T3 Code writes folds, so the same tags typed or pasted
+into a message stay ordinary text.
 
 All categories are visible by default. To restore them all at once, click **Show
 all** in the menu.
