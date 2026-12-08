@@ -86,14 +86,19 @@ func TestFrictionGroupsFromCodexPatchWallTime(t *testing.T) {
 	day := filepath.Join(root, "2026", "07", "08")
 	require.NoError(t, os.MkdirAll(day, 0o755))
 	const start = "2026-07-08T03:20:43Z"
-	const call = `{"timestamp":"2026-07-08T03:20:43.339Z","type":"response_item","payload":{"type":"custom_tool_call","status":"completed","call_id":"call_abc","name":"apply_patch","input":"*** Begin Patch\n*** End Patch"}}`
-	const output = `{"timestamp":"2026-07-08T03:20:43.376Z","type":"response_item","payload":{"type":"custom_tool_call_output","status":"%s","call_id":"call_abc","output":"Exit code: 1\nWall time: %s seconds\nOutput:\nFailed to apply patch: hunk not found"}}`
-	for i, status := range []string{"errored", "errored", "completed"} {
+	const call = `{"timestamp":"2026-07-08T03:20:43.339Z","type":"response_item","payload":{"type":"custom_tool_call","status":"completed","call_id":"call_abc","name":"apply_patch","input":"*** Begin Patch\n*** Update File: sample.txt\n@@\n-original\n+changed\n*** End Patch"}}`
+	const output = `{"timestamp":"2026-07-08T03:20:43.376Z","type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"call_abc","output":%q}}`
+	const failed = "Exit code: 1\nWall time: %s seconds\nOutput:\nFailed to write file /workspace/sample.txt\n"
+	const succeeded = "Exit code: 0\nWall time: 0 seconds\nOutput:\nSuccess. Updated the following files:\nM sample.txt\n"
+	var ids, paths []string
+	for i, text := range []string{fmt.Sprintf(failed, "0"), fmt.Sprintf(failed, "0.03"), succeeded} {
 		id := fmt.Sprintf("a0000000-0000-7000-8000-00000000000%d", i)
 		name := filepath.Join(day, "rollout-2026-07-08T03-20-43-"+id+".jsonl")
 		lines := testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(id, "/workspace", "user", start),
-			testjsonl.CodexMsgJSON("user", "apply the patch", start), call, fmt.Sprintf(output, status, fmt.Sprintf("0.0%d", i+1)))
+			testjsonl.CodexMsgJSON("user", "apply the patch", start), call, fmt.Sprintf(output, text))
 		require.NoError(t, os.WriteFile(name, []byte(lines), 0o600))
+		ids = append(ids, "codex:"+id)
+		paths = append(paths, name)
 	}
 	ctx := t.Context()
 	archive := openTestDB(t)
@@ -102,18 +107,30 @@ func TestFrictionGroupsFromCodexPatchWallTime(t *testing.T) {
 	})
 	t.Cleanup(engine.Close)
 	require.Equal(t, 3, engine.SyncAll(ctx, nil).Synced)
-	_, err := engine.BackfillFriction(ctx)
+	// Model a pre-grouping archive that considered both failed patches completed.
+	// Backfill must recover the failures from the stored results alone.
+	const oldVersion = "friction-v2"
+	for i, id := range ids {
+		require.NoError(t, archive.UpdateSessionSignals(ctx, id, db.SessionSignalUpdate{Friction: &db.SessionFrictionUpdate{
+			RulesVersion: oldVersion, Hash: db.FrictionHash(nil, oldVersion),
+		}}))
+		require.NoError(t, os.Remove(paths[i]))
+	}
+	processed, err := engine.BackfillFriction(ctx)
 	require.NoError(t, err)
+	require.Equal(t, len(ids), processed)
 	report, err := archive.FrictionErrorGroups(ctx, "", 100)
 	require.NoError(t, err)
 	require.Len(t, report.Groups, 1)
+	assert.Zero(t, report.PendingSessions)
 	group := report.Groups[0]
 	assert.Equal(t, "apply_patch", group.ToolName)
 	assert.Equal(t, 2, group.OccurrenceCount)
 	assert.Equal(t, 2, group.SessionCount)
 	require.Len(t, group.References, 2)
+	var referenced []string
 	for _, ref := range group.References {
-		assert.NotContains(t, ref.SessionID, "000000000002", "the completed event is not a finding even with the same diagnostic")
+		referenced = append(referenced, ref.SessionID)
 		msgs, err := archive.GetMessages(ctx, ref.SessionID, ref.MessageOrdinal, 1, true)
 		require.NoError(t, err)
 		require.Len(t, msgs, 1)
@@ -123,9 +140,10 @@ func TestFrictionGroupsFromCodexPatchWallTime(t *testing.T) {
 		require.Len(t, msgs[0].ToolCalls[0].ResultEvents, 1)
 		event := msgs[0].ToolCalls[0].ResultEvents[0]
 		assert.Equal(t, "custom_tool_call_output", event.Source)
-		assert.Equal(t, "errored", event.Status)
+		assert.Equal(t, "completed", event.Status, "classification must not rewrite archived result events")
 		assert.Contains(t, event.Content, "Wall time:")
 	}
+	assert.ElementsMatch(t, ids[:2], referenced)
 }
 
 func legacyFingerprints(findings []db.FrictionFinding) []string {

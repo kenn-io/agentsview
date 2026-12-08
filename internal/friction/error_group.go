@@ -22,6 +22,18 @@ var (
 	codexPatchEnvelope = regexp.MustCompile(`^(Exit code: [0-9]+)\nWall time: [0-9]+(?:\.[0-9]+)? seconds\nOutput:\n`)
 )
 
+func isCodexPatchOutput(agent, tool, source string) bool {
+	return agent == "codex" && tool == "apply_patch" && source == "custom_tool_call_output"
+}
+
+func codexPatchFailed(text string) bool {
+	if strings.HasPrefix(text, "apply_patch verification failed: ") {
+		return true
+	}
+	m := codexPatchEnvelope.FindStringSubmatch(text)
+	return m != nil && m[1] != "Exit code: 0"
+}
+
 // ErrorGroupKey groups complete archived failure text, separately from fl1
 // pattern identity. The caller only supplies text from the error finding's
 // archived tool call, before trimming that finding for display.
@@ -39,7 +51,7 @@ func ErrorGroupKey(agent, tool, source, text string) string {
 	}
 	write(ErrorGroupKeyPrefix)
 	write(tool)
-	if agent == "codex" && tool == "apply_patch" && source == "custom_tool_call_output" {
+	if isCodexPatchOutput(agent, tool, source) {
 		if m := codexPatchEnvelope.FindStringSubmatchIndex(text); m != nil {
 			body := text[m[1]:]
 			if strings.TrimSpace(body) == "" {

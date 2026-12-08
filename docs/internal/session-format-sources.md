@@ -1517,6 +1517,15 @@ fixtures retain this field; missing identities remain source-local.
   markers; Agentsview maps those to `tool_calls.file_path` and emits one tool
   call per file. `custom_tool_call` items carry the same patch text under
   `input` instead of a JSON `patch` argument.
+- **apply_patch outcomes (rechecked 2026-12-08):** A Codex CLI
+  `0.174.0-alpha.17` rollout from synthetic local patch attempts recorded
+  `custom_tool_call_output` without `status` for both a verification failure
+  (`apply_patch verification failed: …`) and a write failure (`Exit code: 1`,
+  `Wall time: … seconds`, `Output:`). The recorded success shape reproduced in
+  the parser fixture has the same envelope with `Exit code: 0`. The Codex
+  parser defaults these events to `completed`. Friction reads the outcome from
+  the final event for Codex `apply_patch` only, so backfill can recover failures
+  without rewriting archived events or needing the original rollout.
 
 - **Tool working directories (rechecked 2026-11-29):** The Codex
   [`exec_command` schema](https://github.com/openai/codex/blob/main/codex-rs/core/src/tools/handlers/shell_spec.rs)
