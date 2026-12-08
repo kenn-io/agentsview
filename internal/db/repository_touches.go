@@ -520,7 +520,7 @@ func restoreUsageRepositoryTouch(ctx context.Context, tx *sql.Tx, salt string, c
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE tool_calls SET repository_touches=?, category=CASE WHEN category=? THEN '' ELSE category END WHERE id=?`, value, usageRebuildReadOnlyCategory, call.rowID)
+	_, err = tx.ExecContext(ctx, `UPDATE tool_calls SET repository_touches=? WHERE id=?`, value, call.rowID)
 	return err
 }
 
