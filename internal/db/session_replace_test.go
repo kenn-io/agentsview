@@ -104,6 +104,26 @@ func TestReplaceSessionKeepingTrashedCopy(t *testing.T) {
 	assert.Equal(t, int64(1), restored)
 }
 
+func TestReplacedTrashCopyKeepsBlockedResults(t *testing.T) {
+	d := testDB(t)
+	seedReplaceSession(t, d)
+	d.SetBlockedResultFilter(func(messages []Message) []Message {
+		for i := range messages {
+			for j := range messages[i].ToolCalls {
+				messages[i].ToolCalls[j].ResultContent = ""
+			}
+		}
+		return messages
+	}, nil)
+	copyID, err := d.ReplaceSessionKeepingTrashedCopy(t.Context(), replaceWrite("new transcript"))
+	require.NoError(t, err)
+	old, err := d.GetAllMessages(t.Context(), copyID)
+	require.NoError(t, err)
+	require.Len(t, old, 3)
+	require.Len(t, old[1].ToolCalls, 1)
+	assert.Equal(t, "build output", old[1].ToolCalls[0].ResultContent)
+}
+
 func TestReplaceSessionKeepingTrashedCopyPreservesLauncherParent(t *testing.T) {
 	for _, prior := range []string{"", "subagent"} {
 		t.Run(prior, func(t *testing.T) {

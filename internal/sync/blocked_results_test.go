@@ -29,7 +29,7 @@ func TestSyncFiltersBlockedResultsOnce(t *testing.T) {
 	database.SetBlockedResultFilter(func(messages []db.Message) []db.Message {
 		filtered.Add(1)
 		return messages
-	})
+	}, nil)
 	engine := NewEngine(t.Context(), database, EngineConfig{
 		AgentDirs:               map[parser.AgentType][]string{parser.AgentCodex: {root}},
 		BlockedResultCategories: []string{"Bash"},

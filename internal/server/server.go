@@ -313,7 +313,7 @@ func New(
 	var sessions service.SessionService
 	if local, ok := database.(*db.DB); ok {
 		local.SetArchiveContent(cfg.ArchiveContent)
-		local.SetBlockedResultFilter(ingest.BlockedResultFilter(cfg.ResultContentBlockedCategories))
+		local.SetBlockedResultFilter(ingest.BlockedResultFilter(cfg.ResultContentBlockedCategories), ingest.ComputeMessageToolObservations)
 		sessions = service.NewDirectBackend(local, engine, backendOptions...)
 	} else {
 		sessions = service.NewReadOnlyBackend(database, backendOptions...)

@@ -114,6 +114,60 @@ func TestSessionPushFiltersBlockedResults(t *testing.T) {
 	assert.Equal(t, "file content", messages[0].ToolCalls[1].ResultContent)
 }
 
+func TestSessionPushObservationUsesRetainedResults(t *testing.T) {
+	source := testServer(t, 30*time.Second).db.(*db.DB)
+	session := db.Session{ID: "source", Agent: "claude", Machine: "source", MessageCount: 1}
+	message := db.Message{SessionID: session.ID, Role: "assistant", ToolCalls: []db.ToolCall{{
+		ToolName: "Grep", Category: "Grep", ResultContent: "No matches found",
+	}}}
+	_, err := source.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{{Session: session, Messages: []db.Message{message}, ReplaceMessages: true}})
+	require.NoError(t, err)
+	payload, _, err := artifact.EncodeSessionPush(t.Context(), source, session.ID, "")
+	require.NoError(t, err)
+	receiver := testServer(t, 30*time.Second)
+	cfg := receiver.cfg
+	cfg.AcceptSessionPush, cfg.RequireAuth, cfg.AuthToken = true, true, "secret"
+	cfg.ResultContentBlockedCategories = []string{"Grep"}
+	receiver = New(cfg, receiver.db, nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, sessionPushPath, bytes.NewReader(payload))
+	r.Header.Set("Authorization", "Bearer secret")
+	r.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	receiver.Handler().ServeHTTP(w, r)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	messages, err := receiver.db.(*db.DB).GetAllMessages(t.Context(), session.ID)
+	require.NoError(t, err)
+	require.Len(t, messages, 1)
+	require.Len(t, messages[0].ToolCalls, 1)
+	assert.Empty(t, messages[0].ToolCalls[0].ResultContent)
+	assert.Equal(t, new("unknown"), messages[0].ToolCalls[0].ObservedOutcome)
+}
+
+func TestArtifactImportObservationUsesRetainedResults(t *testing.T) {
+	receiver := testServer(t, 30*time.Second)
+	cfg := receiver.cfg
+	cfg.ResultContentBlockedCategories = []string{"Grep"}
+	receiver = New(cfg, receiver.db, nil)
+	database := receiver.db.(*db.DB)
+	session := db.Session{ID: "source~session", Agent: "claude", Machine: "source", MessageCount: 1}
+	write := db.SessionBatchWrite{Session: session, ReplaceMessages: true, Messages: []db.Message{{
+		SessionID: session.ID, Role: "assistant", ToolCalls: []db.ToolCall{{
+			ToolName: "Grep", Category: "Grep", ResultContent: "No matches found",
+		}},
+	}}, Signals: db.SessionSignalUpdate{ToolObservations: []db.ToolObservation{{Outcome: "empty", Repeat: "none"}}}}
+	result, err := database.ApplyArtifactImportedSession(t.Context(), db.ArtifactImportedSession{
+		Origin: "source", GID: session.ID, ImportedSessionID: session.ID, ManifestHash: strings.Repeat("a", 64),
+	}, write)
+	require.NoError(t, err)
+	require.True(t, result.Written)
+	messages, err := database.GetAllMessages(t.Context(), session.ID)
+	require.NoError(t, err)
+	require.Len(t, messages, 1)
+	require.Len(t, messages[0].ToolCalls, 1)
+	assert.Empty(t, messages[0].ToolCalls[0].ResultContent)
+	assert.Equal(t, new("unknown"), messages[0].ToolCalls[0].ObservedOutcome)
+}
+
 func TestSessionPushCannotClaimReceiverOrigin(t *testing.T) {
 	source := testServer(t, 30*time.Second).db.(*db.DB)
 	require.NoError(t, source.UpsertSession(t.Context(), db.Session{ID: "selected", Agent: "claude", Machine: "source"}))

@@ -128,7 +128,7 @@ func (db *DB) ReplaceSessionKeepingTrashedCopy(
 
 func (db *DB) writeTrashedSessionCopyTx(ctx context.Context, tx *sql.Tx, queries contextTransaction, src Session, stored []Message, events []UsageEvent, planUsage *SessionPlanUsage, pins []savedPin, externalParent SessionExternalParent, pending *recallEvidenceRevocationEvents) (string, error) {
 	copyID := replacedSessionCopyID(src.ID, time.Now())
-	copyWrite := db.storageSessionBatchWrite(sessionCopyWrite(src, copyID, stored))
+	copyWrite := db.storageTrashedSessionCopy(sessionCopyWrite(src, copyID, stored))
 	copyWrite.UsageEvents = make([]UsageEvent, len(events))
 	for i, ev := range events {
 		ev.ID, ev.SessionID = 0, copyID
@@ -150,6 +150,11 @@ func (db *DB) writeTrashedSessionCopyTx(ctx context.Context, tx *sql.Tx, queries
 		return "", err
 	}
 	return copyID, nil
+}
+
+func (db *DB) storageTrashedSessionCopy(write SessionBatchWrite) SessionBatchWrite {
+	write.ResultsFiltered = true
+	return db.storageSessionBatchWrite(write)
 }
 
 // replacedSessionCopyID names the trashed copy after its source and the replacement time.
