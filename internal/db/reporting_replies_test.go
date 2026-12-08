@@ -374,13 +374,13 @@ func TestReportingReplyRepositoryAttribution(t *testing.T) {
 		cellMinutes[cell.ProjectKey] += cell.AgentMinutes
 	}
 	assert.Equal(t, int64(10), cellCosts["lib"])
-	assert.Equal(t, int64(20), cellCosts["Local repository"])
+	assert.Equal(t, int64(20), cellCosts["notes"])
 	for _, row := range hour.Usage.ByProject {
 		assert.Equal(t, row.OutputTokens, cellTokens[row.ProjectKey], row.Project)
 		if row.Project == "lib" {
 			assert.Equal(t, int64(10), row.OutputTokens)
 		}
-		if row.Project == "Local repository" {
+		if row.Project == "notes" {
 			assert.Equal(t, int64(20), row.OutputTokens)
 		}
 	}
@@ -657,4 +657,73 @@ func TestReportingCrossMachineDedupKeepsSourceRepository(t *testing.T) {
 			require.True(t, found)
 		})
 	}
+}
+
+func TestReportingNonRepoLocalProjectsKeepDistinctDisplayLabels(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
+
+	addSession := func(id, project, cwd string, tokens int) {
+		insertSession(t, d, id, project, func(s *Session) {
+			s.Agent, s.Machine, s.Cwd = "codex", "local", cwd
+			s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:01:00Z")
+		})
+		require.NoError(t, d.ReplaceSessionMessages(ctx, id, []Message{
+			{SessionID: id, Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"},
+			{SessionID: id, Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", Model: "model-a", TokenUsage: jsontext.Value(fmt.Sprintf(`{"output_tokens":%d}`, tokens))},
+		}))
+	}
+
+	addSession("s-notes", "notes", "/workspace/notes", 11)
+	addSession("s-scratch", "scratchpad", "/workspace/scratchpad", 13)
+	addSession("s-raw", "/synthetic/secret", "/synthetic/secret", 17)
+	addSession("s-local-repo", "private-repo", "/workspace/private-repo", 19)
+	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{
+		SessionID:        "s-local-repo",
+		Project:          "private-repo",
+		Machine:          "local",
+		RootPath:         "/workspace/private-repo",
+		RepositoryPath:   "/workspace/private-repo",
+		RemoteResolution: export.ProjectResolutionResolved,
+	}))
+	addSession("s-ambig-repo", "private-ambig", "/workspace/private-ambig", 23)
+	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{
+		SessionID:            "s-ambig-repo",
+		Project:              "private-ambig",
+		Machine:              "local",
+		RootPath:             "/workspace/private-ambig",
+		RepositoryPath:       "/workspace/private-ambig",
+		RemoteResolution:     export.ProjectResolutionAmbiguous,
+		RemoteCandidateCount: 2,
+	}))
+
+	day, err := d.ExportReportingDay(ctx, ReportingExportOptions{
+		Date:          time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC),
+		Now:           time.Date(2026, 7, 29, 0, 0, 0, 0, time.UTC),
+		SchemaVersion: export.ReportingTouchSchemaVersion,
+		ByMachine:     true,
+	})
+	require.NoError(t, err)
+	hour := day.Hours[12]
+
+	byLabelTokens := map[string][]int64{}
+	keysByLabel := map[string][]string{}
+	for _, row := range hour.Usage.ByProject {
+		byLabelTokens[row.Project] = append(byLabelTokens[row.Project], row.OutputTokens)
+		keysByLabel[row.Project] = append(keysByLabel[row.Project], row.ProjectKey)
+		assert.Equal(t, row.Project, hour.Joint.Projects[row.ProjectKey].DisplayLabel)
+	}
+	assert.Equal(t, []int64{11}, byLabelTokens["notes"])
+	assert.Equal(t, []int64{13}, byLabelTokens["scratchpad"])
+	assert.Equal(t, []int64{17}, byLabelTokens[""], "raw filesystem paths must remain redacted")
+	assert.ElementsMatch(t, []int64{19, 23}, byLabelTokens[export.LocalRepositoryLabel])
+	require.Len(t, keysByLabel[export.LocalRepositoryLabel], 2)
+	assert.NotEqual(t, keysByLabel[export.LocalRepositoryLabel][0], keysByLabel[export.LocalRepositoryLabel][1])
+
+	encoded, err := json.Marshal(day)
+	require.NoError(t, err)
+	assert.NotContains(t, string(encoded), "/synthetic/secret")
+	assert.NotContains(t, string(encoded), "private-repo")
+	assert.NotContains(t, string(encoded), "private-ambig")
 }
