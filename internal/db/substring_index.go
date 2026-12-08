@@ -569,7 +569,7 @@ func searchWithSubstringCandidates[T any](
 			return zero, err
 		}
 		defer func() { _ = snapshot.Close() }()
-		candidates, err := db.substringCandidates(ctx, snapshot.tx, f, literals, substringMaterializeLimit, toolSubstringCandidateLimit)
+		candidates, err := db.substringCandidates(ctx, snapshot.tx, f, literals, substringMaterializeLimit, toolSubstringCandidateLimit, toolSubstringInitialLimit)
 		if err != nil {
 			var zero T
 			return zero, err
@@ -649,12 +649,14 @@ const substringIndexMaxShare = 4
 // size, with one extra ID to detect overflow.
 const toolSubstringCandidateLimit = 4_000_000
 
+const toolSubstringInitialLimit = 1024
+
 // substringCandidates returns conditions for rows that may contain the
 // literals, ignoring case. A branch scans when its index is unavailable, the
 // literal is too short, or candidates exceed a quarter of its scoped rows.
 // Candidate counts use the whole index; tool thresholds use the session scope.
 func (db *DB) substringCandidates(
-	ctx context.Context, tx *sql.Tx, f ContentSearchFilter, literals []string, limit, toolLimit int64,
+	ctx context.Context, tx *sql.Tx, f ContentSearchFilter, literals []string, limit, toolLimit, initialToolLimit int64,
 ) (substringCandidateFilters, error) {
 	var out substringCandidateFilters
 	if f.SessionID != "" {
@@ -716,7 +718,7 @@ func (db *DB) substringCandidates(
 		}
 	}
 	if f.Mode != "regex" && hasToolSubstringIndex(ctx, tx) {
-		initialLimit := min(int64(1024), toolLimit)
+		initialLimit := min(initialToolLimit, toolLimit)
 		branches := []struct {
 			field               toolSubstringField
 			source, alias, temp string
@@ -727,7 +729,6 @@ func (db *DB) substringCandidates(
 			{toolSubstringFields[1], "tool_result", "tc", "content_sub_cands_tr", &out.toolResult, 0},
 			{toolSubstringFields[2], "tool_result", "tre", "content_sub_cands_te", &out.toolEvent, 0},
 		}
-		maxCandidates := make(map[string]int64)
 		for i := range branches {
 			branch := &branches[i]
 			if !hasSource(f, branch.source) {
@@ -740,49 +741,44 @@ func (db *DB) substringCandidates(
 			if branch.n == 0 {
 				branch.filter.empty = true
 			}
-			if branch.n > toolLimit {
-				continue
-			}
-			maxCandidates[branch.field.source] = max(maxCandidates[branch.field.source], branch.n)
 		}
-		counts := make(map[string]int64)
-		for source, n := range maxCandidates {
-			if n == 0 {
-				continue
-			}
-			var rows int64
-			scope := `SELECT 1 FROM ` + source + ` WHERE session_id IN (SELECT value FROM json_each(?))`
-			if n > initialLimit {
-				err = tx.QueryRowContext(ctx, `SELECT count(*) FROM (`+scope+`)`, string(list)).Scan(&rows)
-			} else {
-				err = tx.QueryRowContext(ctx, `SELECT count(*) FROM (`+scope+` LIMIT ?)`, string(list), n*substringIndexMaxShare).Scan(&rows)
-			}
-			if err != nil {
-				return out, fmt.Errorf("sizing tool substring scope: %w", err)
-			}
-			counts[source] = rows
+		// Reuse either an exact count or a known lower bound across fields.
+		type scopeCount struct {
+			rows     int64
+			complete bool
 		}
+		counts := make(map[string]scopeCount)
 		for _, branch := range branches {
-			n, rows := branch.n, counts[branch.field.source]
-			if n == 0 || n > toolLimit {
-				continue
-			}
-			if n > initialLimit {
-				if n > rows/substringIndexMaxShare {
-					continue
+			n, candidateLimit := branch.n, initialLimit
+			for n > 0 && n <= toolLimit {
+				required := n * substringIndexMaxShare
+				count := counts[branch.field.source]
+				if count.rows < required && !count.complete {
+					scope := `SELECT 1 FROM ` + branch.field.source + ` WHERE session_id IN (SELECT value FROM json_each(?)) LIMIT ?`
+					err = tx.QueryRowContext(ctx, `SELECT count(*) FROM (`+scope+`)`, string(list), required).Scan(&count.rows)
+					if err != nil {
+						return out, fmt.Errorf("sizing tool substring scope: %w", err)
+					}
+					count.complete = count.rows < required
+					counts[branch.field.source] = count
 				}
-				n, err = materializeSubstringCandidates(ctx, tx, branch.field.index, branch.temp, query, min(toolLimit, rows/substringIndexMaxShare))
+				if count.rows < required {
+					break
+				}
+				if n <= candidateLimit {
+					prefix := ""
+					if n > limit {
+						// Read each session batch first when the candidate list is large.
+						prefix = "+"
+					}
+					*branch.filter = substringFilter{sql: " AND " + prefix + branch.alias + ".id IN (SELECT id FROM " + branch.temp + ")"}
+					break
+				}
+				candidateLimit = min(candidateLimit*2, toolLimit)
+				n, err = materializeSubstringCandidates(ctx, tx, branch.field.index, branch.temp, query, candidateLimit)
 				if err != nil {
 					return out, err
 				}
-			}
-			if n <= toolLimit && n <= rows/substringIndexMaxShare {
-				prefix := ""
-				if n > limit {
-					// Read each session batch first when the candidate list is large.
-					prefix = "+"
-				}
-				*branch.filter = substringFilter{sql: " AND " + prefix + branch.alias + ".id IN (SELECT id FROM " + branch.temp + ")"}
 			}
 		}
 	}
