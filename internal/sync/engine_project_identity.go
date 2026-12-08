@@ -126,12 +126,33 @@ func (e *Engine) invalidateWrittenIdentityForCheckout(obs export.ProjectIdentity
 	if obs.SessionID != "" {
 		delete(e.projectIdentityWritten, obs.SessionID)
 	}
-	if obs.RootPath != "" || obs.RepositoryPath != "" {
-		e.invalidateCheckoutIdentityCachesLocked("", obs)
-	}
+	e.recordCheckoutRemoteLocked("", obs)
 }
 
-func (e *Engine) invalidateCheckoutIdentityCachesLocked(skipSessionKey string, obs export.ProjectIdentityObservation) {
+// recordCheckoutRemoteLocked tracks the last observed remote per checkout and
+// invalidates conflicting cache entries only when a checkout's remote changes,
+// keeping unchanged observations O(1) while handling post-batch transitions.
+func (e *Engine) recordCheckoutRemoteLocked(skipSessionKey string, obs export.ProjectIdentityObservation) {
+	if obs.SourceRecorded || (obs.RootPath == "" && obs.RepositoryPath == "") {
+		return
+	}
+	if e.projectIdentityCheckoutRemote == nil {
+		e.projectIdentityCheckoutRemote = make(map[string]string)
+	}
+	changed := false
+	for _, p := range []string{obs.RootPath, obs.RepositoryPath} {
+		if p == "" {
+			continue
+		}
+		k := obs.Machine + "\x00" + p
+		if prev, ok := e.projectIdentityCheckoutRemote[k]; ok && prev != obs.GitRemote {
+			changed = true
+		}
+		e.projectIdentityCheckoutRemote[k] = obs.GitRemote
+	}
+	if !changed {
+		return
+	}
 	for key, entry := range e.projectIdentityWritten {
 		if key == skipSessionKey || entry.machine != obs.Machine || entry.gitRemote == obs.GitRemote {
 			continue
@@ -289,9 +310,7 @@ func (e *Engine) writeProjectIdentityObservationWithSnapshotProject(
 		gitRemote:      obs.GitRemote,
 		observedAt:     obs.ObservedAt,
 	}
-	if hadPrev && prev.gitRemote != obs.GitRemote && (obs.RootPath != "" || obs.RepositoryPath != "") {
-		e.invalidateCheckoutIdentityCachesLocked(sessionKey, obs)
-	}
+	e.recordCheckoutRemoteLocked(sessionKey, obs)
 	e.projectIdentityMu.Unlock()
 	return nil
 }

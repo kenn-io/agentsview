@@ -1961,6 +1961,20 @@ func (d *DB) CopySessionMetadataFrom(
 				AND (
 					(trim(excluded.root_path) != '' AND excluded.root_path = session_project_identity_snapshots.root_path)
 					OR (trim(excluded.repository_path) != '' AND excluded.repository_path = session_project_identity_snapshots.repository_path)
+					OR (
+						trim(excluded.root_path) != '' AND trim(session_project_identity_snapshots.root_path) != ''
+						AND substr(replace(rtrim(session_project_identity_snapshots.root_path, '/\'), '\', '/'), 1, length(replace(rtrim(excluded.root_path, '/\'), '\', '/')) + 1)
+							= replace(rtrim(excluded.root_path, '/\'), '\', '/') || '/'
+						AND EXISTS (
+							SELECT 1 FROM main.sessions s
+							WHERE s.id = session_project_identity_snapshots.session_id
+							  AND (
+								replace(rtrim(s.cwd, '/\'), '\', '/') = replace(rtrim(session_project_identity_snapshots.root_path, '/\'), '\', '/')
+								OR substr(replace(rtrim(s.cwd, '/\'), '\', '/'), 1, length(replace(rtrim(session_project_identity_snapshots.root_path, '/\'), '\', '/')) + 1)
+									= replace(rtrim(session_project_identity_snapshots.root_path, '/\'), '\', '/') || '/'
+							  )
+						)
+					)
 				)
 			) AND NOT (
 				-- An old placeholder with no identity key and no recorded root
@@ -2274,38 +2288,36 @@ func (d *DB) CopySessionMetadataFrom(
 // remotes when a repository was renamed between archives.
 func reconcileRebuiltCheckoutRemotesTx(ctx context.Context, tx *sql.Tx) error {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT DISTINCT fresh.session_id, fresh.machine, fresh.root_path, fresh.repository_path,
+		SELECT DISTINCT fresh.session_id, fresh.project, fresh.machine, fresh.root_path, fresh.repository_path,
 			fresh.git_remote, fresh.git_remote_name, fresh.normalized_remote,
 			fresh.key_source, fresh.key, fresh.observed_at,
-			old.project, s.project, old.root_path, old.git_remote, old.normalized_remote
+			old.project, s.project, old.root_path, old.repository_path, old.git_remote, old.normalized_remote
 		FROM old_db.session_project_identity_snapshots old
 		LEFT JOIN _codex_page_metadata mapped ON mapped.source_id = old.session_id
 		JOIN main.session_project_identity_snapshots fresh
 		  ON fresh.session_id = COALESCE(mapped.target_id, old.session_id)
 		JOIN main.sessions s ON s.id = fresh.session_id
-		WHERE old.git_remote != '' AND fresh.git_remote != ''
+		WHERE old.remote_resolution = 'resolved' AND fresh.git_remote != ''
 		  AND fresh.git_remote_name != '' AND fresh.recorded_git_remote = ''
-		  AND fresh.normalized_remote != '' AND fresh.normalized_remote != old.normalized_remote
-		  AND ((old.root_path != '' AND old.root_path = fresh.root_path)
-		    OR (old.repository_path != '' AND old.repository_path = fresh.repository_path))`)
+		  AND fresh.normalized_remote != '' AND fresh.normalized_remote != old.normalized_remote`)
 	if err != nil {
 		return fmt.Errorf("listing rebuilt checkout remote updates: %w", err)
 	}
 	defer rows.Close()
 
 	type rebuiltUpdate struct {
-		obs                                                        export.ProjectIdentityObservation
-		oldProject, sessionProject, oldRoot, oldRemote, oldNormRem string
+		obs                                                                     export.ProjectIdentityObservation
+		oldProject, sessionProject, oldRoot, oldRepoPath, oldRemote, oldNormRem string
 	}
 	var updates []rebuiltUpdate
 	for rows.Next() {
 		var u rebuiltUpdate
 		var obsAt string
 		if err := rows.Scan(
-			&u.obs.SessionID, &u.obs.Machine, &u.obs.RootPath, &u.obs.RepositoryPath,
+			&u.obs.SessionID, &u.obs.Project, &u.obs.Machine, &u.obs.RootPath, &u.obs.RepositoryPath,
 			&u.obs.GitRemote, &u.obs.GitRemoteName, &u.obs.NormalizedRemote,
 			&u.obs.KeySource, &u.obs.Key, &obsAt,
-			&u.oldProject, &u.sessionProject, &u.oldRoot, &u.oldRemote, &u.oldNormRem,
+			&u.oldProject, &u.sessionProject, &u.oldRoot, &u.oldRepoPath, &u.oldRemote, &u.oldNormRem,
 		); err != nil {
 			return fmt.Errorf("scanning rebuilt checkout remote update: %w", err)
 		}
@@ -2322,10 +2334,14 @@ func reconcileRebuiltCheckoutRemotesTx(ctx context.Context, tx *sql.Tx) error {
 		return fmt.Errorf("closing rebuilt checkout remote updates: %w", err)
 	}
 	for _, u := range updates {
-		if err := reconcileSiblingCheckoutSnapshotsTx(
-			ctx, tx, u.obs, u.obs.Machine, u.obs.RootPath, u.obs.RepositoryPath, u.oldNormRem,
-		); err != nil {
-			return fmt.Errorf("reconciling rebuilt sibling checkout snapshots: %w", err)
+		exactCheckout := (u.oldRoot != "" && u.oldRoot == u.obs.RootPath) ||
+			(u.oldRepoPath != "" && u.oldRepoPath == u.obs.RepositoryPath)
+		if exactCheckout {
+			if err := reconcileSiblingCheckoutSnapshotsTx(
+				ctx, tx, u.obs, u.obs.Machine, u.obs.RootPath, u.obs.RepositoryPath, u.oldNormRem,
+			); err != nil {
+				return fmt.Errorf("reconciling rebuilt sibling checkout snapshots: %w", err)
+			}
 		}
 		if err := reconcileProjectIdentityAggregateKeyExec(
 			ctx, tx, u.obs.Machine, u.oldRoot, u.oldRemote, []string{u.oldProject, u.sessionProject},

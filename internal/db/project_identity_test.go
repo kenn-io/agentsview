@@ -1787,6 +1787,13 @@ func TestLiveCheckoutRemoteChangeUpdatesSnapshotAndAggregate(t *testing.T) {
 	snaps, err = d.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"live-1"})
 	require.NoError(t, err)
 	assert.Equal(t, "example.com/org/new-name", snaps["live-1"].NormalizedRemote)
+
+	// An unseen local session arriving from a stale cache adopts new-name instead of staying unknown.
+	seedLiveCheckoutSession(t, d, "unseen-stale", "old-name", "/workspace/repo", "/workspace/repo", "https://example.com/org/stale-name.git", false, now.Add(2*time.Hour))
+	snaps, err = d.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"unseen-stale"})
+	require.NoError(t, err)
+	assert.Equal(t, "example.com/org/new-name", snaps["unseen-stale"].NormalizedRemote)
+
 	obs, err := d.ListProjectIdentityObservations(ctx, []string{"old-name"})
 	require.NoError(t, err)
 	for _, row := range obs {
@@ -1802,21 +1809,52 @@ func TestCopySessionMetadataKeepsRenamedCheckoutRemoteAndReconcilesPrunedSibling
 	oldPath := filepath.Join(dir, "old.db")
 	oldDB, err := Open(ctx, oldPath)
 	require.NoError(t, err)
+	require.NoError(t, oldDB.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
 	seedLiveCheckoutSession(t, oldDB, "s-live", "repo", "/workspace/repo", "/workspace/repo", "https://example.com/org/old-name.git", false, now)
-	seedLiveCheckoutSession(t, oldDB, "s-pruned", "repo", "/workspace/repo", "/workspace/repo", "https://example.com/org/old-name.git", false, now)
+	oldPrunedObs := export.ProjectIdentityObservation{
+		SessionID: "s-pruned", Project: "repo", Machine: "local",
+		RootPath: "/workspace/repo", RepositoryPath: "/workspace/repo",
+		WorktreeRelationship: export.WorktreeMain, GitRemote: "https://example.com/org/old-name.git",
+		GitRemoteName: "origin", RemoteResolution: export.ProjectResolutionResolved, ObservedAt: now,
+	}
+	seedTouchSession(t, oldDB, "s-pruned", "claude", "repo", "/workspace/repo", oldPrunedObs, [][]export.ProjectReference{
+		repositoryTouchRefsWithRoot(t, oldDB, oldPrunedObs),
+	})
+	// Checkout that initially had no remote (machine_root) and gains one before rebuild.
+	seedLiveCheckoutSession(t, oldDB, "m-live", "local-repo", "/workspace/local-repo", "/workspace/local-repo", "", false, now)
+	seedLiveCheckoutSession(t, oldDB, "m-pruned", "local-repo", "/workspace/local-repo", "/workspace/local-repo", "", false, now)
+	// Nested child directory that gains its own .git before rebuild.
+	seedLiveCheckoutSession(t, oldDB, "p-keep", "parent", "/workspace/parent", "/workspace/parent", "https://example.com/org/parent.git", false, now)
+	seedLiveCheckoutSession(t, oldDB, "c-nested", "parent", "/workspace/parent/child", "/workspace/parent", "https://example.com/org/parent.git", false, now)
 	require.NoError(t, oldDB.Close())
 
-	// Fresh DB only re-parsed s-live (observing new-name); s-pruned was restored from old.db.
+	// Fresh DB re-parsed live sessions with updated/new remotes; pruned siblings are restored from old.db.
 	fresh := testDB(t)
+	require.NoError(t, fresh.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
 	seedLiveCheckoutSession(t, fresh, "s-live", "repo", "/workspace/repo", "/workspace/repo", "https://example.com/org/new-name.git", false, now.Add(time.Hour))
+	seedLiveCheckoutSession(t, fresh, "m-live", "local-repo", "/workspace/local-repo", "/workspace/local-repo", "https://example.com/org/first-remote.git", false, now.Add(time.Hour))
+	seedLiveCheckoutSession(t, fresh, "c-nested", "child", "/workspace/parent/child", "/workspace/parent/child", "https://example.com/org/child.git", false, now.Add(time.Hour))
 	_, err = fresh.CopyOrphanedDataFrom(ctx, oldPath)
 	require.NoError(t, err)
 	require.NoError(t, fresh.CopySessionMetadataFrom(ctx, oldPath))
 
-	snaps, err := fresh.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"s-live", "s-pruned"})
+	snaps, err := fresh.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"s-live", "s-pruned", "m-live", "m-pruned", "p-keep", "c-nested"})
 	require.NoError(t, err)
 	assert.Equal(t, "example.com/org/new-name", snaps["s-live"].NormalizedRemote)
 	assert.Equal(t, "example.com/org/new-name", snaps["s-pruned"].NormalizedRemote)
+	assert.Equal(t, "example.com/org/first-remote", snaps["m-live"].NormalizedRemote)
+	assert.Equal(t, "example.com/org/first-remote", snaps["m-pruned"].NormalizedRemote)
+	assert.Equal(t, "example.com/org/parent", snaps["p-keep"].NormalizedRemote)
+	assert.Equal(t, "example.com/org/child", snaps["c-nested"].NormalizedRemote)
+
+	var rawTouches string
+	require.NoError(t, fresh.getReader().QueryRowContext(ctx,
+		`SELECT repository_touches FROM tool_calls WHERE session_id = 's-pruned'`,
+	).Scan(&rawTouches))
+	stored, err := decodeRepositoryTouches(rawTouches)
+	require.NoError(t, err)
+	require.Len(t, stored, 1)
+	assert.Equal(t, "example.com/org/new-name", stored[0].Identity.NormalizedRemote)
 
 	obs, err := fresh.ListProjectIdentityObservations(ctx, []string{"repo"})
 	require.NoError(t, err)

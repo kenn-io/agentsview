@@ -58,11 +58,27 @@ func TestWriteProjectIdentityObservationRevertsAfterBatchAndStaleRejection(t *te
 	require.NoError(t, err)
 	assert.Equal(t, "example.com/org/repo-b", snaps["sess-a"].NormalizedRemote)
 
-	// Now a real revert back to repo-a writes through cleanly.
+	// Now a real revert back to repo-a writes through cleanly and invalidates sibling caches.
+	sibDir := filepath.Join(repo, "sub")
+	require.NoError(t, os.MkdirAll(sibDir, 0o755))
 	setRemote("https://example.com/org/repo-a.git")
+	engine.projectIdentityMu.Lock()
+	resolvedRepo, err := filepath.EvalSymlinks(repo)
+	require.NoError(t, err)
+	engine.projectIdentityCache["local\x00"+sibDir] = projectIdentityCacheEntry{
+		rootPath:       resolvedRepo,
+		repositoryPath: resolvedRepo,
+		gitRemote:      "https://example.com/org/repo-b.git",
+		expiresAt:      time.Now().Add(time.Hour),
+	}
+	engine.projectIdentityMu.Unlock()
 	require.NoError(t, engine.writeProjectIdentityObservation(ctx, sessA))
 
 	snaps, err = database.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"sess-a"})
 	require.NoError(t, err)
 	assert.Equal(t, "example.com/org/repo-a", snaps["sess-a"].NormalizedRemote)
+	engine.projectIdentityMu.Lock()
+	_, staleSibRemains := engine.projectIdentityCache["local\x00"+sibDir]
+	engine.projectIdentityMu.Unlock()
+	assert.False(t, staleSibRemains, "conflicting sibling discovery cache must be evicted even without prior written entry")
 }
