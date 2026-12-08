@@ -109,7 +109,7 @@ func (ix *Index) Search(
 func (ix *Index) SearchPage(
 	ctx context.Context, enc kitvec.EncodeFunc, query string, limit int,
 ) ([]Hit, bool, error) {
-	search, err := ix.PrepareSearch(ctx, enc, query)
+	search, err := ix.PrepareSearch(ctx, enc, query, false)
 	if err != nil {
 		return nil, false, err
 	}
@@ -118,8 +118,9 @@ func (ix *Index) SearchPage(
 
 // PrepareSearch pins the active generation and encodes once for candidate expansion.
 // Its returned page is for one request and must not be called concurrently.
+// keepWindow retains the first candidate window across index writes.
 func (ix *Index) PrepareSearch(
-	ctx context.Context, enc kitvec.EncodeFunc, query string,
+	ctx context.Context, enc kitvec.EncodeFunc, query string, keepWindow bool,
 ) (func(context.Context, int) ([]Hit, bool, error), error) {
 	if ix.versionMismatch {
 		return nil, ErrMirrorVersionMismatch
@@ -138,12 +139,12 @@ func (ix *Index) PrepareSearch(
 		return nil, &QueryEncodeError{Err: err}
 	}
 
-	w := &prefixWindow{ix: ix, active: active, query: queryVector}
+	w := &prefixWindow{ix: ix, active: active, query: queryVector, keep: keepWindow}
 	first := true
 	return func(ctx context.Context, limit int) ([]Hit, bool, error) {
 		var hits []kitvec.Hit[string]
 		var ok bool
-		if !first && limit <= MaxKNNCandidates {
+		if (keepWindow || !first) && limit <= MaxKNNCandidates {
 			hits, ok = w.prefix(ctx, limit)
 		}
 		first = false
@@ -159,8 +160,8 @@ func (ix *Index) PrepareSearch(
 	}, nil
 }
 
-// prefixWindow caches one KNN window for a prepared search and rebuilds it
-// when another connection has committed to vectors.db since it was built.
+// prefixWindow caches one KNN window for a prepared search. Unless keep is set,
+// it rebuilds after another connection commits to vectors.db.
 type prefixWindow struct {
 	ix      *Index
 	active  string
@@ -168,11 +169,15 @@ type prefixWindow struct {
 	window  sqlitevec.PrefixWindow[string]
 	version int64
 	built   bool
+	keep    bool
 }
 
 func (w *prefixWindow) prefix(ctx context.Context, limit int) ([]kitvec.Hit[string], bool) {
+	if w.keep && w.built {
+		return w.window.Prefix(limit)
+	}
 	var version int64
-	if w.ix.changeDB.QueryRowContext(ctx, "PRAGMA data_version").Scan(&version) != nil {
+	if !w.keep && w.ix.changeDB.QueryRowContext(ctx, "PRAGMA data_version").Scan(&version) != nil {
 		return nil, false
 	}
 	if !w.built || version != w.version {

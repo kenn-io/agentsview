@@ -2,9 +2,12 @@ package service_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -74,6 +77,7 @@ func TestDirectSearchContentFTSSourceGuard(t *testing.T) {
 // Store method comes from the embedded nil interface and would panic if a
 // test path reached it (none of these tests exercise anything else).
 type fakeContentStore struct {
+	mu sync.Mutex
 	db.Store
 	page           db.ContentSearchPage
 	pagesByPattern map[string]db.ContentSearchPage
@@ -93,6 +97,8 @@ func contextWindowKey(sessionID string, anchor int) string {
 func (f *fakeContentStore) SearchContent(
 	_ context.Context, filter db.ContentSearchFilter,
 ) (db.ContentSearchPage, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.lastFilter = filter
 	f.filters = append(f.filters, filter)
 	// The fake's pages are complete result sets.
@@ -151,8 +157,7 @@ func TestDirectSearchContentConceptsIntersectAndRankSessions(t *testing.T) {
 	assert.InDelta(t, 0.7, *res.Matches[1].Score, 0.0001)
 
 	require.Len(t, store.filters, 2)
-	assert.Equal(t, "auth model", store.filters[0].Pattern)
-	assert.Equal(t, "retry policy", store.filters[1].Pattern)
+	assert.ElementsMatch(t, []string{"auth model", "retry policy"}, []string{store.filters[0].Pattern, store.filters[1].Pattern})
 	for _, filter := range store.filters {
 		assert.Equal(t, "semantic", filter.Mode)
 		assert.Equal(t, "agentsview", filter.Project)
@@ -250,6 +255,7 @@ func TestDirectSearchContentConceptsBoundCandidatesAndReportTruncation(t *testin
 // conceptVectorSearcher returns a fixed ranking for each concept and records
 // every candidate count it was asked for.
 type conceptVectorSearcher struct {
+	mu   sync.Mutex
 	hits map[string][]db.VectorHit
 	ks   map[string][]int
 }
@@ -258,6 +264,8 @@ func (s *conceptVectorSearcher) PrepareSemanticSearch(
 	_ context.Context, query string,
 ) (db.VectorSearchPage, int, error) {
 	return func(_ context.Context, k int) ([]db.VectorHit, bool, error) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
 		s.ks[query] = append(s.ks[query], k)
 		hits := s.hits[query]
 		return hits[:min(k, len(hits))], len(hits) < k, nil
@@ -549,4 +557,61 @@ func TestDirectSearchContentContextSkipsNegativeOrdinal(t *testing.T) {
 	require.Len(t, res.Matches, 1)
 	assert.Nil(t, res.Matches[0].ContextBefore)
 	assert.Nil(t, res.Matches[0].ContextAfter)
+}
+
+type concurrentConceptStore struct {
+	db.Store
+	arrived chan string
+	release chan struct{}
+	fail    string
+}
+
+func (s *concurrentConceptStore) HasSemantic() bool { return true }
+func (s *concurrentConceptStore) ReadOnly() bool    { return true }
+func (s *concurrentConceptStore) SearchContent(ctx context.Context, f db.ContentSearchFilter) (db.ContentSearchPage, error) {
+	s.arrived <- f.Pattern
+	select {
+	case <-s.release:
+	case <-ctx.Done():
+		return db.ContentSearchPage{}, ctx.Err()
+	}
+	if f.Pattern == s.fail {
+		return db.ContentSearchPage{}, errors.New("concept failed")
+	}
+	f.Candidates.Exhausted = true
+	return db.ContentSearchPage{}, nil
+}
+
+func TestDirectSearchContentConceptsConcurrent(t *testing.T) {
+	for _, failure := range []string{"", "b"} {
+		t.Run("failure="+failure, func(t *testing.T) {
+			store := &concurrentConceptStore{arrived: make(chan string, 2), release: make(chan struct{}), fail: failure}
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			done := make(chan error, 1)
+			go func() {
+				_, err := service.NewReadOnlyBackend(store).SearchContent(ctx, service.ContentSearchRequest{Concepts: []string{"a", "b"}})
+				done <- err
+			}()
+			var arrived []string
+			for range 2 {
+				select {
+				case concept := <-store.arrived:
+					arrived = append(arrived, concept)
+				case <-ctx.Done():
+					close(store.release)
+					<-done
+					require.FailNow(t, "concept searches did not start together")
+				}
+			}
+			close(store.release)
+			assert.ElementsMatch(t, []string{"a", "b"}, arrived)
+			err := <-done
+			if failure == "" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, "concept failed")
+			}
+		})
+	}
 }

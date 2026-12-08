@@ -90,7 +90,7 @@ func TestPreparedSearchWindowParity(t *testing.T) {
 		reader.db, reader.store = originalDB, originalStore
 		require.NoError(t, recordedDB.Close())
 	})
-	search, err := reader.PrepareSearch(ctx, enc, "needle")
+	search, err := reader.PrepareSearch(ctx, enc, "needle", false)
 	require.NoError(t, err)
 	_, _, err = search(ctx, 1)
 	require.NoError(t, err)
@@ -104,9 +104,24 @@ func TestPreparedSearchWindowParity(t *testing.T) {
 	require.Equal(t, want, got)
 	require.Equal(t, wantExhausted, exhausted)
 
+	kept, err := reader.PrepareSearch(ctx, enc, "needle", true)
+	require.NoError(t, err)
+	for _, size := range []int{1, 2} {
+		want, exhausted, err := reader.SearchPage(ctx, enc, "needle", size)
+		require.NoError(t, err)
+		got, gotExhausted, err := kept(ctx, size)
+		require.NoError(t, err)
+		require.Equal(t, want, got)
+		require.Equal(t, exhausted, gotExhausted)
+	}
+	recorder.scans, recorder.windows = 0, 0
+
 	src.rows = append(src.rows, fakeUnit{unit: userDoc("s1", "u4", 3, "best topic"), endedAt: "2024-01-02T00:00:00Z"})
 	_, err = writer.Build(ctx, src, enc, gen, BuildOptions{})
 	require.NoError(t, err)
+	_, _, err = kept(ctx, 3)
+	require.NoError(t, err)
+	require.Zero(t, recorder.scans)
 	recorder.scans, recorder.windows = 0, 0
 	got, exhausted, err = search(ctx, 3)
 	require.NoError(t, err)
@@ -135,7 +150,7 @@ func TestPreparedSearchFallsBackWhenChangeCheckFails(t *testing.T) {
 	ctx := t.Context()
 	_, err := ix.Build(ctx, threeDocSearchSource(), fakeSearchEncoder(), fakeGeneration("fake-model"), BuildOptions{})
 	require.NoError(t, err)
-	search, err := ix.PrepareSearch(ctx, fakeSearchEncoder(), "alpha")
+	search, err := ix.PrepareSearch(ctx, fakeSearchEncoder(), "alpha", false)
 	require.NoError(t, err)
 	_, _, err = search(ctx, 1)
 	require.NoError(t, err)
@@ -164,7 +179,7 @@ func TestPreparedSearchFallsBackWhenWindowQueryFails(t *testing.T) {
 	ctx := t.Context()
 	_, err := ix.Build(ctx, threeDocSearchSource(), fakeSearchEncoder(), fakeGeneration("fake-model"), BuildOptions{})
 	require.NoError(t, err)
-	search, err := ix.PrepareSearch(ctx, fakeSearchEncoder(), "alpha")
+	search, err := ix.PrepareSearch(ctx, fakeSearchEncoder(), "alpha", false)
 	require.NoError(t, err)
 	_, _, err = search(ctx, 1)
 	require.NoError(t, err)

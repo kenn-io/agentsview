@@ -1653,7 +1653,11 @@ func SelectSurvivingVectorHits(
 	ctx context.Context, f ContentSearchFilter, searcher VectorSearcher, k int,
 	allowedSessions func(context.Context, ContentSearchFilter, []string) (map[string]bool, error),
 ) ([]VectorHit, error) {
-	search, ceiling, err := searcher.PrepareSemanticSearch(ctx, f.Pattern)
+	prepare := searcher.PrepareSemanticSearch
+	if projectSearcher, ok := searcher.(ProjectConceptSearcher); ok && f.Candidates != nil && f.Project != "" {
+		prepare = projectSearcher.PrepareProjectConceptSearch
+	}
+	search, ceiling, err := prepare(ctx, f.Pattern)
 	if err != nil {
 		return nil, err
 	}
