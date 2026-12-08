@@ -73,6 +73,9 @@
   });
 
   function showFewer() {
+    // Following would open the group again at once, so collapsing it stops
+    // following, as a pointer press on the list already does.
+    if (revealLatest) ui.setFollowLatest(false);
     shownCalls = TOOL_GROUP_PAGE_CALLS;
     // A selected call past the first page holds the group open; collapsing
     // drops that selection so the group can close.

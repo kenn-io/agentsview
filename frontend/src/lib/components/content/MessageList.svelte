@@ -310,17 +310,21 @@
     );
     if (!row) return [];
     const rootRect = containerRef.getBoundingClientRect();
-    // A long tool group's "show more" footer stands for its hidden calls,
-    // as a closed empty row stands for its members.
-    const more = row.querySelector<HTMLElement>(".group-more")?.getBoundingClientRect();
-    if (more && more.bottom > rootRect.top && more.top < rootRect.bottom) return memberOrdinals;
     const ordinals: number[] = [];
+    const rendered = new Set<number>();
     for (const node of row.querySelectorAll<HTMLElement>("[data-message-ordinal]")) {
       const ordinal = Number(node.dataset.messageOrdinal);
       if (!Number.isInteger(ordinal) || ordinal < 0) continue;
+      rendered.add(ordinal);
       const rect = node.getBoundingClientRect();
       if (rect.bottom <= rootRect.top || rect.top >= rootRect.bottom) continue;
       ordinals.push(ordinal);
+    }
+    // A long tool group's footer on screen stands for the calls it hides,
+    // as a closed empty row stands for its members.
+    const more = row.querySelector<HTMLElement>(".group-more")?.getBoundingClientRect();
+    if (more && more.bottom > rootRect.top && more.top < rootRect.bottom) {
+      for (const ordinal of memberOrdinals) if (!rendered.has(ordinal)) ordinals.push(ordinal);
     }
     return ordinals;
   }
@@ -649,6 +653,13 @@
     const card = row?.querySelector<HTMLElement>(`[data-message-ordinal="${ordinal}"]`);
     if (!row || !card) return 0;
     return card.getBoundingClientRect().top - row.getBoundingClientRect().top;
+  }
+
+  // A click on a tool group outside its calls selects the call shown first,
+  // not the oldest, which newest-first order may have paged out of view.
+  function clickedRowOrdinal(item: DisplayItem): number {
+    if (item.kind === "tool-group" && ui.sortNewestFirst) return item.ordinals[item.ordinals.length - 1]!;
+    return primaryOrdinal(item);
   }
 
   function displayIndexOf(ordinal: number): number {
@@ -1120,7 +1131,7 @@
             onclick={(event) => {
               const sel = window.getSelection();
               if (sel && sel.toString().length > 0) return;
-              ui.selectOrdinal(clickedMemberOrdinal(item, event.target) ?? primaryOrdinal(item));
+              ui.selectOrdinal(clickedMemberOrdinal(item, event.target) ?? clickedRowOrdinal(item));
             }}
           >
             {#if item.kind !== "tool-group" && readProgressDivider !== null && item.ordinals.includes(readProgressDivider.ordinal)}
