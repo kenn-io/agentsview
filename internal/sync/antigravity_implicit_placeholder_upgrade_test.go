@@ -1,10 +1,12 @@
 package sync_test
 
 import (
+	"context"
 	"database/sql"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -13,6 +15,38 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
 )
+
+type antigravityParseCountingFactory struct {
+	parser.ProviderFactory
+	parses *atomic.Int64
+}
+
+func (f antigravityParseCountingFactory) NewProvider(cfg parser.ProviderConfig) parser.Provider {
+	return &antigravityParseCountingProvider{
+		Provider: f.ProviderFactory.NewProvider(cfg),
+		parses:   f.parses,
+	}
+}
+
+type antigravityParseCountingProvider struct {
+	parser.Provider
+	parses *atomic.Int64
+}
+
+func (p *antigravityParseCountingProvider) DiscoverEach(
+	ctx context.Context,
+	yield func(parser.SourceRef) error,
+) error {
+	return p.Provider.(parser.StreamingDiscoverer).DiscoverEach(ctx, yield)
+}
+
+func (p *antigravityParseCountingProvider) Parse(
+	ctx context.Context,
+	req parser.ParseRequest,
+) (parser.ParseOutcome, error) {
+	p.parses.Add(1)
+	return p.Provider.Parse(ctx, req)
+}
 
 func TestSyncAntigravityCLIImplicitEmptyPlaceholderSkippedAndRecovered(t *testing.T) {
 	t.Parallel()
@@ -26,15 +60,22 @@ func TestSyncAntigravityCLIImplicitEmptyPlaceholderSkippedAndRecovered(t *testin
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, database.Close()) })
 
+	baseFactory, ok := parser.ProviderFactoryByType(parser.AgentAntigravityCLI)
+	require.True(t, ok)
+	var parses atomic.Int64
 	cfg := sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentAntigravityCLI: {root}},
 		Machine:   "local",
+		ProviderFactories: []parser.ProviderFactory{
+			antigravityParseCountingFactory{ProviderFactory: baseFactory, parses: &parses},
+		},
 	}
 	engine := sync.NewEngine(t.Context(), database, cfg)
 	t.Cleanup(engine.Close)
 
 	stats := engine.SyncAll(t.Context(), nil)
 	assert.Zero(t, stats.Synced)
+	assert.Equal(t, int64(1), parses.Load(), "initial sync should parse the empty implicit file once")
 
 	sessionID := "antigravity-cli:implicit-" + id
 	sess, err := database.GetSession(t.Context(), sessionID)
@@ -45,13 +86,28 @@ func TestSyncAntigravityCLIImplicitEmptyPlaceholderSkippedAndRecovered(t *testin
 	require.NoError(t, err)
 	assert.NotEmpty(t, skips, "empty implicit placeholder should be cached in skipped_files")
 
+	// Unchanged syncs (both warm and reloaded from skipped_files) must reuse
+	// the skip cache without reparsing the empty file.
+	unchanged := engine.SyncAll(t.Context(), nil)
+	assert.Zero(t, unchanged.Synced)
+	assert.Equal(t, 1, unchanged.Skipped)
+	assert.Equal(t, int64(1), parses.Load(), "unchanged warm sync must hit skipped_files without reparsing")
+
+	reloaded := sync.NewEngine(t.Context(), database, cfg)
+	t.Cleanup(reloaded.Close)
+	unchangedCold := reloaded.SyncAll(t.Context(), nil)
+	assert.Zero(t, unchangedCold.Synced)
+	assert.Equal(t, 1, unchangedCold.Skipped)
+	assert.Equal(t, int64(1), parses.Load(), "unchanged cold sync must reuse persisted skipped_files without reparsing")
+
 	// When history.jsonl later records a prompt for this implicit UUID, the
-	// composite fingerprint changes and the next sync imports the session.
+	// composite fingerprint changes and the next sync reparses and imports it.
 	historyLine := `{"conversationId":"` + id + `","workspace":"/tmp/demo-project","display":"follow up","timestamp":1785232800000}` + "\n"
 	require.NoError(t, os.WriteFile(filepath.Join(root, "history.jsonl"), []byte(historyLine), 0o600))
 
 	recovered := engine.SyncAll(t.Context(), nil)
 	assert.Equal(t, 1, recovered.Synced)
+	assert.Equal(t, int64(2), parses.Load(), "adding history.jsonl must invalidate the skip cache and reparse once")
 
 	sess, err = database.GetSession(t.Context(), sessionID)
 	require.NoError(t, err)
