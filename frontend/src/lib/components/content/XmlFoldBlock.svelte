@@ -74,15 +74,6 @@
     border-radius: var(--radius-sm);
   }
 
-  /* Zero specificity, so the shared hover rule wins in any order. */
-  :global(:where(.xml-fold-close)) {
-    border: none;
-    background: transparent;
-    color: inherit;
-    font: inherit;
-    cursor: pointer;
-  }
-
   :global(.xml-fold-toggle:hover) {
     background: var(--bg-surface-hover);
     color: var(--text-secondary);
