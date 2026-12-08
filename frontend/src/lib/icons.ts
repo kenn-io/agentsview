@@ -20,7 +20,6 @@ export { default as CircleQuestionMarkIcon } from "@lucide/svelte/icons/circle-q
 export { default as ClockIcon } from "@lucide/svelte/icons/clock";
 export { default as CloudUploadIcon } from "@lucide/svelte/icons/cloud-upload";
 export { default as CodeIcon } from "@lucide/svelte/icons/code";
-export { default as CodeXmlIcon } from "@lucide/svelte/icons/code-xml";
 export { default as CopyIcon } from "@lucide/svelte/icons/copy";
 export { default as DatabaseBackupIcon } from "@lucide/svelte/icons/database-backup";
 export { default as DatabaseIcon } from "@lucide/svelte/icons/database";
@@ -68,8 +67,6 @@ export { default as SearchIcon } from "@lucide/svelte/icons/search";
 export { default as SettingsIcon } from "@lucide/svelte/icons/settings";
 export { default as Share2Icon } from "@lucide/svelte/icons/share-2";
 export { default as SparklesIcon } from "@lucide/svelte/icons/sparkles";
-export { default as SquareMinusIcon } from "@lucide/svelte/icons/square-minus";
-export { default as SquarePlusIcon } from "@lucide/svelte/icons/square-plus";
 export { default as SquareTerminalIcon } from "@lucide/svelte/icons/square-terminal";
 export { default as StarIcon } from "@lucide/svelte/icons/star";
 export { default as SunIcon } from "@lucide/svelte/icons/sun";

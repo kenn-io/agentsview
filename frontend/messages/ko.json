@@ -389,7 +389,6 @@
   "thinking_block_label": "사고",
   "xml_fold_expand": "<{tag}> 펼치기",
   "xml_fold_collapse": "<{tag}> 접기",
-  "xml_fold_collapse_label": "{tag} 접기",
   "compact_boundary_title": "이 지점에서 컨텍스트 창이 컴팩션되었습니다",
   "compact_boundary_label": "컨텍스트 컴팩션됨",
   "transcript_empty_messages": [

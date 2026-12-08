@@ -389,7 +389,6 @@
   "thinking_block_label": "思考",
   "xml_fold_expand": "展開 <{tag}>",
   "xml_fold_collapse": "摺疊 <{tag}>",
-  "xml_fold_collapse_label": "摺疊 {tag}",
   "compact_boundary_title": "上下文窗口在此處被壓縮",
   "compact_boundary_label": "上下文已壓縮",
   "transcript_empty_messages": [

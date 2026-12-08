@@ -835,8 +835,8 @@ the transcript.
 T3 Code writes its own agent instructions into user messages for Antigravity
 CLI, Copilot, Grok, and Muse sessions, wrapped in `<t3_code_instructions>`,
 `<runtime_info>`, and `<pull_request_linking>` elements. These blocks show
-folded, the way a code editor folds an XML element: click the tag to read the
-raw text, and click the opening or closing tag to fold it again. In-session
+folded, the way VS Code folds an element: a chevron, the opening tag, and `⋯`.
+Click the tag to read the raw text, and click it again to fold it. In-session
 search skips them. Turning off **System boundaries** hides them, and turning off
 **User messages** hides them with the rest of the turn. Only the exact layout
 T3 Code writes folds, so the same tags typed or pasted into a message stay

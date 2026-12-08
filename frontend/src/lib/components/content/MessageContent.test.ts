@@ -592,19 +592,15 @@ describe("MessageContent folded harness envelopes", () => {
     expect(document.querySelector(".xml-fold-body")).toBeNull();
   });
 
-  it("collapses from the closing tag at the end of an open block", async () => {
+  it("never shows the closing tag, and shows the ellipsis only while folded", async () => {
     await render(message({ role: "user", content }));
     const fold = document.querySelector<HTMLDetailsElement>("details.xml-fold");
+    expect(fold?.textContent).not.toContain("</t3_code_instructions>");
+    expect(fold?.querySelector(".ellipsis")?.textContent).toBe("⋯");
+
     await toggleFold(fold);
-    const close = document.querySelector<HTMLButtonElement>(".xml-fold-close");
-    expect(close?.getAttribute("aria-label")).toBe("Collapse t3 code instructions");
-    expect(close?.getAttribute("title")).toBe("Collapse <t3_code_instructions>");
-    close?.focus();
-    close?.click();
-    await tick();
-    expect(fold?.open).toBe(false);
-    expect(document.querySelector(".xml-fold-body")).toBeNull();
-    expect(document.activeElement).toBe(fold?.querySelector("summary"));
+    expect(fold?.textContent).not.toContain("</t3_code_instructions>");
+    expect(fold?.querySelector(".ellipsis")).toBeNull();
   });
 
   it("folds the blocks that end a message after the typed request", async () => {

@@ -401,7 +401,6 @@
   "thinking_block_label": "Réflexion",
   "xml_fold_expand": "Développer <{tag}>",
   "xml_fold_collapse": "Réduire <{tag}>",
-  "xml_fold_collapse_label": "Réduire {tag}",
   "compact_boundary_title": "Fenêtre de contexte compactée à ce stade",
   "compact_boundary_label": "Contexte compacté",
   "transcript_empty_messages": [
