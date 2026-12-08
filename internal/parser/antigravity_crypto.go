@@ -6,7 +6,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"os"
-	"sync"
 )
 
 // Antigravity CLI conversations are AES-encrypted on disk.
@@ -34,67 +33,37 @@ import (
 // Follow-up: probe libsecret / KWallet on Linux and the macOS
 // Keychain via `security find-generic-password`. Tracked.
 
-var (
-	agKeyMu     sync.RWMutex
-	agKeyLoaded bool
-	agKeyRaw    string
-	agKeyVal    []byte
-	errAGKey    error
-)
-
 // loadAntigravityKey returns the AES key (16, 24, or 32 bytes)
-// or an error explaining why no key was found. The decoded key is
-// cached for the current ANTIGRAVITY_KEY value.
+// or an error explaining why no key was found.
 func loadAntigravityKey() ([]byte, error) {
 	raw := os.Getenv("ANTIGRAVITY_KEY")
-	agKeyMu.RLock()
-	if agKeyLoaded && agKeyRaw == raw {
-		key, err := agKeyVal, errAGKey
-		agKeyMu.RUnlock()
-		return key, err
-	}
-	agKeyMu.RUnlock()
-
-	agKeyMu.Lock()
-	defer agKeyMu.Unlock()
-	if agKeyLoaded && agKeyRaw == raw {
-		return agKeyVal, errAGKey
-	}
-	agKeyRaw = raw
-	agKeyLoaded = true
-	agKeyVal = nil
-	errAGKey = nil
 	if raw == "" {
-		errAGKey = errors.New(
+		return nil, errors.New(
 			"ANTIGRAVITY_KEY env var not set; set it " +
 				"to the base64-encoded key to decrypt " +
 				"Antigravity CLI conversations",
 		)
-		return nil, errAGKey
 	}
 	key, err := base64.StdEncoding.DecodeString(raw)
 	if err != nil {
-		errAGKey = errors.New(
+		return nil, errors.New(
 			"ANTIGRAVITY_KEY is not valid base64",
 		)
-		return nil, errAGKey
 	}
 	switch len(key) {
 	case 16, 24, 32:
-		agKeyVal = key
+		return key, nil
 	default:
-		errAGKey = errors.New(
+		return nil, errors.New(
 			"ANTIGRAVITY_KEY decodes to an unsupported " +
 				"AES key length (need 16/24/32 bytes)",
 		)
 	}
-	return agKeyVal, errAGKey
 }
 
-// hasAntigravityKey reports whether decryption is currently
-// possible. Callers use this to decide between full transcript
-// mode and the brain/+history.jsonl fallback.
-func hasAntigravityKey() bool {
+// HasAntigravityKey reports whether ANTIGRAVITY_KEY is configured with a
+// valid AES key length so in-process .pb decryption is available.
+func HasAntigravityKey() bool {
 	_, err := loadAntigravityKey()
 	return err == nil
 }

@@ -41,6 +41,19 @@ func providerProcessCacheKey(
 		}
 		key += separator + "data_version=" + strconv.Itoa(db.AgentCacheDataVersion(agent))
 	}
+	// Configuring ANTIGRAVITY_KEY enables in-process .pb decryption. Scope the
+	// marker to the skip-cache key (never sessions.file_hash) so rowless
+	// skipped .pb entries reparse after key setup while stored decrypted rows
+	// stay intact if a later process runs without the key.
+	if agent == parser.AgentAntigravityCLI &&
+		strings.EqualFold(filepath.Ext(providerSkipLookupPath(file, source, fingerprint)), ".pb") &&
+		parser.HasAntigravityKey() {
+		separator := "?"
+		if strings.Contains(key, "?") {
+			separator = "&"
+		}
+		key += separator + "antigravity_key=1"
+	}
 	return key
 }
 

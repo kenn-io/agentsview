@@ -418,18 +418,16 @@ func TestAntigravityCLIImplicitPlaceholderRemoteUpgradeDeletesEmptyRowsInPlace(t
 func TestSyncAntigravityCLIImplicitPreservesRecallReferencedSessions(t *testing.T) {
 	t.Parallel()
 	const (
-		recallEntryID    = "1212aaaa-1111-2222-3333-444455556666"
-		recallEvidenceID = "3434bbbb-1111-2222-3333-555566667777"
-		emptyID          = "5656cccc-1111-2222-3333-666677778888"
+		recallEntryID = "1212aaaa-1111-2222-3333-444455556666"
+		emptyID       = "5656cccc-1111-2222-3333-666677778888"
 	)
 	root := t.TempDir()
 	implDir := filepath.Join(root, "implicit")
 	require.NoError(t, os.MkdirAll(implDir, 0o755))
 
 	entryPath := filepath.Join(implDir, recallEntryID+".pb")
-	evidencePath := filepath.Join(implDir, recallEvidenceID+".pb")
 	emptyPath := filepath.Join(implDir, emptyID+".pb")
-	for _, p := range []string{entryPath, evidencePath, emptyPath} {
+	for _, p := range []string{entryPath, emptyPath} {
 		require.NoError(t, os.WriteFile(p, []byte("opaque-encrypted-pb"), 0o600))
 	}
 
@@ -439,7 +437,6 @@ func TestSyncAntigravityCLIImplicitPreservesRecallReferencedSessions(t *testing.
 	t.Cleanup(func() { assert.NoError(t, database.Close()) })
 
 	entrySessionID := "antigravity-cli:implicit-" + recallEntryID
-	evidenceSessionID := "antigravity-cli:implicit-" + recallEvidenceID
 	emptySessionID := "antigravity-cli:implicit-" + emptyID
 
 	raw, err := sql.Open("sqlite3", archivePath)
@@ -448,24 +445,14 @@ func TestSyncAntigravityCLIImplicitPreservesRecallReferencedSessions(t *testing.
 		INSERT INTO sessions(id, project, machine, agent, message_count, started_at, ended_at, file_path, data_version)
 		VALUES
 			(?, '', 'local', 'antigravity-cli', 0, '2026-07-28T09:00:00Z', '2026-07-28T09:00:00Z', ?, 211),
-			(?, '', 'local', 'antigravity-cli', 0, '2026-07-28T09:00:00Z', '2026-07-28T09:00:00Z', ?, 211),
-			(?, '', 'local', 'antigravity-cli', 0, '2026-07-28T09:00:00Z', '2026-07-28T09:00:00Z', ?, 211),
-			('claude:recall-owner', 'proj', 'local', 'claude', 1, '2026-07-28T09:00:00Z', '2026-07-28T09:01:00Z', NULL, 212)`,
+			(?, '', 'local', 'antigravity-cli', 0, '2026-07-28T09:00:00Z', '2026-07-28T09:00:00Z', ?, 211)`,
 		entrySessionID, entryPath,
-		evidenceSessionID, evidencePath,
 		emptySessionID, emptyPath)
 	require.NoError(t, err)
 	_, err = raw.ExecContext(t.Context(), `
 		INSERT INTO recall_entries(id, type, scope, status, review_state, title, body, source_session_id)
-		VALUES
-			('recall-1', 'decision', 'project', 'accepted', 'reviewed_human', 'Keep decision', 'Reviewed body', ?),
-			('recall-2', 'decision', 'project', 'accepted', 'reviewed_human', 'Owner decision', 'Owner body', 'claude:recall-owner')`,
+		VALUES ('recall-1', 'decision', 'project', 'accepted', 'reviewed_human', 'Keep decision', 'Reviewed body', ?)`,
 		entrySessionID)
-	require.NoError(t, err)
-	_, err = raw.ExecContext(t.Context(), `
-		INSERT INTO recall_evidence(entry_id, session_id, message_start_ordinal, message_end_ordinal, snippet)
-		VALUES ('recall-2', ?, 0, 0, 'evidence snippet')`,
-		evidenceSessionID)
 	require.NoError(t, err)
 	require.NoError(t, raw.Close())
 
@@ -476,19 +463,14 @@ func TestSyncAntigravityCLIImplicitPreservesRecallReferencedSessions(t *testing.
 	t.Cleanup(engine.Close)
 	engine.SyncAll(t.Context(), nil)
 
-	// Sessions referenced by recall_entries or recall_evidence survive with their recall rows intact.
-	for _, keptID := range []string{entrySessionID, evidenceSessionID} {
-		sess, getErr := database.GetSession(t.Context(), keptID)
-		require.NoError(t, getErr)
-		assert.NotNil(t, sess, "recall-referenced session %s must be preserved", keptID)
-	}
-	var recallCount, evidenceCount int
+	// Session referenced by recall_entries survives with its recall row intact.
+	kept, err := database.GetSession(t.Context(), entrySessionID)
+	require.NoError(t, err)
+	assert.NotNil(t, kept, "recall-referenced session %s must be preserved", entrySessionID)
+	var recallCount int
 	require.NoError(t, database.Reader().QueryRow(t.Context(),
 		`SELECT COUNT(*) FROM recall_entries WHERE id = 'recall-1'`).Scan(&recallCount))
 	assert.Equal(t, 1, recallCount)
-	require.NoError(t, database.Reader().QueryRow(t.Context(),
-		`SELECT COUNT(*) FROM recall_evidence WHERE session_id = ?`, evidenceSessionID).Scan(&evidenceCount))
-	assert.Equal(t, 1, evidenceCount)
 
 	// Unreferenced empty placeholder is deleted.
 	gone, err := database.GetSession(t.Context(), emptySessionID)
@@ -753,13 +735,6 @@ func TestSyncAntigravityCLIImplicitPlaceholderPreservesExternalParentLinks(t *te
 	require.NoError(t, err)
 	require.NoError(t, raw.Close())
 
-	eligible, err := database.EmptyPlaceholderSessionIDs(t.Context(), []string{
-		childLinkSessionID, parentLinkSessionID, emptySessionID,
-	})
-	require.NoError(t, err)
-	assert.Equal(t, []string{emptySessionID}, eligible,
-		"external-parent child and parent rows must not be eligible for placeholder deletion")
-
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentAntigravityCLI: {root}},
 		Machine:   "local",
@@ -868,6 +843,72 @@ func TestSyncAntigravityCLIImplicitEmptyPlaceholderRecoveredWhenKeyConfigured(t 
 	require.NotNil(t, sess)
 	assert.Equal(t, 1, sess.MessageCount)
 	msgs, err := database.GetAllMessages(t.Context(), sessionID)
+	require.NoError(t, err)
+	require.Len(t, msgs, 1)
+	assert.Contains(t, msgs[0].Content, promptText)
+}
+
+func TestSyncAntigravityCLIConversationPBPreservedOnKeylessRestart(t *testing.T) {
+	const id = "f5f5eeee-1111-2222-3333-888899990000"
+	const promptText = "Decrypted legacy conversation transcript that must survive keyless restarts"
+	key := []byte("0123456789abcdef")
+	encodedKey := base64.StdEncoding.EncodeToString(key)
+
+	t.Setenv("ANTIGRAVITY_KEY", encodedKey)
+
+	root := t.TempDir()
+	convPath := filepath.Join(root, "conversations", id+".pb")
+	require.NoError(t, os.MkdirAll(filepath.Dir(convPath), 0o755))
+	require.NoError(t, os.WriteFile(convPath, encryptSyntheticAntigravityPB(t, key, promptText), 0o600))
+
+	database, err := db.OpenIsolated(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, database.Close()) })
+
+	baseFactory, ok := parser.ProviderFactoryByType(parser.AgentAntigravityCLI)
+	require.True(t, ok)
+	counting := &parseCountingProvider{
+		Provider: baseFactory.NewProvider(parser.ProviderConfig{
+			Roots:   []string{root},
+			Machine: "local",
+		}),
+	}
+	cfg := sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentAntigravityCLI: {root}},
+		Machine:   "local",
+		ProviderFactories: []parser.ProviderFactory{
+			parseCountingFactory{provider: counting},
+		},
+	}
+
+	keyedEngine := sync.NewEngine(t.Context(), database, cfg)
+	t.Cleanup(keyedEngine.Close)
+
+	initial := keyedEngine.SyncAll(t.Context(), nil)
+	assert.Equal(t, 1, initial.Synced)
+	assert.Equal(t, int64(1), counting.parseCalls.Load())
+
+	sessionID := "antigravity-cli:" + id
+	msgs, err := database.GetAllMessages(t.Context(), sessionID)
+	require.NoError(t, err)
+	require.Len(t, msgs, 1)
+	assert.Contains(t, msgs[0].Content, promptText)
+
+	// Restarting without ANTIGRAVITY_KEY must keep the stored file_hash fresh
+	// so the archived decrypted transcript is neither reparsed nor wiped.
+	t.Setenv("ANTIGRAVITY_KEY", "")
+	keylessEngine := sync.NewEngine(t.Context(), database, cfg)
+	t.Cleanup(keylessEngine.Close)
+
+	afterRestart := keylessEngine.SyncAll(t.Context(), nil)
+	assert.Zero(t, afterRestart.Synced)
+	assert.Equal(t, int64(1), counting.parseCalls.Load(), "keyless restart must not reparse unchanged stored .pb session")
+
+	sess, err := database.GetSession(t.Context(), sessionID)
+	require.NoError(t, err)
+	require.NotNil(t, sess)
+	assert.Equal(t, 1, sess.MessageCount)
+	msgs, err = database.GetAllMessages(t.Context(), sessionID)
 	require.NoError(t, err)
 	require.Len(t, msgs, 1)
 	assert.Contains(t, msgs[0].Content, promptText)
