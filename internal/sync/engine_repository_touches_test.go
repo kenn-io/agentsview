@@ -761,6 +761,11 @@ func TestObserveRepositoryTouchesCodexCodeMode(t *testing.T) {
 			{"multi-declarator with tool call initializer", fmt.Sprintf(`const res = await tools.exec_command({ cmd: "pwd", workdir: %q }), workdir = %q; await tools.exec_command({ cmd: "go test", workdir });`, appDir, libDir), []string{"app", "lib"}, false},
 			{"multiline leading-comma const declarator", fmt.Sprintf("const n = 0\n, dir = %q; await tools.exec_command({ cmd: \"pwd\", workdir: dir });", libDir), []string{"lib"}, false},
 			{"if condition does not poison outer const", fmt.Sprintf(`const dir = %q; if (dir) { await tools.exec_command({ cmd: "pwd", workdir: dir }); }`, libDir), []string{"lib"}, false},
+			{"class extends call does not poison outer const", fmt.Sprintf(`const dir = %q; class Runner extends makeBase(dir) {} await tools.exec_command({ cmd: "pwd", workdir: dir });`, libDir), []string{"lib"}, false},
+			{"nested class extends call does not poison outer const", fmt.Sprintf(`const dir = %q; class Outer { x = class Inner extends makeBase(dir) {} } await tools.exec_command({ cmd: "pwd", workdir: dir });`, libDir), []string{"lib"}, false},
+			{"executable call inside template interpolation", fmt.Sprintf("text(`${await tools.exec_command({ cmd: \"pwd\", workdir: %q })}`);", libDir), []string{"lib"}, false},
+			{"comma inside template interpolation in object value", fmt.Sprintf("await tools.exec_command({ cmd: `${a, b}`, workdir: %q });", libDir), []string{"lib"}, false},
+			{"nested call evaluates inner before outer", fmt.Sprintf(`await tools.exec_command({ cmd: (await tools.exec_command({ cmd: "pwd", workdir: %q }), "pwd"), workdir: %q });`, libDir, appDir), []string{"lib", "app"}, false},
 			{"regex with backtick", fmt.Sprintf("\"x\".replace(/`/g, \"\"); await tools.exec_command({ cmd: \"pwd\", workdir: %q });", libDir), []string{"lib"}, false},
 			{"regex with quote inside object value", fmt.Sprintf(`await tools.exec_command({ cmd: "x".replace(/"/g, ""), workdir: %q });`, libDir), []string{"lib"}, false},
 			{"regex after control-flow condition paren", fmt.Sprintf(`if (true) /"/.test(""); await tools.exec_command({ cmd: "pwd", workdir: %q });`, libDir), []string{"lib"}, false},
@@ -775,7 +780,10 @@ func TestObserveRepositoryTouchesCodexCodeMode(t *testing.T) {
 			{"shadowed const by function param", fmt.Sprintf(`const dir = %q; function run(dir) { return tools.exec_command({ cmd: "pwd", workdir: dir }); } run(%q);`, libDir, docsDir), nil, false},
 			{"shadowed const by object async method param", fmt.Sprintf(`const dir = %q; const runner = { async run(dir) { return await tools.exec_command({ cmd: "pwd", workdir: dir }); } }; await runner.run(%q);`, libDir, docsDir), nil, false},
 			{"shadowed const by class method param", fmt.Sprintf(`const dir = %q; class Runner { run(dir) { return tools.exec_command({ cmd: "pwd", workdir: dir }); } } await new Runner().run(%q);`, libDir, docsDir), nil, false},
+			{"shadowed const by class allman-brace method after method", fmt.Sprintf("const dir = %q; class Runner { first() {} run(dir)\n{ return tools.exec_command({ cmd: \"pwd\", workdir: dir }); } }", libDir), nil, false},
+			{"shadowed const by keyword-named object method param", fmt.Sprintf(`const dir = %q; const runner = { return(dir) { return tools.exec_command({ cmd: "pwd", workdir: dir }); } };`, libDir), nil, false},
 			{"shadowed const by computed method param", fmt.Sprintf(`const dir = %q; const runner = { [key](dir) { return tools.exec_command({ cmd: "pwd", workdir: dir }); } };`, libDir), nil, false},
+			{"nested template literal text ignored", fmt.Sprintf("const note = `example ${`tools.exec_command({ cmd: \"pwd\", workdir: %q })`}`;", libDir), nil, false},
 			{"shadowed const by parenthesized arrow param", fmt.Sprintf(`const dir = %q; const run = (dir) => tools.exec_command({ cmd: "pwd", workdir: dir }); run(%q);`, libDir, docsDir), nil, false},
 			{"shadowed const by bare arrow param", fmt.Sprintf(`const dir = %q; const run = dir => tools.exec_command({ cmd: "pwd", workdir: dir }); run(%q);`, libDir, docsDir), nil, false},
 			{"shadowed const by unbraced for-of", fmt.Sprintf(`const dir = %q; for (const dir of [%q]) await tools.exec_command({ cmd: "pwd", workdir: dir });`, libDir, docsDir), nil, false},
@@ -957,4 +965,67 @@ func TestUsageOnlyReadOnlyUpgradeAfterCheckoutDeleted(t *testing.T) {
 		got[row.Project] += row.OutputTokens
 	}
 	assert.Equal(t, map[string]int64{"app": 50}, got)
+}
+
+func TestUsageOnlyFullRebuildRestoresReadOnlyAfterCheckoutDeleted(t *testing.T) {
+	root := t.TempDir()
+	appDir, docsDir := filepath.Join(root, "app"), filepath.Join(root, "docs")
+	for _, dir := range []string{appDir, docsDir} {
+		require.NoError(t, os.MkdirAll(filepath.Join(dir, ".git"), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, ".git", "config"), []byte(fmt.Sprintf("[remote \"origin\"]\nurl = https://example.com/%s.git\n", filepath.Base(dir))), 0o644))
+	}
+	sources := filepath.Join(root, "sources", "project")
+	require.NoError(t, os.MkdirAll(sources, 0o755))
+	source := filepath.Join(sources, "session.jsonl")
+	builder := testjsonl.NewSessionBuilder()
+	builder.AddRaw(testjsonl.ClaudeUserJSON("read docs", "2026-07-28T12:00:00Z", appDir))
+	builder.AddRaw(testjsonl.ClaudeAssistantJSON([]map[string]any{
+		{"type": "tool_use", "id": "docs_read", "name": "Read", "input": map[string]any{"file_path": filepath.Join(docsDir, "guide.md")}},
+	}, "2026-07-28T12:01:00Z"))
+	builder.AddClaudeAssistantUsage("2026-07-28T12:01:01Z", "answer", testjsonl.ClaudeAssistantUsage{MessageID: "m1", RequestID: "r1", Model: "model-a", OutputTokens: 19})
+	require.NoError(t, os.WriteFile(source, []byte(builder.String()), 0o644))
+
+	database := openTestDB(t)
+	require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
+	engine := NewEngine(t.Context(), database, EngineConfig{
+		Machine:        "local",
+		ArchiveContent: config.ArchiveContentUsage,
+		AgentDirs:      map[parser.AgentType][]string{parser.AgentClaude: {filepath.Join(root, "sources")}},
+	})
+	t.Cleanup(engine.Close)
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+
+	// Simulate a pre-v212 usage-only row stored without read_only.
+	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), `UPDATE tool_calls SET repository_touches = REPLACE(repository_touches, ',"read_only":true', '') WHERE session_id='session'`)
+		return err
+	}))
+	before := storedRepositoryTouches(t, database, "session")
+	require.Contains(t, before[1], "example.com/docs")
+	require.NotContains(t, before[1], `"read_only":true`)
+
+	// Delete the touched checkout before running a full archive rebuild.
+	require.NoError(t, os.RemoveAll(docsDir))
+	stats := engine.ResyncAll(t.Context(), nil)
+	require.True(t, stats.ArchiveRebuilt)
+
+	after := storedRepositoryTouches(t, database, "session")
+	assert.Contains(t, after[1], "example.com/docs")
+	assert.Contains(t, after[1], `"read_only":true`)
+
+	var leftoverCategories int
+	require.NoError(t, database.Reader().QueryRowContext(t.Context(), `SELECT COUNT(*) FROM tool_calls WHERE category <> ''`).Scan(&leftoverCategories))
+	assert.Zero(t, leftoverCategories, "transient rebuild category sentinel must be cleared")
+
+	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
+	day, err := database.ExportReportingDay(t.Context(), db.ReportingExportOptions{
+		Date: date, Now: date.Add(24 * time.Hour),
+		SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true,
+	})
+	require.NoError(t, err)
+	got := map[string]int64{}
+	for _, row := range day.Hours[12].Usage.ByProject {
+		got[row.Project] += row.OutputTokens
+	}
+	assert.Equal(t, map[string]int64{"app": 19}, got)
 }

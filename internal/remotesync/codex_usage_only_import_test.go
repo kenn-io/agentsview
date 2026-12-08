@@ -12,6 +12,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
 // Usage-only archives store no session titles. A titled Codex thread, with or
@@ -62,6 +63,48 @@ func TestUsageOnlyImportSkipsUnchangedTitledCodexThread(t *testing.T) {
 			stats, err = importer.ImportExtracted(t.Context(), selected, extracted)
 			require.NoError(t, err)
 			assert.Zero(t, stats.SessionsSynced, "an unchanged import must not reparse")
+		})
+	}
+}
+
+func TestHTTPSyncUpgradeReparsesUsageOnlyClaudeOnly(t *testing.T) {
+	for _, policy := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentUsage} {
+		t.Run(string(policy), func(t *testing.T) {
+			remote := newMirrorTestRemote(t)
+			claudeDir := filepath.Join(remote.dir, "claude")
+			projectDir := filepath.Join(claudeDir, "proj")
+			require.NoError(t, os.MkdirAll(projectDir, 0o755))
+			builder := testjsonl.NewSessionBuilder()
+			builder.AddRaw(testjsonl.ClaudeUserJSON("read file", "2026-07-28T12:00:00Z", "/work/app"))
+			builder.AddRaw(testjsonl.ClaudeAssistantJSON([]map[string]any{
+				{"type": "tool_use", "id": "r1", "name": "Read", "input": map[string]any{"file_path": "/work/lib/file.go"}},
+			}, "2026-07-28T12:01:00Z"))
+			builder.AddClaudeAssistantUsage("2026-07-28T12:01:01Z", "done", testjsonl.ClaudeAssistantUsage{
+				MessageID: "m1", RequestID: "req1", Model: "model-a", OutputTokens: 5,
+			})
+			require.NoError(t, os.WriteFile(filepath.Join(projectDir, "s1.jsonl"), []byte(builder.String()), 0o600))
+			remote.targets = TargetSet{Dirs: map[parser.AgentType][]string{parser.AgentClaude: {claudeDir}}}
+
+			database, hs := newMirrorSync(t, remote, t.TempDir())
+			database.SetArchiveContent(policy)
+			stats, err := hs.Run(t.Context())
+			require.NoError(t, err)
+			require.Equal(t, 1, stats.SessionsSynced)
+
+			// Simulate a completed version-211 mirror before upgrading to 212+.
+			require.NoError(t, database.SetRemoteImportDataVersion(t.Context(), hs.Host, 211))
+			require.NoError(t, database.SetSessionDataVersion(t.Context(), "devbox~s1", 211))
+			remote.archiveRequests = nil
+
+			stats, err = hs.Run(t.Context())
+			require.NoError(t, err)
+			assert.Zero(t, stats.Failed)
+			assert.Empty(t, remote.archiveRequests, "unchanged mirror files must not be refetched")
+			if policy == config.ArchiveContentUsage {
+				assert.Equal(t, 1, stats.SessionsSynced, "usage-only mirror must reparse unchanged Claude sessions on v212")
+			} else {
+				assert.Zero(t, stats.SessionsSynced, "full mirror must skip unchanged Claude sessions on v212")
+			}
 		})
 	}
 }

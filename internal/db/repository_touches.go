@@ -395,7 +395,7 @@ type usageTouchCopy struct {
 	oldID, toolName, category, subagent, sessionID, newID, oldRaw, newRaw, role string
 	rowID                                                                       int64
 	index, oldCount, oldPositionCount, ordinal                                  int
-	sameOrdinal                                                                 bool
+	sameOrdinal, newReadOnly                                                    bool
 }
 
 func copyUsageRepositoryTouchRows(ctx context.Context, tx *sql.Tx) error {
@@ -442,14 +442,14 @@ func loadSavedUsageTouches(ctx context.Context, tx *sql.Tx) ([]usageTouchCopy, e
 
 func restoreUsageTouchCandidates(ctx context.Context, tx *sql.Tx, salt string, call usageTouchCopy) error {
 	id := usageTouchCopyID(call, salt)
-	rows, err := tx.QueryContext(ctx, `SELECT new.id,COALESCE(new.tool_use_id,''),COALESCE(new.repository_touches,''),newmsg.ordinal=?
+	rows, err := tx.QueryContext(ctx, `SELECT new.id,COALESCE(new.tool_use_id,''),COALESCE(new.repository_touches,''),new.category=?,newmsg.ordinal=?
  FROM tool_calls new JOIN messages newmsg ON newmsg.id=new.message_id
  WHERE new.session_id=? AND new.tool_use_id=? AND new.tool_use_id<>'' AND COALESCE(new.call_index,0)=? AND newmsg.role=?
  UNION ALL
- SELECT new.id,COALESCE(new.tool_use_id,''),COALESCE(new.repository_touches,''),1
+ SELECT new.id,COALESCE(new.tool_use_id,''),COALESCE(new.repository_touches,''),new.category=?,1
  FROM messages newmsg JOIN tool_calls new ON new.message_id=newmsg.id
  WHERE newmsg.session_id=? AND newmsg.ordinal=? AND newmsg.role=? AND COALESCE(new.call_index,0)=? AND (?='' OR COALESCE(new.tool_use_id,'')='')`,
-		call.ordinal, call.sessionID, id, call.index, call.role, call.sessionID, call.ordinal, call.role, call.index, id)
+		usageRebuildReadOnlyCategory, call.ordinal, call.sessionID, id, call.index, call.role, usageRebuildReadOnlyCategory, call.sessionID, call.ordinal, call.role, call.index, id)
 	if err != nil {
 		return err
 	}
@@ -458,7 +458,7 @@ func restoreUsageTouchCandidates(ctx context.Context, tx *sql.Tx, salt string, c
 	matchedID := false
 	for rows.Next() {
 		candidate := call
-		if err := rows.Scan(&candidate.rowID, &candidate.newID, &candidate.newRaw, &candidate.sameOrdinal); err != nil {
+		if err := rows.Scan(&candidate.rowID, &candidate.newID, &candidate.newRaw, &candidate.newReadOnly, &candidate.sameOrdinal); err != nil {
 			return err
 		}
 		matchedID = matchedID || (id != "" && candidate.newID == id)
@@ -492,6 +492,9 @@ func removeUsageRebuildTouches(ctx context.Context, tx *sql.Tx) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM tool_calls WHERE tool_name='' AND repository_touches IS NULL`); err != nil {
 		return err
 	}
+	if _, err := tx.ExecContext(ctx, `UPDATE tool_calls SET category='' WHERE category=?`, usageRebuildReadOnlyCategory); err != nil {
+		return err
+	}
 	_, err := tx.ExecContext(ctx, `UPDATE messages SET has_tool_use=0 WHERE has_tool_use<>0 AND NOT EXISTS(SELECT 1 FROM tool_calls WHERE message_id=messages.id)`)
 	return err
 }
@@ -513,11 +516,11 @@ func restoreUsageRepositoryTouch(ctx context.Context, tx *sql.Tx, salt string, c
 			return nil
 		}
 	}
-	value, err := mergeRepositoryTouchValues(call.oldRaw, call.newRaw, IsReadOnlyRepositoryTouchCall(call.category, call.toolName))
+	value, err := mergeRepositoryTouchValues(call.oldRaw, call.newRaw, call.newReadOnly || IsReadOnlyRepositoryTouchCall(call.category, call.toolName))
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE tool_calls SET repository_touches=? WHERE id=?`, value, call.rowID)
+	_, err = tx.ExecContext(ctx, `UPDATE tool_calls SET repository_touches=?, category=CASE WHEN category=? THEN '' ELSE category END WHERE id=?`, value, usageRebuildReadOnlyCategory, call.rowID)
 	return err
 }
 

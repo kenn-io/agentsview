@@ -280,12 +280,24 @@ func tokenizeJS(s string) []jsToken {
 	prevWasDot := false
 	lineBreak := false
 	var parenIsCondition []bool
+	var templateBraceDepth []int
 	i := 0
 	emitOperand := func(tok jsToken, next int) {
 		tok.lineBreakBefore = lineBreak
 		tokens = append(tokens, tok)
 		lineBreak = false
 		regexAllowed = false
+		prevControlKeyword = false
+		prevWasDot = false
+		i = next
+	}
+	emitTemplateHead := func(text string, next int) {
+		tokens = append(tokens,
+			jsToken{kind: jsTokString, text: text, valid: false, lineBreakBefore: lineBreak},
+			jsToken{kind: jsTokPunct, text: "${"},
+		)
+		lineBreak = false
+		regexAllowed = true
 		prevControlKeyword = false
 		prevWasDot = false
 		i = next
@@ -317,8 +329,8 @@ func tokenizeJS(s string) []jsToken {
 				}
 			}
 		}
-		if c == '"' || c == '\'' || c == '`' {
-			val, next, litOK := decodeJSStringLiteral(s, i)
+		if c == '"' || c == '\'' {
+			val, next, _, litOK := decodeJSStringSegment(s, i+1, c)
 			emitOperand(jsToken{
 				kind:   jsTokString,
 				text:   s[i:next],
@@ -326,6 +338,38 @@ func tokenizeJS(s string) []jsToken {
 				valid:  litOK,
 			}, next)
 			continue
+		}
+		if c == '`' {
+			val, next, hasExpr, litOK := decodeJSStringSegment(s, i+1, '`')
+			if hasExpr {
+				templateBraceDepth = append(templateBraceDepth, 0)
+				emitTemplateHead(s[i:next], next)
+				continue
+			}
+			emitOperand(jsToken{
+				kind:   jsTokString,
+				text:   s[i:next],
+				strVal: val,
+				valid:  litOK,
+			}, next)
+			continue
+		}
+		if c == '}' && len(templateBraceDepth) > 0 {
+			top := len(templateBraceDepth) - 1
+			if templateBraceDepth[top] > 0 {
+				templateBraceDepth[top]--
+			} else {
+				tokens = append(tokens, jsToken{kind: jsTokPunct, text: "}$", lineBreakBefore: lineBreak})
+				lineBreak = false
+				_, next, hasExpr, _ := decodeJSStringSegment(s, i+1, '`')
+				if hasExpr {
+					emitTemplateHead(s[i:next], next)
+					continue
+				}
+				templateBraceDepth = templateBraceDepth[:top]
+				emitOperand(jsToken{kind: jsTokString, text: s[i:next], valid: false}, next)
+				continue
+			}
 		}
 		if isJSIdentStart(c) {
 			ident, next, _ := scanJSIdent(s, i)
@@ -353,6 +397,9 @@ func tokenizeJS(s string) []jsToken {
 				punct = op
 				break
 			}
+		}
+		if punct == "{" && len(templateBraceDepth) > 0 {
+			templateBraceDepth[len(templateBraceDepth)-1]++
 		}
 		tokens = append(tokens, jsToken{kind: jsTokPunct, text: punct, lineBreakBefore: lineBreak})
 		lineBreak = false
@@ -418,6 +465,19 @@ func collectUniqueJSConstStrings(tokens []jsToken) map[string]string {
 			depth   int
 		}
 		var declStack []declFrame
+		var braceStack []jsBraceKind
+		var classHeaderDepth []int
+		parenBracketDepth := 0
+
+		enclosingBrace := func() jsBraceKind {
+			if len(braceStack) == 0 {
+				return jsBraceBlock
+			}
+			return braceStack[len(braceStack)-1]
+		}
+		inClassHeader := func() bool {
+			return len(classHeaderDepth) > 0 && classHeaderDepth[len(classHeaderDepth)-1] == parenBracketDepth
+		}
 
 		parseDeclarators := func(t int, isConst bool) int {
 			for t < len(slice) {
@@ -499,12 +559,44 @@ func collectUniqueJSConstStrings(tokens []jsToken) map[string]string {
 				}
 			}
 
+			wasInClassHeader := inClassHeader()
 			switch tok.text {
-			case "(", "[", "{":
+			case "(", "[":
+				parenBracketDepth++
 				if len(declStack) > 0 {
 					declStack[len(declStack)-1].depth++
 				}
-			case ")", "]", "}":
+			case "{":
+				if wasInClassHeader {
+					classHeaderDepth = classHeaderDepth[:len(classHeaderDepth)-1]
+					braceStack = append(braceStack, jsBraceClass)
+				} else if isJSObjectLiteralBrace(slice, t, enclosingBrace()) {
+					braceStack = append(braceStack, jsBraceObject)
+				} else {
+					braceStack = append(braceStack, jsBraceBlock)
+				}
+				if len(declStack) > 0 {
+					declStack[len(declStack)-1].depth++
+				}
+			case "${":
+				if len(declStack) > 0 {
+					declStack[len(declStack)-1].depth++
+				}
+			case ")", "]":
+				if parenBracketDepth > 0 {
+					parenBracketDepth--
+				}
+				if len(declStack) > 0 && declStack[len(declStack)-1].depth > 0 {
+					declStack[len(declStack)-1].depth--
+				}
+			case "}":
+				if len(braceStack) > 0 {
+					braceStack = braceStack[:len(braceStack)-1]
+				}
+				if len(declStack) > 0 && declStack[len(declStack)-1].depth > 0 {
+					declStack[len(declStack)-1].depth--
+				}
+			case "}$":
 				if len(declStack) > 0 && declStack[len(declStack)-1].depth > 0 {
 					declStack[len(declStack)-1].depth--
 				}
@@ -533,6 +625,7 @@ func collectUniqueJSConstStrings(tokens []jsToken) map[string]string {
 				if t+1 < len(slice) && slice[t+1].kind == jsTokIdent {
 					poison(slice[t+1].text)
 				}
+				classHeaderDepth = append(classHeaderDepth, parenBracketDepth)
 				t++
 				continue
 			}
@@ -543,7 +636,7 @@ func collectUniqueJSConstStrings(tokens []jsToken) map[string]string {
 				t++
 				continue
 			}
-			if tok.text == "(" && isJSMethodParamOpen(slice, t) {
+			if tok.text == "(" && !wasInClassHeader && isJSMethodParamOpen(slice, t, enclosingBrace()) {
 				poisonAll(collectJSParamNames(slice, t))
 				t++
 				continue
@@ -553,7 +646,7 @@ func collectUniqueJSConstStrings(tokens []jsToken) map[string]string {
 				case slice[t-1].kind == jsTokIdent && !isMemberPropertyToken(slice, t-1):
 					poison(slice[t-1].text)
 				case slice[t-1].text == ")":
-					if open := matchOpenParenToken(slice, t-1); open >= 0 {
+					if open := matchJSToken(slice, t-1, -1, ")", "("); open >= 0 {
 						poisonAll(collectJSParamNames(slice, open))
 					}
 				}
@@ -713,11 +806,52 @@ func collectJSParamNames(tokens []jsToken, openParen int) []string {
 	return names
 }
 
-func isJSMethodParamOpen(tokens []jsToken, openParen int) bool {
-	if openParen == 0 || tokens[openParen].text != "(" {
+type jsBraceKind uint8
+
+const (
+	jsBraceBlock jsBraceKind = iota
+	jsBraceObject
+	jsBraceClass
+)
+
+func isJSObjectLiteralBrace(tokens []jsToken, brace int, enclosing jsBraceKind) bool {
+	if brace == 0 {
 		return false
 	}
-	closeParen := matchCloseParenToken(tokens, openParen)
+	prev := tokens[brace-1]
+	if prev.kind == jsTokIdent {
+		return isJSExprPrefixKeyword(prev.text)
+	}
+	if prev.kind != jsTokPunct {
+		return false
+	}
+	switch prev.text {
+	case ")", "]", "{", "}", ";", "=>", "++", "--", "}$":
+		return false
+	case ":":
+		if enclosing == jsBraceObject {
+			return true
+		}
+		if brace >= 2 && tokens[brace-2].text == "default" {
+			return false
+		}
+		if brace >= 3 && tokens[brace-3].text == "case" {
+			return false
+		}
+		if brace >= 2 && tokens[brace-2].kind == jsTokIdent &&
+			(brace == 2 || tokens[brace-3].text == ";" || tokens[brace-3].text == "{" || tokens[brace-3].text == "}" || tokens[brace-2].lineBreakBefore) {
+			return false
+		}
+		return true
+	}
+	return true
+}
+
+func isJSMethodParamOpen(tokens []jsToken, openParen int, enclosing jsBraceKind) bool {
+	if openParen == 0 || (enclosing != jsBraceObject && enclosing != jsBraceClass) {
+		return false
+	}
+	closeParen := matchJSToken(tokens, openParen, 1, "(", ")")
 	if closeParen < 0 || closeParen+1 >= len(tokens) || tokens[closeParen+1].text != "{" {
 		return false
 	}
@@ -725,14 +859,14 @@ func isJSMethodParamOpen(tokens []jsToken, openParen int) bool {
 	var nameStart int
 	switch {
 	case tokens[nameIdx].kind == jsTokIdent:
-		if isMemberPropertyToken(tokens, nameIdx) || isJSNonMethodKeyword(tokens[nameIdx].text) {
+		if isMemberPropertyToken(tokens, nameIdx) {
 			return false
 		}
 		nameStart = nameIdx
 	case tokens[nameIdx].kind == jsTokString || tokens[nameIdx].kind == jsTokNumber:
 		nameStart = nameIdx
 	case tokens[nameIdx].text == "]":
-		openBracket := matchOpenBracketToken(tokens, nameIdx)
+		openBracket := matchJSToken(tokens, nameIdx, -1, "]", "[")
 		if openBracket <= 0 {
 			return false
 		}
@@ -747,14 +881,14 @@ func isJSMethodParamOpen(tokens []jsToken, openParen int) bool {
 	default:
 		return false
 	}
-	if !tokens[closeParen+1].lineBreakBefore {
-		return true
-	}
 	if nameStart == 0 {
 		return false
 	}
 	prev := tokens[nameStart-1]
-	return prev.text == "{" || prev.text == "," || prev.text == "*" || prev.text == "#" || isJSMethodModifier(prev.text)
+	if prev.text == ":" || prev.text == "=" {
+		return false
+	}
+	return true
 }
 
 func isJSMethodModifier(ident string) bool {
@@ -765,53 +899,13 @@ func isJSMethodModifier(ident string) bool {
 	return false
 }
 
-func isJSNonMethodKeyword(ident string) bool {
-	switch ident {
-	case "if", "while", "for", "with", "switch", "else", "do", "try", "case":
-		return true
-	}
-	return isJSExprPrefixKeyword(ident)
-}
-
-func matchCloseParenToken(tokens []jsToken, openParen int) int {
+func matchJSToken(tokens []jsToken, from, step int, openTok, closeTok string) int {
 	depth := 0
-	for i := openParen; i < len(tokens); i++ {
+	for i := from; i >= 0 && i < len(tokens); i += step {
 		switch tokens[i].text {
-		case "(":
+		case openTok:
 			depth++
-		case ")":
-			depth--
-			if depth == 0 {
-				return i
-			}
-		}
-	}
-	return -1
-}
-
-func matchOpenBracketToken(tokens []jsToken, closeBracket int) int {
-	depth := 0
-	for i := closeBracket; i >= 0; i-- {
-		switch tokens[i].text {
-		case "]":
-			depth++
-		case "[":
-			depth--
-			if depth == 0 {
-				return i
-			}
-		}
-	}
-	return -1
-}
-
-func matchOpenParenToken(tokens []jsToken, closeParen int) int {
-	depth := 0
-	for i := closeParen; i >= 0; i-- {
-		switch tokens[i].text {
-		case ")":
-			depth++
-		case "(":
+		case closeTok:
 			depth--
 			if depth == 0 {
 				return i
@@ -825,9 +919,9 @@ func skipJSTokensUntilDelimiter(tokens []jsToken, t int, stopOnComma bool) int {
 	depth := 0
 	for t < len(tokens) {
 		switch tokens[t].text {
-		case "(", "[", "{":
+		case "(", "[", "{", "${":
 			depth++
-		case ")", "]", "}":
+		case ")", "]", "}", "}$":
 			if depth == 0 {
 				return t
 			}
@@ -847,8 +941,12 @@ func skipJSTokensUntilDelimiter(tokens []jsToken, t int, stopOnComma bool) int {
 }
 
 func extractCodexCodeModeTokens(sessionCwd string, tokens []jsToken, consts map[string]string) []repositoryTouchLocation {
+	return extractCodexCodeModeRange(sessionCwd, tokens, 0, len(tokens), consts)
+}
+
+func extractCodexCodeModeRange(sessionCwd string, tokens []jsToken, start, end int, consts map[string]string) []repositoryTouchLocation {
 	var locations []repositoryTouchLocation
-	for t := 0; t+4 < len(tokens); t++ {
+	for t := start; t+4 < end; t++ {
 		if !isJSKeywordToken(tokens, t, "tools") ||
 			tokens[t+1].text != "." ||
 			tokens[t+2].kind != jsTokIdent ||
@@ -857,42 +955,56 @@ func extractCodexCodeModeTokens(sessionCwd string, tokens []jsToken, consts map[
 		}
 		toolName := tokens[t+2].text
 		arg := t + 4
-		if toolName == "apply_patch" {
-			switch {
-			case tokens[arg].kind == jsTokString && tokens[arg].valid &&
-				arg+1 < len(tokens) && (tokens[arg+1].text == ")" || tokens[arg+1].text == ","):
-				locations = append(locations, patchedFileTouchTargets(sessionCwd, tokens[arg].strVal)...)
-			case tokens[arg].kind == jsTokIdent &&
-				arg+1 < len(tokens) && (tokens[arg+1].text == ")" || tokens[arg+1].text == ","):
-				if patch := consts[tokens[arg].text]; patch != "" {
-					locations = append(locations, patchedFileTouchTargets(sessionCwd, patch)...)
-				}
-			case tokens[arg].text == "{":
-				fields := parseJSObjectLiteralTokens(tokens, arg, consts)
-				if patch := fields["patch"]; patch != "" {
-					locations = append(locations, patchedFileTouchTargets(sessionCwd, patch)...)
-				}
-			}
-			continue
+		closeParen := matchJSToken(tokens, t+3, 1, "(", ")")
+		if closeParen < 0 || closeParen >= end {
+			closeParen = end
 		}
-		if tokens[arg].text != "{" {
-			continue
-		}
-		fields := parseJSObjectLiteralTokens(tokens, arg, consts)
-		callReadOnly := db.IsReadOnlyRepositoryTouchCall("", toolName)
-		base := sessionCwd
-		for _, key := range []string{"workdir", "cwd"} {
-			if value := fields[key]; strings.TrimSpace(value) != "" {
-				base = joinTouchPath(sessionCwd, value)
-				locations = append(locations, repositoryTouchLocation{path: base, readOnly: callReadOnly})
-				break
+		// Evaluate nested calls inside arguments before recording the outer call,
+		// matching JavaScript argument evaluation order.
+		locations = append(locations, extractCodexCodeModeRange(sessionCwd, tokens, arg, closeParen, consts)...)
+		locations = append(locations, extractCodexCodeModeCall(sessionCwd, toolName, tokens, arg, consts)...)
+		t = closeParen
+	}
+	return locations
+}
+
+func extractCodexCodeModeCall(sessionCwd, toolName string, tokens []jsToken, arg int, consts map[string]string) []repositoryTouchLocation {
+	if toolName == "apply_patch" {
+		switch {
+		case tokens[arg].kind == jsTokString && tokens[arg].valid &&
+			arg+1 < len(tokens) && (tokens[arg+1].text == ")" || tokens[arg+1].text == ","):
+			return patchedFileTouchTargets(sessionCwd, tokens[arg].strVal)
+		case tokens[arg].kind == jsTokIdent &&
+			arg+1 < len(tokens) && (tokens[arg+1].text == ")" || tokens[arg+1].text == ","):
+			if patch := consts[tokens[arg].text]; patch != "" {
+				return patchedFileTouchTargets(sessionCwd, patch)
+			}
+		case tokens[arg].text == "{":
+			fields := parseJSObjectLiteralTokens(tokens, arg, consts)
+			if patch := fields["patch"]; patch != "" {
+				return patchedFileTouchTargets(sessionCwd, patch)
 			}
 		}
-		for _, key := range []string{"file_path", "path", "filePath", "file"} {
-			if value := fields[key]; strings.TrimSpace(value) != "" {
-				locations = append(locations, repositoryTouchLocation{path: joinTouchPath(base, value), readOnly: callReadOnly})
-				break
-			}
+		return nil
+	}
+	if tokens[arg].text != "{" {
+		return nil
+	}
+	fields := parseJSObjectLiteralTokens(tokens, arg, consts)
+	callReadOnly := db.IsReadOnlyRepositoryTouchCall("", toolName)
+	var locations []repositoryTouchLocation
+	base := sessionCwd
+	for _, key := range []string{"workdir", "cwd"} {
+		if value := fields[key]; strings.TrimSpace(value) != "" {
+			base = joinTouchPath(sessionCwd, value)
+			locations = append(locations, repositoryTouchLocation{path: base, readOnly: callReadOnly})
+			break
+		}
+	}
+	for _, key := range []string{"file_path", "path", "filePath", "file"} {
+		if value := fields[key]; strings.TrimSpace(value) != "" {
+			locations = append(locations, repositoryTouchLocation{path: joinTouchPath(base, value), readOnly: callReadOnly})
+			break
 		}
 	}
 	return locations
@@ -1155,27 +1267,19 @@ func skipJSComment(s string, i int) (int, bool) {
 	}
 }
 
-func decodeJSStringLiteral(s string, i int) (string, int, bool) {
-	if i >= len(s) {
-		return "", i, false
-	}
-	quote := s[i]
-	if quote != '"' && quote != '\'' && quote != '`' {
-		return "", i, false
-	}
+func decodeJSStringSegment(s string, i int, quote byte) (string, int, bool, bool) {
 	var out strings.Builder
-	i++
 	valid := true
 	for i < len(s) {
 		c := s[i]
 		if c == quote {
-			return out.String(), i + 1, valid
+			return out.String(), i + 1, false, valid
 		}
 		if quote == '`' && c == '$' && i+1 < len(s) && s[i+1] == '{' {
-			valid = false
+			return "", i + 2, true, false
 		}
 		if quote != '`' && (c == '\n' || c == '\r') {
-			return "", i + 1, false
+			return "", i + 1, false, false
 		}
 		if c != '\\' {
 			out.WriteByte(c)
@@ -1184,7 +1288,7 @@ func decodeJSStringLiteral(s string, i int) (string, int, bool) {
 		}
 		i++
 		if i >= len(s) {
-			return "", len(s), false
+			return "", len(s), false, false
 		}
 		switch s[i] {
 		case 'n':
@@ -1248,7 +1352,7 @@ func decodeJSStringLiteral(s string, i int) (string, int, bool) {
 			i++
 		}
 	}
-	return "", len(s), false
+	return "", len(s), false, false
 }
 
 func isJSIdentStart(c byte) bool {

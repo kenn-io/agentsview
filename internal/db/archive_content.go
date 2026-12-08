@@ -16,7 +16,10 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 )
 
-const repositoryTouchKeyPrefix = "touch:"
+const (
+	repositoryTouchKeyPrefix     = "touch:"
+	usageRebuildReadOnlyCategory = "read_only_rebuild_touch"
+)
 
 // PrepareUsageRepositoryTouchKey replaces the source call ID with an opaque,
 // archive-scoped key before the usage-only storage projection.
@@ -474,6 +477,8 @@ func usageOnlyToolCall(call ToolCall) (ToolCall, bool) {
 	}
 	if subagent {
 		item.ToolName, item.Category, item.SubagentSessionID = "subagent", "Task", call.SubagentSessionID
+	} else if call.usageRebuildTouch && readOnly {
+		item.Category = usageRebuildReadOnlyCategory
 	}
 	return item, true
 }

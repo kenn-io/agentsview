@@ -133,13 +133,10 @@ func versionScopedProviders(version int, usageOnly bool) []parser.AgentType {
 	if dataVersionUsageOnlyScopes[version] && !usageOnly {
 		return nil
 	}
-	providers := dataVersionScopes[version]
 	if usageOnly {
-		if extra := dataVersionUsageOnlyProviders[version]; len(extra) > 0 {
-			providers = append(slices.Clone(providers), extra...)
-		}
+		return slices.Concat(dataVersionScopes[version], dataVersionUsageOnlyProviders[version])
 	}
-	return providers
+	return dataVersionScopes[version]
 }
 
 // transcriptContains matches raw transcript bytes. Use plain ASCII without JSON
@@ -298,6 +295,24 @@ func ScopedDataVersionProviders(from, to int) []parser.AgentType {
 	return slices.Compact(affected)
 }
 
+// ScopedDataVersionProvidersForArchive returns the providers to reparse for a
+// full or usage-only archive moving between parser versions. It returns nil
+// when any version in the range requires a full rebuild.
+func ScopedDataVersionProvidersForArchive(from, to int, usageOnly bool) []parser.AgentType {
+	if from <= 0 || from >= to {
+		return nil
+	}
+	affected := []parser.AgentType{}
+	for version := from + 1; version <= to; version++ {
+		if _, ok := dataVersionScopes[version]; !ok {
+			return nil
+		}
+		affected = append(affected, versionScopedProviders(version, usageOnly)...)
+	}
+	slices.Sort(affected)
+	return slices.Compact(affected)
+}
+
 // AgentDataVersion returns the newest parser version that changed an agent.
 func AgentDataVersion(agent parser.AgentType) int { return agentDataVersion(agent, false) }
 
@@ -436,8 +451,6 @@ func advanceDataVersionForArchive(ctx context.Context, tx *sql.Tx, target int, u
 				return fmt.Errorf("recording pending scoped upgrade: %w", err)
 			}
 		}
-	}
-	if providers != nil {
 		if err := promoteUnaffectedSessions(ctx, tx, current, target, usageOnly); err != nil {
 			return err
 		}
