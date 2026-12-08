@@ -319,7 +319,7 @@ func (op *syncOperation) writeLog(ctx context.Context, state string, err error) 
 		if op.lock != nil {
 			if active := op.lock.owner.Load(); active != nil {
 				activeID, activeKind = active.operation, active.kind
-				activeRunning = now.Sub(active.acquired)
+				activeRunning = time.Since(active.acquired)
 			}
 		}
 		message += fmt.Sprintf(" active_operation=%d active_kind=%s active_running=%s",

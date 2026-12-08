@@ -256,6 +256,42 @@ func TestMaintenanceLockOwnersAppearInWaitingDiagnostics(t *testing.T) {
 	}
 }
 
+func TestQueuedMaintenanceRegistersAsNewLockOwner(t *testing.T) {
+	logs := captureOperationLogs(t)
+	engine := &Engine{}
+	waiter := engine.beginSyncOperation(t.Context(), syncOperationScope{kind: "reconciliation"})
+	defer waiter.finish(t.Context(), nil)
+	engine.syncMu.Lock()
+	waiter.writeLog(t.Context(), "heartbeat", nil)
+	entered, release := make(chan struct{}), make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- engine.RunExclusive(func() error {
+			close(entered)
+			<-release
+			return nil
+		})
+	}()
+	require.Eventually(t, func() bool { return engine.syncMu.waiting() == 1 },
+		5*time.Second, time.Millisecond, "maintenance must queue behind the holder")
+	engine.syncMu.Unlock()
+	<-entered
+	waiter.writeLog(t.Context(), "heartbeat", nil)
+	close(release)
+	require.NoError(t, <-done)
+	waiter.writeLog(t.Context(), "heartbeat", nil)
+
+	records := operationLogRecords(t, logs.take())
+	require.Len(t, records, 3)
+	first, second := records[0]["active_operation"], records[1]["active_operation"]
+	require.NotEqual(t, "0", first)
+	require.NotEqual(t, "0", second)
+	assert.NotEqual(t, first, second, "the queued successor registers a new owner")
+	assert.Equal(t, "sync.(*Engine).RunExclusive", records[1]["active_kind"])
+	assert.Equal(t, "0", records[2]["active_operation"], "release clears the successor's registration")
+	assert.Equal(t, "none", records[2]["active_kind"])
+}
+
 func TestEngineLockOwnershipSurvivesFailedTryAndClearsOnRelease(t *testing.T) {
 	logs := captureOperationLogs(t)
 	engine := &Engine{}
