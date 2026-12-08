@@ -140,13 +140,10 @@ The latest release is
 
 **Bug fixes**
 
-- PostgreSQL pushes now remove other generations' outdated embeddings when
-  document text changes after upgrading. Affected generations recover on their
-  next generation-wide push; for `pg push --watch --embed`, that is the interval
-  pass (15 minutes by default), not an unrelated change-triggered push. Documents
-  already stale from earlier mixed-config pushes can still return old matches
-  until their owner runs a generation-wide `pg push --embed` under each affected
-  generation's configuration to replace the vectors.
+- PostgreSQL semantic search no longer matches outdated embeddings to changed
+  document text when machines use different embedding configurations. See
+  [shared generations](semantic-search.md#shared-generations-across-machines)
+  for recovery and repair instructions.
 - Claude.ai chats now show the tools Claude ran and their output, including
   failed runs. Cowork's agentic work now happens in ordinary Claude.ai chats,
   and those chats used to import as prose only. Chats already in the archive

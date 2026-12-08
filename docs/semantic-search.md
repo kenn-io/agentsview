@@ -1258,7 +1258,7 @@ construction: a session becomes semantically searchable only after the machine
 that owns it pushes its embeddings, so a freshly pushed session's text can match
 lexically through the hybrid keyword leg before its vectors arrive.
 
-When a push changes a document's text after upgrading, its vectors in other
+When a push changes a document's text, its vectors in other
 generations are removed so searches cannot match old embeddings to the updated
 text. Unchanged documents stay searchable. An affected generation recovers on
 its next generation-wide push under its own configuration. For
@@ -1267,8 +1267,9 @@ not an unrelated change-triggered push.
 
 Documents already stale from earlier pushes with different configurations are
 not invalidated retroactively and can still return old matches. The owner can
-repair them by running a generation-wide `pg push --embed` under each affected
-generation's configuration, which re-pushes and replaces their vectors.
+repair them by running `pg push --full --embed` under each affected generation's
+configuration, which re-pushes and replaces their vectors. A plain push skips
+sessions whose local aggregate matches the saved push state.
 
 Generations sharing a PostgreSQL database should use the same `agents` and
 `roles` settings. As before, different document sets can cause pushes to remove
