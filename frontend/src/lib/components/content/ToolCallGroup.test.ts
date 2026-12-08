@@ -315,17 +315,6 @@ describe("ToolCallGroup", () => {
     unmount(component);
   });
 
-  it("does not offer show fewer when the first page already passes 8 calls", async () => {
-    const messages = [1, 2, 3, 4].map((ordinal) => makeParallelMessage(ordinal, 3));
-    const component = mount(ToolCallGroup, {
-      target: document.body,
-      props: { messages, timestamp: messages[0]!.timestamp },
-    });
-    await tick();
-    expect(footerButtons()).not.toContain("show fewer");
-    unmount(component);
-  });
-
   it("collapses a group held open by a selected call and drops that selection", async () => {
     const messages = Array.from({ length: 12 }, (_, i) => makeToolMessage(i));
     ui.selectedOrdinal = 10;

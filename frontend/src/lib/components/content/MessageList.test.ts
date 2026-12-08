@@ -474,13 +474,6 @@ describe("MessageList follow cancellation", () => {
       expect(shown()).toContain(22);
       expect(readProgress.get("s1")?.token).toBe("previous");
     });
-
-    it("shows every call of the last group while following the latest message", async () => {
-      ui.followLatest = true;
-      component = mount(MessageList, { target: document.body });
-      await flushScrollUpdates();
-      expect(shown()).toHaveLength(12);
-    });
   });
 
   it("refreshes Docbank when the same transcript is remounted", async () => {

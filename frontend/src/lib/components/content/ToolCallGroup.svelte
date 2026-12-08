@@ -223,7 +223,7 @@
   /* Each copy button shows only while its own row or member is hovered, so
      a long group does not light up a column of icons at once. */
   .tool-group:hover > .tool-group-header :global(.kit-copy-btn),
-  .group-member:hover .member-link :global(.kit-copy-btn) { opacity: 1; }
+  .group-member:hover .member-link :global(.message-link-btn) { opacity: 1; }
   /* Consecutive tool rows touch and use the tighter row padding from
      ToolBlock, so a run of calls reads as one unit beside the prose. */
   .tool-group-body {
@@ -233,7 +233,7 @@
   }
   /* The link sits in the first row's action column, beside the input copy
      button, and takes the same trim so it does not set the row height. */
-  .member-link { display: flex; flex: 0 0 auto; margin-block: var(--tool-row-copy-trim, 0); }
+  .member-link { display: flex; flex: 0 0 auto; margin-block: var(--tool-row-copy-trim, 0); margin-right: 4px; }
   .group-more { display: flex; gap: 16px; padding: 4px 10px 2px; }
   .group-more-btn {
     font-family: var(--font-mono); font-size: 11px; color: var(--accent-blue);
