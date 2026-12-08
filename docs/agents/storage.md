@@ -1342,6 +1342,21 @@ sequentially. The batch's writers report zero affected rows for every statement,
 which is the true count only because nothing exists to delete for a new session;
 do not queue writes for sessions PostgreSQL already has.
 
+### PostgreSQL upgrade backfills
+
+Do not force a full PostgreSQL push (`applyBackfillRequirement`) to populate new
+columns or metadata tables after an upgrade. Existing sessions currently use
+per-session reconciliation statements, so forcing a full push on a
+50,000-session archive over a remote link blocks incremental pushes for hours.
+
+Instead, add a targeted pass in `internal/postgres/push_backfill.go` that runs
+after the incremental push finishes (so new and changed sessions reach the hub
+first), updates only owned in-scope rows with batched SQL, respects project
+filters and exclusions, and records its own completion marker. Keep
+`fullPushBackfillKeys` frozen to the existing legacy keys unless a change cannot
+be expressed without full archive reconciliation, and add a differential
+`pgtest` proving parity between a forced full push and the targeted pass.
+
 ### PostgreSQL schema step reuse
 
 A push starts with a schema step that checks every table, column, and index the

@@ -1006,6 +1006,36 @@ func (d *DB) SessionCommitLinkRowsBySession(ctx context.Context, ids []string) (
 	return out, tx.Commit()
 }
 
+// ListScopedCommitLinkRows returns live commit links for all sessions matching
+// the project filter scope, keyed by session ID.
+func (d *DB) ListScopedCommitLinkRows(
+	ctx context.Context, projects, excludeProjects []string,
+) (map[string][]CommitLinkRow, error) {
+	tx, err := d.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	owners, err := resolveTrailerOwners(ctx, tx, "1=1")
+	if err != nil {
+		return nil, err
+	}
+	where := "s.id IS NOT NULL"
+	projWhere, args := projectScopeWhere("s.project", projects, excludeProjects)
+	if projWhere != "" {
+		where += " AND " + projWhere
+	}
+	rows, err := sessionCommitLinkRows(ctx, tx, owners, where, args...)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string][]CommitLinkRow)
+	for _, row := range rows {
+		out[row.SessionID] = append(out[row.SessionID], row)
+	}
+	return out, tx.Commit()
+}
+
 // RetainedCommitLinkRows returns links whose sessions were permanently deleted.
 func (d *DB) RetainedCommitLinkRows(ctx context.Context) ([]CommitLinkRow, error) {
 	tx, err := d.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
