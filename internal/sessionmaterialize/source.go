@@ -283,17 +283,14 @@ func findLocalSource(ctx context.Context, cfg config.Config, session *db.Session
 			roots = append(roots, root)
 		}
 	}
-	// A nested root labeled for another machine keeps its files out of this
-	// session even under a root this machine owns, as in ingestion.
-	owned := func(name string) bool {
-		return owns(pathMachine(cfg, agent, name))
-	}
 	provider, ok := parser.NewProvider(agent, parser.ProviderConfig{Roots: roots, Machine: localMachine, SourceMachines: cfg.SourceMachines[agent]})
 	if !ok {
 		return "", "", errors.New("native source provider unavailable")
 	}
-	name, err = uniqueLocalSource(ctx, provider, stored, owned, func(name string) (bool, error) {
-		if !owned(name) {
+	// A nested root labeled for another machine keeps its files out of this
+	// session even under a root this machine owns, as in ingestion.
+	name, err = uniqueLocalSource(ctx, provider, stored, func(name string) (bool, error) {
+		if !owns(pathMachine(cfg, agent, name)) {
 			return false, nil
 		}
 		return match(name)
@@ -324,41 +321,48 @@ func readConfiguredLocal(ctx context.Context, cfg config.Config, session *db.Ses
 	return files, name, err
 }
 
-// uniqueLocalSource keeps an archived path that still resolves exactly.
-// Otherwise it discovers the transcript match accepts under the provider's roots;
-// incomplete discovery or a second physical file fails instead of guessing,
-// and aliases of one file, such as overlapping roots or symlinks, count once.
-// An archived path that owned rejects falls back to discovery.
-func uniqueLocalSource(ctx context.Context, provider parser.Provider, stored string, owned func(string) bool, match func(string) (bool, error)) (string, error) {
-	if ref, found, err := provider.FindSource(ctx, parser.FindSourceRequest{StoredFilePath: stored}); err != nil || (found && owned(ref.DisplayPath)) {
-		return ref.DisplayPath, err
+// uniqueLocalSource returns the transcript accept admits: the archived path
+// when it still resolves and passes, otherwise the one discovered under the
+// provider's roots. Every candidate passes the same accept; incomplete
+// discovery or a second physical file fails instead of guessing, and aliases
+// of one file, such as overlapping roots or symlinks, count once.
+func uniqueLocalSource(ctx context.Context, provider parser.Provider, stored string, accept func(string) (bool, error)) (string, error) {
+	ref, found, err := provider.FindSource(ctx, parser.FindSourceRequest{StoredFilePath: stored})
+	if err != nil {
+		return "", err
+	}
+	if found {
+		name := filepath.Clean(ref.DisplayPath)
+		if ok, err := accept(name); err != nil || ok {
+			return name, err
+		}
 	}
 	discoverer, ok := provider.(parser.StreamingDiscoverer)
 	if !ok {
 		return "", errors.New("native source provider unavailable")
 	}
-	var found string
-	var foundInfo os.FileInfo
-	err := discoverer.DiscoverEach(ctx, func(ref parser.SourceRef) error {
+	var match string
+	var matchInfo os.FileInfo
+	err = discoverer.DiscoverEach(ctx, func(ref parser.SourceRef) error {
 		name := filepath.Clean(ref.DisplayPath)
-		if ok, err := match(name); err != nil || !ok {
+		if ok, err := accept(name); err != nil || !ok {
 			return err
 		}
 		info, err := os.Stat(name)
 		if err != nil {
 			return err
 		}
-		if foundInfo == nil {
-			found, foundInfo = name, info
-		} else if !os.SameFile(foundInfo, info) {
-			return fmt.Errorf("ambiguous native transcript: %s and %s", found, name)
+		if matchInfo == nil {
+			match, matchInfo = name, info
+		} else if !os.SameFile(matchInfo, info) {
+			return fmt.Errorf("ambiguous native transcript: %s and %s", match, name)
 		}
 		return nil
 	})
-	if err == nil && foundInfo == nil {
+	if err == nil && matchInfo == nil {
 		err = errSourceUnavailable
 	}
-	return found, err
+	return match, err
 }
 
 func within(root, name string) bool {

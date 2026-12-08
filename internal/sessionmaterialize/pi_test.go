@@ -307,6 +307,21 @@ func TestMaterializePiLinkedTranscript(t *testing.T) {
 	require.ErrorContains(t, err, "outside configured root")
 }
 
+func TestMaterializePiStoredPathHoldsAnotherSession(t *testing.T) {
+	// A session moved within its root, with another session now at its old
+	// path, resolves to the moved transcript.
+	root, dest := t.TempDir(), t.TempDir()
+	t.Setenv("PI_CODING_AGENT_SESSION_DIR", dest)
+	cfg := config.Config{InstallationID: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentPi: {root}}}
+	stored := writePiSession(t, filepath.Join(root, "--old--", "time_other.jsonl"), "other")
+	moved := writePiSession(t, filepath.Join(root, "--new--", "time_moved.jsonl"), "moved")
+	s := &db.Session{ID: "pi:moved", Agent: "pi", Machine: "local", FilePath: &stored}
+	result, err := Materialize(t.Context(), cfg, nil, s, t.TempDir())
+	require.NoError(t, err)
+	assert.Equal(t, moved, result.Source)
+	assert.Equal(t, []string{filepath.Join(dest, "time_moved.jsonl")}, result.Paths)
+}
+
 func writePiSession(t *testing.T, name, id string) string {
 	t.Helper()
 	require.NoError(t, os.MkdirAll(filepath.Dir(name), 0o700))

@@ -603,6 +603,30 @@ func TestMaterializeClaudeProjectLinkedAcrossMachineRoots(t *testing.T) {
 	}
 }
 
+func TestMaterializeClaudeStoredPathHoldsAnotherSession(t *testing.T) {
+	// An archived path naming another session's transcript falls back to
+	// discovering this session's own transcript.
+	const (
+		id    = "12345678-1234-1234-1234-123456789abc"
+		other = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+	)
+	root, home := t.TempDir(), t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", home)
+	t.Setenv("CLAUDE_CODE_PROJECT_DIR_NAME", "fixture")
+	write := func(name, sessionID string) string {
+		require.NoError(t, os.MkdirAll(filepath.Dir(name), 0o700))
+		require.NoError(t, os.WriteFile(name, []byte(`{"type":"user","sessionId":"`+sessionID+`","message":{"content":"fixture"}}`+"\n"), 0o600))
+		return name
+	}
+	stored := write(filepath.Join(root, "old-project", other+".jsonl"), other)
+	own := write(filepath.Join(root, "new-project", id+".jsonl"), id)
+	cfg := config.Config{InstallationID: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}}
+	session := &db.Session{ID: id, Agent: "claude", Machine: "local", FilePath: &stored}
+	result, err := Materialize(t.Context(), cfg, session, t.TempDir())
+	require.NoError(t, err)
+	assert.Equal(t, own, result.Source)
+}
+
 func TestReadFileBudgetAndInvalidCompanionPath(t *testing.T) {
 	t.Run("budget", func(t *testing.T) {
 		name := filepath.Join(t.TempDir(), "file")
