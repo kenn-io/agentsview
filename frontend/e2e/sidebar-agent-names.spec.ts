@@ -276,19 +276,6 @@ async function measureRow(page: Page, sessionId: string) {
   });
 }
 
-async function prefixFitsBeforeEllipsis(page: Page, sessionId: string, prefixLength: number) {
-  return page.locator(`[data-session-id="${sessionId}"] .agent-tag`).evaluate((agent, length) => {
-    const textNode = agent.firstChild;
-    if (!textNode || textNode.nodeType !== Node.TEXT_NODE) return false;
-    const range = document.createRange();
-    range.setStart(textNode, 0);
-    range.setEnd(textNode, length);
-    const prefix = range.getBoundingClientRect();
-    const tag = agent.getBoundingClientRect();
-    return prefix.width > 0 && prefix.right <= tag.right + 1;
-  }, prefixLength);
-}
-
 async function collectRenderFindings(page: Page) {
   return page.evaluate(() => {
     const sidebar = document.querySelector<HTMLElement>("#session-sidebar");
@@ -352,7 +339,16 @@ async function measureCrowdedRow(page: Page) {
       checkbox: box(".select-checkbox"),
       unread: box(".session-unread-indicator"),
       icons: row.querySelectorAll(".group-hint-icon").length,
-      count: row.querySelector(".session-count")?.textContent,
+      count: row.querySelector(".session-count > span[aria-hidden]")?.textContent,
+      countClipped: (() => {
+        const count = row.querySelector<HTMLElement>(".session-count")!;
+        const rect = count.getBoundingClientRect();
+        return count.scrollWidth > count.clientWidth + 1 || rect.right > rowRect.right + 1;
+      })(),
+      projectTruncated: (() => {
+        const project = row.querySelector<HTMLElement>(".session-project")!;
+        return project.scrollWidth > project.clientWidth + 1;
+      })(),
     };
   });
 }
@@ -362,15 +358,13 @@ test.describe("sidebar agent names", () => {
     await installSyntheticRoutes(page);
   });
 
-  test("reporter distinction keeps the full label at 520px and a prefix at 220px", async ({
-    page,
-  }) => {
+  test("the agent glyph keeps its size and full label at 520px and 220px", async ({ page }) => {
     await openSessions(page, 1280, 520);
     const wide = await measureRow(page, "open-code-review-session");
     expect(wide.row.width).toBeGreaterThanOrEqual(518);
     expect(wide.row.width).toBeLessThanOrEqual(520);
     expect(wide.meta.width).toBeLessThanOrEqual(wide.row.width * 0.6 + 1);
-    expect(wide.agent.scrollWidth).toBeLessThanOrEqual(wide.agent.clientWidth + 1);
+    expect(wide.agent.width).toBeCloseTo(13, 0);
     console.log(`width=520px ${JSON.stringify(wide)}`);
     await expect(
       page.locator('[data-session-id="open-code-review-session"] .agent-tag'),
@@ -393,14 +387,13 @@ test.describe("sidebar agent names", () => {
     expect(narrow.row.width).toBeGreaterThanOrEqual(218);
     expect(narrow.row.width).toBeLessThanOrEqual(220);
     expect(narrow.meta.width).toBeLessThanOrEqual(narrow.row.width * 0.6 + 1);
-    expect(
-      await prefixFitsBeforeEllipsis(page, "open-code-review-session", "Open Code".length),
-    ).toBe(true);
+    expect(narrow.agent.width).toBeCloseTo(13, 0);
     const longLabel = await measureRow(page, "long-label-session");
     expect(longLabel.row.height).toBeCloseTo(42, 0);
     expect(longLabel.meta.width).toBeLessThanOrEqual(longLabel.row.width * 0.6 + 1);
     expect(longLabel.name.width).toBeGreaterThan(0);
-    expect(longLabel.agent.scrollWidth).toBeGreaterThan(longLabel.agent.clientWidth);
+    // A long custom label lives in the tooltip; the glyph does not grow.
+    expect(longLabel.agent.width).toBeCloseTo(13, 0);
     // The entrypoint moved from the row into the agent tooltip.
     expect(longLabel.entrypoint).toBeNull();
     await expect(page.locator('[data-session-id="long-label-session"] .agent-tag')).toHaveAttribute(
@@ -430,7 +423,7 @@ test.describe("sidebar agent names", () => {
 
     const plain = await measureCrowdedRow(page);
     console.log(`width=220px crowded ${JSON.stringify(plain)}`);
-    expect(plain.count).toBe("1.2K");
+    expect(plain.count).toBe("1,234");
     expect(plain.unread).not.toBeNull();
     expect(plain.icons).toBe(2);
 
@@ -443,15 +436,12 @@ test.describe("sidebar agent names", () => {
       expect(row.height).toBeCloseTo(42, 0);
       expect(row.metaOverflows).toBe(false);
       expect(row.escaped).toBe(0);
-      // The project truncated well below the agent label's share.
-      expect(row.project!.width).toBeLessThan(row.agent!.width + 1);
-      // The machine gives way before the agent.
-      expect(row.machine!.width).toBeLessThan(row.agent!.width);
+      // The project truncates while the count and agent glyph stay whole.
+      expect(row.projectTruncated).toBe(true);
+      expect(row.countClipped).toBe(false);
+      expect(row.agent!.width).toBeCloseTo(13, 0);
     }
     expect(selecting.checkbox).not.toBeNull();
-    expect(await prefixFitsBeforeEllipsis(page, CROWDED_ID, "Open".length)).toBe(true);
-    await page.getByRole("button", { name: "Exit multi-select" }).click();
-    expect(await prefixFitsBeforeEllipsis(page, CROWDED_ID, "Open".length)).toBe(true);
   });
 
   test("rows showing years fit at 280px and 220px with children", async ({ page }) => {

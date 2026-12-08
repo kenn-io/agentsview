@@ -6,6 +6,7 @@ export { default as ArrowDownToLineIcon } from "@lucide/svelte/icons/arrow-down-
 export { default as ArrowDownWideNarrowIcon } from "@lucide/svelte/icons/arrow-down-wide-narrow";
 export { default as ArrowUpIcon } from "@lucide/svelte/icons/arrow-up";
 export { default as ArrowUpNarrowWideIcon } from "@lucide/svelte/icons/arrow-up-narrow-wide";
+export { default as BotIcon } from "@lucide/svelte/icons/bot";
 export { default as CalendarIcon } from "@lucide/svelte/icons/calendar";
 export { default as CalendarRangeIcon } from "@lucide/svelte/icons/calendar-range";
 export { default as ChartColumnIcon } from "@lucide/svelte/icons/chart-column";
@@ -55,6 +56,7 @@ export { default as MonitorIcon } from "@lucide/svelte/icons/monitor";
 export { default as MoonIcon } from "@lucide/svelte/icons/moon";
 export { default as MoreHorizontalIcon } from "@lucide/svelte/icons/ellipsis";
 export { default as MousePointer2Icon } from "@lucide/svelte/icons/mouse-pointer-2";
+export { default as NetworkIcon } from "@lucide/svelte/icons/network";
 export { default as PaletteIcon } from "@lucide/svelte/icons/palette";
 export { default as PanelLeftCloseIcon } from "@lucide/svelte/icons/panel-left-close";
 export { default as PanelLeftOpenIcon } from "@lucide/svelte/icons/panel-left-open";

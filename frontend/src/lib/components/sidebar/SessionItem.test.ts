@@ -101,7 +101,9 @@ describe("SessionItem identity", () => {
     });
 
     const agentTag = document.querySelector<HTMLElement>(".agent-tag");
-    expect(agentTag?.textContent).toBe("Claude Triage");
+    expect(agentTag?.querySelector('[role="img"]')?.getAttribute("aria-label")).toBe(
+      "Claude Triage",
+    );
     expect(agentTag?.title).toBe("Claude Triage · sdk-cli");
     // The entrypoint is detail: it no longer takes room on the row.
     expect(document.querySelector(".entrypoint-tag")).toBeNull();
@@ -112,11 +114,53 @@ describe("SessionItem identity", () => {
     expect(document.querySelector(".machine-tag")?.textContent).toBe("Workstation A");
   });
 
-  it("explains the message count on hover", () => {
-    mountSession({ id: "count", user_message_count: 1200 });
+  it("writes the prompt count in full and names it for hover and screen readers", () => {
+    mountSession({ id: "count", user_message_count: 1284 });
     const count = document.querySelector<HTMLElement>(".session-count");
-    expect(count?.textContent).toBe("1.2K");
-    expect(count?.title).toBe("1.2K user messages");
+    expect(count?.querySelector('[aria-hidden="true"]:not(svg)')?.textContent).toBe("1,284");
+    expect(count?.title).toBe("1,284 prompts");
+    expect(count?.querySelector(".sr-only")?.textContent).toBe("1,284 prompts");
+  });
+
+  it("shows no count on a row without prompts", () => {
+    mountSession({ id: "no-prompts", user_message_count: 0 });
+    expect(document.querySelector(".session-count")).toBeNull();
+  });
+
+  it("marks an automated run with a robot and its name for screen readers", () => {
+    mountSession({ id: "automated", is_automated: true, user_message_count: 0 });
+    const mark = document.querySelector<HTMLElement>(".automated-mark");
+    expect(mark?.title).toBe("Automated run");
+    expect(mark?.textContent?.trim()).toBe("Automated run");
+    unmount(component!);
+    component = undefined;
+    document.body.innerHTML = "";
+    mountSession({ id: "typed" });
+    expect(document.querySelector(".automated-mark")).toBeNull();
+  });
+
+  it("renders the title's inline Markdown as styled text", () => {
+    mountSession({ first_message: "## Fix **the** `parser` with $review" });
+    const name = document.querySelector<HTMLElement>(".session-name")!;
+    expect(name.textContent).toBe("Fix the parser with review");
+    expect(name.title).toBe("Fix the parser with $review");
+    expect(name.querySelector("strong")?.textContent).toBe("the");
+    expect(name.querySelector(".title-code")?.textContent).toBe("parser");
+    expect(name.querySelector<HTMLElement>(".title-skill")?.title).toBe("$review");
+  });
+
+  it("draws each agent in a collapsed group once, with a letter tile when it has no glyph", () => {
+    const codex = { ...baseSession, id: "child-codex", agent: "codex" };
+    const api = { ...baseSession, id: "child-api", agent: "direct-api" };
+    mountSession(
+      {},
+      { groupSessions: [{ ...baseSession }, codex, api, { ...codex, id: "again" }] },
+    );
+    const marks = [...document.querySelectorAll<HTMLElement>(".agent-tag")];
+    expect(marks.map((mark) => mark.title)).toEqual(["Claude", "Codex", "Direct API"]);
+    expect(marks[1]!.querySelector('[role="img"]')?.getAttribute("aria-label")).toBe("Codex");
+    expect(marks[2]!.classList.contains("agent-tile")).toBe(true);
+    expect(marks[2]!.textContent).toBe("D");
   });
 
   it("removes the star while the title is being renamed", () => {
@@ -333,14 +377,14 @@ describe("SessionItem identity", () => {
   });
   it("uses the singular for one message", () => {
     mountSession({ id: "count-one", user_message_count: 1 });
-    expect(document.querySelector<HTMLElement>(".session-count")?.title).toBe("1 user message");
+    expect(document.querySelector<HTMLElement>(".session-count")?.title).toBe("1 prompt");
   });
 
   it("uses the registry label when no override exists", () => {
     mountSession({ agent: "qwen" });
 
     const agentTag = document.querySelector<HTMLElement>(".agent-tag");
-    expect(agentTag?.textContent).toBe("Qwen Code");
+    expect(agentTag?.querySelector('[role="img"]')?.getAttribute("aria-label")).toBe("Qwen Code");
     expect(agentTag?.title).toBe("Qwen Code");
   });
 
@@ -356,7 +400,7 @@ describe("SessionItem identity", () => {
     mountSession({ agent: "qwen", agent_label: "   " });
 
     const agentTag = document.querySelector<HTMLElement>(".agent-tag");
-    expect(agentTag?.textContent).toBe("Qwen Code");
+    expect(agentTag?.querySelector('[role="img"]')?.getAttribute("aria-label")).toBe("Qwen Code");
     expect(agentTag?.title).toBe("Qwen Code");
   });
 
@@ -376,20 +420,23 @@ describe("SessionItem identity", () => {
     flushSync();
 
     const agentTag = document.querySelector<HTMLElement>(".agent-tag");
-    expect(agentTag?.textContent).toBe("Updated Label");
+    expect(agentTag?.querySelector('[role="img"]')?.getAttribute("aria-label")).toBe(
+      "Updated Label",
+    );
     expect(agentTag?.title).toBe("Updated Label");
   });
 
   it("suppresses the default cli entrypoint badge", () => {
     mountSession({ id: "default-entrypoint", entrypoint: "cli" });
 
-    expect(document.querySelector(".agent-tag")?.textContent).toBe("Claude");
+    expect(document.querySelector<HTMLElement>(".agent-tag")?.title).toBe("Claude");
     expect(document.querySelector(".entrypoint-tag")).toBeNull();
   });
 
   it("preserves compact and grouped metadata visibility", () => {
-    mountSession({ machine: "remote" }, { compact: true });
-    expect(document.querySelector(".agent-tag")).toBeNull();
+    mountSession({ machine: "remote", agent: "codex" }, { compact: true });
+    // A child row keeps its agent, so expanding a group hides none of them.
+    expect(document.querySelector<HTMLElement>(".agent-tag")?.title).toBe("Codex");
     expect(document.querySelector(".machine-tag")).toBeNull();
     expect(document.querySelector(".session-item")?.classList.contains("compact")).toBe(true);
 

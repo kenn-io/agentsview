@@ -10,22 +10,32 @@
     readProgress,
   } from "../../stores/read-progress.svelte.js";
   import { starred } from "../../stores/starred.svelte.js";
-  import { formatCount, formatRelativeTime, formatTimestamp } from "../../utils/format.js";
+  import { formatFullCount, formatRelativeTime, formatTimestamp } from "../../utils/format.js";
   import { sessionMachineDisplay } from "../../utils/machines.js";
-  import { agentInk as getAgentInk, agentLabel, entrypointBadge } from "../../utils/agents.js";
+  import { agentInk, agentLabel, entrypointBadge } from "../../utils/agents.js";
+  import { agentGlyph } from "../../utils/agent-glyph.js";
   import {
     normalizeMessagePreview,
     previewMessage,
   } from "../../utils/messages.js";
   import {
+    isCutPreview,
+    parseSessionTitle,
+    titleRunsText,
+    type TitleRun,
+  } from "../../utils/session-title.js";
+  import {
+    BotIcon,
     ChevronDownIcon,
     ChevronRightIcon,
+    NetworkIcon,
+    SparklesIcon,
     StarIcon,
     UserRoundIcon,
     UsersRoundIcon,
     XIcon,
   } from "../../icons.js";
-  import { Button, IconButton, showFlash, StatusDot } from "@kenn-io/kit-ui";
+  import { Button, HarnessIcon, IconButton, showFlash, StatusDot } from "@kenn-io/kit-ui";
   import { sessionStatusLabel } from "../../utils/sessionStatus.js";
   import { router } from "../../stores/router.svelte.js";
   import { sync } from "../../stores/sync.svelte.js";
@@ -98,7 +108,26 @@
     return false;
   });
 
-  let agentInk = $derived(getAgentInk(session.agent));
+  /** The agents to draw on the row: its own first, then any other agent in
+   * its collapsed group, each once. */
+  let rowAgents = $derived.by(() => {
+    const members = groupSessions && !expanded ? [session, ...groupSessions] : [session];
+    const seen = new Set<string>();
+    return members.flatMap((member) => {
+      if (seen.has(member.agent)) return [];
+      seen.add(member.agent);
+      const label = agentLabel(member.agent, member.agent_label);
+      const entrypoint = entrypointBadge(member.entrypoint);
+      return [{
+        name: member.agent,
+        label,
+        title: entrypoint ? `${label} · ${entrypoint}` : label,
+        glyph: agentGlyph(member.agent),
+        ink: agentInk(member.agent),
+        initial: (Array.from(label.trim())[0] ?? "?").toUpperCase(),
+      }];
+    });
+  });
 
   const machineDisplay = $derived(sessionMachineDisplay(session, sessions.machineLabels));
   let showMachine = $derived(!compact && machineDisplay.ids.some((id) => id !== "local"));
@@ -126,12 +155,24 @@
    * description (e.g. "Task #2: Align ROADMAP.md...") instead of the
    * repetitive "You are a teammate on..." boilerplate.
    */
-  let displayLabel = $derived.by((): { text: string; isShell: boolean } => {
+  let displayLabel = $derived.by((): {
+    text: string;
+    isShell: boolean;
+    runs: TitleRun[] | null;
+  } => {
     const name = session.display_name ?? null;
     if (name) {
-      return { text: name, isShell: false };
+      return { text: name, isShell: false, runs: null };
     }
-    let msg = sessions.view(session).first_message ?? "";
+    const raw = sessions.view(session).first_message ?? "";
+    const fromPrompt = (prompt: string, cut = false) => {
+      const runs = parseSessionTitle(prompt, { cut });
+      const text = titleRunsText(runs);
+      return text
+        ? { text, isShell: false, runs }
+        : { text: prompt, isShell: false, runs: null };
+    };
+    let msg = raw;
     if (msg.includes("<teammate-message")) {
       msg = msg
         .replace(/<teammate-message[^>]*>/g, "")
@@ -140,21 +181,29 @@
       // Extract "Task #N: description" from the boilerplate.
       const taskMatch = msg.match(/Task\s*#?\d+[:\s]+(.+?)(?:\s+\d+\.|$)/s);
       if (taskMatch) {
-        return { text: taskMatch[1]!.trim(), isShell: false };
+        return fromPrompt(taskMatch[1]!.trim());
       }
       // Fallback: skip the "You are a teammate on ..." boilerplate.
       const afterTeam = msg.match(/team[."]\s*[^.]*?[.]\s+(.+)/s)
         ?? msg.match(/You are a teammate[^.]*\.\s+(.+)/s);
       if (afterTeam) {
-        return { text: afterTeam[1]!.trim(), isShell: false };
+        return fromPrompt(afterTeam[1]!.trim());
       }
     }
     const p = previewMessage(msg);
-    if (p.text) return { text: p.text, isShell: p.isShell };
-    return { text: session.project, isShell: false };
+    if (p.isShell) return { text: p.text, isShell: true, runs: null };
+    if (p.text) return fromPrompt(p.text, isCutPreview(raw));
+    return { text: session.project, isShell: false, runs: null };
   });
 
   const userMessageCount = $derived(session.user_message_count ?? 0);
+  const promptCountLabel = $derived(
+    m.sidebar_row_prompt_count({
+      count: userMessageCount,
+      countLabel: formatFullCount(userMessageCount),
+    }),
+  );
+  let showAgents = $derived(!hideAgent);
   let fullTime = $derived(formatTimestamp(session.ended_at ?? session.started_at, true));
 
   let timeStr = $derived(
@@ -537,8 +586,8 @@
         ondblclick={handleDblClick}
         oncontextmenu={handleContextMenu}
       >
-        <!-- Two lines: the title with its time, then project, message count,
-             machine, and agent. Compact child rows put the time on the meta line;
+        <!-- Two lines: the title with its time, then project, machine, prompt
+             count, and agents. Compact child rows put the time on the meta line;
              a row showing years, compact or not, moves it to a third line. -->
         <div class="session-name-row">
           <div
@@ -548,6 +597,10 @@
           >
             {#if displayLabel.isShell}
               <code>{displayLabel.text}</code>
+            {:else if displayLabel.runs}
+              <!-- One line, kept on one source line so no stray spaces land
+                   between runs. -->
+              {#each displayLabel.runs as run, index (index)}{#if run.kind === "code"}<code class="title-code">{run.text}</code>{:else if run.kind === "skill"}<span class="title-skill" title={run.token}><SparklesIcon size="9" strokeWidth="2.5" aria-hidden="true" />{run.name}</span>{:else if run.bold && run.italic}<strong><em>{run.text}</em></strong>{:else if run.bold}<strong>{run.text}</strong>{:else if run.italic}<em>{run.text}</em>{:else}{run.text}{/if}{/each}
             {:else}
               {displayLabel.text}
             {/if}
@@ -558,6 +611,12 @@
         </div>
         {#if starred.errors[session.id]}<p role="alert">{starred.errors[session.id]}</p>{/if}
         <div class="session-meta">
+          {#if session.is_automated}
+            <span class="automated-mark" title={m.sidebar_row_automated()}>
+              <BotIcon size="12" strokeWidth="2" aria-hidden="true" />
+              <span class="sr-only">{m.sidebar_row_automated()}</span>
+            </span>
+          {/if}
           {#if !hideProject}
             <span class="session-project" title={session.project}>{session.project}</span>
           {/if}
@@ -572,15 +631,8 @@
               title={m.read_progress_unread_messages()}
             ></span>
           {/if}
-          <span
-            class="session-count"
-            title={m.sidebar_row_user_message_count({
-              count: userMessageCount,
-              countLabel: formatCount(userMessageCount),
-            })}
-          >{formatCount(userMessageCount)}</span>
           {#if hasSubagents}
-            <UserRoundIcon class="group-hint-icon" size="9" strokeWidth="2" aria-hidden="true" />
+            <NetworkIcon class="group-hint-icon" size="10" strokeWidth="2" aria-hidden="true" />
           {/if}
           {#if hasTeammates}
             <UsersRoundIcon class="group-hint-icon" size="11" strokeWidth="2" aria-hidden="true" />
@@ -588,21 +640,39 @@
           {#if childCount > 0 && !onToggleExpand}
             <span class="continuation-badge">x{continuationCount}</span>
           {/if}
-          {#if !compact && (!hideAgent || showMachine)}
+          {#if showMachine || userMessageCount > 0 || showAgents}
             <span class="meta-end">
               {#if showMachine}
                 <span class="machine-tag" title={machineDisplay.title}>{machineDisplay.label}</span>
               {/if}
-              {#if !hideAgent}
-                <!-- The entrypoint (for example sdk-ts) is detail, so it lives in
-                     the tooltip rather than on the row. -->
-                <span
-                  class="agent-tag"
-                  style:--agent-ink={agentInk}
-                  title={entrypointBadge(session.entrypoint)
-                    ? `${agentLabel(session.agent, session.agent_label)} · ${entrypointBadge(session.entrypoint)}`
-                    : agentLabel(session.agent, session.agent_label)}
-                >{agentLabel(session.agent, session.agent_label)}</span>
+              {#if userMessageCount > 0}
+                <span class="session-count" title={promptCountLabel}>
+                  <UserRoundIcon size="11" strokeWidth="2" aria-hidden="true" />
+                  <span aria-hidden="true">{formatFullCount(userMessageCount)}</span>
+                  <span class="sr-only">{promptCountLabel}</span>
+                </span>
+              {/if}
+              {#if showAgents}
+                <!-- Each agent as its brand glyph, or a letter tile when kit-ui
+                     has none. The label and entrypoint (for example sdk-ts)
+                     live in the tooltip and the accessible name. -->
+                <span class="agent-marks">
+                  {#each rowAgents as agent (agent.name)}
+                    {#if agent.glyph}
+                      <span class="agent-tag" title={agent.title}>
+                        <HarnessIcon harness={agent.glyph} label={agent.label} size={compact ? 11 : 13} />
+                      </span>
+                    {:else}
+                      <span
+                        class="agent-tag agent-tile"
+                        style:--agent-ink={agent.ink}
+                        role="img"
+                        aria-label={agent.label}
+                        title={agent.title}
+                      >{agent.initial}</span>
+                    {/if}
+                  {/each}
+                </span>
               {/if}
             </span>
           {/if}
@@ -1004,6 +1074,46 @@
     letter-spacing: -0.005em;
   }
 
+  .session-name strong {
+    font-weight: 600;
+  }
+
+  /* Inline code in a title: a small mono pill that keeps the line's height. */
+  .title-code {
+    font-family: var(--font-mono);
+    font-size: 0.85em;
+    line-height: 1;
+    padding: 1px 4px;
+    margin: 0 1px;
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--text-primary) 7%, transparent);
+    color: var(--text-secondary);
+    letter-spacing: 0;
+  }
+
+  /* A skill or slash command the prompt invoked, tinted so it reads as an
+     action rather than prose. */
+  .title-skill {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    vertical-align: 1px;
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 14px;
+    padding: 0 5px 0 4px;
+    margin-right: 1px;
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--accent-violet) 14%, transparent);
+    color: color-mix(in srgb, var(--accent-violet-ink, var(--accent-violet)) 85%, var(--text-primary));
+    letter-spacing: 0;
+  }
+
+  .compact .title-skill {
+    font-size: 10px;
+    line-height: 12px;
+  }
+
   .session-name.shell > code {
     font-family: var(--font-mono);
     font-size: 0.95em;
@@ -1080,15 +1190,14 @@
     gap: 6px;
     justify-content: flex-end;
     margin-left: auto;
-    /* The project gives way first. Under real pressure this group shrinks
-       too, but keeps room for a readable agent prefix. */
+    /* The project gives way first; the machine label inside this group
+       gives way next, and the count and agent marks keep their size. */
     flex: 0 1 auto;
     min-width: 3.5em;
     max-width: 60%;
   }
 
-  /* The machine gives way first, then the agent label keeps a readable
-     prefix with an ellipsis; the full text is in each tooltip. */
+  /* The machine gives way first; its full text is in the tooltip. */
   .machine-tag {
     min-width: 0;
     flex-shrink: 1000;
@@ -1098,20 +1207,41 @@
     text-overflow: ellipsis;
   }
 
-  /* The agent in its color, as on main; normal case and medium weight so
-     it doesn't outrank the titles. */
+  /* The agents close the line, a little apart from the prompt count. */
+  .agent-marks {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    margin-left: 3px;
+    flex-shrink: 0;
+  }
+
+  /* Brand glyphs are monochrome and follow the text color. */
   .agent-tag {
-    min-width: 0;
-    flex-shrink: 1;
-    font-size: 10.5px;
-    font-weight: 500;
-    /* A touch of the text color keeps small colored capitals legible on
-       both light and dark surfaces without adding color; the ink token
-       darkens light accents too faint for text. */
+    display: inline-flex;
+    flex-shrink: 0;
+    color: var(--text-secondary);
+  }
+
+  /* An agent without a glyph: its initial on a square tinted with its
+     accent, so no agent goes missing from the row. */
+  .agent-tile {
+    align-items: center;
+    justify-content: center;
+    width: 13px;
+    height: 13px;
+    border-radius: 3px;
+    font-size: 8.5px;
+    font-weight: 700;
+    line-height: 1;
+    background: color-mix(in srgb, var(--agent-ink, var(--text-muted)) 16%, transparent);
     color: color-mix(in srgb, var(--agent-ink, var(--text-muted)) 82%, var(--text-primary));
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+  }
+
+  .compact .agent-tile {
+    width: 11px;
+    height: 11px;
+    font-size: 7.5px;
   }
 
   .session-time {
@@ -1150,9 +1280,32 @@
     opacity: 0.85;
   }
 
+  /* A person and the number of prompts they typed. */
   .session-count {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
     white-space: nowrap;
     flex-shrink: 0;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .automated-mark {
+    display: inline-flex;
+    flex-shrink: 0;
+    color: var(--text-muted);
+  }
+
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
   }
 
   .session-unread-indicator {
@@ -1164,12 +1317,6 @@
       in srgb, var(--accent-blue) 24%, transparent
     );
     flex-shrink: 0;
-  }
-
-  /* A middle dot separates the count from the project before it. */
-  .session-project + .session-count::before {
-    content: "\00b7";
-    margin-right: 6px;
   }
 
   .continuation-badge {
