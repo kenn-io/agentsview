@@ -16,7 +16,7 @@
 
 <!-- Folds like an XML element in a code editor. The body mounts only while
      open, because a long session repeats an 11 KB block on every turn. -->
-<Disclosure variant="bare" bind:open class="xml-fold" summaryAttributes={{ class: "xml-fold-toggle", title: hint }}>
+<Disclosure variant="bare" bind:open class="xml-fold" summaryAttributes={{ class: "xml-fold-toggle", title: hint, "aria-label": hint }}>
   {#snippet summary()}
     <span class="gutter" aria-hidden="true">
       {#if open}
@@ -74,17 +74,18 @@
     border-radius: var(--radius-sm);
   }
 
-  :global(.xml-fold-toggle:hover) {
-    background: var(--bg-surface-hover);
-    color: var(--text-secondary);
-  }
-
+  /* Before the shared hover rule, which must win over this reset. */
   .xml-fold-close {
     border: none;
     background: transparent;
     color: inherit;
     font: inherit;
     cursor: pointer;
+  }
+
+  :global(.xml-fold-toggle:hover) {
+    background: var(--bg-surface-hover);
+    color: var(--text-secondary);
   }
 
   .xml-fold-close:focus-visible {
@@ -113,19 +114,20 @@
     white-space: nowrap;
   }
 
-  /* The folded-region marker an editor draws in place of hidden lines. */
+  /* The folded-region marker an editor draws in place of hidden lines.
+     kit-ui-check-ignore: an inline marker inside the summary row; kit-ui Card is a block <div> */
   .ellipsis {
     flex-shrink: 0;
     padding: 0 5px;
     border: 1px solid var(--border-muted);
     border-radius: var(--radius-sm);
     background: var(--bg-inset);
-    line-height: 14px;
+    line-height: 1.15;
   }
 
   .xml-fold-body {
     margin: 2px 0 2px calc(var(--xml-fold-pad) + var(--xml-fold-icon) / 2);
-    padding: 4px 0 4px calc(var(--xml-fold-tag-indent) - var(--xml-fold-pad) - var(--xml-fold-icon) / 2);
+    padding: 4px 0 4px calc(var(--xml-fold-tag-indent) - var(--xml-fold-pad) - var(--xml-fold-icon) / 2 - 1px);
     border-left: 1px solid var(--border-muted);
     color: var(--text-secondary);
     font: inherit;

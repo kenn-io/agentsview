@@ -573,6 +573,7 @@ describe("MessageContent folded harness envelopes", () => {
     const toggle = fold?.querySelector("summary");
     expect(fold?.open).toBe(false);
     expect(toggle?.getAttribute("title")).toBe("Expand <t3_code_instructions>");
+    expect(toggle?.getAttribute("aria-label")).toBe("Expand <t3_code_instructions>");
     expect(toggle?.textContent).toContain("<t3_code_instructions>");
     expect(document.body.textContent).not.toContain("Harness rules body");
     expect(text(".text-content")).toBe("Please fix the bug");
@@ -599,6 +600,21 @@ describe("MessageContent folded harness envelopes", () => {
     expect(fold?.open).toBe(false);
     expect(document.querySelector(".xml-fold-body")).toBeNull();
     expect(document.activeElement).toBe(fold?.querySelector("summary"));
+  });
+
+  it("folds the blocks that end a message after the typed request", async () => {
+    const request = "<user_request>\nPlease fix the bug\n</user_request>";
+    const tail =
+      "<runtime_info>harness</runtime_info>\n\n<pull_request_linking>\nlinks\n</pull_request_linking>";
+    await render(
+      message({ role: "user", content: `${content.split("\n\n")[0]}\n\n${request}\n\n${tail}` }),
+    );
+    const labels = [...document.querySelectorAll("details.xml-fold summary")].map(
+      (summary) => summary.querySelector(".tag")?.textContent,
+    );
+    expect(labels).toEqual(["<t3_code_instructions>", "<runtime_info>", "<pull_request_linking>"]);
+    expect(text(".text-content")).toContain("Please fix the bug");
+    expect(document.body.textContent).not.toContain("links");
   });
 
   it("does not fold the same block in an assistant answer", async () => {
