@@ -556,6 +556,7 @@ describe("MessageContent", () => {
 describe("MessageContent folded harness envelopes", () => {
   /** Clicks the summary and waits for the details element's async toggle event. */
   async function toggleFold(fold: HTMLDetailsElement | null) {
+    expect(fold).not.toBeNull();
     const toggled = new Promise((resolve) =>
       fold?.addEventListener("toggle", resolve, { once: true }),
     );

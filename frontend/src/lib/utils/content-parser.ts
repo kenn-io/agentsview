@@ -28,8 +28,10 @@ const USER_REQUEST_CLOSE = "</user_request>";
  * - Antigravity CLI, Copilot, and Grok: `<t3_code_instructions>` at the very
  *   start, then `<user_request>`. Copilot and Grok end the message with
  *   `<runtime_info>` and `<pull_request_linking>` after `</user_request>`.
- * - Muse: `<runtime_info>` and `<pull_request_linking>` at the very start,
- *   with the typed text right after the last closing tag on the same line.
+ * - Muse: `<runtime_info>` and `<pull_request_linking>` at the very start.
+ *   Everything after the last closing tag is ordinary text. Stored Muse turns
+ *   start the typed text on that same line, and T3 Code can add a feedback
+ *   line there, so no shape is required after it.
  *
  * The typed request is never scanned, so a tag, fence, or marker a person
  * wrote cannot move a boundary.
