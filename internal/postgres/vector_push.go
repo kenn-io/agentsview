@@ -1100,13 +1100,16 @@ func writeVectorPushSession(ctx context.Context, tx *sql.Tx, scope vectorPushSco
 }
 
 func writeSessionVectorsKeeping(ctx context.Context, tx *sql.Tx, scope vectorPushScope, sessionID, aggHash string, docs, covered []storage.VectorPushDoc, loadChunks func(string) ([]storage.VectorPushChunk, error)) (vectorSessionOutcome, error) {
-	genIDs, err := existingChunkGenerationsTx(ctx, tx)
+	changed, changedKeys, err := changedVectorDocuments(ctx, tx, sessionID, append(slices.Clone(docs), covered...))
 	if err != nil {
 		return vectorSessionOutcome{}, err
 	}
-	changed, changedKeys, err := hostedDocumentMetadataChanged(ctx, tx, sessionID, append(slices.Clone(docs), covered...))
-	if err != nil {
-		return vectorSessionOutcome{}, err
+	var genIDs []int64
+	if changed {
+		genIDs, err = existingChunkGenerationsTx(ctx, tx)
+		if err != nil {
+			return vectorSessionOutcome{}, err
+		}
 	}
 	if len(changedKeys) > 0 {
 		for _, generationID := range genIDs {
@@ -1139,7 +1142,7 @@ func writeSessionVectorsKeeping(ctx context.Context, tx *sql.Tx, scope vectorPus
 	if err != nil {
 		return vectorSessionOutcome{}, err
 	}
-	if deleted > 0 || changed {
+	if changed {
 		for _, generationID := range genIDs {
 			if generationID == scope.gen.id {
 				continue

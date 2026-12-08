@@ -1258,16 +1258,22 @@ construction: a session becomes semantically searchable only after the machine
 that owns it pushes its embeddings, so a freshly pushed session's text can match
 lexically through the hybrid keyword leg before its vectors arrive.
 
-When a push changes a document, its vectors in other generations are removed
-so searches cannot match old embeddings to the updated text. Unchanged
-documents stay searchable; a later push using an affected generation restores
-its coverage. Changes to document position or other metadata also invalidate
-the affected document.
+When a push changes a document's text after upgrading, its vectors in other
+generations are removed so searches cannot match old embeddings to the updated
+text. Unchanged documents stay searchable. An affected generation recovers on
+its next generation-wide push under its own configuration. For
+`pg push --watch --embed`, this is the interval pass (15 minutes by default),
+not an unrelated change-triggered push.
+
+Documents already stale from earlier pushes with different configurations are
+not invalidated retroactively and can still return old matches. The owner can
+repair them by running a generation-wide `pg push --embed` under each affected
+generation's configuration, which re-pushes and replaces their vectors.
 
 Generations sharing a PostgreSQL database should use the same `agents` and
-`roles` settings. Different document sets can cause pushes to remove one
-another's documents and search coverage; an affected generation recovers its
-coverage on its next push.
+`roles` settings. As before, different document sets can cause pushes to remove
+one another's documents and search coverage. Clearing the affected generations'
+push state now lets them recover on their next generation-wide push.
 
 In memory status and search responses, PostgreSQL semantic coverage reports
 `ready` with `counts_unavailable`, omits `embedded` and `missing`, and cannot
