@@ -86,6 +86,11 @@ export function selectPrimaryId(sessions: SessionGroupInput[], groupKey: string)
   return best.id;
 }
 
+/** The session a group's row shows, which also names its section. */
+export function groupPrimary(g: SessionGroup): SessionGroupInput | undefined {
+  return g.sessions.find((s) => s.id === g.primarySessionId) ?? g.sessions[0];
+}
+
 /**
  * Build grouped sections from flat session groups.
  * Groups by agent name or project depending on mode.
@@ -95,7 +100,7 @@ export function buildGroupSections(groups: SessionGroup[], mode: GroupMode): Gro
   if (mode === "none") return [];
   const map = new Map<string, SessionGroup[]>();
   for (const g of groups) {
-    const primary = g.sessions.find((s) => s.id === g.primarySessionId) ?? g.sessions[0];
+    const primary = groupPrimary(g);
     if (!primary) continue;
     const key = mode === "agent" ? primary.agent : primary.project;
     let list = map.get(key);
