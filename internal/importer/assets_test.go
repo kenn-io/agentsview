@@ -89,3 +89,31 @@ func TestAssetResolverAdapterCopiesThroughParserBoundary(t *testing.T) {
 	assert.Len(t, entries, 1)
 	t.Logf("1 file for 2 copies through parser.AssetResolver: files=%d, ref=%s", len(entries), ref)
 }
+
+// TestAssetResolverAdapterCopiesDatUploads covers exports that store uploads
+// at the export root as file_<id>.dat: the pointer resolves, and the copy is
+// stored under the extension its bytes identify.
+func TestAssetResolverAdapterCopiesDatUploads(t *testing.T) {
+	exportDir := t.TempDir()
+	body := []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
+	require.NoError(t, os.WriteFile(
+		filepath.Join(exportDir, "file_0000000000000000000000000000abcd.dat"),
+		body, 0o644,
+	))
+
+	assetsDir := filepath.Join(t.TempDir(), "assets")
+	var resolver parser.AssetResolver = &assetResolverAdapter{
+		index:     BuildAssetIndex(exportDir),
+		assetsDir: assetsDir,
+	}
+
+	srcPath, ok := resolver.Resolve("sediment://file_0000000000000000000000000000abcd")
+	require.True(t, ok)
+
+	ref, err := resolver.Copy(srcPath)
+	require.NoError(t, err)
+	assert.True(t, strings.HasSuffix(ref, ".png"), ref)
+	stored, err := os.ReadFile(filepath.Join(assetsDir, strings.TrimPrefix(ref, "asset://")))
+	require.NoError(t, err)
+	assert.Equal(t, body, stored)
+}
