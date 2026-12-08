@@ -342,6 +342,13 @@ func installCodex(ctx context.Context, cwd, source, requestedID, thread string, 
 	if err != nil {
 		return Result{}, err
 	}
+	// The resume line repeats a supplied home as the absolute folder the
+	// thread was installed in, so a shell without the override, or with a
+	// different working directory, still resumes this copy.
+	var home string
+	if os.Getenv("CODEX_HOME") != "" {
+		home = filepath.Dir(root)
+	}
 	files := make([]installFile, 0, len(pages))
 	paths := make([]string, 0, len(pages))
 	for _, page := range pages {
@@ -423,7 +430,7 @@ func installCodex(ctx context.Context, cwd, source, requestedID, thread string, 
 		Source:        source,
 		Paths:         paths,
 		Cwd:           cwd,
-		Command:       codexResumeCommand(thread, cwd, runtime.GOOS == "windows"),
+		Command:       codexResumeCommand(thread, cwd, home, runtime.GOOS == "windows"),
 		Status:        status,
 		RequestedID:   requestedID,
 		InstalledPage: path.Base(pages[len(pages)-1].name),
@@ -453,9 +460,18 @@ func rejectLinkedCodexDateDirs(root, date string) error {
 }
 
 // codexResumeCommand prints the shell line that resumes the thread in cwd.
-func codexResumeCommand(thread, cwd string, windows bool) string {
+// A non-empty home is set as CODEX_HOME for that command only.
+func codexResumeCommand(thread, cwd, home string, windows bool) string {
 	if windows {
-		return "codex resume " + shellquote.PowerShell(thread) + " -C " + shellquote.PowerShell(cwd)
+		command := "codex resume " + shellquote.PowerShell(thread) + " -C " + shellquote.PowerShell(cwd)
+		if home == "" {
+			return command
+		}
+		return "& { $oldHome = $env:CODEX_HOME; try { $env:CODEX_HOME = " + shellquote.PowerShell(home) + "; " + command + " } finally { $env:CODEX_HOME = $oldHome } }"
 	}
-	return "codex resume " + shellquote.POSIX(thread) + " -C " + shellquote.POSIX(cwd)
+	command := "codex resume " + shellquote.POSIX(thread) + " -C " + shellquote.POSIX(cwd)
+	if home == "" {
+		return command
+	}
+	return "CODEX_HOME=" + shellquote.POSIX(home) + " " + command
 }

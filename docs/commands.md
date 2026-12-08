@@ -2465,7 +2465,9 @@ equal-ranked copies of one page. Different bytes already installed for the same
 rollout are refused before anything is written. Human output reports the
 requested ID and installed page; JSON adds `requested_id` and
 `installed_page`. The printed `codex resume <thread> -C <checkout>` command
-resumes the thread in the requested checkout. Codex may still pick an
+resumes the thread in the requested checkout; when `CODEX_HOME` is set, the
+command sets it to the absolute Codex home the thread was installed in. Codex
+may still pick an
 already-running thread, a path from its own index, or a newer rollout of the
 thread before the installed files; materialization does not update its index.
 

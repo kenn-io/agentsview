@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -1040,8 +1041,28 @@ func TestMaterializeCodexMissingAndCrossRoot(t *testing.T) {
 }
 
 func TestCodexResumeCommandQuotesPaths(t *testing.T) {
-	assert.Equal(t, "codex resume thread -C '/work dir'", codexResumeCommand("thread", "/work dir", false))
-	assert.Equal(t, "codex resume 'thread' -C 'C:\\work dir'", codexResumeCommand("thread", `C:\work dir`, true))
+	assert.Equal(t, "codex resume thread -C '/work dir'", codexResumeCommand("thread", "/work dir", "", false))
+	assert.Equal(t, "codex resume 'thread' -C 'C:\\work dir'", codexResumeCommand("thread", `C:\work dir`, "", true))
+}
+
+func TestCodexResumeCommandRepeatsHomeOverride(t *testing.T) {
+	assert.Equal(t, "CODEX_HOME='/codex home' codex resume thread -C '/work dir'", codexResumeCommand("thread", "/work dir", "/codex home", false))
+	windows := codexResumeCommand("thread", `C:\work dir`, `C:\codex home`, true)
+	assert.Equal(t, "& { $oldHome = $env:CODEX_HOME; try { $env:CODEX_HOME = 'C:\\codex home'; codex resume 'thread' -C 'C:\\work dir' } finally { $env:CODEX_HOME = $oldHome } }", windows)
+}
+
+func TestInstallCodexCommandUsesHomeOverride(t *testing.T) {
+	// A resume line copied into a shell without CODEX_HOME would search
+	// Codex's default home instead of the one the thread was installed in.
+	const thread = "22222222-2222-4222-8222-222222222222"
+	name := "rollout-2026-01-02T01-00-00-" + thread + ".jsonl"
+	data := []byte(`{"type":"session_meta","payload":{"id":"` + thread + `"}}` + "\n")
+	home := filepath.Join(t.TempDir(), "codex home")
+	t.Setenv("CODEX_HOME", home)
+	result, err := installCodex(t.Context(), "/work", "fixture", "codex:"+thread, thread, []codexPage{{name: name, thread: thread, rollout: thread, data: data}})
+	require.NoError(t, err)
+	assert.Equal(t, codexResumeCommand(thread, "/work", home, runtime.GOOS == "windows"), result.Command)
+	assert.Contains(t, result.Command, "CODEX_HOME")
 }
 
 func TestInstallCodexRejectsLinkedDateDirectories(t *testing.T) {
