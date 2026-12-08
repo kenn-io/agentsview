@@ -29,6 +29,10 @@ type syncOperationScope struct {
 
 type syncOperationDiagnostics struct {
 	active atomic.Pointer[syncOperation]
+	// reportAfter is how long an operation must take before it writes a
+	// finished record. Zero means syncOperationHeartbeatInterval, so quick
+	// operations such as routine watcher batches stay out of the log.
+	reportAfter time.Duration
 }
 
 type syncOperationCounts struct {
@@ -55,6 +59,7 @@ type syncOperation struct {
 	scope   syncOperationScope
 	started time.Time
 	waiting time.Time
+	report  time.Duration
 	done    chan struct{}
 	stopped chan struct{}
 
@@ -66,15 +71,23 @@ type syncOperation struct {
 	beforePass syncOperationCounts
 }
 
+// beginSyncOperation starts observing one operation before it waits for
+// syncMu. Nothing is logged unless the operation stays active for a heartbeat
+// interval: each heartbeat says whether it is waiting or running, and a slow
+// operation writes one finished record with its totals.
 func (e *Engine) beginSyncOperation(ctx context.Context, scope syncOperationScope) *syncOperation {
+	now := time.Now()
+	report := e.operationDiagnostics.reportAfter
+	if report == 0 {
+		report = syncOperationHeartbeatInterval
+	}
 	op := &syncOperation{
 		owner: &e.operationDiagnostics,
-		id:    syncOperationSequence.Add(1), scope: scope, started: time.Now(),
-		done: make(chan struct{}), stopped: make(chan struct{}),
+		id:    syncOperationSequence.Add(1), scope: scope, started: now, waiting: now,
+		report: report,
+		done:   make(chan struct{}), stopped: make(chan struct{}),
 		progress: syncOperationProgress{phase: "waiting"},
 	}
-	op.writeLog(ctx, "started", nil)
-	op.waiting = time.Now()
 	go op.run(ctx)
 	return op
 }
@@ -123,7 +136,24 @@ func (op *syncOperation) beforeYield() {
 	op.acquired = time.Time{}
 	op.waiting = now
 	op.mu.Unlock()
+	op.detach()
+}
+
+// detach stops attributing work reported through the active operation to op
+// while other work runs under the lock op holds, such as live watcher batches
+// a pass drains in place. Call attach when op's own work resumes.
+func (op *syncOperation) detach() {
+	if op == nil {
+		return
+	}
 	op.owner.active.CompareAndSwap(op, nil)
+}
+
+func (op *syncOperation) attach() {
+	if op == nil {
+		return
+	}
+	op.owner.active.Store(op)
 }
 
 // afterYield restores diagnostic ownership after the lock is reacquired
@@ -143,7 +173,7 @@ func (op *syncOperation) afterYield() {
 	op.waitTotal += now.Sub(op.waiting)
 	op.acquired = now
 	op.mu.Unlock()
-	op.owner.active.Store(op)
+	op.attach()
 }
 
 func (op *syncOperation) finish(ctx context.Context, err error) {
@@ -152,7 +182,9 @@ func (op *syncOperation) finish(ctx context.Context, err error) {
 	close(op.done)
 	<-op.stopped
 	op.owner.active.CompareAndSwap(op, nil)
-	op.writeLog(ctx, "finished", err)
+	if time.Since(op.started) >= op.report {
+		op.writeLog(ctx, "finished", err)
+	}
 }
 
 func (op *syncOperation) setPhase(phase string) {
@@ -249,10 +281,6 @@ func (op *syncOperation) writeLog(ctx context.Context, state string, err error) 
 		op.scope.lostEvents, op.scope.full, state, progress.phase,
 		now.Sub(op.started).Round(time.Millisecond),
 	)
-	if state == "started" {
-		log.Print(message)
-		return
-	}
 	// Lock_wait and running accumulate across yields: time spent waiting to
 	// (re)acquire the lock counts as lock_wait, time holding it as running.
 	// The open period, if any, is added to the matching total.

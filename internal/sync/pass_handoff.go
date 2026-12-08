@@ -48,14 +48,26 @@ func (e *Engine) resumePass(s suspendedPass) {
 func (e *Engine) handoffLive(ctx context.Context) bool {
 	var s suspendedPass
 	suspended := false
+	// Live work run during the handoff reports to its own operation, or to
+	// none when drained in place, never to the suspended pass.
+	op := e.operationDiagnostics.active.Load()
 	suspend := func() {
 		if !suspended {
 			s = e.suspendPass()
 			suspended = true
+			op.detach()
 		}
 	}
 	drained := e.drainLivePaths(ctx, suspend)
-	yielded := e.syncMu.yieldLive(suspend)
+	yielded := e.syncMu.yieldLive(func() {
+		suspend()
+		op.beforeYield()
+	})
+	if yielded {
+		op.afterYield()
+	} else if suspended {
+		op.attach()
+	}
 	if !drained && !yielded {
 		return false
 	}

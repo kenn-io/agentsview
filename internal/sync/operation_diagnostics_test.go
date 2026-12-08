@@ -83,6 +83,7 @@ func TestRecoveryDiagnosticsAccumulateAcrossPages(t *testing.T) {
 				Machine:   "local",
 			})
 			t.Cleanup(engine.Close)
+			engine.operationDiagnostics.reportAfter = time.Nanosecond
 			logs := captureOperationLogs(t)
 
 			require.NoError(t, engine.ReconcileWatchRootsAfterLostEvents(t.Context(), nil, true))
@@ -93,11 +94,6 @@ func TestRecoveryDiagnosticsAccumulateAcrossPages(t *testing.T) {
 			_, err := strconv.ParseUint(id, 10, 64)
 			require.NoError(t, err)
 			assert.Equal(t, []map[string]string{
-				{
-					"operation": id, "kind": "reconciliation", "agent": "all",
-					"roots": "0", "paths": "0", "lost_events": "true", "full": "true",
-					"state": "started", "phase": "waiting", "elapsed": "duration",
-				},
 				{
 					"operation": id, "kind": "reconciliation", "agent": "all",
 					"roots": "0", "paths": "0", "lost_events": "true", "full": "true",
@@ -140,6 +136,7 @@ func TestReconciliationDiagnosticsIncludeNativeTitleFailures(t *testing.T) {
 			t.Cleanup(engine.Close)
 			require.NoError(t, engine.SyncPathsContext(t.Context(), paths))
 			require.NoError(t, os.WriteFile(store, []byte("not a database"), 0o600))
+			engine.operationDiagnostics.reportAfter = time.Nanosecond
 			logs := captureOperationLogs(t)
 
 			if tc.name == "scoped" {
@@ -158,11 +155,6 @@ func TestReconciliationDiagnosticsIncludeNativeTitleFailures(t *testing.T) {
 			require.NotEmpty(t, records)
 			id := records[0]["operation"]
 			assert.Equal(t, []map[string]string{
-				{
-					"operation": id, "kind": tc.kind, "agent": "all",
-					"roots": "2", "paths": "0", "lost_events": "false", "full": "false",
-					"state": "started", "phase": "waiting", "elapsed": "duration",
-				},
 				{
 					"operation": id, "kind": tc.kind, "agent": "all",
 					"roots": "2", "paths": "0", "lost_events": "false", "full": "false",
@@ -186,6 +178,7 @@ func TestWatcherDiagnosticsPreservePostSyncError(t *testing.T) {
 		Machine:   "local",
 	})
 	t.Cleanup(engine.Close)
+	engine.operationDiagnostics.reportAfter = time.Nanosecond
 	logs := captureOperationLogs(t)
 	sentinel := errors.New("post-sync work failed")
 	_, err := engine.SyncWatchBatchThenRun(t.Context(), WatchBatch{
@@ -196,11 +189,6 @@ func TestWatcherDiagnosticsPreservePostSyncError(t *testing.T) {
 	require.NotEmpty(t, records)
 	id := records[0]["operation"]
 	assert.Equal(t, []map[string]string{
-		{
-			"operation": id, "kind": "watcher", "agent": "all",
-			"roots": "0", "paths": "1", "lost_events": "false", "full": "false",
-			"state": "started", "phase": "waiting", "elapsed": "duration",
-		},
 		{
 			"operation": id, "kind": "watcher", "agent": "all",
 			"roots": "0", "paths": "1", "lost_events": "false", "full": "false",
@@ -368,6 +356,7 @@ func TestSyncOperationCancellationKeepsExclusiveWorkUnchanged(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			logs := captureOperationLogs(t)
 			engine := &Engine{}
+			engine.operationDiagnostics.reportAfter = time.Nanosecond
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			if tc.canceled {
@@ -395,14 +384,7 @@ func TestSyncOperationCancellationKeepsExclusiveWorkUnchanged(t *testing.T) {
 			if tc.canceled {
 				finished["active_operation"], finished["active_kind"] = "0", "untracked"
 			}
-			assert.Equal(t, []map[string]string{
-				{
-					"operation": id, "kind": "exclusive", "agent": "all",
-					"roots": "0", "paths": "0", "lost_events": "false", "full": "false",
-					"state": "started", "phase": "waiting", "elapsed": "duration",
-				},
-				finished,
-			}, records)
+			assert.Equal(t, []map[string]string{finished}, records)
 		})
 	}
 }
@@ -424,6 +406,7 @@ func TestRecoveryDiagnosticCountFailureDoesNotAbortSync(t *testing.T) {
 		Machine:   "local",
 	})
 	t.Cleanup(engine.Close)
+	engine.operationDiagnostics.reportAfter = time.Nanosecond
 	factory := engine.reconciliationSpoolFactory
 	engine.reconciliationSpoolFactory = func(ctx context.Context, path string) (reconciliationSpoolStore, error) {
 		spool, err := factory(ctx, path)
@@ -438,4 +421,74 @@ func TestRecoveryDiagnosticCountFailureDoesNotAbortSync(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, session)
 	assert.Contains(t, logs.take(), "sources_done=1 sources_total=0 total_known=false updated=1")
+}
+
+func TestSyncOperationQuickOperationsWriteNothing(t *testing.T) {
+	database := openTestDB(t)
+	root := filepath.Join(t.TempDir(), "projects")
+	ids := writeClaudeCorpus(t, root, 1)
+	engine := NewEngine(t.Context(), database, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}},
+		Machine:   "local",
+	})
+	t.Cleanup(engine.Close)
+	logs := captureOperationLogs(t)
+	_, err := engine.SyncWatchBatchThenRun(t.Context(), WatchBatch{
+		Paths: []string{filepath.Join(root, "project", ids[0]+".jsonl")},
+	}, nil, nil)
+	require.NoError(t, err)
+	require.NoError(t, engine.RunExclusiveCtx(t.Context(), func() error { return nil }))
+	session, err := database.GetSession(t.Context(), ids[0])
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	assert.Empty(t, operationLogRecords(t, logs.take()), "routine operations must not log")
+}
+
+func TestSyncOperationSlowOperationReportsOnlyHeartbeatAndFinish(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		logs := captureOperationLogs(t)
+		engine := &Engine{}
+		op := engine.beginSyncOperation(t.Context(), syncOperationScope{kind: "full_sync"})
+		op.acquiredLock()
+		time.Sleep(45 * time.Second)
+		synctest.Wait()
+		op.finish(t.Context(), nil)
+		var states []string
+		for _, record := range operationLogRecords(t, logs.take()) {
+			states = append(states, record["state"])
+		}
+		assert.Equal(t, []string{"heartbeat", "finished"}, states)
+	})
+}
+
+func TestHandoffLiveReportsLiveWorkToItsOwnOperation(t *testing.T) {
+	var engine Engine
+	engine.operationDiagnostics.reportAfter = time.Nanosecond
+	logs := captureOperationLogs(t)
+	pass := engine.beginSyncOperation(t.Context(), syncOperationScope{kind: "full_sync"})
+	engine.syncMu.Lock()
+	pass.acquiredLock()
+	pass.recordStats(SyncStats{Synced: 2})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		live := engine.beginSyncOperation(t.Context(), syncOperationScope{kind: "watcher"})
+		engine.syncMu.LockLive()
+		live.acquiredLock()
+		engine.operationDiagnostics.active.Load().recordStats(SyncStats{Synced: 7})
+		live.finish(t.Context(), nil)
+		engine.syncMu.Unlock()
+	}()
+	require.Eventually(t, engine.syncMu.liveWaiting, 10*time.Second, time.Millisecond)
+	require.True(t, engine.handoffLive(t.Context()))
+	requireReceiveWithin(t, done, 10*time.Second)
+	assert.Same(t, pass, engine.operationDiagnostics.active.Load(), "the pass must own diagnostics again after the handoff")
+	engine.operationDiagnostics.active.Load().recordStats(SyncStats{Synced: 1})
+	pass.finish(t.Context(), nil)
+	engine.syncMu.Unlock()
+	updated := make(map[string]string)
+	for _, record := range operationLogRecords(t, logs.take()) {
+		updated[record["kind"]] = record["updated"]
+	}
+	assert.Equal(t, map[string]string{"watcher": "7", "full_sync": "3"}, updated)
 }

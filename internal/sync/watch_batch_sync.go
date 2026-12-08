@@ -495,6 +495,8 @@ func (e *Engine) applyWatchBatchLocked(
 	ctx = context.WithValue(ctx, recoveryCachePreparationKey{}, preparation)
 	var titleRetry WatchBatch
 	ctx = context.WithValue(ctx, nativeTitleRetryContextKey{}, &titleRetry)
+	// Nil when a pass drains this batch in place during a live handoff, so the
+	// batch never reports into the suspended pass's diagnostics.
 	op := e.operationDiagnostics.active.Load()
 	defer func() {
 		if len(titleRetry.Paths) > 0 {
