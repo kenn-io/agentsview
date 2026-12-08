@@ -126,7 +126,9 @@ describe("PublishModal", () => {
   ])("reports export_run when publishing %o", async (target, format) => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     vi.stubGlobal("navigator", { clipboard: { writeText } });
-    onTestFinished(() => vi.unstubAllGlobals());
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
     reportTelemetry.mockClear();
     if (target) ui.setPublishTarget(target);
     ui.activeModal = "publish";
