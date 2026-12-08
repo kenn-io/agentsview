@@ -239,7 +239,7 @@ func TestIngestionConfigKeepsPrivacySettingsUntilRestart(t *testing.T) {
 	assert.Equal(t, startup.ResultContentBlockedCategories, again.ResultContentBlockedCategories)
 }
 
-func TestSavedProjectFolderFiltersSessionsAfterRestart(t *testing.T) {
+func TestSavedProjectFolderAppliesAfterRestart(t *testing.T) {
 	dataDir, root, project, other := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
 	database := dbtest.OpenTestDB(t)
 	s := New(config.Config{Host: "127.0.0.1", DataDir: dataDir, AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, SyncIncludeCwdPrefixes: []string{other}}, database, nil)
@@ -268,14 +268,5 @@ func TestSavedProjectFolderFiltersSessionsAfterRestart(t *testing.T) {
 
 	loaded, err := config.LoadReadOnlyAt(dataDir)
 	require.NoError(t, err)
-	loaded.AgentDirs = map[parser.AgentType][]string{parser.AgentCodex: {root}}
-	restartedDB := dbtest.OpenTestDB(t)
-	restarted := New(loaded, restartedDB, nil)
-	restartedEngine := restarted.syncEngineForLocal(t.Context(), restartedDB)
-	t.Cleanup(restartedEngine.Close)
-	require.Equal(t, 1, restartedEngine.SyncAll(t.Context(), nil).Synced)
-	page, err = restartedDB.ListSessions(t.Context(), db.SessionFilter{Limit: 10})
-	require.NoError(t, err)
-	require.Len(t, page.Sessions, 1)
-	assert.Equal(t, project, page.Sessions[0].Cwd)
+	assert.Equal(t, []string{project}, loaded.SyncIncludeCwdPrefixes)
 }

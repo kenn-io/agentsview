@@ -55,7 +55,7 @@ beforeEach(async () => {
 });
 
 describe("SettingsStore.load mode handling", () => {
-  it("records read-only mode from the settings response", async () => {
+  it("loads read-only mode and privacy settings from the settings response", async () => {
     settingsService.getApiV1Settings.mockResolvedValue({
       agent_dirs: {},
       archive_content: "usage",

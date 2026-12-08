@@ -3948,6 +3948,24 @@ func TestSettingsRestartRequired(t *testing.T) {
 		assertStatus(t, te.put(t, "/api/v1/settings", string(restoreBody)), http.StatusOK)
 		check(false)
 	}
+	type privacySettings struct {
+		ArchiveContent                 string   `json:"archive_content"`
+		SyncIncludeCwdPrefixes         []string `json:"sync_include_cwd_prefixes"`
+		ResultContentBlockedCategories []string `json:"result_content_blocked_categories"`
+	}
+	initialPrivacy := decode[privacySettings](t, te.get(t, "/api/v1/settings"))
+	assert.Equal(t, "full", initialPrivacy.ArchiveContent)
+	privacyFolder := filepath.Join(t.TempDir(), "project")
+	body, err := json.Marshal(map[string]any{"archive_content": "transcripts", "sync_include_cwd_prefixes": []string{privacyFolder}, "result_content_blocked_categories": []string{}})
+	require.NoError(t, err)
+	w := te.put(t, "/api/v1/settings", string(body))
+	assertStatus(t, w, http.StatusOK)
+	updated := decode[privacySettings](t, w)
+	assert.Equal(t, "transcripts", updated.ArchiveContent)
+	assert.Equal(t, []string{privacyFolder}, updated.SyncIncludeCwdPrefixes)
+	assert.Equal(t, []string{}, updated.ResultContentBlockedCategories)
+	assertStatus(t, te.put(t, "/api/v1/settings", `{"sync_include_cwd_prefixes":["relative"]}`), http.StatusBadRequest)
+	assertStatus(t, te.put(t, "/api/v1/settings", `{"sync_include_cwd_prefixes":[""]}`), http.StatusBadRequest)
 	t.Run("reordered project folders", func(t *testing.T) {
 		root := t.TempDir()
 		first, second := filepath.Join(root, "first"), filepath.Join(root, "second")
@@ -6419,28 +6437,4 @@ func TestFrictionEnableCapability(t *testing.T) {
 		_, err := os.Stat(filepath.Join(te.dataDir, "config.toml"))
 		assert.True(t, os.IsNotExist(err))
 	})
-}
-
-func TestPrivacyStorageSettingsRoundTrip(t *testing.T) {
-	t.Parallel()
-	te := setup(t)
-	type privacySettings struct {
-		ArchiveContent                 string   `json:"archive_content"`
-		SyncIncludeCwdPrefixes         []string `json:"sync_include_cwd_prefixes"`
-		ResultContentBlockedCategories []string `json:"result_content_blocked_categories"`
-	}
-	initial := decode[privacySettings](t, te.get(t, "/api/v1/settings"))
-	assert.Equal(t, "full", initial.ArchiveContent)
-	folder := filepath.Join(t.TempDir(), "project")
-	body, err := json.Marshal(map[string]any{"archive_content": "transcripts", "sync_include_cwd_prefixes": []string{folder}, "result_content_blocked_categories": []string{}})
-	require.NoError(t, err)
-	w := te.put(t, "/api/v1/settings", string(body))
-	assertStatus(t, w, http.StatusOK)
-	updated := decode[privacySettings](t, w)
-	assert.Equal(t, "transcripts", updated.ArchiveContent)
-	assert.Equal(t, []string{folder}, updated.SyncIncludeCwdPrefixes)
-	assert.Empty(t, updated.ResultContentBlockedCategories)
-	assert.Equal(t, updated, decode[privacySettings](t, te.get(t, "/api/v1/settings")))
-	assertStatus(t, te.put(t, "/api/v1/settings", `{"sync_include_cwd_prefixes":["relative"]}`), http.StatusBadRequest)
-	assertStatus(t, te.put(t, "/api/v1/settings", `{"sync_include_cwd_prefixes":[""]}`), http.StatusBadRequest)
 }

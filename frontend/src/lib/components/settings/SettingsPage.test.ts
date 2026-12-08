@@ -118,7 +118,7 @@ describe("SettingsPage", () => {
     }
   });
 
-  it("follows browser navigation between settings panels", async () => {
+  it("follows browser navigation and shows image and cleanup controls", async () => {
     window.history.replaceState(null, "", "/settings?panel=appearance");
     window.dispatchEvent(new PopStateEvent("popstate"));
     settingsService.getApiV1Settings.mockResolvedValue({

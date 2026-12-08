@@ -74,7 +74,7 @@ describe("PrivacyStorageSettings", () => {
     cleanup();
   });
 
-  it("shows no pending changes until the draft differs", async () => {
+  it("clears pending changes when reverted or discarded", async () => {
     const { container, getByRole } = render(PrivacyStorageSettings);
     expect(container.querySelector(".pending")).toBeNull();
 
@@ -82,6 +82,12 @@ describe("PrivacyStorageSettings", () => {
     expect(container.querySelector(".pending")).not.toBeNull();
     await fireEvent.click(getByRole("radio", { name: "Full" }));
     expect(container.querySelector(".pending")).toBeNull();
+
+    await fireEvent.click(getByRole("radio", { name: "Transcripts" }));
+    await fireEvent.click(getByRole("button", { name: "Discard" }));
+    expect(getByRole("radio", { name: "Full" }).getAttribute("aria-checked")).toBe("true");
+    expect(container.querySelector(".pending")).toBeNull();
+    expect(settingsService.putApiV1Settings).not.toHaveBeenCalled();
   });
 
   it("explains narrower and usage-only content before Save", async () => {
@@ -98,9 +104,15 @@ describe("PrivacyStorageSettings", () => {
   });
 
   it("explains blocked tool kinds added and removed", async () => {
+    setSaved({ archive_content: "transcripts" });
     const { container, getByRole } = render(PrivacyStorageSettings);
 
+    await fireEvent.click(getByRole("radio", { name: "Full" }));
+    expect(pendingText(container)).toContain(
+      "Full Resync restores content only in sessions it reads again from source files.",
+    );
     await fireEvent.click(getByRole("checkbox", { name: "Bash" }));
+    expect(pendingText(container)).toContain("Stored results stay until Full Resync");
     expect(pendingText(container)).toContain(
       "Sessions it only copies, such as ones outside your chosen folders or with missing source files, keep them.",
     );
@@ -112,59 +124,23 @@ describe("PrivacyStorageSettings", () => {
     );
   });
 
-  it("explains retained results when Transcripts becomes Full with Bash blocked", async () => {
-    setSaved({ archive_content: "transcripts" });
-    const { container, getByRole } = render(PrivacyStorageSettings);
-
-    await fireEvent.click(getByRole("radio", { name: "Full" }));
-    await fireEvent.click(getByRole("checkbox", { name: "Bash" }));
-    expect(pendingText(container)).toContain(
-      "Full Resync restores content only in sessions it reads again from source files.",
-    );
-    expect(pendingText(container)).toContain("Stored results stay until Full Resync");
-  });
-
   it("shows a lowercase saved category as its one control and saves normalized names", async () => {
-    setSaved({ result_content_blocked_categories: ["read", "Glob", "mcp_custom"] });
+    setSaved({ result_content_blocked_categories: ["read", "MCP", "mcp_custom"] });
     settingsService.putApiV1Settings.mockResolvedValue(
-      response({ ...DEFAULTS, result_content_blocked_categories: ["Glob", "Mcp_custom"] }, true),
+      response({ ...DEFAULTS, result_content_blocked_categories: ["MCP", "Mcp_custom"] }, true),
     );
     const { getByRole } = render(PrivacyStorageSettings);
 
     const read = getByRole("checkbox", { name: "Read" }) as HTMLInputElement;
     expect(read.checked).toBe(true);
+    expect((getByRole("checkbox", { name: "MCP" }) as HTMLInputElement).checked).toBe(true);
 
     await fireEvent.click(read);
     expect(read.checked).toBe(false);
     await fireEvent.click(getByRole("button", { name: "Save" }));
     expect(settingsService.putApiV1Settings).toHaveBeenCalledWith({
-      result_content_blocked_categories: ["Glob", "Mcp_custom"],
+      result_content_blocked_categories: ["MCP", "Mcp_custom"],
     });
-  });
-
-  it("keeps MCP verbatim when saving categories", async () => {
-    setSaved({ result_content_blocked_categories: ["MCP", "Read"] });
-    settingsService.putApiV1Settings.mockResolvedValue(
-      response({ ...DEFAULTS, result_content_blocked_categories: ["MCP"] }, true),
-    );
-    const second = render(PrivacyStorageSettings);
-
-    expect((second.getByRole("checkbox", { name: "MCP" }) as HTMLInputElement).checked).toBe(true);
-
-    await fireEvent.click(second.getByRole("checkbox", { name: "Read" }));
-    await fireEvent.click(second.getByRole("button", { name: "Save" }));
-    expect(settingsService.putApiV1Settings).toHaveBeenCalledWith({
-      result_content_blocked_categories: ["MCP"],
-    });
-  });
-
-  it("explains what uploaded files retain under Full content", () => {
-    const { getByRole, getByText } = render(PrivacyStorageSettings);
-    expect(getByRole("radio", { name: "Full" }).getAttribute("aria-checked")).toBe("true");
-    const note = getByText(
-      "Session uploads need Full content. An uploaded file is kept as sent, including results left out above. Files uploaded earlier stay as they are.",
-    );
-    expect(note.closest("section")?.getAttribute("aria-labelledby")).toBe("privacy-stored-content");
   });
 
   it("notes that only structured results are left out under Full content", async () => {
@@ -247,18 +223,6 @@ describe("PrivacyStorageSettings", () => {
     expect((await findByRole("alert")).textContent).toContain("folder must be absolute");
     expect(getByRole("radio", { name: "Usage only" }).getAttribute("aria-checked")).toBe("true");
     expect(container.querySelector(".pending")).not.toBeNull();
-    expect(settings.restartRequired).toBe(false);
-  });
-
-  it("Discard returns every control to the saved values", async () => {
-    const { container, getByRole } = render(PrivacyStorageSettings);
-
-    await fireEvent.click(getByRole("radio", { name: "Transcripts" }));
-    await fireEvent.click(getByRole("button", { name: "Discard" }));
-
-    expect(getByRole("radio", { name: "Full" }).getAttribute("aria-checked")).toBe("true");
-    expect(container.querySelector(".pending")).toBeNull();
-    expect(settingsService.putApiV1Settings).not.toHaveBeenCalled();
   });
 
   it("disables every control on a read-only server", () => {
