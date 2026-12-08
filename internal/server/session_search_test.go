@@ -208,6 +208,11 @@ func TestContentSearchLogsOneLinePerRequest(t *testing.T) {
 			want:  []string{"mode=n/a", "status=error"},
 		},
 		{
+			name:  "empty pattern with mode",
+			query: "pattern=&mode=regex",
+			want:  []string{"mode=regex", "status=error"},
+		},
+		{
 			name:  "concepts without intent",
 			query: "concepts=secretneedle&concepts=secretother",
 			want:  []string{"mode=semantic", "status=error"},
@@ -221,7 +226,7 @@ func TestContentSearchLogsOneLinePerRequest(t *testing.T) {
 			name:   "hybrid keyword fallback",
 			query:  "pattern=secretneedle&mode=hybrid&allow_keyword_fallback=true",
 			intent: true,
-			want:   []string{"mode=hybrid_keyword", "status=ok"},
+			want:   []string{"mode=hybrid ", "status=ok"},
 		},
 	}
 	for _, tt := range tests {
@@ -246,6 +251,7 @@ func TestContentSearchLogsOneLinePerRequest(t *testing.T) {
 			for _, want := range tt.want {
 				assert.Contains(t, got[0], want)
 			}
+			assert.Contains(t, got[0], "elapsed=")
 			assert.NotContains(t, got[0], "secret")
 		})
 	}

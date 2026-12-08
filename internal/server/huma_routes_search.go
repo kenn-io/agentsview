@@ -230,7 +230,6 @@ func (s *Server) humaSearchContent(
 		}
 		return nil, apiError(http.StatusInternalServerError, err.Error())
 	}
-	logMode = cmp.Or(res.EffectiveMode, logMode)
 	if res.Matches == nil {
 		res.Matches = []db.ContentMatch{}
 	}
