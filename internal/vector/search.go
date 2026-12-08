@@ -118,7 +118,8 @@ func (ix *Index) SearchPage(
 
 // PrepareSearch pins the active generation and encodes once for candidate expansion.
 // Its returned page is for one request and must not be called concurrently.
-// keepWindow retains the first candidate window across index writes.
+// keepWindow retains the first candidate window across index writes. Documents
+// whose revisions change are dropped from this request and eligible on the next.
 func (ix *Index) PrepareSearch(
 	ctx context.Context, enc kitvec.EncodeFunc, query string, keepWindow bool,
 ) (func(context.Context, int) ([]Hit, bool, error), error) {
@@ -173,9 +174,6 @@ type prefixWindow struct {
 }
 
 func (w *prefixWindow) prefix(ctx context.Context, limit int) ([]kitvec.Hit[string], bool) {
-	if w.keep && w.built {
-		return w.window.Prefix(limit)
-	}
 	var version int64
 	if !w.keep && w.ix.changeDB.QueryRowContext(ctx, "PRAGMA data_version").Scan(&version) != nil {
 		return nil, false

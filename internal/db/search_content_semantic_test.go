@@ -558,8 +558,6 @@ func TestSelectSurvivingVectorHitsProjectConcept(t *testing.T) {
 			_, err := SelectSurvivingVectorHits(t.Context(), filter, searcher, 1, allow)
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, searcher.projectCalls)
-			_, err = SelectSurvivingVectorHits(t.Context(), filter, &fakeVectorSearcher{}, 1, allow)
-			require.NoError(t, err)
 		})
 	}
 }

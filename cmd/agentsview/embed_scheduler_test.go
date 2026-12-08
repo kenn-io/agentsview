@@ -964,6 +964,57 @@ func TestSearcherAdapterVersionMismatchedIndexReturnsSemanticUnavailable(t *test
 		"the error must tell the user to rebuild the index")
 }
 
+func TestSearcherAdapterProjectConceptKeepsWindowAcrossWrites(t *testing.T) {
+	ctx := t.Context()
+	cfg := enabledVectorConfig(t)
+	ix, err := vector.Open(ctx, cfg.Vector.ResolvedDBPath(cfg.DataDir), false, cfg.Vector.Embeddings.MaxInputChars)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, ix.Close()) })
+	gen := kitvec.Generation{Model: "fake-model", Dimensions: 4}
+	enc := func(_ context.Context, texts []string) ([][]float32, error) {
+		out := make([][]float32, len(texts))
+		for i, text := range texts {
+			switch text {
+			case "first":
+				out[i] = []float32{1, 0.2, 0, 0}
+			case "second":
+				out[i] = []float32{1, 0.5, 0, 0}
+			default:
+				out[i] = []float32{1, 0, 0, 0}
+			}
+		}
+		return out, nil
+	}
+	source := fakePushUnitSource{units: []db.EmbeddableUnit{
+		{SessionID: "first", Kind: "user", SourceUUID: "u1", Content: "first"},
+		{SessionID: "second", Kind: "user", SourceUUID: "u2", Content: "second"},
+	}}
+	_, err = ix.Build(ctx, source, enc, gen, vector.BuildOptions{})
+	require.NoError(t, err)
+	adapter := newSearcherAdapter(ix, enc, generationSpace(gen))
+	search, _, err := adapter.PrepareProjectConceptSearch(ctx, "query")
+	require.NoError(t, err)
+	first, _, err := search(ctx, 1)
+	require.NoError(t, err)
+	require.Len(t, first, 1)
+	assert.Equal(t, "first", first[0].SessionID)
+
+	source.units = append(source.units, db.EmbeddableUnit{SessionID: "new", Kind: "user", SourceUUID: "u3", Content: "best"})
+	_, err = ix.Build(ctx, source, enc, gen, vector.BuildOptions{})
+	require.NoError(t, err)
+	kept, _, err := search(ctx, 2)
+	require.NoError(t, err)
+	require.Len(t, kept, 2)
+	assert.Equal(t, "first", kept[0].SessionID)
+	assert.Equal(t, "second", kept[1].SessionID)
+	fresh, _, err := adapter.PrepareProjectConceptSearch(ctx, "query")
+	require.NoError(t, err)
+	hits, _, err := fresh(ctx, 1)
+	require.NoError(t, err)
+	require.Len(t, hits, 1)
+	assert.Equal(t, "new", hits[0].SessionID)
+}
+
 func TestSearcherAdapterActivityCandidateExpansion(t *testing.T) {
 	cfg := enabledVectorConfig(t)
 	ix, err := vector.Open(t.Context(), cfg.Vector.ResolvedDBPath(cfg.DataDir), false, cfg.Vector.Embeddings.MaxInputChars)
