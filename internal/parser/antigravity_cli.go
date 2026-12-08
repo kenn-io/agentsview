@@ -11,6 +11,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	stdpath "path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -142,14 +143,11 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 	if os.IsNotExist(brainTranscriptErr) {
 		brainTranscriptErr = nil
 	}
-	historyMsgs := collectAntigravityHistoryMessages(
-		filepath.Join(root, "history.jsonl"), id,
+	historyPath := filepath.Join(root, "history.jsonl")
+	historyMsgs, untaggedNudges := collectAntigravityHistoryMessages(
+		historyPath, id,
 	)
-	historyPrompts := make(map[string]struct{}, len(historyMsgs))
-	for _, msg := range historyMsgs {
-		// SQLite decoding trims outer whitespace before normalization.
-		historyPrompts[strings.TrimSpace(msg.Content)] = struct{}{}
-	}
+	userHistory := newAntigravityCLIUserHistory(historyMsgs, untaggedNudges)
 
 	var dbResult antigravityStepLoadResult
 	var dbErr error
@@ -164,7 +162,7 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 			dbResult = fillAntigravityDBStepsFromBrain(dbResult, brainTranscriptEntries)
 		}
 		for i := range dbResult.messages {
-			normalizeAntigravityCLIUserMessage(&dbResult.messages[i], historyPrompts)
+			normalizeAntigravityCLIUserMessage(&dbResult.messages[i], userHistory)
 		}
 	}
 	brainTranscriptSteps := renderAntigravityBrainTranscriptSteps(
@@ -173,7 +171,7 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 	brainTranscriptMsgs := make([]ParsedMessage, len(brainTranscriptSteps))
 	for i := range brainTranscriptSteps {
 		msg := &brainTranscriptSteps[i].msg
-		normalizeAntigravityCLIUserMessage(msg, historyPrompts)
+		normalizeAntigravityCLIUserMessage(msg, userHistory)
 		brainTranscriptMsgs[i] = *msg
 	}
 	brainTranscriptOK := hasDisplayableAntigravityCLITrajectoryMessage(
@@ -202,7 +200,7 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 			sidecarPath, dbResult.executors,
 		)
 		for i := range tRes.messages {
-			normalizeAntigravityCLIUserMessage(&tRes.messages[i], historyPrompts)
+			normalizeAntigravityCLIUserMessage(&tRes.messages[i], userHistory)
 		}
 		if tErr == nil {
 			parentCascadeID = tRes.parentCascadeID
@@ -282,7 +280,7 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 			sidecarPath, nil,
 		); err == nil {
 			for i := range tRes.messages {
-				normalizeAntigravityCLIUserMessage(&tRes.messages[i], historyPrompts)
+				normalizeAntigravityCLIUserMessage(&tRes.messages[i], userHistory)
 			}
 			parentCascadeID = tRes.parentCascadeID
 			// Usage events flow whenever the sidecar parses, even when
@@ -362,7 +360,7 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 		usageEvents, usageEventStepIdx, usageEventStepCandidates, stepMsgIdx, oldToNew,
 	)
 
-	historyPath := filepath.Join(root, "history.jsonl")
+	sessionWorkspace := cwd
 	if cwd == "" {
 		workspace := buildAntigravityCLIProjectMap(root)[id]
 		if workspace == "" {
@@ -370,10 +368,16 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 				historyPath, messages, info.ModTime(),
 			)
 		}
+		sessionWorkspace = workspace
 		cwd = normalizeAntigravityCLIWorkspace(workspace)
 		if project == "" {
 			project = workspace
 		}
+	}
+	if len(userHistory.untaggedNudges) > 0 {
+		demoteUnauthoredAntigravityCLINudges(
+			messages, userHistory, sessionWorkspace,
+		)
 	}
 	if project == "" {
 		project = cwd
@@ -810,14 +814,93 @@ func normalizedAntigravityPrompt(s string) string {
 	return strings.Join(strings.Fields(s), " ")
 }
 
-func normalizeAntigravityCLIUserMessage(msg *ParsedMessage, history map[string]struct{}) {
+// antigravityCLINoToolCallNudge is the user step agy's headless runner injects
+// when the model answers without calling a tool. It is stored like a typed
+// prompt (step_type 14), but no person wrote it.
+const (
+	antigravityCLINoToolCallNudge    = "You did not call any tools. You should continue calling tools until you've completed your task. If you have completed your task call the finish tool."
+	antigravityHistoryFallbackWindow = 60 * time.Second
+)
+
+type antigravityUntaggedNudgeRow struct {
+	timestamp time.Time
+	workspace string
+}
+
+type antigravityCLIUserHistory struct {
+	exactPrompts      map[string]struct{}
+	normalizedPrompts map[string]struct{}
+	untaggedNudges    []antigravityUntaggedNudgeRow
+}
+
+func newAntigravityCLIUserHistory(
+	historyMsgs []ParsedMessage, untaggedNudges []antigravityUntaggedNudgeRow,
+) *antigravityCLIUserHistory {
+	exact := make(map[string]struct{}, len(historyMsgs))
+	normalized := make(map[string]struct{}, len(historyMsgs))
+	for _, msg := range historyMsgs {
+		// SQLite decoding trims outer whitespace before normalization.
+		exact[strings.TrimSpace(msg.Content)] = struct{}{}
+		if norm := normalizedAntigravityPrompt(msg.Content); norm != "" {
+			normalized[norm] = struct{}{}
+		}
+	}
+	return &antigravityCLIUserHistory{
+		exactPrompts:      exact,
+		normalizedPrompts: normalized,
+		untaggedNudges:    untaggedNudges,
+	}
+}
+
+func (h *antigravityCLIUserHistory) hasExactPrompt(s string) bool {
+	if h == nil {
+		return false
+	}
+	_, ok := h.exactPrompts[strings.TrimSpace(s)]
+	return ok
+}
+
+func (h *antigravityCLIUserHistory) hasNormalizedPrompt(s string) bool {
+	if h == nil {
+		return false
+	}
+	_, ok := h.normalizedPrompts[normalizedAntigravityPrompt(s)]
+	return ok
+}
+
+func (h *antigravityCLIUserHistory) hasUntaggedNudgeNear(ts time.Time) bool {
+	if h == nil || ts.IsZero() {
+		return false
+	}
+	for _, row := range h.untaggedNudges {
+		diff := row.timestamp.Sub(ts)
+		if diff < 0 {
+			diff = -diff
+		}
+		if diff <= antigravityHistoryFallbackWindow {
+			return true
+		}
+	}
+	return false
+}
+
+func normalizeAntigravityCLIUserMessage(msg *ParsedMessage, history *antigravityCLIUserHistory) {
 	if msg.Role != RoleUser || msg.IsSystem {
 		return
 	}
-	if _, authored := history[strings.TrimSpace(msg.Content)]; authored {
+	if history.hasExactPrompt(msg.Content) {
 		return
 	}
 	extracted := extractAntigravityCLIUserRequest(msg.Content)
+	if normalizedAntigravityPrompt(extracted) == antigravityCLINoToolCallNudge {
+		if !history.hasNormalizedPrompt(extracted) && !history.hasUntaggedNudgeNear(msg.Timestamp) {
+			msg.Content = extracted
+			msg.ContentLength = len(msg.Content)
+			msg.IsSystem = true
+			msg.DialogueText = nil
+			return
+		}
+	}
 	if extracted == msg.Content {
 		return
 	}
@@ -826,6 +909,123 @@ func normalizeAntigravityCLIUserMessage(msg *ParsedMessage, history map[string]s
 	if msg.DialogueText != nil {
 		msg.DialogueText = antigravityDialogueText(msg.Content)
 	}
+}
+
+// demoteUnauthoredAntigravityCLINudges resolves candidate runner nudges that
+// were deferred until the session workspace was known (for legacy CLI 1.4.7
+// history.jsonl rows without conversationId). Each untagged history row in the
+// same workspace can preserve at most one nudge turn within the fallback
+// timestamp window, matched closest-pair first.
+func demoteUnauthoredAntigravityCLINudges(
+	messages []ParsedMessage,
+	history *antigravityCLIUserHistory,
+	sessionWorkspace string,
+) {
+	if len(messages) == 0 {
+		return
+	}
+	type nudgeCandidate struct {
+		idx int
+		ts  time.Time
+	}
+	var candidates []nudgeCandidate
+	for i := range messages {
+		msg := &messages[i]
+		if !isAntigravityUserTurn(*msg) {
+			continue
+		}
+		if normalizedAntigravityPrompt(msg.Content) != antigravityCLINoToolCallNudge {
+			continue
+		}
+		if history.hasNormalizedPrompt(msg.Content) {
+			continue
+		}
+		candidates = append(candidates, nudgeCandidate{idx: i, ts: msg.Timestamp})
+	}
+	if len(candidates) == 0 {
+		return
+	}
+
+	type nudgeMatch struct {
+		candPos int
+		rowIdx  int
+		diff    time.Duration
+	}
+	var pairs []nudgeMatch
+	for candPos, cand := range candidates {
+		if cand.ts.IsZero() {
+			continue
+		}
+		for rowIdx, row := range history.untaggedNudges {
+			if !sameAntigravityWorkspace(row.workspace, sessionWorkspace) {
+				continue
+			}
+			diff := row.timestamp.Sub(cand.ts)
+			if diff < 0 {
+				diff = -diff
+			}
+			if diff <= antigravityHistoryFallbackWindow {
+				pairs = append(pairs, nudgeMatch{
+					candPos: candPos,
+					rowIdx:  rowIdx,
+					diff:    diff,
+				})
+			}
+		}
+	}
+	sort.Slice(pairs, func(i, j int) bool {
+		if pairs[i].diff != pairs[j].diff {
+			return pairs[i].diff < pairs[j].diff
+		}
+		if pairs[i].candPos != pairs[j].candPos {
+			return pairs[i].candPos < pairs[j].candPos
+		}
+		return pairs[i].rowIdx < pairs[j].rowIdx
+	})
+
+	matchedCand := make([]bool, len(candidates))
+	usedRow := make([]bool, len(history.untaggedNudges))
+	for _, pair := range pairs {
+		if matchedCand[pair.candPos] || usedRow[pair.rowIdx] {
+			continue
+		}
+		matchedCand[pair.candPos] = true
+		usedRow[pair.rowIdx] = true
+	}
+	for candPos, cand := range candidates {
+		if matchedCand[candPos] {
+			continue
+		}
+		messages[cand.idx].IsSystem = true
+		messages[cand.idx].DialogueText = nil
+	}
+}
+
+func sameAntigravityWorkspace(a, b string) bool {
+	a = strings.TrimSpace(a)
+	b = strings.TrimSpace(b)
+	if a == "" || b == "" {
+		return false
+	}
+	if ca, cb := canonicalAntigravityWorkspace(a), canonicalAntigravityWorkspace(b); ca != "" && cb != "" {
+		return ca == cb
+	}
+	return a == b
+}
+
+func canonicalAntigravityWorkspace(workspace string) string {
+	workspace = normalizeAntigravityCLIWorkspace(workspace)
+	if workspace == "" {
+		return ""
+	}
+	if strings.HasPrefix(workspace, `\\`) {
+		return `\\` + strings.TrimPrefix(stdpath.Clean("/"+strings.ReplaceAll(workspace[2:], `\`, "/")), "/")
+	}
+	cleaned := stdpath.Clean(strings.ReplaceAll(workspace, `\`, "/"))
+	if len(cleaned) >= 2 && cleaned[1] == ':' {
+		cleaned = strings.ToLower(cleaned[:1]) + cleaned[1:]
+	}
+	return cleaned
 }
 
 var antigravityCLIUserRequestRegex = regexp.MustCompile(
@@ -1015,7 +1215,7 @@ func inferAntigravityProjectFromHistoryFallback(
 		if diff < 0 {
 			diff = -diff
 		}
-		if diff > 60*time.Second {
+		if diff > antigravityHistoryFallbackWindow {
 			continue
 		}
 
@@ -1039,17 +1239,21 @@ func inferAntigravityProjectFromHistoryFallback(
 	return ""
 }
 
-// collectAntigravityHistoryMessages returns one user ParsedMessage
-// per history.jsonl row matching the conversationId.
+// collectAntigravityHistoryMessages returns one user ParsedMessage per
+// history.jsonl row matching the conversationId, plus any untagged rows
+// (omitting conversationId, as in CLI 1.4.7) whose text matches the runner
+// no-tool-call nudge so typed reminders can be matched by workspace and
+// timestamp once the session workspace is known.
 func collectAntigravityHistoryMessages(
 	path, id string,
-) []ParsedMessage {
+) ([]ParsedMessage, []antigravityUntaggedNudgeRow) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	defer f.Close()
 	var out []ParsedMessage
+	var untaggedNudges []antigravityUntaggedNudgeRow
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
 	for sc.Scan() {
@@ -1057,24 +1261,31 @@ func collectAntigravityHistoryMessages(
 		if len(line) == 0 {
 			continue
 		}
-		cid := gjson.GetBytes(line, "conversationId").Str
-		if cid != id {
-			continue
-		}
 		display := gjson.GetBytes(line, "display").Str
 		if display == "" {
 			continue
 		}
+		cid := gjson.GetBytes(line, "conversationId").Str
 		tsMS := gjson.GetBytes(line, "timestamp").Int()
-		out = append(out, ParsedMessage{
-			Role:          RoleUser,
-			Content:       display,
-			DialogueText:  antigravityDialogueText(display),
-			ContentLength: len(display),
-			Timestamp:     time.UnixMilli(tsMS),
-		})
+		if cid == id {
+			out = append(out, ParsedMessage{
+				Role:          RoleUser,
+				Content:       display,
+				DialogueText:  antigravityDialogueText(display),
+				ContentLength: len(display),
+				Timestamp:     time.UnixMilli(tsMS),
+			})
+			continue
+		}
+		if cid == "" && tsMS != 0 &&
+			normalizedAntigravityPrompt(display) == antigravityCLINoToolCallNudge {
+			untaggedNudges = append(untaggedNudges, antigravityUntaggedNudgeRow{
+				timestamp: time.UnixMilli(tsMS),
+				workspace: strings.TrimSpace(gjson.GetBytes(line, "workspace").Str),
+			})
+		}
 	}
-	return out
+	return out, untaggedNudges
 }
 
 // collectAntigravityBrainMessages reads brain/<id>/*.md plus
