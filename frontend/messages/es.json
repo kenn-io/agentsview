@@ -173,6 +173,7 @@
   "command_palette_semantic_copy_config": "Copiar el fragmento de configuración",
   "command_palette_semantic_copy_command": "Copiar el comando",
   "command_palette_semantic_copied": "¡Copiado!",
+  "command_palette_semantic_copy_failed": "No se pudo copiar. Selecciona el comando y cópialo.",
   "command_palette_semantic_disabled_title": "La búsqueda semántica está desactivada",
   "command_palette_semantic_ready_title": "El índice semántico aún no se ha construido",
   "command_palette_semantic_ready_intro": "La búsqueda semántica está configurada, pero el índice de embeddings aún no se ha construido para este archivo.",

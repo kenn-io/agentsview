@@ -1,13 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { flushSync, mount, unmount } from "svelte";
+import { fireEvent, screen } from "@testing-library/svelte";
 import { EmbeddingsService } from "../../api/generated/index.js";
 import type { VectorBuildStatus } from "../../api/generated/index.js";
 import { ApiError } from "../../api/runtime.js";
-
-const { mockCopyToClipboard } = vi.hoisted(() => ({
-  mockCopyToClipboard: vi.fn(),
-}));
 
 vi.mock("../../api/runtime.js", async (importOriginal) => {
   const orig = await importOriginal<typeof import("../../api/runtime.js")>();
@@ -27,10 +24,6 @@ vi.mock("../../api/generated/index.js", async (importOriginal) => {
     },
   };
 });
-
-vi.mock("../../utils/clipboard.js", () => ({
-  copyToClipboard: mockCopyToClipboard,
-}));
 
 // @ts-ignore
 import SemanticSetupHelp from "./SemanticSetupHelp.svelte";
@@ -106,6 +99,8 @@ function completedResult(): VectorBuildStatus["last_result"] {
 }
 
 describe("SemanticSetupHelp", () => {
+  const writeText = vi.fn();
+
   beforeEach(() => {
     vi.useFakeTimers();
     // The one-auto-retry-per-build ledger is module-level, so isolate it.
@@ -113,8 +108,9 @@ describe("SemanticSetupHelp", () => {
     embeddingsService.getApiV1EmbeddingsStatus.mockReset();
     embeddingsService.postApiV1EmbeddingsBuild.mockReset();
     embeddingsService.postApiV1EmbeddingsSetup.mockReset();
-    mockCopyToClipboard.mockReset();
-    mockCopyToClipboard.mockResolvedValue(true);
+    writeText.mockReset();
+    writeText.mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
   });
 
   afterEach(() => {
@@ -182,16 +178,43 @@ describe("SemanticSetupHelp", () => {
       "https://agentsview.io/docs/semantic-search/#named-embeddings-servers",
     );
 
-    const copyButtons = document.body.querySelectorAll("button.kit-copy-btn");
-    expect(copyButtons.length).toBe(2);
-    (copyButtons[0] as HTMLButtonElement).click();
+    const configCopy = screen.getByRole("button", { name: "Copy config snippet" });
+    configCopy.click();
     await settle();
-    expect(mockCopyToClipboard).toHaveBeenCalledWith("[vector]\nenabled = true");
-    (copyButtons[1] as HTMLButtonElement).click();
+    expect(writeText).toHaveBeenCalledWith("[vector]\nenabled = true");
+    const commandCopy = screen.getByRole("button", { name: "Copy command" });
+    await fireEvent.keyDown(commandCopy, { key: "Enter" });
     await settle();
-    expect(mockCopyToClipboard).toHaveBeenCalledWith("agentsview index embeddings build");
+    expect(writeText).toHaveBeenCalledWith("agentsview index embeddings build");
 
     unmount(component);
+  });
+
+  it("reports a failed command copy without claiming success", async () => {
+    embeddingsService.getApiV1EmbeddingsStatus.mockRejectedValue(
+      new ApiError(501, "embeddings manager not available"),
+    );
+    writeText.mockRejectedValue(new Error("Clipboard unavailable"));
+    const originalExecCommand = Object.getOwnPropertyDescriptor(document, "execCommand");
+    Object.defineProperty(document, "execCommand", {
+      configurable: true,
+      value: vi.fn(() => false),
+    });
+    const { component } = mountHelp();
+    try {
+      await settle();
+      screen.getByRole("button", { name: "Copy command" }).click();
+      await settle();
+      expect(writeText).toHaveBeenCalledWith("agentsview index embeddings build");
+      expect(screen.getByRole("status").textContent).toBe(
+        "Couldn't copy. Select the command and copy it.",
+      );
+      expect(screen.queryByRole("button", { name: "Copied" })).toBeNull();
+    } finally {
+      unmount(component);
+      if (originalExecCommand) Object.defineProperty(document, "execCommand", originalExecCommand);
+      else Reflect.deleteProperty(document, "execCommand");
+    }
   });
 
   it("refreshes setup after turning on the built-in server", async () => {

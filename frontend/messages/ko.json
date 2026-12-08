@@ -168,6 +168,7 @@
   "command_palette_semantic_copy_config": "설정 스니펫 복사",
   "command_palette_semantic_copy_command": "명령어 복사",
   "command_palette_semantic_copied": "복사됨!",
+  "command_palette_semantic_copy_failed": "복사하지 못했습니다. 명령을 선택하여 복사하세요.",
   "command_palette_semantic_disabled_title": "시맨틱 검색이 비활성화되어 있습니다",
   "command_palette_semantic_ready_title": "시맨틱 인덱스가 아직 빌드되지 않았습니다",
   "command_palette_semantic_ready_intro": "시맨틱 검색은 설정되어 있지만, 이 아카이브의 임베딩 인덱스가 아직 빌드되지 않았습니다.",

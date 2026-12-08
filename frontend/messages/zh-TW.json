@@ -168,6 +168,7 @@
   "command_palette_semantic_copy_config": "複製設定片段",
   "command_palette_semantic_copy_command": "複製指令",
   "command_palette_semantic_copied": "已複製！",
+  "command_palette_semantic_copy_failed": "無法複製。請選取命令並複製。",
   "command_palette_semantic_disabled_title": "語意搜尋已停用",
   "command_palette_semantic_ready_title": "語意索引尚未建置",
   "command_palette_semantic_ready_intro": "語意搜尋已設定完成，但尚未為此封存建置嵌入索引。",
