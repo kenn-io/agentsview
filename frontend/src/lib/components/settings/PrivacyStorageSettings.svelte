@@ -108,14 +108,6 @@
   const busy = $derived(settings.saving || settings.readOnly);
   const toolResultsStored = $derived(shown.content === "full");
 
-  // Saved values outside the known categories, such as an MCP tool's own
-  // category, stay listed so they can be unchecked.
-  const extraCategories = $derived(
-    [...new Set([...saved.blocked, ...shown.blocked])]
-      .filter((value) => !CATEGORIES.some((c) => c.value === value))
-      .map((value) => ({ value, label: value })),
-  );
-
   const notes = $derived.by(() => {
     if (!draft) return [];
     const out: string[] = [];
@@ -215,7 +207,7 @@
       <span class="setting-label" id="privacy-blocked-label">{m.settings_privacy_blocked_label()}</span>
       <div class="control-stack">
         <div class="category-grid" role="group" aria-labelledby="privacy-blocked-label">
-          {#each [...CATEGORIES, ...extraCategories] as category (category.value)}
+          {#each CATEGORIES as category (category.value)}
             <Checkbox
               class={category.value === "Tool" || category.value === "Other" ? "category-wide" : undefined}
               label={category.label}

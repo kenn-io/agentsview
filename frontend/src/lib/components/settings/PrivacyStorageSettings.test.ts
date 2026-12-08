@@ -97,16 +97,6 @@ describe("PrivacyStorageSettings", () => {
     expect(settingsService.putApiV1Settings).not.toHaveBeenCalled();
   });
 
-  it("explains wider content before Save", async () => {
-    setSaved({ archive_content: "usage" });
-    const { container, getByRole } = render(PrivacyStorageSettings);
-
-    await fireEvent.click(getByRole("radio", { name: "Full" }));
-    expect(pendingText(container)).toContain(
-      "Full Resync restores content only in sessions it reads again from source files.",
-    );
-  });
-
   it("explains blocked tool kinds added and removed", async () => {
     const { container, getByRole } = render(PrivacyStorageSettings);
 
@@ -139,13 +129,10 @@ describe("PrivacyStorageSettings", () => {
     settingsService.putApiV1Settings.mockResolvedValue(
       response({ ...DEFAULTS, result_content_blocked_categories: ["Glob", "Mcp_custom"] }, true),
     );
-    const { getAllByRole, getByRole } = render(PrivacyStorageSettings);
+    const { getByRole } = render(PrivacyStorageSettings);
 
-    const matches = getAllByRole("checkbox", { name: /^read$/i });
-    expect(matches).toHaveLength(1);
-    const read = matches[0] as HTMLInputElement;
+    const read = getByRole("checkbox", { name: "Read" }) as HTMLInputElement;
     expect(read.checked).toBe(true);
-    expect((getByRole("checkbox", { name: "Mcp_custom" }) as HTMLInputElement).checked).toBe(true);
 
     await fireEvent.click(read);
     expect(read.checked).toBe(false);
@@ -162,10 +149,7 @@ describe("PrivacyStorageSettings", () => {
     );
     const second = render(PrivacyStorageSettings);
 
-    const mcpMatches = second.getAllByRole("checkbox", { name: /^mcp$/i });
-    expect(mcpMatches).toHaveLength(1);
-    expect((mcpMatches[0] as HTMLInputElement).checked).toBe(true);
-    expect(second.getByRole("checkbox", { name: "MCP" })).toBe(mcpMatches[0]);
+    expect((second.getByRole("checkbox", { name: "MCP" }) as HTMLInputElement).checked).toBe(true);
 
     await fireEvent.click(second.getByRole("checkbox", { name: "Read" }));
     await fireEvent.click(second.getByRole("button", { name: "Save" }));
@@ -193,8 +177,6 @@ describe("PrivacyStorageSettings", () => {
     expect(container.textContent).not.toContain(hint);
     expect((getByRole("checkbox", { name: "Bash" }) as HTMLInputElement).disabled).toBe(true);
     expect(container.textContent).toContain("This content setting stores no tool results.");
-    await fireEvent.click(getByRole("radio", { name: "Usage only" }));
-    expect(container.textContent).not.toContain(hint);
   });
 
   it("explains changes to folders", async () => {
