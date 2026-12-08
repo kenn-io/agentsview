@@ -90,8 +90,7 @@ func decodeArtifactRepositoryTouches(raw string) ([]export.ProjectReference, err
 }
 
 func (db *DB) RepositoryTouchScope(ctx context.Context) (export.IdentityScope, error) {
-	id, salt, err := reportingArchiveScope(ctx, db.getReader())
-	return export.IdentityScope{ArchiveID: id, ArchiveSalt: salt}, err
+	return loadExportArchiveScope(ctx, db.getReader())
 }
 
 // LoadCodexForkRepositoryTouches restores evidence only for retained fork history.
@@ -406,12 +405,12 @@ func copyUsageRepositoryTouchRows(ctx context.Context, tx *sql.Tx) error {
 	if len(calls) == 0 {
 		return removeUsageRebuildTouches(ctx, tx)
 	}
-	_, salt, err := reportingArchiveScope(ctx, tx)
+	scope, err := loadExportArchiveScope(ctx, tx)
 	if err != nil {
 		return err
 	}
 	for _, call := range calls {
-		if err := restoreUsageTouchCandidates(ctx, tx, salt, call); err != nil {
+		if err := restoreUsageTouchCandidates(ctx, tx, scope.ArchiveSalt, call); err != nil {
 			return err
 		}
 	}
@@ -584,10 +583,11 @@ func copyUsageTouchesToFullRows(ctx context.Context, tx *sql.Tx) error {
 	if err != nil {
 		return err
 	}
-	_, salt, err := reportingArchiveScope(ctx, tx)
+	scope, err := loadExportArchiveScope(ctx, tx)
 	if err != nil {
 		return err
 	}
+	salt := scope.ArchiveSalt
 	type key struct {
 		session, id, role string
 		index             int

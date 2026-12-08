@@ -249,7 +249,7 @@ func perHourPairingReportingHoursFromSource(
 	resolver := export.NewPricingResolver(source.pricing)
 	sessionUsageCandidates := source.usageCandidates
 	sessionUsage, _, err := materializeActivityReportUsageCandidates(
-		sessionUsageCandidates, nil, nil, nil, resolver,
+		sessionUsageCandidates, nil, nil, nil, resolver, nil, false,
 	)
 	if err != nil {
 		return nil, err

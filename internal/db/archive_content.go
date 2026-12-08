@@ -809,12 +809,12 @@ func prepareCopiedUsageTouches(ctx context.Context, tx *sql.Tx, inCopied string)
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil || len(calls) == 0 {
 		return err
 	}
-	_, salt, err := reportingArchiveScope(ctx, tx)
+	scope, err := loadExportArchiveScope(ctx, tx)
 	if err != nil {
 		return err
 	}
 	for _, call := range calls {
-		key := nilIfEmpty(usageRepositoryTouchKey(call.callID, call.sessionID, salt))
+		key := nilIfEmpty(usageRepositoryTouchKey(call.callID, call.sessionID, scope.ArchiveSalt))
 		if IsReadOnlyRepositoryTouchCall(call.category, call.toolName) {
 			refs, err := decodeRepositoryTouches(call.raw)
 			if err != nil {

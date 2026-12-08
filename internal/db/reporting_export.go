@@ -55,38 +55,40 @@ type resolvedReportingDate struct {
 	complete  bool
 }
 
-// ExportReportingDay builds an hourly reporting document from one read
-// transaction. Only closed UTC hours are included for the current date.
-func (db *DB) ExportReportingDay(
-	ctx context.Context, opts ReportingExportOptions,
-) (export.ReportingDay, error) {
-	schemaVersion := opts.SchemaVersion
+func validateReportingExportParams(
+	schemaVersion int, byMachine bool, projectKeys []string, bucketSpec string,
+) (int, time.Duration, error) {
 	if schemaVersion == 0 {
 		schemaVersion = export.ReportingSchemaVersion
 	}
 	if !export.IsSupportedReportingSchemaVersion(schemaVersion) {
-		return export.ReportingDay{}, fmt.Errorf(
-			"unsupported reporting schema version %d", schemaVersion,
-		)
+		return 0, 0, fmt.Errorf("unsupported reporting schema version %d", schemaVersion)
 	}
-	if export.IsAccountReportingSchema(schemaVersion) && !opts.ByMachine {
-		return export.ReportingDay{}, fmt.Errorf("reporting schema %d requires --by-machine", schemaVersion)
+	if export.IsAccountReportingSchema(schemaVersion) && !byMachine {
+		return 0, 0, fmt.Errorf("reporting schema %d requires --by-machine", schemaVersion)
 	}
-	if err := export.ValidateReportingProjectScope(schemaVersion, opts.ProjectKeys); err != nil {
-		return export.ReportingDay{}, err
+	if err := export.ValidateReportingProjectScope(schemaVersion, projectKeys); err != nil {
+		return 0, 0, err
 	}
-	bucket, err := export.ParseReportingBucket(schemaVersion, opts.Bucket)
+	bucket, err := export.ParseReportingBucket(schemaVersion, bucketSpec)
 	if err != nil {
-		return export.ReportingDay{}, err
+		return 0, 0, err
 	}
-	date, _, hourCount, complete, err := resolveReportingExportRange(opts)
-	if err != nil {
-		return export.ReportingDay{}, err
-	}
+	return schemaVersion, bucket, nil
+}
 
+func (db *DB) loadReportingExportSnapshot(
+	ctx context.Context,
+	start, end time.Time,
+	schemaVersion int,
+	byMachine bool,
+	projectKeys []string,
+	afterSnapshot func(),
+	afterSourceLoad func(reportingSourceLoadStats),
+) (reportingExportSource, error) {
 	tx, err := db.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		return export.ReportingDay{}, fmt.Errorf("begin reporting snapshot: %w", err)
+		return reportingExportSource{}, fmt.Errorf("begin reporting snapshot: %w", err)
 	}
 	defer func() {
 		_ = tx.Rollback()
@@ -96,38 +98,49 @@ func (db *DB) ExportReportingDay(
 	if err := tx.QueryRowContext(
 		ctx, "SELECT COUNT(*) FROM archive_metadata",
 	).Scan(&snapshotMarker); err != nil {
-		return export.ReportingDay{}, fmt.Errorf("establish reporting snapshot: %w", err)
+		return reportingExportSource{}, fmt.Errorf("establish reporting snapshot: %w", err)
 	}
-	if opts.afterSnapshot != nil {
-		opts.afterSnapshot()
+	if afterSnapshot != nil {
+		afterSnapshot()
 	}
 
 	source, err := db.loadReportingExportSource(
-		ctx, tx, date, date.Add(time.Duration(hourCount)*time.Hour), schemaVersion, opts.ProjectKeys,
+		ctx, tx, start, end, schemaVersion, projectKeys,
 	)
 	if err != nil {
-		return export.ReportingDay{}, err
+		return reportingExportSource{}, err
 	}
 	if schemaVersion == export.ReportingAccountSchemaVersion {
-		if err := db.loadReportingAccountUsage(ctx, tx, date, date.Add(time.Duration(hourCount)*time.Hour), &source); err != nil {
-			return export.ReportingDay{}, err
+		if err := db.loadReportingAccountUsage(ctx, tx, start, end, &source); err != nil {
+			return reportingExportSource{}, err
 		}
 	}
-	if opts.afterSourceLoad != nil {
-		opts.afterSourceLoad(source.observerStats())
+	if afterSourceLoad != nil {
+		afterSourceLoad(source.observerStats())
 	}
-	if opts.ByMachine {
+	if byMachine {
 		if err := loadReportingMachineIdentity(ctx, tx, schemaVersion, db.reportingMachine, &source); err != nil {
-			return export.ReportingDay{}, err
+			return reportingExportSource{}, err
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return export.ReportingDay{}, fmt.Errorf("commit reporting snapshot: %w", err)
+		return reportingExportSource{}, fmt.Errorf("commit reporting snapshot: %w", err)
 	}
+	return source, nil
+}
 
+func buildReportingDay(
+	ctx context.Context,
+	source reportingDaySource,
+	date time.Time,
+	hourCount int,
+	complete bool,
+	schemaVersion int,
+	projectKeys []string,
+	bucket time.Duration,
+) (export.ReportingDay, error) {
 	hours, err := reportingHoursFromSource(
-		ctx, source.forDate(date, date.Add(time.Duration(hourCount)*time.Hour)),
-		date, hourCount, schemaVersion, opts.ProjectKeys, bucket,
+		ctx, source, date, hourCount, schemaVersion, projectKeys, bucket,
 	)
 	if err != nil {
 		return export.ReportingDay{}, err
@@ -148,28 +161,44 @@ func (db *DB) ExportReportingDay(
 	return day, nil
 }
 
+// ExportReportingDay builds an hourly reporting document from one read
+// transaction. Only closed UTC hours are included for the current date.
+func (db *DB) ExportReportingDay(
+	ctx context.Context, opts ReportingExportOptions,
+) (export.ReportingDay, error) {
+	schemaVersion, bucket, err := validateReportingExportParams(
+		opts.SchemaVersion, opts.ByMachine, opts.ProjectKeys, opts.Bucket,
+	)
+	if err != nil {
+		return export.ReportingDay{}, err
+	}
+	date, _, hourCount, complete, err := resolveReportingExportRange(opts)
+	if err != nil {
+		return export.ReportingDay{}, err
+	}
+	end := date.Add(time.Duration(hourCount) * time.Hour)
+	source, err := db.loadReportingExportSnapshot(
+		ctx, date, end, schemaVersion, opts.ByMachine, opts.ProjectKeys,
+		opts.afterSnapshot, opts.afterSourceLoad,
+	)
+	if err != nil {
+		return export.ReportingDay{}, err
+	}
+	return buildReportingDay(
+		ctx, source.forDate(date, end), date, hourCount, complete,
+		schemaVersion, opts.ProjectKeys, bucket,
+	)
+}
+
 // ExportReportingDigest builds compact day projections from one read
 // transaction. Daily usage survivor selection and allocation still run once
 // for each date after its source rows are narrowed in memory.
 func (db *DB) ExportReportingDigest(
 	ctx context.Context, opts ReportingDigestExportOptions,
 ) ([]export.ReportingDigestDay, error) {
-	schemaVersion := opts.SchemaVersion
-	if schemaVersion == 0 {
-		schemaVersion = export.ReportingSchemaVersion
-	}
-	if !export.IsSupportedReportingSchemaVersion(schemaVersion) {
-		return nil, fmt.Errorf(
-			"unsupported reporting schema version %d", schemaVersion,
-		)
-	}
-	if export.IsAccountReportingSchema(schemaVersion) && !opts.ByMachine {
-		return nil, fmt.Errorf("reporting schema %d requires --by-machine", schemaVersion)
-	}
-	if err := export.ValidateReportingProjectScope(schemaVersion, opts.ProjectKeys); err != nil {
-		return nil, err
-	}
-	bucket, err := export.ParseReportingBucket(schemaVersion, opts.Bucket)
+	schemaVersion, bucket, err := validateReportingExportParams(
+		opts.SchemaVersion, opts.ByMachine, opts.ProjectKeys, opts.Bucket,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -210,43 +239,12 @@ func (db *DB) ExportReportingDigest(
 		}
 	}
 
-	tx, err := db.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return nil, fmt.Errorf("begin reporting snapshot: %w", err)
-	}
-	defer func() {
-		_ = tx.Rollback()
-	}()
-	var snapshotMarker int
-	if err := tx.QueryRowContext(
-		ctx, "SELECT COUNT(*) FROM archive_metadata",
-	).Scan(&snapshotMarker); err != nil {
-		return nil, fmt.Errorf("establish reporting snapshot: %w", err)
-	}
-	if opts.afterSnapshot != nil {
-		opts.afterSnapshot()
-	}
-	source, err := db.loadReportingExportSource(
-		ctx, tx, from, unionEnd, schemaVersion, opts.ProjectKeys,
+	source, err := db.loadReportingExportSnapshot(
+		ctx, from, unionEnd, schemaVersion, opts.ByMachine, opts.ProjectKeys,
+		opts.afterSnapshot, opts.afterSourceLoad,
 	)
 	if err != nil {
 		return nil, err
-	}
-	if schemaVersion == export.ReportingAccountSchemaVersion {
-		if err := db.loadReportingAccountUsage(ctx, tx, from, unionEnd, &source); err != nil {
-			return nil, err
-		}
-	}
-	if opts.afterSourceLoad != nil {
-		opts.afterSourceLoad(source.observerStats())
-	}
-	if opts.ByMachine {
-		if err := loadReportingMachineIdentity(ctx, tx, schemaVersion, db.reportingMachine, &source); err != nil {
-			return nil, err
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("commit reporting snapshot: %w", err)
 	}
 
 	days := make([]export.ReportingDigestDay, 0, len(dates))
@@ -254,30 +252,13 @@ func (db *DB) ExportReportingDigest(
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		hours, renderErr := reportingHoursFromSource(
-			ctx,
-			source.forDate(resolved.date, resolved.end),
-			resolved.date,
-			resolved.hourCount,
-			schemaVersion,
-			opts.ProjectKeys,
-			bucket,
+		day, renderErr := buildReportingDay(
+			ctx, source.forDate(resolved.date, resolved.end),
+			resolved.date, resolved.hourCount, resolved.complete,
+			schemaVersion, opts.ProjectKeys, bucket,
 		)
 		if renderErr != nil {
 			return nil, renderErr
-		}
-		day := export.ReportingDay{
-			SchemaVersion: schemaVersion,
-			Date:          resolved.date.Format("2006-01-02"),
-			Complete:      resolved.complete,
-			Hours:         hours,
-		}
-		if export.IsJointReportingSchema(schemaVersion) {
-			day.BucketSeconds = int(bucket / time.Second)
-		}
-		day, _, err = export.FinalizeReportingDay(day)
-		if err != nil {
-			return nil, fmt.Errorf("finalize reporting date: %w", err)
 		}
 		days = append(days, reportingDigestDayFromDay(day))
 	}
@@ -315,7 +296,22 @@ func reportingHoursFromSource(
 	projectKeys []string,
 	bucket time.Duration,
 ) ([]export.ReportingHour, error) {
-	hours, err := reportingHoursFromMachineSource(ctx, source, date, hourCount, schemaVersion, projectKeys, bucket, "")
+	var sessionUsage []activity.UsageRow
+	if hourCount > 0 {
+		rateMemo := source.rateMemo
+		if rateMemo == nil {
+			rateMemo = newUsageRateMemo(export.NewPricingResolverWithDigest(source.pricing, source.pricingDigest))
+		}
+		var err error
+		sessionUsage, _, err = materializeActivityReportUsageCandidates(
+			source.usageCandidates, nil, nil, nil, rateMemo.resolver, rateMemo, false,
+		)
+		if err != nil {
+			return nil, err
+		}
+		sessionUsage = append(sessionUsage, source.reportedUsage...)
+	}
+	hours, err := reportingHoursFromMachineSource(ctx, source, sessionUsage, date, hourCount, schemaVersion, projectKeys, bucket, "")
 	if err != nil || source.localMachineID == "" {
 		return hours, err
 	}
@@ -339,7 +335,7 @@ func reportingHoursFromSource(
 		hours[i].Machines = make(map[string]export.ReportingHour, len(machines))
 	}
 	for machine := range machines {
-		parts, err := reportingHoursFromMachineSource(ctx, source, date, hourCount, schemaVersion, projectKeys, bucket, machine)
+		parts, err := reportingHoursFromMachineSource(ctx, source, sessionUsage, date, hourCount, schemaVersion, projectKeys, bucket, machine)
 		if err != nil {
 			return nil, err
 		}
@@ -413,7 +409,7 @@ func reportingHoursFromSource(
 }
 
 func reportingHoursFromMachineSource(
-	ctx context.Context, source reportingDaySource, date time.Time,
+	ctx context.Context, source reportingDaySource, sessionUsage []activity.UsageRow, date time.Time,
 	hourCount, schemaVersion int, projectKeys []string, bucket time.Duration, machine string,
 ) ([]export.ReportingHour, error) {
 	if err := ctx.Err(); err != nil {
@@ -436,15 +432,6 @@ func reportingHoursFromMachineSource(
 	// Preserve the shared range and inactivity-gap policy. Export bucket sizes
 	// have their own validated complete-hour contract, separate from UI presets.
 	query.Bucket = activity.BucketSpec{Unit: activity.BucketMinute, NominalSeconds: int(bucket / time.Second)}
-	resolver := export.NewPricingResolver(source.pricing)
-	sessionUsageCandidates := source.usageCandidates
-	sessionUsage, _, err := materializeActivityReportUsageCandidates(
-		sessionUsageCandidates, nil, nil, nil, resolver,
-	)
-	if err != nil {
-		return nil, err
-	}
-	sessionUsage = append(sessionUsage, source.reportedUsage...)
 	standaloneUsage := source.standaloneUsage
 	if machine == "" {
 		standaloneUsage = slices.Clone(standaloneUsage)
@@ -1651,17 +1638,10 @@ func SortedKeys[T any](values map[string]T) []string {
 func resolveReportingExportRange(
 	opts ReportingExportOptions,
 ) (date, now time.Time, hourCount int, complete bool, err error) {
-	date = opts.Date
-	_, offset := date.Zone()
-	if offset != 0 ||
-		date.Hour() != 0 ||
-		date.Minute() != 0 ||
-		date.Second() != 0 ||
-		date.Nanosecond() != 0 {
-		err = errors.New("reporting date must be UTC midnight")
+	date, err = normalizeReportingDate(opts.Date)
+	if err != nil {
 		return
 	}
-	date = date.UTC()
 
 	now = opts.Now
 	if now.IsZero() {

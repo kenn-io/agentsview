@@ -74,19 +74,6 @@ func RecordedRowCost(
 	return &money.Money{Microdollars: original.Int64}, priced.Valid
 }
 
-// catalogPricesAt returns a ReportedCostForPricing probe for an archive row
-// with a raw pricing timestamp.
-func catalogPricesAt(
-	pricing *export.PricingResolver, model, pricingTS string,
-) func() bool {
-	return func() bool {
-		_, lookup := pricing.ResolveAt(
-			model, usageLookupModel(model, pricingTS),
-			usagePricingTimestamp(pricingTS))
-		return lookup.OK
-	}
-}
-
 // aiCreditUSD is the USD value of one AI credit for agents whose cost
 // is denominated in AI credits (the AICreditsDenominated capability).
 const microdollarsPerAICredit = 10_000
@@ -3383,76 +3370,18 @@ func SessionUsageBreakdownLabel(messageOrdinal *int, source string) string {
 func sessionRowCost(
 	r usageScanRow, pricing *export.PricingResolver,
 ) (cost money.Money, priced, contributes bool, err error) {
-	return sessionRowCostWithWebSearchRequests(
-		r, scanRowWebSearchRequests(r), pricing)
-}
-
-func sessionRowCostWithWebSearchRequests(
-	r usageScanRow, webSearches int, pricing *export.PricingResolver,
-) (cost money.Money, priced, contributes bool, err error) {
-	var inTok, outTok, crTok, cr1hTok, rdTok int
-	reasoningTok := r.reasoningTokens
-	if r.usageSource == "message" {
-		tokens := r.tokenUsage()
-		inTok, outTok, crTok, rdTok, reasoningTok = clampedUsageTokenCountersWithReasoning(tokens)
-		cr1hTok = clampedCacheCreation1hTokens(tokens)
-	} else {
-		inTok, outTok, crTok, rdTok = UsageEventRowTokens(
-			r.usageSource,
-			r.inputTokens, r.outputTokens,
-			r.cacheCreationInputTokens, r.cacheReadInputTokens)
-	}
-	pricedModel, lookup := pricing.ResolveAt(
-		r.model, usageLookupModel(r.model, r.pricingTS),
-		usagePricingTimestamp(r.pricingTS),
+	tokens := extractUsageRowTokens(
+		r.usageSource, r.tokenUsage(),
+		r.inputTokens, r.outputTokens,
+		r.cacheCreationInputTokens, r.cacheReadInputTokens, r.reasoningTokens,
 	)
-	if r.cost.Valid {
-		pricing.RecordResolvedReported(r.model, pricedModel, lookup)
-		return money.Money{Microdollars: r.cost.Int64}, true, true, nil
-	}
-	if !activity.UsageDataContributes(
-		false, inTok, outTok, reasoningTok, crTok, rdTok, webSearches,
-	) {
-		return money.Money{}, true, false, nil
-	}
-	if !lookup.OK {
-		pricing.RecordResolvedComputed(r.model, pricedModel, lookup)
-		fee, feeErr := export.WebSearchFee(webSearches)
-		if feeErr != nil {
-			return money.Money{}, false, false, feeErr
-		}
-		return fee, false, true, nil
-	}
-	pricedModel, lookup, err = pricing.ResolveBilledAt(
-		r.providerID, r.model, usageLookupModel(r.model, r.pricingTS),
-		usagePricingTimestamp(r.pricingTS))
-	if err != nil {
-		return money.Money{}, false, false, err
-	}
-	requestScoped := UsageRowIsRequestScoped(r.usageSource, r.messageOrdinal)
-	cost, err = lookup.Rates.CostForTokensScoped(
-		requestScoped,
-		inTok, outTok, reasoningTok, crTok, cr1hTok, rdTok)
-	if err != nil {
-		return money.Money{}, false, false,
-			fmt.Errorf("pricing session usage for model %q: %w", r.model, err)
-	}
-	cost, err = export.AddWebSearchFee(cost, webSearches)
-	if err != nil {
-		return money.Money{}, false, false,
-			fmt.Errorf("pricing session usage for model %q: %w", r.model, err)
-	}
-	RecordComputedUsagePricing(
-		pricing,
-		r.model,
-		pricedModel,
-		lookup,
-		requestScoped,
-		inTok,
-		crTok,
-		rdTok,
+	cost, priced, contributes, _, err = priceUsageRowTokens(
+		r.providerID, r.model, r.pricingTS,
+		tokens, scanRowWebSearchRequests(r),
+		UsageRowIsRequestScoped(r.usageSource, r.messageOrdinal),
+		r.cost, r.costStatus, pricing, nil,
 	)
-	return cost, true, true, nil
+	return cost, priced, contributes, err
 }
 
 func sessionUsageBreakdownEntryWithWebSearchRequests(
@@ -3462,25 +3391,21 @@ func sessionUsageBreakdownEntryWithWebSearchRequests(
 	priced bool,
 	webSearches int,
 ) SessionUsageBreakdownEntry {
-	var inTok, outTok, crTok, rdTok int
-	if r.usageSource == "message" {
-		inTok, outTok, crTok, rdTok = clampedUsageTokenCounters(r.tokenUsage())
-	} else {
-		inTok, outTok, crTok, rdTok = UsageEventRowTokens(
-			r.usageSource,
-			r.inputTokens, r.outputTokens,
-			r.cacheCreationInputTokens, r.cacheReadInputTokens)
-	}
+	tokens := extractUsageRowTokens(
+		r.usageSource, r.tokenUsage(),
+		r.inputTokens, r.outputTokens,
+		r.cacheCreationInputTokens, r.cacheReadInputTokens, r.reasoningTokens,
+	)
 	entry := SessionUsageBreakdownEntry{
 		Ordinal:                  ordinal,
 		Source:                   r.usageSource,
 		Label:                    sessionUsageBreakdownLabel(r),
 		Timestamp:                r.ts,
 		Model:                    r.model,
-		InputTokens:              inTok,
-		OutputTokens:             outTok,
-		CacheCreationInputTokens: crTok,
-		CacheReadInputTokens:     rdTok,
+		InputTokens:              tokens.input,
+		OutputTokens:             tokens.output,
+		CacheCreationInputTokens: tokens.cacheCreation,
+		CacheReadInputTokens:     tokens.cacheRead,
 		WebSearchRequests:        webSearches,
 		Cost:                     cost,
 		HasCost:                  priced,
@@ -3607,17 +3532,22 @@ func (db *DB) getSessionUsageLegacy(
 			continue
 		}
 
-		costRow := r
-		authoritative := r.costSource == CopilotReportedCostSource && r.cost.Valid
+		sessionCost, rowCostInput := extractAuthoritativeSessionCost(r.costSource, r.cost, nil)
+		authoritative := sessionCost != nil
 		if authoritative {
-			v := money.Money{Microdollars: r.cost.Int64}
-			authoritativeCost = &v
-			costRow.cost = sql.NullInt64{}
+			authoritativeCost = sessionCost
 		}
-		costRow.cost = ReportedCostForPricing(costRow.cost, costRow.costStatus,
-			catalogPricesAt(rateResolver, costRow.model, costRow.pricingTS))
-		c, priced, contributes, priceErr := sessionRowCostWithWebSearchRequests(
-			costRow, snapshotWebSearchRequests[i], rateResolver)
+		tokens := extractUsageRowTokens(
+			r.usageSource, r.tokenUsage(),
+			r.inputTokens, r.outputTokens,
+			r.cacheCreationInputTokens, r.cacheReadInputTokens, r.reasoningTokens,
+		)
+		c, priced, contributes, usedReported, priceErr := priceUsageRowTokens(
+			r.providerID, r.model, r.pricingTS,
+			tokens, snapshotWebSearchRequests[i],
+			UsageRowIsRequestScoped(r.usageSource, r.messageOrdinal),
+			rowCostInput, r.costStatus, rateResolver, nil,
+		)
 		if priceErr != nil {
 			return nil, priceErr
 		}
@@ -3627,7 +3557,7 @@ func (db *DB) getSessionUsageLegacy(
 		contributing = true
 		modelsSet[r.model] = struct{}{}
 		if !authoritative {
-			if costRow.cost.Valid {
+			if usedReported {
 				hasReportedCost = true
 			} else {
 				hasComputedCost = true
@@ -3647,7 +3577,7 @@ func (db *DB) getSessionUsageLegacy(
 			entry := sessionUsageBreakdownEntryWithWebSearchRequests(
 				r, breakdownCount, c, priced, snapshotWebSearchRequests[i])
 			entry.RecordedCost, entry.RecordedCostPriced = RecordedRowCost(
-				r.cost, r.costStatus, costRow.cost)
+				r.cost, r.costStatus, sql.NullInt64{Int64: c.Microdollars, Valid: usedReported})
 			breakdown = append(breakdown, entry)
 		}
 	}
