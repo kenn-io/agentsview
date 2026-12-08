@@ -414,8 +414,12 @@ go.kenn.io/docbank v0.19.1-0.20261208113330-659a83e079be h1:fa1WLauN8A9epapeADac
 go.kenn.io/docbank v0.19.1-0.20261208113330-659a83e079be/go.mod h1:C1RtQTY5EF2Y9UrOKlNmHM8vtCwqABOvO5IA66nN50c=
 go.kenn.io/docbank v0.19.1-0.20261208132651-d42806c14969 h1:V9oDsTwxYK0rlIimPDjFVnDCvrxluuw71pcgnjdgamM=
 go.kenn.io/docbank v0.19.1-0.20261208132651-d42806c14969/go.mod h1:C1RtQTY5EF2Y9UrOKlNmHM8vtCwqABOvO5IA66nN50c=
+go.kenn.io/docbank v0.20.0 h1:wFpgs0Ac7XobMLwQVRcDETmoKGTneCHrzoTJ4MCjavI=
+go.kenn.io/docbank v0.20.0/go.mod h1:C1RtQTY5EF2Y9UrOKlNmHM8vtCwqABOvO5IA66nN50c=
 go.kenn.io/kata v0.25.0 h1:fEkvsTNiK6dhzvGtESIc5LrUA7MuLgflvGSL4xekSSo=
 go.kenn.io/kata v0.25.0/go.mod h1:u6iXdIN2DIylNj7g/3kXwLzcK6CCVA2NlzdhY5C+Y8k=
+go.kenn.io/kata v0.26.0 h1:iiYRzYFtcBGC89CUjiFEfjqeeitw7BEVnzT4ZGT6GKU=
+go.kenn.io/kata v0.26.0/go.mod h1:Ec3Fd9jY/wopW5kR6FX5U2hKu48XtvuhsRq4//NxPLA=
 go.kenn.io/kit v0.66.0 h1:QPEtZWDQtZh3FXWP9JKoX1ddMZHWvFprbUZCNuvpfNA=
 go.kenn.io/kit v0.66.0/go.mod h1:waRL8saJaaP26jtXIxR7r8thdC19x7Sku3pPuZqiAn8=
 go.mongodb.org/mongo-driver/v2 v2.10.0 h1:BYJLuVSu3/xDvToG+VQyoTPS+jxq9tuQDf+1nAlFKSE=
