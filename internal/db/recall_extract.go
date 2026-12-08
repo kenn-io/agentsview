@@ -1854,24 +1854,6 @@ func extractSessionIneligibleSQL(allowCandidates bool, projects extractProjectSc
 func (db *DB) ReconcileIneligibleExtractSessions(
 	ctx context.Context, changedSince time.Time,
 ) (int, int, error) {
-	if changedSince.IsZero() {
-		return db.reconcileIneligibleExtractSessions(ctx, "")
-	}
-	return db.reconcileIneligibleExtractSessions(ctx, " AND s.local_modified_at >= ?",
-		changedSince.UTC().Format(extractTimeLayout))
-}
-
-// ReconcileIneligibleExtractSession retracts one session using its current
-// eligibility in the write transaction. A reassignment while the model is
-// running can stop that session without a retry failure or an archive scan.
-func (db *DB) ReconcileIneligibleExtractSession(ctx context.Context, sessionID string) error {
-	_, _, err := db.reconcileIneligibleExtractSessions(ctx, " AND s.id = ?", sessionID)
-	return err
-}
-
-func (db *DB) reconcileIneligibleExtractSessions(
-	ctx context.Context, scopeSQL string, scopeArgs ...any,
-) (int, int, error) {
 	if err := db.requireWritable(); err != nil {
 		return 0, 0, err
 	}
@@ -1887,9 +1869,12 @@ func (db *DB) reconcileIneligibleExtractSessions(
 	defer func() { _ = tx.Rollback() }()
 	predicate, bound := extractSessionIneligibleSQL(
 		db.ExtractCandidateFindingsAllowed(), db.extractProjectScope())
-	ineligible := `SELECT s.id FROM sessions s WHERE (` + predicate + `)` + scopeSQL
-	rows, entries, err := retractExtractOutputTx(ctx, tx, "recall_entries", ineligible,
-		append(bound, scopeArgs...)...)
+	ineligible := `SELECT s.id FROM sessions s WHERE (` + predicate + `)`
+	if !changedSince.IsZero() {
+		ineligible += ` AND s.local_modified_at >= ?`
+		bound = append(bound, changedSince.UTC().Format(extractTimeLayout))
+	}
+	rows, entries, err := retractExtractOutputTx(ctx, tx, "recall_entries", ineligible, bound...)
 	if err != nil {
 		return 0, 0, err
 	}

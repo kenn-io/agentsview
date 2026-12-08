@@ -388,13 +388,7 @@ func (m *Manager) extractSessions(
 				if passCtx.Err() != nil {
 					continue
 				}
-				outcome, err := m.extractSession(passCtx, sessionID, staged, explicit, abort)
-				if errors.Is(err, errExtractProjectExcluded) {
-					// Retract without an extraction failure or backoff,
-					// including explicit runs that skip pass-wide cleanup.
-					err = m.cfg.DB.ReconcileIneligibleExtractSession(passCtx, sessionID)
-				}
-				record(outcome, err)
+				record(m.extractSession(passCtx, sessionID, staged, explicit, abort))
 			}
 		})
 	}
@@ -665,12 +659,6 @@ type sessionOutcome struct {
 	failed  bool
 }
 
-var (
-	errExtractProjectExcluded = errors.New("session moved outside extraction project scope")
-	errDistillIneligible      = errors.New("session became ineligible before model request")
-	errDistillSnapshotChanged = errors.New("session changed before model request")
-)
-
 // sessionSnapshot reads the session row with its full column set. The
 // snapshot bracket around the message load depends on local_modified_at,
 // which the standard GetSession column list does not carry — loading it nil
@@ -733,8 +721,7 @@ func (m *Manager) extractSession(
 	if err != nil {
 		return outcome, err
 	}
-	if recheck == nil || !m.cfg.DB.ExtractProjectAllowed(recheck.Project) ||
-		!extractionBracketStable(sessionID, session, recheck) {
+	if !extractionBracketStable(sessionID, session, recheck) {
 		return outcome, nil
 	}
 	// The sync loop writes the session row before the transcript, so
@@ -921,52 +908,40 @@ func (m *Manager) extractSession(
 	if progress.State == db.ExtractProgressDone {
 		return outcome, nil
 	}
-	beforeSend := func(ctx context.Context) error {
-		eligible, unchanged, err := m.recheckExtraction(ctx, sessionID, session)
-		switch {
-		case err != nil:
-			return err
-		case !eligible:
-			return errDistillIneligible
-		case !unchanged:
-			return errDistillSnapshotChanged
-		default:
-			return nil
-		}
-	}
 	for i := progress.UnitCursor; i < len(units); i++ {
 		if err := ctx.Err(); err != nil {
 			return outcome, err
 		}
+		// Eligibility can be lost while earlier units distill — a trash, an
+		// automation flag, a secret scan landing findings, a move out of the
+		// project filter — so it is re-validated before every model call and
+		// again before persisting the call's output. Losing it fails closed:
+		// this pass's generated entries are discarded and coverage restarts
+		// from scratch if the session ever becomes eligible again.
+		eligible, unchanged, err := m.recheckExtraction(ctx, sessionID, session)
+		if err != nil {
+			return outcome, err
+		}
+		if !eligible {
+			if err := m.discardIneligibleSession(
+				ctx, sessionID, digest, i,
+			); err != nil {
+				return outcome, err
+			}
+			outcome.failed = true
+			return outcome, nil
+		}
+		if !unchanged {
+			return outcome, nil
+		}
 		unit := units[i]
 		prompt, types := m.unitRequest(unit)
-		entries, err := m.distillSplit(ctx, prompt, unit.Text, types, beforeSend)
+		entries, err := m.distillSplit(ctx, prompt, unit.Text, types)
 		if err != nil {
-			if blocked, ok := errors.AsType[*distillSendBlockedError](err); ok {
-				switch {
-				case errors.Is(blocked.err, errDistillIneligible):
-					if err := m.discardIneligibleSession(ctx, sessionID, digest, i); err != nil {
-						return outcome, err
-					}
-					outcome.failed = true
-					return outcome, nil
-				case errors.Is(blocked.err, errDistillSnapshotChanged):
-					return outcome, nil
-				default:
-					return outcome, blocked.err
-				}
-			}
 			if ctx.Err() != nil {
 				// Shutdown, not a poisoned session: leave the row
 				// resumable instead of burning the failure backoff.
 				return outcome, err
-			}
-			// A terminal error has no next attempt to run the send guard.
-			// Only a confirmed project exclusion supersedes the model error;
-			// the outage path below still owns claiming the pass abort and
-			// surfacing a failure to record it.
-			if _, _, checkErr := m.recheckExtraction(ctx, sessionID, session); errors.Is(checkErr, errExtractProjectExcluded) {
-				return outcome, checkErr
 			}
 			if endpointScopedRejection(err) {
 				// The endpoint, not this transcript, refused: abort the
@@ -1019,8 +994,8 @@ func (m *Manager) extractSession(
 		// re-verified atomically with the insert and cursor advance, and
 		// the evidence is bound to the host transcript (content digest,
 		// stable endpoint UUIDs) so the evidence reconciler can re-verify
-		// provenance instead of revoking it. The send guard protects the
-		// outbound request; the transaction protects publication.
+		// provenance instead of revoking it. The pre-call recheck above
+		// only saves a wasted model call; this is the enforcement point.
 		inserted, err := m.cfg.DB.CommitExtractedUnit(ctx, db.ExtractUnitCommit{
 			SessionID:          sessionID,
 			Fingerprint:        m.fingerprint,
@@ -1089,12 +1064,11 @@ func (m *Manager) extractSession(
 }
 
 // recheckExtraction re-reads the session mid-extraction and reports whether
-// it is still eligible (present, extractable, and free of secret findings of
-// any confidence) and whether its snapshot still matches the bracket's first
-// read. Project exclusion is reported separately so the caller can retract
-// it without treating it as a retryable extraction failure. The findings
-// query is separate because a scan under an unchanged rules version can
-// land candidate findings without touching any snapshot field.
+// it is still eligible (present, extractable, inside the project filter, and
+// free of secret findings of any confidence) and whether its snapshot still
+// matches the bracket's first read. The findings query is separate because a
+// scan under an unchanged rules version can land candidate findings without
+// touching any snapshot field.
 func (m *Manager) recheckExtraction(
 	ctx context.Context, sessionID string, before *db.Session,
 ) (eligible, unchanged bool, err error) {
@@ -1102,14 +1076,8 @@ func (m *Manager) recheckExtraction(
 	if err != nil {
 		return false, false, err
 	}
-	if recheck == nil {
-		return false, false, nil
-	}
-	if !m.cfg.DB.ExtractProjectAllowed(recheck.Project) {
-		return false, false, errExtractProjectExcluded
-	}
-	if extractableSession(sessionID, recheck) != nil {
-		return false, false, nil //nolint:nilerr // A failed eligibility check is a normal skip; read errors still propagate.
+	if recheck == nil || m.extractableSession(sessionID, recheck) != nil {
+		return false, false, nil //nolint:nilerr // An ineligible session is a normal extraction outcome; read errors propagate above.
 	}
 	findings, err := m.cfg.DB.SessionSecretFindings(ctx, sessionID)
 	if err != nil {
@@ -1215,10 +1183,9 @@ func transcriptSecretMatches(rows []db.Message, allowCandidates bool) int {
 // destroy context, so the error surfaces instead.
 func (m *Manager) distillSplit(
 	ctx context.Context, prompt, text string, types []string,
-	beforeSend func(context.Context) error,
 ) ([]Entry, error) {
 	calls := 0
-	return m.distillSplitBounded(ctx, prompt, text, types, &calls, beforeSend)
+	return m.distillSplitBounded(ctx, prompt, text, types, &calls)
 }
 
 // unitRequest returns the system prompt and allowed entry types for unit.
@@ -1239,7 +1206,6 @@ func (m *Manager) unitRequest(unit Unit) (string, []string) {
 // splitting an unbounded message into ever more leaves.
 func (m *Manager) distillSplitBounded(
 	ctx context.Context, prompt, text string, types []string, calls *int,
-	beforeSend func(context.Context) error,
 ) ([]Entry, error) {
 	if *calls >= maxUnitDistillCalls {
 		return nil, fmt.Errorf(
@@ -1248,7 +1214,7 @@ func (m *Manager) distillSplitBounded(
 	}
 	*calls++
 	entries, _, err := m.cfg.Client.distillWithRecovery(
-		ctx, prompt, text, types, m.cfg.MaxAttempts, beforeSend,
+		ctx, prompt, text, types, m.cfg.MaxAttempts,
 	)
 	if err == nil {
 		return entries, nil
@@ -1262,11 +1228,11 @@ func (m *Manager) distillSplitBounded(
 		return nil, err
 	}
 	mid := len(runes) / 2
-	left, err := m.distillSplitBounded(ctx, prompt, string(runes[:mid]), types, calls, beforeSend)
+	left, err := m.distillSplitBounded(ctx, prompt, string(runes[:mid]), types, calls)
 	if err != nil {
 		return nil, err
 	}
-	right, err := m.distillSplitBounded(ctx, prompt, string(runes[mid:]), types, calls, beforeSend)
+	right, err := m.distillSplitBounded(ctx, prompt, string(runes[mid:]), types, calls)
 	if err != nil {
 		return nil, err
 	}
