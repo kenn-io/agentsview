@@ -117,7 +117,7 @@ func (db *DB) applyArtifactImportedSession(
 	ctxTx := contextTransaction{ctx: ctx, tx: tx}
 	messagesWritten, err := db.writeOneSessionBatchTx(
 		ctx, tx, ctxTx, write, &pendingRecallRevocations,
-		db.usageOnlyStorage(), nil,
+		db.usageOnlyStorage(), nil, nil,
 	)
 	switch {
 	case err == nil:

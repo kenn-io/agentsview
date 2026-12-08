@@ -434,8 +434,7 @@ evidence, as explained in [Project contributions](#project-contributions). A
 under that key in the hour has a matching source-label snapshot and the same
 resolved project identity. Missing snapshots or mismatched labels yield
 `unknown`, and ambiguous snapshots yield `ambiguous`, with no `identity` in
-either case. A known repository never lends its identity to another session that
-lacks evidence. Resolution applies to the whole project key for that hour, even
+either case. Resolution applies to the whole project key for that hour, even
 across different models or buckets.
 
 When a live checkout changes its configured remote on disk, AgentsView updates
@@ -443,6 +442,16 @@ the stored sessions and repository touches that recorded the old remote on that
 checkout. Repository URLs that an agent wrote into its own transcript stay
 fixed, and version 8 reporting exports attribute untouched replies to the
 checkout's renamed remote when a tool call in the same session confirms it.
+
+One narrow exception applies to deleted temporary agent worktrees (such as
+directories under `.claude/worktrees/` or `.roborev/ci-worktrees/`) and deleted
+folders matched by a [worktree mapping rule](/docs/data/#rules) that vanished
+before AgentsView could inspect them. Those sessions inherit the Git remote
+observed in other checkouts of the same project on the same machine when direct
+observations name exactly one remote. AgentsView reevaluates inherited
+identities as direct observations change, so an inherited project key can move
+to a renamed remote or return to `unknown` if a conflicting repository appears
+or the supporting checkout loses its remote.
 
 Identities use the existing project identity fields: `key`, `kind`,
 `repository_key`, and, for `git_remote`, a credential-free `normalized_remote`.

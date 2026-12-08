@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -81,4 +82,302 @@ func TestWriteProjectIdentityObservationRevertsAfterBatchAndStaleRejection(t *te
 	_, staleSibRemains := engine.projectIdentityCache["local\x00"+sibDir]
 	engine.projectIdentityMu.Unlock()
 	assert.False(t, staleSibRemains, "conflicting sibling discovery cache must be evicted even without prior written entry")
+}
+
+func TestDiscoverDeletedWorktreeGitIdentity(t *testing.T) {
+	t.Parallel()
+	allowAll := func(string) bool { return true }
+
+	t.Run("deleted nested claude worktree resolves parent repo remote", func(t *testing.T) {
+		t.Parallel()
+		repo := filepath.Join(t.TempDir(), "my-app")
+		require.NoError(t, os.MkdirAll(filepath.Join(repo, ".git"), 0o755))
+		require.NoError(t, os.WriteFile(
+			filepath.Join(repo, ".git", "config"),
+			[]byte("[remote \"origin\"]\nurl = https://example.com/org/my-app.git\n"),
+			0o644,
+		))
+		resolvedRepo, err := filepath.EvalSymlinks(repo)
+		require.NoError(t, err)
+
+		deletedCwd := filepath.Join(repo, ".claude", "worktrees", "wt-1", "pkg", "api")
+		got := discoverLocalGitIdentity(deletedCwd, allowAll)
+		assert.Equal(t, filepath.Join(resolvedRepo, ".claude", "worktrees", "wt-1"), got.rootPath)
+		assert.Equal(t, resolvedRepo, got.repositoryPath)
+		assert.Empty(t, got.gitDir, "deleted worktree must not read parent HEAD")
+		assert.Equal(t, export.WorktreeLinked, got.worktreeKind)
+		assert.Equal(t, map[string]string{"origin": "https://example.com/org/my-app.git"}, got.remotes)
+	})
+
+	t.Run("deleted roborev ci-worktree resolves from surviving linked sibling", func(t *testing.T) {
+		t.Parallel()
+		base := t.TempDir()
+		mainRepo := filepath.Join(base, "repos", "my-app")
+		worktreeMeta := filepath.Join(mainRepo, ".git", "worktrees", "roborev-ci-10-21")
+		require.NoError(t, os.MkdirAll(worktreeMeta, 0o755))
+		require.NoError(t, os.WriteFile(
+			filepath.Join(mainRepo, ".git", "config"),
+			[]byte("[remote \"origin\"]\nurl = https://example.com/org/my-app.git\n"),
+			0o644,
+		))
+		require.NoError(t, os.WriteFile(
+			filepath.Join(worktreeMeta, "commondir"),
+			[]byte("../..\n"),
+			0o644,
+		))
+
+		container := filepath.Join(base, ".roborev", "ci-worktrees", "my_app")
+		sibling := filepath.Join(container, "roborev-ci-10-21")
+		require.NoError(t, os.MkdirAll(sibling, 0o755))
+		require.NoError(t, os.WriteFile(
+			filepath.Join(sibling, ".git"),
+			[]byte("gitdir: "+worktreeMeta+"\n"),
+			0o644,
+		))
+
+		resolvedMain, err := filepath.EvalSymlinks(mainRepo)
+		require.NoError(t, err)
+		resolvedContainer, err := filepath.EvalSymlinks(container)
+		require.NoError(t, err)
+
+		deletedWorktree := filepath.Join(container, "roborev-ci-10-20")
+		got := discoverLocalGitIdentity(deletedWorktree, allowAll)
+		assert.Equal(t, filepath.Join(resolvedContainer, "roborev-ci-10-20"), got.rootPath)
+		assert.Equal(t, resolvedMain, got.repositoryPath)
+		assert.Empty(t, got.gitDir)
+		assert.Equal(t, export.WorktreeLinked, got.worktreeKind)
+		assert.Equal(t, map[string]string{"origin": "https://example.com/org/my-app.git"}, got.remotes)
+	})
+
+	t.Run("conflicting siblings refuse to guess", func(t *testing.T) {
+		t.Parallel()
+		base := t.TempDir()
+		container := filepath.Join(base, ".roborev", "ci-worktrees", "shared")
+		for _, spec := range []struct{ repo, leaf, remote string }{
+			{"repo-a", "roborev-ci-1-1", "https://example.com/org/repo-a.git"},
+			{"repo-b", "roborev-ci-1-2", "https://example.com/org/repo-b.git"},
+		} {
+			mainRepo := filepath.Join(base, spec.repo)
+			meta := filepath.Join(mainRepo, ".git", "worktrees", spec.leaf)
+			require.NoError(t, os.MkdirAll(meta, 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(mainRepo, ".git", "config"), []byte("[remote \"origin\"]\nurl = "+spec.remote+"\n"), 0o644))
+			require.NoError(t, os.WriteFile(filepath.Join(meta, "commondir"), []byte("../..\n"), 0o644))
+			sibling := filepath.Join(container, spec.leaf)
+			require.NoError(t, os.MkdirAll(sibling, 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(sibling, ".git"), []byte("gitdir: "+meta+"\n"), 0o644))
+		}
+		got := discoverLocalGitIdentity(filepath.Join(container, "roborev-ci-1-3"), allowAll)
+		assert.Empty(t, got.rootPath)
+	})
+
+	t.Run("protected path guard blocks probing", func(t *testing.T) {
+		t.Parallel()
+		repo := filepath.Join(t.TempDir(), "my-app")
+		require.NoError(t, os.MkdirAll(filepath.Join(repo, ".git"), 0o755))
+		require.NoError(t, os.WriteFile(
+			filepath.Join(repo, ".git", "config"),
+			[]byte("[remote \"origin\"]\nurl = https://example.com/org/my-app.git\n"),
+			0o644,
+		))
+		deletedCwd := filepath.Join(repo, ".claude", "worktrees", "wt-1")
+		got := discoverLocalGitIdentity(deletedCwd, func(string) bool { return false })
+		assert.Empty(t, got.rootPath)
+		assert.False(t, got.checkoutMissing, "probe-blocked path must not report checkoutMissing")
+	})
+
+	t.Run("existing non-git directory does not set checkoutMissing", func(t *testing.T) {
+		t.Parallel()
+		nonGit := filepath.Join(t.TempDir(), "scratch")
+		require.NoError(t, os.MkdirAll(nonGit, 0o755))
+		got := discoverLocalGitIdentity(nonGit, allowAll)
+		assert.Empty(t, got.rootPath)
+		assert.False(t, got.checkoutMissing)
+	})
+
+	t.Run("missing directory with no recoverable repo sets checkoutMissing", func(t *testing.T) {
+		t.Parallel()
+		missing := filepath.Join(t.TempDir(), ".roborev", "ci-worktrees", "my_app", "roborev-ci-1-9")
+		got := discoverLocalGitIdentity(missing, allowAll)
+		assert.Empty(t, got.rootPath)
+		assert.True(t, got.checkoutMissing)
+	})
+}
+
+func TestSyncDeletedEphemeralWorktreeInheritsRemote(t *testing.T) {
+	for _, worktreeFirst := range []bool{false, true} {
+		name := "main_then_worktree"
+		if worktreeFirst {
+			name = "worktree_then_main"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			database := openTestDB(t)
+			base := t.TempDir()
+			mainRepo := filepath.Join(base, "my-app")
+			require.NoError(t, os.MkdirAll(filepath.Join(mainRepo, ".git"), 0o755))
+			require.NoError(t, os.WriteFile(
+				filepath.Join(mainRepo, ".git", "config"),
+				[]byte("[remote \"origin\"]\nurl = https://example.com/org/my-app.git\n"),
+				0o644,
+			))
+
+			// Ephemeral CI worktree already removed before sync runs.
+			deletedWorktree := filepath.Join(base, ".roborev", "ci-worktrees", "my_app", "roborev-ci-99-1")
+			start := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
+
+			mainWrite := pendingWrite{
+				sess: parser.ParsedSession{
+					ID: "main-sess", Agent: parser.AgentClaude, Machine: "local",
+					Project: "my_app", Cwd: mainRepo, StartedAt: start, EndedAt: start.Add(time.Minute),
+				},
+				msgs: []parser.ParsedMessage{{Ordinal: 0, Role: parser.RoleUser, Content: "hi", Timestamp: start}},
+			}
+			wtWrite := pendingWrite{
+				sess: parser.ParsedSession{
+					ID: "wt-sess", Agent: parser.AgentCodex, Machine: "local",
+					Project: "my_app", Cwd: deletedWorktree, StartedAt: start.Add(time.Minute), EndedAt: start.Add(2 * time.Minute),
+				},
+				msgs: []parser.ParsedMessage{{Ordinal: 0, Role: parser.RoleUser, Content: "review", Timestamp: start.Add(time.Minute)}},
+			}
+
+			engine := NewEngine(ctx, database, EngineConfig{Machine: "local"})
+			t.Cleanup(engine.Close)
+
+			writes := []pendingWrite{mainWrite, wtWrite}
+			if worktreeFirst {
+				writes = []pendingWrite{wtWrite, mainWrite}
+			}
+			for _, w := range writes {
+				outcome := engine.writeBatchWithOutcome([]pendingWrite{w}, syncWriteDefault, true)
+				require.Zero(t, outcome.failedSessions)
+			}
+
+			snaps, err := database.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"wt-sess"})
+			require.NoError(t, err)
+			require.Contains(t, snaps, "wt-sess")
+			assert.Equal(t, "example.com/org/my-app", snaps["wt-sess"].NormalizedRemote)
+			assert.Equal(t, export.ProjectIdentityKeySourceGitRemote, snaps["wt-sess"].KeySource)
+			assert.Equal(t, export.ProjectResolutionResolved, snaps["wt-sess"].RemoteResolution)
+			assert.Equal(t, export.WorktreeLinked, snaps["wt-sess"].WorktreeRelationship)
+		})
+	}
+}
+
+func TestDiscoverMissingSubdirInsideSurvivingNestedRepoUsesNestedRemote(t *testing.T) {
+	t.Parallel()
+	allowAll := func(string) bool { return true }
+
+	parent := filepath.Join(t.TempDir(), "parent-app")
+	require.NoError(t, os.MkdirAll(filepath.Join(parent, ".git"), 0o755))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(parent, ".git", "config"),
+		[]byte("[remote \"origin\"]\nurl = https://example.com/org/parent.git\n"),
+		0o644,
+	))
+
+	nested := filepath.Join(parent, ".claude", "worktrees", "wt-1", "nested-repo")
+	require.NoError(t, os.MkdirAll(filepath.Join(nested, ".git"), 0o755))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(nested, ".git", "config"),
+		[]byte("[remote \"origin\"]\nurl = https://example.com/org/nested.git\n"),
+		0o644,
+	))
+	resolvedNested, err := filepath.EvalSymlinks(nested)
+	require.NoError(t, err)
+
+	// Missing build subdirectory inside the surviving nested repository must
+	// resolve to nested-repo rather than treating wt-1 as deleted.
+	missingSubdir := filepath.Join(nested, "build", "out")
+	got := discoverLocalGitIdentity(missingSubdir, allowAll)
+	assert.Equal(t, resolvedNested, got.rootPath)
+	assert.Equal(t, map[string]string{"origin": "https://example.com/org/nested.git"}, got.remotes)
+}
+
+func TestIncrementalProjectIdentityAllowsRemoteReturnAndUsesDiscoveryTime(t *testing.T) {
+	ctx := t.Context()
+	database := openTestDB(t)
+	base := t.TempDir()
+	repo := filepath.Join(base, "my-app")
+	subdir := filepath.Join(repo, "pkg")
+	require.NoError(t, os.MkdirAll(filepath.Join(repo, ".git"), 0o755))
+	require.NoError(t, os.MkdirAll(subdir, 0o755))
+	gitConfig := filepath.Join(repo, ".git", "config")
+	setRemote := func(remote string) {
+		t.Helper()
+		content := ""
+		if remote != "" {
+			content = "[remote \"origin\"]\nurl = " + remote + "\n"
+		}
+		require.NoError(t, os.WriteFile(gitConfig, []byte(content), 0o644))
+	}
+	setRemote("https://example.com/org/app-a.git")
+
+	deletedWT := filepath.Join(base, ".roborev", "ci-worktrees", "my_app", "roborev-ci-77-1")
+	require.NoError(t, database.UpsertSession(ctx, db.Session{
+		ID: "main-1", Project: "my_app", Machine: "local", Agent: "claude", Cwd: repo,
+	}))
+	require.NoError(t, database.UpsertSession(ctx, db.Session{
+		ID: "sub-1", Project: "my_app", Machine: "local", Agent: "claude", Cwd: subdir,
+	}))
+	require.NoError(t, database.UpsertSession(ctx, db.Session{
+		ID: "wt-1", Project: "my_app", Machine: "local", Agent: "codex", Cwd: deletedWT,
+	}))
+
+	engine := NewEngine(ctx, database, EngineConfig{Machine: "local"})
+	t.Cleanup(engine.Close)
+
+	mainSess := db.Session{ID: "main-1", Project: "my_app", Machine: "local", Cwd: repo}
+	subSess := db.Session{ID: "sub-1", Project: "my_app", Machine: "local", Cwd: subdir}
+	wtSess := db.Session{ID: "wt-1", Project: "my_app", Machine: "local", Cwd: deletedWT}
+
+	// Warm both /repo and /repo/pkg cache entries with app-a.
+	require.NoError(t, engine.writeProjectIdentityObservation(ctx, mainSess))
+	require.NoError(t, engine.writeProjectIdentityObservation(ctx, subSess))
+	require.NoError(t, engine.writeProjectIdentityObservation(ctx, wtSess))
+	snaps, err := database.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"wt-1"})
+	require.NoError(t, err)
+	require.Equal(t, "example.com/org/app-a", snaps["wt-1"].NormalizedRemote)
+
+	// Backdate /repo/pkg cache entry deterministically so coarse wall clocks
+	// (such as Windows) still observe /repo's fresh discovery as strictly newer.
+	engine.projectIdentityMu.Lock()
+	subKey := "local\x00" + subdir
+	subEntry := engine.projectIdentityCache[subKey]
+	subEntry.discoveredAt = subEntry.discoveredAt.Add(-10 * time.Second)
+	engine.projectIdentityCache[subKey] = subEntry
+	engine.projectIdentityMu.Unlock()
+
+	// Switch repo to app-b and refresh only the /repo cache entry, leaving /repo/pkg
+	// holding the older cached app-a entry.
+	setRemote("https://example.com/org/app-b.git")
+	engine.refreshProjectIdentity("local", repo)
+	require.NoError(t, engine.writeProjectIdentityObservation(ctx, mainSess))
+
+	snaps, err = database.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"wt-1"})
+	require.NoError(t, err)
+	require.Equal(t, "example.com/org/app-b", snaps["wt-1"].NormalizedRemote)
+
+	// Writing from the still-cached /repo/pkg entry carries its older discoveredAt
+	// timestamp and must not revert wt-1 back to app-a.
+	engine.invalidateProjectIdentityWritten("sub-1")
+	require.NoError(t, engine.writeProjectIdentityObservation(ctx, subSess))
+	snaps, err = database.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"wt-1"})
+	require.NoError(t, err)
+	assert.Equal(t, "example.com/org/app-b", snaps["wt-1"].NormalizedRemote)
+
+	// Switch repo back from app-b to app-a and refresh cache: main-1 previously wrote
+	// app-a, and the per-session last-applied state must let the return to app-a write through.
+	setRemote("https://example.com/org/app-a.git")
+	engine.refreshProjectIdentity("local", repo)
+	engine.projectIdentityMu.Lock()
+	mainKey := "local\x00" + repo
+	mainEntry := engine.projectIdentityCache[mainKey]
+	mainEntry.discoveredAt = mainEntry.discoveredAt.Add(5 * time.Second)
+	engine.projectIdentityCache[mainKey] = mainEntry
+	engine.projectIdentityMu.Unlock()
+	require.NoError(t, engine.writeProjectIdentityObservation(ctx, mainSess))
+
+	snaps, err = database.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"wt-1"})
+	require.NoError(t, err)
+	assert.Equal(t, "example.com/org/app-a", snaps["wt-1"].NormalizedRemote)
 }

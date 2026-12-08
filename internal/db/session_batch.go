@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/export"
@@ -222,6 +223,7 @@ func (db *DB) WriteSessionBatchContext(
 	ctxTx := contextTransaction{ctx: ctx, tx: tx}
 	var pendingRecallRevocations recallEvidenceRevocationEvents
 	var writtenUsageIDs []string
+	deferredReconcile := map[projectMachineKey]struct{}{}
 
 	batchRemoteChanges := map[string]liveTouchPromotion{}
 	for i, write := range writes {
@@ -239,7 +241,8 @@ func (db *DB) WriteSessionBatchContext(
 
 		var sessionRecallRevocations recallEvidenceRevocationEvents
 		var sessionPromo *liveTouchPromotion
-		messagesWritten, copyID, err := db.writeSessionBatchPreservingPinsTx(ctx, tx, ctxTx, write, &sessionRecallRevocations, batchRemoteChanges, &sessionPromo)
+		sessionReconcile := map[projectMachineKey]struct{}{}
+		messagesWritten, copyID, err := db.writeSessionBatchPreservingPinsTx(ctx, tx, ctxTx, write, &sessionRecallRevocations, batchRemoteChanges, &sessionPromo, sessionReconcile)
 		switch {
 		case err == nil:
 			if _, err := ctxTx.Exec("RELEASE SAVEPOINT " + savepoint); err != nil {
@@ -253,6 +256,9 @@ func (db *DB) WriteSessionBatchContext(
 				pendingRecallRevocations,
 				sessionRecallRevocations...,
 			)
+			for key := range sessionReconcile {
+				deferredReconcile[key] = struct{}{}
+			}
 			result.WrittenSessions++
 			result.WrittenMessages += messagesWritten
 			result.WrittenIndexes = append(result.WrittenIndexes, i)
@@ -281,6 +287,9 @@ func (db *DB) WriteSessionBatchContext(
 		}
 	}
 
+	if err := db.reconcileProjectMachineSetTx(ctx, tx, deferredReconcile); err != nil {
+		return result, err
+	}
 	if err := ctx.Err(); err != nil {
 		return result, err
 	}
@@ -308,7 +317,7 @@ func recordBatchRemoteChange(dst map[string]liveTouchPromotion, promo *liveTouch
 	}
 }
 
-func (db *DB) writeSessionBatchPreservingPinsTx(ctx context.Context, tx *sql.Tx, queries contextTransaction, write SessionBatchWrite, pending *recallEvidenceRevocationEvents, batchRemoteChanges map[string]liveTouchPromotion, promoOut **liveTouchPromotion) (int, string, error) {
+func (db *DB) writeSessionBatchPreservingPinsTx(ctx context.Context, tx *sql.Tx, queries contextTransaction, write SessionBatchWrite, pending *recallEvidenceRevocationEvents, batchRemoteChanges map[string]liveTouchPromotion, promoOut **liveTouchPromotion, deferredReconcile map[projectMachineKey]struct{}) (int, string, error) {
 	var count int
 	if write.ReplaceMessages && write.KeepTrashedCopyOnlyOnPinLoss {
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM pinned_messages WHERE session_id = ?`, write.Session.ID).Scan(&count); err != nil {
@@ -316,7 +325,7 @@ func (db *DB) writeSessionBatchPreservingPinsTx(ctx context.Context, tx *sql.Tx,
 		}
 	}
 	if count == 0 {
-		n, err := db.writeOneSessionBatchWithPromotionTx(ctx, tx, queries, write, pending, db.usageOnlyStorage(), nil, batchRemoteChanges, promoOut)
+		n, err := db.writeOneSessionBatchWithPromotionTx(ctx, tx, queries, write, pending, db.usageOnlyStorage(), nil, batchRemoteChanges, promoOut, deferredReconcile)
 		return n, "", err
 	}
 	src, err := db.GetArtifactExportSession(ctx, write.Session.ID)
@@ -343,7 +352,7 @@ func (db *DB) writeSessionBatchPreservingPinsTx(ctx context.Context, tx *sql.Tx,
 		return 0, "", err
 	}
 	var pins []savedPin
-	n, err := db.writeOneSessionBatchWithPromotionTx(ctx, tx, queries, write, pending, db.usageOnlyStorage(), &pins, batchRemoteChanges, promoOut)
+	n, err := db.writeOneSessionBatchWithPromotionTx(ctx, tx, queries, write, pending, db.usageOnlyStorage(), &pins, batchRemoteChanges, promoOut, deferredReconcile)
 	if err != nil {
 		return 0, "", err
 	}
@@ -387,6 +396,7 @@ func (db *DB) WriteSessionBatchAtomic(ctx context.Context,
 	defer func() { _ = tx.Rollback() }()
 	var pendingRecallRevocations recallEvidenceRevocationEvents
 	var writtenUsageIDs []string
+	deferredReconcile := map[projectMachineKey]struct{}{}
 
 	batchRemoteChanges := map[string]liveTouchPromotion{}
 	for i, write := range writes {
@@ -400,7 +410,7 @@ func (db *DB) WriteSessionBatchAtomic(ctx context.Context,
 				write,
 				&pendingRecallRevocations,
 				db.usageOnlyStorage(), nil,
-				batchRemoteChanges, &sessionPromo,
+				batchRemoteChanges, &sessionPromo, deferredReconcile,
 			)
 		}
 		if err == nil {
@@ -429,6 +439,10 @@ func (db *DB) WriteSessionBatchAtomic(ctx context.Context,
 		result.WrittenMessages += messagesWritten
 		result.WrittenIndexes = append(result.WrittenIndexes, i)
 		writtenUsageIDs = append(writtenUsageIDs, write.Session.ID)
+	}
+
+	if err := db.reconcileProjectMachineSetTx(ctx, tx, deferredReconcile); err != nil {
+		return result, err
 	}
 
 	if _, err := linkSubagentSessionsForSessionsTx(ctx, tx, writtenUsageIDs); err != nil {
@@ -599,9 +613,10 @@ func (db *DB) writeOneSessionBatchTx(
 	pendingRecallRevocations *recallEvidenceRevocationEvents,
 	usageOnly bool,
 	pinSnapshot *[]savedPin,
+	deferredReconcile map[projectMachineKey]struct{},
 ) (int, error) {
 	return db.writeOneSessionBatchWithPromotionTx(
-		ctx, tx, queries, write, pendingRecallRevocations, usageOnly, pinSnapshot, nil, nil,
+		ctx, tx, queries, write, pendingRecallRevocations, usageOnly, pinSnapshot, nil, nil, deferredReconcile,
 	)
 }
 
@@ -615,6 +630,7 @@ func (db *DB) writeOneSessionBatchWithPromotionTx(
 	pinSnapshot *[]savedPin,
 	batchRemoteChanges map[string]liveTouchPromotion,
 	promoOut **liveTouchPromotion,
+	deferredReconcile map[projectMachineKey]struct{},
 ) (int, error) {
 	upsertResult, err := db.upsertSessionBatchTx(ctx, tx, write)
 	if err != nil {
@@ -652,7 +668,7 @@ func (db *DB) writeOneSessionBatchWithPromotionTx(
 		)
 	}
 
-	liveIdentityObs, err := db.writeSessionBatchMetadataTx(ctx, tx, queries, write, upsertResult, batchRemoteChanges)
+	liveIdentityObs, err := db.writeSessionBatchMetadataTx(ctx, tx, queries, write, upsertResult, batchRemoteChanges, deferredReconcile)
 	if err != nil {
 		return 0, err
 	}
@@ -1114,7 +1130,7 @@ func (db *DB) upsertSessionBatchTx(ctx context.Context, tx *sql.Tx, write Sessio
 	return upsertResult, nil
 }
 
-func (db *DB) writeSessionBatchMetadataTx(ctx context.Context, tx *sql.Tx, queries transactionQueries, write SessionBatchWrite, upsertResult sessionUpsertResult, batchRemoteChanges map[string]liveTouchPromotion) (*liveTouchPromotion, error) {
+func (db *DB) writeSessionBatchMetadataTx(ctx context.Context, tx *sql.Tx, queries transactionQueries, write SessionBatchWrite, upsertResult sessionUpsertResult, batchRemoteChanges map[string]liveTouchPromotion, deferredReconcile map[projectMachineKey]struct{}) (*liveTouchPromotion, error) {
 	if write.IdentityObservation.Project != "" {
 		normalized, err := normalizeProjectIdentityObservation(
 			write.IdentityObservation,
@@ -1134,16 +1150,24 @@ func (db *DB) writeSessionBatchMetadataTx(ctx context.Context, tx *sql.Tx, queri
 		write.IdentityObservation = normalized
 	}
 	var liveIdentityObs *liveTouchPromotion
+	localReconcile := deferredReconcile
+	if localReconcile == nil {
+		localReconcile = map[projectMachineKey]struct{}{}
+	}
 	if write.IdentityObservation.Project != "" {
 		snapshotProject := write.IdentityObservation.Project
+		sessionInserted := false
 		allowCorrection := false
+		recordedProject := false
 		if write.IdentitySnapshotProject != nil {
 			snapshotProject = *write.IdentitySnapshotProject
+			sessionInserted = upsertResult.inserted
 			allowCorrection = true
+			recordedProject = write.Session.RecordedProject
 		}
-		_, promoted, err := db.upsertProjectIdentityObservationWithSnapshotProjectTxContext(
+		_, promoted, err := db.upsertProjectIdentityObservationWithSnapshotProjectDeferredTxContext(
 			ctx, tx, write.IdentityObservation, snapshotProject,
-			upsertResult.inserted, allowCorrection, write.Session.RecordedProject,
+			sessionInserted, allowCorrection, recordedProject, localReconcile,
 		)
 		if err != nil {
 			return nil, err
@@ -1175,6 +1199,23 @@ func (db *DB) writeSessionBatchMetadataTx(ctx context.Context, tx *sql.Tx, queri
 				upsertResult.currentProject,
 			},
 		); err != nil {
+			return nil, err
+		}
+		machine := strings.TrimSpace(write.Session.Machine)
+		if machine == "" {
+			machine = strings.TrimSpace(write.IdentityObservation.Machine)
+		}
+		if machine != "" {
+			if prev := strings.TrimSpace(upsertResult.previousProject); prev != "" {
+				localReconcile[projectMachineKey{project: prev, machine: machine}] = struct{}{}
+			}
+			if curr := strings.TrimSpace(upsertResult.currentProject); curr != "" {
+				localReconcile[projectMachineKey{project: curr, machine: machine}] = struct{}{}
+			}
+		}
+	}
+	if deferredReconcile == nil {
+		if err := db.reconcileProjectMachineSetTx(ctx, tx, localReconcile); err != nil {
 			return nil, err
 		}
 	}

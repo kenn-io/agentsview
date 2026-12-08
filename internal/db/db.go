@@ -2235,6 +2235,8 @@ CREATE TABLE IF NOT EXISTS project_identity_observations (
     root_path          TEXT NOT NULL DEFAULT '',
     git_remote         TEXT NOT NULL DEFAULT '',
     git_remote_name    TEXT NOT NULL DEFAULT '',
+    remote_inherited   INTEGER NOT NULL DEFAULT 0,
+    checkout_missing   INTEGER NOT NULL DEFAULT 0,
     repository_path    TEXT NOT NULL DEFAULT '',
     worktree_name      TEXT NOT NULL DEFAULT '',
     worktree_root_path TEXT NOT NULL DEFAULT '',
@@ -2261,6 +2263,8 @@ CREATE TABLE IF NOT EXISTS session_project_identity_snapshots (
     git_remote         TEXT NOT NULL DEFAULT '',
     git_remote_name    TEXT NOT NULL DEFAULT '',
     recorded_git_remote TEXT NOT NULL DEFAULT '',
+    remote_inherited   INTEGER NOT NULL DEFAULT 0,
+    checkout_missing   INTEGER NOT NULL DEFAULT 0,
     repository_path    TEXT NOT NULL DEFAULT '',
     worktree_name      TEXT NOT NULL DEFAULT '',
     worktree_root_path TEXT NOT NULL DEFAULT '',
@@ -2289,6 +2293,16 @@ CREATE INDEX IF NOT EXISTS idx_session_project_identity_snapshots_repo
         machine, repository_path, observed_at DESC
     ) WHERE repository_path != '';
 
+CREATE TABLE IF NOT EXISTS project_identity_checkouts (
+    machine           TEXT NOT NULL,
+    checkout_path     TEXT NOT NULL,
+    git_remote        TEXT NOT NULL DEFAULT '',
+    normalized_remote TEXT NOT NULL DEFAULT '',
+    remote_resolution TEXT NOT NULL DEFAULT 'unknown',
+    observed_at       TEXT NOT NULL,
+    PRIMARY KEY (machine, checkout_path)
+);
+
 CREATE TABLE IF NOT EXISTS background_migrations (
     name            TEXT PRIMARY KEY,
     state           TEXT NOT NULL,
@@ -2300,6 +2314,16 @@ CREATE TABLE IF NOT EXISTS background_migrations (
     completed_at    TEXT
 );` + projectIdentityRevisionSchemaSQL + projectIdentitySnapshotInvariantSchemaSQL + cursorAccountPollsSchemaSQL + `
 CREATE INDEX IF NOT EXISTS idx_cursor_account_polls_hour ON cursor_account_polls(hour_start);`
+
+const projectIdentityInheritCandidatesIndexSQL = `
+CREATE INDEX IF NOT EXISTS idx_session_project_identity_snapshots_inherit_candidates
+    ON session_project_identity_snapshots(machine, session_id)
+    WHERE recorded_git_remote = ''
+      AND root_path != ''
+      AND (remote_inherited = 1
+           OR (git_remote = '' AND remote_resolution = 'unknown'
+               AND remote_inherited = 0 AND repository_path = ''
+               AND checkout_missing = 1));`
 
 const sessionStartCwdMigrationSQL = "ALTER TABLE sessions ADD COLUMN start_cwd TEXT NOT NULL DEFAULT ''"
 
@@ -2319,6 +2343,10 @@ var exportIdentityColumnMigrations = []schemaColumnMigration{
 	{"project_identity_observations", "remote_resolution", "ALTER TABLE project_identity_observations ADD COLUMN remote_resolution TEXT NOT NULL DEFAULT 'unknown'"},
 	{"project_identity_observations", "remote_candidate_count", "ALTER TABLE project_identity_observations ADD COLUMN remote_candidate_count INTEGER NOT NULL DEFAULT 0"},
 	{"session_project_identity_snapshots", "recorded_git_remote", "ALTER TABLE session_project_identity_snapshots ADD COLUMN recorded_git_remote TEXT NOT NULL DEFAULT ''"},
+	{"project_identity_observations", "remote_inherited", "ALTER TABLE project_identity_observations ADD COLUMN remote_inherited INTEGER NOT NULL DEFAULT 0"},
+	{"project_identity_observations", "checkout_missing", "ALTER TABLE project_identity_observations ADD COLUMN checkout_missing INTEGER NOT NULL DEFAULT 0"},
+	{"session_project_identity_snapshots", "remote_inherited", "ALTER TABLE session_project_identity_snapshots ADD COLUMN remote_inherited INTEGER NOT NULL DEFAULT 0"},
+	{"session_project_identity_snapshots", "checkout_missing", "ALTER TABLE session_project_identity_snapshots ADD COLUMN checkout_missing INTEGER NOT NULL DEFAULT 0"},
 }
 
 var exportIdentityUpgradeTables = map[string]struct{}{
@@ -2329,6 +2357,7 @@ var exportIdentityUpgradeTables = map[string]struct{}{
 	"background_migrations":              {},
 	"project_identity_observations":      {},
 	"session_project_identity_snapshots": {},
+	"project_identity_checkouts":         {},
 }
 
 func exportSchemaUpgradeTarget(err error) (*SchemaUpgradeRequiredError, bool) {
@@ -2418,6 +2447,9 @@ func UpgradeExportSchemaInPlace(ctx context.Context, path string, cause error) (
 		nil,
 	); err != nil {
 		return err
+	}
+	if _, err := tx.ExecContext(ctx, projectIdentityInheritCandidatesIndexSQL); err != nil {
+		return fmt.Errorf("creating project identity inheritance index: %w", err)
 	}
 	if err := initializeSchemaUpgradeMetadata(ctx, tx); err != nil {
 		return err
@@ -3566,6 +3598,22 @@ func schemaColumnMigrations() []schemaColumnMigration {
 			"ALTER TABLE session_project_identity_snapshots ADD COLUMN recorded_git_remote TEXT NOT NULL DEFAULT ''",
 		},
 		{
+			"project_identity_observations", "remote_inherited",
+			"ALTER TABLE project_identity_observations ADD COLUMN remote_inherited INTEGER NOT NULL DEFAULT 0",
+		},
+		{
+			"project_identity_observations", "checkout_missing",
+			"ALTER TABLE project_identity_observations ADD COLUMN checkout_missing INTEGER NOT NULL DEFAULT 0",
+		},
+		{
+			"session_project_identity_snapshots", "remote_inherited",
+			"ALTER TABLE session_project_identity_snapshots ADD COLUMN remote_inherited INTEGER NOT NULL DEFAULT 0",
+		},
+		{
+			"session_project_identity_snapshots", "checkout_missing",
+			"ALTER TABLE session_project_identity_snapshots ADD COLUMN checkout_missing INTEGER NOT NULL DEFAULT 0",
+		},
+		{
 			// These follow the columns their backfills read. Backfill once
 			// when the column is added; later writes compute it.
 			"sessions", "relationship_inferred",
@@ -4184,6 +4232,8 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 			root_path          TEXT NOT NULL DEFAULT '',
 			git_remote         TEXT NOT NULL DEFAULT '',
 			git_remote_name    TEXT NOT NULL DEFAULT '',
+			remote_inherited   INTEGER NOT NULL DEFAULT 0,
+			checkout_missing   INTEGER NOT NULL DEFAULT 0,
 			repository_path    TEXT NOT NULL DEFAULT '',
 			worktree_name      TEXT NOT NULL DEFAULT '',
 			worktree_root_path TEXT NOT NULL DEFAULT '',
@@ -4208,6 +4258,8 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 			git_remote         TEXT NOT NULL DEFAULT '',
 			git_remote_name    TEXT NOT NULL DEFAULT '',
 			recorded_git_remote TEXT NOT NULL DEFAULT '',
+			remote_inherited   INTEGER NOT NULL DEFAULT 0,
+			checkout_missing   INTEGER NOT NULL DEFAULT 0,
 			repository_path    TEXT NOT NULL DEFAULT '',
 			worktree_name      TEXT NOT NULL DEFAULT '',
 			worktree_root_path TEXT NOT NULL DEFAULT '',
@@ -4234,10 +4286,22 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 			ON session_project_identity_snapshots(
 				machine, repository_path, observed_at DESC
 			) WHERE repository_path != '';
+		CREATE TABLE IF NOT EXISTS project_identity_checkouts (
+			machine           TEXT NOT NULL,
+			checkout_path     TEXT NOT NULL,
+			git_remote        TEXT NOT NULL DEFAULT '',
+			normalized_remote TEXT NOT NULL DEFAULT '',
+			remote_resolution TEXT NOT NULL DEFAULT 'unknown',
+			observed_at       TEXT NOT NULL,
+			PRIMARY KEY (machine, checkout_path)
+		);
 	`); err != nil {
 		return fmt.Errorf(
 			"creating project identity metadata: %w", err,
 		)
+	}
+	if _, err := w.ExecContext(ctx, projectIdentityInheritCandidatesIndexSQL); err != nil {
+		return fmt.Errorf("creating project identity inheritance index: %w", err)
 	}
 	if _, err := w.ExecContext(ctx, projectIdentityRevisionSchemaSQL); err != nil {
 		return fmt.Errorf("creating project identity revision triggers: %w", err)

@@ -834,6 +834,13 @@ func (db *DB) applyWorktreeProjectMappings(
 	result := ApplyWorktreeProjectMappingsResult{
 		MatchedSessions: evaluation.matched,
 	}
+	reconcileProjects := map[string]struct{}{}
+	for _, mapping := range mappings {
+		reconcileProjects[mapping.Project] = struct{}{}
+	}
+	for proj := range evaluation.projects {
+		reconcileProjects[proj] = struct{}{}
+	}
 	for _, update := range evaluation.updates {
 		changed, err := db.applyMappedSessionProjectTx(
 			ctx, tx, update, bumpLocalModifiedAt,
@@ -849,6 +856,15 @@ func (db *DB) applyWorktreeProjectMappings(
 			); err != nil {
 				return result, err
 			}
+			reconcileProjects[update.currentProject] = struct{}{}
+			reconcileProjects[update.nextProject] = struct{}{}
+		}
+	}
+	for proj := range reconcileProjects {
+		if err := db.reconcileInheritedWorktreeIdentitiesTx(
+			ctx, tx, proj, machine,
+		); err != nil {
+			return result, err
 		}
 	}
 	if err := tx.Commit(); err != nil {
@@ -941,6 +957,11 @@ func (db *DB) applyWorktreeProjectMappingToSession(
 			update.nextProject,
 		}); err != nil {
 			return false, err
+		}
+		for _, proj := range []string{update.currentProject, update.nextProject} {
+			if err := db.reconcileInheritedWorktreeIdentitiesTx(ctx, tx, proj, machine); err != nil {
+				return false, err
+			}
 		}
 	}
 	if err := tx.Commit(); err != nil {
@@ -1064,6 +1085,8 @@ func (db *DB) applyWorktreeProjectMappingsToSessionsByPath(
 	})
 
 	var result ApplyWorktreeProjectMappingsResult
+	type machineProject struct{ machine, project string }
+	reconcilePairs := map[machineProject]struct{}{}
 	for _, session := range sessions {
 		if session.assigned {
 			continue
@@ -1076,6 +1099,7 @@ func (db *DB) applyWorktreeProjectMappingsToSessionsByPath(
 			continue
 		}
 		result.MatchedSessions++
+		reconcilePairs[machineProject{session.machine, session.project}] = struct{}{}
 		if !shouldUpdate {
 			continue
 		}
@@ -1093,6 +1117,15 @@ func (db *DB) applyWorktreeProjectMappingsToSessionsByPath(
 			); err != nil {
 				return result, err
 			}
+			reconcilePairs[machineProject{session.machine, update.currentProject}] = struct{}{}
+			reconcilePairs[machineProject{session.machine, update.nextProject}] = struct{}{}
+		}
+	}
+	for pair := range reconcilePairs {
+		if err := db.reconcileInheritedWorktreeIdentitiesTx(
+			ctx, tx, pair.project, pair.machine,
+		); err != nil {
+			return result, err
 		}
 	}
 	if err := tx.Commit(); err != nil {

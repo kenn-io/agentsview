@@ -13226,6 +13226,7 @@ func (e *Engine) writeStagedFullParse(
 	if writeErr != nil {
 		return writeErr
 	}
+	e.invalidateProjectIdentityWritten(s.ID)
 	e.anomalies.recordSanitize(pw.staged.ValidationStats())
 
 	return nil
@@ -13288,6 +13289,9 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 				pendingIndex := pendingIndexes[writtenIndex]
 				outcome.written[pendingIndex] = true
 				outcome.resolved[pendingIndex] = true
+			}
+			if writtenIndex >= 0 && writtenIndex < len(writes) {
+				e.invalidateProjectIdentityWritten(writes[writtenIndex].Session.ID)
 			}
 		}
 		for _, id := range result.FailedIDs {
@@ -13648,9 +13652,13 @@ func (e *Engine) upsertSessionPendingContentForWrite(ctx context.Context,
 	if !ok {
 		return e.db.UpsertSessionPendingContent(ctx, s)
 	}
-	return e.db.UpsertSessionPendingContentWithProjectIdentity(ctx,
+	written, err := e.db.UpsertSessionPendingContentWithProjectIdentity(ctx,
 		s, obs, e.snapshotProjectForWrite(ctx, pw, s),
 	)
+	if err == nil {
+		e.invalidateProjectIdentityWritten(s.ID)
+	}
+	return written, err
 }
 
 func shouldReplaceFullParseMessages(

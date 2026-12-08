@@ -990,6 +990,8 @@ CREATE TABLE IF NOT EXISTS project_identity_observations (
     root_path          TEXT NOT NULL DEFAULT '',
     git_remote         TEXT NOT NULL DEFAULT '',
     git_remote_name    TEXT NOT NULL DEFAULT '',
+    remote_inherited   INTEGER NOT NULL DEFAULT 0,
+    checkout_missing   INTEGER NOT NULL DEFAULT 0,
     repository_path    TEXT NOT NULL DEFAULT '',
     worktree_name      TEXT NOT NULL DEFAULT '',
     worktree_root_path TEXT NOT NULL DEFAULT '',
@@ -1024,6 +1026,8 @@ CREATE TABLE IF NOT EXISTS session_project_identity_snapshots (
     git_remote         TEXT NOT NULL DEFAULT '',
     git_remote_name    TEXT NOT NULL DEFAULT '',
     recorded_git_remote TEXT NOT NULL DEFAULT '',
+    remote_inherited   INTEGER NOT NULL DEFAULT 0,
+    checkout_missing   INTEGER NOT NULL DEFAULT 0,
     repository_path    TEXT NOT NULL DEFAULT '',
     worktree_name      TEXT NOT NULL DEFAULT '',
     worktree_root_path TEXT NOT NULL DEFAULT '',
@@ -1056,6 +1060,25 @@ CREATE INDEX IF NOT EXISTS idx_session_project_identity_snapshots_repo
 
 CREATE INDEX IF NOT EXISTS idx_session_project_identity_snapshots_remote
     ON session_project_identity_snapshots(normalized_remote);
+
+CREATE INDEX IF NOT EXISTS idx_session_project_identity_snapshots_inherit_candidates
+    ON session_project_identity_snapshots(machine, session_id)
+    WHERE recorded_git_remote = ''
+      AND root_path != ''
+      AND (remote_inherited = 1
+           OR (git_remote = '' AND remote_resolution = 'unknown'
+               AND remote_inherited = 0 AND repository_path = ''
+               AND checkout_missing = 1));
+
+CREATE TABLE IF NOT EXISTS project_identity_checkouts (
+    machine           TEXT NOT NULL,
+    checkout_path     TEXT NOT NULL,
+    git_remote        TEXT NOT NULL DEFAULT '',
+    normalized_remote TEXT NOT NULL DEFAULT '',
+    remote_resolution TEXT NOT NULL DEFAULT 'unknown',
+    observed_at       TEXT NOT NULL,
+    PRIMARY KEY (machine, checkout_path)
+);
 
 CREATE TABLE IF NOT EXISTS background_migrations (
     name            TEXT PRIMARY KEY,

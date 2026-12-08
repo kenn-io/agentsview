@@ -62,11 +62,11 @@ func (db *DB) AssignSessionProject(
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	var previousProject string
+	var machine, previousProject string
 	if err := tx.QueryRowContext(ctx,
-		`SELECT project FROM sessions WHERE id = ? AND deleted_at IS NULL`,
+		`SELECT machine, project FROM sessions WHERE id = ? AND deleted_at IS NULL`,
 		sessionID,
-	).Scan(&previousProject); err != nil {
+	).Scan(&machine, &previousProject); err != nil {
 		if err == sql.ErrNoRows {
 			return SessionProjectAssignment{}, err
 		}
@@ -104,6 +104,11 @@ func (db *DB) AssignSessionProject(
 			ctx, tx, sessionID, []string{previousProject, project},
 		); err != nil {
 			return SessionProjectAssignment{}, err
+		}
+		for _, proj := range []string{previousProject, project} {
+			if err := db.reconcileInheritedWorktreeIdentitiesTx(ctx, tx, proj, machine); err != nil {
+				return SessionProjectAssignment{}, err
+			}
 		}
 	}
 
@@ -217,6 +222,11 @@ func (db *DB) ClearSessionProjectAssignment(
 			ctx, tx, sessionID, []string{assignedProject, effectiveProject},
 		); err != nil {
 			return ClearedSessionProjectAssignment{}, err
+		}
+		for _, proj := range []string{assignedProject, effectiveProject} {
+			if err := db.reconcileInheritedWorktreeIdentitiesTx(ctx, tx, proj, machine); err != nil {
+				return ClearedSessionProjectAssignment{}, err
+			}
 		}
 	}
 	if err := tx.Commit(); err != nil {

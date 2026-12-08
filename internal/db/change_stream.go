@@ -555,7 +555,7 @@ func (db *DB) readChangeStreamSessionsTx(
 		return nil, nil, err
 	}
 	memo := make(map[export.ProjectIdentityObservation]export.ProjectReference, 32)
-	refs, err := loadExportProjectReferences(ctx, tx, live, scope, memo)
+	refs, err := db.loadExportProjectReferences(ctx, tx, live, scope, memo)
 	if err != nil {
 		return nil, nil, err
 	}

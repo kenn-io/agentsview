@@ -219,6 +219,12 @@ type ProjectIdentityObservation struct {
 	// OriginImported marks an authoritative per-session identity loaded from
 	// origin metadata, exempting it from local checkout freshness checks.
 	OriginImported bool `json:"-"`
+	// RemoteInherited reports that GitRemote was inherited from another
+	// checkout of the same project rather than observed directly on this path.
+	RemoteInherited bool `json:"-"`
+	// CheckoutMissing reports that permitted local discovery confirmed the
+	// session's working directory no longer exists on disk (ENOENT).
+	CheckoutMissing bool `json:"-"`
 }
 
 type SessionExportCursor struct {

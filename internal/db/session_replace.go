@@ -90,7 +90,7 @@ func (db *DB) ReplaceSessionKeepingTrashedCopy(
 	}
 	var pins []savedPin
 	if _, err := db.writeOneSessionBatchTx(
-		ctx, tx, ctxTx, write, &pending, db.usageOnlyStorage(), &pins,
+		ctx, tx, ctxTx, write, &pending, db.usageOnlyStorage(), &pins, nil,
 	); err != nil {
 		return "", err
 	}
@@ -135,7 +135,7 @@ func (db *DB) writeTrashedSessionCopyTx(ctx context.Context, tx *sql.Tx, queries
 		copyWrite.UsageEvents[i] = ev
 	}
 	copyWrite.PlanUsage = planUsage
-	if _, err := db.writeOneSessionBatchTx(ctx, tx, queries, copyWrite, pending, db.usageOnlyStorage(), nil); err != nil {
+	if _, err := db.writeOneSessionBatchTx(ctx, tx, queries, copyWrite, pending, db.usageOnlyStorage(), nil, nil); err != nil {
 		return "", fmt.Errorf("writing replaced session copy: %w", err)
 	}
 	if externalParent.SessionID != "" {

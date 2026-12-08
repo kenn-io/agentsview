@@ -379,6 +379,8 @@ func (db *DB) repairRepositoryProjectsTx(ctx context.Context, tx *sql.Tx, projec
 		report.Sessions++
 	}
 	if apply {
+		type machineProject struct{ machine, project string }
+		reconcilePairs := map[machineProject]struct{}{}
 		for _, c := range candidates {
 			name, _, err := r.resolve(ctx, c)
 			if err != nil {
@@ -388,6 +390,17 @@ func (db *DB) repairRepositoryProjectsTx(ctx context.Context, tx *sql.Tx, projec
 				if err := r.apply(ctx, c, name); err != nil {
 					return report, err
 				}
+				if name.project != c.currentProject {
+					reconcilePairs[machineProject{c.machine, c.currentProject}] = struct{}{}
+					reconcilePairs[machineProject{c.machine, name.project}] = struct{}{}
+				}
+			}
+		}
+		for pair := range reconcilePairs {
+			if err := db.reconcileInheritedWorktreeIdentitiesTx(
+				ctx, tx, pair.project, pair.machine,
+			); err != nil {
+				return report, err
 			}
 		}
 	}

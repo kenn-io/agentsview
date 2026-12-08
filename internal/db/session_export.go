@@ -1138,7 +1138,7 @@ func (db *DB) exportSessionSummariesTx(
 	if txCache.projectRefMemo == nil {
 		txCache.projectRefMemo = make(map[export.ProjectIdentityObservation]export.ProjectReference, 64)
 	}
-	refs, err := loadExportProjectReferences(
+	refs, err := db.loadExportProjectReferences(
 		ctx, tx, sessionExportIDs(resultRows), archiveScope, txCache.projectRefMemo,
 	)
 	if err != nil {

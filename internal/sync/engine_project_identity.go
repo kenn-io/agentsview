@@ -2,6 +2,7 @@ package sync
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -11,6 +12,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 type projectIdentityCacheEntry struct {
@@ -24,6 +26,7 @@ type projectIdentityCacheEntry struct {
 	worktreeName     string
 	worktreeRootPath string
 	worktreeKind     export.WorktreeRelationship
+	checkoutMissing  bool
 	discoveredAt     time.Time
 	expiresAt        time.Time
 }
@@ -38,11 +41,12 @@ type projectIdentityWrittenEntry struct {
 }
 
 type localGitIdentity struct {
-	rootPath       string
-	repositoryPath string
-	gitDir         string
-	remotes        map[string]string
-	worktreeKind   export.WorktreeRelationship
+	rootPath        string
+	repositoryPath  string
+	gitDir          string
+	remotes         map[string]string
+	worktreeKind    export.WorktreeRelationship
+	checkoutMissing bool
 }
 
 func identityObservationOrZero(
@@ -71,11 +75,12 @@ func (e *Engine) projectIdentityObservation(
 		observedAt = time.Now().UTC()
 	}
 	obs := export.ProjectIdentityObservation{
-		SessionID:  s.ID,
-		Project:    project,
-		Machine:    machine,
-		RootPath:   cached.rootPath,
-		ObservedAt: observedAt,
+		SessionID:       s.ID,
+		Project:         project,
+		Machine:         machine,
+		RootPath:        cached.rootPath,
+		ObservedAt:      observedAt,
+		CheckoutMissing: cached.checkoutMissing,
 	}
 	obs.GitRemoteName = cached.gitRemoteName
 	obs.GitRemote = cached.gitRemote
@@ -194,6 +199,18 @@ func (e *Engine) clearResyncDiscoveryCaches() {
 	e.clearVerifiedSources()
 	e.projectIdentityMu.Lock()
 	clear(e.projectIdentityCache)
+	clear(e.projectIdentityWritten)
+	e.projectIdentityMu.Unlock()
+}
+
+func (e *Engine) invalidateProjectIdentityWritten(sessionIDs ...string) {
+	if len(sessionIDs) == 0 {
+		return
+	}
+	e.projectIdentityMu.Lock()
+	for _, id := range sessionIDs {
+		delete(e.projectIdentityWritten, id)
+	}
 	e.projectIdentityMu.Unlock()
 }
 
@@ -240,6 +257,8 @@ func (e *Engine) cachedProjectIdentity(machine, rootPath string) projectIdentity
 				identity.gitRemoteName = selection.Name
 				identity.gitRemote = selection.Raw
 			}
+		} else {
+			identity.checkoutMissing = discovered.checkoutMissing
 		}
 	}
 	if identity.worktreeRootPath == "" {
@@ -335,6 +354,7 @@ func projectIdentityObservationFingerprint(
 		obs.GitBranch,
 		string(obs.RemoteResolution),
 		strconv.Itoa(obs.RemoteCandidateCount),
+		strconv.FormatBool(obs.CheckoutMissing),
 	}, "\x00")
 }
 
@@ -354,16 +374,36 @@ func discoverLocalGitIdentity(
 	if !safeLocalAbsolutePath(cwd) {
 		return localGitIdentity{}
 	}
+	cleaned := filepath.Clean(cwd)
 	// Skip macOS automounter namespaces: probing them wakes
 	// automountd/opendirectoryd for paths that virtually never exist
 	// locally (see export.IsAutomountNamespacePath).
-	if export.IsAutomountNamespacePath(runtime.GOOS, filepath.Clean(cwd)) {
+	if export.IsAutomountNamespacePath(runtime.GOOS, cleaned) {
 		return localGitIdentity{}
 	}
-	resolved, err := filepath.EvalSymlinks(filepath.Clean(cwd))
+	if !mayProbe(cleaned) {
+		return localGitIdentity{}
+	}
+	resolved, err := filepath.EvalSymlinks(cleaned)
 	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			if surviving, ok := survivingWorktreeAncestor(cleaned, mayProbe); ok {
+				return discoverGitIdentityAtPath(surviving, mayProbe)
+			}
+			recovered := discoverDeletedWorktreeGitIdentity(cleaned, mayProbe)
+			if recovered.rootPath != "" {
+				return recovered
+			}
+			return localGitIdentity{checkoutMissing: true}
+		}
 		return localGitIdentity{}
 	}
+	return discoverGitIdentityAtPath(resolved, mayProbe)
+}
+
+func discoverGitIdentityAtPath(
+	resolved string, mayProbe func(string) bool,
+) localGitIdentity {
 	root := findLocalGitRoot(resolved, mayProbe)
 	if root == "" {
 		return localGitIdentity{}
@@ -386,6 +426,212 @@ func discoverLocalGitIdentity(
 		}
 	}
 	return result
+}
+
+// survivingWorktreeAncestor checks whether a missing cwd lies inside a
+// presumed worktree directory that still exists on disk (for example, a
+// removed build directory inside a surviving nested repository). When an
+// ancestor at or below the worktree root exists, normal Git discovery runs on
+// that surviving path instead of assuming the worktree was deleted.
+func survivingWorktreeAncestor(
+	cleaned string, mayProbe func(string) bool,
+) (string, bool) {
+	var boundary string
+	if repoCandidate, markerDir, leaf, ok := nestedWorktreeLayoutParts(cleaned); ok {
+		boundary = filepath.Join(repoCandidate, markerDir, leaf)
+	} else if containerDir, leaf, ok := worktreeContainerLayoutParts(cleaned); ok {
+		boundary = filepath.Join(containerDir, leaf)
+	}
+	if boundary == "" {
+		return "", false
+	}
+	sep := string(filepath.Separator)
+	cur := filepath.Dir(cleaned)
+	for cur == boundary || strings.HasPrefix(cur, boundary+sep) {
+		if mayProbe(cur) {
+			if resolved, err := filepath.EvalSymlinks(cur); err == nil {
+				return resolved, true
+			}
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		cur = parent
+	}
+	return "", false
+}
+
+const maxDeletedWorktreeSiblingScan = 1024
+
+// discoverDeletedWorktreeGitIdentity recovers repository identity when a
+// short-lived linked worktree was deleted before sync inspected it, using
+// either the surviving parent repository (for nested worktree layouts) or
+// surviving sibling linked worktrees under a single-repo worktree container.
+// gitDir is intentionally left empty because the deleted worktree's own HEAD
+// is gone.
+func discoverDeletedWorktreeGitIdentity(
+	cleaned string, mayProbe func(string) bool,
+) localGitIdentity {
+	if repoCandidate, markerDir, leaf, ok := nestedWorktreeLayoutParts(cleaned); ok {
+		if !mayProbe(repoCandidate) {
+			return localGitIdentity{}
+		}
+		resolvedRepo, err := filepath.EvalSymlinks(repoCandidate)
+		if err != nil {
+			return localGitIdentity{}
+		}
+		if findLocalGitRoot(resolvedRepo, mayProbe) != resolvedRepo {
+			return localGitIdentity{}
+		}
+		_, commonDir, _ := gitDirectoryContext(resolvedRepo, mayProbe)
+		if commonDir == "" {
+			return localGitIdentity{}
+		}
+		configPath := filepath.Join(commonDir, "config")
+		if !mayProbe(configPath) {
+			return localGitIdentity{}
+		}
+		worktreeRoot := filepath.Join(resolvedRepo, markerDir, leaf)
+		return localGitIdentity{
+			rootPath:       worktreeRoot,
+			repositoryPath: repositoryPathForGitContext(resolvedRepo, commonDir, mayProbe),
+			worktreeKind:   export.WorktreeLinked,
+			remotes:        readGitRemotes(configPath),
+		}
+	}
+
+	containerDir, leaf, ok := worktreeContainerLayoutParts(cleaned)
+	if !ok || !mayProbe(containerDir) {
+		return localGitIdentity{}
+	}
+	resolvedContainer, err := filepath.EvalSymlinks(containerDir)
+	if err != nil {
+		return localGitIdentity{}
+	}
+	if gitEntryMarksRoot(filepath.Join(resolvedContainer, ".git"), mayProbe) {
+		return localGitIdentity{}
+	}
+	entries, err := os.ReadDir(resolvedContainer)
+	if err != nil || len(entries) == 0 || len(entries) > maxDeletedWorktreeSiblingScan {
+		return localGitIdentity{}
+	}
+	var agreedCommonDir string
+	linkedCount := 0
+	for _, entry := range entries {
+		if !entry.IsDir() && entry.Type()&os.ModeSymlink == 0 {
+			continue
+		}
+		childPath := filepath.Join(resolvedContainer, entry.Name())
+		if !mayProbe(childPath) {
+			continue
+		}
+		if entry.Type()&os.ModeSymlink != 0 {
+			info, statErr := os.Stat(childPath)
+			if statErr != nil || !info.IsDir() {
+				continue
+			}
+		}
+		if !gitEntryMarksRoot(filepath.Join(childPath, ".git"), mayProbe) {
+			continue
+		}
+		_, commonDir, rel := gitDirectoryContext(childPath, mayProbe)
+		if commonDir == "" {
+			return localGitIdentity{}
+		}
+		if mayProbe(commonDir) {
+			if evalCommon, evalErr := filepath.EvalSymlinks(commonDir); evalErr == nil {
+				commonDir = evalCommon
+			}
+		}
+		if agreedCommonDir == "" {
+			agreedCommonDir = commonDir
+		} else if agreedCommonDir != commonDir {
+			return localGitIdentity{}
+		}
+		if rel == export.WorktreeLinked {
+			linkedCount++
+		}
+	}
+	if linkedCount == 0 || agreedCommonDir == "" {
+		return localGitIdentity{}
+	}
+	configPath := filepath.Join(agreedCommonDir, "config")
+	if !mayProbe(configPath) {
+		return localGitIdentity{}
+	}
+	worktreeRoot := filepath.Join(resolvedContainer, leaf)
+	return localGitIdentity{
+		rootPath:       worktreeRoot,
+		repositoryPath: repositoryPathForGitContext(worktreeRoot, agreedCommonDir, mayProbe),
+		worktreeKind:   export.WorktreeLinked,
+		remotes:        readGitRemotes(configPath),
+	}
+}
+
+func nestedWorktreeLayoutParts(cleaned string) (repoRoot, markerDir, leaf string, ok bool) {
+	sep := string(filepath.Separator)
+	for _, relMarker := range []string{
+		filepath.Join(".claude", "worktrees"),
+		".worktrees",
+	} {
+		marker := sep + relMarker + sep
+		before, after, found := strings.Cut(cleaned, marker)
+		if !found || before == "" {
+			continue
+		}
+		leaf, _, _ = strings.Cut(after, sep)
+		if leaf == "" || leaf == "." || leaf == ".." {
+			continue
+		}
+		return filepath.Clean(before), relMarker, leaf, true
+	}
+	return "", "", "", false
+}
+
+func worktreeContainerLayoutParts(cleaned string) (containerDir, leaf string, ok bool) {
+	sep := string(filepath.Separator)
+	for _, relMarker := range []string{
+		filepath.Join(".roborev", "ci-worktrees"),
+		filepath.Join(".superset", "worktrees"),
+		filepath.Join("conductor", "workspaces"),
+		filepath.Join(".t3", "worktrees"),
+		filepath.Join(".t3code", "worktrees"),
+	} {
+		marker := sep + relMarker + sep
+		before, after, found := strings.Cut(cleaned, marker)
+		if !found {
+			continue
+		}
+		repo, rest, hasLeaf := strings.Cut(after, sep)
+		if !hasLeaf || repo == "" || repo == "." || repo == ".." {
+			continue
+		}
+		if relMarker == filepath.Join(".roborev", "ci-worktrees") && parser.IsRoborevCIWorktreeLeaf(repo) {
+			continue
+		}
+		leaf, _, _ = strings.Cut(rest, sep)
+		if leaf == "" || leaf == "." || leaf == ".." {
+			continue
+		}
+		return filepath.Clean(before + marker + repo), leaf, true
+	}
+	parts := strings.Split(cleaned, sep)
+	for i, part := range parts {
+		if !strings.HasSuffix(part, ".worktrees") || part == ".worktrees" || i+1 >= len(parts) {
+			continue
+		}
+		leaf := parts[i+1]
+		if leaf == "" || leaf == "." || leaf == ".." {
+			continue
+		}
+		container := strings.Join(parts[:i+1], sep)
+		if container == "" {
+			continue
+		}
+		return filepath.Clean(container), leaf, true
+	}
+	return "", "", false
 }
 
 func safeLocalAbsolutePath(p string) bool {
