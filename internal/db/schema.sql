@@ -260,6 +260,8 @@ END;
 -- Indexes
 CREATE INDEX IF NOT EXISTS idx_sessions_ended
     ON sessions(ended_at DESC, id);
+CREATE INDEX IF NOT EXISTS idx_sessions_search_recency
+    ON sessions(julianday(COALESCE(ended_at, started_at)) DESC, id ASC);
 CREATE INDEX IF NOT EXISTS idx_sessions_project
     ON sessions(project);
 CREATE INDEX IF NOT EXISTS idx_sessions_machine
