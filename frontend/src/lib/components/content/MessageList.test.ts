@@ -347,6 +347,10 @@ describe("MessageList follow cancellation", () => {
       [...document.querySelectorAll<HTMLElement>(".tool-group [data-message-ordinal]")].map((el) =>
         Number(el.dataset.messageOrdinal),
       );
+    const footerButtons = () =>
+      [...document.querySelectorAll<HTMLButtonElement>(".group-more button")].map((button) =>
+        button.textContent!.trim(),
+      );
     const clickFooter = (label: string) =>
       [...document.querySelectorAll<HTMLButtonElement>(".group-more button")]
         .find((button) => button.textContent!.trim() === label)!
@@ -422,6 +426,20 @@ describe("MessageList follow cancellation", () => {
       await flushScrollUpdates();
       expect(ui.followLatest).toBe(false);
       expect(shown()).toHaveLength(8);
+    });
+
+    it("keeps new calls on the first page while following in newest-first order", async () => {
+      // Newest first puts the latest calls at the top of the group, so the
+      // followed group stays paged and still shows each call as it arrives.
+      ui.sortNewestFirst = true;
+      ui.followLatest = true;
+      component = mount(MessageList, { target: document.body });
+      await flushScrollUpdates();
+      expect(shown()).toEqual([22, 21, 20, 19, 18, 17, 16, 15]);
+      messages.messages = [...messages.messages, toolMember(23)];
+      await flushScrollUpdates();
+      expect(shown()).toEqual([23, 22, 21, 20, 19, 18, 17, 16]);
+      expect(footerButtons()).toEqual(["show 5 more calls", "show all 13 calls"]);
     });
 
     function readGeometry(offscreenOrdinal?: number) {
