@@ -333,6 +333,25 @@
   "tool_call_group_copied_tool_calls": "Tool calls 已複製",
   "tool_call_group_copied": "已複製！",
   "tool_call_group_running_duration": "執行中 {duration}+",
+  "tool_call_group_show_more": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=other": "再顯示 {count} 個呼叫"
+      }
+    }
+  ],
+  "tool_call_group_show_all": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=other": "顯示全部 {count} 個呼叫"
+      }
+    }
+  ],
+  "tool_call_group_show_fewer": "收起",
   "parallel_group_label": "並行",
   "parallel_group_call_count": [
     {

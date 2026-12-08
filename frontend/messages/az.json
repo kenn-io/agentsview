@@ -344,6 +344,27 @@
   "tool_call_group_copied_tool_calls": "Alət çağırışları kopyalandı",
   "tool_call_group_copied": "Kopyalandı!",
   "tool_call_group_running_duration": "İcra olunur {duration}+",
+  "tool_call_group_show_more": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Daha {count} çağırış göstər",
+        "countPlural=other": "Daha {count} çağırış göstər"
+      }
+    }
+  ],
+  "tool_call_group_show_all": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Bütün {count} çağırışı göstər",
+        "countPlural=other": "Bütün {count} çağırışı göstər"
+      }
+    }
+  ],
+  "tool_call_group_show_fewer": "Daha az göstər",
   "parallel_group_label": "Paralel",
   "parallel_group_call_count": [
     {
