@@ -897,16 +897,13 @@ func repositoryTouchRefsWithRoot(t *testing.T, d *DB, observations ...export.Pro
 	t.Helper()
 	scope, err := d.RepositoryTouchScope(t.Context())
 	require.NoError(t, err)
-	refs := make([]export.ProjectReference, 0, len(observations))
-	for _, obs := range observations {
-		ref, ok := export.RepositoryTouchReference(obs, scope)
-		require.True(t, ok)
-		if ref.Identity != nil && ref.Identity.Kind == export.ProjectKindGitRemote {
+	refs := repositoryTouchRefs(t, d, observations...)
+	for i, obs := range observations {
+		if refs[i].Identity != nil && refs[i].Identity.Kind == export.ProjectKindGitRemote {
 			if original := export.ResolveProjectReferenceFromObservation(obs, scope); original.Identity != nil {
-				ref.Identity.RootKey = original.Identity.RootKey
+				refs[i].Identity.RootKey = original.Identity.RootKey
 			}
 		}
-		refs = append(refs, ref)
 	}
 	return refs
 }
@@ -1028,6 +1025,7 @@ func TestReportingRenamedRemoteReconcilesSessionReplies(t *testing.T) {
 					assert.Equal(t, tc.wantLabel, entry.DisplayLabel)
 				}
 			}
+			require.Len(t, hour.Joint.Projects, len(tc.wantRemotes))
 			assert.Equal(t, tc.wantRemotes, got)
 
 			if tc.checkOldScoped {

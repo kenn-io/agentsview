@@ -45,7 +45,7 @@ func TestWriteProjectIdentityObservationRevertsAfterBatchAndStaleRejection(t *te
 	}}, syncWriteDefault, true)
 	require.Zero(t, outcome.failedSessions)
 
-	// Simulate a stale cached entry from before B: DB rejects it and engine must not cache it.
+	// Simulate a stale cached entry from before B so the DB rejects it.
 	engine.projectIdentityMu.Lock()
 	stale := engine.projectIdentityCache["local\x00"+repo]
 	stale.gitRemote = "https://example.com/org/repo-a.git"

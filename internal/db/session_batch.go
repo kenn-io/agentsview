@@ -1099,18 +1099,14 @@ func (db *DB) writeSessionBatchMetadataTx(ctx context.Context, tx *sql.Tx, queri
 			snapshotProject = *write.IdentitySnapshotProject
 			allowCorrection = true
 		}
-		applied, err := db.upsertProjectIdentityObservationWithSnapshotProjectTxContext(
+		_, promoted, err := db.upsertProjectIdentityObservationWithSnapshotProjectTxContext(
 			ctx, tx, write.IdentityObservation, snapshotProject,
 			upsertResult.inserted, allowCorrection, write.Session.RecordedProject,
 		)
 		if err != nil {
 			return nil, err
 		}
-		obs := write.IdentityObservation
-		if applied && !obs.SourceRecorded && obs.GitRemote != "" && obs.GitRemoteName != "" &&
-			obs.RemoteResolution == export.ProjectResolutionResolved {
-			liveIdentityObs = &obs
-		}
+		liveIdentityObs = promoted
 	}
 	if !upsertResult.inserted &&
 		upsertResult.previousProject != upsertResult.currentProject {

@@ -441,8 +441,8 @@ across different models or buckets.
 When a live checkout changes its configured remote on disk, AgentsView updates
 the stored sessions and repository touches that recorded the old remote on that
 checkout. Repository URLs that an agent wrote into its own transcript stay
-fixed, and version 8 reporting exports reconcile renamed-remote touches with
-untouched replies from the same checkout.
+fixed, and version 8 reporting exports attribute untouched replies to the
+checkout's renamed remote when a tool call in the same session confirms it.
 
 Identities use the existing project identity fields: `key`, `kind`,
 `repository_key`, and, for `git_remote`, a credential-free `normalized_remote`.

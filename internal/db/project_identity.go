@@ -775,7 +775,7 @@ func (db *DB) upsertProjectIdentityObservationWithSnapshotProject(
 		return false, fmt.Errorf("beginning project identity observation upsert: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	applied, err := db.upsertProjectIdentityObservationWithSnapshotProjectTxContext(
+	applied, _, err := db.upsertProjectIdentityObservationWithSnapshotProjectTxContext(
 		ctx, tx, obs, snapshotProject, false, allowSnapshotProjectCorrection, false,
 	)
 	if err != nil {
@@ -880,7 +880,7 @@ func (db *DB) upsertSessionWithProjectIdentity(ctx context.Context,
 		}
 	}
 	if obs.Project != "" {
-		if _, err := db.upsertProjectIdentityObservationWithSnapshotProjectTxContext(
+		if _, _, err := db.upsertProjectIdentityObservationWithSnapshotProjectTxContext(
 			ctx, tx, obs, snapshotProject, result.inserted, true, s.RecordedProject,
 		); err != nil {
 			return sessionUpsertResult{}, err
@@ -906,7 +906,7 @@ func (db *DB) upsertProjectIdentityObservationTxContext(
 	tx *sql.Tx,
 	obs export.ProjectIdentityObservation,
 ) error {
-	_, err := db.upsertProjectIdentityObservationWithSnapshotProjectTxContext(
+	_, _, err := db.upsertProjectIdentityObservationWithSnapshotProjectTxContext(
 		ctx, tx, obs, obs.Project, false, false, false,
 	)
 	return err
@@ -920,20 +920,21 @@ func (db *DB) upsertProjectIdentityObservationWithSnapshotProjectTxContext(
 	sessionInserted bool,
 	allowSnapshotProjectCorrection bool,
 	recordedProject bool,
-) (bool, error) {
+) (bool, *export.ProjectIdentityObservation, error) {
 	normalized, err := normalizeProjectIdentityObservation(obs)
 	if err != nil {
-		return false, err
+		return false, nil, err
 	}
 	if !recordedProject {
 		normalized, err = db.attributeRepositoryObservationTx(ctx, tx, normalized, snapshotProject)
 		if err != nil {
-			return false, err
+			return false, nil, err
 		}
 	}
-	if newer, stale, err := findNewerLiveCheckoutRemoteTx(ctx, tx, normalized); err != nil {
-		return false, err
-	} else if stale {
+	adopted := false
+	if newer, err := findNewerLiveCheckoutRemoteTx(ctx, tx, normalized); err != nil {
+		return false, nil, err
+	} else if newer != nil {
 		// Reject stale overwrites of existing snapshots. If a brand-new local
 		// session arrives from a stale cache, adopt the checkout's newer live
 		// remote so it does not stay unknown or reinsert superseded aggregates.
@@ -944,10 +945,10 @@ func (db *DB) upsertProjectIdentityObservationWithSnapshotProjectTxContext(
 			normalized.SessionID, export.ProjectResolutionUnknown,
 		).Scan(&hasSnap)
 		if snapErr == nil {
-			return false, nil
+			return false, nil, nil
 		}
 		if !errors.Is(snapErr, sql.ErrNoRows) {
-			return false, fmt.Errorf("checking existing snapshot before stale rejection: %w", snapErr)
+			return false, nil, fmt.Errorf("checking existing snapshot before stale rejection: %w", snapErr)
 		}
 		normalized.GitRemote = newer.gitRemote
 		normalized.GitRemoteName = newer.gitRemoteName
@@ -957,8 +958,9 @@ func (db *DB) upsertProjectIdentityObservationWithSnapshotProjectTxContext(
 		normalized.Key = ""
 		normalized, err = normalizeProjectIdentityObservation(normalized)
 		if err != nil {
-			return false, err
+			return false, nil, err
 		}
+		adopted = true
 	}
 	if err := upsertProjectIdentityObservationExec(
 		ctx, tx,
@@ -967,19 +969,24 @@ func (db *DB) upsertProjectIdentityObservationWithSnapshotProjectTxContext(
 		},
 		normalized,
 	); err != nil {
-		return false, err
+		return false, nil, err
 	}
-	if err := writeSessionProjectIdentitySnapshotExec(
+	promoted, err := writeSessionProjectIdentitySnapshotExec(
 		ctx, tx,
 		func(ctx context.Context, query string, args ...any) rowScanner {
 			return tx.QueryRowContext(ctx, query, args...)
 		},
 		normalized, snapshotProject, sessionInserted,
 		allowSnapshotProjectCorrection,
-	); err != nil {
-		return false, err
+	)
+	if err != nil {
+		return false, nil, err
 	}
-	return true, nil
+	if promoted == nil && adopted {
+		obsCopy := normalized
+		promoted = &obsCopy
+	}
+	return true, promoted, nil
 }
 
 type newerLiveCheckoutRemote struct {
@@ -990,61 +997,83 @@ type newerLiveCheckoutRemote struct {
 
 // findNewerLiveCheckoutRemoteTx checks the latest live snapshot per checkout
 // column (one indexed LIMIT 1 seek each, without filtering by remote so
-// unchanged-remote observations never scan history) and reports whether a
-// strictly newer live observation already established a different remote.
+// unchanged-remote observations never scan history) and returns the newest
+// remote when a strictly newer live observation already established a
+// different one.
 func findNewerLiveCheckoutRemoteTx(
 	ctx context.Context,
 	tx *sql.Tx,
 	obs export.ProjectIdentityObservation,
-) (newerLiveCheckoutRemote, bool, error) {
-	if obs.SourceArchiveID != "" || obs.SourceRecorded ||
+) (*newerLiveCheckoutRemote, error) {
+	if obs.SourceArchiveID != "" || obs.SourceRecorded || obs.OriginImported ||
 		obs.GitRemote == "" || obs.GitRemoteName == "" ||
 		obs.RemoteResolution != export.ProjectResolutionResolved ||
 		obs.ObservedAt.IsZero() {
-		return newerLiveCheckoutRemote{}, false, nil
+		return nil, nil
 	}
-	checkLatest := func(query string, matchPath string) (newerLiveCheckoutRemote, bool, error) {
+	type candidate struct {
+		gitRemote        string
+		gitRemoteName    string
+		normalizedRemote string
+		observedAt       time.Time
+	}
+	fetchLatest := func(query string, matchPath string) (*candidate, error) {
 		if matchPath == "" {
-			return newerLiveCheckoutRemote{}, false, nil
+			return nil, nil
 		}
 		var observedAtStr, gitRemote, gitRemoteName, normalizedRemote string
-		err := tx.QueryRowContext(ctx, query,
-			obs.Machine, matchPath, export.ProjectResolutionResolved,
-		).Scan(&observedAtStr, &gitRemote, &gitRemoteName, &normalizedRemote)
+		err := tx.QueryRowContext(ctx, query, obs.Machine, matchPath).Scan(
+			&observedAtStr, &gitRemote, &gitRemoteName, &normalizedRemote,
+		)
 		if errors.Is(err, sql.ErrNoRows) {
-			return newerLiveCheckoutRemote{}, false, nil
+			return nil, nil
 		}
 		if err != nil {
-			return newerLiveCheckoutRemote{}, false, fmt.Errorf("checking live checkout freshness: %w", err)
+			return nil, fmt.Errorf("checking live checkout freshness: %w", err)
 		}
-		if normalizedRemote == obs.NormalizedRemote {
-			return newerLiveCheckoutRemote{}, false, nil
+		if t, parseErr := time.Parse(time.RFC3339Nano, observedAtStr); parseErr == nil {
+			return &candidate{
+				gitRemote:        gitRemote,
+				gitRemoteName:    gitRemoteName,
+				normalizedRemote: normalizedRemote,
+				observedAt:       t,
+			}, nil
 		}
-		if t, parseErr := time.Parse(time.RFC3339Nano, observedAtStr); parseErr == nil && obs.ObservedAt.Before(t) {
-			return newerLiveCheckoutRemote{
-				gitRemote: gitRemote, gitRemoteName: gitRemoteName, observedAt: t,
-			}, true, nil
-		}
-		return newerLiveCheckoutRemote{}, false, nil
+		return nil, nil
 	}
-	if newer, stale, err := checkLatest(`
+	best, err := fetchLatest(`
 		SELECT snap.observed_at, snap.git_remote, snap.git_remote_name, snap.normalized_remote
 		FROM session_project_identity_snapshots snap
 		WHERE snap.machine = ? AND snap.root_path = ? AND snap.root_path != ''
-		  AND snap.recorded_git_remote = '' AND snap.remote_resolution = ?
+		  AND snap.recorded_git_remote = '' AND snap.remote_resolution = 'resolved'
 		  AND snap.git_remote != ''
 		  AND EXISTS (SELECT 1 FROM sessions s WHERE s.id = snap.session_id AND s.deleted_at IS NULL)
-		ORDER BY snap.observed_at DESC LIMIT 1`, obs.RootPath); err != nil || stale {
-		return newer, stale, err
+		ORDER BY snap.observed_at DESC LIMIT 1`, obs.RootPath)
+	if err != nil {
+		return nil, err
 	}
-	return checkLatest(`
+	repoLatest, err := fetchLatest(`
 		SELECT snap.observed_at, snap.git_remote, snap.git_remote_name, snap.normalized_remote
 		FROM session_project_identity_snapshots snap
 		WHERE snap.machine = ? AND snap.repository_path = ? AND snap.repository_path != ''
-		  AND snap.recorded_git_remote = '' AND snap.remote_resolution = ?
+		  AND snap.recorded_git_remote = '' AND snap.remote_resolution = 'resolved'
 		  AND snap.git_remote != ''
 		  AND EXISTS (SELECT 1 FROM sessions s WHERE s.id = snap.session_id AND s.deleted_at IS NULL)
 		ORDER BY snap.observed_at DESC LIMIT 1`, obs.RepositoryPath)
+	if err != nil {
+		return nil, err
+	}
+	if repoLatest != nil && (best == nil || repoLatest.observedAt.After(best.observedAt)) {
+		best = repoLatest
+	}
+	if best != nil && best.normalizedRemote != obs.NormalizedRemote && obs.ObservedAt.Before(best.observedAt) {
+		return &newerLiveCheckoutRemote{
+			gitRemote:     best.gitRemote,
+			gitRemoteName: best.gitRemoteName,
+			observedAt:    best.observedAt,
+		}, nil
+	}
+	return nil, nil
 }
 
 func writeSessionProjectIdentitySnapshotExec(
@@ -1055,28 +1084,28 @@ func writeSessionProjectIdentitySnapshotExec(
 	snapshotProject string,
 	sessionInserted bool,
 	allowProjectCorrection bool,
-) error {
+) (*export.ProjectIdentityObservation, error) {
 	snapshotProject = strings.TrimSpace(snapshotProject)
 	if snapshotProject == "" {
 		if !sessionInserted {
-			return nil
+			return nil, nil
 		}
 		sessionID := strings.TrimSpace(obs.SessionID)
 		if sessionID == "" {
-			return nil
+			return nil, nil
 		}
 		if _, err := tx.ExecContext(ctx, `
 			DELETE FROM session_project_identity_snapshots
 			WHERE session_id = ?`, sessionID); err != nil {
-			return fmt.Errorf("deleting session project identity snapshot: %w", err)
+			return nil, fmt.Errorf("deleting session project identity snapshot: %w", err)
 		}
-		return nil
+		return nil, nil
 	}
 	snapshot := obs
 	snapshot.Project = snapshotProject
 	snapshot, err := normalizeProjectIdentityObservation(snapshot)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	return upsertSessionProjectIdentitySnapshotExec(
 		ctx, tx, queryRow, snapshot, allowProjectCorrection,
@@ -1311,17 +1340,17 @@ func upsertSessionProjectIdentitySnapshotExec(
 	queryRow contextQueryRow,
 	obs export.ProjectIdentityObservation,
 	allowProjectCorrection bool,
-) error {
+) (*export.ProjectIdentityObservation, error) {
 	if obs.SessionID == "" {
-		return nil
+		return nil, nil
 	}
 	var sessionProject, sessionCwd string
 	if err := queryRow(ctx, `SELECT project, cwd FROM sessions WHERE id = ?`,
 		obs.SessionID).Scan(&sessionProject, &sessionCwd); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return nil
+			return nil, nil
 		}
-		return fmt.Errorf("checking session for project identity snapshot: %w", err)
+		return nil, fmt.Errorf("checking session for project identity snapshot: %w", err)
 	}
 	var existing export.ProjectResolution
 	var existingKey string
@@ -1387,7 +1416,7 @@ func upsertSessionProjectIdentitySnapshotExec(
 					UPDATE session_project_identity_snapshots
 					SET recorded_git_remote = ? WHERE session_id = ?`,
 					obs.GitRemote, obs.SessionID); err != nil {
-					return fmt.Errorf("saving recorded repository URL: %w", err)
+					return nil, fmt.Errorf("saving recorded repository URL: %w", err)
 				}
 			}
 			// Advance observed_at when a verified live checkout re-confirms the
@@ -1402,7 +1431,7 @@ func upsertSessionProjectIdentitySnapshotExec(
 					UPDATE session_project_identity_snapshots
 					SET observed_at = ? WHERE session_id = ?`,
 					obs.ObservedAt.UTC().Format(time.RFC3339Nano), obs.SessionID); err != nil {
-					return fmt.Errorf("refreshing confirmed checkout timestamp: %w", err)
+					return nil, fmt.Errorf("refreshing confirmed checkout timestamp: %w", err)
 				}
 			}
 			if allowProjectCorrection && existingProject != obs.Project {
@@ -1410,18 +1439,18 @@ func upsertSessionProjectIdentitySnapshotExec(
 					UPDATE session_project_identity_snapshots
 					SET project = ?
 					WHERE session_id = ?`, obs.Project, obs.SessionID); err != nil {
-					return fmt.Errorf(
+					return nil, fmt.Errorf(
 						"correcting session project identity snapshot label: %w", err,
 					)
 				}
 			}
-			return nil
+			return nil, nil
 		}
 		if liveRemoteUpdate && !allowProjectCorrection && existingProject != "" {
 			obs.Project = existingProject
 		}
 	} else if !errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("checking session project identity snapshot: %w", err)
+		return nil, fmt.Errorf("checking session project identity snapshot: %w", err)
 	}
 
 	recordedRemote := ""
@@ -1464,7 +1493,7 @@ func upsertSessionProjectIdentitySnapshotExec(
 		obs.NormalizedRemote, obs.KeySource, obs.Key,
 	)
 	if err != nil {
-		return fmt.Errorf("upserting session project identity snapshot: %w", err)
+		return nil, fmt.Errorf("upserting session project identity snapshot: %w", err)
 	}
 	if existingMachine != "" && existingRemote == "" && obs.SourceRecorded {
 		// Reconcile the old evidence key across source and effective labels,
@@ -1473,7 +1502,7 @@ func upsertSessionProjectIdentitySnapshotExec(
 			ctx, tx, existingMachine, existingRoot, "",
 			[]string{existingProject, obs.Project, sessionProject},
 		); err != nil {
-			return fmt.Errorf("reconciling recovered project identity root: %w", err)
+			return nil, fmt.Errorf("reconciling recovered project identity root: %w", err)
 		}
 	}
 	if liveRemoteUpdate && existingMachine != "" {
@@ -1485,20 +1514,21 @@ func upsertSessionProjectIdentitySnapshotExec(
 				ctx, tx, obs, existingMachine, existingRoot, existingRepoPath,
 				existingNormalizedRemote,
 			); err != nil {
-				return fmt.Errorf("reconciling sibling checkout snapshots: %w", err)
+				return nil, fmt.Errorf("reconciling sibling checkout snapshots: %w", err)
 			}
 		}
 		if err := reconcileProjectIdentityAggregateKeyExec(
 			ctx, tx, existingMachine, existingRoot, existingRemote,
 			[]string{existingProject, obs.Project, sessionProject},
 		); err != nil {
-			return fmt.Errorf("reconciling updated checkout remote: %w", err)
+			return nil, fmt.Errorf("reconciling updated checkout remote: %w", err)
 		}
 		if err := promoteLiveSnapshotRepositoryTouchesTx(ctx, tx, obs); err != nil {
-			return fmt.Errorf("promoting stored touches for updated checkout remote: %w", err)
+			return nil, fmt.Errorf("promoting stored touches for updated checkout remote: %w", err)
 		}
+		return &obs, nil
 	}
-	return nil
+	return nil, nil
 }
 
 // reconcileSiblingCheckoutSnapshotsTx updates other non-recorded session
@@ -1611,8 +1641,8 @@ func promoteLiveSnapshotRepositoryTouchesTx(
 	}
 	scope := export.IdentityScope{ArchiveID: archiveID, ArchiveSalt: archiveSalt}
 	var observed []export.ProjectReference
-	for _, rootPath := range []string{obs.RootPath, obs.RepositoryPath} {
-		if rootPath == "" || (len(observed) > 0 && rootPath == obs.RootPath) {
+	for _, rootPath := range slices.Compact([]string{obs.RootPath, obs.RepositoryPath}) {
+		if rootPath == "" {
 			continue
 		}
 		candidate := obs

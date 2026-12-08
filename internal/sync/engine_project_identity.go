@@ -153,12 +153,15 @@ func (e *Engine) recordCheckoutRemoteLocked(skipSessionKey string, obs export.Pr
 	if !changed {
 		return
 	}
+	sameCheckout := func(root, repo string) bool {
+		return (obs.RootPath != "" && root == obs.RootPath) ||
+			(obs.RepositoryPath != "" && repo == obs.RepositoryPath)
+	}
 	for key, entry := range e.projectIdentityWritten {
 		if key == skipSessionKey || entry.machine != obs.Machine || entry.gitRemote == obs.GitRemote {
 			continue
 		}
-		if (obs.RootPath != "" && entry.rootPath == obs.RootPath) ||
-			(obs.RepositoryPath != "" && entry.repositoryPath == obs.RepositoryPath) {
+		if sameCheckout(entry.rootPath, entry.repositoryPath) {
 			delete(e.projectIdentityWritten, key)
 		}
 	}
@@ -167,8 +170,7 @@ func (e *Engine) recordCheckoutRemoteLocked(skipSessionKey string, obs export.Pr
 		if !strings.HasPrefix(key, prefix) || entry.gitRemote == obs.GitRemote {
 			continue
 		}
-		if (obs.RootPath != "" && entry.rootPath == obs.RootPath) ||
-			(obs.RepositoryPath != "" && entry.repositoryPath == obs.RepositoryPath) {
+		if sameCheckout(entry.rootPath, entry.repositoryPath) {
 			delete(e.projectIdentityCache, key)
 		}
 	}
