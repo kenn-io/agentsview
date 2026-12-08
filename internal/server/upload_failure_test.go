@@ -336,9 +336,13 @@ func TestUploadSessionPrivacyPolicy(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, content, string(source))
 			assertStatus(t, te.upload(t, "incoming.jsonl", content, "project=myproj"), http.StatusOK)
+			session, err = te.db.GetSessionFull(t.Context(), "incoming")
+			require.NoError(t, err)
+			require.NotNil(t, session)
 			messages, err := te.db.GetAllMessages(t.Context(), "incoming")
 			require.NoError(t, err)
 			require.NotEmpty(t, messages)
+			assert.Equal(t, len(messages), session.MessageCount)
 			for _, message := range messages {
 				assert.NotContains(t, message.Content, "private output")
 			}
