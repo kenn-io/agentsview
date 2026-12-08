@@ -296,8 +296,8 @@ stay outside trusted Recall until promoted.
 
 When your machine runs on battery, scheduled model passes pause and resume
 within about a minute of returning to AC power, or on the next daemon start if
-the daemon exited while waiting. Retraction of entries from trashed, automated,
-or secret-bearing sessions continues on battery.
+the daemon exited while waiting. Retraction continues on battery for trashed,
+automated, secret-bearing, and project-excluded sessions.
 
 ```toml
 [recall.extract]
@@ -370,6 +370,37 @@ default, `"block"`, keeps every recorded finding blocking. Consider `"allow"`
 when the endpoint is a machine you own and your archive is full of paths and
 identifiers that trip the entropy heuristic; keep the default for any endpoint
 where you would not send a suspected secret.
+
+### Limit extraction to selected projects
+
+Set `projects` to include only the listed projects, or set `exclude_projects` to
+skip the listed projects. Use at most one nonempty list under
+`[recall.extract]`. With both lists empty or omitted, every project can be
+considered. As with `[pg]` in `config.toml`, names match the session's current
+project exactly, including case and whitespace. Run `agentsview project list` to
+check the labels.
+
+```toml
+[recall.extract]
+exclude_projects = ["scratch", "private-notes"]
+```
+
+The filter only narrows eligibility, including for
+`recall extract run --session`. Automation, trash, and secret-scan gates still
+apply. Extraction checks the current project before each unit it sends to the
+model and again before saving the output. If a session moves out of scope
+mid-extraction, its remaining units are not sent and its pending output is
+discarded. Restart the daemon to apply a configuration change. Reconciliation
+removes unreviewed automatic entries and progress for newly excluded sessions,
+even if extraction is disabled. Human-reviewed and human-rejected entries stay
+as they are. The generation fingerprint stays the same, and activation checks
+coverage only for eligible sessions in scope.
+
+`recall extract status` counts sessions excluded solely by the project filter
+that would otherwise be eligible now (`project_excluded_sessions` in JSON).
+`recall extract doctor` prints both configured lists before its model probe.
+
+### Manage extraction generations
 
 Each distillation configuration (model, prompts, segmentation, and request
 shape) is fingerprinted as a *generation*. Changing the configuration builds a

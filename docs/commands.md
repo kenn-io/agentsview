@@ -2618,7 +2618,10 @@ see [Recall](/docs/recall/#automatic-extraction). `preview` replaces the
 earlier `extract --session <id> --dry-run` form, which still works as a
 fallback. Extraction subcommands work on the local archive only and reject
 `--server`. While a daemon owns the archive, it runs extraction passes itself
-and refuses manual `run`, `activate`, and `retire`.
+and refuses manual `run`, `activate`, and `retire`. To check the configured
+[project filter](/docs/recall/#limit-extraction-to-selected-projects), use
+`doctor` to show both lists and `status` to count otherwise eligible sessions
+that the filter excludes.
 
 Use an isolated `AGENTSVIEW_DATA_DIR` for Recall population experiments. Test
 imports with `--dry-run` first; writing requires `--yes`, and a remote write

@@ -765,6 +765,24 @@ func updateSessionProjectTx(
 	return int(changed), nil
 }
 
+func (db *DB) applyMappedSessionProjectTx(
+	ctx context.Context, tx *sql.Tx, update worktreeMappingSessionUpdate, bumpLocalModifiedAt bool,
+) (int, error) {
+	changed, err := updateSessionProjectTx(ctx, tx, update, bumpLocalModifiedAt)
+	if err != nil {
+		return 0, err
+	}
+	if changed > 0 && !db.ExtractProjectAllowed(update.nextProject) {
+		// Sync mappings leave local_modified_at unchanged. Retract here so a
+		// reconciliation pass between the content commit and the mapping
+		// cannot strand generated output behind its watermark.
+		if err := retractExtractSessionOutputTx(ctx, tx, update.id); err != nil {
+			return 0, fmt.Errorf("retracting recall output for mapped session %s: %w", update.id, err)
+		}
+	}
+	return changed, nil
+}
+
 func (db *DB) ApplyWorktreeProjectMappings(
 	ctx context.Context,
 	machine string,
@@ -817,7 +835,7 @@ func (db *DB) applyWorktreeProjectMappings(
 		MatchedSessions: evaluation.matched,
 	}
 	for _, update := range evaluation.updates {
-		changed, err := updateSessionProjectTx(
+		changed, err := db.applyMappedSessionProjectTx(
 			ctx, tx, update, bumpLocalModifiedAt,
 		)
 		if err != nil {
@@ -910,7 +928,7 @@ func (db *DB) applyWorktreeProjectMappingToSession(
 		return false, nil
 	}
 
-	changed, err := updateSessionProjectTx(
+	changed, err := db.applyMappedSessionProjectTx(
 		ctx, tx, evaluation.updates[0], bumpLocalModifiedAt,
 	)
 	if err != nil {
@@ -1061,7 +1079,7 @@ func (db *DB) applyWorktreeProjectMappingsToSessionsByPath(
 		if !shouldUpdate {
 			continue
 		}
-		changed, err := updateSessionProjectTx(
+		changed, err := db.applyMappedSessionProjectTx(
 			ctx, tx, update, bumpLocalModifiedAt,
 		)
 		if err != nil {

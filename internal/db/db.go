@@ -1107,6 +1107,7 @@ type DB struct {
 	// finding blocks) until then, so read-only tools and archives without
 	// extraction keep the strict boundary.
 	extractAllowCandidateFindings atomic.Bool
+	extractProjects               atomic.Pointer[extractProjectScope]
 
 	cursorMu     sync.RWMutex
 	cursorSecret []byte

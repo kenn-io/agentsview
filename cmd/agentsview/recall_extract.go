@@ -133,6 +133,7 @@ func buildExtractManager(
 	if err != nil {
 		return nil, err
 	}
+	database.SetExtractProjectFilter(cfg.Projects, cfg.ExcludeProjects)
 	return extract.NewManager(extract.ManagerConfig{
 		DB:             database,
 		Client:         dist.Client,
@@ -159,6 +160,7 @@ func setupRecallExtraction(
 	if !cfg.Recall.Extract.Enabled {
 		database.SetExtractCandidateFindingsAllowed(
 			cfg.Recall.Extract.AllowCandidateFindings())
+		database.SetExtractProjectFilter(cfg.Recall.Extract.Projects, cfg.Recall.Extract.ExcludeProjects)
 		return setupExtractReconcileOnly(ctx, database, idle)
 	}
 	dist, err := resolveExtractDistillation(cfg.Recall.Extract)
@@ -420,6 +422,7 @@ func printExtractStatusHuman(w io.Writer, status extract.Status) {
 		"(%d tracked, %d eligible not started)\n",
 		status.Stats.Done, status.Stats.Partial, status.Stats.Pending,
 		status.Stats.Failed, sessions, status.EligibleBacklog)
+	fmt.Fprintf(w, "Sessions excluded by project filter: %d\n", status.ProjectExcludedSessions)
 	coverage := 0.0
 	if status.Stats.UnitsTotal > 0 {
 		coverage = 100 * float64(status.Stats.UnitsDone) /
@@ -555,6 +558,8 @@ func newRecallExtractDoctorCommand() *cobra.Command {
 				candidateGate = config.RecallCandidateFindingsAllow
 			}
 			fmt.Fprintf(out, "Candidate findings: %s\n", candidateGate)
+			fmt.Fprintf(out, "projects: %q\n", cfg.Recall.Extract.Projects)
+			fmt.Fprintf(out, "exclude_projects: %q\n", cfg.Recall.Extract.ExcludeProjects)
 			fmt.Fprintf(out, "Fingerprint: %s\n", fingerprint)
 
 			ctx, cancel := context.WithTimeout(cmd.Context(),
