@@ -292,3 +292,96 @@ func TestSameOriginFrictionDigestHidesListedDate(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), date, "explicit targets name the digest date")
 }
+
+// TestSameOriginSessionUsageErrorsHideBodyAndPath drives SessionUsage through
+// each of its error returns against a saved target whose URL path and answers
+// carry synthetic secrets. No returned text names either; an explicit target
+// keeps naming its endpoint and response.
+func TestSameOriginSessionUsageErrorsHideBodyAndPath(t *testing.T) {
+	const pathSecret, bodySecret = "private-path-secret", "private-response"
+	answer := func(status int, contentType, body string) *httptest.Server {
+		hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", contentType)
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(body))
+		}))
+		t.Cleanup(hub.Close)
+		return hub
+	}
+	for _, tc := range []struct {
+		name string
+		// base returns the target URL; it may set up the environment.
+		base func(t *testing.T) string
+		want string
+		// explicitLeaks marks cases whose explicit-target text names the
+		// path or response, proving the saved-target assertions can fail.
+		explicitLeaks bool
+	}{
+		{
+			name: "client creation",
+			base: func(t *testing.T) string {
+				hub := answer(http.StatusOK, "application/json", `{}`)
+				t.Setenv("AGENTSVIEW_SIGNING_URL", hub.URL+"/"+pathSecret)
+				return hub.URL + "/" + pathSecret
+			},
+			want: "set AGENTSVIEW_SIGNING_URL, AGENTSVIEW_SIGNING_KEY_ID and AGENTSVIEW_SIGNING_KEY_FILE together",
+		},
+		{
+			name: "transport error",
+			base: func(t *testing.T) string {
+				hub := answer(http.StatusOK, "application/json", `{}`)
+				hub.Close()
+				return hub.URL + "/" + pathSecret
+			},
+			want: "request to http://127.0.0.1:", explicitLeaks: true,
+		},
+		{
+			name: "non-2xx body",
+			base: func(*testing.T) string {
+				return answer(http.StatusInternalServerError, "application/json", `{"error":"`+bodySecret+`"}`).URL + "/" + pathSecret
+			},
+			want: "GET request: HTTP 500", explicitLeaks: true,
+		},
+		{
+			name: "not implemented body",
+			base: func(*testing.T) string {
+				return answer(http.StatusNotImplemented, "application/json", `{"error":"`+bodySecret+`"}`).URL + "/" + pathSecret
+			},
+			want: "http: not implemented",
+		},
+		{
+			// The generated client always allocates JSON200 for a 200, so an
+			// empty answer surfaces as an unexpected EOF.
+			name: "empty JSON200",
+			base: func(*testing.T) string {
+				return answer(http.StatusOK, "application/json", "").URL + "/" + pathSecret
+			},
+			want: "unexpected EOF",
+		},
+		{
+			name: "undecodable JSON200",
+			base: func(*testing.T) string {
+				return answer(http.StatusOK, "application/json", `{"session_id":["`+bodySecret+`"]}`).URL + "/" + pathSecret
+			},
+			want: "GET request: HTTP 200: response could not be decoded",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("AGENTSVIEW_SIGNING_URL", "")
+			base := tc.base(t)
+			req := service.SessionUsageRequest{ID: "synthetic-session"}
+
+			_, err := NewHTTPBackend(base, "", false, "", WithSameOrigin()).SessionUsage(t.Context(), req)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.want)
+			assert.NotContains(t, err.Error(), pathSecret)
+			assert.NotContains(t, err.Error(), bodySecret)
+
+			if tc.explicitLeaks {
+				_, err = NewHTTPBackend(base, "", false, "").SessionUsage(t.Context(), req)
+				require.Error(t, err)
+				assert.Regexp(t, pathSecret+"|"+bodySecret, err.Error(), "explicit targets keep naming their endpoint or response")
+			}
+		})
+	}
+}
