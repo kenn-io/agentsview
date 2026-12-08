@@ -342,6 +342,27 @@
   "tool_call_group_copied_tool_calls": "コピーされたツール呼び出し",
   "tool_call_group_copied": "コピーしました！",
   "tool_call_group_running_duration": "実行中 {duration}+",
+  "tool_call_group_show_more": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "さらに {count} 件を表示",
+        "countPlural=other": "さらに {count} 件を表示"
+      }
+    }
+  ],
+  "tool_call_group_show_all": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "全 {count} 件を表示",
+        "countPlural=other": "全 {count} 件を表示"
+      }
+    }
+  ],
+  "tool_call_group_show_fewer": "折りたたむ",
   "parallel_group_label": "平行",
   "parallel_group_call_count": [
     {

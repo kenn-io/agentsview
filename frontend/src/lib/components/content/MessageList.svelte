@@ -2,7 +2,7 @@
   import { fileReferences } from "../../stores/file-references.svelte.js";
   import { errorTelemetry } from "../../utils/error-telemetry.js";
   import { onDestroy, tick, untrack } from "svelte";
-  import { SvelteSet } from "svelte/reactivity";
+  import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import { Button, EmptyState, overlayScrollbars } from "@kenn-io/kit-ui";
   // kit-ui-check-ignore: MessageList uses the local TanStack wrapper for pinned-message scroll reconciliation and per-session measurement cache resets; kit-ui VirtualList does not expose those controls yet.
   import type { Virtualizer } from "@tanstack/virtual-core";
@@ -18,6 +18,7 @@
   import EmptyMessagesRow from "./EmptyMessagesRow.svelte";
   import SystemBoundaryCard from "../system/SystemBoundaryCard.svelte";
   import ToolCallGroup from "./ToolCallGroup.svelte";
+  import { TOOL_GROUP_PAGE_CALLS } from "../../utils/toolGroupVisibility.js";
   import type { DbMessage as Message } from "../../api/generated/index.js";
   import { primaryOrdinal, type DisplayItem } from "../../utils/display-items.js";
   import {
@@ -593,9 +594,16 @@
   // Ordinals of empty messages whose collapsed row is open. Ordinals are
   // per session, so a session change closes every row.
   const openEmptyOrdinals = new SvelteSet<number>();
+  // Calls shown in each long tool group, keyed by the group's first
+  // ordinal, which stays put while a live group grows. The list keeps it
+  // because the virtualizer unmounts groups scrolled out of view.
+  const toolGroupShownCalls = new SvelteMap<number, number>();
   $effect(() => {
     void messages.sessionId;
-    untrack(() => openEmptyOrdinals.clear());
+    untrack(() => {
+      openEmptyOrdinals.clear();
+      toolGroupShownCalls.clear();
+    });
   });
 
   function setEmptyGroupOpen(ordinals: number[], open: boolean) {
@@ -1110,6 +1118,10 @@
             {/if}
             {#if item.kind === "tool-group"}
               <ToolCallGroup
+                bind:shownCalls={
+                  () => toolGroupShownCalls.get(item.ordinals[0]!) ?? TOOL_GROUP_PAGE_CALLS,
+                  (calls) => toolGroupShownCalls.set(item.ordinals[0]!, calls)
+                }
                 messages={item.messages}
                 timestamp={item.timestamp}
                 searchable={true}

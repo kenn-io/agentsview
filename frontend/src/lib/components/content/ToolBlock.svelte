@@ -1,7 +1,7 @@
 <!-- ABOUTME: Renders a collapsible tool call block with metadata tags and content. -->
 <!-- ABOUTME: Supports Task tool calls with inline subagent conversation expansion. -->
 <script lang="ts">
-  import { onDestroy } from "svelte";
+  import { onDestroy, type Snippet } from "svelte";
   import type { DbToolCall as ToolCall } from "../../api/generated/index.js";
   import DocbankMatches from "./DocbankMatches.svelte";
   import SubagentInline from "./SubagentInline.svelte";
@@ -41,11 +41,14 @@
     isRunning?: boolean;
     /** Flatten outer spacing when inside a parallel group. */
     inGroup?: boolean;
+    /** Extra controls at the end of the header row, before the input copy
+     *  button; the tool group puts its message link here. */
+    headerActions?: Snippet;
   }
 
   let { sessionId = "", ordinal = 0, content, label, toolCall, searchScope, durationLabel,
     isSlow = false, isRunning = false,
-    inGroup = false }: Props = $props();
+    inGroup = false, headerActions }: Props = $props();
   let userCollapsed = $state(true);
   let userOutputCollapsed = $state(true);
   let userHistoryCollapsed = $state(true);
@@ -227,6 +230,7 @@
       {:else if collapsed && legacyPreview}<span class="tool-preview">{legacyPreview}</span>{/if}
       {#if durationLabel}<span class="tool-duration" class:slow={isSlow} class:running={isRunning}>{durationLabel}</span>{/if}
     </button>
+    {@render headerActions?.()}
     {#if inputCopySource}
       <CopyButton class="tool-copy input-copy" revealOnHover copied={inputCopied}
         ariaLabel={m.tool_block_copy_input()} copiedAriaLabel={m.tool_block_copied_input()}

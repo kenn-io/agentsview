@@ -342,6 +342,27 @@
   "tool_call_group_copied_tool_calls": "Appels d'outil copiés",
   "tool_call_group_copied": "Copié !",
   "tool_call_group_running_duration": "en cours depuis {duration}+",
+  "tool_call_group_show_more": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "afficher {count} appel de plus",
+        "countPlural=other": "afficher {count} appels de plus"
+      }
+    }
+  ],
+  "tool_call_group_show_all": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "afficher l'appel ({count})",
+        "countPlural=other": "afficher les {count} appels"
+      }
+    }
+  ],
+  "tool_call_group_show_fewer": "afficher moins",
   "parallel_group_label": "parallèle",
   "parallel_group_call_count": [
     {

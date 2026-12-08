@@ -333,6 +333,25 @@
   "tool_call_group_copied_tool_calls": "Tool calls 已复制",
   "tool_call_group_copied": "已复制！",
   "tool_call_group_running_duration": "运行中 {duration}+",
+  "tool_call_group_show_more": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=other": "再显示 {count} 个调用"
+      }
+    }
+  ],
+  "tool_call_group_show_all": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=other": "显示全部 {count} 个调用"
+      }
+    }
+  ],
+  "tool_call_group_show_fewer": "收起",
   "parallel_group_label": "并行",
   "parallel_group_call_count": [
     {

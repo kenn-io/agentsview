@@ -333,6 +333,25 @@
   "tool_call_group_copied_tool_calls": "도구 호출이 복사되었습니다",
   "tool_call_group_copied": "복사됨!",
   "tool_call_group_running_duration": "실행 중 {duration}+",
+  "tool_call_group_show_more": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=other": "{count}개 더 표시"
+      }
+    }
+  ],
+  "tool_call_group_show_all": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=other": "전체 {count}개 표시"
+      }
+    }
+  ],
+  "tool_call_group_show_fewer": "간략히 보기",
   "parallel_group_label": "병렬",
   "parallel_group_call_count": [
     {
