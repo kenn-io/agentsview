@@ -445,7 +445,7 @@ describe("CommandPalette", () => {
     const cell = await tickUntil(".item-id");
     expect(cell.style.getPropertyValue("--id-prefix")).toBe("6ch");
     expect(cell.querySelector(".kit-copy-value__value")?.textContent).toBe("codex:abc123def456");
-    const copy = cell.querySelector("button")!;
+    const copy = cell.querySelector<HTMLElement>('[role="button"]')!;
     expect(cell.closest(".palette-item")).toBeNull();
     expect(copy.getAttribute("aria-label")).toBe("Copy session ID abc123de");
     expect(copy.tabIndex).toBe(-1);

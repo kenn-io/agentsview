@@ -427,7 +427,7 @@ describe("SessionBreadcrumb", () => {
       props: { session: makeSession("claude"), onBack: () => {} },
     });
     await tick();
-    document.querySelector<HTMLButtonElement>(".session-id button")!.click();
+    document.querySelector<HTMLElement>('.session-id [role="button"]')!.click();
     await flushPromises();
     await flushPromises();
     expect(writeText).toHaveBeenCalledWith("123456789abcdef");
