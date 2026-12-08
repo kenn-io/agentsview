@@ -11,6 +11,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/service"
+	"go.kenn.io/agentsview/internal/stringutil"
 
 	"github.com/danielgtaylor/huma/v2"
 )
@@ -114,6 +115,19 @@ func (s *Server) humaSearch(
 	}, nil
 }
 
+// maxLoggedTimezoneBytes bounds a rejected timezone in the content search
+// log line; IANA names are far shorter.
+const maxLoggedTimezoneBytes = 64
+
+// boundedLogValue truncates a caller-supplied value for logging, marking the
+// cut so a truncated value is not mistaken for the full input.
+func boundedLogValue(v string) string {
+	if len(v) <= maxLoggedTimezoneBytes {
+		return v
+	}
+	return stringutil.SafeTruncate(v, maxLoggedTimezoneBytes) + "..."
+}
+
 func (s *Server) humaSearchContent(
 	ctx context.Context,
 	in *contentSearchInput,
@@ -121,6 +135,10 @@ func (s *Server) humaSearchContent(
 	started := time.Now()
 	ctx = db.WithContentScanBudget(ctx)
 	timezone, tzErr := db.NormalizeSessionTimezone(in.Timezone)
+	logTimezone := timezone
+	if tzErr != nil {
+		logTimezone = boundedLogValue(strings.TrimSpace(in.Timezone))
+	}
 	logMode := string(in.Mode)
 	defer func() {
 		wait := "n/a"
@@ -133,7 +151,7 @@ func (s *Server) humaSearchContent(
 		}
 		log.Printf("content search: mode=%s date=%q date_from=%q date_to=%q active_since=%q exclude_active_since=%q timezone=%q wait=%s elapsed=%s status=%s",
 			cmp.Or(logMode, "n/a"), in.Date, in.DateFrom, in.DateTo, in.ActiveSince, in.ExcludeActiveSince,
-			cmp.Or(timezone, "invalid"), wait, time.Since(started), status)
+			logTimezone, wait, time.Since(started), status)
 	}()
 	if strings.TrimSpace(in.Pattern) == "" && len(in.Concepts) == 0 {
 		return nil, apiError(http.StatusBadRequest, "pattern or concepts required")

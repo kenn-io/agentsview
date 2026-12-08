@@ -233,10 +233,20 @@ func TestContentSearchLogsOneLinePerRequest(t *testing.T) {
 			absent: "[needle",
 		},
 		{
-			name:   "bad timezone",
-			query:  "pattern=secretneedle&timezone=Secret/Zone",
-			want:   []string{`timezone="invalid"`, "status=error"},
-			absent: "Secret/Zone",
+			name:  "bad timezone",
+			query: "pattern=secretneedle&timezone=America/New_Yrok",
+			want:  []string{`timezone="America/New_Yrok"`, "status=error"},
+		},
+		{
+			name:   "long bad timezone",
+			query:  "pattern=secretneedle&timezone=" + strings.Repeat("Z", 100) + "%22%0Aforged=1",
+			want:   []string{`timezone="` + strings.Repeat("Z", 64) + `..."`, "status=error"},
+			absent: strings.Repeat("Z", 65),
+		},
+		{
+			name:  "quoted bad timezone",
+			query: "pattern=secretneedle&timezone=Bad%22%0AZone",
+			want:  []string{`timezone="Bad\"\nZone"`, "status=error"},
 		},
 		{
 			name:   "hybrid keyword fallback",
