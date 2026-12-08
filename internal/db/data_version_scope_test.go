@@ -581,6 +581,41 @@ func TestCodexUsageVersionScopeKeepsEarlierUpgrade(t *testing.T) {
 	assert.Equal(t, map[string]int64{"path?agent=codex": 1}, skips)
 }
 
+func TestAntigravityCLIImplicitPlaceholderUpgradeScope(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+
+	rows := []struct {
+		id           string
+		agent        parser.AgentType
+		messageCount int
+		wantVersion  int
+	}{
+		{"antigravity-cli:implicit-empty", parser.AgentAntigravityCLI, 0, 211},
+		{"remote-a~antigravity-cli:implicit-empty", parser.AgentAntigravityCLI, 0, 211},
+		{"antigravity-cli:implicit-real", parser.AgentAntigravityCLI, 1, 212},
+		{"remote-a~antigravity-cli:implicit-real", parser.AgentAntigravityCLI, 1, 212},
+		{"antigravity-cli:conv-1", parser.AgentAntigravityCLI, 0, 212},
+		{"codex:unrelated", parser.AgentCodex, 1, 212},
+	}
+	for _, row := range rows {
+		insertSession(t, d, row.id, "example", func(s *Session) {
+			s.Agent = string(row.agent)
+			s.MessageCount = row.messageCount
+		})
+		require.NoError(t, d.SetSessionDataVersion(ctx, row.id, 211))
+	}
+	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
+		if err := writeUserVersion(ctx, tx, 211); err != nil {
+			return err
+		}
+		return advanceDataVersionForArchive(ctx, tx, 212, false)
+	}))
+	for _, row := range rows {
+		assert.Equal(t, row.wantVersion, d.GetSessionDataVersion(ctx, row.id), row.id)
+	}
+}
+
 func TestRepositoryTouchReadOnlyUpgradeScope(t *testing.T) {
 	for _, usageOnly := range []bool{false, true} {
 		t.Run("usageOnly="+strconv.FormatBool(usageOnly), func(t *testing.T) {

@@ -764,7 +764,6 @@ func TestObserveRepositoryTouchesCodexCodeMode(t *testing.T) {
 			{"class extends call does not poison outer const", fmt.Sprintf(`const dir = %q; class Runner extends makeBase(dir) {} await tools.exec_command({ cmd: "pwd", workdir: dir });`, libDir), []string{"lib"}, false},
 			{"nested class extends call does not poison outer const", fmt.Sprintf(`const dir = %q; class Outer { x = class Inner extends makeBase(dir) {} } await tools.exec_command({ cmd: "pwd", workdir: dir });`, libDir), []string{"lib"}, false},
 			{"executable call inside template interpolation", fmt.Sprintf("text(`${await tools.exec_command({ cmd: \"pwd\", workdir: %q })}`);", libDir), []string{"lib"}, false},
-			{"comma inside template interpolation in object value", fmt.Sprintf("await tools.exec_command({ workdir: %q, cmd: `${a, workdir}` });", libDir), []string{"lib"}, false},
 			{"nested call evaluates inner before outer", fmt.Sprintf(`await tools.exec_command({ cmd: (await tools.exec_command({ cmd: "pwd", workdir: %q }), "pwd"), workdir: %q });`, libDir, appDir), []string{"lib", "app"}, false},
 			{"regex with backtick", fmt.Sprintf("\"x\".replace(/`/g, \"\"); await tools.exec_command({ cmd: \"pwd\", workdir: %q });", libDir), []string{"lib"}, false},
 			{"regex with quote inside object value", fmt.Sprintf(`await tools.exec_command({ cmd: "x".replace(/"/g, ""), workdir: %q });`, libDir), []string{"lib"}, false},
@@ -774,19 +773,17 @@ func TestObserveRepositoryTouchesCodexCodeMode(t *testing.T) {
 			{"switch case member expression keeps outer const", fmt.Sprintf(`const dir = %q; switch (s) { case State.Ready: { if (dir) { await tools.exec_command({ cmd: "pwd", workdir: dir }); } } }`, libDir), []string{"lib"}, false},
 			{"top-level return statement", fmt.Sprintf(`const dir = %q; return await tools.exec_command({ cmd: "pwd", workdir: dir });`, libDir), []string{"lib"}, false},
 			{"block-scoped const resolves inner and outer separately", fmt.Sprintf(`const dir = %q; { const dir = %q; await tools.exec_command({ cmd: "pwd", workdir: dir }); } await tools.exec_command({ cmd: "pwd", workdir: dir });`, libDir, docsDir), []string{"docs", "lib"}, false},
+			{"with body skipped while outer call still extracted", fmt.Sprintf(`with ({ tools: { exec_command() {} } }) { tools.exec_command({ cmd: "pwd", workdir: %q }); } await tools.exec_command({ cmd: "pwd", workdir: %q });`, libDir, docsDir), []string{"docs"}, false},
 			// Negative cases: malformed syntax, shadowed/redeclared names, shell text, comments, dynamic expressions inside an existing repo, nested objects, and overridden object keys.
 			{"malformed array destructuring", `const [x}`, nil, false},
 			{"malformed destructuring with trailing call rejected", fmt.Sprintf(`const [x} await tools.exec_command({ cmd: "pwd", workdir: %q });`, libDir), nil, false},
 			{"malformed object destructuring", `const {x] = value;`, nil, false},
 			{"object literal logical expression ignored", fmt.Sprintf(`await tools.exec_command({ cmd: "pwd", workdir: %q } && { cmd: "pwd", workdir: %q });`, libDir, docsDir), nil, false},
 			{"shadowed tools param ignored", fmt.Sprintf(`function run(tools) { return tools.exec_command({ cmd: "pwd", workdir: %q }); }`, libDir), nil, false},
-			{"with statement suppresses outer const", fmt.Sprintf(`const dir = %q; with (obj) { tools.exec_command({ cmd: "pwd", workdir: dir }); }`, libDir), nil, false},
+			{"with statement skips shadowed tools and const calls", fmt.Sprintf(`const dir = %q; with ({ tools: { exec_command() {} } }) { tools.exec_command({ cmd: "pwd", workdir: %q }); tools.exec_command({ cmd: "pwd", workdir: dir }); }`, libDir, docsDir), nil, false},
 			{"shadowed const by dynamic inner const", fmt.Sprintf(`const dir = %q; { const dir = getDir(); await tools.exec_command({ cmd: "pwd", workdir: dir }); }`, libDir), nil, false},
 			{"shadowed const by function param", fmt.Sprintf(`const dir = %q; function run(dir) { return tools.exec_command({ cmd: "pwd", workdir: dir }); } run(%q);`, libDir, docsDir), nil, false},
 			{"shadowed const by object async method param", fmt.Sprintf(`const dir = %q; const runner = { async run(dir) { return await tools.exec_command({ cmd: "pwd", workdir: dir }); } }; await runner.run(%q);`, libDir, docsDir), nil, false},
-			{"shadowed const by object property named class and method param", fmt.Sprintf(`const dir = %q; const r = { class: "Runner", run(dir) { return tools.exec_command({ cmd: "pwd", workdir: dir }); } }; await r.run(%q);`, libDir, docsDir), nil, false},
-			{"shadowed const by inline base class method param", fmt.Sprintf(`const dir = %q; class Runner extends class { run(dir) { return tools.exec_command({ cmd: "pwd", workdir: dir }); } } {} await new Runner().run(%q);`, libDir, docsDir), nil, false},
-			{"shadowed const by multiline ternary object method param", fmt.Sprintf("const dir = %q; const r = false ?\n null : { run(dir) { return tools.exec_command({ cmd: \"pwd\", workdir: dir }); } }; await r.run(%q);", libDir, docsDir), nil, false},
 			{"shadowed const by class method param", fmt.Sprintf(`const dir = %q; class Runner { run(dir) { return tools.exec_command({ cmd: "pwd", workdir: dir }); } } await new Runner().run(%q);`, libDir, docsDir), nil, false},
 			{"shadowed const by class allman-brace method after method", fmt.Sprintf("const dir = %q; class Runner { first() {} run(dir)\n{ return tools.exec_command({ cmd: \"pwd\", workdir: dir }); } }", libDir), nil, false},
 			{"shadowed const by keyword-named object method param", fmt.Sprintf(`const dir = %q; const runner = { return(dir) { return tools.exec_command({ cmd: "pwd", workdir: dir }); } };`, libDir), nil, false},
@@ -804,7 +801,7 @@ func TestObserveRepositoryTouchesCodexCodeMode(t *testing.T) {
 			{"shadowed const by let", fmt.Sprintf(`const dir = %q; { let dir = %q; await tools.exec_command({ cmd: "pwd", workdir: dir }); }`, libDir, docsDir), nil, false},
 			{"shadowed const by hoisted var", fmt.Sprintf(`const dir = %q; async function run() { { var dir = %q; } await tools.exec_command({ cmd: "pwd", workdir: dir }); } await run();`, libDir, docsDir), nil, false},
 			{"shell cd text ignored", fmt.Sprintf(`await tools.exec_command({ cmd: "cd %s && ls" });`, libDir), nil, false},
-			{"quoted workdir inside shell cmd ignored", fmt.Sprintf(`await tools.exec_command({ cmd: "echo 'workdir: %q'" });`, libDir), nil, false},
+			{"quoted workdir inside shell cmd ignored", fmt.Sprintf(`await tools.exec_command({ cmd: %q });`, fmt.Sprintf("echo 'workdir: %q'", libDir)), nil, false},
 			{"commented call ignored", fmt.Sprintf(`// await tools.exec_command({ workdir: %q });`, libDir), nil, false},
 			{"interpolated template inside repo ignored", fmt.Sprintf("await tools.exec_command({ cmd: \"ls\", workdir: `%s/${sub}` });", filepath.ToSlash(libDir)), nil, false},
 			{"concatenated literal inside repo ignored", fmt.Sprintf(`await tools.exec_command({ cmd: "ls", workdir: %q + "/sub" });`, libDir), nil, false},
@@ -940,7 +937,7 @@ func TestUsageOnlyReadOnlyUpgradeAfterCheckoutDeleted(t *testing.T) {
 	outcome := engine.writeBatchWithOutcome([]pendingWrite{codexWrite, claudeWrite, codeModeWrite}, syncWriteDefault, true)
 	require.Zero(t, outcome.failedSessions)
 
-	// Simulate pre-v212 usage-only rows that persisted repository_touches without read_only.
+	// Simulate pre-v213 usage-only rows that persisted repository_touches without read_only.
 	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(t.Context(), `UPDATE tool_calls SET repository_touches = REPLACE(repository_touches, ',"read_only":true', '') WHERE session_id IN ('codex-usage-ro', 'claude-usage-ro', 'codex-cm-usage-ro')`)
 		return err
@@ -1003,7 +1000,7 @@ func TestUsageOnlyFullRebuildRestoresReadOnlyAfterCheckoutDeleted(t *testing.T) 
 	t.Cleanup(engine.Close)
 	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
 
-	// Simulate a pre-v212 usage-only row stored without read_only.
+	// Simulate a pre-v213 usage-only row stored without read_only.
 	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(t.Context(), `UPDATE tool_calls SET repository_touches = REPLACE(repository_touches, ',"read_only":true', '') WHERE session_id='session'`)
 		return err

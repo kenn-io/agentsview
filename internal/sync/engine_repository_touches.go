@@ -278,9 +278,7 @@ func (c *jsConstCollector) Enter(n js.INode) js.IVisitor {
 			continue
 		}
 		if str, ok := resolveJSStringExpr(elem.Default, c.consts); ok {
-			if resolved := resolveJSVar(v); resolved != nil {
-				c.consts[resolved] = str
-			}
+			c.consts[resolveJSVar(v)] = str
 		}
 	}
 	return c
@@ -392,11 +390,9 @@ func (w *codexCodeModeWalker) Enter(n js.INode) js.IVisitor {
 	case *js.CallExpr:
 		js.Walk(w, n.X)
 		js.Walk(w, &n.Args)
-		consts := w.consts
-		if w.withDepth > 0 {
-			consts = nil
+		if w.withDepth == 0 {
+			w.locations = append(w.locations, extractCodexCodeModeCall(w.sessionCwd, n, w.consts)...)
 		}
-		w.locations = append(w.locations, extractCodexCodeModeCall(w.sessionCwd, n, consts)...)
 		return nil
 	}
 	return w
@@ -417,7 +413,7 @@ func extractCodexCodeModeCall(sessionCwd string, call *js.CallExpr, consts map[*
 		return nil
 	}
 	toolsVar = resolveJSVar(toolsVar)
-	if toolsVar == nil || toolsVar.Decl != js.NoDecl || string(toolsVar.Data) != "tools" {
+	if toolsVar.Decl != js.NoDecl || string(toolsVar.Data) != "tools" {
 		return nil
 	}
 	prop, ok := dot.Y.(js.LiteralExpr)
@@ -508,10 +504,8 @@ func resolveJSStringExpr(expr js.IExpr, consts map[*js.Var]string) (string, bool
 			return decodeJSStringLiteral(string(e.Tail))
 		}
 	case *js.Var:
-		if consts != nil {
-			if val, ok := consts[resolveJSVar(e)]; ok {
-				return val, true
-			}
+		if val, ok := consts[resolveJSVar(e)]; ok {
+			return val, true
 		}
 	}
 	return "", false
