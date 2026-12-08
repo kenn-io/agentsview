@@ -403,6 +403,7 @@
   "thinking_block_label": "Razonamiento",
   "xml_fold_expand": "Expandir <{tag}>",
   "xml_fold_collapse": "Contraer <{tag}>",
+  "xml_fold_collapse_label": "Contraer {tag}",
   "compact_boundary_title": "Ventana de contexto compactada en este punto",
   "compact_boundary_label": "Contexto compactado",
   "transcript_empty_messages": [

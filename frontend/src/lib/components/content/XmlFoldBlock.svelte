@@ -36,7 +36,7 @@
     <pre class="xml-fold-body">{content}</pre>
     <!-- The closing tag also collapses, so a reader at the end of a long
          body does not scroll back up to fold it. -->
-    <button type="button" class="xml-fold-toggle xml-fold-close" title={collapseHint} aria-label={collapseHint}
+    <button type="button" class="xml-fold-toggle xml-fold-close" title={collapseHint} aria-label={m.xml_fold_collapse_label({ tag })}
       onclick={(event) => {
         // This button unmounts on close, so hand focus to the summary above.
         event.currentTarget.closest("details")?.querySelector("summary")?.focus();
@@ -54,8 +54,8 @@
      opening and closing tags. The indent guide runs under the toggle. */
   :global(.xml-fold) {
     --xml-fold-icon: 13px;
-    --xml-fold-gap: 6px;
-    --xml-fold-pad: 2px;
+    --xml-fold-gap: var(--space-3);
+    --xml-fold-pad: var(--space-1);
     --xml-fold-guide: 1px;
     --xml-fold-tag-indent: calc(var(--xml-fold-pad) + 2 * (var(--xml-fold-icon) + var(--xml-fold-gap)));
     font-family: var(--font-mono);
@@ -72,7 +72,7 @@
     max-width: 100%;
     min-height: 24px;
     user-select: none;
-    padding: 0 6px 0 var(--xml-fold-pad);
+    padding: 0 var(--xml-fold-gap) 0 var(--xml-fold-pad);
     border-radius: var(--radius-sm);
   }
 

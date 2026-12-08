@@ -401,6 +401,7 @@
   "thinking_block_label": "Thinking",
   "xml_fold_expand": "Expand <{tag}>",
   "xml_fold_collapse": "Collapse <{tag}>",
+  "xml_fold_collapse_label": "Collapse {tag}",
   "compact_boundary_title": "Context window compacted at this point",
   "compact_boundary_label": "Context compacted",
   "transcript_empty_messages": [

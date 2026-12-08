@@ -594,7 +594,7 @@ describe("MessageContent folded harness envelopes", () => {
     const fold = document.querySelector<HTMLDetailsElement>("details.xml-fold");
     await toggleFold(fold);
     const close = document.querySelector<HTMLButtonElement>(".xml-fold-close");
-    expect(close?.getAttribute("aria-label")).toBe("Collapse <t3_code_instructions>");
+    expect(close?.getAttribute("aria-label")).toBe("Collapse t3_code_instructions");
     close?.focus();
     close?.click();
     await tick();

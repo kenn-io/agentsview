@@ -403,6 +403,7 @@
   "thinking_block_label": "Düşünmə",
   "xml_fold_expand": "<{tag}> genişləndir",
   "xml_fold_collapse": "<{tag}> yığ",
+  "xml_fold_collapse_label": "{tag} yığ",
   "compact_boundary_title": "Bu nöqtədə kontekst pəncərəsi sıxlaşdırılıb",
   "compact_boundary_label": "Kontekst sıxlaşdırılıb",
   "transcript_empty_messages": [

@@ -401,6 +401,7 @@
   "thinking_block_label": "考え",
   "xml_fold_expand": "<{tag}> を展開",
   "xml_fold_collapse": "<{tag}> を折りたたむ",
+  "xml_fold_collapse_label": "{tag} を折りたたむ",
   "compact_boundary_title": "この時点でコンテキスト ウィンドウが圧縮されました",
   "compact_boundary_label": "圧縮されたコンテキスト",
   "transcript_empty_messages": [
