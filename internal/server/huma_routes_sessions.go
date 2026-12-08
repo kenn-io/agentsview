@@ -1948,7 +1948,7 @@ func (s *Server) humaResumeSession(
 			return nil, internalError("resume identity", err)
 		}
 	}
-	if err := antigravityResumeError(session, host, rawID, req.CommandOnly); err != nil {
+	if err := antigravityResumeError(session, host, rawID, req.CommandOnly && s.db.ReadOnly()); err != nil {
 		return nil, err
 	}
 	if s.db.ReadOnly() && !req.CommandOnly {
@@ -2075,21 +2075,20 @@ func (s *Server) humaResumeSession(
 	}, nil
 }
 
-func antigravityResumeError(session *db.Session, host, rawID string, commandOnly bool) error {
+func antigravityResumeError(session *db.Session, host, rawID string, mirrorCopy bool) error {
 	if session.Agent != "antigravity-cli" {
 		return nil
 	}
 	if parser.IsAntigravityCLIImplicitID(rawID) {
 		return apiError(http.StatusBadRequest, "implicit Antigravity CLI sessions do not support resume")
 	}
-	if session.Cwd == "" || (host == "" && !commandOnly && !isDir(session.Cwd)) {
+	if session.Cwd == "" || (host == "" && !mirrorCopy && !isDir(session.Cwd)) {
 		return apiError(http.StatusConflict, "session workspace is unavailable")
 	}
 	if session.FilePath != nil && *session.FilePath != "" {
-		path := strings.ReplaceAll(*session.FilePath, `\`, "/")
-		root := strings.TrimSuffix(path, "/"+filepath.Base(path))
-		root = strings.TrimSuffix(root, "/conversations")
-		if !strings.HasSuffix(root, "/.gemini/antigravity-cli") {
+		path := filepath.FromSlash(strings.ReplaceAll(*session.FilePath, `\`, "/"))
+		root, ok := parser.AntigravityCLISessionRoot(path)
+		if !ok || !strings.HasSuffix(filepath.ToSlash(root), "/.gemini/antigravity-cli") {
 			return apiError(http.StatusConflict, "resuming Antigravity CLI sessions from isolated profiles is unsupported")
 		}
 	}

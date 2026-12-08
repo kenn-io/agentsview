@@ -214,11 +214,7 @@ func TestAntigravityResume(t *testing.T) {
 				id := "antigravity-cli:" + tc.name + "-" + request.name
 				te.seedSession(t, id, "project", 1, func(s *db.Session) { s.Agent = "antigravity-cli"; s.Cwd = tc.cwd })
 				w := te.post(t, "/api/v1/sessions/"+id+"/resume", request.body)
-				if tc.name == "deleted" && request.name == "command" {
-					assertStatus(t, w, http.StatusOK)
-				} else {
-					assertStatus(t, w, http.StatusConflict)
-				}
+				assertStatus(t, w, http.StatusConflict)
 			})
 		}
 	}
@@ -293,25 +289,23 @@ func TestAntigravityResumeSourceAndWorkspace(t *testing.T) {
 	te := setup(t)
 	w := te.post(t, "/api/v1/config/terminal", `{"mode":"custom","custom_bin":"agentsview-test-terminal-missing"}`)
 	assertStatus(t, w, http.StatusOK)
-	workspace := filepath.Join(t.TempDir(), "remote-workspace")
+	workspace := t.TempDir()
+	const conversation = "11111111-2222-4333-8444-555555555555.db"
 	for _, tc := range []struct {
 		name, path, body string
 		status           int
 	}{
-		{"copy remote workspace", "/home/example/.gemini/antigravity-cli/conversations/id.db", `{"command_only":true}`, http.StatusOK},
-		{"copy windows profile", `C:\Users\example\.gemini\antigravity-cli\conversations\id.db`, `{"command_only":true}`, http.StatusOK},
-		{"launch missing workspace", "/home/example/.gemini/antigravity-cli/conversations/id.db", `{}`, http.StatusConflict},
-		{"copy isolated profile", "/home/example/.t3/userdata/providers/antigravity/instance/antigravity-acp/conversations/id.db", `{"command_only":true}`, http.StatusConflict},
-		{"launch isolated profile", "/home/example/.t3/userdata/providers/antigravity/instance/antigravity-acp/conversations/id.db", `{}`, http.StatusConflict},
+		{"copy default profile", "/home/example/.gemini/antigravity-cli/conversations/" + conversation, `{"command_only":true}`, http.StatusOK},
+		{"copy windows profile", `C:\Users\example\.gemini\antigravity-cli\conversations\` + conversation, `{"command_only":true}`, http.StatusOK},
+		{"copy isolated profile", "/home/example/.t3/userdata/providers/antigravity/instance/antigravity-acp/conversations/" + conversation, `{"command_only":true}`, http.StatusConflict},
+		{"launch isolated profile", "/home/example/.t3/userdata/providers/antigravity/instance/antigravity-acp/conversations/" + conversation, `{}`, http.StatusConflict},
+		{"copy isolated windows profile", `C:\Users\example\.t3\antigravity-acp\conversations\` + conversation, `{"command_only":true}`, http.StatusConflict},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			id := "antigravity-cli:" + strings.ReplaceAll(tc.name, " ", "-")
 			te.seedSession(t, id, "project", 1, func(s *db.Session) {
 				s.Agent = "antigravity-cli"
 				s.Cwd = workspace
-				if strings.Contains(tc.name, "isolated") {
-					s.Cwd = t.TempDir()
-				}
 				s.FilePath = &tc.path
 			})
 			w := te.post(t, "/api/v1/sessions/"+id+"/resume", tc.body)
@@ -323,6 +317,17 @@ func TestAntigravityResumeSourceAndWorkspace(t *testing.T) {
 			}
 		})
 	}
+	t.Run("copy from mirror", func(t *testing.T) {
+		workspace := filepath.Join(t.TempDir(), "remote-workspace")
+		id := "antigravity-cli:mirror"
+		te.seedSession(t, id, "project", 1, func(s *db.Session) { s.Agent = "antigravity-cli"; s.Cwd = workspace })
+		cfg := config.Config{Host: "127.0.0.1", DataDir: te.dataDir, WriteTimeout: 30 * time.Second}
+		srv := server.New(cfg, readOnlyTestStore{Store: te.db}, nil)
+		te.handler = wrapTestHandler(cfg, srv.Handler())
+		w := te.post(t, "/api/v1/sessions/"+id+"/resume", `{"command_only":true}`)
+		assertStatus(t, w, http.StatusOK)
+		assert.Contains(t, w.Body.String(), workspace)
+	})
 }
 
 func TestResumeSession(t *testing.T) {
