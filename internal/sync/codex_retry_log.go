@@ -14,9 +14,12 @@ import (
 // SyncCodexRetryLogs reads new retry warnings from every enabled local Codex
 // home. The daemon calls it on a timer instead of watching logs_2.sqlite:
 // Codex keeps rows for about an hour, and opening the database read-only
-// creates WAL events of its own.
+// creates WAL events of its own. It holds the archive lock so a read cannot
+// overlap a rebuild or a source reconfiguration.
 func (e *Engine) SyncCodexRetryLogs(ctx context.Context) error {
-	return e.syncCodexRetryStores(ctx, e.codexRetryStores(nil))
+	return e.RunExclusiveCtx(ctx, func() error {
+		return e.syncCodexRetryStores(ctx, e.codexRetryStores(nil))
+	})
 }
 
 func (e *Engine) codexRetryStores(scope *rootSyncScope) []string {
@@ -39,14 +42,13 @@ func (e *Engine) codexRetryStores(scope *rootSyncScope) []string {
 	return stores
 }
 
-// syncCodexRetryStores is best-effort: a failed store keeps its cursor and is
-// read again on the next pass without affecting rollout sync.
+// syncCodexRetryStores runs under the engine sync lock. It is best-effort: a
+// failed store keeps its cursor and is read again on the next pass without
+// affecting rollout sync.
 func (e *Engine) syncCodexRetryStores(ctx context.Context, stores []string) error {
 	if len(stores) == 0 || e.db.ArchiveContent().OmitsToolContent() {
 		return nil
 	}
-	e.codexRetryMu.Lock()
-	defer e.codexRetryMu.Unlock()
 	var errs []error
 	for _, store := range stores {
 		if err := e.syncCodexRetryStore(ctx, store); err != nil {

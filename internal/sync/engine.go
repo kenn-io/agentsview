@@ -381,8 +381,6 @@ type Engine struct {
 	deferredNativeTitles map[string]*string
 	// Providers have distinct title-store paths, checked only while enabled.
 	appliedNativeTitles map[string]appliedNativeTitleStore
-	// Serializes Codex retry log reads so two passes never race a store's cursor.
-	codexRetryMu gosync.Mutex
 	// sourceSet holds the provider set and session roots this engine
 	// discovers from. ReconfigureSources replaces it as one snapshot.
 	sourceSet atomic.Pointer[engineSources]
