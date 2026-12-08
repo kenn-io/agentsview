@@ -438,7 +438,7 @@ func upsertChatGPTConversation(
 	}
 	if existing == nil {
 		fts.suspend(ctx)
-		err := writeChatGPTSession(ctx, store, importedSession(s), msgs)
+		err := rewriteSessionMessages(ctx, store, importedSession(s), msgs)
 		if errors.Is(err, db.ErrSessionExcluded) {
 			return importSkipped, nil
 		}
@@ -602,7 +602,11 @@ func canonicalChatGPTMessages(
 	return out
 }
 
-func writeChatGPTSession(
+// rewriteSessionMessages replaces a chat's stored messages without the
+// replace guard, for changes the guard ignores, such as result lengths the
+// transcripts policy keeps after dropping result text. It refuses a shorter
+// chat.
+func rewriteSessionMessages(
 	ctx context.Context, store db.Store, sess db.Session, msgs []db.Message,
 ) error {
 	return writeSessionBatch(ctx, store, db.SessionBatchWrite{

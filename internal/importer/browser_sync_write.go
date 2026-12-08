@@ -49,7 +49,13 @@ func syncReplacing(ctx context.Context, store db.Store, result parser.ParseResul
 		}
 		return status, err
 	}
-	return replaceSyncedConversation(ctx, store, result, msgs, false)
+	status, err := replaceSyncedConversation(ctx, store, result, msgs, false)
+	if errors.Is(err, db.ErrReplaceUnchanged) {
+		// The replace guard ignores result lengths, which are all the
+		// transcripts policy keeps of a result that gained output.
+		err = rewriteSessionMessages(ctx, store, importedSession(result.Session), msgs)
+	}
+	return status, err
 }
 
 // replaceSyncedConversation replaces a chat's messages. keepCopy keeps the
