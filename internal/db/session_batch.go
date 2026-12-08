@@ -223,7 +223,7 @@ func (db *DB) WriteSessionBatchContext(
 	var pendingRecallRevocations recallEvidenceRevocationEvents
 	var writtenUsageIDs []string
 
-	var batchRemoteChanges map[string]liveTouchPromotion
+	batchRemoteChanges := map[string]liveTouchPromotion{}
 	for i, write := range writes {
 		write, err = sanitizeSessionBatchWriteContext(ctx, write)
 		if err != nil {
@@ -248,7 +248,7 @@ func (db *DB) WriteSessionBatchContext(
 					savepoint, err,
 				)
 			}
-			recordBatchRemoteChange(&batchRemoteChanges, sessionPromo)
+			recordBatchRemoteChange(batchRemoteChanges, sessionPromo)
 			pendingRecallRevocations = append(
 				pendingRecallRevocations,
 				sessionRecallRevocations...,
@@ -292,12 +292,9 @@ func (db *DB) WriteSessionBatchContext(
 	return result, nil
 }
 
-func recordBatchRemoteChange(dst *map[string]liveTouchPromotion, promo *liveTouchPromotion) {
+func recordBatchRemoteChange(dst map[string]liveTouchPromotion, promo *liveTouchPromotion) {
 	if promo == nil || !promo.fromLiveUpdate {
 		return
-	}
-	if *dst == nil {
-		*dst = make(map[string]liveTouchPromotion)
 	}
 	entry := liveTouchPromotion{
 		obs:         promo.obs,
@@ -306,7 +303,7 @@ func recordBatchRemoteChange(dst *map[string]liveTouchPromotion, promo *liveTouc
 	}
 	for _, p := range []string{promo.obs.RootPath, promo.obs.RepositoryPath} {
 		if p != "" {
-			(*dst)[promo.obs.Machine+"\x00"+p] = entry
+			dst[promo.obs.Machine+"\x00"+p] = entry
 		}
 	}
 }
@@ -391,7 +388,7 @@ func (db *DB) WriteSessionBatchAtomic(ctx context.Context,
 	var pendingRecallRevocations recallEvidenceRevocationEvents
 	var writtenUsageIDs []string
 
-	var batchRemoteChanges map[string]liveTouchPromotion
+	batchRemoteChanges := map[string]liveTouchPromotion{}
 	for i, write := range writes {
 		sanitized, err := sanitizeSessionBatchWriteContext(ctx, write)
 		var messagesWritten int
@@ -407,7 +404,7 @@ func (db *DB) WriteSessionBatchAtomic(ctx context.Context,
 			)
 		}
 		if err == nil {
-			recordBatchRemoteChange(&batchRemoteChanges, sessionPromo)
+			recordBatchRemoteChange(batchRemoteChanges, sessionPromo)
 		}
 		if err != nil {
 			result.WrittenSessions = 0
@@ -781,10 +778,8 @@ func (db *DB) writeOneSessionBatchWithPromotionTx(
 			return 0, err
 		}
 	}
-	if liveIdentityObs != nil {
-		if err := promoteLiveTouchPromotionTx(ctx, tx, liveIdentityObs); err != nil {
-			return 0, err
-		}
+	if err := promoteLiveTouchPromotionTx(ctx, tx, liveIdentityObs); err != nil {
+		return 0, err
 	}
 	if completed > 0 {
 		active, err := conversationExportActiveTx(queries)
@@ -1161,9 +1156,11 @@ func (db *DB) writeSessionBatchMetadataTx(ctx context.Context, tx *sql.Tx, queri
 					continue
 				}
 				if prev, ok := batchRemoteChanges[obs.Machine+"\x00"+p]; ok && prev.obs.NormalizedRemote == obs.NormalizedRemote {
-					sibPromo := prev
-					sibPromo.obs.SessionID = write.Session.ID
-					liveIdentityObs = &sibPromo
+					liveIdentityObs = &liveTouchPromotion{
+						obs:         obs,
+						matchRemote: prev.matchRemote,
+						onlyRemote:  prev.onlyRemote,
+					}
 					break
 				}
 			}

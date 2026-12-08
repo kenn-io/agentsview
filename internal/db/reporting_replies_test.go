@@ -1144,3 +1144,48 @@ func TestReportingLiveSnapshotRemoteChangePromotesStoredTouches(t *testing.T) {
 	assert.Equal(t, int64(30), hour.Usage.ByProject[0].OutputTokens)
 	assert.Equal(t, "example.com/org/child-new", hour.Joint.Projects[hour.Usage.ByProject[0].ProjectKey].Identity.NormalizedRemote)
 }
+
+func TestReportingReadOnlyUnchangedRemotePreservesExplicitProjectLabel(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
+
+	insertSession(t, d, "codex-read", "custom-label", func(s *Session) {
+		s.Agent, s.Machine, s.Cwd = "codex", "local", "/workspace/repo"
+		s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:04:00Z")
+	})
+	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{
+		SessionID: "codex-read", Project: "custom-label", Machine: "local",
+		RootPath: "/workspace/repo", RepositoryPath: "/workspace/repo",
+		WorktreeRelationship: export.WorktreeMain, GitRemote: "https://example.com/org/repo.git",
+		SourceRecorded: true, RemoteResolution: export.ProjectResolutionResolved,
+	}))
+	readTouch := repositoryTouchRefsWithRoot(t, d, export.ProjectIdentityObservation{
+		Project: "repo", Machine: "local", RootPath: "/workspace/repo", RepositoryPath: "/workspace/repo",
+		WorktreeRelationship: export.WorktreeMain, GitRemote: "https://example.com/org/repo.git",
+		RemoteResolution: export.ProjectResolutionResolved,
+	})
+	require.NoError(t, d.ReplaceSessionMessages(ctx, "codex-read", []Message{
+		{SessionID: "codex-read", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"},
+		{
+			SessionID: "codex-read", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z",
+			Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`),
+			ToolCalls: []ToolCall{{ToolUseID: "r1", ToolName: "Read", Category: "Read", RepositoryTouches: readTouch}},
+		},
+		{SessionID: "codex-read", Ordinal: 2, Role: "user", Timestamp: "2026-07-28T12:02:00Z"},
+		{
+			SessionID: "codex-read", Ordinal: 3, Role: "assistant", Timestamp: "2026-07-28T12:03:00Z",
+			Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":20}`),
+		},
+	}))
+
+	day, err := d.ExportReportingDay(ctx, ReportingExportOptions{
+		Date: time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC), Now: time.Date(2026, 7, 29, 0, 0, 0, 0, time.UTC),
+		SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true,
+	})
+	require.NoError(t, err)
+	hour := day.Hours[12]
+	require.Len(t, hour.Usage.ByProject, 1)
+	assert.Equal(t, int64(30), hour.Usage.ByProject[0].OutputTokens)
+	assert.Equal(t, "custom-label", hour.Joint.Projects[hour.Usage.ByProject[0].ProjectKey].DisplayLabel)
+}

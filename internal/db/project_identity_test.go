@@ -2123,4 +2123,52 @@ func TestWriteSessionBatchPromotesCarriedStaleTouchesToLiveRemote(t *testing.T) 
 		require.Len(t, stored, 1, "session %s", id)
 		assert.Equal(t, "example.com/org/sib-new", stored[0].Identity.NormalizedRemote, "session %s", id)
 	}
+
+	// Distinct linked worktrees sharing one repository in one batch promote each worktree's own root touches.
+	wtOld1 := export.ProjectIdentityObservation{
+		SessionID: "wt-batch-1", Project: "wt-b", Machine: "local",
+		RootPath: "/workspace/wt-batch/wt1", RepositoryPath: "/workspace/wt-batch",
+		WorktreeRelationship: export.WorktreeLinked, GitRemote: "https://example.com/org/wt-old.git",
+		GitRemoteName: "origin", RemoteResolution: export.ProjectResolutionResolved, ObservedAt: now,
+	}
+	wtOld2 := wtOld1
+	wtOld2.SessionID, wtOld2.RootPath = "wt-batch-2", "/workspace/wt-batch/wt2"
+	wtTouches1 := repositoryTouchRefsWithRoot(t, d, wtOld1)
+	wtTouches2 := repositoryTouchRefsWithRoot(t, d, wtOld2)
+	seedTouchSession(t, d, "wt-batch-1", "claude", "wt-b", wtOld1.RootPath, wtOld1, [][]export.ProjectReference{wtTouches1})
+	seedTouchSession(t, d, "wt-batch-2", "claude", "wt-b", wtOld2.RootPath, wtOld2, [][]export.ProjectReference{wtTouches2})
+
+	wtNew1 := wtOld1
+	wtNew1.GitRemote, wtNew1.ObservedAt = "https://example.com/org/wt-new.git", now.Add(time.Hour)
+	wtNew2 := wtOld2
+	wtNew2.GitRemote, wtNew2.ObservedAt = "https://example.com/org/wt-new.git", now.Add(time.Hour)
+	wtProj := "wt-b"
+	_, err = d.WriteSessionBatchContext(ctx, []SessionBatchWrite{
+		{
+			Session: Session{ID: "wt-batch-1", Project: "wt-b", Machine: "local", Agent: "claude", Cwd: wtOld1.RootPath, StartedAt: Ptr("2026-07-28T12:00:00Z"), EndedAt: Ptr("2026-07-28T12:02:00Z")},
+			Messages: []Message{
+				{SessionID: "wt-batch-1", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"},
+				{SessionID: "wt-batch-1", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", ToolCalls: []ToolCall{{ToolUseID: "t0", ToolName: "Edit", RepositoryTouches: wtTouches1}}},
+			},
+			ReplaceMessages: true, IdentityObservation: wtNew1, IdentitySnapshotProject: &wtProj,
+		},
+		{
+			Session: Session{ID: "wt-batch-2", Project: "wt-b", Machine: "local", Agent: "claude", Cwd: wtOld2.RootPath, StartedAt: Ptr("2026-07-28T12:00:00Z"), EndedAt: Ptr("2026-07-28T12:02:00Z")},
+			Messages: []Message{
+				{SessionID: "wt-batch-2", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"},
+				{SessionID: "wt-batch-2", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", ToolCalls: []ToolCall{{ToolUseID: "t0", ToolName: "Edit", RepositoryTouches: wtTouches2}}},
+			},
+			ReplaceMessages: true, IdentityObservation: wtNew2, IdentitySnapshotProject: &wtProj,
+		},
+	})
+	require.NoError(t, err)
+	for _, id := range []string{"wt-batch-1", "wt-batch-2"} {
+		require.NoError(t, d.getReader().QueryRowContext(ctx,
+			`SELECT repository_touches FROM tool_calls WHERE session_id = ?`, id,
+		).Scan(&raw))
+		stored, err = decodeRepositoryTouches(raw)
+		require.NoError(t, err)
+		require.Len(t, stored, 1, "session %s", id)
+		assert.Equal(t, "example.com/org/wt-new", stored[0].Identity.NormalizedRemote, "session %s", id)
+	}
 }

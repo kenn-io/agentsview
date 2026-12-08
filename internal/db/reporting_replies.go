@@ -343,6 +343,7 @@ func reconcileTouchSessionReferences(
 		newerResolved := map[string]export.ProjectReference{}
 		latestByRoot := map[string]export.ProjectReference{}
 		blockedFallback := map[string]bool{}
+		hasAttributingTouch := map[string]bool{}
 		var updatedReplies []reportingReply
 		for i := len(sessionReplies) - 1; i >= 0; i-- {
 			touches := sessionReplies[i].touches
@@ -376,6 +377,9 @@ func reconcileTouchSessionReferences(
 					updatedTouches[j].reference = reconciled
 				}
 				if isResolvedRemote {
+					if !touches[j].readOnly {
+						hasAttributingTouch[rootKey] = true
+					}
 					if _, ok := newerResolved[rootKey]; !ok {
 						newerResolved[rootKey] = touchRef
 					}
@@ -415,7 +419,8 @@ func reconcileTouchSessionReferences(
 		if ref.Resolution == export.ProjectResolutionResolved &&
 			ref.Identity != nil && ref.Identity.Kind == export.ProjectKindGitRemote &&
 			ref.Identity.Key == latest.Identity.Key &&
-			export.SafeProjectDisplayLabel(session.Project) == export.SafeProjectDisplayLabel(label) {
+			(export.SafeProjectDisplayLabel(session.Project) == export.SafeProjectDisplayLabel(label) ||
+				!hasAttributingTouch[canonicalRoot(latest.Identity.RootKey)]) {
 			continue
 		}
 		if _, exists := projects[label]; !exists {

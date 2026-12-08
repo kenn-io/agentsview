@@ -341,10 +341,8 @@ func (db *DB) commitStagedDerivedStateAndCheckpoint(
 	if err := carryRepositoryTouches(tx, sessionID, msgs); err != nil {
 		return err
 	}
-	if liveIdentityObs != nil {
-		if err := promoteLiveTouchPromotionTx(ctx, tx, liveIdentityObs); err != nil {
-			return err
-		}
+	if err := promoteLiveTouchPromotionTx(ctx, tx, liveIdentityObs); err != nil {
+		return err
 	}
 	if err := reconcileConversationMessagesTx(tx, sessionID, msgs, true, false); err != nil {
 		return err
@@ -499,10 +497,8 @@ func (db *DB) replaceSessionContentStaged(
 	); err != nil {
 		return err
 	}
-	if liveIdentityObs != nil {
-		if err := promoteLiveTouchPromotionTx(ctx, tx, liveIdentityObs); err != nil {
-			return err
-		}
+	if err := promoteLiveTouchPromotionTx(ctx, tx, liveIdentityObs); err != nil {
+		return err
 	}
 	contentUnchanged := false
 	if hadStoredContent {
