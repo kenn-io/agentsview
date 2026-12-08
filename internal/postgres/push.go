@@ -387,21 +387,13 @@ func (s *Sync) pushWithOptions(
 		)
 		noteFull("backfilling session provenance")
 	}
-	var externalParentBackfillNeeded bool
-	full, externalParentBackfillNeeded, err = applyBackfillRequirement(ctx, state, externalParentBackfillStateKey, full)
+	externalParentBackfillNeeded, err := backfillNeeded(ctx, state, externalParentBackfillStateKey)
 	if err != nil {
 		return result, err
 	}
-	if externalParentBackfillNeeded {
-		noteFull("backfilling external parents")
-	}
-	var relationshipProvenanceBackfillNeeded bool
-	full, relationshipProvenanceBackfillNeeded, err = applyBackfillRequirement(ctx, state, relationshipProvenanceBackfillStateKey, full)
+	relationshipProvenanceBackfillNeeded, err := backfillNeeded(ctx, state, relationshipProvenanceBackfillStateKey)
 	if err != nil {
 		return result, err
-	}
-	if relationshipProvenanceBackfillNeeded {
-		noteFull("backfilling session relationship provenance")
 	}
 	var transcriptRevisionBackfillNeeded bool
 	full, transcriptRevisionBackfillNeeded, err = applyBackfillRequirement(ctx, state, transcriptRevisionBackfillStateKey, full)
@@ -414,13 +406,9 @@ func (s *Sync) pushWithOptions(
 		)
 		noteFull("backfilling transcript revisions")
 	}
-	var commitLinksBackfillNeeded bool
-	full, commitLinksBackfillNeeded, err = applyBackfillRequirement(ctx, state, commitLinksBackfillStateKey, full)
+	commitLinksBackfillNeeded, err := backfillNeeded(ctx, state, commitLinksBackfillStateKey)
 	if err != nil {
 		return result, err
-	}
-	if commitLinksBackfillNeeded {
-		noteFull("backfilling commit links")
 	}
 	var messageDialogueBackfillNeeded bool
 	full, messageDialogueBackfillNeeded, err = applyBackfillRequirement(ctx, state, messageDialogueBackfillStateKey, full)
@@ -441,27 +429,35 @@ func (s *Sync) pushWithOptions(
 		)
 		noteFull("normalizing timestamps")
 	}
-	var backfills []string
-	for key, needed := range map[string]bool{
-		externalParentBackfillStateKey:         externalParentBackfillNeeded,
-		relationshipProvenanceBackfillStateKey: relationshipProvenanceBackfillNeeded,
+	legacyNeeded := map[string]bool{
 		sessionAliasBackfillStateKey:           aliasBackfillNeeded,
 		sessionProvenanceBackfillStateKey:      provenanceBackfillNeeded,
 		transcriptRevisionBackfillStateKey:     transcriptRevisionBackfillNeeded,
 		timestampNormalizationBackfillStateKey: timestampNormalizationBackfillNeeded,
 		messageDialogueBackfillStateKey:        messageDialogueBackfillNeeded,
-		commitLinksBackfillStateKey:            commitLinksBackfillNeeded,
-	} {
-		if needed {
+	}
+	var backfills []string
+	for _, key := range fullPushBackfillKeys {
+		if legacyNeeded[key] {
 			backfills = append(backfills, key)
 		}
 	}
 	slices.Sort(backfills)
+	currentRun := s.newFullPushRun("", markerID, backfills)
 	pendingRun, runPending, resumed, err := s.pendingFullPushRun(
-		ctx, state, s.newFullPushRun("", markerID, backfills),
+		ctx, state, currentRun,
 	)
 	if err != nil {
 		return result, err
+	}
+	var retirePendingRun bool
+	if runPending && canRetireTargetedBackfillRun(pendingRun, currentRun, full, opts.Full, s.isFiltered(), lastPush, boundaryState) {
+		log.Printf(
+			"pgsync: retiring interrupted full push (%s); running incremental push and targeted backfills instead",
+			pendingRun.Reason,
+		)
+		retirePendingRun = true
+		runPending, resumed = false, false
 	}
 	if runPending && pendingRun.Errored && !full {
 		// Before runs were recorded, the push after one that ended with
@@ -802,14 +798,16 @@ func (s *Sync) pushWithOptions(
 		); err != nil {
 			return result, err
 		}
-		if err := completeBackfill(ctx, state, externalParentBackfillStateKey, externalParentBackfillNeeded, result); err != nil {
-			return result, err
-		}
-		if err := completeBackfill(ctx, state, relationshipProvenanceBackfillStateKey, relationshipProvenanceBackfillNeeded, result); err != nil {
-			return result, err
-		}
-		if err := completeBackfill(ctx, state, commitLinksBackfillStateKey, commitLinksBackfillNeeded, result); err != nil {
-			return result, err
+		if full {
+			if err := completeBackfill(ctx, state, externalParentBackfillStateKey, externalParentBackfillNeeded, result); err != nil {
+				return result, err
+			}
+			if err := completeBackfill(ctx, state, relationshipProvenanceBackfillStateKey, relationshipProvenanceBackfillNeeded, result); err != nil {
+				return result, err
+			}
+			if err := completeBackfill(ctx, state, commitLinksBackfillStateKey, commitLinksBackfillNeeded, result); err != nil {
+				return result, err
+			}
 		}
 		if err := completeBackfill(ctx, state, messageDialogueBackfillStateKey, messageDialogueBackfillNeeded, result); err != nil {
 			return result, err
@@ -831,6 +829,20 @@ func (s *Sync) pushWithOptions(
 			ctx, state, repairedPreviousArchiveID,
 		); err != nil {
 			return result, err
+		}
+		if !full && result.Errors == 0 {
+			if err := s.runTargetedBackfills(
+				ctx, state, markerID, legacyMarkerMachines,
+				externalParentBackfillNeeded, relationshipProvenanceBackfillNeeded, commitLinksBackfillNeeded,
+				onProgress,
+			); err != nil {
+				return result, err
+			}
+			if retirePendingRun {
+				if err := state.SetSyncState(ctx, fullPushRunStateKey, ""); err != nil {
+					return result, fmt.Errorf("clearing %s: %w", fullPushRunStateKey, err)
+				}
+			}
 		}
 		result.Vectors, err = s.runVectorPushPhase(
 			ctx, full || opts.FullVectors, vectorScope,
@@ -951,14 +963,16 @@ func (s *Sync) pushWithOptions(
 	); err != nil {
 		return result, err
 	}
-	if err := completeBackfill(ctx, state, externalParentBackfillStateKey, externalParentBackfillNeeded, result); err != nil {
-		return result, err
-	}
-	if err := completeBackfill(ctx, state, relationshipProvenanceBackfillStateKey, relationshipProvenanceBackfillNeeded, result); err != nil {
-		return result, err
-	}
-	if err := completeBackfill(ctx, state, commitLinksBackfillStateKey, commitLinksBackfillNeeded, result); err != nil {
-		return result, err
+	if full {
+		if err := completeBackfill(ctx, state, externalParentBackfillStateKey, externalParentBackfillNeeded, result); err != nil {
+			return result, err
+		}
+		if err := completeBackfill(ctx, state, relationshipProvenanceBackfillStateKey, relationshipProvenanceBackfillNeeded, result); err != nil {
+			return result, err
+		}
+		if err := completeBackfill(ctx, state, commitLinksBackfillStateKey, commitLinksBackfillNeeded, result); err != nil {
+			return result, err
+		}
 	}
 	if err := completeBackfill(ctx, state, messageDialogueBackfillStateKey, messageDialogueBackfillNeeded, result); err != nil {
 		return result, err
@@ -981,6 +995,20 @@ func (s *Sync) pushWithOptions(
 			ctx, state, repairedPreviousArchiveID,
 		); err != nil {
 			return result, err
+		}
+		if !full {
+			if err := s.runTargetedBackfills(
+				ctx, state, markerID, legacyMarkerMachines,
+				externalParentBackfillNeeded, relationshipProvenanceBackfillNeeded, commitLinksBackfillNeeded,
+				onProgress,
+			); err != nil {
+				return result, err
+			}
+			if retirePendingRun {
+				if err := state.SetSyncState(ctx, fullPushRunStateKey, ""); err != nil {
+					return result, fmt.Errorf("clearing %s: %w", fullPushRunStateKey, err)
+				}
+			}
 		}
 	} else {
 		log.Printf(
@@ -3360,13 +3388,14 @@ func writePGSession(ctx context.Context, tx *sql.Tx, sess db.Session, markerID s
 			)
 			return errSessionOwnershipConflict
 		}
-	}
-	excluded, excludedErr := deletePGSessionIfExcluded(ctx, tx, sess, markerID, options.Machine, legacyMarkerMachines)
-	if excludedErr != nil {
-		return excludedErr
-	}
-	if excluded {
-		return errSessionExcluded
+	} else {
+		excluded, excludedErr := deletePGSessionIfExcluded(ctx, tx, sess, markerID, options.Machine, legacyMarkerMachines)
+		if excludedErr != nil {
+			return excludedErr
+		}
+		if excluded {
+			return errSessionExcluded
+		}
 	}
 	if options.UsageOnly {
 		if err := clearSessionVectorsTx(ctx, tx, sess.ID); err != nil {
