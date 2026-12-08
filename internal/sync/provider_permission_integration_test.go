@@ -305,3 +305,45 @@ func TestPermissionDeniedFileProviderRootsDegradeGracefully(t *testing.T) {
 		})
 	}
 }
+
+// TestPermissionDeniedKiroRootDoesNotHideCorruptSibling covers full sync with
+// an untraversable Kiro root next to a root holding a malformed database: the
+// denial alone would degrade to a warning, but the corrupt database must
+// still fail discovery so a pending archive upgrade is not cleared.
+func TestPermissionDeniedKiroRootDoesNotHideCorruptSibling(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("POSIX chmod 0000 permission test requires non-root Unix")
+	}
+	t.Parallel()
+	ctx := t.Context()
+	deniedRoot := t.TempDir()
+	require.NoError(t, os.Chmod(deniedRoot, 0o000))
+	t.Cleanup(func() { _ = os.Chmod(deniedRoot, 0o700) })
+	corruptRoot := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(corruptRoot, "data.sqlite3"), []byte("not a sqlite database"), 0o600))
+
+	database, err := db.Open(ctx, filepath.Join(t.TempDir(), "test.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = database.Close() })
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx,
+			`INSERT OR REPLACE INTO stats(key, value) VALUES ('scoped_upgrade_pending', ?)`,
+			db.CurrentDataVersion(),
+		)
+		return err
+	}))
+	engine := sync.NewEngine(ctx, database, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{
+			parser.AgentKiro: {deniedRoot, corruptRoot},
+		},
+		Machine: "local",
+	})
+	t.Cleanup(engine.Close)
+
+	stats := engine.SyncAll(sync.WithStartupReconciliation(ctx), nil)
+	assert.Positive(t, stats.Failed)
+	assert.False(t, stats.ProcessingComplete(), "corrupt Kiro database must fail discovery even beside a denied root")
+	pending, err := database.ScopedUpgradePending(ctx)
+	require.NoError(t, err)
+	assert.True(t, pending, "archive upgrade must stay pending while a Kiro database is corrupt")
+}

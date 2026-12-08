@@ -1290,13 +1290,16 @@ func TestKiroProviderDiscoveryKeepsLaterFailureAfterPermissionDenial(t *testing.
 			provider, ok := NewProvider(AgentKiro, ProviderConfig{Roots: roots})
 			require.True(t, ok)
 
-			err := provider.(interface {
+			streamErr := provider.(interface {
 				DiscoverEach(context.Context, func(SourceRef) error) error
 			}).DiscoverEach(t.Context(), func(SourceRef) error { return nil })
-			require.Error(t, err)
-			_, permErr, otherErr := SplitDiscoveryPermissionErrors(err)
-			require.Error(t, permErr)
-			require.Error(t, otherErr, "malformed database must not be hidden behind the permission error")
+			_, planErr := provider.Discover(t.Context())
+			for name, err := range map[string]error{"DiscoverEach": streamErr, "Discover": planErr} {
+				require.Error(t, err, name)
+				_, permErr, otherErr := SplitDiscoveryPermissionErrors(err)
+				require.Error(t, permErr, name)
+				require.Error(t, otherErr, "%s: malformed database must not be hidden behind the permission error", name)
+			}
 		})
 	}
 }
