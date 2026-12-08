@@ -681,7 +681,8 @@ func (db *DB) substringCandidates(
 		if !messageIndex || !hasSource(f, branch.source) {
 			continue
 		}
-		n, err := materializeSubstringCandidates(ctx, tx, branch.table, branch.temp, query, limit)
+		branchLimit := min(limit, scopeMessages/substringIndexMaxShare)
+		n, err := materializeSubstringCandidates(ctx, tx, branch.table, branch.temp, query, branchLimit)
 		if err != nil {
 			return out, err
 		}
@@ -689,15 +690,8 @@ func (db *DB) substringCandidates(
 			branch.filter.empty = true
 			continue
 		}
-		selective := n <= scopeMessages/substringIndexMaxShare
-		if n > limit {
-			selective, err = db.substringIndexSelective(ctx, tx, branch.table, query, scopeMessages)
-			if err != nil {
-				return out, err
-			}
-		}
-		if selective {
-			*branch.filter = candidateFilter(branch.table, branch.temp, "m", query, n, limit)
+		if n <= branchLimit {
+			*branch.filter = candidateFilter(branch.table, branch.temp, "m", query, n, branchLimit)
 		}
 	}
 	if f.Mode != "regex" && hasToolSubstringIndex(ctx, tx) {

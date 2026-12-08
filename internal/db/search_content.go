@@ -1020,7 +1020,7 @@ func regexCandidateRows(
 		sysPred = "m.is_system = 0 AND " +
 			SystemPrefixSQL("m.content", "m.role")
 	}
-	if hasSource(f, "messages") {
+	if hasSource(f, "messages") && !candidates.message.empty {
 		args = append(args, scopeArgs...)
 		w := prefilterClause("COALESCE(m.dialogue_text, m.content)") + candidates.message.sql
 		args = append(args, candidates.message.args...)
@@ -1039,7 +1039,7 @@ func regexCandidateRows(
 			WHERE m.%s AND %s AND %s`,
 			"COALESCE(m.dialogue_text, m.content)", scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect()), w, sysPred))
 	}
-	if hasSource(f, "thinking") {
+	if hasSource(f, "thinking") && !candidates.thinking.empty {
 		args = append(args, scopeArgs...)
 		w := prefilterClause("m.thinking_text") + candidates.thinking.sql
 		args = append(args, candidates.thinking.args...)

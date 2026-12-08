@@ -412,13 +412,21 @@ func TestSubstringCandidatesOnlyForSelectivePatterns(t *testing.T) {
 	}
 
 	assert.Empty(t, candidates(ContentSearchFilter{Pattern: "common"}).message.sql)
+	snapshot, err := d.BeginMessageSnapshot(ctx)
+	require.NoError(t, err)
+	_, err = d.substringCandidates(ctx, snapshot.tx, ContentSearchFilter{Sources: []string{"messages"}}, []string{"common"}, substringMaterializeLimit)
+	require.NoError(t, err)
+	var listed int
+	require.NoError(t, snapshot.tx.QueryRowContext(ctx, "SELECT count(*) FROM content_sub_cands_msg").Scan(&listed))
+	assert.Equal(t, 3, listed)
+	require.NoError(t, snapshot.Close())
 	assert.Empty(t, candidates(ContentSearchFilter{Pattern: "ra"}).message.sql)
 	assert.Empty(t, candidates(ContentSearchFilter{Pattern: "rare-token", SessionID: "s1"}).message.sql)
 	assert.Equal(t, []substringHit{{"message", 3}},
 		substringHits(t, d, ContentSearchFilter{Pattern: "rare-token", Limit: 50}))
 	assert.Len(t, substringHits(t, d, ContentSearchFilter{Pattern: "common", Limit: 50}), 7)
 	// A capture splits the prefix into runs too short for the index.
-	_, err := d.getWriter().Exec(ctx, `UPDATE messages SET content = 'common rare-token foo here' WHERE session_id = 's1' AND ordinal = 3`)
+	_, err = d.getWriter().Exec(ctx, `UPDATE messages SET content = 'common rare-token foo here' WHERE session_id = 's1' AND ordinal = 3`)
 	require.NoError(t, err)
 	re := regexp.MustCompile(`(fo)o`)
 	prefix := regexBodyLiterals(re, requiredLiterals(re.String()))
@@ -794,6 +802,17 @@ func TestRegexRequiredLiteralPrefiltersToolSources(t *testing.T) {
 		locations[hit.Location]++
 	}
 	assert.Equal(t, map[string]int{"message": 1, "thinking": 1, "tool_input": 1, "tool_result": 4}, locations)
+	snapshot, err = d.BeginMessageSnapshot(ctx)
+	require.NoError(t, err)
+	toolOnly, err := d.regexSearchRows(ctx, snapshot.tx, f, re, literals, substringCandidateFilters{
+		message: substringFilter{empty: true}, thinking: substringFilter{empty: true},
+	})
+	require.NoError(t, snapshot.Close())
+	require.NoError(t, err)
+	for _, hit := range toolOnly {
+		assert.Contains(t, []string{"tool_input", "tool_result"}, hit.Location)
+	}
+	assert.Len(t, toolOnly, 5)
 	patterns := []string{f.Pattern, `(?i)PANIC`, `(?i)search`, `Foo.*(?i)bar`, `foo\x{FFFD}bar`}
 	pages := make(map[string]ContentSearchPage)
 	for _, pattern := range patterns {
@@ -1527,7 +1546,7 @@ func TestToolSubstringCandidateCapMatchesScan(t *testing.T) {
 				f := ContentSearchFilter{Pattern: "review agent", Sources: []string{"tool_input"}, Limit: 2, Cursor: cursor}
 				snapshot, err := d.BeginMessageSnapshot(ctx)
 				require.NoError(t, err)
-				candidates, err := d.substringCandidates(ctx, snapshot.tx, f, []string{f.Pattern}, 4)
+				candidates, err := d.substringCandidates(ctx, snapshot.tx, f, []string{f.Pattern}, 3)
 				require.NoError(t, err)
 				indexed, total, err := exactContentRows(ctx, snapshot.tx, f, candidates, 2)
 				require.NoError(t, err)
