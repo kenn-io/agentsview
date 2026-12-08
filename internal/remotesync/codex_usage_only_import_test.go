@@ -91,9 +91,9 @@ func TestHTTPSyncUpgradeReparsesUsageOnlyClaudeOnly(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, 1, stats.SessionsSynced)
 
-			// Simulate a completed version-211 mirror before upgrading to 212+.
-			require.NoError(t, database.SetRemoteImportDataVersion(t.Context(), hs.Host, 211))
-			require.NoError(t, database.SetSessionDataVersion(t.Context(), "devbox~s1", 211))
+			// Simulate a completed version-212 mirror before upgrading to 213+.
+			require.NoError(t, database.SetRemoteImportDataVersion(t.Context(), hs.Host, 212))
+			require.NoError(t, database.SetSessionDataVersion(t.Context(), "devbox~s1", 212))
 			remote.archiveRequests = nil
 
 			stats, err = hs.Run(t.Context())
@@ -101,9 +101,9 @@ func TestHTTPSyncUpgradeReparsesUsageOnlyClaudeOnly(t *testing.T) {
 			assert.Zero(t, stats.Failed)
 			assert.Empty(t, remote.archiveRequests, "unchanged mirror files must not be refetched")
 			if policy == config.ArchiveContentUsage {
-				assert.Equal(t, 1, stats.SessionsSynced, "usage-only mirror must reparse unchanged Claude sessions on v212")
+				assert.Equal(t, 1, stats.SessionsSynced, "usage-only mirror must reparse unchanged Claude sessions on v213")
 			} else {
-				assert.Zero(t, stats.SessionsSynced, "full mirror must skip unchanged Claude sessions on v212")
+				assert.Zero(t, stats.SessionsSynced, "full mirror must skip unchanged Claude sessions on v213")
 			}
 		})
 	}

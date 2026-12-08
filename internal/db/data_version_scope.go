@@ -126,7 +126,7 @@ var dataVersionUsageOnlyScopes = map[int]bool{codexUsageClassificationDataVersio
 // dataVersionUsageOnlyProviders adds providers that need reparsing on a version
 // only when the archive strips tool metadata under archive_content="usage".
 var dataVersionUsageOnlyProviders = map[int][]parser.AgentType{
-	212: {parser.AgentClaude},
+	213: {parser.AgentClaude},
 }
 
 func versionScopedProviders(version int, usageOnly bool) []parser.AgentType {

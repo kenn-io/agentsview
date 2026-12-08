@@ -595,7 +595,7 @@ func TestRepositoryTouchReadOnlyUpgradeScope(t *testing.T) {
 			for _, agent := range agents {
 				id := string(agent)
 				insertSession(t, d, id, "example", func(s *Session) { s.Agent = id })
-				require.NoError(t, d.SetSessionDataVersion(ctx, id, 211))
+				require.NoError(t, d.SetSessionDataVersion(ctx, id, 212))
 			}
 			skips := map[string]int64{
 				"path?agent=claude":          1,
@@ -605,10 +605,10 @@ func TestRepositoryTouchReadOnlyUpgradeScope(t *testing.T) {
 			}
 			require.NoError(t, d.ReplaceSkippedFiles(ctx, skips))
 			require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
-				if err := writeUserVersion(ctx, tx, 211); err != nil {
+				if err := writeUserVersion(ctx, tx, 212); err != nil {
 					return err
 				}
-				return advanceDataVersionForArchive(ctx, tx, 212, usageOnly)
+				return advanceDataVersionForArchive(ctx, tx, 213, usageOnly)
 			}))
 			gotSkips, err := d.LoadSkippedFiles(ctx)
 			require.NoError(t, err)
@@ -617,14 +617,14 @@ func TestRepositoryTouchReadOnlyUpgradeScope(t *testing.T) {
 			assert.Contains(t, gotSkips, "path?agent=cursor")
 			if usageOnly {
 				assert.NotContains(t, gotSkips, "path?agent=claude")
-				assert.Equal(t, 211, d.GetSessionDataVersion(ctx, string(parser.AgentClaude)))
+				assert.Equal(t, 212, d.GetSessionDataVersion(ctx, string(parser.AgentClaude)))
 			} else {
 				assert.Contains(t, gotSkips, "path?agent=claude")
-				assert.Equal(t, 212, d.GetSessionDataVersion(ctx, string(parser.AgentClaude)))
+				assert.Equal(t, 213, d.GetSessionDataVersion(ctx, string(parser.AgentClaude)))
 			}
-			assert.Equal(t, 211, d.GetSessionDataVersion(ctx, string(parser.AgentCodex)))
-			assert.Equal(t, 211, d.GetSessionDataVersion(ctx, string(parser.AgentAntigravityCLI)))
-			assert.Equal(t, 212, d.GetSessionDataVersion(ctx, string(parser.AgentCursor)))
+			assert.Equal(t, 212, d.GetSessionDataVersion(ctx, string(parser.AgentCodex)))
+			assert.Equal(t, 212, d.GetSessionDataVersion(ctx, string(parser.AgentAntigravityCLI)))
+			assert.Equal(t, 213, d.GetSessionDataVersion(ctx, string(parser.AgentCursor)))
 		})
 	}
 }

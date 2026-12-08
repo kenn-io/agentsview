@@ -855,7 +855,7 @@ fixtures retain this field; missing identities remain source-local.
   `tools.view_image({...})`, including literal `const` bindings passed to
   those calls. Reporting sync extracts literal `workdir`/`cwd`, file-path, and
   `apply_patch` file headers from those structured `tools.*` arguments without
-  inspecting `cmd`/`command` shell text. Data version 212 reparses Codex
+  inspecting `cmd`/`command` shell text. Data version 213 reparses Codex
   sources in place.
 
 - **Imported Claude Code sessions (rechecked 2026-12-05 at
@@ -5994,7 +5994,7 @@ schemas keep their existing ordering behavior.
   `AbsolutePathURI` on `view_file`; `DirectoryPath` / `DirectoryPathURI` on
   `list_dir`; `SearchPath` / `SearchPathURI` on `grep_search`; and `Cwd` when
   a working directory is specified). Reporting sync extracts these structured
-  paths for repository touch observation. Data version 212 reparses
+  paths for repository touch observation. Data version 213 reparses
   Antigravity CLI sources in place.
 
 - **Meta-harness ACP isolation (checked 2026-11-23):** Verified on Linux and
