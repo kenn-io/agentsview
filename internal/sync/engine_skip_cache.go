@@ -35,11 +35,7 @@ func providerProcessCacheKey(
 	// container has no stored row of its own. Session-scoped upgrades delete
 	// the entries of containers with stale members during the upgrade.
 	if providerPersistentSharedContainerSource(source) {
-		separator := "?"
-		if strings.Contains(key, "?") {
-			separator = "&"
-		}
-		key += separator + "data_version=" + strconv.Itoa(db.AgentCacheDataVersion(agent))
+		key = appendCacheKeyParam(key, "data_version="+strconv.Itoa(db.AgentCacheDataVersion(agent)))
 	}
 	// Configuring ANTIGRAVITY_KEY enables in-process .pb decryption. Scope the
 	// marker to the skip-cache key (never sessions.file_hash) so rowless
@@ -48,13 +44,16 @@ func providerProcessCacheKey(
 	if agent == parser.AgentAntigravityCLI &&
 		strings.EqualFold(filepath.Ext(providerSkipLookupPath(file, source, fingerprint)), ".pb") &&
 		parser.HasAntigravityKey() {
-		separator := "?"
-		if strings.Contains(key, "?") {
-			separator = "&"
-		}
-		key += separator + "antigravity_key=1"
+		key = appendCacheKeyParam(key, "antigravity_key=1")
 	}
 	return key
+}
+
+func appendCacheKeyParam(key, param string) string {
+	if strings.Contains(key, "?") {
+		return key + "&" + param
+	}
+	return key + "?" + param
 }
 
 // providerAgentSkipCacheKey prevents providers with overlapping roots or a
