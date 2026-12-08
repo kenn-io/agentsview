@@ -436,7 +436,7 @@ func installCodex(ctx context.Context, cwd, source, requestedID, thread string, 
 // report a thread Codex cannot find. A linked sessions root is followed.
 func rejectLinkedCodexDateDirs(root, date string) error {
 	dir := root
-	for _, part := range strings.Split(date, "/") {
+	for part := range strings.SplitSeq(date, "/") {
 		dir = filepath.Join(dir, part)
 		info, err := os.Lstat(dir)
 		if errors.Is(err, os.ErrNotExist) {
