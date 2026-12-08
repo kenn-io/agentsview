@@ -33,6 +33,13 @@ func KeepUsageRebuildTouch(call *ToolCall) {
 	call.usageRebuildTouch = true
 }
 
+// MarkUsageRepositoryTouchReadOnly preserves read-only classification across
+// usage-only projection so carried touches keep the flag even when a checkout
+// no longer exists on disk.
+func MarkUsageRepositoryTouchReadOnly(call *ToolCall) {
+	call.usageTouchReadOnly = true
+}
+
 func usageRepositoryTouchKey(id, sessionID, salt string) string {
 	if id == "" {
 		return ""
@@ -456,11 +463,12 @@ func usageOnlyToolCall(call ToolCall) (ToolCall, bool) {
 	if !subagent && len(call.RepositoryTouches) == 0 && !opaque {
 		return ToolCall{}, false
 	}
+	readOnly := call.usageTouchReadOnly || IsReadOnlyRepositoryTouchCall(call.Category, call.ToolName)
 	touches := call.RepositoryTouches
-	if len(touches) > 0 && IsReadOnlyRepositoryTouchCall(call.Category, call.ToolName) {
+	if len(touches) > 0 && readOnly {
 		touches = markRepositoryTouchesReadOnly(touches)
 	}
-	item := ToolCall{CallIndex: call.CallIndex, RepositoryTouches: touches, usageTouchCandidate: opaque, usageRebuildTouch: call.usageRebuildTouch}
+	item := ToolCall{CallIndex: call.CallIndex, RepositoryTouches: touches, usageTouchCandidate: opaque, usageRebuildTouch: call.usageRebuildTouch, usageTouchReadOnly: readOnly}
 	if opaque || subagent {
 		item.ToolUseID = call.ToolUseID
 	}

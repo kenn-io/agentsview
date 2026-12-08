@@ -621,9 +621,6 @@ func assignAntigravityUsageMessageOrdinals(
 	stepMsgIdx map[int]int,
 	oldToNew []int,
 ) {
-	if len(events) == 0 || len(oldToNew) == 0 {
-		return
-	}
 	for i := range events {
 		oldIdx := -1
 		if i < len(eventStepCandidates) {

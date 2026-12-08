@@ -759,7 +759,8 @@ func TestObserveRepositoryTouchesCodexCodeMode(t *testing.T) {
 			{"spread before literal", fmt.Sprintf(`await tools.exec_command({ ...options, workdir: %q });`, libDir), []string{"lib"}, false},
 			{"multi-declarator const", fmt.Sprintf(`const cmd = "pwd", workdir = %q; await tools.exec_command({ cmd, workdir });`, libDir), []string{"lib"}, false},
 			{"multi-declarator with tool call initializer", fmt.Sprintf(`const res = await tools.exec_command({ cmd: "pwd", workdir: %q }), workdir = %q; await tools.exec_command({ cmd: "go test", workdir });`, appDir, libDir), []string{"app", "lib"}, false},
-			{"regex with brace does not disrupt unique const", fmt.Sprintf(`const dir = %q; const re = /\}/; await tools.exec_command({ cmd: "pwd", workdir: dir });`, libDir), []string{"lib"}, false},
+			{"multiline leading-comma const declarator", fmt.Sprintf("const n = 0\n, dir = %q; await tools.exec_command({ cmd: \"pwd\", workdir: dir });", libDir), []string{"lib"}, false},
+			{"if condition does not poison outer const", fmt.Sprintf(`const dir = %q; if (dir) { await tools.exec_command({ cmd: "pwd", workdir: dir }); }`, libDir), []string{"lib"}, false},
 			{"regex with backtick", fmt.Sprintf("\"x\".replace(/`/g, \"\"); await tools.exec_command({ cmd: \"pwd\", workdir: %q });", libDir), []string{"lib"}, false},
 			{"regex with quote inside object value", fmt.Sprintf(`await tools.exec_command({ cmd: "x".replace(/"/g, ""), workdir: %q });`, libDir), []string{"lib"}, false},
 			{"regex after control-flow condition paren", fmt.Sprintf(`if (true) /"/.test(""); await tools.exec_command({ cmd: "pwd", workdir: %q });`, libDir), []string{"lib"}, false},
@@ -772,12 +773,16 @@ func TestObserveRepositoryTouchesCodexCodeMode(t *testing.T) {
 			{"shadowed const in inner block", fmt.Sprintf(`const dir = %q; { const dir = %q; await tools.exec_command({ cmd: "pwd", workdir: dir }); } await tools.exec_command({ cmd: "pwd", workdir: dir });`, libDir, docsDir), nil, false},
 			{"shadowed const by dynamic inner const", fmt.Sprintf(`const dir = %q; { const dir = getDir(); await tools.exec_command({ cmd: "pwd", workdir: dir }); }`, libDir), nil, false},
 			{"shadowed const by function param", fmt.Sprintf(`const dir = %q; function run(dir) { return tools.exec_command({ cmd: "pwd", workdir: dir }); } run(%q);`, libDir, docsDir), nil, false},
+			{"shadowed const by object async method param", fmt.Sprintf(`const dir = %q; const runner = { async run(dir) { return await tools.exec_command({ cmd: "pwd", workdir: dir }); } }; await runner.run(%q);`, libDir, docsDir), nil, false},
+			{"shadowed const by class method param", fmt.Sprintf(`const dir = %q; class Runner { run(dir) { return tools.exec_command({ cmd: "pwd", workdir: dir }); } } await new Runner().run(%q);`, libDir, docsDir), nil, false},
+			{"shadowed const by computed method param", fmt.Sprintf(`const dir = %q; const runner = { [key](dir) { return tools.exec_command({ cmd: "pwd", workdir: dir }); } };`, libDir), nil, false},
 			{"shadowed const by parenthesized arrow param", fmt.Sprintf(`const dir = %q; const run = (dir) => tools.exec_command({ cmd: "pwd", workdir: dir }); run(%q);`, libDir, docsDir), nil, false},
 			{"shadowed const by bare arrow param", fmt.Sprintf(`const dir = %q; const run = dir => tools.exec_command({ cmd: "pwd", workdir: dir }); run(%q);`, libDir, docsDir), nil, false},
 			{"shadowed const by unbraced for-of", fmt.Sprintf(`const dir = %q; for (const dir of [%q]) await tools.exec_command({ cmd: "pwd", workdir: dir });`, libDir, docsDir), nil, false},
 			{"shadowed const by for-of with object literal iterable", fmt.Sprintf(`const dir = %q; for (const dir of Object.keys({"/b": true})) { await tools.exec_command({ cmd: "pwd", workdir: dir }); }`, libDir), nil, false},
 			{"shadowed const by object destructuring", fmt.Sprintf(`const dir = %q; { const { dir } = { dir: %q }; await tools.exec_command({ cmd: "pwd", workdir: dir }); }`, libDir, docsDir), nil, false},
 			{"shadowed const by array destructuring", fmt.Sprintf(`const dir = %q; { const [dir] = [%q]; await tools.exec_command({ cmd: "pwd", workdir: dir }); }`, libDir, docsDir), nil, false},
+			{"shadowed const after array destructuring default", fmt.Sprintf(`const dir = %q; { const [x = 0, dir] = [0, %q]; await tools.exec_command({ cmd: "pwd", workdir: dir }); }`, libDir, docsDir), nil, false},
 			{"shadowed const by destructuring default sibling", fmt.Sprintf(`const dir = %q; { const { dir = %q, result = await tools.exec_command({ cmd: "pwd", workdir: dir }) } = {}; }`, libDir, docsDir), nil, false},
 			{"shadowed const by arrow param inside destructuring default", fmt.Sprintf(`const dir = %q; const { x = ((dir) => tools.exec_command({ cmd: "pwd", workdir: dir }))(%q) } = {};`, libDir, docsDir), nil, false},
 			{"shadowed const by let", fmt.Sprintf(`const dir = %q; { let dir = %q; await tools.exec_command({ cmd: "pwd", workdir: dir }); }`, libDir, docsDir), nil, false},
@@ -860,4 +865,96 @@ func TestObserveRepositoryTouchesCodexCodeMode(t *testing.T) {
 		}
 		assert.Equal(t, map[string]int64{"app": 10, "lib": 20, "docs": 30}, got)
 	})
+}
+
+func TestUsageOnlyReadOnlyUpgradeAfterCheckoutDeleted(t *testing.T) {
+	root := t.TempDir()
+	appDir, libDir := filepath.Join(root, "app"), filepath.Join(root, "lib")
+	for _, name := range []string{"app", "lib"} {
+		dir := filepath.Join(root, name)
+		require.NoError(t, os.MkdirAll(filepath.Join(dir, ".git"), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, ".git", "config"), []byte(fmt.Sprintf("[remote \"origin\"]\nurl = https://example.com/%s.git\n", name)), 0o644))
+	}
+	database := openTestDB(t)
+	database.SetArchiveContent(config.ArchiveContentUsage)
+	require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
+	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local", ArchiveContent: config.ArchiveContentUsage})
+	t.Cleanup(engine.Close)
+
+	start := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
+	codexWrite := pendingWrite{
+		sess: parser.ParsedSession{
+			ID: "codex-usage-ro", Agent: parser.AgentCodex, Machine: "local",
+			Project: "app", Cwd: appDir, StartedAt: start, EndedAt: start.Add(2 * time.Minute),
+			MessageCount: 2, UserMessageCount: 1,
+		},
+		msgs: []parser.ParsedMessage{
+			{Ordinal: 0, Role: parser.RoleUser, Content: "inspect image", Timestamp: start},
+			{Ordinal: 1, Role: parser.RoleAssistant, Content: "viewed", HasToolUse: true, Timestamp: start.Add(time.Minute), Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":15}`), ToolCalls: []parser.ParsedToolCall{
+				{ToolUseID: "cx-ro", ToolName: "view_image", Category: "Other", InputJSON: fmt.Sprintf(`{"path":%q}`, filepath.Join(libDir, "img.png"))},
+			}},
+		},
+	}
+	claudeWrite := pendingWrite{
+		sess: parser.ParsedSession{
+			ID: "claude-usage-ro", Agent: parser.AgentClaude, Machine: "local",
+			Project: "app", Cwd: appDir, StartedAt: start, EndedAt: start.Add(2 * time.Minute),
+			MessageCount: 2, UserMessageCount: 1,
+		},
+		msgs: []parser.ParsedMessage{
+			{Ordinal: 0, Role: parser.RoleUser, Content: "read file", Timestamp: start},
+			{Ordinal: 1, Role: parser.RoleAssistant, Content: "read", HasToolUse: true, Timestamp: start.Add(time.Minute), Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":25}`), ToolCalls: []parser.ParsedToolCall{
+				{ToolUseID: "cl-ro", ToolName: "Read", Category: "Read", InputJSON: fmt.Sprintf(`{"file_path":%q}`, filepath.Join(libDir, "file.go"))},
+			}},
+		},
+	}
+	codeModeWrite := pendingWrite{
+		sess: parser.ParsedSession{
+			ID: "codex-cm-usage-ro", Agent: parser.AgentCodex, Machine: "local",
+			Project: "app", Cwd: appDir, StartedAt: start, EndedAt: start.Add(2 * time.Minute),
+			MessageCount: 2, UserMessageCount: 1,
+		},
+		msgs: []parser.ParsedMessage{
+			{Ordinal: 0, Role: parser.RoleUser, Content: "view image via exec", Timestamp: start},
+			{Ordinal: 1, Role: parser.RoleAssistant, Content: "viewed", HasToolUse: true, Timestamp: start.Add(time.Minute), Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`), ToolCalls: []parser.ParsedToolCall{
+				{ToolUseID: "cm-ro", ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf(`await tools.view_image({ path: %q });`, filepath.Join(libDir, "img.png"))},
+			}},
+		},
+	}
+	outcome := engine.writeBatchWithOutcome([]pendingWrite{codexWrite, claudeWrite, codeModeWrite}, syncWriteDefault, true)
+	require.Zero(t, outcome.failedSessions)
+
+	// Simulate pre-v212 usage-only rows that persisted repository_touches without read_only.
+	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), `UPDATE tool_calls SET repository_touches = REPLACE(repository_touches, ',"read_only":true', '') WHERE session_id IN ('codex-usage-ro', 'claude-usage-ro', 'codex-cm-usage-ro')`)
+		return err
+	}))
+	for _, sid := range []string{"codex-usage-ro", "claude-usage-ro", "codex-cm-usage-ro"} {
+		touches := storedRepositoryTouches(t, database, sid)
+		require.Contains(t, touches[1], "example.com/lib")
+		require.NotContains(t, touches[1], `"read_only":true`)
+	}
+
+	// Remove the lib checkout on disk before reparsing, so no fresh reference resolves.
+	require.NoError(t, os.RemoveAll(libDir))
+	rewriteRepositoryTouch(t, engine, codexWrite, 1)
+	rewriteRepositoryTouch(t, engine, claudeWrite, 1)
+	rewriteRepositoryTouch(t, engine, codeModeWrite, 1)
+
+	for _, sid := range []string{"codex-usage-ro", "claude-usage-ro", "codex-cm-usage-ro"} {
+		touches := storedRepositoryTouches(t, database, sid)
+		assert.Contains(t, touches[1], "example.com/lib", "saved identity must be preserved for %s", sid)
+		assert.Contains(t, touches[1], `"read_only":true`, "carried touch must gain read_only=true for %s", sid)
+	}
+
+	day, err := database.ExportReportingDay(t.Context(), db.ReportingExportOptions{
+		Date: start.Truncate(24 * time.Hour), Now: start.Add(24 * time.Hour),
+		SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true,
+	})
+	require.NoError(t, err)
+	got := map[string]int64{}
+	for _, row := range day.Hours[12].Usage.ByProject {
+		got[row.Project] += row.OutputTokens
+	}
+	assert.Equal(t, map[string]int64{"app": 50}, got)
 }

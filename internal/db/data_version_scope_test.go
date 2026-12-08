@@ -275,6 +275,8 @@ func TestDialogueUpgradeReparsesClassifiedProviders(t *testing.T) {
 func TestValidateDataVersionScopes(t *testing.T) {
 	require.NoError(t, validateDataVersionScopes(dataVersionScopes),
 		"declared parser upgrades must stay within the scoped-upgrade rules")
+	require.NoError(t, validateDataVersionScopes(dataVersionUsageOnlyProviders),
+		"declared usage-only parser upgrades must stay within the scoped-upgrade rules")
 	tests := []struct {
 		name    string
 		scopes  map[int][]parser.AgentType
@@ -575,4 +577,52 @@ func TestCodexUsageVersionScopeKeepsEarlierUpgrade(t *testing.T) {
 	skips, err := d.LoadSkippedFiles(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, map[string]int64{"path?agent=codex": 1}, skips)
+}
+
+func TestRepositoryTouchReadOnlyUpgradeScope(t *testing.T) {
+	for _, usageOnly := range []bool{false, true} {
+		t.Run("usageOnly="+strconv.FormatBool(usageOnly), func(t *testing.T) {
+			d := testDB(t)
+			ctx := t.Context()
+			agents := []parser.AgentType{
+				parser.AgentClaude,
+				parser.AgentCodex,
+				parser.AgentAntigravityCLI,
+				parser.AgentCursor,
+			}
+			for _, agent := range agents {
+				id := string(agent)
+				insertSession(t, d, id, "example", func(s *Session) { s.Agent = id })
+				require.NoError(t, d.SetSessionDataVersion(ctx, id, 211))
+			}
+			skips := map[string]int64{
+				"path?agent=claude":          1,
+				"path?agent=codex":           1,
+				"path?agent=antigravity-cli": 1,
+				"path?agent=cursor":          1,
+			}
+			require.NoError(t, d.ReplaceSkippedFiles(ctx, skips))
+			require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
+				if err := writeUserVersion(ctx, tx, 211); err != nil {
+					return err
+				}
+				return advanceDataVersionForArchive(ctx, tx, 212, usageOnly)
+			}))
+			gotSkips, err := d.LoadSkippedFiles(ctx)
+			require.NoError(t, err)
+			assert.NotContains(t, gotSkips, "path?agent=codex")
+			assert.NotContains(t, gotSkips, "path?agent=antigravity-cli")
+			assert.Contains(t, gotSkips, "path?agent=cursor")
+			if usageOnly {
+				assert.NotContains(t, gotSkips, "path?agent=claude")
+				assert.Equal(t, 211, d.GetSessionDataVersion(ctx, string(parser.AgentClaude)))
+			} else {
+				assert.Contains(t, gotSkips, "path?agent=claude")
+				assert.Equal(t, 212, d.GetSessionDataVersion(ctx, string(parser.AgentClaude)))
+			}
+			assert.Equal(t, 211, d.GetSessionDataVersion(ctx, string(parser.AgentCodex)))
+			assert.Equal(t, 211, d.GetSessionDataVersion(ctx, string(parser.AgentAntigravityCLI)))
+			assert.Equal(t, 212, d.GetSessionDataVersion(ctx, string(parser.AgentCursor)))
+		})
+	}
 }

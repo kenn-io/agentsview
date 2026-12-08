@@ -278,6 +278,9 @@ func attachRepositoryTouchCalls(saved []repositoryTouchCall, msgs []Message) {
 				refs = byID[key]
 			}
 			if refs != nil {
+				if call.usageTouchReadOnly {
+					refs = markRepositoryTouchesReadOnly(refs)
+				}
 				call.RepositoryTouches = MergeRepositoryTouchEvidence(refs, call.RepositoryTouches)
 			}
 		}
