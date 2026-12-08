@@ -479,9 +479,11 @@ func (e *Engine) visualStudioCopilotCurrentPollSource(
 // discoveryPermissionCoversWholeRoot reports whether every localised
 // permission-denied scope covers its entire configured root (rather than only
 // a subdirectory inside a partially readable root). Unscoped errors (empty
-// scopes) return true because they represent a whole-root or whole-DB open
-// failure.
+// scopes) return false because they do not prove the whole root was denied.
 func discoveryPermissionCoversWholeRoot(scopes []parser.DiscoveryScope) bool {
+	if len(scopes) == 0 {
+		return false
+	}
 	for _, scope := range scopes {
 		if scope.Root == "" || scope.Path == "" {
 			return false
