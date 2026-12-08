@@ -542,7 +542,7 @@ func alignChatGPTLegacyReplies(store db.Store, result parser.ParseResult, archiv
 	// omitted reply with the same timestamp.
 	filtered := storedFormMessages(store, identityMessages(result.Session.ID, result.Messages))
 	if len(filtered) >= len(archived) {
-		if _, ok := compareSyncedPrefix(archived, filtered[:len(archived)], true); ok {
+		if _, ok := compareSyncedPrefix(archived, filtered[:len(archived)], true); ok { //nolint:nilaway // len(filtered) >= len(archived) > 0, so filtered is not nil.
 			return result
 		}
 	}

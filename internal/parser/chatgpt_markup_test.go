@@ -108,6 +108,16 @@ func TestCleanChatGPTMarkup(t *testing.T) {
 			want: "<details><summary>More</summary>\n<table><tr><td>a</td></tr></table>\n</details>",
 		},
 		{
+			name: "HTML col does not hold later code inside a widget",
+			in:   "<table>\n<colgroup><col span=\"2\"></colgroup>\n<tr><td>a</td><td>b</td></tr>\n</table>\n\nExample:\n\n    keep <Entity value=\"x\"/> literal\n        indented",
+			want: "<table>\n<colgroup><col span=\"2\"></colgroup>\n<tr><td>a</td><td>b</td></tr>\n</table>\n\nExample:\n\n    keep <Entity value=\"x\"/> literal\n        indented",
+		},
+		{
+			name: "col inside a widget or with JSX attributes is a widget",
+			in:   "<row>\n<col>**Plan A**</col>\n<col width={6}>**Plan B**</col>\n</row>",
+			want: "**Plan A**\n**Plan B**",
+		},
+		{
 			name: "HTML link with an unquoted attribute is left alone",
 			in:   `See <a href="https://example.com" target=_blank>docs</a> and <Entity value=examples/>.`,
 			want: `See <a href="https://example.com" target=_blank>docs</a> and examples.`,

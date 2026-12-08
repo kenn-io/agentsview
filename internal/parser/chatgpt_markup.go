@@ -137,6 +137,12 @@ var chatGPTLayoutTags = map[string]bool{
 	"radio": true, "checkbox": true,
 }
 
+// chatGPTHTMLVoidTags are layout tags that are also HTML void elements. HTML
+// writes them with no closing tag, so one counts as a widget only with JSX
+// attributes or inside another widget; otherwise a table's <col> would leave
+// the rest of the answer inside an open component.
+var chatGPTHTMLVoidTags = map[string]bool{"col": true}
+
 // chatGPTInlineTags are components that stand for text within a line, so
 // whitespace before one is authored, such as a nested list's indentation.
 var chatGPTInlineTags = map[string]bool{
@@ -429,7 +435,7 @@ func (c *chatGPTMarkupCleaner) replaceTag(s string, i int) int {
 			}
 		}
 	}
-	if !ok || !tag.isComponent() && closeIndex < 0 {
+	if !ok || closeIndex < 0 && !c.isComponent(tag) {
 		c.line.WriteByte('<')
 		return i + 1
 	}
@@ -459,6 +465,18 @@ func (c *chatGPTMarkupCleaner) replaceTag(s string, i int) int {
 		c.openTag(tag)
 	}
 	return tag.end
+}
+
+// isComponent reports whether t is component markup where it appears: an
+// HTML void element name is a widget only with JSX attributes or inside
+// another widget.
+func (c *chatGPTMarkupCleaner) isComponent(t chatGPTTag) bool {
+	if chatGPTHTMLVoidTags[t.name] && !t.jsx {
+		return slices.ContainsFunc(c.open, func(o chatGPTOpenTag) bool {
+			return chatGPTLayoutTags[o.name]
+		})
+	}
+	return t.isComponent()
 }
 
 // startLine resets the per-line state for a source line.
