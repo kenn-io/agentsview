@@ -227,6 +227,12 @@ func TestContentSearchLogsOneLinePerRequest(t *testing.T) {
 			want:  []string{"mode=semantic", "status=error"},
 		},
 		{
+			name:   "regex failure",
+			query:  "pattern=secret%5Bneedle&mode=regex",
+			want:   []string{"mode=regex", "status=error"},
+			absent: "[needle",
+		},
+		{
 			name:   "bad timezone",
 			query:  "pattern=secretneedle&timezone=Secret/Zone",
 			want:   []string{`timezone="invalid"`, "status=error"},
