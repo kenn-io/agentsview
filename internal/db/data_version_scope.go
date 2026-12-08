@@ -109,7 +109,7 @@ var dataVersionScopes = map[int][]parser.AgentType{
 	211:                    {}, // The PR link index uses stored data; no source reparse.
 	212:                    {parser.AgentAntigravityCLI},
 	213:                    {parser.AgentCodex, parser.AgentAntigravityCLI}, // Observe touched repositories for Antigravity CLI and Codex code-mode calls.
-	214:                    {}, // Older writers cannot preserve Codex retry diagnostics; nothing to reparse.
+	214:                    {},                                              // Older writers cannot preserve Codex retry diagnostics; nothing to reparse.
 }
 
 // dataVersionSessionScopes optionally narrows a scoped version to sessions
