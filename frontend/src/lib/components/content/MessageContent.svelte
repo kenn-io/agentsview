@@ -62,6 +62,24 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
     message.tool_calls,
   ));
   let attachedSkill = $derived(skillMessage ? parseSkillInvocation(skillMessage.content) : null);
+  /** Adjacent folded blocks, keyed by the index of the first, so a run of
+   * them reads as consecutive lines instead of spaced-out paragraphs. */
+  let foldRuns = $derived.by(() => {
+    const runs = new Map<number, typeof segments>();
+    let start = -1;
+    segments.forEach((segment, index) => {
+      if (segment.type !== "xml-fold") {
+        start = -1;
+        return;
+      }
+      if (start < 0) {
+        start = index;
+        runs.set(start, []);
+      }
+      runs.get(start)?.push(segment);
+    });
+    return runs;
+  });
   // Embedded subagents have their own ordinal namespace and are never searched here.
   let activeSearchOrdinal = $derived(isSubagentContext ? undefined : searchOrdinal);
   let hasSearchQuery = $derived(activeSearchOrdinal !== undefined && inSessionSearch.isActive);
@@ -280,8 +298,13 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
       {:else if segment.type === "tool"}
         <!-- Structured and legacy tool calls are rendered after prose. -->
       {:else if segment.type === "xml-fold"}
-        {#if blockVisible("system") && showText}
-          <XmlFoldBlock tag={segment.label ?? ""} content={segment.content} />
+        {@const run = foldRuns.get(segmentIndex)}
+        {#if run && blockVisible("system") && showText}
+          <div class="xml-fold-run">
+            {#each run as fold, foldIndex (foldIndex)}
+              <XmlFoldBlock tag={fold.label ?? ""} content={fold.content} />
+            {/each}
+          </div>
         {/if}
       {:else if segment.type === "code"}
         {@const codeLabel = segment.label?.trim().toLowerCase()}

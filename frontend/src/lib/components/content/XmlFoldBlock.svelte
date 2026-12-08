@@ -50,12 +50,12 @@
     color: var(--text-muted);
   }
 
-  /* One line of inline text, 24 px tall, so the row can truncate as text. */
+  /* One line of inline text at the tag's own line height, so the row takes
+     no more room than the text and can truncate as text. */
   :global(.xml-fold-toggle) {
     display: block;
     width: fit-content;
     max-width: 100%;
-    line-height: 24px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

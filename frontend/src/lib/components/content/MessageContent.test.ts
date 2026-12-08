@@ -618,6 +618,10 @@ describe("MessageContent folded harness envelopes", () => {
     ]);
     expect(text(".text-content")).toContain("Please fix the bug");
     expect(document.body.textContent).not.toContain("links");
+    const runs = [...document.querySelectorAll(".xml-fold-run")].map(
+      (run) => run.querySelectorAll("details.xml-fold").length,
+    );
+    expect(runs).toEqual([1, 2]);
   });
 
   it("keeps an expanded fold out of the find highlights", async () => {
