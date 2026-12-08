@@ -55,6 +55,11 @@ const (
 	antigravityImplicitTag = "implicit-"
 )
 
+// IsAntigravityCLIImplicitID reports whether an ID identifies an implicit session.
+func IsAntigravityCLIImplicitID(rawID string) bool {
+	return strings.HasPrefix(strings.TrimPrefix(rawID, antigravityCLIIDPrefix), antigravityImplicitTag)
+}
+
 func antigravityCLIPathID(name string) (string, string, bool) {
 	for _, ext := range []string{".db", ".pb"} {
 		if !strings.HasSuffix(name, ext) {

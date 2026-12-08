@@ -1948,6 +1948,9 @@ func (s *Server) humaResumeSession(
 			return nil, internalError("resume identity", err)
 		}
 	}
+	if err := antigravityResumeError(session, host, rawID, req.CommandOnly && s.db.ReadOnly()); err != nil {
+		return nil, err
+	}
 	if s.db.ReadOnly() && !req.CommandOnly {
 		return nil, apiError(http.StatusNotImplemented,
 			"session launch not available in remote mode")
@@ -1988,6 +1991,8 @@ func (s *Server) humaResumeSession(
 	}
 	responseCmd := cmd
 	switch session.Agent {
+	case "antigravity-cli":
+		responseCmd = commandInWorkspace(cmd, launchDir)
 	case "claude", "kiro", "pi":
 		if host != "" {
 			responseCmd = commandWithDir(cmd, launchDir)
@@ -2068,6 +2073,26 @@ func (s *Server) humaResumeSession(
 			Cwd:      launchDir,
 		},
 	}, nil
+}
+
+func antigravityResumeError(session *db.Session, host, rawID string, mirrorCopy bool) error {
+	if session.Agent != "antigravity-cli" {
+		return nil
+	}
+	if parser.IsAntigravityCLIImplicitID(rawID) {
+		return apiError(http.StatusBadRequest, "implicit Antigravity CLI sessions do not support resume")
+	}
+	if session.Cwd == "" || (host == "" && !mirrorCopy && !isDir(session.Cwd)) {
+		return apiError(http.StatusConflict, "session workspace is unavailable")
+	}
+	if session.FilePath != nil && *session.FilePath != "" {
+		path := filepath.FromSlash(strings.ReplaceAll(*session.FilePath, `\`, "/"))
+		root, ok := parser.AntigravityCLISessionRoot(path)
+		if !ok || !strings.HasSuffix(filepath.ToSlash(root), "/.gemini/antigravity-cli") {
+			return apiError(http.StatusConflict, "resuming Antigravity CLI sessions from isolated profiles is unsupported")
+		}
+	}
+	return nil
 }
 
 func (s *Server) humaResumeWithOpener(ctx context.Context,
@@ -2151,7 +2176,7 @@ func (s *Server) humaResumeWithOpener(ctx context.Context,
 			},
 		}, nil
 	}
-	proc := launchResumeInOpener(context.WithoutCancel(ctx), *opener, cmd, openerCwd)
+	proc := launchResumeInOpener(context.WithoutCancel(ctx), *opener, session.Agent, cmd, openerCwd)
 	if proc == nil {
 		return &jsonOutput[resumeResponse]{
 			Body: resumeResponse{
