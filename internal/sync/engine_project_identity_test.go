@@ -347,8 +347,9 @@ func TestIncrementalProjectIdentityAllowsRemoteReturnAndUsesDiscoveryTime(t *tes
 	engine.projectIdentityCache[subKey] = subEntry
 	engine.projectIdentityMu.Unlock()
 
-	// Switch repo to app-b and refresh only the /repo cache entry, leaving /repo/pkg
-	// holding the older cached app-a entry.
+	// Switch repo to app-b and refresh only the /repo cache entry, then restore
+	// the saved backdated /repo/pkg entry (which recordCheckoutRemoteLocked
+	// evicts on remote change) to exercise the stale discoveredAt guard directly.
 	setRemote("https://example.com/org/app-b.git")
 	engine.refreshProjectIdentity("local", repo)
 	require.NoError(t, engine.writeProjectIdentityObservation(ctx, mainSess))
@@ -357,8 +358,13 @@ func TestIncrementalProjectIdentityAllowsRemoteReturnAndUsesDiscoveryTime(t *tes
 	require.NoError(t, err)
 	require.Equal(t, "example.com/org/app-b", snaps["wt-1"].NormalizedRemote)
 
-	// Writing from the still-cached /repo/pkg entry carries its older discoveredAt
-	// timestamp and must not revert wt-1 back to app-a.
+	engine.projectIdentityMu.Lock()
+	engine.projectIdentityCache[subKey] = subEntry
+	require.Equal(t, "https://example.com/org/app-a.git", engine.projectIdentityCache[subKey].gitRemote)
+	engine.projectIdentityMu.Unlock()
+
+	// Writing from the restored backdated /repo/pkg entry carries its older
+	// discoveredAt timestamp and must not revert wt-1 back to app-a.
 	engine.invalidateProjectIdentityWritten("sub-1")
 	require.NoError(t, engine.writeProjectIdentityObservation(ctx, subSess))
 	snaps, err = database.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"wt-1"})
@@ -454,5 +460,61 @@ func TestDiscoverDeletedSubdirInsideSurvivingCheckouts(t *testing.T) {
 		assert.True(t, got.checkoutMissing)
 		assert.Empty(t, got.rootPath)
 		assert.Empty(t, got.remotes)
+	})
+
+	t.Run("missing subdir inside surviving non-git codex worktree does not escape to outer git repo", func(t *testing.T) {
+		t.Parallel()
+		outer := filepath.Join(t.TempDir(), "home")
+		makeRepo(t, outer, "https://example.com/org/dotfiles.git")
+		plainWT := filepath.Join(outer, ".codex", "worktrees", "a1b2", "my-app")
+		require.NoError(t, os.MkdirAll(plainWT, 0o755))
+
+		got := discoverLocalGitIdentity(filepath.Join(plainWT, "deleted-build"), allowAll)
+		assert.False(t, got.checkoutMissing)
+		assert.True(t, got.checkoutPresent)
+		assert.Empty(t, got.rootPath)
+		assert.Empty(t, got.remotes)
+	})
+
+	t.Run("deleted custom-mapped checkout inside outer git repo stays checkoutMissing while surviving checkout resolves", func(t *testing.T) {
+		ctx := t.Context()
+		database := openTestDB(t)
+		engine := NewEngine(ctx, database, EngineConfig{Machine: "local"})
+		t.Cleanup(engine.Close)
+
+		outer := filepath.Join(t.TempDir(), "outer")
+		makeRepo(t, outer, "https://example.com/org/outer.git")
+		pool := filepath.Join(outer, "pool")
+		require.NoError(t, os.MkdirAll(pool, 0o755))
+
+		_, err := database.CreateWorktreeProjectMapping(ctx, db.WorktreeProjectMapping{
+			Machine:    "local",
+			PathPrefix: pool,
+			Layout:     db.WorktreeMappingLayoutExplicit,
+			Project:    "my_app",
+			Enabled:    true,
+		})
+		require.NoError(t, err)
+
+		// Deleted custom-mapped checkout must stay checkoutMissing and not inherit outer repo.
+		deletedObs, ok := engine.projectIdentityObservation(db.Session{
+			ID: "s-deleted", Project: "my_app", Machine: "local",
+			Cwd: filepath.Join(pool, "run-deleted"),
+		})
+		require.True(t, ok)
+		assert.True(t, deletedObs.CheckoutMissing)
+		assert.Empty(t, deletedObs.GitRemote)
+
+		// Surviving custom-mapped checkout with only a missing build subdir resolves its own repo.
+		liveCheckout := filepath.Join(pool, "run-live")
+		resolvedLive := makeRepo(t, liveCheckout, "https://example.com/org/inner.git")
+		liveObs, ok := engine.projectIdentityObservation(db.Session{
+			ID: "s-live", Project: "my_app", Machine: "local",
+			Cwd: filepath.Join(liveCheckout, "deleted-build"),
+		})
+		require.True(t, ok)
+		assert.False(t, liveObs.CheckoutMissing)
+		assert.Equal(t, resolvedLive, liveObs.RootPath)
+		assert.Equal(t, "https://example.com/org/inner.git", liveObs.GitRemote)
 	})
 }

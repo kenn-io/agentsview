@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"slices"
 	"strings"
@@ -30,14 +31,31 @@ func WithConfiguredWorktreeMappings(rules []worktree.Rule) OpenOption {
 func (db *DB) BindConfiguredWorktreeMappings(ctx context.Context, rules []worktree.Rule) error {
 	if len(rules) == 0 {
 		db.SetConfiguredWorktreeMappings("", nil)
-		return nil
+		if db.readOnly {
+			return nil
+		}
+		machine, err := db.GetSyncState(ctx, artifactLocalInstallationStateKey)
+		if err != nil {
+			return fmt.Errorf("reading local installation for worktree mappings: %w", err)
+		}
+		if strings.TrimSpace(machine) == "" {
+			return nil
+		}
+		return db.Update(ctx, func(tx *sql.Tx) error {
+			return db.reconcileInheritedWorktreeIdentitiesForMachineTx(ctx, tx, machine)
+		})
 	}
 	machine, err := db.GetSyncState(ctx, artifactLocalInstallationStateKey)
 	if err != nil {
 		return fmt.Errorf("reading local installation for worktree mappings: %w", err)
 	}
 	db.SetConfiguredWorktreeMappings(machine, rules)
-	return nil
+	if db.readOnly || strings.TrimSpace(machine) == "" {
+		return nil
+	}
+	return db.Update(ctx, func(tx *sql.Tx) error {
+		return db.reconcileInheritedWorktreeIdentitiesForMachineTx(ctx, tx, machine)
+	})
 }
 
 // SetConfiguredWorktreeMappings binds validated config rules to machine. An

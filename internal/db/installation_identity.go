@@ -183,17 +183,23 @@ func adoptMachineRowsTx(ctx context.Context, tx *sql.Tx, machine, identity strin
 		WHERE machine = ? AND path_prefix IN (SELECT path_prefix FROM worktree_project_mappings WHERE machine = ?)`, machine, identity); err != nil {
 		return err
 	}
-	// Aggregates retain the newest observation of a root. Individual session
-	// snapshots remain intact, including when two former names shared a root.
-	// Observations are UTC RFC3339Nano. Remove Z before sorting so a whole
-	// second sorts before its fractional timestamps without losing precision.
+	// Aggregates retain directly observed evidence over inherited evidence,
+	// and compare timestamps only between observations with the same
+	// provenance. Observations are UTC RFC3339Nano; remove Z before sorting
+	// so whole seconds sort before fractional timestamps without losing precision.
 	for _, pair := range [][2]string{{machine, identity}, {identity, machine}} {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM project_identity_observations AS old
 			WHERE old.machine = ? AND EXISTS (
 				SELECT 1 FROM project_identity_observations target
 				WHERE target.machine = ? AND target.project = old.project
 					AND target.root_path = old.root_path AND target.git_remote = old.git_remote
-					AND rtrim(target.observed_at, 'Z') >= rtrim(old.observed_at, 'Z')
+					AND (
+						target.remote_inherited < old.remote_inherited
+						OR (
+							target.remote_inherited = old.remote_inherited
+							AND rtrim(target.observed_at, 'Z') >= rtrim(old.observed_at, 'Z')
+						)
+					)
 			)`, pair[0], pair[1]); err != nil {
 			return err
 		}

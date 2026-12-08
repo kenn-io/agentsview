@@ -2049,6 +2049,20 @@ func (d *DB) CopySessionMetadataFrom(
 					OR (trim(excluded.repository_path) != '' AND excluded.repository_path = session_project_identity_snapshots.repository_path)
 				)
 			) AND NOT (
+				-- Preserve fresh proof that a directory exists on disk without
+				-- Git metadata over an old inherited or missing-checkout
+				-- snapshot, while still letting historical direct or recorded
+				-- identities win.
+				session_project_identity_snapshots.remote_inherited = 0
+				AND session_project_identity_snapshots.remote_resolution = 'unknown'
+				AND session_project_identity_snapshots.checkout_missing = -1
+				AND trim(excluded.recorded_git_remote) = ''
+				AND (excluded.remote_inherited = 1
+					OR (excluded.remote_resolution = 'unknown' AND trim(excluded.git_remote) = ''))
+				AND excluded.machine = session_project_identity_snapshots.machine
+				AND trim(excluded.root_path) != ''
+				AND excluded.root_path = session_project_identity_snapshots.root_path
+			) AND NOT (
 				-- An old placeholder with no identity key and no recorded root
 				-- carries no historical evidence, so it never replaces a
 				-- publishable identity the rebuild just recorded.
@@ -2450,44 +2464,45 @@ type freshVerifiedSnapshotState struct {
 	observedAt       time.Time
 }
 
-type freshMissingSnapshotState struct {
-	machine  string
-	rootPath string
+type freshPresenceSnapshotState struct {
+	machine         string
+	rootPath        string
+	checkoutMissing int
 }
 
 // captureFreshSnapshotPreserveStateTx records freshly verified checkout
-// timestamps and missing-checkout flags before old_db snapshots are overlaid so
-// resync neither rolls back a freshly verified confirmation timestamp nor loses
-// ENOENT discovery evidence on an unknown worktree.
+// timestamps and probed directory presence/missing flags before old_db
+// snapshots are overlaid so resync neither rolls back a freshly verified
+// confirmation timestamp nor loses confirmed ENOENT or non-Git presence
+// evidence on an unknown worktree.
 func captureFreshSnapshotPreserveStateTx(
 	ctx context.Context,
 	tx *sql.Tx,
-) (map[string]freshVerifiedSnapshotState, map[string]freshMissingSnapshotState, error) {
+) (map[string]freshVerifiedSnapshotState, map[string]freshPresenceSnapshotState, error) {
 	verified := map[string]freshVerifiedSnapshotState{}
-	missing := map[string]freshMissingSnapshotState{}
+	presence := map[string]freshPresenceSnapshotState{}
 	rows, err := tx.QueryContext(ctx, `
 		SELECT session_id, machine, root_path, repository_path,
-			normalized_remote, remote_resolution, git_remote,
-			git_remote_name, checkout_missing, observed_at
+			normalized_remote, remote_resolution, checkout_missing, observed_at
 		FROM main.session_project_identity_snapshots
 		WHERE remote_inherited = 0
 		  AND ((remote_resolution = 'resolved' AND git_remote != '' AND git_remote_name != '' AND normalized_remote != '')
-		    OR (remote_resolution = 'unknown' AND git_remote = '' AND checkout_missing = 1))`)
+		    OR (remote_resolution = 'unknown' AND git_remote = '' AND checkout_missing != 0))`)
 	if err != nil {
 		return nil, nil, fmt.Errorf("capturing fresh snapshot preserve state: %w", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var id, machine, rootPath, repoPath, normRemote, gitRemote, remoteName, obsStr string
+		var id, machine, rootPath, repoPath, normRemote, obsStr string
 		var res export.ProjectResolution
 		var missingInt int
 		if err := rows.Scan(
 			&id, &machine, &rootPath, &repoPath,
-			&normRemote, &res, &gitRemote, &remoteName, &missingInt, &obsStr,
+			&normRemote, &res, &missingInt, &obsStr,
 		); err != nil {
 			return nil, nil, fmt.Errorf("scanning fresh snapshot preserve state: %w", err)
 		}
-		if res == export.ProjectResolutionResolved && gitRemote != "" && remoteName != "" && normRemote != "" {
+		if res == export.ProjectResolutionResolved {
 			if obsTime, parseErr := time.Parse(time.RFC3339Nano, obsStr); parseErr == nil {
 				verified[id] = freshVerifiedSnapshotState{
 					machine:          machine,
@@ -2498,24 +2513,25 @@ func captureFreshSnapshotPreserveStateTx(
 					observedAt:       obsTime,
 				}
 			}
-		} else if res == export.ProjectResolutionUnknown && missingInt != 0 {
-			missing[id] = freshMissingSnapshotState{
-				machine:  machine,
-				rootPath: rootPath,
+		} else {
+			presence[id] = freshPresenceSnapshotState{
+				machine:         machine,
+				rootPath:        rootPath,
+				checkoutMissing: missingInt,
 			}
 		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, nil, fmt.Errorf("iterating fresh snapshot preserve state: %w", err)
 	}
-	return verified, missing, nil
+	return verified, presence, nil
 }
 
 func restoreFreshSnapshotPreserveStateTx(
 	ctx context.Context,
 	tx *sql.Tx,
 	verified map[string]freshVerifiedSnapshotState,
-	missing map[string]freshMissingSnapshotState,
+	presence map[string]freshPresenceSnapshotState,
 ) error {
 	for id, fresh := range verified {
 		var machine, rootPath, repoPath, normRemote, obsStr string
@@ -2552,20 +2568,45 @@ func restoreFreshSnapshotPreserveStateTx(
 			}
 		}
 	}
-	for id, fresh := range missing {
+	type presentRootKey struct {
+		machine  string
+		rootPath string
+	}
+	presentRoots := map[presentRootKey]struct{}{}
+	for id, fresh := range presence {
+		if fresh.checkoutMissing > 0 {
+			if _, err := tx.ExecContext(ctx, `
+				UPDATE main.session_project_identity_snapshots
+				SET checkout_missing = 1
+				WHERE session_id = ?
+				  AND remote_inherited = 0
+				  AND remote_resolution = 'unknown'
+				  AND git_remote = ''
+				  AND checkout_missing = 0
+				  AND machine = ?
+				  AND root_path = ?`,
+				id, fresh.machine, fresh.rootPath,
+			); err != nil {
+				return fmt.Errorf("restoring fresh missing checkout flag: %w", err)
+			}
+		} else if fresh.checkoutMissing < 0 && fresh.rootPath != "" {
+			presentRoots[presentRootKey{machine: fresh.machine, rootPath: fresh.rootPath}] = struct{}{}
+		}
+	}
+	for key := range presentRoots {
 		if _, err := tx.ExecContext(ctx, `
-			UPDATE main.session_project_identity_snapshots
-			SET checkout_missing = 1
-			WHERE session_id = ?
-			  AND remote_inherited = 0
-			  AND remote_resolution = 'unknown'
-			  AND git_remote = ''
-			  AND checkout_missing = 0
-			  AND machine = ?
-			  AND root_path = ?`,
-			id, fresh.machine, fresh.rootPath,
+			DELETE FROM main.project_identity_observations
+			WHERE machine = ? AND root_path = ? AND remote_inherited = 1
+			  AND NOT EXISTS (
+				SELECT 1 FROM main.session_project_identity_snapshots snap
+				JOIN main.sessions s ON s.id = snap.session_id
+				WHERE s.deleted_at IS NULL
+				  AND snap.machine = project_identity_observations.machine
+				  AND snap.root_path = project_identity_observations.root_path
+				  AND snap.remote_inherited = 1
+			  )`, key.machine, key.rootPath,
 		); err != nil {
-			return fmt.Errorf("restoring fresh missing checkout flag: %w", err)
+			return fmt.Errorf("cleaning stale inherited aggregates for present checkout: %w", err)
 		}
 	}
 	return nil
@@ -2587,31 +2628,36 @@ func copyProjectIdentityCheckoutsFromOldDBTx(
 		normalizedRemote string
 		resolution       export.ProjectResolution
 		observedAtStr    string
-		observedAt       time.Time
-		hasTime          bool
 	}
 	rows, err := tx.QueryContext(ctx, `
-		SELECT machine, checkout_path, git_remote, normalized_remote,
-			remote_resolution, observed_at
-		FROM old_db.project_identity_checkouts`)
+		SELECT o.machine, o.checkout_path, o.git_remote, o.normalized_remote,
+			o.remote_resolution, o.observed_at, COALESCE(m.observed_at, '')
+		FROM old_db.project_identity_checkouts o
+		LEFT JOIN main.project_identity_checkouts m
+		  ON m.machine = o.machine AND m.checkout_path = o.checkout_path`)
 	if err != nil {
 		return fmt.Errorf("reading old project identity checkouts: %w", err)
 	}
 	defer rows.Close()
-	var oldRows []checkoutRow
+	var toUpsert []checkoutRow
 	for rows.Next() {
 		var r checkoutRow
+		var existingObsStr string
 		if err := rows.Scan(
 			&r.machine, &r.checkoutPath, &r.gitRemote,
 			&r.normalizedRemote, &r.resolution, &r.observedAtStr,
+			&existingObsStr,
 		); err != nil {
 			return fmt.Errorf("scanning old project identity checkout: %w", err)
 		}
-		if t, parseErr := time.Parse(time.RFC3339Nano, r.observedAtStr); parseErr == nil {
-			r.observedAt = t
-			r.hasTime = true
+		if existingObsStr != "" {
+			oldTime, oldErr := time.Parse(time.RFC3339Nano, r.observedAtStr)
+			existingTime, existErr := time.Parse(time.RFC3339Nano, existingObsStr)
+			if existErr == nil && (oldErr != nil || !oldTime.After(existingTime)) {
+				continue
+			}
 		}
-		oldRows = append(oldRows, r)
+		toUpsert = append(toUpsert, r)
 	}
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("iterating old project identity checkouts: %w", err)
@@ -2619,22 +2665,7 @@ func copyProjectIdentityCheckoutsFromOldDBTx(
 	if err := rows.Close(); err != nil {
 		return fmt.Errorf("closing old project identity checkouts: %w", err)
 	}
-	for _, r := range oldRows {
-		var existingObsStr string
-		err := tx.QueryRowContext(ctx, `
-			SELECT observed_at
-			FROM main.project_identity_checkouts
-			WHERE machine = ? AND checkout_path = ?`,
-			r.machine, r.checkoutPath,
-		).Scan(&existingObsStr)
-		if err == nil {
-			existingTime, parseErr := time.Parse(time.RFC3339Nano, existingObsStr)
-			if parseErr == nil && (!r.hasTime || !r.observedAt.After(existingTime)) {
-				continue
-			}
-		} else if !errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("checking main project identity checkout: %w", err)
-		}
+	for _, r := range toUpsert {
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO main.project_identity_checkouts (
 				machine, checkout_path, git_remote, normalized_remote,

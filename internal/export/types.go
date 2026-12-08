@@ -225,6 +225,9 @@ type ProjectIdentityObservation struct {
 	// CheckoutMissing reports that permitted local discovery confirmed the
 	// session's working directory no longer exists on disk (ENOENT).
 	CheckoutMissing bool `json:"-"`
+	// CheckoutPresent reports that permitted local discovery confirmed the
+	// session's working directory exists on disk without a Git repository.
+	CheckoutPresent bool `json:"-"`
 }
 
 type SessionExportCursor struct {

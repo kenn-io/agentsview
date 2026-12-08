@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -832,6 +833,31 @@ func (db *DB) applyMappedSessionProjectTx(
 	return changed, nil
 }
 
+// ActiveWorktreeMappingPrefix returns the longest enabled worktree mapping
+// path prefix (stored or configured) matching path on machine.
+func (db *DB) ActiveWorktreeMappingPrefix(
+	ctx context.Context,
+	machine, path string,
+) (string, bool) {
+	machine = strings.TrimSpace(machine)
+	if machine == "" || strings.TrimSpace(path) == "" {
+		return "", false
+	}
+	mappings, err := db.loadActiveWorktreeMappings(ctx, db.getReader(), machine)
+	if err != nil || len(mappings) == 0 {
+		return "", false
+	}
+	for _, m := range mappings {
+		if !m.Enabled {
+			continue
+		}
+		if worktreePathMatches(m.PathPrefix, path) {
+			return filepath.Clean(filepath.FromSlash(m.PathPrefix)), true
+		}
+	}
+	return "", false
+}
+
 func (db *DB) ApplyWorktreeProjectMappings(
 	ctx context.Context,
 	machine string,
@@ -871,6 +897,14 @@ func (db *DB) applyWorktreeProjectMappings(
 		)
 	}
 	if len(mappings) == 0 {
+		if err := db.reconcileInheritedWorktreeIdentitiesForMachineTx(
+			ctx, tx, machine,
+		); err != nil {
+			return ApplyWorktreeProjectMappingsResult{}, err
+		}
+		if err := tx.Commit(); err != nil {
+			return ApplyWorktreeProjectMappingsResult{}, fmt.Errorf("committing worktree mapping apply: %w", err)
+		}
 		return ApplyWorktreeProjectMappingsResult{}, nil
 	}
 
@@ -882,13 +916,6 @@ func (db *DB) applyWorktreeProjectMappings(
 	}
 	result := ApplyWorktreeProjectMappingsResult{
 		MatchedSessions: evaluation.matched,
-	}
-	reconcileProjects := map[string]struct{}{}
-	for _, mapping := range mappings {
-		reconcileProjects[mapping.Project] = struct{}{}
-	}
-	for proj := range evaluation.projects {
-		reconcileProjects[proj] = struct{}{}
 	}
 	for _, update := range evaluation.updates {
 		changed, err := db.applyMappedSessionProjectTx(
@@ -905,16 +932,12 @@ func (db *DB) applyWorktreeProjectMappings(
 			); err != nil {
 				return result, err
 			}
-			reconcileProjects[update.currentProject] = struct{}{}
-			reconcileProjects[update.nextProject] = struct{}{}
 		}
 	}
-	for proj := range reconcileProjects {
-		if err := db.reconcileInheritedWorktreeIdentitiesTx(
-			ctx, tx, proj, machine,
-		); err != nil {
-			return result, err
-		}
+	if err := db.reconcileInheritedWorktreeIdentitiesForMachineTx(
+		ctx, tx, machine,
+	); err != nil {
+		return result, err
 	}
 	if err := tx.Commit(); err != nil {
 		return result, fmt.Errorf("committing worktree mapping apply: %w", err)

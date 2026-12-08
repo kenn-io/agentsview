@@ -1,6 +1,7 @@
 package db
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"database/sql"
@@ -881,9 +882,8 @@ func (db *DB) upsertSessionWithProjectIdentity(ctx context.Context,
 			return sessionUpsertResult{}, err
 		}
 	}
-	var reconcilePairs map[projectMachineKey]struct{}
+	reconcilePairs := map[projectMachineKey]struct{}{}
 	if obs.Project != "" {
-		reconcilePairs = map[projectMachineKey]struct{}{}
 		if _, _, err := db.upsertProjectIdentityObservationWithSnapshotProjectDeferredTxContext(
 			ctx, tx, obs, snapshotProject, result.inserted, true, s.RecordedProject, reconcilePairs,
 		); err != nil {
@@ -896,9 +896,6 @@ func (db *DB) upsertSessionWithProjectIdentity(ctx context.Context,
 			[]string{result.previousProject, result.currentProject},
 		); err != nil {
 			return sessionUpsertResult{}, err
-		}
-		if reconcilePairs == nil {
-			reconcilePairs = map[projectMachineKey]struct{}{}
 		}
 		if prev := strings.TrimSpace(result.previousProject); prev != "" {
 			reconcilePairs[projectMachineKey{project: prev, machine: s.Machine}] = struct{}{}
@@ -1472,6 +1469,13 @@ func (db *DB) reconcileInheritedWorktreeIdentitiesTx(
 		return false, true, nil
 	}
 
+	transform := func(obs export.ProjectIdentityObservation, apply bool) (export.ProjectIdentityObservation, error) {
+		if apply {
+			return applyInheritedWorktreeRemote(obs, gitRemote)
+		}
+		return retractInheritedWorktreeRemote(obs)
+	}
+
 	type aggKey struct {
 		rootPath  string
 		gitRemote string
@@ -1485,13 +1489,7 @@ func (db *DB) reconcileInheritedWorktreeIdentitiesTx(
 		if !change {
 			continue
 		}
-		var next export.ProjectIdentityObservation
-		var normErr error
-		if apply {
-			next, normErr = applyInheritedWorktreeRemote(candidate.obs, gitRemote)
-		} else {
-			next, normErr = retractInheritedWorktreeRemote(candidate.obs)
-		}
+		next, normErr := transform(candidate.obs, apply)
 		if normErr != nil {
 			return normErr
 		}
@@ -1549,13 +1547,7 @@ func (db *DB) reconcileInheritedWorktreeIdentitiesTx(
 				return fmt.Errorf("removing superseded inherited observation: %w", err)
 			}
 		}
-		var nextAggregate export.ProjectIdentityObservation
-		var normErr error
-		if apply {
-			nextAggregate, normErr = applyInheritedWorktreeRemote(candidate.obs, gitRemote)
-		} else {
-			nextAggregate, normErr = retractInheritedWorktreeRemote(candidate.obs)
-		}
+		nextAggregate, normErr := transform(candidate.obs, apply)
 		if normErr != nil {
 			return normErr
 		}
@@ -1674,7 +1666,8 @@ func scanInheritedWorktreeCandidates(
 			obs.ObservedAt = t
 		}
 		obs.RemoteInherited = inheritedInt != 0
-		obs.CheckoutMissing = missingInt != 0
+		obs.CheckoutMissing = missingInt > 0
+		obs.CheckoutPresent = missingInt < 0
 		candidates = append(candidates, inheritedWorktreeCandidate{
 			obs:       obs,
 			inherited: inheritedInt != 0,
@@ -2447,10 +2440,7 @@ func upsertSessionProjectIdentitySnapshotExec(
 	)
 	liveRemoteUpdate := false
 	exactCheckout := false
-	obsCheckoutMissingInt := 0
-	if obs.CheckoutMissing {
-		obsCheckoutMissingInt = 1
-	}
+	obsCheckoutMissingInt := checkoutMissingColumnValue(obs)
 	if err == nil {
 		existingObservedAt, parseErr := time.Parse(time.RFC3339Nano, existingObservedAtStr)
 		hasExistingObservedAt := parseErr == nil
@@ -2602,6 +2592,13 @@ func upsertSessionProjectIdentitySnapshotExec(
 	)
 	if err != nil {
 		return nil, fmt.Errorf("upserting session project identity snapshot: %w", err)
+	}
+	if existingInherited != 0 && !inherited && existingMachine != "" && existingRemote != "" && existingRemote != obs.GitRemote {
+		if err := reconcileInheritedAggregateKeyExec(
+			ctx, tx, existingMachine, existingRoot, existingRemote, sessionProject,
+		); err != nil {
+			return nil, fmt.Errorf("reconciling retracted inherited aggregate: %w", err)
+		}
 	}
 	if existingMachine != "" && existingRemote == "" && obs.SourceRecorded {
 		// Reconcile the old evidence key across source and effective labels,
@@ -2856,10 +2853,7 @@ func upsertProjectIdentityObservationExecExcludingRemote(
 	if inherited {
 		inheritedInt = 1
 	}
-	checkoutMissingInt := 0
-	if obs.CheckoutMissing {
-		checkoutMissingInt = 1
-	}
+	checkoutMissingInt := checkoutMissingColumnValue(obs)
 	var existingInherited int
 	var existingResolution export.ProjectResolution
 	var existingNormalized, existingRemoteName, existingRepoPath string
@@ -3420,13 +3414,24 @@ func (db *DB) listSessionProjectIdentitySnapshotsFrom(
 			)
 		}
 		obs.RemoteInherited = inheritedInt != 0
-		obs.CheckoutMissing = missingInt != 0
+		obs.CheckoutMissing = missingInt > 0
+		obs.CheckoutPresent = missingInt < 0
 		out[obs.SessionID] = obs
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterating session project identity snapshots: %w", err)
 	}
 	return out, nil
+}
+
+func checkoutMissingColumnValue(obs export.ProjectIdentityObservation) int {
+	if obs.CheckoutMissing {
+		return 1
+	}
+	if obs.CheckoutPresent {
+		return -1
+	}
+	return 0
 }
 
 // resolveMappedSnapshotProjects aligns a resolved remote-backed snapshot's
@@ -3443,12 +3448,10 @@ func (db *DB) resolveMappedSnapshotProjects(
 	sessionCwds map[string]string,
 ) error {
 	var candidateIDs []string
+	matchPaths := make(map[string]string)
 	for id, obs := range snapshots {
 		effective := strings.TrimSpace(sessionProjects[id])
-		matchPath := strings.TrimSpace(sessionCwds[id])
-		if matchPath == "" {
-			matchPath = strings.TrimSpace(obs.RootPath)
-		}
+		matchPath := cmp.Or(strings.TrimSpace(sessionCwds[id]), strings.TrimSpace(obs.RootPath))
 		if obs.RemoteResolution != export.ProjectResolutionResolved ||
 			obs.GitRemote == "" ||
 			effective == "" ||
@@ -3457,6 +3460,7 @@ func (db *DB) resolveMappedSnapshotProjects(
 			continue
 		}
 		candidateIDs = append(candidateIDs, id)
+		matchPaths[id] = matchPath
 	}
 	if len(candidateIDs) == 0 {
 		return nil
@@ -3506,15 +3510,8 @@ func (db *DB) resolveMappedSnapshotProjects(
 			}
 			mappingsByMachine[obs.Machine] = mappings
 		}
-		current := strings.TrimSpace(obs.Project)
-		if current == "" {
-			current = effective
-		}
-		matchPath := strings.TrimSpace(sessionCwds[id])
-		if matchPath == "" {
-			matchPath = obs.RootPath
-		}
-		if mapped, ok := ResolveWorktreeProjectFromMappings(mappings, matchPath, current); ok && mapped == effective {
+		current := cmp.Or(strings.TrimSpace(obs.Project), effective)
+		if mapped, ok := ResolveWorktreeProjectFromMappings(mappings, matchPaths[id], current); ok && mapped == effective {
 			obs.Project = effective
 			snapshots[id] = obs
 		}

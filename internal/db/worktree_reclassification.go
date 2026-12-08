@@ -174,10 +174,6 @@ func (db *DB) ApplyWorktreeReclassification(
 		return WorktreeProjectMapping{}, WorktreeReclassificationPreview{}, err
 	}
 	updated := 0
-	reconcileProjects := map[string]struct{}{mapping.Project: {}}
-	for proj := range evaluation.projects {
-		reconcileProjects[proj] = struct{}{}
-	}
 	for _, update := range evaluation.updates {
 		changed, updateErr := updateSessionProjectTx(ctx, tx, update, true)
 		if updateErr != nil {
@@ -191,16 +187,12 @@ func (db *DB) ApplyWorktreeReclassification(
 			); err != nil {
 				return WorktreeProjectMapping{}, WorktreeReclassificationPreview{}, err
 			}
-			reconcileProjects[update.currentProject] = struct{}{}
-			reconcileProjects[update.nextProject] = struct{}{}
 		}
 	}
-	for proj := range reconcileProjects {
-		if err := db.reconcileInheritedWorktreeIdentitiesTx(
-			ctx, tx, proj, normalized.Machine,
-		); err != nil {
-			return WorktreeProjectMapping{}, WorktreeReclassificationPreview{}, err
-		}
+	if err := db.reconcileInheritedWorktreeIdentitiesForMachineTx(
+		ctx, tx, normalized.Machine,
+	); err != nil {
+		return WorktreeProjectMapping{}, WorktreeReclassificationPreview{}, err
 	}
 	// Return the rule state committed by this correction, so a sequential batch
 	// can distinguish its own writes from intervening edits to the same machine.
