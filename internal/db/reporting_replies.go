@@ -239,14 +239,14 @@ func reportingLocalProjectKeys(observations []export.ProjectIdentityObservation,
 
 func partitionTouchReportingProjects(sessions map[string]activity.SessionMeta, projects map[string]export.ProjectMapEntry, references map[string]export.ProjectReference, replies reportingReplies, scope export.IdentityScope, localKeys map[string]string) (map[string]export.ProjectMapEntry, map[string]export.ProjectReference, map[string]string, reportingReplies) {
 	projects, references = maps.Clone(projects), maps.Clone(references)
-	local := export.BuildProjectsMapWithScope([]string{"Local repository"}, nil, scope)["Local repository"]
-	projects["Local repository"] = local
+	local := export.BuildProjectsMapWithScope([]string{export.LocalRepositoryLabel}, nil, scope)[export.LocalRepositoryLabel]
+	projects[export.LocalRepositoryLabel] = local
 	for id, session := range sessions {
 		ref := references[id]
 		if ref.Identity == nil || ref.Identity.Kind != export.ProjectKindMachineRoot {
 			continue
 		}
-		session.Project = "Local repository"
+		session.Project = export.LocalRepositoryLabel
 		if key := localKeys[ref.Identity.Key]; key != "" && key == ref.ProjectKey {
 			session.Project = key
 			projects[key] = export.ProjectMapEntry{ProjectKey: key}
@@ -262,16 +262,16 @@ func partitionTouchReportingProjects(sessions map[string]activity.SessionMeta, p
 			if ref.Identity.Kind == export.ProjectKindMachineRoot {
 				labels[session.Project] = ref.Identity.Key
 				entry := projects[session.Project]
-				entry.DisplayLabel = "Local repository"
+				entry.DisplayLabel = export.LocalRepositoryLabel
 				projects[session.Project] = entry
 			}
 			continue
 		}
-		if labels[session.Project] == "" {
+		if labels[session.Project] == "" || ref.Resolution != export.ProjectResolutionAmbiguous {
 			continue
 		}
 		entry := projects[session.Project]
-		entry.DisplayLabel = "Local repository"
+		entry.DisplayLabel = export.LocalRepositoryLabel
 		projects[session.Project] = entry
 	}
 	return projects, references, labels, replies.partitionTouches(scope, projects, labels, localKeys)
