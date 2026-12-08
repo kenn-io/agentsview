@@ -119,6 +119,32 @@ func TestProviderParserHostedPiWindowsParent(t *testing.T) {
 	}
 }
 
+// A Windows client on a case-sensitive directory can hold child.jsonl beside a
+// distinct CHILD.jsonl. Capture cannot record both, so the manifest holds only
+// the child. Replay folds case when it resolves Windows client paths, so an
+// absolute reference to CHILD.jsonl resolves onto the child's own entry. That
+// must not make the session its own parent: the reference keeps its filename
+// identity.
+func TestProviderParserHostedPiWindowsCaseVariantOfChildIsNotParent(t *testing.T) {
+	for _, agent := range []parser.AgentType{parser.AgentPi, parser.AgentOMO, parser.AgentStepCode, parser.AgentPrimeAgent} {
+		t.Run(string(agent), func(t *testing.T) {
+			primary := "project/child.jsonl"
+			if agent == parser.AgentPrimeAgent {
+				primary = "child.jsonl"
+			}
+			sourceKey := `C:\captures\` + strings.ReplaceAll(primary, "/", `\`)
+			reference := strings.TrimSuffix(sourceKey, "child.jsonl") + "CHILD.jsonl"
+			manifest, objects := hostedCaseManifest(t, agent, sourceKey, map[string]string{
+				primary: `{"type":"session","id":"child","parentSession":` + strconv.Quote(reference) + "}\n",
+			})
+			hosted := derivePiManifest(t, manifest, objects)
+			require.Len(t, hosted.Outcome.Results, 1)
+			provider, _ := parser.NewProvider(agent, parser.ProviderConfig{})
+			assert.Equal(t, provider.Definition().IDPrefix+"CHILD", hosted.Outcome.Results[0].Result.Session.ParentSessionID)
+		})
+	}
+}
+
 func TestProviderParserHostedPiMetadataStaysLexical(t *testing.T) {
 	worker := t.TempDir()
 	cwd := filepath.Join(worker, "visible-folder")
@@ -352,6 +378,26 @@ func TestProviderParserHostedParentMatchesRecordedSpellingOnly(t *testing.T) {
 	}
 }
 
+// The manifest an OMP capture ships when its explicit parent differs from the
+// structural parent only by a directory's letter case: capture claims the
+// structural A/parent.jsonl first and cannot record a/parent.jsonl beside it.
+// The explicit reference is absent from the manifest because capture dropped
+// it, so replay must leave the parent unresolved rather than fall back to the
+// structural file the reference does not name. This replays on every server;
+// the capture row in TestProviderParserHostedUnrecordableParentEndsLookup needs
+// a case-sensitive client.
+func TestProviderParserHostedOMPDroppedCaseVariantParentStaysUnresolved(t *testing.T) {
+	manifest, objects := hostedCaseManifest(t, parser.AgentOMP, "/captures/A/parent/worker.jsonl", map[string]string{
+		"A/parent/worker.jsonl": `{"type":"session","id":"child","parentSession":"/captures/a/parent.jsonl"}` + "\n",
+		"A/parent.jsonl":        `{"type":"session","id":"unrelated"}` + "\n",
+	})
+	hosted := derivePiManifest(t, manifest, objects)
+	require.Len(t, hosted.Outcome.Results, 1)
+	got := hosted.Outcome.Results[0].Result.Session
+	assert.Empty(t, got.ParentSessionID)
+	assert.Equal(t, parser.RelSubagent, got.RelationshipType)
+}
+
 // A readable parent candidate that capture cannot record beside the entries it
 // already holds ends the lineage lookup, and the child still uploads. A
 // candidate whose directory differs from the child's only by letter case would
@@ -370,8 +416,11 @@ func TestProviderParserHostedUnrecordableParentEndsLookup(t *testing.T) {
 		// files are written after the child, in order.
 		files         [][2]string
 		caseSensitive bool
-		want          string // hosted parent without the provider prefix
-		rel           parser.RelationshipType
+		// entries lists the captured manifest paths when capture keeps more
+		// than the child.
+		entries []string
+		want    string // hosted parent without the provider prefix
+		rel     parser.RelationshipType
 	}{
 		{
 			name: "Pi parent directory differs by case", agent: parser.AgentPi,
@@ -382,6 +431,18 @@ func TestProviderParserHostedUnrecordableParentEndsLookup(t *testing.T) {
 			name: "OMP parent directory differs by case", agent: parser.AgentOMP,
 			child: "A/child.jsonl", reference: "a/parent.jsonl",
 			files: [][2]string{{"a/parent.jsonl", parentBody}},
+		},
+		{
+			// OMP captures the structural parent before the explicit one. The
+			// dropped explicit parent must not fall back to that unrelated file,
+			// whose path differs from the reference only by letter case.
+			name: "OMP explicit parent directory differs by case from the structural parent", agent: parser.AgentOMP,
+			child: "A/parent/worker.jsonl", reference: "a/parent.jsonl",
+			files: [][2]string{
+				{"a/parent.jsonl", parentBody},
+				{"A/parent.jsonl", `{"type":"session","id":"unrelated"}`},
+			},
+			caseSensitive: true, entries: []string{"A/parent/worker.jsonl", "A/parent.jsonl"}, rel: parser.RelSubagent,
 		},
 		{
 			name: "Pi sibling differs from the child by case", agent: parser.AgentPi,
@@ -416,7 +477,11 @@ func TestProviderParserHostedUnrecordableParentEndsLookup(t *testing.T) {
 			for _, entry := range manifest.Manifest.Entries {
 				paths = append(paths, entry.Path)
 			}
-			assert.Equal(t, []string{tc.child}, paths)
+			wantPaths := tc.entries
+			if wantPaths == nil {
+				wantPaths = []string{tc.child}
+			}
+			assert.ElementsMatch(t, wantPaths, paths)
 			require.NoError(t, os.RemoveAll(root))
 			hosted := derivePiManifest(t, manifest, objects)
 			require.Len(t, hosted.Outcome.Results, 1)

@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/tidwall/gjson"
+
+	"go.kenn.io/agentsview/internal/rawpath"
 )
 
 func parsePiLikeSession(
@@ -366,7 +368,11 @@ func piPersistedPathBase(value string) string {
 // sibling keeps precedence over the absolute path. A parent without a header
 // ID keeps the filename identity of the original reference. Absolute fallback
 // is allowed for local parsing and successful alias resolution, but an
-// unresolved hosted path must not escape the captured root.
+// unresolved hosted path must not escape the captured root. It never reads the
+// child or its local sibling, compared as the stored-path resolver returned
+// them: hosted replay folds the case of Windows client paths, so a reference
+// to a distinct CHILD.jsonl that capture could not record beside child.jsonl
+// resolves onto the child's own entry.
 func (read piHeaderLookup) primeParentID(
 	childPath, originalPersistedPath, persistedPath string,
 	allowAbsoluteFallback bool,
@@ -381,7 +387,8 @@ func (read piHeaderLookup) primeParentID(
 		}
 	}
 	if allowAbsoluteFallback && filepath.IsAbs(persistedPath) &&
-		filepath.Clean(persistedPath) != filepath.Clean(localSibling) {
+		filepath.Clean(persistedPath) != filepath.Clean(localSibling) &&
+		filepath.Clean(persistedPath) != filepath.Clean(childPath) {
 		if headerID, _ := read.id(persistedPath); headerID != "" {
 			return headerID
 		}
@@ -844,7 +851,10 @@ func piTimestamp(line string) time.Time {
 
 // ompParentID preserves raw parent IDs and resolves path references
 // through transcript headers. A stale path can use a matching local structural
-// parent or sibling, but must not borrow an unrelated directory parent.
+// parent or sibling, but must not borrow an unrelated directory parent. A
+// reference that differs from the structural path only by letter case is not
+// stale: capture drops such a parent when it cannot record it beside the
+// structural one, so replay must not substitute the structural parent for it.
 func (read piHeaderLookup) ompParentID(childPath, parentReference, originalReference, childID, structuralParentID string) string {
 	if !strings.ContainsAny(parentReference, `/\`) &&
 		!strings.HasSuffix(parentReference, ".jsonl") {
@@ -869,7 +879,8 @@ func (read piHeaderLookup) ompParentID(childPath, parentReference, originalRefer
 		}
 	}
 	base := piPersistedPathBase(parentReference)
-	if structuralParentID != "" && structuralParentID != childID && base == filepath.Base(structuralParentPath) {
+	if structuralParentID != "" && structuralParentID != childID && base == filepath.Base(structuralParentPath) &&
+		!piCaseVariantPath(cleanParentPath, structuralParentPath) {
 		return structuralParentID
 	}
 	// The sibling is named by the reference as stored, not by a resolved spelling.
@@ -880,6 +891,27 @@ func (read piHeaderLookup) ompParentID(childPath, parentReference, originalRefer
 		}
 	}
 	return ""
+}
+
+// piCaseVariantPath reports whether reference spells a trailing component of
+// target with different letter case before the two paths diverge. It compares
+// components by rawpath.PlatformKey, the rule capture uses to claim entries, so
+// lineage treats as one location exactly the spellings capture cannot record
+// apart.
+func piCaseVariantPath(reference, target string) bool {
+	refs := strings.Split(filepath.ToSlash(reference), "/")
+	targets := strings.Split(filepath.ToSlash(target), "/")
+	variant := false
+	for i, j := len(refs)-1, len(targets)-1; i >= 0 && j >= 0; i, j = i-1, j-1 {
+		if refs[i] == targets[j] {
+			continue
+		}
+		if rawpath.PlatformKey(refs[i]) != rawpath.PlatformKey(targets[j]) {
+			break
+		}
+		variant = true
+	}
+	return variant
 }
 
 // hostedOMPParentID resolves an OMP parentSession reference in local lookup
