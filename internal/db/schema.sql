@@ -1044,6 +1044,16 @@ CREATE INDEX IF NOT EXISTS idx_session_project_identity_snapshots_evidence
         machine, root_path, git_remote, observed_at DESC, session_id
     );
 
+CREATE INDEX IF NOT EXISTS idx_session_project_identity_snapshots_root_obs
+    ON session_project_identity_snapshots(
+        machine, root_path, observed_at DESC
+    ) WHERE root_path != '';
+
+CREATE INDEX IF NOT EXISTS idx_session_project_identity_snapshots_repo
+    ON session_project_identity_snapshots(
+        machine, repository_path, observed_at DESC
+    ) WHERE repository_path != '';
+
 CREATE INDEX IF NOT EXISTS idx_session_project_identity_snapshots_remote
     ON session_project_identity_snapshots(normalized_remote);
 

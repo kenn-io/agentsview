@@ -333,11 +333,15 @@ func (db *DB) commitStagedDerivedStateAndCheckpoint(
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := db.publishStagedSessionMetadataTx(ctx, tx, sessionID, write); err != nil {
+	liveIdentityObs, err := db.publishStagedSessionMetadataTx(ctx, tx, sessionID, write)
+	if err != nil {
 		return err
 	}
 
 	if err := carryRepositoryTouches(tx, sessionID, msgs); err != nil {
+		return err
+	}
+	if err := promoteLiveTouchPromotionTx(ctx, tx, liveIdentityObs); err != nil {
 		return err
 	}
 	if err := reconcileConversationMessagesTx(tx, sessionID, msgs, true, false); err != nil {
@@ -441,7 +445,8 @@ func (db *DB) replaceSessionContentStaged(
 		return fmt.Errorf("beginning tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := db.publishStagedSessionMetadataTx(ctx, tx, sessionID, write); err != nil {
+	liveIdentityObs, err := db.publishStagedSessionMetadataTx(ctx, tx, sessionID, write)
+	if err != nil {
 		return err
 	}
 
@@ -490,6 +495,9 @@ func (db *DB) replaceSessionContentStaged(
 	if err := replaceSessionMessagesTxStaged(
 		ctx, tx, sessionID, msgs, staged, blocked, write,
 	); err != nil {
+		return err
+	}
+	if err := promoteLiveTouchPromotionTx(ctx, tx, liveIdentityObs); err != nil {
 		return err
 	}
 	contentUnchanged := false
@@ -789,23 +797,26 @@ func (db *DB) WriteSessionBatchStaged(ctx context.Context, write SessionBatchWri
 	return nil
 }
 
-func (db *DB) publishStagedSessionMetadataTx(ctx context.Context, tx *sql.Tx, sessionID string, write *SessionBatchWrite) error {
+func (db *DB) publishStagedSessionMetadataTx(ctx context.Context, tx *sql.Tx, sessionID string, write *SessionBatchWrite) (*liveTouchPromotion, error) {
 	if write == nil {
-		return checkSessionPushReservationTx(ctx, tx, sessionID)
+		return nil, checkSessionPushReservationTx(ctx, tx, sessionID)
 	}
 	result, err := db.upsertSessionBatchTx(ctx, tx, *write)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	queries := contextTransaction{ctx: ctx, tx: tx}
-	if err := db.writeSessionBatchMetadataTx(ctx, tx, queries, *write, result); err != nil {
-		return err
+	liveIdentityObs, err := db.writeSessionBatchMetadataTx(ctx, tx, queries, *write, result, nil)
+	if err != nil {
+		return nil, err
 	}
 	if write.DataVersion > 0 {
 		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET data_version=? WHERE id=?`, write.DataVersion, write.Session.ID); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE sessions SET source_missing_at=NULL WHERE id=?`, write.Session.ID)
-	return err
+	if _, err := tx.ExecContext(ctx, `UPDATE sessions SET source_missing_at=NULL WHERE id=?`, write.Session.ID); err != nil {
+		return nil, err
+	}
+	return liveIdentityObs, nil
 }

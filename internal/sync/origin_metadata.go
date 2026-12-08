@@ -150,6 +150,7 @@ func (e *Engine) originProjectIdentityObservation(
 		RemoteResolution:     orig.RemoteResolution,
 		RemoteCandidateCount: orig.RemoteCandidateCount,
 		ObservedAt:           observedAt,
+		OriginImported:       true,
 	}
 	if obs.GitBranch == "" {
 		obs.GitBranch = strings.TrimSpace(s.GitBranch)

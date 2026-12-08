@@ -56,7 +56,7 @@ func reportingReplyCandidates(ctx context.Context, tx *sql.Tx, sessions []activi
 		byID[session.SessionID] = session
 	}
 	projects := export.BuildProjectsMapWithScope(activity.ProjectLabels(sessions), observations, scope)
-	partitionTouchReportingProjects(byID, projects, references, nil, scope, localKeys)
+	partitionTouchReportingProjects(byID, projects, references, nil, nil, scope, localKeys)
 	include := make(map[string]bool)
 	ids := make([]string, 0, len(sessions))
 	for _, session := range sessions {
@@ -260,8 +260,9 @@ func reportingLocalProjectKeys(observations []export.ProjectIdentityObservation,
 	return result
 }
 
-func partitionTouchReportingProjects(sessions map[string]activity.SessionMeta, projects map[string]export.ProjectMapEntry, references map[string]export.ProjectReference, replies reportingReplies, scope export.IdentityScope, localKeys map[string]string) (map[string]export.ProjectMapEntry, map[string]export.ProjectReference, map[string]string, reportingReplies) {
+func partitionTouchReportingProjects(sessions map[string]activity.SessionMeta, projects map[string]export.ProjectMapEntry, references map[string]export.ProjectReference, repoRootKeys map[string]string, replies reportingReplies, scope export.IdentityScope, localKeys map[string]string) (map[string]export.ProjectMapEntry, map[string]export.ProjectReference, map[string]string, reportingReplies) {
 	projects, references = maps.Clone(projects), maps.Clone(references)
+	replies = reconcileTouchSessionReferences(sessions, projects, references, repoRootKeys, replies, scope)
 	local := export.BuildProjectsMapWithScope([]string{export.LocalRepositoryLabel}, nil, scope)[export.LocalRepositoryLabel]
 	projects[export.LocalRepositoryLabel] = local
 	for id, session := range sessions {
@@ -298,6 +299,156 @@ func partitionTouchReportingProjects(sessions map[string]activity.SessionMeta, p
 		projects[session.Project] = entry
 	}
 	return projects, references, labels, replies.partitionTouches(scope, projects, labels, localKeys, references)
+}
+
+// reconcileTouchSessionReferences keeps a session's fallback project reference
+// and earlier resolved touches aligned with strictly newer resolved git_remote
+// touches on the same checkout root, without overwriting later ambiguous or
+// remote-less observations.
+func reconcileTouchSessionReferences(
+	sessions map[string]activity.SessionMeta,
+	projects map[string]export.ProjectMapEntry,
+	references map[string]export.ProjectReference,
+	repoRootKeys map[string]string,
+	replies reportingReplies,
+	scope export.IdentityScope,
+) reportingReplies {
+	if len(replies) == 0 {
+		return replies
+	}
+	clonedReplies := false
+	for _, id := range SortedKeys(sessions) {
+		sessionReplies := replies[id]
+		if len(sessionReplies) == 0 {
+			continue
+		}
+		session := sessions[id]
+		ref := references[id]
+		worktreeRootKey := ""
+		if ref.Identity != nil {
+			worktreeRootKey = ref.Identity.RootKey
+		}
+		repoRootKey := repoRootKeys[id]
+		canonicalRoot := func(rootKey string) string {
+			if worktreeRootKey != "" && repoRootKey != "" &&
+				(rootKey == worktreeRootKey || rootKey == repoRootKey) {
+				return repoRootKey
+			}
+			return rootKey
+		}
+
+		// Single backward pass: upgrade earlier resolved touches to the newest
+		// resolved git_remote touch on the same checkout root, while tracking
+		// whether the latest observation on each root is a resolved git_remote.
+		newerResolved := map[string]export.ProjectReference{}
+		latestByRoot := map[string]export.ProjectReference{}
+		blockedFallback := map[string]bool{}
+		hasAttributingTouch := map[string]bool{}
+		var updatedReplies []reportingReply
+		for i := len(sessionReplies) - 1; i >= 0; i-- {
+			touches := sessionReplies[i].touches
+			var updatedTouches []reportingTouch
+			for j := len(touches) - 1; j >= 0; j-- {
+				touchRef := touches[j].reference
+				if touchRef.Identity == nil || touchRef.Identity.RootKey == "" {
+					continue
+				}
+				rootKey := canonicalRoot(touchRef.Identity.RootKey)
+				isResolvedRemote := touchRef.Resolution == export.ProjectResolutionResolved &&
+					touchRef.Identity.Kind == export.ProjectKindGitRemote
+				if !isResolvedRemote {
+					if _, hasLatest := latestByRoot[rootKey]; !hasLatest {
+						blockedFallback[rootKey] = true
+					}
+				}
+				if touchRef.Resolution != export.ProjectResolutionResolved ||
+					(touchRef.Identity.Kind != export.ProjectKindMachineRoot && touchRef.Identity.Kind != export.ProjectKindGitRemote) {
+					continue
+				}
+				if newer, ok := newerResolved[rootKey]; ok && touchNeedsReconcile(touchRef, newer) {
+					if updatedReplies == nil {
+						updatedReplies = slices.Clone(sessionReplies)
+					}
+					if updatedTouches == nil {
+						updatedTouches = slices.Clone(touches)
+					}
+					reconciled := withTouchRootKey(newer, touchRef.Identity.RootKey)
+					reconciled.ReadOnly = touchRef.ReadOnly
+					updatedTouches[j].reference = reconciled
+				}
+				if isResolvedRemote {
+					if !touches[j].readOnly {
+						hasAttributingTouch[rootKey] = true
+					}
+					if _, ok := newerResolved[rootKey]; !ok {
+						newerResolved[rootKey] = touchRef
+					}
+					if !blockedFallback[rootKey] {
+						if _, ok := latestByRoot[rootKey]; !ok {
+							latestByRoot[rootKey] = touchRef
+						}
+					}
+				}
+			}
+			if updatedTouches != nil && updatedReplies != nil {
+				updatedReplies[i].touches = updatedTouches
+			}
+		}
+		if updatedReplies != nil {
+			if !clonedReplies {
+				replies = maps.Clone(replies)
+				clonedReplies = true
+			}
+			replies[id] = updatedReplies
+		}
+		if len(latestByRoot) == 0 || ref.ProjectKey != export.ProjectKeyForEntry(projects[session.Project]) {
+			continue
+		}
+
+		latest, matched := latestByRoot[canonicalRoot(worktreeRootKey)]
+		if !matched && repoRootKey != "" {
+			latest, matched = latestByRoot[canonicalRoot(repoRootKey)]
+		}
+		if !matched {
+			continue
+		}
+		label := latest.DisplayLabel
+		if label == "" {
+			label = session.Project
+		}
+		if ref.Resolution == export.ProjectResolutionResolved &&
+			ref.Identity != nil && ref.Identity.Kind == export.ProjectKindGitRemote &&
+			ref.Identity.Key == latest.Identity.Key &&
+			(export.SafeProjectDisplayLabel(session.Project) == export.SafeProjectDisplayLabel(label) ||
+				!hasAttributingTouch[canonicalRoot(latest.Identity.RootKey)]) {
+			continue
+		}
+		if _, exists := projects[label]; !exists {
+			projects[label] = export.BuildProjectsMapWithScope([]string{label}, nil, scope)[label]
+		}
+		session.Project = label
+		sessions[id] = session
+		updated := withTouchRootKey(latest, worktreeRootKey)
+		updated.ProjectKey = export.ProjectKeyForEntry(projects[label])
+		references[id] = updated
+	}
+	return replies
+}
+
+func withTouchRootKey(ref export.ProjectReference, rootKey string) export.ProjectReference {
+	if rootKey != "" && ref.Identity != nil {
+		identity := *ref.Identity
+		identity.RootKey = rootKey
+		ref.Identity = &identity
+	}
+	return ref
+}
+
+func touchNeedsReconcile(cur, latest export.ProjectReference) bool {
+	return cur.Resolution != latest.Resolution ||
+		cur.Identity.Kind != latest.Identity.Kind ||
+		cur.Identity.Key != latest.Identity.Key ||
+		cur.DisplayLabel != latest.DisplayLabel
 }
 
 // partitionTouches gives observations the same group keys as session projects.
@@ -535,7 +686,7 @@ func reportingCatalogInputs(gapSeconds float64, date time.Time, replies reportin
 
 // addReportingTouchCatalog includes touches made in the hour and touches from
 // every reply contributing activity or usage to it.
-func addReportingTouchCatalog(hour *export.ReportingHour, start, end time.Time, gap time.Duration, replies reportingReplies, sessions map[string]activity.SessionMeta, projects map[string]export.ProjectMapEntry, selected map[string]bool, candidates []activity.IntervalCandidate, usage []activity.UsageRow, source reportingDaySource, machine string, timed []reportingTimedTouch) {
+func addReportingTouchCatalog(hour *export.ReportingHour, start, end time.Time, gap time.Duration, replies reportingReplies, sessions map[string]activity.SessionMeta, projects map[string]export.ProjectMapEntry, references map[string]export.ProjectReference, selected map[string]bool, candidates []activity.IntervalCandidate, usage []activity.UsageRow, source reportingDaySource, machine string, timed []reportingTimedTouch) {
 	contributing := make(map[string]map[int]bool)
 	mark := func(id string, ordinal int) {
 		items := replies[id]
@@ -575,7 +726,7 @@ func addReportingTouchCatalog(hour *export.ReportingHour, start, end time.Time, 
 	collector := newHourlyTouchCatalog(start, end, sessions, projects, selected)
 	addReportingContributingTouches(contributing, replies, collector.add)
 	addReportingTimedTouches(timed, sessions, source, machine, collector.add)
-	collector.addFallbacks(contributing, replies, source.references)
+	collector.addFallbacks(contributing, replies, references)
 	collector.write(hour)
 }
 

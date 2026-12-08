@@ -303,7 +303,7 @@ func (db *DB) ApplyProjectIdentityBackfillBatch(
 			if observation.RemoteResolution == "" {
 				observation.RemoteResolution = export.ProjectResolutionUnknown
 			}
-			if err := upsertSessionProjectIdentitySnapshotExec(
+			if _, err := upsertSessionProjectIdentitySnapshotExec(
 				ctx, tx,
 				func(ctx context.Context, query string, args ...any) rowScanner {
 					return tx.QueryRowContext(ctx, query, args...)
