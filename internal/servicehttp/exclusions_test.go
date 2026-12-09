@@ -35,7 +35,7 @@ func TestListExclusionCounts(t *testing.T) {
 				_, _ = w.Write([]byte(`{"sessions":[],"total":0,"exclusion_counts":{"one_shot":2,"automated":3,"children":4,"children_lower_bound":true}}`))
 			}))
 			t.Cleanup(srv.Close)
-			b := NewHTTPBackendForServer(srv.URL, "", HTTPServerCapabilities{})
+			b := NewHTTPBackendForServer(srv.URL, "", HTTPServerCapabilities{APIVersion: service.SessionModelFilterAPIVersion})
 			page, err := b.List(t.Context(), service.ListFilter{ExclusionCounts: tc.scope})
 			require.NoError(t, err)
 			assert.Equal(t, 1, calls)
