@@ -183,6 +183,12 @@ CREATE INDEX outbox_generations_due_idx
 CREATE INDEX raw_source_base_objects_object_idx
 		ON raw_source_base_objects(sha256, length);
 
+CREATE INDEX raw_sources_last_captured_at_idx
+		ON raw_sources(last_captured_at) WHERE last_captured_at != '';
+
+CREATE INDEX raw_sources_head_acknowledged_at_idx
+		ON raw_sources(head_acknowledged_at) WHERE head_acknowledged_at != '';
+
 CREATE TABLE backfill_runs (
  run_id TEXT PRIMARY KEY, device_id TEXT NOT NULL, destination TEXT NOT NULL,
  selection TEXT NOT NULL, discovery TEXT NOT NULL DEFAULT 'open',

@@ -428,6 +428,77 @@ func TestDaemonRawSyncUploadFailureSurfacesReasonAndClearsOnRecovery(t *testing.
 	}, 10*time.Second, 20*time.Millisecond)
 }
 
+func TestDaemonRawSyncCaptureErrorPersistsAcrossEmptyUploadRetryUntilAuditRecovers(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("chmod 0000 does not block owner reads on Windows")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses file permission restrictions")
+	}
+
+	clearRawSyncEnv(t)
+	dataDir := t.TempDir()
+	credPath := writePrivateRawSyncCredential(t, dataDir, "avdc_cap_err_secret")
+	claudeDir := filepath.Join(t.TempDir(), "claude-projects")
+	projDir := filepath.Join(claudeDir, "-tmp-cap-err")
+	require.NoError(t, os.MkdirAll(projDir, 0o700))
+
+	unreadable := filepath.Join(projDir, "sess-unreadable.jsonl")
+	require.NoError(t, os.WriteFile(
+		unreadable,
+		[]byte(`{"type":"user","uuid":"u1","timestamp":"2026-12-06T10:00:00Z","message":{"role":"user","content":"blocked"}}`+"\n"),
+		0o000,
+	))
+	t.Cleanup(func() { _ = os.Chmod(unreadable, 0o600) })
+
+	hubServer, hub := newStubRawSyncHub(t, "dev-cap-err", "avdc_cap_err_secret")
+	cfg := config.Config{
+		DataDir:   dataDir,
+		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {claudeDir}},
+		RawSync: config.RawSyncConfig{
+			Upload:            true,
+			Server:            hubServer.URL,
+			DeviceID:          "dev-cap-err",
+			CredentialFile:    credPath,
+			AllowInsecureHTTP: true,
+		},
+	}
+	board := rawwatch.NewStatusBoard(true)
+	runner := newDaemonRawSync(cfg, board, daemonRawSyncOptions{
+		Debounce:      time.Second,
+		AuditInterval: 2 * time.Second,
+		RetryInterval: time.Second,
+	})
+	runner.Start(t.Context())
+	t.Cleanup(runner.Stop)
+
+	require.Eventually(t, func() bool {
+		snap := board.Snapshot()
+		return snap.State == rawwatch.StateError && snap.LastError == "permission denied"
+	}, 10*time.Second, 20*time.Millisecond)
+
+	// Wait through a full retry tick (>1s) so an empty upload retry runs and
+	// verify it does not clear the capture error.
+	assert.Never(t, func() bool {
+		snap := board.Snapshot()
+		return snap.State != rawwatch.StateError || snap.LastError != "permission denied"
+	}, 1200*time.Millisecond, 50*time.Millisecond)
+
+	// Restore permissions; the next periodic audit captures, uploads, and clears the error.
+	require.NoError(t, os.Chmod(unreadable, 0o600))
+	select {
+	case manifest := <-hub.committed:
+		assert.Equal(t, "claude", string(manifest.Provider))
+	case <-time.After(15 * time.Second):
+		require.FailNowf(t, "audit did not recover after permissions restored", "status=%+v", board.Snapshot())
+	}
+
+	require.Eventually(t, func() bool {
+		snap := board.Snapshot()
+		return snap.State == rawwatch.StateRunning && snap.LastError == "" && snap.LastAcceptedAt != nil
+	}, 10*time.Second, 20*time.Millisecond)
+}
+
 func TestDaemonHostedRawCaptureEndToEndAndCleanShutdown(t *testing.T) {
 	isolateServeTestHome(t)
 	clearRawSyncEnv(t)

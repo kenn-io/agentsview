@@ -4,12 +4,16 @@ import (
 	"context"
 	"errors"
 	"log"
+	"net"
+	"net/url"
 	"sync"
 	"time"
 
 	"github.com/cenkalti/backoff/v7"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/rawcheckpoint"
+	"go.kenn.io/agentsview/internal/rawclient"
+	"go.kenn.io/agentsview/internal/rawupload"
 	"go.kenn.io/agentsview/internal/rawwatch"
 	"go.kenn.io/agentsview/internal/server"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
@@ -265,6 +269,9 @@ func (d *daemonRawSync) runActive(
 
 	var statusMu sync.Mutex
 	var lastAccepted *time.Time
+	var captureErr string
+	var auditErrActive bool
+	var uploadErr string
 	if cs, err := rt.store.ClientSummary(ctx); err == nil {
 		d.board.UpdateCheckpoint(cs)
 		lastAccepted = cs.LastAcceptedAt
@@ -285,12 +292,32 @@ func (d *daemonRawSync) runActive(
 		statusMu.Lock()
 		defer statusMu.Unlock()
 
+		isDrain := op == "upload retry"
+		isAudit := op == "initial audit" || op == "audit"
+		prevUploadErr := uploadErr
 		if stepErr != nil {
 			reason := rawwatch.ClassifyError(stepErr)
 			if reason == "" {
 				reason = op + " failed"
 			}
+			if isDrain || isRawUploadError(stepErr) {
+				uploadErr = reason
+				if isAudit {
+					captureErr = ""
+					auditErrActive = false
+				}
+			} else {
+				captureErr = reason
+				if isAudit {
+					auditErrActive = true
+				}
+			}
 			d.board.RecordError(reason)
+		} else if !isDrain && (isAudit || !auditErrActive) {
+			captureErr = ""
+			if isAudit {
+				auditErrActive = false
+			}
 		}
 		if cs, err := rt.store.ClientSummary(ctx); err == nil {
 			d.board.UpdateCheckpoint(cs)
@@ -299,7 +326,13 @@ func (d *daemonRawSync) runActive(
 				acceptedAdvanced := cs.LastAcceptedAt != nil &&
 					(lastAccepted == nil || cs.LastAcceptedAt.After(*lastAccepted))
 				if retryablePending == 0 || acceptedAdvanced {
+					uploadErr = ""
+				}
+				switch {
+				case captureErr == "" && uploadErr == "":
 					d.board.ClearError()
+				case prevUploadErr != "" && uploadErr == "" && captureErr != "":
+					d.board.RecordError(captureErr)
 				}
 			}
 			if cs.LastAcceptedAt != nil {
@@ -354,4 +387,23 @@ func (d *daemonRawSync) runActive(
 
 	loopWorker := daemonRawSyncLoopWorker{runStep: runStep, worker: rt.worker}
 	_ = runRawSyncLoop(ctx, loopWorker, d.auditInterval, d.retryInterval, refreshRoots)
+}
+
+func isRawUploadError(err error) bool {
+	var apiErr rawclient.APIError
+	if rawclient.AsAPIError(err, &apiErr) {
+		return true
+	}
+	if _, ok := errors.AsType[*url.Error](err); ok {
+		return true
+	}
+	if _, ok := errors.AsType[*net.OpError](err); ok {
+		return true
+	}
+	if _, ok := errors.AsType[*net.DNSError](err); ok {
+		return true
+	}
+	return errors.Is(err, rawupload.ErrPermanentFailure) ||
+		errors.Is(err, rawcheckpoint.ErrHeadConflict) ||
+		errors.Is(err, context.DeadlineExceeded)
 }

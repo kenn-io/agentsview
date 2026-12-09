@@ -21,6 +21,8 @@ func downgradeToVersionNine(t *testing.T, store *Store) {
 	t.Helper()
 	for _, statement := range []string{
 		`DROP INDEX raw_source_base_objects_object_idx`,
+		`DROP INDEX raw_sources_last_captured_at_idx`,
+		`DROP INDEX raw_sources_head_acknowledged_at_idx`,
 		`ALTER TABLE raw_sources DROP COLUMN last_captured_at`,
 		`ALTER TABLE raw_sources DROP COLUMN head_acknowledged_at`,
 		`PRAGMA user_version = 9`,
