@@ -57,9 +57,33 @@ type WorkReport struct {
 	// CompletedProviders lists each supported provider whose bounded or full
 	// scan finished a complete discovery pass cleanly during this call.
 	CompletedProviders []parser.AgentType
+	// IncompleteProviders records each supported provider whose scan finished
+	// without error but was incomplete (or rejected a source during capture).
+	// A non-empty value is a path-free warning; an empty value indicates the
+	// pass finished with no omission/rejection/permission warning (for example,
+	// an unused missing root). Scans still in progress are omitted.
+	IncompleteProviders map[parser.AgentType]string
 	// FailedProvider names the provider whose capture or audit returned an
 	// error, if any. It stays empty when only upload draining fails.
 	FailedProvider parser.AgentType
+}
+
+func (r *WorkReport) recordIncomplete(providerType parser.AgentType, reason string) {
+	if r.IncompleteProviders == nil {
+		r.IncompleteProviders = make(map[parser.AgentType]string)
+	}
+	r.IncompleteProviders[providerType] = reason
+}
+
+func (r *WorkReport) recordAuditResult(providerType parser.AgentType, result AuditResult) {
+	if !result.PassFinished {
+		return
+	}
+	if result.Complete && result.IncompleteReason == "" {
+		r.CompletedProviders = append(r.CompletedProviders, providerType)
+		return
+	}
+	r.recordIncomplete(providerType, result.IncompleteReason)
 }
 
 // HandleBatch captures physical sources named by one watcher batch, promotes
@@ -150,13 +174,17 @@ func (w *Worker) HandleBatchReport(
 						continue
 					}
 					seen[key] = struct{}{}
-					if _, err := w.capturer.Capture(ctx, provider, source); err != nil {
+					capture, err := w.capturer.Capture(ctx, provider, source)
+					if err != nil {
 						if errors.Is(err, rawcapture.ErrSourceChanged) ||
 							rawWatchPathMissing(path) {
 							needsAudit = true
 							continue
 						}
 						return failProvider(providerType, fmt.Errorf("rawwatch: capture changed source: %w", err))
+					}
+					if capture.Status == rawcapture.StatusRejected {
+						report.recordIncomplete(providerType, "capture skipped rejected sources")
 					}
 				}
 			}
@@ -166,8 +194,8 @@ func (w *Worker) HandleBatchReport(
 			if err != nil {
 				return failProvider(providerType, err)
 			}
-			if result.PassFinished && result.Complete {
-				report.CompletedProviders = append(report.CompletedProviders, providerType)
+			if _, alreadyWarned := report.IncompleteProviders[providerType]; !alreadyWarned {
+				report.recordAuditResult(providerType, result)
 			}
 		}
 	}
@@ -227,9 +255,7 @@ func (w *Worker) auditAllLocked(ctx context.Context) (WorkReport, error) {
 			report.FailedProvider = providerType
 			return report, fmt.Errorf("rawwatch: audit %s: %w", providerType, err)
 		}
-		if result.PassFinished && result.Complete {
-			report.CompletedProviders = append(report.CompletedProviders, providerType)
-		}
+		report.recordAuditResult(providerType, result)
 	}
 	return report, nil
 }
@@ -251,9 +277,7 @@ func (w *Worker) auditAllFullLocked(ctx context.Context) (fullAuditStatus, WorkR
 		}
 		status.degraded += result.Degraded
 		status.complete = status.complete && result.Complete
-		if result.Complete {
-			report.CompletedProviders = append(report.CompletedProviders, providerType)
-		}
+		report.recordAuditResult(providerType, result)
 	}
 	return status, report, nil
 }

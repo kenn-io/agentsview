@@ -213,4 +213,43 @@ func TestStatusBoardStallDetection(t *testing.T) {
 		disabled := NewStatusBoard(false)
 		assert.Nil(t, StatusLines(disabled.Snapshot()))
 	})
+
+	t.Run("permanent config error explains uploads are disabled until restart", func(t *testing.T) {
+		cfgBoard := NewStatusBoardWithClock(true, func() time.Time { return now })
+		cfgBoard.SetState(StateConfigError, "[raw_sync] server is required")
+		cfgBoard.RecordError("[raw_sync] server is required")
+
+		lines := StatusLines(cfgBoard.Snapshot())
+		require.Len(t, lines, 2)
+		assert.Equal(t,
+			"raw-sync: config error: [raw_sync] server is required (uploads disabled; fix config and restart daemon)",
+			lines[0],
+		)
+		assert.Contains(t, lines[1], "[raw_sync] server is required")
+
+		// Empty message still warns that uploads stay disabled until restart.
+		bare := StatusLines(UploadStatus{Enabled: true, State: StateConfigError})
+		require.Len(t, bare, 1)
+		assert.Equal(t,
+			"raw-sync: config error (uploads disabled; fix config and restart daemon)",
+			bare[0],
+		)
+	})
+
+	t.Run("startup credential retry is distinct from permanent config error", func(t *testing.T) {
+		retryBoard := NewStatusBoardWithClock(true, func() time.Time { return now })
+		retryBoard.SetState(StateRetrying, "credential_file is unreadable or not owner-only (0600)")
+		retryBoard.RecordError("credential_file is unreadable or not owner-only (0600)")
+
+		snap := retryBoard.Snapshot()
+		assert.Equal(t, StateRetrying, snap.State)
+		lines := StatusLines(snap)
+		require.Len(t, lines, 2)
+		assert.Equal(t,
+			"raw-sync: retrying setup: credential_file is unreadable or not owner-only (0600)",
+			lines[0],
+		)
+		assert.NotContains(t, lines[0], "config error")
+		assert.NotContains(t, lines[0], "restart daemon")
+	})
 }

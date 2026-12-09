@@ -277,13 +277,17 @@ func TestDaemonRawSyncBackoffRecoversFromLockContentionAndCredentialFileFix(t *t
 		t.Cleanup(runner.Stop)
 
 		require.Eventually(t, func() bool {
-			return board.Snapshot().State == rawwatch.StateConfigError
+			return board.Snapshot().State == rawwatch.StateRetrying
 		}, 10*time.Second, 20*time.Millisecond)
 
 		snap := board.Snapshot()
 		assert.Equal(t, "credential_file is unreadable or not owner-only (0600)", snap.LastError)
 		assert.NotContains(t, snap.LastError, "missing-secret-path")
 		assert.NotContains(t, snap.Message, dataDir)
+		lines := rawwatch.StatusLines(snap)
+		require.NotEmpty(t, lines)
+		assert.Contains(t, lines[0], "retrying setup:")
+		assert.NotContains(t, lines[0], "restart daemon")
 
 		if runtime.GOOS == "windows" {
 			f, err := safefileio.CreatePrivateFile(credPath)
@@ -339,6 +343,9 @@ func TestDaemonRawSyncPermanentConflictsStopImmediately(t *testing.T) {
 		snap := board.Snapshot()
 		assert.Equal(t, rawwatch.StateConfigError, snap.State)
 		assert.Equal(t, "server URL does not match checkpoint destination", snap.LastError)
+		lines := rawwatch.StatusLines(snap)
+		require.NotEmpty(t, lines)
+		assert.Contains(t, lines[0], "uploads disabled; fix config and restart daemon")
 	})
 
 	t.Run("missing server config", func(t *testing.T) {
@@ -360,6 +367,9 @@ func TestDaemonRawSyncPermanentConflictsStopImmediately(t *testing.T) {
 		snap := board.Snapshot()
 		assert.Equal(t, rawwatch.StateConfigError, snap.State)
 		assert.Equal(t, "[raw_sync] server is required", snap.LastError)
+		lines := rawwatch.StatusLines(snap)
+		require.NotEmpty(t, lines)
+		assert.Contains(t, lines[0], "uploads disabled; fix config and restart daemon")
 	})
 }
 
@@ -673,6 +683,113 @@ func TestDaemonRawSyncWatcherCaptureErrorPersistsAcrossUnrelatedHealthyBatch(t *
 		snap := board.Snapshot()
 		return snap.State == rawwatch.StateRunning || snap.LastError != "permission denied"
 	}, 400*time.Millisecond, 20*time.Millisecond)
+}
+
+func TestDaemonRawSyncIncompleteScanSurfacesWarningWhileOtherProvidersUpload(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("chmod 0000 does not block owner directory reads on Windows")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses directory permission restrictions")
+	}
+
+	clearRawSyncEnv(t)
+	dataDir := t.TempDir()
+	credPath := writePrivateRawSyncCredential(t, dataDir, "avdc_incomplete_scan_secret")
+
+	claudeDir := filepath.Join(t.TempDir(), "claude-projects")
+	okProj := filepath.Join(claudeDir, "-tmp-ok")
+	blockedProj := filepath.Join(claudeDir, "-tmp-blocked-dir")
+	require.NoError(t, os.MkdirAll(okProj, 0o700))
+	require.NoError(t, os.MkdirAll(blockedProj, 0o700))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(okProj, "sess-ok.jsonl"),
+		[]byte(`{"type":"user","uuid":"u1","timestamp":"2026-12-06T10:00:00Z","message":{"role":"user","content":"sibling ok"}}`+"\n"),
+		0o600,
+	))
+	require.NoError(t, os.Chmod(blockedProj, 0o000))
+	t.Cleanup(func() { _ = os.Chmod(blockedProj, 0o700) })
+
+	codexDir := filepath.Join(t.TempDir(), "codex-sessions")
+	codexDay := filepath.Join(codexDir, "2026", "12", "06")
+	require.NoError(t, os.MkdirAll(codexDay, 0o700))
+	codexFile := filepath.Join(codexDay, "rollout-2026-12-06T10-00-00-01950000-0000-7000-8000-000000000001.jsonl")
+	require.NoError(t, os.WriteFile(
+		codexFile,
+		[]byte(`{"timestamp":"2026-12-06T10:00:00Z","type":"session_meta","payload":{"id":"01950000-0000-7000-8000-000000000001"}}`+"\n"),
+		0o600,
+	))
+
+	hubServer, hub := newStubRawSyncHub(t, "dev-incomplete", "avdc_incomplete_scan_secret")
+	cfg := config.Config{
+		DataDir: dataDir,
+		AgentDirs: map[parser.AgentType][]string{
+			parser.AgentClaude: {claudeDir},
+			parser.AgentCodex:  {codexDir},
+		},
+		RawSync: config.RawSyncConfig{
+			Upload:            true,
+			Server:            hubServer.URL,
+			DeviceID:          "dev-incomplete",
+			CredentialFile:    credPath,
+			AllowInsecureHTTP: true,
+		},
+	}
+	board := rawwatch.NewStatusBoard(true)
+	runner := newDaemonRawSync(cfg, board, daemonRawSyncOptions{
+		Debounce:      50 * time.Millisecond,
+		AuditInterval: 200 * time.Millisecond,
+		RetryInterval: 100 * time.Millisecond,
+		AuditLimit:    16,
+	})
+	runner.Start(t.Context())
+	t.Cleanup(runner.Stop)
+
+	// Both Claude's healthy sibling and Codex upload even though Claude's
+	// discovery pass finished incomplete due to blockedProj.
+	seenProviders := make(map[parser.AgentType]bool)
+	for len(seenProviders) < 2 {
+		select {
+		case manifest := <-hub.committed:
+			seenProviders[manifest.Provider] = true
+		case <-time.After(10 * time.Second):
+			require.FailNowf(t, "sibling and other provider did not upload", "seen=%v status=%+v", seenProviders, board.Snapshot())
+		}
+	}
+	assert.True(t, seenProviders[parser.AgentClaude])
+	assert.True(t, seenProviders[parser.AgentCodex])
+
+	// The incomplete-scan warning must surface path-free on the status board
+	// and persist even when another provider uploads cleanly.
+	require.Eventually(t, func() bool {
+		snap := board.Snapshot()
+		return snap.State == rawwatch.StateError && snap.LastError == "permission denied"
+	}, 10*time.Second, 20*time.Millisecond)
+	assert.NotContains(t, board.Snapshot().LastError, blockedProj)
+
+	f, err := os.OpenFile(codexFile, os.O_APPEND|os.O_WRONLY, 0o600)
+	require.NoError(t, err)
+	_, err = f.WriteString(`{"timestamp":"2026-12-06T10:01:00Z","type":"event_msg","payload":{"type":"user_message","message":"still uploading"}}` + "\n")
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+	select {
+	case manifest := <-hub.committed:
+		assert.Equal(t, parser.AgentCodex, manifest.Provider)
+	case <-time.After(10 * time.Second):
+		require.FailNowf(t, "codex update did not upload while claude scan was incomplete", "status=%+v", board.Snapshot())
+	}
+	require.Eventually(t, func() bool {
+		snap := board.Snapshot()
+		return snap.PendingGenerations == 0 && snap.State == rawwatch.StateError && snap.LastError == "permission denied"
+	}, 5*time.Second, 20*time.Millisecond)
+
+	// Restoring directory permissions lets Claude's next audit finish cleanly
+	// and clear the warning.
+	require.NoError(t, os.Chmod(blockedProj, 0o700))
+	require.Eventually(t, func() bool {
+		snap := board.Snapshot()
+		return snap.State == rawwatch.StateRunning && snap.LastError == ""
+	}, 10*time.Second, 20*time.Millisecond)
 }
 
 func TestDaemonHostedRawCaptureEndToEndAndCleanShutdown(t *testing.T) {

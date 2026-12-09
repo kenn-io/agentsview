@@ -195,14 +195,42 @@ func TestHermesRawWatchOverLimitProfileKeepsSiblingUploads(t *testing.T) {
 	worker := NewWorker([]parser.Provider{provider}, capturer, auditor, rawupload.New(store, transport, "device-a"))
 
 	// An event inside the over-limit profile falls back to an audit that
-	// captures and uploads the sibling instead of failing the batch.
-	require.NoError(t, worker.HandleBatch(t.Context(), syncpkg.WatchBatch{Paths: []string{alphaKey}}))
+	// captures and uploads the sibling instead of failing the batch, while
+	// reporting a path-free incomplete-scan warning for Hermes.
+	batchReport, err := worker.HandleBatchReport(t.Context(), syncpkg.WatchBatch{Paths: []string{alphaKey}})
+	require.NoError(t, err)
+	assert.Empty(t, batchReport.CompletedProviders)
+	assert.NotEmpty(t, batchReport.IncompleteProviders[parser.AgentHermes])
+	assert.NotContains(t, batchReport.IncompleteProviders[parser.AgentHermes], container)
 	manifests := hermesManifestsByKey(transport)
 	assert.Contains(t, manifests, betaKey)
 	assert.NotContains(t, manifests, alphaKey)
 
-	require.NoError(t, worker.AuditAll(t.Context()), "a periodic audit treats the rejected home as partial discovery")
+	auditReport, err := worker.AuditAllReport(t.Context())
+	require.NoError(t, err, "a periodic audit treats the rejected home as partial discovery")
+	assert.Empty(t, auditReport.CompletedProviders)
+	assert.NotEmpty(t, auditReport.IncompleteProviders[parser.AgentHermes])
+	assert.NotContains(t, auditReport.IncompleteProviders[parser.AgentHermes], container)
+
+	// A bounded scan still in progress must not emit a premature incomplete
+	// warning before the pass finishes.
+	boundedAuditor := NewAuditor(store, capturer, 1)
+	t.Cleanup(boundedAuditor.Close)
+	boundedWorker := NewWorker([]parser.Provider{provider}, capturer, boundedAuditor, nil)
+	inProgress, err := boundedWorker.AuditAllReport(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, inProgress.CompletedProviders)
+	assert.Empty(t, inProgress.IncompleteProviders)
+
 	err = worker.HandleBatch(t.Context(), syncpkg.WatchBatch{FullSync: true})
 	require.ErrorIs(t, err, ErrFullSyncIncomplete, "a full audit reports the skipped home as incomplete")
 	assert.NotContains(t, hermesManifestsByKey(transport), alphaKey)
+
+	// Removing the over-limit profile lets the next periodic audit finish
+	// cleanly and clear the incomplete-scan warning.
+	require.NoError(t, os.RemoveAll(filepath.Join(container, "alpha")))
+	recovered, err := worker.AuditAllReport(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, []parser.AgentType{parser.AgentHermes}, recovered.CompletedProviders)
+	assert.Empty(t, recovered.IncompleteProviders)
 }

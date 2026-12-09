@@ -172,12 +172,14 @@ func (d *daemonRawSync) openWithBackoff(
 		resolved, err := resolveRawSyncConnection(d.cfg, "", "", false)
 		if err != nil {
 			reason := classifyDaemonRawSyncConfigError(err)
-			d.board.SetState(rawwatch.StateConfigError, reason)
-			d.board.RecordError(reason)
 			if !errors.Is(err, config.ErrRawSyncCredentialFile) {
+				d.board.SetState(rawwatch.StateConfigError, reason)
+				d.board.RecordError(reason)
 				log.Printf("warning: daemon raw-sync disabled due to invalid configuration: %s", reason)
 				return nil, rawSyncConnection{}, err
 			}
+			d.board.SetState(rawwatch.StateRetrying, reason)
+			d.board.RecordError(reason)
 			if reason != lastLogged {
 				log.Printf("warning: daemon raw-sync credential file invalid: %s (retrying)", reason)
 				lastLogged = reason
@@ -268,7 +270,9 @@ func (d *daemonRawSync) runActive(
 	var lastAccepted *time.Time
 	var captureErr string
 	failedAuditProviders := make(map[parser.AgentType]struct{})
+	incompleteProviders := make(map[parser.AgentType]string)
 	var uploadErr string
+	var boardErr string
 	if cs, err := rt.store.ClientSummary(ctx); err == nil {
 		d.board.UpdateCheckpoint(cs)
 		lastAccepted = cs.LastAcceptedAt
@@ -295,22 +299,30 @@ func (d *daemonRawSync) runActive(
 			}
 
 			isDrain := op == "upload retry"
-			prevUploadErr := uploadErr
 			for _, provider := range report.CompletedProviders {
 				delete(failedAuditProviders, provider)
+				delete(incompleteProviders, provider)
+			}
+			for provider, reason := range report.IncompleteProviders {
+				if reason == "" {
+					delete(incompleteProviders, provider)
+				} else {
+					incompleteProviders[provider] = reason
+				}
 			}
 			if len(failedAuditProviders) == 0 && len(report.CompletedProviders) > 0 {
 				captureErr = ""
 			}
+			var stepReason string
 			if stepErr != nil {
-				reason := rawwatch.ClassifyError(stepErr)
-				if reason == "" {
-					reason = op + " failed"
+				stepReason = rawwatch.ClassifyError(stepErr)
+				if stepReason == "" {
+					stepReason = op + " failed"
 				}
 				isCaptureFailure := !isDrain &&
 					(report.FailedProvider != "" || errors.Is(stepErr, rawwatch.ErrFullSyncIncomplete))
 				if isCaptureFailure {
-					captureErr = reason
+					captureErr = stepReason
 					if report.FailedProvider != "" {
 						failedAuditProviders[report.FailedProvider] = struct{}{}
 					} else {
@@ -324,9 +336,8 @@ func (d *daemonRawSync) runActive(
 						}
 					}
 				} else {
-					uploadErr = reason
+					uploadErr = stepReason
 				}
-				d.board.RecordError(reason)
 			}
 			if cs, err := rt.store.ClientSummary(ctx); err == nil {
 				d.board.UpdateCheckpoint(cs)
@@ -337,16 +348,31 @@ func (d *daemonRawSync) runActive(
 					if retryablePending == 0 || acceptedAdvanced {
 						uploadErr = ""
 					}
-					switch {
-					case captureErr == "" && uploadErr == "":
-						d.board.ClearError()
-					case prevUploadErr != "" && uploadErr == "" && captureErr != "":
-						d.board.RecordError(captureErr)
-					}
 				}
 				if cs.LastAcceptedAt != nil {
 					lastAccepted = cs.LastAcceptedAt
 				}
+			}
+			effectiveErr := stepReason
+			if effectiveErr == "" {
+				switch {
+				case uploadErr != "":
+					effectiveErr = uploadErr
+				case captureErr != "":
+					effectiveErr = captureErr
+				default:
+					effectiveErr = firstIncompleteWarning(incompleteProviders)
+				}
+			}
+			switch {
+			case effectiveErr == "":
+				if boardErr != "" {
+					d.board.ClearError()
+					boardErr = ""
+				}
+			case stepErr != nil || effectiveErr != boardErr:
+				d.board.RecordError(effectiveErr)
+				boardErr = effectiveErr
 			}
 		})
 		if !ran {
@@ -409,4 +435,19 @@ func (d *daemonRawSync) runActive(
 		},
 	}
 	_ = runRawSyncLoop(ctx, loopWorker, d.auditInterval, d.retryInterval, refreshRoots)
+}
+
+func firstIncompleteWarning(warnings map[parser.AgentType]string) string {
+	var selected parser.AgentType
+	var reason string
+	for provider, msg := range warnings {
+		if msg == "" {
+			continue
+		}
+		if reason == "" || provider < selected {
+			selected = provider
+			reason = msg
+		}
+	}
+	return reason
 }

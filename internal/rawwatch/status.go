@@ -362,8 +362,13 @@ func StatusLines(status UploadStatus) []string {
 	}
 	var lines []string
 	lines = append(lines, "raw-sync: "+formatStateLine(status))
+	isSetupRetry := status.State == StateRetrying &&
+		status.PendingGenerations == 0 &&
+		status.LastCaptureAt == nil &&
+		status.LastAcceptedAt == nil &&
+		status.Message != ""
 	if status.State != StateOffNoSync && status.State != StateOffArchive &&
-		status.State != StateConfigError {
+		status.State != StateConfigError && !isSetupRetry {
 		lines = append(lines, fmt.Sprintf(
 			"  capture: last capture %s, last accepted %s",
 			formatLocalTime(status.LastCaptureAt),
@@ -399,6 +404,9 @@ func formatStateLine(status UploadStatus) string {
 	case StateStalled:
 		return fmt.Sprintf("stalled (no successful upload in %d hours)", status.StalledHours)
 	case StateRetrying:
+		if status.PendingGenerations == 0 && status.Message != "" {
+			return "retrying setup: " + status.Message
+		}
 		if status.RetryAt != nil {
 			return fmt.Sprintf("retrying (%d pending, next retry %s)",
 				status.PendingGenerations, formatLocalTime(status.RetryAt))
@@ -424,9 +432,9 @@ func formatStateLine(status UploadStatus) string {
 		return "starting"
 	case StateConfigError:
 		if status.Message != "" {
-			return "config error: " + status.Message
+			return "config error: " + status.Message + " (uploads disabled; fix config and restart daemon)"
 		}
-		return "config error"
+		return "config error (uploads disabled; fix config and restart daemon)"
 	case StateOffNoSync:
 		return "off (--no-sync)"
 	case StateOffArchive:
