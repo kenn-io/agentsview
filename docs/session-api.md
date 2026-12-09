@@ -1539,9 +1539,9 @@ subject to the ordinary 30-second operation timeout.
 | `all_sessions` | Return every session without `report_id` or `sessions_next_cursor` when `true`; default `false` |
 
 Project, branch, agent, and machine filters are capped at 1,024 UTF-8 bytes
-each and 3,072 bytes combined. The server also validates the fully encoded
-signed report ID before aggregation so JSON escaping cannot overflow the
-session-page URL token.
+each and 3,072 bytes combined. For paged reports, the server also validates
+the fully encoded signed report ID before aggregation so JSON escaping cannot
+overflow the session-page URL token.
 
 Response excerpt:
 

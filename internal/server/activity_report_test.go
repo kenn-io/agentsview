@@ -89,6 +89,20 @@ func TestActivityReportRejectsFilterWhoseSignedIDExceedsLimit(t *testing.T) {
 	assert.Contains(t, response.Body.String(), "report ID")
 }
 
+func TestActivityReportAllSessionsAcceptsFiltersWithoutReportID(t *testing.T) {
+	te := setup(t)
+	values := url.Values{
+		"preset": {"day"}, "date": {activityDate}, "timezone": {"UTC"},
+		"project": {strings.Repeat("\"", 1024)}, "agent": {strings.Repeat("\"", 1024)},
+		"git_branch": {strings.Repeat("\"", 1024)}, "all_sessions": {"true"},
+	}
+	response := te.get(t, "/api/v1/activity/report?"+values.Encode())
+	assertStatus(t, response, http.StatusOK)
+	report := decode[activity.Report](t, response)
+	assert.Empty(t, report.ReportID)
+	assert.Empty(t, report.SessionsNextCursor)
+}
+
 // seedActivityReportFixture seeds two sessions that overlap in wall-clock
 // on activityDate so peak concurrency is 2. Each session gets distinct,
 // increasing per-message timestamps inside the day (under the 300s gap

@@ -89,7 +89,7 @@ func (s *Server) humaActivityReport(
 	if err != nil {
 		return nil, err
 	}
-	buildInputs, err := s.resolveActivityReportBuildInputs(ctx, selection)
+	buildInputs, err := s.resolveActivityReportBuildInputs(ctx, selection, in.AllSessions)
 	if err != nil {
 		responseErr, hasResponseErr := errors.AsType[*apiResponseError](err)
 		if hasResponseErr && responseErr.Status >= 400 &&
@@ -179,7 +179,7 @@ func (s *Server) buildActivityReport(
 }
 
 func (s *Server) resolveActivityReportBuildInputs(
-	ctx context.Context, selection resolvedActivitySelection,
+	ctx context.Context, selection resolvedActivitySelection, allSessions bool,
 ) (*activityReportBuildInputs, error) {
 	artifactStore, artifactsOK := s.db.(db.ActivityReportArtifactStore)
 	tokenStore, tokenOK := s.db.(db.ActivityReportTokenStore)
@@ -190,7 +190,7 @@ func (s *Server) resolveActivityReportBuildInputs(
 	if err != nil {
 		return nil, err
 	}
-	if err := preflightActivityReportToken(tokenStore, selection, probe); err != nil {
+	if err := preflightActivityReportToken(tokenStore, selection, probe, allSessions); err != nil {
 		if errors.Is(err, db.ErrActivityReportTokenTooLong) {
 			return nil, apiError(http.StatusBadRequest,
 				"activity filters produce an oversized report ID")
@@ -206,7 +206,11 @@ func preflightActivityReportToken(
 	tokenStore db.ActivityReportTokenStore,
 	selection resolvedActivitySelection,
 	probe activity.SourceProbe,
+	allSessions bool,
 ) error {
+	if allSessions {
+		return nil
+	}
 	_, err := encodeActivityToken(tokenStore, newActivityReportTokenPayload(
 		selection, strings.Repeat("0", sha256.Size*2), probe,
 	))
