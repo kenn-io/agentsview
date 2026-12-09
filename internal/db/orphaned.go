@@ -2030,10 +2030,20 @@ func (d *DB) CopySessionMetadataFrom(
 				AND (
 					(trim(excluded.root_path) != '' AND excluded.root_path = session_project_identity_snapshots.root_path)
 					OR (trim(excluded.repository_path) != '' AND excluded.repository_path = session_project_identity_snapshots.repository_path)
-					OR (trim(excluded.root_path) != ''
-						AND trim(session_project_identity_snapshots.root_path) != ''
-						AND session_project_identity_snapshots.worktree_relationship = 'linked_worktree'
-						AND substr(excluded.root_path, 1, length(session_project_identity_snapshots.root_path) + 1) = session_project_identity_snapshots.root_path || '/')
+					OR (
+						trim(excluded.root_path) != '' AND trim(session_project_identity_snapshots.root_path) != ''
+						AND substr(replace(rtrim(excluded.root_path, '/\'), '\', '/'), 1, length(replace(rtrim(session_project_identity_snapshots.root_path, '/\'), '\', '/')) + 1)
+							= replace(rtrim(session_project_identity_snapshots.root_path, '/\'), '\', '/') || '/'
+						AND EXISTS (
+							SELECT 1 FROM main.sessions s
+							WHERE s.id = session_project_identity_snapshots.session_id
+							  AND (
+								replace(rtrim(s.cwd, '/\'), '\', '/') = replace(rtrim(session_project_identity_snapshots.root_path, '/\'), '\', '/')
+								OR substr(replace(rtrim(s.cwd, '/\'), '\', '/'), 1, length(replace(rtrim(session_project_identity_snapshots.root_path, '/\'), '\', '/')) + 1)
+									= replace(rtrim(session_project_identity_snapshots.root_path, '/\'), '\', '/') || '/'
+							  )
+						)
+					)
 				)
 			) AND NOT (
 				-- Preserve freshly verified direct provenance over an old
@@ -2582,7 +2592,7 @@ func restoreFreshSnapshotPreserveStateTx(
 				  AND remote_inherited = 0
 				  AND remote_resolution = 'unknown'
 				  AND git_remote = ''
-				  AND checkout_missing = 0
+				  AND checkout_missing <= 0
 				  AND machine = ?
 				  AND root_path = ?`,
 				id, fresh.machine, fresh.rootPath,

@@ -49,6 +49,7 @@ type localGitIdentity struct {
 	worktreeKind    export.WorktreeRelationship
 	checkoutMissing bool
 	checkoutPresent bool
+	siblingConflict bool
 }
 
 func identityObservationOrZero(
@@ -239,11 +240,7 @@ func (e *Engine) cachedProjectIdentity(machine, rootPath string) projectIdentity
 		var customBoundary func(string) string
 		if e.db != nil {
 			customBoundary = func(cleaned string) string {
-				prefix, ok := e.db.ActiveWorktreeMappingPrefix(context.Background(), machine, cleaned)
-				if !ok {
-					return ""
-				}
-				return prefix
+				return e.db.ActiveWorktreeMappingPrefix(context.Background(), machine, cleaned)
 			}
 		}
 		if discovered := discoverLocalGitIdentityWithBoundary(
@@ -414,6 +411,9 @@ func discoverLocalGitIdentityWithBoundary(
 				if recovered.rootPath != "" {
 					return recovered
 				}
+				if recovered.siblingConflict {
+					return localGitIdentity{}
+				}
 				return localGitIdentity{checkoutMissing: true}
 			}
 			if customBoundary != nil {
@@ -435,7 +435,17 @@ func discoverLocalGitIdentityWithBoundary(
 		}
 		return localGitIdentity{}
 	}
-	if id := discoverGitIdentityAtPath(resolved, mayProbe); id.rootPath != "" {
+	boundary := knownWorktreeRootBoundary(cleaned)
+	if boundary == "" && customBoundary != nil {
+		boundary = customBoundary(cleaned)
+	}
+	var id localGitIdentity
+	if boundary != "" {
+		id = discoverGitIdentityWithinBoundary(resolved, boundary, mayProbe)
+	} else {
+		id = discoverGitIdentityAtPath(resolved, mayProbe)
+	}
+	if id.rootPath != "" {
 		return id
 	}
 	return localGitIdentity{checkoutPresent: true}
@@ -444,7 +454,7 @@ func discoverLocalGitIdentityWithBoundary(
 func discoverGitIdentityAtPath(
 	resolved string, mayProbe func(string) bool,
 ) localGitIdentity {
-	return discoverGitIdentityFromRoot(findLocalGitRoot(resolved, mayProbe), mayProbe)
+	return discoverGitIdentityFromRoot(findLocalGitRoot(resolved, "", mayProbe), mayProbe)
 }
 
 func discoverGitIdentityWithinBoundary(
@@ -456,7 +466,7 @@ func discoverGitIdentityWithinBoundary(
 			resolvedBoundary = evalBound
 		}
 	}
-	return discoverGitIdentityFromRoot(findLocalGitRootWithin(resolved, resolvedBoundary, mayProbe), mayProbe)
+	return discoverGitIdentityFromRoot(findLocalGitRoot(resolved, resolvedBoundary, mayProbe), mayProbe)
 }
 
 func discoverGitIdentityFromRoot(
@@ -529,12 +539,21 @@ func knownWorktreeRootBoundary(cleaned string) string {
 // removed build directory inside a surviving nested repository). When an
 // ancestor at or below the worktree root exists, normal Git discovery runs on
 // that surviving path instead of assuming the worktree was deleted.
+func pathWithinBoundary(p, boundary string) bool {
+	p = filepath.Clean(p)
+	bound := filepath.Clean(boundary)
+	if p == bound {
+		return true
+	}
+	sep := string(filepath.Separator)
+	return strings.HasPrefix(p, strings.TrimRight(bound, sep)+sep)
+}
+
 func survivingAncestorWithinBoundary(
 	cleaned, boundary string, mayProbe func(string) bool,
 ) (string, bool) {
-	sep := string(filepath.Separator)
 	cur := filepath.Dir(cleaned)
-	for cur == boundary || strings.HasPrefix(cur, boundary+sep) {
+	for pathWithinBoundary(cur, boundary) {
 		if mayProbe(cur) {
 			if resolved, err := filepath.EvalSymlinks(cur); err == nil {
 				return resolved, true
@@ -591,7 +610,7 @@ func discoverDeletedWorktreeGitIdentity(
 		if err != nil {
 			return localGitIdentity{}
 		}
-		if findLocalGitRoot(resolvedRepo, mayProbe) != resolvedRepo {
+		if findLocalGitRoot(resolvedRepo, "", mayProbe) != resolvedRepo {
 			return localGitIdentity{}
 		}
 		_, commonDir, _ := gitDirectoryContext(resolvedRepo, mayProbe)
@@ -657,7 +676,7 @@ func discoverDeletedWorktreeGitIdentity(
 		if agreedCommonDir == "" {
 			agreedCommonDir = commonDir
 		} else if agreedCommonDir != commonDir {
-			return localGitIdentity{}
+			return localGitIdentity{siblingConflict: true}
 		}
 		if rel == export.WorktreeLinked {
 			linkedCount++
@@ -778,29 +797,20 @@ func looksWindowsDrivePath(p string) bool {
 	return p[2] == '\\' || p[2] == '/'
 }
 
-func findLocalGitRoot(start string, mayProbe func(string) bool) string {
+func findLocalGitRoot(start, boundary string, mayProbe func(string) bool) string {
 	dir := filepath.Clean(start)
+	bound := ""
+	if boundary != "" {
+		bound = filepath.Clean(boundary)
+	}
 	for {
-		if gitEntryMarksRoot(filepath.Join(dir, ".git"), mayProbe) {
-			return dir
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
+		if bound != "" && !pathWithinBoundary(dir, bound) {
 			return ""
 		}
-		dir = parent
-	}
-}
-
-func findLocalGitRootWithin(start, boundary string, mayProbe func(string) bool) string {
-	dir := filepath.Clean(start)
-	bound := filepath.Clean(boundary)
-	sep := string(filepath.Separator)
-	for dir == bound || strings.HasPrefix(dir, bound+sep) {
 		if gitEntryMarksRoot(filepath.Join(dir, ".git"), mayProbe) {
 			return dir
 		}
-		if dir == bound {
+		if bound != "" && dir == bound {
 			return ""
 		}
 		parent := filepath.Dir(dir)
@@ -809,7 +819,6 @@ func findLocalGitRootWithin(start, boundary string, mayProbe func(string) bool) 
 		}
 		dir = parent
 	}
-	return ""
 }
 
 // gitEntryMarksRoot reports whether gitPath denotes a git directory or

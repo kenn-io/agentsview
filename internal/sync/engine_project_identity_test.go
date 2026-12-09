@@ -516,5 +516,108 @@ func TestDiscoverDeletedSubdirInsideSurvivingCheckouts(t *testing.T) {
 		assert.False(t, liveObs.CheckoutMissing)
 		assert.Equal(t, resolvedLive, liveObs.RootPath)
 		assert.Equal(t, "https://example.com/org/inner.git", liveObs.GitRemote)
+
+		// Existing plain non-Git directory under custom mapping inside outer repo
+		// must stop at mapping boundary and record CheckoutPresent (not outer repo).
+		plainDir := filepath.Join(pool, "run-plain")
+		require.NoError(t, os.MkdirAll(plainDir, 0o755))
+		plainObs, ok := engine.projectIdentityObservation(db.Session{
+			ID: "s-plain", Project: "my_app", Machine: "local",
+			Cwd: plainDir,
+		})
+		require.True(t, ok)
+		assert.True(t, plainObs.CheckoutPresent)
+		assert.False(t, plainObs.CheckoutMissing)
+		assert.Empty(t, plainObs.GitRemote)
+	})
+
+	t.Run("existing plain non-git codex worktree under outer git repo stops at boundary", func(t *testing.T) {
+		t.Parallel()
+		outer := filepath.Join(t.TempDir(), "home")
+		makeRepo(t, outer, "https://example.com/org/dotfiles.git")
+		plainWT := filepath.Join(outer, ".codex", "worktrees", "a1b2", "my-app")
+		require.NoError(t, os.MkdirAll(plainWT, 0o755))
+
+		got := discoverLocalGitIdentity(plainWT, allowAll)
+		assert.True(t, got.checkoutPresent)
+		assert.False(t, got.checkoutMissing)
+		assert.Empty(t, got.rootPath)
+		assert.Empty(t, got.remotes)
+	})
+
+	t.Run("pattern mapping prefix does not bound non-matching path inside surviving parent repo", func(t *testing.T) {
+		ctx := t.Context()
+		database := openTestDB(t)
+		engine := NewEngine(ctx, database, EngineConfig{Machine: "local"})
+		t.Cleanup(engine.Close)
+
+		repo := filepath.Join(t.TempDir(), "repo")
+		resolvedRepo := makeRepo(t, repo, "https://example.com/org/main-repo.git")
+		tmpDir := filepath.Join(repo, "tmp")
+		require.NoError(t, os.MkdirAll(filepath.Join(tmpDir, "build"), 0o755))
+
+		_, err := database.CreateWorktreeProjectMapping(ctx, db.WorktreeProjectMapping{
+			Machine:    "local",
+			PathPrefix: tmpDir,
+			Layout:     db.WorktreeMappingLayoutPattern,
+			Pattern:    "{repo}.worktrees/*",
+			Enabled:    true,
+		})
+		require.NoError(t, err)
+
+		obs, ok := engine.projectIdentityObservation(db.Session{
+			ID: "s-build", Project: "main-repo", Machine: "local",
+			Cwd: filepath.Join(tmpDir, "build", "deleted"),
+		})
+		require.True(t, ok)
+		assert.False(t, obs.CheckoutMissing)
+		assert.Equal(t, resolvedRepo, obs.RootPath)
+		assert.Equal(t, "https://example.com/org/main-repo.git", obs.GitRemote)
+	})
+
+	t.Run("root-prefix mapping preserves containment for surviving checkout with deleted subdir", func(t *testing.T) {
+		t.Parallel()
+		checkout := filepath.Join(t.TempDir(), "repo")
+		resolvedCheckout := makeRepo(t, checkout, "https://example.com/org/root-mapped.git")
+		rootPrefix := filepath.VolumeName(checkout) + string(filepath.Separator)
+
+		got := discoverLocalGitIdentityWithBoundary(
+			filepath.Join(checkout, "deleted-sub"),
+			allowAll,
+			func(string) string { return rootPrefix },
+		)
+		assert.False(t, got.checkoutMissing)
+		assert.Equal(t, resolvedCheckout, got.rootPath)
+		assert.Equal(t, "https://example.com/org/root-mapped.git", got.remotes["origin"])
+	})
+
+	t.Run("conflicting surviving linked siblings in worktree container block checkoutMissing DB fallback", func(t *testing.T) {
+		t.Parallel()
+		base := t.TempDir()
+		repoA := filepath.Join(base, "repo-a")
+		repoB := filepath.Join(base, "repo-b")
+		makeRepo(t, repoA, "https://example.com/org/repo-a.git")
+		makeRepo(t, repoB, "https://example.com/org/repo-b.git")
+
+		wtDirA := filepath.Join(repoA, ".git", "worktrees", "wt-a")
+		wtDirB := filepath.Join(repoB, ".git", "worktrees", "wt-b")
+		require.NoError(t, os.MkdirAll(wtDirA, 0o755))
+		require.NoError(t, os.MkdirAll(wtDirB, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(wtDirA, "commondir"), []byte("../..\n"), 0o644))
+		require.NoError(t, os.WriteFile(filepath.Join(wtDirB, "commondir"), []byte("../..\n"), 0o644))
+
+		container := filepath.Join(base, ".roborev", "ci-worktrees", "shared")
+		sibA := filepath.Join(container, "roborev-ci-1-1")
+		sibB := filepath.Join(container, "roborev-ci-1-2")
+		require.NoError(t, os.MkdirAll(sibA, 0o755))
+		require.NoError(t, os.MkdirAll(sibB, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(sibA, ".git"), []byte("gitdir: "+wtDirA+"\n"), 0o644))
+		require.NoError(t, os.WriteFile(filepath.Join(sibB, ".git"), []byte("gitdir: "+wtDirB+"\n"), 0o644))
+
+		deletedWT := filepath.Join(container, "roborev-ci-1-3")
+		got := discoverLocalGitIdentity(deletedWT, allowAll)
+		assert.Empty(t, got.rootPath)
+		assert.Empty(t, got.remotes)
+		assert.False(t, got.checkoutMissing, "conflicting surviving siblings must block DB inheritance fallback")
 	})
 }

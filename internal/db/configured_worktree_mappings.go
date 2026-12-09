@@ -2,13 +2,17 @@ package db
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"fmt"
 	"slices"
 	"strings"
 
 	"go.kenn.io/agentsview/internal/worktree"
 )
+
+const configuredWorktreeMappingsDigestKey = "configured_worktree_mappings_digest"
 
 // configuredWorktreeMappings is an immutable, in-memory view. It is not
 // stored in SQLite or exposed through rule CRUD or publication.
@@ -38,24 +42,66 @@ func (db *DB) BindConfiguredWorktreeMappings(ctx context.Context, rules []worktr
 		if err != nil {
 			return fmt.Errorf("reading local installation for worktree mappings: %w", err)
 		}
-		if strings.TrimSpace(machine) == "" {
-			return nil
-		}
-		return db.Update(ctx, func(tx *sql.Tx) error {
-			return db.reconcileInheritedWorktreeIdentitiesForMachineTx(ctx, tx, machine)
-		})
+		return db.reconcileConfiguredWorktreeMappingsChange(ctx, machine)
 	}
 	machine, err := db.GetSyncState(ctx, artifactLocalInstallationStateKey)
 	if err != nil {
 		return fmt.Errorf("reading local installation for worktree mappings: %w", err)
 	}
 	db.SetConfiguredWorktreeMappings(machine, rules)
-	if db.readOnly || strings.TrimSpace(machine) == "" {
+	if db.readOnly {
 		return nil
 	}
-	return db.Update(ctx, func(tx *sql.Tx) error {
-		return db.reconcileInheritedWorktreeIdentitiesForMachineTx(ctx, tx, machine)
-	})
+	return db.reconcileConfiguredWorktreeMappingsChange(ctx, machine)
+}
+
+func (db *DB) reconcileConfiguredWorktreeMappingsChange(ctx context.Context, machine string) error {
+	machine = strings.TrimSpace(machine)
+	if machine == "" {
+		return nil
+	}
+	nextDigest := configuredWorktreeMappingsDigest(machine, db.installedWorktreeMappings())
+	prevDigest, err := db.GetSyncState(ctx, configuredWorktreeMappingsDigestKey)
+	if err != nil {
+		return fmt.Errorf("reading configured worktree mappings digest: %w", err)
+	}
+	if prevDigest == nextDigest {
+		return nil
+	}
+	if err := db.Update(ctx, func(tx *sql.Tx) error {
+		if err := db.reconcileInheritedWorktreeIdentitiesForMachineTx(ctx, tx, machine); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `
+			INSERT INTO pg_sync_state (key, value) VALUES (?, ?)
+			ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+			configuredWorktreeMappingsDigestKey, nextDigest,
+		)
+		return err
+	}); err != nil {
+		return fmt.Errorf("reconciling inherited worktree identities for configured worktree mappings: %w", err)
+	}
+	return nil
+}
+
+func configuredWorktreeMappingsDigest(machine string, configured *configuredWorktreeMappings) string {
+	if configured == nil || len(configured.rules) == 0 {
+		return ""
+	}
+	h := sha256.New()
+	_, _ = h.Write([]byte(machine))
+	_, _ = h.Write([]byte{'\x00'})
+	for _, r := range configured.rules {
+		_, _ = h.Write([]byte(r.PathPrefix))
+		_, _ = h.Write([]byte{'\x00'})
+		_, _ = h.Write([]byte(r.Layout))
+		_, _ = h.Write([]byte{'\x00'})
+		_, _ = h.Write([]byte(r.Project))
+		_, _ = h.Write([]byte{'\x00'})
+		_, _ = h.Write([]byte(r.Pattern))
+		_, _ = h.Write([]byte{'\n'})
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 // SetConfiguredWorktreeMappings binds validated config rules to machine. An

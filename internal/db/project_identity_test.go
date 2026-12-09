@@ -4678,6 +4678,14 @@ func TestWriteSessionBatchDefersDeletedWorktreeInheritanceUntilEndOfBatch(t *tes
 		ObservedAt:           now,
 	}, "my_app"))
 
+	lookups := 0
+	d.onUnambiguousRemoteLookup = func(project, machine string) {
+		if project == "my_app" && machine == "local" {
+			lookups++
+		}
+	}
+	t.Cleanup(func() { d.onUnambiguousRemoteLookup = nil })
+
 	proj := "my_app"
 	_, err := d.WriteSessionBatch([]SessionBatchWrite{
 		{
@@ -4714,6 +4722,7 @@ func TestWriteSessionBatchDefersDeletedWorktreeInheritanceUntilEndOfBatch(t *tes
 		},
 	})
 	require.NoError(t, err)
+	assert.Equal(t, 1, lookups, "batch write must run exactly one inheritance evidence lookup per (project, machine)")
 
 	snaps, err := d.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"wt-1", "wt-2"})
 	require.NoError(t, err)
@@ -5086,6 +5095,18 @@ func TestConfiguredWorktreeMappingRemovalRetractsInheritedRemote(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, "example.com/org/my-app", snaps["wt-cfg"].NormalizedRemote)
 
+		// Binding the exact same rules again must be a steady-state no-op
+		// (zero inheritance lookups).
+		rebindLookups := 0
+		d.onUnambiguousRemoteLookup = func(string, string) { rebindLookups++ }
+		require.NoError(t, d.BindConfiguredWorktreeMappings(ctx, []worktree.Rule{{
+			PathPrefix: "/cfg-pool",
+			Layout:     worktree.LayoutExplicit,
+			Project:    "my_app",
+		}}))
+		d.onUnambiguousRemoteLookup = nil
+		assert.Zero(t, rebindLookups, "unchanged configured rules must skip reconciliation")
+
 		require.NoError(t, d.BindConfiguredWorktreeMappings(ctx, nil))
 		snaps, err = d.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"wt-cfg"})
 		require.NoError(t, err)
@@ -5227,4 +5248,88 @@ func TestAdoptMachineIdentityPrefersDirectAggregateOverNewerInheritedAggregate(t
 	).Scan(&inherited, &remoteName))
 	assert.Zero(t, inherited, "direct observation must win over newer inherited observation on adoption")
 	assert.Equal(t, "origin", remoteName)
+}
+
+func TestCopySessionMetadataFromPresentToMissingAndMainCheckoutDescendantRecovery(t *testing.T) {
+	ctx := t.Context()
+	now := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
+
+	t.Run("present-to-missing rebuild restores checkout_missing=1 over stale -1", func(t *testing.T) {
+		oldPath := filepath.Join(t.TempDir(), "old.db")
+		oldDB, err := Open(ctx, oldPath)
+		require.NoError(t, err)
+		// Historical direct aggregate in old_db provides remote evidence after rebuild.
+		require.NoError(t, oldDB.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{
+			Project: "my_app", Machine: "local",
+			RootPath: "/workspace/my-app", RepositoryPath: "/workspace/my-app",
+			WorktreeRelationship: export.WorktreeMain, GitRemote: "https://example.com/org/my-app.git",
+			GitRemoteName: "origin", RemoteResolution: export.ProjectResolutionResolved, ObservedAt: now,
+		}))
+		// Old snapshot recorded the directory as present without .git (checkout_missing = -1).
+		require.NoError(t, oldDB.UpsertSessionWithProjectIdentity(ctx, Session{
+			ID: "wt-gone", Project: "my_app", Machine: "local", Agent: "claude",
+			Cwd: "/home/user/.roborev/ci-worktrees/my_app/roborev-ci-4-1",
+		}, export.ProjectIdentityObservation{
+			SessionID: "wt-gone", Project: "my_app", Machine: "local",
+			RootPath:         "/home/user/.roborev/ci-worktrees/my_app/roborev-ci-4-1",
+			RemoteResolution: export.ProjectResolutionUnknown,
+			CheckoutPresent:  true, ObservedAt: now,
+		}, "my_app"))
+		require.NoError(t, oldDB.Close())
+
+		// Before rebuild, the folder was deleted so fresh discovery records CheckoutMissing=true.
+		fresh := testDB(t)
+		require.NoError(t, fresh.UpsertSessionWithProjectIdentity(ctx, Session{
+			ID: "wt-gone", Project: "my_app", Machine: "local", Agent: "claude",
+			Cwd: "/home/user/.roborev/ci-worktrees/my_app/roborev-ci-4-1",
+		}, export.ProjectIdentityObservation{
+			SessionID: "wt-gone", Project: "my_app", Machine: "local",
+			RootPath:         "/home/user/.roborev/ci-worktrees/my_app/roborev-ci-4-1",
+			RemoteResolution: export.ProjectResolutionUnknown,
+			CheckoutMissing:  true, ObservedAt: now.Add(time.Hour),
+		}, "my_app"))
+
+		require.NoError(t, fresh.CopySessionMetadataFrom(ctx, oldPath))
+
+		snaps, err := fresh.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"wt-gone"})
+		require.NoError(t, err)
+		assert.Equal(t, "example.com/org/my-app", snaps["wt-gone"].NormalizedRemote)
+		assert.Equal(t, export.ProjectResolutionResolved, snaps["wt-gone"].RemoteResolution)
+	})
+
+	t.Run("ordinary main checkout recovered from deleted subfolder survives old unknown descendant snapshot", func(t *testing.T) {
+		oldPath := filepath.Join(t.TempDir(), "old-main.db")
+		oldDB, err := Open(ctx, oldPath)
+		require.NoError(t, err)
+		require.NoError(t, oldDB.UpsertSessionWithProjectIdentity(ctx, Session{
+			ID: "sub-s1", Project: "my_app", Machine: "local", Agent: "claude",
+			Cwd: "/workspace/my-app/deleted-sub",
+		}, export.ProjectIdentityObservation{
+			SessionID: "sub-s1", Project: "my_app", Machine: "local",
+			RootPath:         "/workspace/my-app/deleted-sub",
+			RemoteResolution: export.ProjectResolutionUnknown,
+			ObservedAt:       now,
+		}, "my_app"))
+		require.NoError(t, oldDB.Close())
+
+		fresh := testDB(t)
+		require.NoError(t, fresh.UpsertSessionWithProjectIdentity(ctx, Session{
+			ID: "sub-s1", Project: "my_app", Machine: "local", Agent: "claude",
+			Cwd: "/workspace/my-app/deleted-sub",
+		}, export.ProjectIdentityObservation{
+			SessionID: "sub-s1", Project: "my_app", Machine: "local",
+			RootPath: "/workspace/my-app", RepositoryPath: "/workspace/my-app",
+			WorktreeRelationship: export.WorktreeMain,
+			GitRemote:            "https://example.com/org/my-app.git", GitRemoteName: "origin",
+			RemoteResolution: export.ProjectResolutionResolved,
+			ObservedAt:       now.Add(time.Hour),
+		}, "my_app"))
+
+		require.NoError(t, fresh.CopySessionMetadataFrom(ctx, oldPath))
+
+		snaps, err := fresh.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"sub-s1"})
+		require.NoError(t, err)
+		assert.Equal(t, "example.com/org/my-app", snaps["sub-s1"].NormalizedRemote)
+		assert.Equal(t, export.ProjectResolutionResolved, snaps["sub-s1"].RemoteResolution)
+	})
 }

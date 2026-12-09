@@ -1326,7 +1326,7 @@ func (db *DB) resolveDeletedWorktreeRemoteTx(
 	if err != nil || !eligible {
 		return obs, false, err
 	}
-	gitRemote, ok, err := unambiguousRemoteForProjectMachineTx(ctx, tx, obs.Project, obs.Machine)
+	gitRemote, ok, err := db.unambiguousRemoteForProjectMachineTx(ctx, tx, obs.Project, obs.Machine)
 	if err != nil || !ok {
 		return obs, false, err
 	}
@@ -1435,7 +1435,7 @@ func (db *DB) reconcileInheritedWorktreeIdentitiesTx(
 	if len(snapCandidates) == 0 && len(aggOnlyCandidates) == 0 {
 		return nil
 	}
-	gitRemote, hasRemote, err := unambiguousRemoteForProjectMachineTx(
+	gitRemote, hasRemote, err := db.unambiguousRemoteForProjectMachineTx(
 		ctx, tx, project, machine,
 	)
 	if err != nil {
@@ -1787,11 +1787,14 @@ func (db *DB) matchesActiveWorktreeMappingTx(
 	return ok && mapped == effectiveProject, nil
 }
 
-func unambiguousRemoteForProjectMachineTx(
+func (db *DB) unambiguousRemoteForProjectMachineTx(
 	ctx context.Context,
 	tx *sql.Tx,
 	project, machine string,
 ) (string, bool, error) {
+	if db.onUnambiguousRemoteLookup != nil {
+		db.onUnambiguousRemoteLookup(project, machine)
+	}
 	rows, err := tx.QueryContext(ctx, `
 		WITH active_snaps AS (
 			SELECT snap.root_path, snap.git_remote, snap.normalized_remote,

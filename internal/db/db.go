@@ -1099,6 +1099,9 @@ type DB struct {
 	// scopedRepairOwed is set once a scoped upgrade clears its marker and
 	// stays set until the repair it started finishes.
 	scopedRepairOwed atomic.Bool
+	// onUnambiguousRemoteLookup is an unexported test seam invoked once per
+	// project-wide remote inheritance lookup.
+	onUnambiguousRemoteLookup func(project, machine string)
 	// writerClosed is set while the writer pool is intentionally closed for a
 	// worker maintenance pass (CloseWriter). It lets write attempts report
 	// ErrWriterClosed instead of the generic read-only error.

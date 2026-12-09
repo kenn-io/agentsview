@@ -833,29 +833,30 @@ func (db *DB) applyMappedSessionProjectTx(
 	return changed, nil
 }
 
-// ActiveWorktreeMappingPrefix returns the longest enabled worktree mapping
-// path prefix (stored or configured) matching path on machine.
+// ActiveWorktreeMappingPrefix returns the longest active worktree mapping
+// path prefix (stored or configured) whose full layout and pattern match path
+// on machine, or "" if no active mapping applies.
 func (db *DB) ActiveWorktreeMappingPrefix(
 	ctx context.Context,
 	machine, path string,
-) (string, bool) {
+) string {
 	machine = strings.TrimSpace(machine)
 	if machine == "" || strings.TrimSpace(path) == "" {
-		return "", false
+		return ""
 	}
 	mappings, err := db.loadActiveWorktreeMappings(ctx, db.getReader(), machine)
-	if err != nil || len(mappings) == 0 {
-		return "", false
+	if err != nil {
+		return ""
 	}
 	for _, m := range mappings {
-		if !m.Enabled {
+		if !worktreePathMatches(m.PathPrefix, path) {
 			continue
 		}
-		if worktreePathMatches(m.PathPrefix, path) {
-			return filepath.Clean(filepath.FromSlash(m.PathPrefix)), true
+		if _, ok := resolveWorktreeProjectFromMapping(m, path, ""); ok {
+			return filepath.Clean(filepath.FromSlash(m.PathPrefix))
 		}
 	}
-	return "", false
+	return ""
 }
 
 func (db *DB) ApplyWorktreeProjectMappings(
