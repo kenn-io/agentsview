@@ -15,6 +15,8 @@ const usageServiceMocks = vi.hoisted(() => {
     microdollars: Math.round(dollars * 1_000_000),
   });
   return {
+    // The total-only read behind the hidden-spend line.
+    getApiV1UsageSummaryTotal: vi.fn().mockResolvedValue({ totals: { totalCost: money(0) } }),
     getApiV1UsageSummary: vi.fn().mockResolvedValue({
       from: "2024-01-01",
       to: "2024-01-31",
@@ -163,7 +165,11 @@ vi.mock("../api/runtime.js", async (importOriginal) => ({
 
 vi.mock("../api/generated/index", () => ({
   UsageService: {
-    getApiV1UsageSummary: usageServiceMocks.getApiV1UsageSummary,
+    getApiV1UsageSummary: vi.fn((params, options) =>
+      params?.breakdowns === false
+        ? usageServiceMocks.getApiV1UsageSummaryTotal(params, options)
+        : usageServiceMocks.getApiV1UsageSummary(params, options),
+    ),
     getApiV1UsageComparison: usageServiceMocks.getApiV1UsageComparison,
     getApiV1UsagePairwiseComparison: usageServiceMocks.getApiV1UsagePairwiseComparison,
     getApiV1UsageTopSessions: vi.fn((params, options) =>
@@ -618,6 +624,237 @@ describe("UsageStore session filter params", () => {
     expect(usageServiceMocks.getApiV1UsageTopSessions.mock.lastCall?.[0]).not.toHaveProperty(
       "group_models",
     );
+  });
+
+  describe("hidden spend", () => {
+    // Cost is $10 for neither kind, plus $3 automated and $1 one-shot.
+    const costFor = (params?: { include_automated?: boolean; include_one_shot?: boolean }) =>
+      10 + (params?.include_automated ? 3 : 0) + (params?.include_one_shot ? 1 : 0);
+    function mockCostsByFilters() {
+      usageServiceMocks.getApiV1UsageSummary.mockImplementation((params) =>
+        Promise.resolve(usageSummary(costFor(params))),
+      );
+      usageServiceMocks.getApiV1UsageSummaryTotal.mockImplementation((params) =>
+        Promise.resolve(usageSummary(costFor(params))),
+      );
+    }
+
+    const hiddenReads = () => usageServiceMocks.getApiV1UsageSummaryTotal.mock.calls;
+
+    async function setup(oneShot: boolean, automated: boolean) {
+      const { usage } = await loadStore();
+      const { sessions } = await import("./sessions.svelte.js");
+      vi.spyOn(sessions, "load").mockResolvedValue(undefined);
+      const setKinds = vi.spyOn(sessions, "setSessionKindFilters");
+      sessions.filters.includeOneShot = oneShot;
+      sessions.filters.includeAutomated = automated;
+      return { usage, sessions, setKinds };
+    }
+
+    const original = usageServiceMocks.getApiV1UsageSummary.getMockImplementation();
+    afterEach(() => {
+      usageServiceMocks.getApiV1UsageSummary.mockReset();
+      if (original) usageServiceMocks.getApiV1UsageSummary.mockImplementation(original);
+      usageServiceMocks.getApiV1UsageSummaryTotal.mockReset();
+      usageServiceMocks.getApiV1UsageSummaryTotal.mockResolvedValue({
+        totals: { totalCost: testMoney(0) },
+      });
+    });
+
+    it("is all sessions minus the shown total, asking only for the total", async () => {
+      mockCostsByFilters();
+      const { usage } = await setup(false, false);
+      await usage.fetchAll();
+      await vi.waitFor(() => expect(usage.hiddenCost?.microdollars).toBe(4_000_000));
+      expect(hiddenReads()[0]?.[0]).toEqual(
+        expect.objectContaining({
+          include_one_shot: true,
+          include_automated: true,
+          session_counts: false,
+        }),
+      );
+    });
+
+    it("has no hidden cost when hidden sessions cost nothing", async () => {
+      usageServiceMocks.getApiV1UsageSummary.mockResolvedValue(usageSummary(10));
+      usageServiceMocks.getApiV1UsageSummaryTotal.mockResolvedValue(usageSummary(10));
+      const { usage } = await setup(true, false);
+      await usage.fetchAll();
+      await vi.waitFor(() => expect(hiddenReads()).toHaveLength(1));
+      await vi.waitFor(() => expect(usage.querying.hidden).toBe(false));
+      expect(usage.hiddenCost).toBeNull();
+    });
+
+    it("shows no hidden line on direct entry with both kinds already on", async () => {
+      mockCostsByFilters();
+      const { usage } = await setup(true, true);
+      await usage.fetchAll();
+      expect(hiddenReads()).toHaveLength(0);
+      expect(usage.hiddenCost).toBeNull();
+    });
+
+    it("click from a mixed scope counts the hidden kind against its own total", async () => {
+      mockCostsByFilters();
+      const { usage, setKinds } = await setup(true, false);
+      await usage.fetchAll();
+      await vi.waitFor(() => expect(usage.hiddenCost?.microdollars).toBe(3_000_000));
+
+      usage.countHiddenSessions();
+      expect(setKinds).toHaveBeenCalledWith({
+        includeOneShot: true,
+        includeAutomated: true,
+        automatedFilterSet: true,
+      });
+      expect(usage.hiddenKinds).toEqual({ automated: true, oneShot: false });
+
+      await usage.fetchAll();
+      await vi.waitFor(() => expect(hiddenReads()).toHaveLength(2));
+      // Shown $14 with automated on; hiding only automated again leaves $11.
+      expect(hiddenReads()[1]?.[0]).toEqual(
+        expect.objectContaining({ include_one_shot: true, include_automated: undefined }),
+      );
+      await vi.waitFor(() => expect(usage.hiddenCost?.microdollars).toBe(3_000_000));
+    });
+
+    it.each([
+      {
+        start: [true, false],
+        count: { includeOneShot: true, includeAutomated: true, automatedFilterSet: true },
+        hide: { includeOneShot: true, includeAutomated: false, automatedFilterSet: false },
+      },
+      {
+        start: [false, true],
+        count: { includeOneShot: true, includeAutomated: true, automatedFilterSet: false },
+        hide: { includeOneShot: false, includeAutomated: true, automatedFilterSet: false },
+      },
+    ])("Hide restores only what the click revealed from $start", async ({ start, count, hide }) => {
+      const { usage, setKinds } = await setup(start[0]!, start[1]!);
+      usage.countHiddenSessions();
+      expect(setKinds).toHaveBeenLastCalledWith(count);
+      usage.hideHiddenSessions();
+      expect(setKinds).toHaveBeenLastCalledWith(hide);
+    });
+
+    it("turning a revealed switch off by hand ends the counted state", async () => {
+      mockCostsByFilters();
+      const { usage, sessions } = await setup(true, false);
+      usage.countHiddenSessions();
+      await usage.fetchAll();
+      await vi.waitFor(() => expect(usage.hiddenCost?.microdollars).toBe(3_000_000));
+
+      sessions.filters.includeAutomated = false;
+      await usage.fetchAll();
+      await vi.waitFor(() => expect(hiddenReads()).toHaveLength(2));
+      expect(hiddenReads()[1]?.[0]).toEqual(
+        expect.objectContaining({ include_one_shot: true, include_automated: true }),
+      );
+    });
+
+    it("recomputes the counted amount after a sync and across a scope change", async () => {
+      mockCostsByFilters();
+      const { usage, sessions } = await setup(true, false);
+      await usage.fetchAll();
+      await vi.waitFor(() => expect(usage.hiddenCost?.microdollars).toBe(3_000_000));
+      usage.countHiddenSessions();
+      await usage.fetchAll();
+      await vi.waitFor(() => expect(hiddenReads()).toHaveLength(2));
+
+      // Extra automated spend, first from a sync, then in another project.
+      const withExtra = (extra: number) => (params?: Parameters<typeof costFor>[0]) =>
+        Promise.resolve(usageSummary(costFor(params) + (params?.include_automated ? extra : 0)));
+      usageServiceMocks.getApiV1UsageSummary.mockImplementation(withExtra(2));
+      usageServiceMocks.getApiV1UsageSummaryTotal.mockImplementation(withExtra(2));
+      await usage.fetchAll();
+      await vi.waitFor(() => expect(usage.hiddenCost?.microdollars).toBe(5_000_000));
+
+      usageServiceMocks.getApiV1UsageSummary.mockImplementation(withExtra(4));
+      usageServiceMocks.getApiV1UsageSummaryTotal.mockImplementation(withExtra(4));
+      sessions.filters.project = "other";
+      await usage.fetchAll();
+      expect(usage.hiddenKinds).toEqual({ automated: true, oneShot: false });
+      await vi.waitFor(() => expect(usage.hiddenCost?.microdollars).toBe(7_000_000));
+    });
+
+    async function revealThenFail() {
+      mockCostsByFilters();
+      const ctx = await setup(true, false);
+      await ctx.usage.fetchAll();
+      await vi.waitFor(() => expect(ctx.usage.hiddenCost?.microdollars).toBe(3_000_000));
+      ctx.usage.countHiddenSessions();
+      await ctx.usage.fetchAll();
+      await vi.waitFor(() => expect(hiddenReads()).toHaveLength(2));
+      usageServiceMocks.getApiV1UsageSummaryTotal.mockRejectedValue(new Error("boom"));
+      return ctx;
+    }
+
+    it("keeps the amount while counted when a same-scope refresh fails", async () => {
+      const { usage } = await revealThenFail();
+      await usage.fetchAll();
+      await vi.waitFor(() => expect(hiddenReads()).toHaveLength(3));
+      await vi.waitFor(() => expect(usage.querying.hidden).toBe(false));
+      expect(usage.hiddenCost?.microdollars).toBe(3_000_000);
+    });
+
+    it("drops the previous scope's amount when a read fails after a scope change", async () => {
+      const { usage, sessions } = await revealThenFail();
+      sessions.filters.project = "other";
+      await usage.fetchAll();
+      await vi.waitFor(() => expect(hiddenReads()).toHaveLength(3));
+      await vi.waitFor(() => expect(usage.querying.hidden).toBe(false));
+      expect(usage.hiddenCost).toBeNull();
+      expect(usage.hiddenKinds).toEqual({ automated: true, oneShot: false });
+    });
+
+    it("skips the hidden read in token mode and clears the amount on a mode change", async () => {
+      mockCostsByFilters();
+      const { usage } = await setup(true, false);
+      await usage.fetchAll();
+      await vi.waitFor(() => expect(usage.hiddenCost?.microdollars).toBe(3_000_000));
+
+      usage.setMode("token");
+      expect(usage.hiddenCost).toBeNull();
+      await usage.fetchAll();
+      expect(hiddenReads()).toHaveLength(1);
+
+      usage.setMode("cost");
+      await vi.waitFor(() => expect(usage.hiddenCost?.microdollars).toBe(3_000_000));
+    });
+
+    it("does not count the hidden read as the page being busy", async () => {
+      usageServiceMocks.getApiV1UsageSummary.mockResolvedValue(usageSummary(10));
+      usageServiceMocks.getApiV1UsageSummaryTotal.mockReturnValue(new Promise(() => {}));
+      const { usage } = await setup(false, false);
+      await usage.fetchAll();
+      await vi.waitFor(() => expect(usage.querying.hidden).toBe(true));
+      expect(usage.isQuerying).toBe(false);
+    });
+
+    it("clears the amount when the scope changes", async () => {
+      mockCostsByFilters();
+      const { usage, sessions } = await setup(false, false);
+      await usage.fetchAll();
+      await vi.waitFor(() => expect(usage.hiddenCost).not.toBeNull());
+      usageServiceMocks.getApiV1UsageSummary.mockResolvedValue(usageSummary(10));
+      usageServiceMocks.getApiV1UsageSummaryTotal.mockReturnValue(new Promise(() => {}));
+      sessions.filters.project = "other";
+      void usage.fetchAll();
+      await vi.waitFor(() => expect(usage.hiddenCost).toBeNull());
+    });
+
+    it("aborts the hidden read with the other in-flight reads", async () => {
+      let signal: AbortSignal | undefined;
+      usageServiceMocks.getApiV1UsageSummary.mockResolvedValue(usageSummary(10));
+      usageServiceMocks.getApiV1UsageSummaryTotal.mockImplementation((_params, options) => {
+        signal = options?.signal;
+        return new Promise(() => {});
+      });
+      const { usage } = await setup(false, false);
+      await usage.fetchAll();
+      await vi.waitFor(() => expect(signal).toBeDefined());
+      expect(signal?.aborted).toBe(false);
+      usage.cancelInFlightReads();
+      expect(signal?.aborted).toBe(true);
+    });
   });
 
   it("passes shared session filters to usage endpoints", async () => {

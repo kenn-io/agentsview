@@ -257,7 +257,14 @@ describe("UsagePage refresh behavior", () => {
       deltaPct: 0,
     });
     router.route = "usage";
-    return vi.spyOn(UsageService, "getApiV1UsageSummary");
+    // The hidden-spend total-only read has its own tests; count the page reads.
+    const reads = vi.fn<typeof UsageService.getApiV1UsageSummary>();
+    vi.spyOn(UsageService, "getApiV1UsageSummary").mockImplementation((params, options) =>
+      params?.breakdowns === false
+        ? Promise.resolve(usageSummaryWithUnsupported())
+        : reads(params, options),
+    );
+    return reads;
   }
 
   async function mountLiveUsage() {
@@ -452,7 +459,9 @@ describe("UsagePage refresh behavior", () => {
       }
       await vi.waitFor(() => expect(usage.isQuerying).toBe(false));
 
-      expect(requests.mock.calls.map(([params]) => params?.machine)).toEqual(["id-a"]);
+      // Leave out the total-only hidden-spend read; only page reads are counted.
+      const pageReads = requests.mock.calls.filter(([params]) => params?.breakdowns !== false);
+      expect(pageReads.map(([params]) => params?.machine)).toEqual(["id-a"]);
     } finally {
       if (component) await unmount(component);
       component = undefined;

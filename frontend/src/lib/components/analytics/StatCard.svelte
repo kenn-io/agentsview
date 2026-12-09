@@ -19,6 +19,7 @@
     subLines = 1,
     error = false,
     class: className = "",
+    note,
   }: {
     value: string;
     label: string;
@@ -32,6 +33,8 @@
     subLines?: 1 | 2;
     error?: boolean;
     class?: string;
+    /** A muted line under the sublabel, with an optional action link. */
+    note?: { prefix?: string; action: string; title?: string; onAction: () => void };
   } = $props();
 
   const classes = $derived(
@@ -53,6 +56,11 @@
   <span class="card-label" title={label}>{label}</span>
   {#if sub && !error}
     <span class="card-sub" title={sub}>{sub}</span>
+  {/if}
+  {#if note && !error}
+    <span class="card-note">
+      {#if note.prefix}{note.prefix}{/if}<button type="button" class="card-note-action" title={note.title} onclick={note.onAction}>{note.action}</button>
+    </span>
   {/if}
 </Card>
 
@@ -157,5 +165,26 @@
     font-size: 10px;
     line-height: 12px;
     color: var(--text-muted);
+  }
+
+  .card-note {
+    font-size: 10px;
+    line-height: 12px;
+    color: var(--text-muted);
+    min-width: 0;
+  }
+
+  .card-note-action {
+    padding: 0;
+    border: 0;
+    border-bottom: 1px dotted var(--text-muted);
+    background: none;
+    color: var(--text-secondary);
+    font: inherit;
+    cursor: pointer;
+  }
+
+  .card-note-action:hover {
+    color: var(--accent-blue, var(--text-primary));
   }
 </style>
