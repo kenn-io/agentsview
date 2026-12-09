@@ -2375,3 +2375,47 @@ describe("App telemetry", () => {
     );
   });
 });
+
+it("saves a remote server's new auth token before reloading", async () => {
+  stubAppDependencies();
+  router.route = "sessions";
+  settings.needsAuth = true;
+  localStorage.setItem("agentsview-server-url", "https://remote.example.test");
+  const reload = vi.fn();
+  const originalLocation = window.location;
+  let finishWrite!: () => void;
+  const invoke = vi.fn(
+    () =>
+      new Promise<void>((resolve) => {
+        finishWrite = resolve;
+      }),
+  );
+  vi.stubGlobal("__TAURI__", { core: { invoke } });
+  Object.defineProperty(window, "location", {
+    value: { reload },
+    writable: true,
+  });
+  onTestFinished(() => {
+    Object.defineProperty(window, "location", { value: originalLocation, writable: true });
+  });
+  component = mount(App, { target: document.body });
+  await flushEffects();
+
+  const input = document.querySelector<HTMLInputElement>(".auth-card-input")!;
+  input.value = "fresh-token";
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  await flushEffects();
+  document.querySelector<HTMLButtonElement>(".auth-card-btn")!.click();
+  await flushEffects();
+
+  expect(invoke).toHaveBeenCalledWith("persist_remote_selection", {
+    selection: { serverUrl: "https://remote.example.test", token: "fresh-token" },
+  });
+  expect(reload).not.toHaveBeenCalled();
+
+  finishWrite();
+  await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+  expect(localStorage.getItem("agentsview-auth-token::https://remote.example.test")).toBe(
+    "fresh-token",
+  );
+});

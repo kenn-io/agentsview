@@ -148,10 +148,12 @@ The latest release is
   falling back to another available port when it is busy. Saved remote-server
   choices and other interface preferences in the desktop window survive a
   server restart at the same port.
-- AgentsView Desktop now stores the chosen remote server and its token in the
-  app's configuration directory, outside the WebView origin. The selection
-  survives backend port changes and browser-storage resets. Existing choices
-  migrate on the first load; disconnecting removes the desktop copy.
+- AgentsView Desktop now remembers the remote server you connect to, and when
+  you disconnect, across backend restarts on a different port. The choice and
+  its token live in the app's configuration directory instead of the window's
+  per-port browser storage. A server chosen in an earlier version carries over
+  on the first launch. If the choice cannot be saved, the app says so and keeps
+  the current connection.
 - PostgreSQL semantic search no longer matches outdated embeddings to changed
   document text when machines use different embedding configurations. See
   [shared generations](/docs/semantic-search/#shared-generations-across-machines)

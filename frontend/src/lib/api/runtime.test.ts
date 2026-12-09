@@ -11,10 +11,8 @@ import {
   SERVER_URL_CHANGE_EVENT,
   setAuthToken,
   setServerUrl,
-  SERVER_URL_KEY,
 } from "./runtime.js";
 import { requestUrl } from "../test-support/request-url.js";
-import { setRemoteSelection } from "./desktopRemote.js";
 
 describe("orvalFetch", () => {
   afterEach(() => {
@@ -182,54 +180,6 @@ describe("API errors", () => {
     const error = await orvalFetch("/api/v1/search", {}).catch((err: unknown) => err);
     expect(error).toBeInstanceOf(TransportError);
     expect(isTransient(error)).toBe(true);
-  });
-});
-
-describe("desktop remote selection", () => {
-  afterEach(() => {
-    localStorage.clear();
-    vi.unstubAllGlobals();
-  });
-
-  it("writes the selected URL and token to desktop storage", () => {
-    const invoke = vi.fn().mockResolvedValue(undefined);
-    vi.stubGlobal("__TAURI_INTERNALS__", { invoke });
-
-    setRemoteSelection("https://remote.example.test", "desktop-token", setServerUrl, setAuthToken);
-
-    expect(invoke).toHaveBeenLastCalledWith("persist_remote_selection", {
-      selection: {
-        serverUrl: "https://remote.example.test",
-        token: "desktop-token",
-      },
-    });
-    expect(localStorage.getItem(SERVER_URL_KEY)).toBe("https://remote.example.test");
-    expect(localStorage.getItem("agentsview-auth-token::https://remote.example.test")).toBe(
-      "desktop-token",
-    );
-  });
-
-  it("clears the desktop file when the remote server is disconnected", () => {
-    localStorage.setItem("agentsview-server-url", "https://remote.example.test");
-    const invoke = vi.fn().mockResolvedValue(undefined);
-    vi.stubGlobal("__TAURI_INTERNALS__", { invoke });
-
-    setRemoteSelection("", "", setServerUrl, setAuthToken);
-
-    expect(invoke).toHaveBeenLastCalledWith("persist_remote_selection", {
-      selection: { serverUrl: "", token: "" },
-    });
-    expect(localStorage.getItem(SERVER_URL_KEY)).toBeNull();
-  });
-
-  it("keeps browser storage when no Tauri bridge exists", () => {
-    setServerUrl("https://remote.example.test");
-    setAuthToken("browser-token");
-
-    expect(localStorage.getItem(SERVER_URL_KEY)).toBe("https://remote.example.test");
-    expect(localStorage.getItem("agentsview-auth-token::https://remote.example.test")).toBe(
-      "browser-token",
-    );
   });
 });
 

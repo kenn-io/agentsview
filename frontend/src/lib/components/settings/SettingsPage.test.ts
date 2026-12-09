@@ -9,6 +9,7 @@ import { settings } from "../../stores/settings.svelte.js";
 import { sync } from "../../stores/sync.svelte.js";
 import { router } from "../../stores/router.svelte.js";
 import { initI18n, LOCALE_STORAGE_KEY, setLocale } from "../../i18n/index.js";
+import { ApiError } from "../../api/runtime.js";
 
 vi.mock("../../api/runtime.js", async (importOriginal) => {
   const orig = await importOriginal<typeof import("../../api/runtime.js")>();
@@ -717,5 +718,43 @@ describe("SettingsPage in Spanish", () => {
     expect(nav.textContent).toContain("General");
 
     unmount(component);
+  });
+});
+
+describe("SettingsPage authentication prompt", () => {
+  it("saves a remote server's new auth token before reloading", async () => {
+    const runtime = await import("../../api/runtime.js");
+    vi.mocked(runtime.isRemoteConnection).mockReturnValue(true);
+    localStorage.setItem("agentsview-server-url", "https://remote.example.test");
+    settingsService.getApiV1Settings.mockRejectedValue(new ApiError(401, "unauthorized"));
+    const setAuthToken = vi.mocked(runtime.setAuthToken);
+    const reload = vi.fn();
+    const originalLocation = window.location;
+    const invoke = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("__TAURI__", { core: { invoke } });
+    Object.defineProperty(window, "location", {
+      value: { reload },
+      writable: true,
+    });
+    const component = mount(SettingsPage, { target: document.body });
+    try {
+      await vi.waitFor(() => expect(document.querySelector(".auth-btn")).not.toBeNull());
+      const input = document.querySelector<HTMLInputElement>(".auth-field input")!;
+      input.value = "fresh-token";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      await tick();
+      document.querySelector<HTMLButtonElement>(".auth-btn")!.click();
+
+      await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+      expect(invoke).toHaveBeenCalledWith("persist_remote_selection", {
+        selection: { serverUrl: "https://remote.example.test", token: "fresh-token" },
+      });
+      expect(setAuthToken).toHaveBeenCalledWith("fresh-token");
+    } finally {
+      unmount(component);
+      vi.unstubAllGlobals();
+      Object.defineProperty(window, "location", { value: originalLocation, writable: true });
+      vi.mocked(runtime.isRemoteConnection).mockReturnValue(false);
+    }
   });
 });

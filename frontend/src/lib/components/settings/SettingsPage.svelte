@@ -13,11 +13,8 @@
   import { sync } from "../../stores/sync.svelte.js";
   import { ui } from "../../stores/ui.svelte.js";
   import { router } from "../../stores/router.svelte.js";
-  import { setAuthToken, getAuthToken, setServerUrl, isRemoteConnection } from "../../api/runtime.js";
-  import {
-    persistDesktopRemoteSelection,
-    setRemoteSelection,
-  } from "../../api/desktopRemote.js";
+  import { getAuthToken, isRemoteConnection } from "../../api/runtime.js";
+  import { commitAuthToken, commitRemoteSelection } from "../../api/desktopRemote.js";
   import { m } from "../../i18n/index.js";
   import AppearanceSettings from "./AppearanceSettings.svelte";
   import AgentDirSettings from "./AgentDirSettings.svelte";
@@ -107,12 +104,31 @@
     settings.load();
   });
 
-  function handleAuthSubmit() {
+  let remoteSaveError: string | null = $state(null);
+
+  async function handleAuthSubmit() {
     const token = authTokenInput.trim();
     if (!token) return;
-    setAuthToken(token);
-    persistDesktopRemoteSelection(getServerUrl(), token);
+    remoteSaveError = null;
+    try {
+      await commitAuthToken(token);
+    } catch {
+      remoteSaveError = m.app_auth_save_failed();
+      return;
+    }
     window.location.reload();
+  }
+
+  /** Returns to the local backend; false when the choice could not be saved. */
+  async function disconnectRemote(): Promise<boolean> {
+    remoteSaveError = null;
+    try {
+      await commitRemoteSelection({ serverUrl: "", token: "" });
+      return true;
+    } catch {
+      remoteSaveError = m.app_auth_save_failed();
+      return false;
+    }
   }
 </script>
 
@@ -133,13 +149,15 @@
           {#if isRemoteConnection()}
             <button
               class="auth-disconnect"
-              onclick={() => {
-                setRemoteSelection("", "", setServerUrl, setAuthToken);
-                window.location.reload();
+              onclick={async () => {
+                if (await disconnectRemote()) window.location.reload();
               }}
             >
               {m.app_auth_disconnect_reset()}
             </button>
+            {#if remoteSaveError}
+              <p class="auth-error" role="alert">{remoteSaveError}</p>
+            {/if}
           {/if}
         </div>
       {:else if settings.loading || !settings.loaded}
@@ -167,10 +185,13 @@
               {m.app_auth_authenticate()}
             </button>
           </div>
+          {#if remoteSaveError}
+            <p class="auth-error" role="alert">{remoteSaveError}</p>
+          {/if}
           <button
             class="auth-disconnect"
-            onclick={() => {
-              setRemoteSelection("", "", setServerUrl, setAuthToken);
+            onclick={async () => {
+              if (!(await disconnectRemote())) return;
               settings.needsAuth = false;
               settings.load();
             }}
@@ -596,6 +617,12 @@
 
   .auth-btn:hover:not(:disabled) {
     opacity: 0.9;
+  }
+
+  .auth-error {
+    margin: 12px 0 0;
+    color: var(--accent-red);
+    font-size: 12px;
   }
 
   .auth-disconnect {

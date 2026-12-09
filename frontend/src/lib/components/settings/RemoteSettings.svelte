@@ -6,12 +6,10 @@
   import {
     ApiError,
     getServerUrl,
-    setServerUrl,
     getAuthToken,
-    setAuthToken,
     isRemoteConnection,
   } from "../../api/runtime.js";
-  import { setRemoteSelection } from "../../api/desktopRemote.js";
+  import { commitRemoteSelection } from "../../api/desktopRemote.js";
   import { MetadataService } from "../../api/generated/index.js";
   import { LIVE_SESSION_API_VERSION, supportsLiveSessionUpdates } from "../../api/remoteVersion.js";
   import { LatestRead } from "../../utils/latest-read.js";
@@ -74,20 +72,32 @@
 
   onDestroy(() => versionRead.cancel());
 
-  function handleConnect() {
-    if (!serverUrl.trim()) return;
-    const url = serverUrl.replace(/\/+$/, "");
-    setRemoteSelection(url, tokenInput.trim(), setServerUrl, setAuthToken);
-    saveMsg = m.settings_remote_connected_reloading();
+  let selectionError: string | null = $state(null);
+
+  /** Saves the choice before announcing it and reloading into it. */
+  async function applySelection(serverUrl: string, token: string, message: string) {
+    saving = true;
+    selectionError = null;
+    try {
+      await commitRemoteSelection({ serverUrl, token });
+    } catch {
+      selectionError = m.app_auth_save_failed();
+      return;
+    } finally {
+      saving = false;
+    }
+    saveMsg = message;
     setTimeout(() => window.location.reload(), 500);
   }
 
+  function handleConnect() {
+    if (!serverUrl.trim()) return;
+    const url = serverUrl.replace(/\/+$/, "");
+    void applySelection(url, tokenInput.trim(), m.settings_remote_connected_reloading());
+  }
+
   function handleDisconnect() {
-    // Clear the remote token before clearing the URL, so the
-    // scoped key resolves to the remote server's token.
-    setRemoteSelection("", "", setServerUrl, setAuthToken);
-    saveMsg = m.settings_remote_disconnected_reloading();
-    setTimeout(() => window.location.reload(), 500);
+    void applySelection("", "", m.settings_remote_disconnected_reloading());
   }
 
   async function handleToggleRemote(requireAuth: boolean) {
@@ -170,10 +180,16 @@
         <code class="info-value">{getServerUrl()}</code>
       </div>
       <div class="actions control-offset">
-        <Button tone="danger" surface="solid" onclick={handleDisconnect}>
+        <Button tone="danger" surface="solid" disabled={saving} onclick={handleDisconnect}>
           {m.settings_remote_disconnect()}
         </Button>
       </div>
+      {#if selectionError}
+        <p class="msg error control-offset" role="alert">{selectionError}</p>
+      {/if}
+      {#if saveMsg}
+        <p class="msg success control-offset">{saveMsg}</p>
+      {/if}
     {:else}
       <div class="setting-row">
         <label class="setting-label" for="remote-url">{m.settings_remote_server_url()}</label>
@@ -224,6 +240,9 @@
         </p>
       {/each}
 
+      {#if selectionError}
+        <p class="msg error control-offset" role="alert">{selectionError}</p>
+      {/if}
       {#if saveMsg}
         <p class="msg success control-offset">{saveMsg}</p>
       {/if}

@@ -51,8 +51,8 @@
   } from "./lib/stores/yokedDates.svelte.js";
   import { m } from "./lib/i18n/index.js";
   import { documentTitle } from "./lib/utils/documentTitle.js";
-  import { setAuthToken, getAuthToken, setServerUrl } from "./lib/api/runtime.js";
-  import { persistDesktopRemoteSelection, setRemoteSelection } from "./lib/api/desktopRemote.js";
+  import { getAuthToken } from "./lib/api/runtime.js";
+  import { commitAuthToken, commitRemoteSelection } from "./lib/api/desktopRemote.js";
   import { setupVisibilityHealthCheck } from "./lib/utils/health.js";
   import { LIVE_SESSION_API_VERSION } from "./lib/api/remoteVersion.js";
   import { reportTelemetry, setupTelemetryReporting } from "./lib/utils/telemetry.js";
@@ -75,14 +75,31 @@
     needsAuth: settings.needsAuth,
     sessionId: router.sessionId,
   }));
-  function handleGlobalAuth() {
+  let globalAuthError: string | null = $state(null);
+  async function handleGlobalAuth() {
     const token = globalAuthToken.trim();
     if (!token) return;
-    setAuthToken(token);
-    persistDesktopRemoteSelection(getServerUrl(), token);
+    globalAuthError = null;
+    try {
+      await commitAuthToken(token);
+    } catch {
+      globalAuthError = m.app_auth_save_failed();
+      return;
+    }
     // Full reload ensures all stores (settings, sessions, starred,
     // sync, pins, etc.) reinitialize with the new credentials.
     window.location.reload();
+  }
+  async function handleGlobalDisconnect() {
+    globalAuthError = null;
+    try {
+      await commitRemoteSelection({ serverUrl: "", token: "" });
+    } catch {
+      globalAuthError = m.app_auth_save_failed();
+      return;
+    }
+    settings.needsAuth = false;
+    settings.load();
   }
   import {
     findUserPromptOrdinal,
@@ -845,13 +862,12 @@
           {m.app_auth_authenticate()}
         </button>
       </div>
+      {#if globalAuthError}
+        <p class="auth-card-error" role="alert">{globalAuthError}</p>
+      {/if}
       <button
         class="auth-card-disconnect"
-        onclick={() => {
-          setRemoteSelection("", "", setServerUrl, setAuthToken);
-          settings.needsAuth = false;
-          settings.load();
-        }}
+        onclick={handleGlobalDisconnect}
       >
         {m.app_auth_disconnect_reset()}
       </button>
@@ -1175,6 +1191,12 @@
 
   .auth-card-btn:hover:not(:disabled) {
     opacity: 0.9;
+  }
+
+  .auth-card-error {
+    margin: 0;
+    color: var(--accent-red);
+    font-size: 12px;
   }
 
   .auth-card-disconnect {

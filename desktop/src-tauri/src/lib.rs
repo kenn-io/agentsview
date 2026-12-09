@@ -94,45 +94,6 @@ const STATUS_PROBE_FAILURE_NOTICE_AFTER: u32 = 10;
 const STATUS_PROBE_FAILURE_FAIL_AFTER: u32 = 30;
 const LOGIN_SHELL_ENV_TIMEOUT: Duration = Duration::from_secs(3);
 const REMOTE_SETTINGS_FILE_NAME: &str = "remote-settings.json";
-// At document start, localStorage does not exist yet. This script selects the
-// desktop copy first for the page's own origin; an empty desktop copy
-// preserves the current page's value and asks Rust to migrate it once.
-const REMOTE_SELECTION_RESTORE_SCRIPT: &str = r#"
-(() => {
-  try {
-    const selection = window.__AGENTSVIEW_REMOTE_SELECTION__;
-    if (!selection) return;
-    const urlKey = "agentsview-server-url";
-    const tokenKey = (url) => "agentsview-auth-token::" + url;
-    const current = localStorage.getItem(urlKey) || "";
-    if (!selection.serverUrl && current) {
-      window.__AGENTSVIEW_REMOTE_SELECTION_TO_PERSIST__ = {
-        serverUrl: current,
-        token: localStorage.getItem(tokenKey(current)) || "",
-      };
-      return;
-    }
-    if (!selection.serverUrl) return;
-    localStorage.setItem(urlKey, selection.serverUrl);
-    const key = tokenKey(selection.serverUrl);
-    if (selection.token) localStorage.setItem(key, selection.token);
-    else localStorage.removeItem(key);
-  } catch (_) {}
-})();
-"#;
-
-const REMOTE_SELECTION_PERSIST_SCRIPT: &str = r#"
-(() => {
-  const selection = window.__AGENTSVIEW_REMOTE_SELECTION_TO_PERSIST__;
-  if (!selection) return;
-  delete window.__AGENTSVIEW_REMOTE_SELECTION_TO_PERSIST__;
-  if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
-    void window.__TAURI_INTERNALS__.invoke("persist_remote_selection", {
-      selection,
-    });
-  }
-})();
-"#;
 
 static LOGIN_SHELL_ENV: OnceLock<Vec<(OsString, OsString)>> = OnceLock::new();
 // Stopping the detached daemon before an update install must outlast
@@ -240,13 +201,6 @@ struct SidecarProcess {
 
 struct DeepLinkState {
     dispatch: Mutex<DeepLinkDispatch>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct RemoteSelection {
-    server_url: String,
-    token: String,
 }
 
 // Routes stay Deferred until the next backend redirect so a deep
@@ -435,6 +389,7 @@ pub fn run() {
             claude_auth_fetch,
             claude_auth_close,
             claude_auth_fetch_result,
+            read_remote_selection,
             persist_remote_selection
         ]);
 
@@ -696,78 +651,111 @@ fn take_pending_deep_link_route(handle: &AppHandle) -> Option<String> {
 #[cfg(test)]
 mod remote_selection_tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
-    #[test]
-    fn restore_script_embeds_selection_as_json_and_writes_both_origin_keys() {
-        let selection = RemoteSelection {
-            server_url: "https://remote.example.test/archive".to_string(),
-            token: "quoted token \"with quotes\"".to_string(),
-        };
-        let script = remote_selection_initialization_script(Some(&selection));
-
-        assert!(script.contains(r#""serverUrl":"https://remote.example.test/archive""#));
-        assert!(script.contains(r#""token":"quoted token \"with quotes\"""#));
-        assert!(script.contains("if (typeof localStorage === 'undefined')"));
-        assert!(script.contains("localStorage.setItem(urlKey, selection.serverUrl)"));
-        assert!(script.contains("localStorage.setItem(key, selection.token)"));
+    fn selection(server_url: &str, token: &str) -> RemoteSelection {
+        RemoteSelection {
+            server_url: server_url.to_string(),
+            token: token.to_string(),
+        }
     }
 
     #[test]
-    fn empty_desktop_selection_preserves_current_origin_for_one_time_migration() {
-        let script = remote_selection_initialization_script(None);
-
-        assert!(script.contains("value: null"));
-        assert!(script.contains("window.__AGENTSVIEW_REMOTE_SELECTION_TO_PERSIST__ ="));
-        assert!(script.contains("localStorage.getItem(tokenKey(current)) || \"\""));
-    }
-
-    #[test]
-    fn remote_selection_round_trips_through_a_private_atomic_file() {
+    fn missing_file_means_no_recorded_choice() {
         let config = tempfile::tempdir().expect("config dir");
-        let selection = RemoteSelection {
-            server_url: "https://remote.example.test".to_string(),
-            token: "desktop-token".to_string(),
-        };
 
-        save_remote_selection(config.path(), &selection).expect("save selection");
-        assert_eq!(load_remote_selection(Some(config.path())), Some(selection));
-        assert_eq!(
-            fs::metadata(config.path())
-                .expect("directory metadata")
-                .permissions()
-                .mode()
-                & 0o777,
-            0o700
-        );
-        let path = remote_settings_path(Some(config.path())).expect("settings path");
-        assert_eq!(
-            fs::metadata(path).expect("metadata").permissions().mode() & 0o777,
-            0o600
+        assert_eq!(load_remote_selection(config.path()).expect("load"), None);
+    }
+
+    #[test]
+    fn remote_choice_round_trips_with_exact_token() {
+        let config = tempfile::tempdir().expect("config dir");
+        let remote = selection(
+            "https://remote.example.test/archive",
+            "token \"quoted\" \\ </script>",
         );
 
-        remove_remote_selection(config.path()).expect("remove selection");
-        assert_eq!(load_remote_selection(Some(config.path())), None);
+        save_remote_selection(config.path(), &remote).expect("save");
+
+        assert_eq!(
+            load_remote_selection(config.path()).expect("load"),
+            Some(remote)
+        );
     }
 
     #[test]
-    fn replacing_and_invalidating_a_selection_updates_the_same_desktop_file() {
+    fn local_choice_is_recorded_and_drops_the_token() {
         let config = tempfile::tempdir().expect("config dir");
-        let old = RemoteSelection {
-            server_url: "https://old.example.test".to_string(),
-            token: "old-token".to_string(),
-        };
-        let current = RemoteSelection {
-            server_url: "https://current.example.test".to_string(),
-            token: "current-token".to_string(),
-        };
-        save_remote_selection(config.path(), &old).expect("save old selection");
-        save_remote_selection(config.path(), &current).expect("save current selection");
+        save_remote_selection(
+            config.path(),
+            &selection("https://remote.example.test", "old"),
+        )
+        .expect("save remote");
 
-        assert_eq!(load_remote_selection(Some(config.path())), Some(current));
-        let path = remote_settings_path(Some(config.path())).expect("settings path");
-        fs::write(&path, "not json").expect("corrupt selection");
-        assert_eq!(load_remote_selection(Some(config.path())), None);
+        save_remote_selection(config.path(), &selection("  ", "stale-token")).expect("save local");
+
+        assert_eq!(
+            load_remote_selection(config.path()).expect("load"),
+            Some(selection("", ""))
+        );
+    }
+
+    #[test]
+    fn replacing_a_choice_keeps_only_the_latest() {
+        let config = tempfile::tempdir().expect("config dir");
+        save_remote_selection(config.path(), &selection("https://old.example.test", "old"))
+            .expect("save old");
+        save_remote_selection(config.path(), &selection("https://new.example.test", "new"))
+            .expect("save new");
+
+        assert_eq!(
+            load_remote_selection(config.path()).expect("load"),
+            Some(selection("https://new.example.test", "new"))
+        );
+        let leftovers: Vec<_> = fs::read_dir(config.path())
+            .expect("read dir")
+            .map(|entry| entry.expect("entry").file_name())
+            .collect();
+        assert_eq!(
+            leftovers,
+            vec![std::ffi::OsString::from(REMOTE_SETTINGS_FILE_NAME)]
+        );
+    }
+
+    #[test]
+    fn unreadable_file_is_an_error_not_an_unset_choice() {
+        let config = tempfile::tempdir().expect("config dir");
+        fs::write(remote_settings_path(config.path()), "not json").expect("corrupt file");
+
+        let err = load_remote_selection(config.path()).expect_err("corrupt file must fail");
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn save_creates_a_missing_config_directory() {
+        let root = tempfile::tempdir().expect("root");
+        let config = root.path().join("nested").join("config");
+
+        save_remote_selection(&config, &selection("https://remote.example.test", "t"))
+            .expect("save");
+
+        assert_eq!(
+            load_remote_selection(&config).expect("load"),
+            Some(selection("https://remote.example.test", "t"))
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn settings_file_and_directory_are_owner_only() {
+        let root = tempfile::tempdir().expect("root");
+        let config = root.path().join("config");
+
+        save_remote_selection(&config, &selection("https://remote.example.test", "t"))
+            .expect("save");
+
+        let mode = |path: &Path| fs::metadata(path).expect("metadata").permissions().mode() & 0o777;
+        assert_eq!(mode(&config), 0o700);
+        assert_eq!(mode(&remote_settings_path(&config)), 0o600);
     }
 }
 
@@ -1188,19 +1176,7 @@ fn combined_preflight_output(stdout: &str, stderr: &str) -> Option<String> {
 }
 
 fn init_navigation_guard_plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
-    navigation_guard_plugin(load_remote_selection)
-}
-
-fn navigation_guard_plugin<R, F>(load_selection: F) -> tauri::plugin::TauriPlugin<R>
-where
-    R: tauri::Runtime,
-    F: Fn(Option<&Path>) -> Option<RemoteSelection> + Send + Sync + 'static,
-{
-    let load_selection = Arc::new(load_selection);
     PluginBuilder::new("navigation-guard")
-        .on_page_load(move |webview, payload| {
-            handle_remote_selection_page_load(load_selection.clone(), webview, payload);
-        })
         .on_navigation(|webview, url| {
             if webview.label() == CLAUDE_AUTH_WINDOW_LABEL {
                 return url.scheme() == "https";
@@ -1231,83 +1207,70 @@ where
         .build()
 }
 
-fn handle_remote_selection_page_load<R, F>(
-    load_selection: Arc<F>,
-    webview: &tauri::Webview<R>,
-    payload: &tauri::webview::PageLoadPayload<'_>,
-) where
-    R: tauri::Runtime,
-    F: Fn(Option<&Path>) -> Option<RemoteSelection> + ?Sized,
-{
-    if webview.label() == CLAUDE_AUTH_WINDOW_LABEL
-        || !matches!(payload.url().scheme(), "http" | "https" | "tauri")
-    {
-        return;
-    }
-    let script = match payload.event() {
-        tauri::webview::PageLoadEvent::Started => {
-            let selection =
-                load_selection(webview.app_handle().path().app_config_dir().ok().as_deref());
-            remote_selection_initialization_script(selection.as_ref())
-        }
-        tauri::webview::PageLoadEvent::Finished => REMOTE_SELECTION_PERSIST_SCRIPT.to_string(),
+/// The desktop's remote-server choice, stored outside the WebView origin so a
+/// new backend port cannot drop it. An empty `server_url` records that the
+/// user chose the local backend; a missing file means no choice was recorded
+/// yet, which lets the web app migrate a choice saved by an earlier version.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RemoteSelection {
+    server_url: String,
+    token: String,
+}
+
+fn remote_settings_path(config_dir: &Path) -> PathBuf {
+    config_dir.join(REMOTE_SETTINGS_FILE_NAME)
+}
+
+/// Reads the recorded choice. `Ok(None)` means nothing is recorded yet; a
+/// file that cannot be parsed is reported as an error so the web app keeps
+/// what it has instead of treating the choice as unset.
+fn load_remote_selection(config_dir: &Path) -> io::Result<Option<RemoteSelection>> {
+    let content = match fs::read_to_string(remote_settings_path(config_dir)) {
+        Ok(content) => content,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(err),
     };
-    if let Err(err) = webview.eval(script) {
-        eprintln!("[agentsview] failed to update the desktop remote selection: {err}");
-    }
-}
-
-fn remote_selection_initialization_script(selection: Option<&RemoteSelection>) -> String {
-    let selection_json = selection
-        .map(remote_selection_json)
-        .unwrap_or_else(|| "null".to_string());
-    let setter = format!(
-        "Object.defineProperty(window, '__AGENTSVIEW_REMOTE_SELECTION__', {{ value: {selection_json}, configurable: true }});"
-    );
-    let restore = format!("{setter}\n{REMOTE_SELECTION_RESTORE_SCRIPT}");
-    format!("if (typeof localStorage === 'undefined') {{\n{setter}\n}} else {{\n{restore}\n}}")
-}
-
-fn remote_selection_json(selection: &RemoteSelection) -> String {
-    serde_json::to_string(selection).unwrap_or_else(|_| "null".to_string())
-}
-
-fn remote_settings_path(config_dir: Option<&Path>) -> Option<PathBuf> {
-    config_dir.map(|dir| dir.join(REMOTE_SETTINGS_FILE_NAME))
-}
-
-fn load_remote_selection(config_dir: Option<&Path>) -> Option<RemoteSelection> {
-    let path = remote_settings_path(config_dir)?;
-    let content = fs::read_to_string(path).ok()?;
-    let selection: RemoteSelection = serde_json::from_str(&content).ok()?;
-    (!selection.server_url.trim().is_empty()).then_some(selection)
-}
-
-fn save_remote_selection(config_dir: &Path, selection: &RemoteSelection) -> io::Result<()> {
+    let mut selection: RemoteSelection = serde_json::from_str(&content)
+        .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
     if selection.server_url.trim().is_empty() {
-        return remove_remote_selection(config_dir);
+        selection.server_url.clear();
+        selection.token.clear();
+    }
+    Ok(Some(selection))
+}
+
+/// Records the choice atomically with owner-only permissions. Disconnecting
+/// writes an empty `server_url` rather than deleting the file, so a WebView
+/// origin that still remembers an older remote server cannot bring it back.
+fn save_remote_selection(config_dir: &Path, selection: &RemoteSelection) -> io::Result<()> {
+    let mut selection = selection.clone();
+    if selection.server_url.trim().is_empty() {
+        selection.server_url.clear();
+        selection.token.clear();
     }
     fs::create_dir_all(config_dir)?;
     set_private_directory_permissions(config_dir)?;
-    let content = serde_json::to_vec(selection).map_err(io::Error::other)?;
+    let content = serde_json::to_vec(&selection).map_err(io::Error::other)?;
     let mut temp = tempfile::NamedTempFile::new_in(config_dir)?;
+    set_private_file_permissions(temp.as_file())?;
     temp.as_file_mut().write_all(&content)?;
     temp.as_file_mut().sync_all()?;
-    set_private_file_permissions(temp.as_file())?;
-    temp.persist(remote_settings_path(Some(config_dir)).expect("remote settings path"))
+    temp.persist(remote_settings_path(config_dir))
         .map_err(|err| err.error)?;
     Ok(())
 }
 
-fn remove_remote_selection(config_dir: &Path) -> io::Result<()> {
-    if let Some(path) = remote_settings_path(Some(config_dir)) {
-        match fs::remove_file(path) {
-            Ok(()) => {}
-            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
-            Err(err) => return Err(err),
-        }
-    }
-    Ok(())
+fn remote_settings_dir(handle: &AppHandle) -> Result<PathBuf, String> {
+    handle
+        .path()
+        .app_config_dir()
+        .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+async fn read_remote_selection(handle: AppHandle) -> Result<Option<RemoteSelection>, String> {
+    load_remote_selection(&remote_settings_dir(&handle)?).map_err(|err| err.to_string())
 }
 
 #[tauri::command]
@@ -1315,11 +1278,7 @@ async fn persist_remote_selection(
     handle: AppHandle,
     selection: RemoteSelection,
 ) -> Result<(), String> {
-    let config_dir = handle
-        .path()
-        .app_config_dir()
-        .map_err(|err| err.to_string())?;
-    save_remote_selection(&config_dir, &selection).map_err(|err| err.to_string())
+    save_remote_selection(&remote_settings_dir(&handle)?, &selection).map_err(|err| err.to_string())
 }
 
 fn is_allowed_navigation_url(url: &Url, backend_port: Option<u16>) -> bool {
