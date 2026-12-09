@@ -5333,3 +5333,67 @@ func TestCopySessionMetadataFromPresentToMissingAndMainCheckoutDescendantRecover
 		assert.Equal(t, export.ProjectResolutionResolved, snaps["sub-s1"].RemoteResolution)
 	})
 }
+
+func TestReassigningInheritedSessionPreservesLegacyDirectAggregateEvidence(t *testing.T) {
+	ctx := t.Context()
+	d := testDB(t)
+	now := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
+
+	sharedRoot := "/home/user/.roborev/ci-worktrees/my_app/roborev-ci-3-1"
+	remote := "https://example.com/org/my-app.git"
+	// Independent legacy direct aggregate-only observation (no backing session
+	// snapshot) provides my_app's sole supporting remote evidence.
+	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{
+		Project:              "my_app",
+		Machine:              "local",
+		RootPath:             sharedRoot,
+		RepositoryPath:       "/workspace/my-app",
+		WorktreeRelationship: export.WorktreeLinked,
+		GitRemote:            remote,
+		GitRemoteName:        "origin",
+		RemoteResolution:     export.ProjectResolutionResolved,
+		ObservedAt:           now,
+	}))
+	// Deleted worktree wt-1 on the exact same root borrows the remote, and wt-2
+	// on another root borrows the remote from the legacy direct aggregate too.
+	require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, Session{
+		ID: "wt-1", Project: "my_app", Machine: "local", Agent: "claude", Cwd: sharedRoot,
+	}, export.ProjectIdentityObservation{
+		SessionID: "wt-1", Project: "my_app", Machine: "local",
+		RootPath: sharedRoot, RemoteResolution: export.ProjectResolutionUnknown,
+		CheckoutMissing: true, ObservedAt: now.Add(time.Second),
+	}, "my_app"))
+	require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, Session{
+		ID: "wt-2", Project: "my_app", Machine: "local", Agent: "claude",
+		Cwd: "/home/user/.roborev/ci-worktrees/my_app/roborev-ci-3-2",
+	}, export.ProjectIdentityObservation{
+		SessionID: "wt-2", Project: "my_app", Machine: "local",
+		RootPath:         "/home/user/.roborev/ci-worktrees/my_app/roborev-ci-3-2",
+		RemoteResolution: export.ProjectResolutionUnknown,
+		CheckoutMissing:  true, ObservedAt: now.Add(2 * time.Second),
+	}, "my_app"))
+
+	snaps, err := d.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"wt-1", "wt-2"})
+	require.NoError(t, err)
+	require.Equal(t, "example.com/org/my-app", snaps["wt-1"].NormalizedRemote)
+	require.Equal(t, "example.com/org/my-app", snaps["wt-2"].NormalizedRemote)
+
+	// Reassigning wt-1 to another project must preserve my_app's independent
+	// direct legacy aggregate so wt-2 remains resolved.
+	_, err = d.AssignSessionProject(ctx, "wt-1", "other_app")
+	require.NoError(t, err)
+
+	var directCount int
+	require.NoError(t, d.getReader().QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM project_identity_observations
+		WHERE project = 'my_app' AND machine = 'local'
+		  AND root_path = ? AND git_remote = ? AND remote_inherited = 0`,
+		sharedRoot, remote,
+	).Scan(&directCount))
+	assert.Equal(t, 1, directCount, "independent direct legacy aggregate must survive inherited session move")
+
+	snaps, err = d.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"wt-1", "wt-2"})
+	require.NoError(t, err)
+	assert.Empty(t, snaps["wt-1"].NormalizedRemote)
+	assert.Equal(t, "example.com/org/my-app", snaps["wt-2"].NormalizedRemote)
+}

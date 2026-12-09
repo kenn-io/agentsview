@@ -2226,16 +2226,36 @@ func reconcileSessionProjectIdentityAggregatesTx(
 	projects []string,
 ) error {
 	var machine, rootPath, gitRemote string
+	var remoteInherited int
 	err := tx.QueryRowContext(ctx, `
-		SELECT machine, root_path, git_remote
+		SELECT machine, root_path, git_remote, remote_inherited
 		FROM session_project_identity_snapshots
 		WHERE session_id = ?`, sessionID,
-	).Scan(&machine, &rootPath, &gitRemote)
+	).Scan(&machine, &rootPath, &gitRemote, &remoteInherited)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("reading session project identity key: %w", err)
+	}
+	if remoteInherited != 0 {
+		seen := make(map[string]struct{}, len(projects))
+		for _, project := range projects {
+			project = strings.TrimSpace(project)
+			if project == "" {
+				continue
+			}
+			if _, ok := seen[project]; ok {
+				continue
+			}
+			seen[project] = struct{}{}
+			if err := reconcileInheritedAggregateKeyExec(
+				ctx, tx, machine, rootPath, gitRemote, project,
+			); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 	return reconcileProjectIdentityAggregateKeyExec(
 		ctx, tx, machine, rootPath, gitRemote, projects,
