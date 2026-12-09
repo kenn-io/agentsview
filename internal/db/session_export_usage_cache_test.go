@@ -1318,3 +1318,33 @@ func TestSessionExportUsageCacheSurvivesWritesDuringOpen(t *testing.T) {
 		})
 	}
 }
+
+// A window matching a small share of the cached sessions cancels the
+// whole-zone preload and reads the same pinned cache in chunks.
+func TestSessionExportSmallWindowCancelsWholeZoneLoad(t *testing.T) {
+	ctx := t.Context()
+	d, path := seedRichUsageCacheExportArchive(t)
+	opts := SessionExportOptions{
+		Filter: SessionFilter{ActiveSince: "2026-05-01T13:00:00Z", IncludeChildren: true},
+		Limit:  50,
+	}
+	roCold, err := OpenReadOnly(ctx, path)
+	require.NoError(t, err)
+	want, err := roCold.ExportAllSessionSummaries(ctx, opts)
+	require.NoError(t, err)
+	require.NoError(t, roCold.Close())
+	require.NotEmpty(t, want[0].Rows)
+
+	warmSessionExportUsageCache(t, d)
+	saved := sessionExportChunkedUsageCost
+	sessionExportChunkedUsageCost = 0
+	t.Cleanup(func() { sessionExportChunkedUsageCost = saved })
+
+	ro, err := OpenReadOnly(ctx, path)
+	require.NoError(t, err)
+	defer func() { _ = ro.Close() }()
+	got, err := ro.ExportAllSessionSummaries(ctx, opts)
+	require.NoError(t, err)
+	assertSessionExportPagesEqual(t, want, got,
+		"cancelling the whole-zone preload must not change exported usage")
+}

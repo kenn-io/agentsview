@@ -36,6 +36,11 @@ const (
 // loads the whole usage-cache rollup zone instead of per-session chunks.
 const sessionExportBulkUsageMinRows = 4000
 
+// sessionExportChunkedUsageCost is roughly how many cached sessions the
+// whole-zone rollup load reads in the time a chunked load reads one session.
+// Tests lower it to reach the chunked path on small fixtures.
+var sessionExportChunkedUsageCost = 4
+
 const (
 	sessionExportActivityTable = "_export_activity_sort"
 	sessionExportActivityIndex = "_export_activity_sort_order"
@@ -602,10 +607,12 @@ func (db *DB) exportAllSessionSummariesBulk(
 		}}, nil
 	}
 
-	if bulkDone != nil && hasTimeFilter && len(rows) <= sessionExportBulkUsageMinRows {
-		// The window matched few sessions: loading their rollups in chunks
-		// beats waiting for the whole zone. An interrupted cache query only
-		// fails its own statement, so the pinned cache snapshot stays usable.
+	if bulkDone != nil && hasTimeFilter && len(rows) <= sessionExportBulkUsageMinRows &&
+		len(rows)*sessionExportChunkedUsageCost < txCache.usageCache.zoneSessions {
+		// The window matched a small share of the cached sessions: loading
+		// their rollups in chunks beats waiting for the whole zone. An
+		// interrupted cache query only fails its own statement, so the
+		// pinned cache snapshot stays usable.
 		cancelBulk()
 		<-bulkDone
 		bulkDone, bulkData = nil, nil

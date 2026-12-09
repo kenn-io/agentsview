@@ -31,6 +31,7 @@ type sessionExportUsageCache struct {
 	releaseInMemory   func()
 	zoneID            int64
 	hasAnyExceptions  bool
+	zoneSessions      int // installs in the rollup zone, one per cached session
 	dirty             map[string]bool
 	pricingIdentities *usagePricingIdentities
 }
@@ -282,6 +283,13 @@ func (db *DB) openSessionExportUsageCache(
 		failCleanup()
 		return nil
 	}
+	var zoneSessions int
+	if err := cacheTx.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM usage_rollup_installs WHERE timezone_id = ?`, zoneID,
+	).Scan(&zoneSessions); err != nil {
+		failCleanup()
+		return nil
+	}
 
 	resolver := export.NewPricingResolverWithDigest(pricingRows, pricingDigest)
 	return &sessionExportUsageCache{
@@ -291,6 +299,7 @@ func (db *DB) openSessionExportUsageCache(
 		releaseInMemory:   pin.releaseInMemory,
 		zoneID:            zoneID,
 		hasAnyExceptions:  hasAnyExceptions,
+		zoneSessions:      zoneSessions,
 		dirty:             dirty,
 		pricingIdentities: newUsagePricingIdentities(resolver),
 	}
@@ -909,8 +918,8 @@ func (c *sessionExportUsageCache) loadBulkUsageCache(
 func (c *sessionExportUsageCache) loadRollupCache(
 	ctx context.Context, sessionIDs []string,
 ) (*sessionExportBulkUsageCache, error) {
-	instCap := 32768
-	rollupCap := 65536
+	instCap := c.zoneSessions
+	rollupCap := c.zoneSessions * 2
 	if sessionIDs != nil {
 		instCap = len(sessionIDs)
 		rollupCap = len(sessionIDs) * 2
