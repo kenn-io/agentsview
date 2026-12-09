@@ -144,8 +144,8 @@ reporting, so an empty `models` list there means unknown. Connection
 instructions use the `pr` filter before `search_content` finds references in
 tool results.
 
-With Docbank and every optional tool enabled, the full tool list is about 97 KB.
-`TestNewServer_CatalogFitsBudget` fails if it grows past 98 KB.
+With Docbank and every optional tool enabled, the full tool list is about 98 KB.
+`TestNewServer_CatalogFitsBudget` fails if it grows past 98.5 KB.
 
 Call `agentsview_skills` with `{}` to list the bundled guides, or with
 `{"name":"agentsview-finding-history"}` to read the conversation-history
