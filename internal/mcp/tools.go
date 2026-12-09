@@ -353,7 +353,7 @@ type listSessionsIn struct {
 	IncludeAutomated *bool    `json:"include_automated,omitempty" jsonschema:"Include automated runs identified by roborev tags or matching prompt patterns. Default false."`
 	IncludeChildren  *bool    `json:"include_children,omitempty" jsonschema:"Include child sessions."`
 	Labels           []string `json:"labels,omitempty" jsonschema:"Only sessions carrying every one of these exact labels, such as ticket=example."`
-	Model            string   `json:"model,omitempty" jsonschema:"Exact model name, e.g. gpt-6.1-sol."`
+	Model            string   `json:"model,omitempty" jsonschema:"Exact model name, e.g. gpt-6.1-sol. Matches any time in the session; date filters select by session activity."`
 	PR               string   `json:"pr,omitempty" jsonschema:"Only sessions linked to a pull request: owner/repo, owner/repo#123, or github.com::owner/repo#123. Includes URLs in user prompts; a mention does not mean work was done on the PR."`
 	Limit            int      `json:"limit,omitempty" jsonschema:"Max results, default 20, max 100."`
 	Cursor           string   `json:"cursor,omitempty" jsonschema:"Pagination cursor from a previous next_cursor."`

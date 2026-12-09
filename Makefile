@@ -69,7 +69,7 @@ override GOFLAGS += -trimpath
 endif
 export GOFLAGS
 
-.PHONY: build build-release homebrew install install-cjk-fts simple-fts frontend frontend-dev dev check-air air-install desktop-dev desktop-build desktop-macos-app desktop-macos-dmg desktop-windows-installer desktop-linux-appimage desktop-app docs-install docs-build docs-serve docs-check docs-screenshots docs-assets-branch docs-generated-assets-branch docs-vercel-link docs-deploy-staging docs-deploy test test-short test-api-version test-evalingest bench-backends bench-gate bench-gate-config bench-pg-usage test-postgres-tool-search test-postgres test-postgres-ci test-postgres-raw-sync-ci test-postgres-core-ci test-postgres-core-fast-ci test-postgres-core-heavy-ci test-s3 postgres-up postgres-down test-clickhouse test-clickhouse-ci test-session-model-filter-postgres test-session-model-filter-clickhouse clickhouse-up clickhouse-down e2e memory-e2e vet lint lint-ci lint-golangci lint-golangci-ci nilaway nilaway-golangci-build lint-tools tidy clean release release-darwin-arm64 release-darwin-amd64 release-linux-amd64 install-hooks ensure-embed-dir pricing-snapshot sqlite-vec-header dev-snapshot help
+.PHONY: build build-release homebrew install install-cjk-fts simple-fts frontend frontend-dev dev check-air air-install desktop-dev desktop-build desktop-macos-app desktop-macos-dmg desktop-windows-installer desktop-linux-appimage desktop-app docs-install docs-build docs-serve docs-check docs-screenshots docs-assets-branch docs-generated-assets-branch docs-vercel-link docs-deploy-staging docs-deploy test test-short test-api-version test-evalingest bench-backends bench-gate bench-gate-config bench-pg-usage test-postgres-tool-search test-postgres test-postgres-ci test-postgres-raw-sync-ci test-postgres-core-ci test-postgres-core-fast-ci test-postgres-core-heavy-ci test-s3 postgres-up postgres-down test-clickhouse test-clickhouse-ci clickhouse-up clickhouse-down e2e memory-e2e vet lint lint-ci lint-golangci lint-golangci-ci nilaway nilaway-golangci-build lint-tools tidy clean release release-darwin-arm64 release-darwin-amd64 release-linux-amd64 install-hooks ensure-embed-dir pricing-snapshot sqlite-vec-header dev-snapshot help
 
 # Ensure go:embed has at least one file (no-op if frontend is built)
 ensure-embed-dir:
@@ -482,7 +482,7 @@ postgres-up:
 
 # Run opt-in PostgreSQL usage benchmarks against the pinned PG16 service.
 # Indirection keeps make -n from executing the service wrapper.
-.PHONY: bench-pg-usage-run test-postgres-tool-search-run test-postgres-run test-clickhouse-run test-session-model-filter-postgres test-session-model-filter-postgres-run test-session-model-filter-clickhouse test-session-model-filter-clickhouse-run
+.PHONY: bench-pg-usage-run test-postgres-tool-search-run test-postgres-run test-clickhouse-run
 TEST_SERVICE_MAKE = $(MAKE)
 bench-pg-usage: pricing-snapshot
 	./scripts/test-lease.sh ./scripts/test-service-compose.sh postgres 5432 $(TEST_SERVICE_MAKE) bench-pg-usage-run
@@ -497,13 +497,6 @@ test-postgres-tool-search: pricing-snapshot
 test-postgres-tool-search-run: ensure-embed-dir
 	CGO_ENABLED=1 go test -tags "fts5,pgtest" ./internal/postgres -run '^($(POSTGRES_TOOL_SEARCH_TESTS))$$' -count=1 -timeout=10m
 	CGO_ENABLED=1 go test -tags "fts5,pgtest" ./cmd/agentsview -run '^TestPGToolSearchIndexCommand$$' -count=1 -timeout=10m
-
-# Run only the session model filter PostgreSQL test (starts postgres automatically)
-test-session-model-filter-postgres: pricing-snapshot
-	./scripts/test-lease.sh ./scripts/test-service-compose.sh postgres 5432 $(TEST_SERVICE_MAKE) test-session-model-filter-postgres-run
-
-test-session-model-filter-postgres-run: ensure-embed-dir
-	CGO_ENABLED=1 go test -tags "fts5,pgtest" ./internal/postgres -run '^TestListSessionsModelFilterAndModels$$' -count=1 -timeout=5m
 
 # Stop test PostgreSQL container
 postgres-down:
@@ -562,13 +555,6 @@ test-clickhouse: pricing-snapshot
 test-clickhouse-run: ensure-embed-dir
 	CGO_ENABLED=1 go test -tags "fts5,chtest" -v ./internal/clickhouse/... ./internal/activity/... -count=1 -timeout=20m
 	CGO_ENABLED=1 go test -tags "fts5,chtest" -v ./internal/service -run '^TestPlanUsageCountsParity$$' -count=1
-
-# Run only the session model filter ClickHouse tests (starts clickhouse automatically)
-test-session-model-filter-clickhouse: pricing-snapshot
-	./scripts/test-lease.sh ./scripts/test-service-compose.sh clickhouse 9000 $(TEST_SERVICE_MAKE) test-session-model-filter-clickhouse-run
-
-test-session-model-filter-clickhouse-run: ensure-embed-dir
-	CGO_ENABLED=1 go test -tags "fts5,chtest" ./internal/clickhouse -run '^TestSessionModelFilterFlatLabelMatchesUsageEvent$$' -count=1 -timeout=5m
 
 # The usage lane moves these reporting tests to the other integration job.
 # The rest lane runs every test outside these prefixes.

@@ -133,7 +133,7 @@ export type GetApiV1SessionsParams = {
    */
   descending?: boolean;
   /**
-   * Keep sessions with a message or usage event recorded under this exact model name
+   * Keep sessions with a message or usage event recorded under this exact model name at any time in the session; date filters select sessions by activity, not by when the model was used
    */
   model?: string;
   /**

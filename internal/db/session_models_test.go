@@ -156,39 +156,30 @@ func TestSessionModelsRequireEvidenceOfUse(t *testing.T) {
 // A message names a session model exactly when usage accounting counts it,
 // apart from placeholder models.
 func TestSessionModelsMatchUsageFactEligibility(t *testing.T) {
-	d := testDB(t)
-	insertSession(t, d, "s", "p")
-	type row struct {
-		role, usage, model string
-	}
-	var rows []row
 	for _, role := range []string{"user", "assistant"} {
 		for _, usage := range []string{"", `{"input_tokens":1}`} {
 			for _, model := range []string{"", SyntheticModel, "m"} {
-				rows = append(rows, row{role, usage, model})
+				t.Run(role+"/"+usage+"/"+model, func(t *testing.T) {
+					d := testDB(t)
+					insertSession(t, d, "s", "p")
+					m := asstMsg("s", 0, "x")
+					m.Role = role
+					m.TokenUsage = []byte(usage)
+					m.Model = model
+					insertMessages(t, d, m)
+					_, eligible := usagefacts.FromMessage(usagefacts.MessageInput{
+						Role: role, TokenUsage: usage, Model: model, Ordinal: 0,
+					})
+					page, err := d.ListSessions(t.Context(), SessionFilter{})
+					require.NoError(t, err)
+					require.Len(t, page.Sessions, 1)
+					if eligible && model == "m" {
+						require.Equal(t, []string{"m"}, page.Sessions[0].Models)
+					} else {
+						require.Empty(t, page.Sessions[0].Models)
+					}
+				})
 			}
 		}
-	}
-	wantModel := false
-	for i, r := range rows {
-		m := asstMsg("s", i, "x")
-		m.Role = r.role
-		m.TokenUsage = []byte(r.usage)
-		m.Model = r.model
-		insertMessages(t, d, m)
-		// Only model "m" can appear in the list, so compare the rows using it.
-		if _, ok := usagefacts.FromMessage(usagefacts.MessageInput{
-			Role: r.role, TokenUsage: r.usage, Model: r.model, Ordinal: i,
-		}); ok && r.model == "m" {
-			wantModel = true
-		}
-	}
-	page, err := d.ListSessions(t.Context(), SessionFilter{})
-	require.NoError(t, err)
-	require.Len(t, page.Sessions, 1)
-	if wantModel {
-		require.Equal(t, []string{"m"}, page.Sessions[0].Models)
-	} else {
-		require.Empty(t, page.Sessions[0].Models)
 	}
 }
