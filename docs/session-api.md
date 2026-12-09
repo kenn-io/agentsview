@@ -555,7 +555,9 @@ sessions and read-only remote serving cannot launch local programs.
 
 Pass `opener_id` with an ID from `GET /api/v1/openers` to launch a specific
 installed terminal or opener, such as `claude-desktop`. Omit `opener_id` to
-use the default terminal configured in [Settings](/docs/usage/#settings). On
+use the default terminal configured in [Settings](/docs/usage/#settings); on
+Windows, Auto opens a PowerShell window in the session folder, including for
+message-point forks. On
 macOS, `opener_id: "rex"` focuses an existing
 [Rex](https://www.superlogical.com/rex) pane running the session when Rex has a
 resume record for it, or starts the resume command in a new Rex tab;
