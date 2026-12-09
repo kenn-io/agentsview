@@ -13,6 +13,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/rawcheckpoint"
+	"go.kenn.io/agentsview/internal/rawwatch"
 	"go.kenn.io/kit/atomicfile"
 )
 
@@ -137,5 +139,45 @@ func TestDaemonPersistencePublishedWriteFailureKeepsDaemonRunning(t *testing.T) 
 		time.Sleep(5 * time.Second)
 		synctest.Wait()
 		assert.False(t, stopped, "the visible persistent lifetime must match live shutdown behavior")
+	})
+}
+
+func TestDaemonRawSyncStatusRoute(t *testing.T) {
+	t.Run("disabled by default when no board configured", func(t *testing.T) {
+		s := New(config.Config{Host: "127.0.0.1"}, nil, nil)
+		res := serveJSON(t, s.Handler(), http.MethodGet, "/api/v1/daemon/raw-sync", nil)
+		require.Equal(t, http.StatusOK, res.Code, res.Body.String())
+		var got rawwatch.UploadStatus
+		require.NoError(t, json.Unmarshal(res.Body.Bytes(), &got))
+		assert.False(t, got.Enabled)
+		assert.Equal(t, rawwatch.StateDisabled, got.State)
+	})
+
+	t.Run("returns live snapshot from status board", func(t *testing.T) {
+		now := time.Date(2026, 12, 6, 18, 0, 0, 0, time.UTC)
+		oldPending := now.Add(-8 * time.Hour)
+		board := rawwatch.NewStatusBoardWithClock(true, func() time.Time { return now })
+		board.SetState(rawwatch.StateRunning, "")
+		board.UpdateCheckpoint(rawcheckpoint.ClientStatus{
+			DeviceID:                "laptop-1",
+			LastCaptureAt:           &now,
+			OldestPendingCapturedAt: &oldPending,
+			PendingGenerations:      5,
+			Outbox:                  rawcheckpoint.OutboxUsage{UsedBytes: 2048, LimitBytes: 1 << 20},
+		})
+		board.RecordError("HTTP 503 (internal_error)")
+
+		s := New(config.Config{Host: "127.0.0.1"}, nil, nil, WithRawCaptureStatus(board))
+		res := serveJSON(t, s.Handler(), http.MethodGet, "/api/v1/daemon/raw-sync", nil)
+		require.Equal(t, http.StatusOK, res.Code, res.Body.String())
+		var got rawwatch.UploadStatus
+		require.NoError(t, json.Unmarshal(res.Body.Bytes(), &got))
+		assert.True(t, got.Enabled)
+		assert.Equal(t, rawwatch.StateStalled, got.State)
+		assert.True(t, got.Stalled)
+		assert.Equal(t, 8, got.StalledHours)
+		assert.Equal(t, "laptop-1", got.DeviceID)
+		assert.Equal(t, 5, got.PendingGenerations)
+		assert.Equal(t, "HTTP 503 (internal_error)", got.LastError)
 	})
 }

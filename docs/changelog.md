@@ -19,6 +19,15 @@ The latest release is
 
 **New features**
 
+- The writable `agentsview` daemon can now run hosted raw capture and upload
+  when `[raw_sync] upload = true`, `server`, `device_id`, and a `0600`
+  `credential_file` are configured in `config.toml`, removing the need for a
+  separate background job or credentials in service files. Uploader health
+  (last capture, last accepted upload, outbox use, last error reason, and a
+  6-hour stall warning) appears in `agentsview daemon status`,
+  `agentsview serve status`, and `GET /api/v1/daemon/raw-sync`, and upload
+  retry logs now include the HTTP status or safe error code. See
+  [Laptop raw watch daemon](/docs/hosted-raw-sync/#laptop-raw-watch-daemon).
 - The watcher log now reports why discovery was needed, including
   backend event loss, fallback startup, native recovery and capacity limits.
   The causes stay visible when no pending overflow occurred and across

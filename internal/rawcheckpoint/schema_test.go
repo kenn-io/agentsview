@@ -15,12 +15,14 @@ import (
 	"go.kenn.io/agentsview/internal/rawsync"
 )
 
-// downgradeToVersionNine strips what version 10 added so the next Open
-// replays that migration against otherwise current state.
+// downgradeToVersionNine strips what versions 10 and 11 added so the next Open
+// replays those migrations against otherwise current state.
 func downgradeToVersionNine(t *testing.T, store *Store) {
 	t.Helper()
 	for _, statement := range []string{
 		`DROP INDEX raw_source_base_objects_object_idx`,
+		`ALTER TABLE raw_sources DROP COLUMN last_captured_at`,
+		`ALTER TABLE raw_sources DROP COLUMN head_acknowledged_at`,
 		`PRAGMA user_version = 9`,
 	} {
 		_, err := store.db.ExecContext(t.Context(), statement)
@@ -284,6 +286,10 @@ func TestVersionNineUpgradePreservesTransportState(t *testing.T) {
 	}
 	acknowledgeNextTestGeneration(t, store, receipt)
 	queued := commitTestGeneration(t, store, 2, root, "source-queued", "", pending)
+	_, err = store.db.ExecContext(t.Context(), `UPDATE raw_sources SET
+		last_captured_at = CASE WHEN latest_capture_id != '' THEN updated_at ELSE '' END,
+		head_acknowledged_at = CASE WHEN head_receipt != '' AND (latest_capture_id = '' OR latest_capture_id = head_capture_id) THEN updated_at ELSE '' END`)
+	require.NoError(t, err)
 	before := checkpointRows(t, store.db)
 	require.NotEmpty(t, before["raw_source_base_objects"])
 	require.NotEmpty(t, before["outbox_entry_objects"])

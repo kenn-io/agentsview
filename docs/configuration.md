@@ -3043,8 +3043,21 @@ and search modes.
 
 ## Hosted raw capture mode
 
-After verifying raw uploads and hosted server reads, set `hosted = true` in
-`[raw_sync]` to stop local derivation. The `AGENTSVIEW_RAW_SYNC_HOSTED`
-environment variable overrides the setting. See
-[Hosted raw sync](hosted-raw-sync.md) for the read-only behavior, blocked
-commands, and recovery steps.
+Set `[raw_sync]` in `config.toml` to let the writable daemon upload raw session
+sources to a hosted server without a separate background job, and optionally
+disable local derivation with `hosted = true`:
+
+```toml
+[raw_sync]
+upload = true
+hosted = true
+server = "https://agents.example.com"
+device_id = "device-id"
+credential_file = "~/.agentsview/raw-sync.credential"
+```
+
+`credential_file` must be an owner-only (`0600`) file; `AGENTSVIEW_RAW_SYNC_CREDENTIAL`
+overrides it when set. `AGENTSVIEW_RAW_SYNC_HOSTED` overrides `hosted`. Set
+`allow_insecure_http = true` only for a loopback test server. See
+[Hosted raw sync](hosted-raw-sync.md) for daemon health reporting, read-only
+behavior, blocked commands, and recovery steps.

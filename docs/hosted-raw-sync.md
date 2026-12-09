@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-05
+last_edited: 2026-12-06
 title: Hosted Raw Sync
 description: Upload original session files to an operator-managed server and resume interrupted transfers
 ---
@@ -697,13 +697,40 @@ hermes: raw capture skipped /data/agents/sessions: it holds its own state.db or 
 
 ## Laptop raw watch daemon
 
-`agentsview source raw watch` watches supported local provider roots, captures
-their original files, and uploads durable generations. It does not parse
-sessions or write to the normal local SQLite archive, and S3 roots are excluded.
+You can run hosted raw capture inside the writable `agentsview` daemon so a
+laptop needs only one background process and no hand-written launchd or systemd
+unit. Add `[raw_sync]` settings to `config.toml` and put the device credential
+in an owner-only (`0600`) file:
 
-You can pass the server URL and device ID as flags or environment variables. The
-device credential is environment-only so it does not appear in process
-arguments:
+```toml
+[raw_sync]
+upload = true
+server = "https://agents.example.com"
+device_id = "device-id"
+credential_file = "~/.agentsview/raw-sync.credential"
+```
+
+With `upload = true`, the writable daemon (`agentsview daemon start` or
+`agentsview serve`) runs raw capture and upload automatically. Use
+`agentsview daemon start` for continuous background capture; an ephemeral daemon
+auto-started by a CLI query exits after `daemon_idle_timeout`. Combine
+`upload = true` with `hosted = true` to upload raw sources from the daemon while
+keeping local derivation off. Set `allow_insecure_http = true` only for a
+loopback test server. Restart the daemon after editing `[raw_sync]` settings.
+
+Check uploader health with `agentsview daemon status` (or
+`agentsview serve status`) or `GET /api/v1/daemon/raw-sync`. Status shows last
+capture time, last accepted upload time, outbox use, pending and rejected
+counts, the last error reason (HTTP status or error code, never file paths or
+content), and a stall warning when retryable uploads have had no accepted upload
+for 6 hours.
+
+For machines with no daemon, `agentsview source raw watch` stays available as
+the standalone watcher. It reads `[raw_sync]` settings (`server`, `device_id`,
+`credential_file`, and `allow_insecure_http`) by default, and flags or
+environment variables override them. The device credential can come from
+`credential_file` or `AGENTSVIEW_RAW_SYNC_CREDENTIAL`; it cannot be passed as a
+command-line argument or stored inline in `config.toml`:
 
 ```bash
 export AGENTSVIEW_RAW_SYNC_URL=https://agents.example.com
@@ -718,12 +745,18 @@ To read hosted status without starting the watcher, run:
 agentsview source raw server-status
 ```
 
-`agentsview source raw watch` performs an initial bounded audit, watches for
-changes, repeats the audit every 15 minutes by default, and retries uploads
-every minute. Captures and upload state live under `raw-sync/` in the configured
-AgentsView data directory. To inspect the local checkpoint, pending work, retry
-time, failures, and coverage as path-free JSON, run
-`agentsview source raw status`.
+Both the daemon and `agentsview source raw watch` perform an initial bounded
+audit, watch for changes, repeat the audit every 15 minutes by default, and
+retry uploads every minute. Captures and upload state live under `raw-sync/` in
+the configured AgentsView data directory. Only one writer can hold the
+checkpoint lock at a time: if a manual `source raw backfill` is already running
+when the daemon starts, the daemon logs the reason and retries with exponential
+backoff until the lock is free; conversely, to run
+`agentsview source raw backfill` or standalone `agentsview source raw watch`
+while `[raw_sync] upload = true` is active in the daemon, run
+`agentsview daemon stop` (or set `upload = false` and restart the daemon) first.
+To inspect the local checkpoint, pending work, last accepted upload, retry time,
+failures, and coverage as path-free JSON, run `agentsview source raw status`.
 
 Deterministic rejections permanently block the rejected capture so independent
 sources can keep uploading. These include `invalid_request` and
@@ -741,9 +774,10 @@ uploads a tombstone for it. The server keeps the sessions already derived from
 that file. See
 [Isolation and processing limits](#isolation-and-processing-limits).
 
-The normal writable `agentsview serve` daemon runs its own parser watcher. Run
-both only when you need both local parsed sessions and hosted raw custody.
-Running both intentionally creates two watchers over the same provider roots.
+When local archive ingestion is also enabled (`hosted = false, upload = true`),
+the daemon runs the raw-capture watcher alongside the local archive watcher
+inside the same process. Use `hosted = true` once hosted reads are verified to
+keep only the raw-capture watcher running.
 
 ## Upload maintenance
 
@@ -1235,11 +1269,11 @@ hosted = true
 ```
 
 `AGENTSVIEW_RAW_SYNC_HOSTED=true` overrides the config file. AgentsView rejects
-any other key under `[raw_sync]`, so a typo such as `hostd` cannot leave local
-derivation running unnoticed. A non-boolean value in
-`AGENTSVIEW_RAW_SYNC_HOSTED` is also rejected, and `source raw backfill` names
-the variable so you can fix it. Stop or restart any existing local daemon or
-other local process you intend to keep so it picks up the setting.
+unknown keys under `[raw_sync]` (including inline `credential`), so a typo such
+as `hostd` cannot leave local derivation running unnoticed. A non-boolean value
+in `AGENTSVIEW_RAW_SYNC_HOSTED` is also rejected, and `source raw backfill`
+names the variable so you can fix it. Stop or restart any existing local daemon
+or other local process you intend to keep so it picks up the setting.
 
 `source raw watch` and `source raw backfill` continue capturing and uploading
 sources. The local archive opens read-only, and missing local archives serve as
