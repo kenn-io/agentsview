@@ -12,6 +12,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivesource"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/poller"
 	"go.kenn.io/agentsview/internal/storage"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
 )
@@ -116,6 +117,9 @@ func (w archivePushWatch) run(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return nil
 		}
+		// Codex retry logs rotate faster than a typical push interval.
+		retryLogs := poller.Start(ctx, codexRetryLogJob(w.engine, nil, nil))
+		defer retryLogs.Wait()
 
 		ticker := time.NewTicker(w.interval)
 		defer ticker.Stop()

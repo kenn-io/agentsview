@@ -889,6 +889,21 @@ fixtures retain this field; missing identities remain source-local.
   `TestParseCodexSession_SlashCommandEnvelopes`, and
   `TestCodexForkReviewPreviewSkipsSlashCommand` cover this behavior.
 
+- Codex writes a separate rolling `logs_2.sqlite` store. The installed Codex CLI
+  bundle contains the `core/src/responses_retry.rs` tracing event metadata;
+  the live SQLite `logs` schema provides `id`, `ts`, `ts_nanos`, `thread_id`,
+  `level`, `target` and `feedback_log_body`. For the `WARN` retry event
+  described in [#3656](https://github.com/kenn-io/agentsview/issues/3656), the
+  codex-cli 0.173.0 binary declares the event at `responses_retry.rs:188` with
+  fields `retries`, `max_retries` and `sampling_error`; the wait appears only
+  in the message, `retrying sampling request (N/M in <Duration Debug>)...`, so
+  the body reads
+  `...(1/5 in 183ms)... retries=1 max_retries=5 sampling_error=...`. The
+  owning thread comes from the SQLite column and the turn, when present, comes
+  from the tracing span. This input is not part of the rollout parser or its
+  data-version digest, and adding it needed no data version. See
+  `TestReadCodexRetryLogWAL` for the synthetic replay fixture.
+
 - **Launched runs (rechecked 2026-11-30):** The pinned
   [exec event schema](https://github.com/openai/codex/blob/87b7bdbf2efb9cb6fb15d821ef535061012c0138/codex-rs/exec/src/exec_events.rs)
   defines `thread.started` and its `thread_id`, and the
@@ -1518,8 +1533,9 @@ fixtures retain this field; missing identities remain source-local.
   only for the title index, so its Codex provider classifies every other
   direct child as non-data, except a transcript root. `history.jsonl` is
   non-data for the watch because the live-activity poller reads it on its own
-  schedule. Observational evidence from one installation, not a pinned-source
-  guarantee.
+  schedule, and the daemon reads `logs_2.sqlite` for retry diagnostics on a
+  one-minute timer. Observational evidence from one installation, not a
+  pinned-source guarantee.
 
 - **Roborev run homes (verified 2026-11-23):**
   [Roborev's Codex sandbox](https://github.com/kenn-io/roborev/pull/1845)

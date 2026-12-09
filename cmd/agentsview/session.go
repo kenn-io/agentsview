@@ -26,7 +26,7 @@ func newSessionCommand() *cobra.Command {
 		Short: "Programmatic access to session data",
 		Long: "Find sessions, inspect transcripts and tool calls, search content, and read usage. " +
 			"Start with list and copy a full opaque ID into later commands. " +
-			"Local reads use the daemon. --server and --pg are mutually exclusive. " +
+			"Local reads use the daemon except retries, which reads SQLite directly. --server and --pg are mutually exclusive. " +
 			"--server-token-file or AGENTSVIEW_SERVER_TOKEN supplies remote authentication. " +
 			"Most read commands offer human or JSON output; watch and export have dedicated stream formats.",
 		Example: "  agentsview session list --since 7d --json\n" +
@@ -61,6 +61,7 @@ func newSessionCommand() *cobra.Command {
 	cmd.AddCommand(newSessionListCommand())
 	cmd.AddCommand(newSessionMessagesCommand())
 	cmd.AddCommand(newSessionCompactionsCommand())
+	cmd.AddCommand(newSessionRetriesCommand())
 	cmd.AddCommand(newSessionToolCallsCommand())
 	cmd.AddCommand(newSessionCommitsCommand())
 	cmd.AddCommand(newSessionExportCommand())

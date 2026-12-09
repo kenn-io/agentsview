@@ -7045,6 +7045,10 @@ func (e *Engine) syncAllLocked(
 		verifiedPassFinished = true
 	}
 	postFilesTurn()
+	// Rollout writes establish workspace admission for thread-only log rows.
+	if err := e.syncCodexRetryStores(ctx, e.codexRetryStores(scope)); err != nil {
+		log.Printf("sync: Codex retry diagnostics: %v", err)
+	}
 	stats.nonContainerDiscovered = nonContainerDiscovered
 	if verbose || writeMode == syncWriteBulk || (since.IsZero() && scope == nil) {
 		log.Printf(
