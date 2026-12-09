@@ -104,6 +104,39 @@ describe("RecentEditsPage", () => {
     expect(document.body.textContent).toContain("b/config.go");
   });
 
+  it("shortens a Windows path to its last two segments and keeps the full path in the title", async () => {
+    mocks.getApiV1RecentEdits.mockImplementationOnce(async () => ({
+      files: [
+        {
+          project: "shop",
+          file_path: "C:\\work\\shop\\cart\\total.ts",
+          edit_count: 1,
+          last_edited_at: "2026-06-24T12:00:00Z",
+          last_session_id: "s1",
+          edits_truncated: false,
+          edits: [
+            {
+              session_id: "s1",
+              ordinal: 1,
+              call_index: 0,
+              tool_name: "Edit",
+              category: "Edit",
+              timestamp: "2026-06-24T12:00:00Z",
+            },
+          ],
+        },
+      ],
+      has_more: false,
+    }));
+    component = mount(RecentEditsPage, { target: document.body });
+    await tick();
+    await tick();
+
+    const path = document.querySelector<HTMLButtonElement>(".re-path");
+    expect(path?.textContent?.trim()).toBe("cart\\total.ts");
+    expect(path?.title).toBe("C:\\work\\shop\\cart\\total.ts");
+  });
+
   it("labels the columns above the file rows", async () => {
     component = mount(RecentEditsPage, { target: document.body });
     await tick();

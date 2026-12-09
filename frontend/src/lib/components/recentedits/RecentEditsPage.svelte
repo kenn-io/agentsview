@@ -130,8 +130,7 @@
   }
 
   function shortPath(p: string) {
-    const parts = p.split("/");
-    return parts.slice(-2).join("/");
+    return p.split(/([\\/])/).slice(-3).join("");
   }
 
   async function load(reset = false) {
