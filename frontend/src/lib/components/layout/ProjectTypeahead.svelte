@@ -62,9 +62,12 @@
     return includeAll ? [allOption, ...items] : items;
   });
 
-  const displayValue = $derived(
-    value
-      ? projects.find((p) => p.name === value)?.name ?? value
+  // The closed text when nothing is chosen. A chosen project shows from its
+  // option row, so only a name no row carries needs the fallback; passing
+  // every chosen name would widen the chip when the longest is chosen.
+  const fallback = $derived(
+    value && !projects.some((p) => p.name === value)
+      ? value
       : includeAll
         ? allLabel
         : placeholder,
@@ -75,7 +78,7 @@
   {disabled}
   {options}
   {value}
-  fallbackLabel={displayValue}
+  fallbackLabel={fallback}
   {placeholder}
   {title}
   {emptyLabel}

@@ -223,3 +223,45 @@ test("shows a long project name whole in the open list and the chosen chip", asy
   expect((await trigger.boundingBox())!.width).toBeGreaterThan(240);
   expect(await label.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
 });
+
+test("keeps the Project chip and its list width when the longest project is chosen", async ({
+  page,
+}) => {
+  const long = "an-unusually-long-project-name-from-a-deeply-nested-monorepo";
+  await page.route("**/api/v1/projects*", (route) =>
+    route.fulfill({
+      json: {
+        projects: [
+          { name: "docs", session_count: 1234 },
+          { name: "web", session_count: 567 },
+          { name: long, session_count: 2 },
+        ],
+      },
+    }),
+  );
+  await page.goto("/activity");
+  const chip = page.locator(".filter-chip").first();
+  const trigger = chip.locator(".kit-typeahead__trigger");
+  await expect(trigger).toBeVisible();
+  const before = (await trigger.boundingBox())!.width;
+
+  const panel = page.locator(".kit-typeahead__panel");
+  const options = panel.locator(".kit-typeahead__option:not(.kit-typeahead__option--group)");
+  await trigger.click();
+  await page.locator(".kit-typeahead__option", { hasText: long }).click();
+  await expect(panel).toBeHidden();
+  await expect(chip.locator(".kit-typeahead__value-label")).toHaveText(long);
+  // The chip was already sized to the longest row, so choosing it changes nothing.
+  expect(Math.abs((await trigger.boundingBox())!.width - before)).toBeLessThanOrEqual(0.5);
+
+  await trigger.click();
+  await expect(panel).toBeVisible();
+  const rows = await measureRows(options);
+  const widest = Math.max(...rows.map((row) => row.width));
+  // No empty band past the widest row beyond the chip's own chrome.
+  const chrome =
+    before - (await chip.locator(".kit-typeahead__value-text").boundingBox())!.width;
+  const band = (await panel.boundingBox())!.width - widest;
+  expect(band).toBeLessThanOrEqual(chrome + 8);
+  expect(Math.abs((await panel.boundingBox())!.width - before)).toBeLessThanOrEqual(1);
+});
