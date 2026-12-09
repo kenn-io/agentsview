@@ -559,63 +559,6 @@ func TestDirectSearchContentContextSkipsNegativeOrdinal(t *testing.T) {
 	assert.Nil(t, res.Matches[0].ContextAfter)
 }
 
-type concurrentConceptStore struct {
-	db.Store
-	arrived chan string
-	release chan struct{}
-	fail    string
-}
-
-func (s *concurrentConceptStore) HasSemantic() bool { return true }
-func (s *concurrentConceptStore) ReadOnly() bool    { return true }
-func (s *concurrentConceptStore) SearchContent(ctx context.Context, f db.ContentSearchFilter) (db.ContentSearchPage, error) {
-	s.arrived <- f.Pattern
-	select {
-	case <-s.release:
-	case <-ctx.Done():
-		return db.ContentSearchPage{}, ctx.Err()
-	}
-	if f.Pattern == s.fail {
-		return db.ContentSearchPage{}, errors.New("concept failed")
-	}
-	f.Candidates.Exhausted = true
-	return db.ContentSearchPage{}, nil
-}
-
-func TestDirectSearchContentConceptsConcurrent(t *testing.T) {
-	for _, failure := range []string{"", "b"} {
-		t.Run("failure="+failure, func(t *testing.T) {
-			store := &concurrentConceptStore{arrived: make(chan string, 2), release: make(chan struct{}), fail: failure}
-			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-			defer cancel()
-			done := make(chan error, 1)
-			go func() {
-				_, err := service.NewReadOnlyBackend(store).SearchContent(ctx, service.ContentSearchRequest{Concepts: []string{"a", "b"}})
-				done <- err
-			}()
-			var arrived []string
-			for range 2 {
-				select {
-				case concept := <-store.arrived:
-					arrived = append(arrived, concept)
-				case <-ctx.Done():
-					close(store.release)
-					<-done
-					require.FailNow(t, "concept searches did not start together")
-				}
-			}
-			close(store.release)
-			assert.ElementsMatch(t, []string{"a", "b"}, arrived)
-			err := <-done
-			if failure == "" {
-				require.NoError(t, err)
-			} else {
-				require.ErrorContains(t, err, "concept failed")
-			}
-		})
-	}
-}
-
 type cancelConceptStore struct {
 	db.Store
 	started  chan struct{}

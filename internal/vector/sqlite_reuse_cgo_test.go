@@ -19,10 +19,11 @@ import (
 )
 
 type searchQueryRecorder struct {
-	driver  driver.Driver
-	dsn     string
-	scans   int
-	windows int
+	driver      driver.Driver
+	dsn         string
+	scans       int
+	windows     int
+	afterWindow func()
 }
 
 func (r *searchQueryRecorder) Driver() driver.Driver { return r.driver }
@@ -47,7 +48,22 @@ func (c *recordedSearchConn) QueryContext(ctx context.Context, query string, arg
 			c.recorder.windows++
 		}
 	}
-	return c.SQLiteConn.QueryContext(ctx, query, args)
+	rows, err := c.SQLiteConn.QueryContext(ctx, query, args)
+	if err == nil && strings.Contains(query, "row_number() OVER") && c.recorder.afterWindow != nil {
+		return &windowCallbackRows{Rows: rows, callback: c.recorder.afterWindow}, nil
+	}
+	return rows, err
+}
+
+type windowCallbackRows struct {
+	driver.Rows
+	callback func()
+}
+
+func (r *windowCallbackRows) Close() error {
+	err := r.Rows.Close()
+	r.callback()
+	return err
 }
 
 func TestPreparedSearchWindowParity(t *testing.T) {
@@ -121,8 +137,6 @@ func TestPreparedSearchWindowParity(t *testing.T) {
 		require.Equal(t, want, got)
 		require.Equal(t, exhausted, gotExhausted)
 	}
-	beforeWrite, beforeExhausted, err := kept(ctx, 3)
-	require.NoError(t, err)
 	recorder.scans, recorder.windows = 0, 0
 
 	src.rows[0].unit.Content = "changed beta document"
@@ -131,10 +145,11 @@ func TestPreparedSearchWindowParity(t *testing.T) {
 	require.NoError(t, err)
 	got, exhausted, err = kept(ctx, 3)
 	require.NoError(t, err)
-	require.Equal(t, beforeWrite[1:], got)
-	require.Equal(t, beforeExhausted, exhausted)
-	want, _, err = reader.SearchPage(ctx, enc, "needle", 3)
+	require.Equal(t, 1, recorder.windows)
+	want, wantExhausted, err = reader.SearchPage(ctx, enc, "needle", 3)
 	require.NoError(t, err)
+	require.Equal(t, want, got)
+	require.Equal(t, wantExhausted, exhausted)
 	require.Equal(t, 3, want[0].Ordinal)
 	recorder.scans, recorder.windows = 0, 0
 	got, exhausted, err = search(ctx, 3)
@@ -157,6 +172,48 @@ func TestPreparedSearchWindowParity(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, want, got)
 	require.Equal(t, wantExhausted, exhausted)
+	var writeErr error
+	wrote := false
+	recorder.afterWindow = func() {
+		wrote = true
+		recorder.afterWindow = nil
+		src.rows[1].unit.Content = "rewritten alpha"
+		_, writeErr = writer.Build(ctx, src, enc, gen, BuildOptions{})
+	}
+	boundarySearch, err := reader.PrepareSearch(ctx, enc, "needle", true)
+	require.NoError(t, err)
+	recorder.scans, recorder.windows = 0, 0
+	got, _, err = boundarySearch(ctx, 3)
+	require.NoError(t, err)
+	require.True(t, wrote)
+	require.NoError(t, writeErr)
+	require.Len(t, got, 3)
+	assert.Contains(t, []string{got[0].Snippet, got[1].Snippet, got[2].Snippet}, "rewritten alpha")
+	assert.Equal(t, 2, recorder.windows)
+
+	writes := 0
+	var rewrite func()
+	rewrite = func() {
+		writes++
+		recorder.afterWindow = nil
+		src.rows[1].unit.Content = fmt.Sprintf("revision-%d alpha", writes)
+		_, writeErr = writer.Build(ctx, src, enc, gen, BuildOptions{})
+		if writes == 1 {
+			recorder.afterWindow = rewrite
+		}
+	}
+	recorder.afterWindow = rewrite
+	boundarySearch, err = reader.PrepareSearch(ctx, enc, "needle", true)
+	require.NoError(t, err)
+	recorder.scans, recorder.windows = 0, 0
+	got, _, err = boundarySearch(ctx, 3)
+	require.NoError(t, err)
+	require.NoError(t, writeErr)
+	require.Equal(t, 2, writes)
+	assert.Equal(t, 2, recorder.windows)
+	assert.Equal(t, 3, recorder.scans)
+	require.Len(t, got, 3)
+	assert.Contains(t, []string{got[0].Snippet, got[1].Snippet, got[2].Snippet}, "revision-2 alpha")
 }
 
 func TestPreparedSearchFallsBackWhenChangeCheckFails(t *testing.T) {
