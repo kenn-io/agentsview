@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"log"
-	"net"
-	"net/url"
 	"sync"
 	"time"
 
@@ -13,8 +11,6 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/rawcheckpoint"
-	"go.kenn.io/agentsview/internal/rawclient"
-	"go.kenn.io/agentsview/internal/rawupload"
 	"go.kenn.io/agentsview/internal/rawwatch"
 	"go.kenn.io/agentsview/internal/server"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
@@ -271,7 +267,6 @@ func (d *daemonRawSync) runActive(
 	var statusMu sync.Mutex
 	var lastAccepted *time.Time
 	var captureErr string
-	var captureErrFromWatch bool
 	failedAuditProviders := make(map[parser.AgentType]struct{})
 	var uploadErr string
 	if cs, err := rt.store.ClientSummary(ctx); err == nil {
@@ -281,12 +276,12 @@ func (d *daemonRawSync) runActive(
 
 	runStep := func(
 		op string,
-		fn func(context.Context) (rawwatch.AuditAllResult, error),
+		fn func(context.Context) (rawwatch.WorkReport, error),
 	) error {
-		var auditReport rawwatch.AuditAllResult
+		var report rawwatch.WorkReport
 		var stepErr error
 		ran := d.withWork(func() {
-			auditReport, stepErr = fn(ctx)
+			report, stepErr = fn(ctx)
 		})
 		if !ran {
 			return ctx.Err()
@@ -299,51 +294,38 @@ func (d *daemonRawSync) runActive(
 		defer statusMu.Unlock()
 
 		isDrain := op == "upload retry"
-		isAudit := op == "initial audit" || op == "audit"
 		prevUploadErr := uploadErr
-		if isAudit {
-			for _, provider := range auditReport.CompletedProviders {
-				delete(failedAuditProviders, provider)
-			}
+		for _, provider := range report.CompletedProviders {
+			delete(failedAuditProviders, provider)
+		}
+		if len(failedAuditProviders) == 0 && len(report.CompletedProviders) > 0 {
+			captureErr = ""
 		}
 		if stepErr != nil {
 			reason := rawwatch.ClassifyError(stepErr)
 			if reason == "" {
 				reason = op + " failed"
 			}
-			isUploadFailure := isDrain ||
-				(isAudit && auditReport.FailedProvider == "") ||
-				(!isAudit && isRawUploadError(stepErr))
-			if isUploadFailure {
-				uploadErr = reason
-				if isAudit && len(failedAuditProviders) == 0 && captureErr != "" {
-					captureErr = ""
-					captureErrFromWatch = false
-				}
-			} else {
+			isCaptureFailure := !isDrain &&
+				(report.FailedProvider != "" || errors.Is(stepErr, rawwatch.ErrFullSyncIncomplete))
+			if isCaptureFailure {
 				captureErr = reason
-				if isAudit {
-					failedAuditProviders[auditReport.FailedProvider] = struct{}{}
-					captureErrFromWatch = false
-				} else if len(failedAuditProviders) == 0 {
-					captureErrFromWatch = true
+				if report.FailedProvider != "" {
+					failedAuditProviders[report.FailedProvider] = struct{}{}
+				} else {
 					for _, provider := range rt.providers {
 						if provider.Capabilities().RawCapture.Support == parser.CapabilitySupported {
 							failedAuditProviders[provider.Definition().Type] = struct{}{}
 						}
 					}
+					for _, provider := range report.CompletedProviders {
+						delete(failedAuditProviders, provider)
+					}
 				}
+			} else {
+				uploadErr = reason
 			}
 			d.board.RecordError(reason)
-		} else if isAudit {
-			if len(failedAuditProviders) == 0 {
-				captureErr = ""
-				captureErrFromWatch = false
-			}
-		} else if !isDrain && captureErrFromWatch {
-			captureErr = ""
-			captureErrFromWatch = false
-			clear(failedAuditProviders)
 		}
 		if cs, err := rt.store.ClientSummary(ctx); err == nil {
 			d.board.UpdateCheckpoint(cs)
@@ -373,8 +355,8 @@ func (d *daemonRawSync) runActive(
 		d.debounce,
 		d.debounce,
 		rawSyncWatchCallback(func(_ context.Context, batch syncpkg.WatchBatch) error {
-			return runStep("watch batch", func(workCtx context.Context) (rawwatch.AuditAllResult, error) {
-				return rawwatch.AuditAllResult{}, rt.worker.HandleBatch(workCtx, batch)
+			return runStep("watch batch", func(workCtx context.Context) (rawwatch.WorkReport, error) {
+				return rt.worker.HandleBatchReport(workCtx, batch)
 			})
 		}),
 		d.cfg.WatchExcludePatterns,
@@ -416,29 +398,10 @@ func (d *daemonRawSync) runActive(
 			return runStep("audit", rt.worker.AuditAllReport)
 		},
 		runDrain: func(context.Context) error {
-			return runStep("upload retry", func(workCtx context.Context) (rawwatch.AuditAllResult, error) {
-				return rawwatch.AuditAllResult{}, rt.worker.Drain(workCtx)
+			return runStep("upload retry", func(workCtx context.Context) (rawwatch.WorkReport, error) {
+				return rawwatch.WorkReport{}, rt.worker.Drain(workCtx)
 			})
 		},
 	}
 	_ = runRawSyncLoop(ctx, loopWorker, d.auditInterval, d.retryInterval, refreshRoots)
-}
-
-func isRawUploadError(err error) bool {
-	var apiErr rawclient.APIError
-	if rawclient.AsAPIError(err, &apiErr) {
-		return true
-	}
-	if _, ok := errors.AsType[*url.Error](err); ok {
-		return true
-	}
-	if _, ok := errors.AsType[*net.OpError](err); ok {
-		return true
-	}
-	if _, ok := errors.AsType[*net.DNSError](err); ok {
-		return true
-	}
-	return errors.Is(err, rawupload.ErrPermanentFailure) ||
-		errors.Is(err, rawcheckpoint.ErrHeadConflict) ||
-		errors.Is(err, context.DeadlineExceeded)
 }

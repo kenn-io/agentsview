@@ -577,6 +577,107 @@ func TestDaemonRawSyncCaptureErrorPersistsAcrossBoundedPartialAuditPasses(t *tes
 	assert.Equal(t, 4, committedCount)
 }
 
+func TestDaemonRawSyncWatcherCaptureErrorPersistsAcrossUnrelatedHealthyBatch(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("chmod 0000 does not block owner reads on Windows")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses file permission restrictions")
+	}
+
+	clearRawSyncEnv(t)
+	dataDir := t.TempDir()
+	credPath := writePrivateRawSyncCredential(t, dataDir, "avdc_watch_cap_err_secret")
+	claudeDir := filepath.Join(t.TempDir(), "claude-projects")
+	projDir := filepath.Join(claudeDir, "-tmp-watch-cap-err")
+	require.NoError(t, os.MkdirAll(projDir, 0o700))
+
+	healthy := filepath.Join(projDir, "01-ok.jsonl")
+	require.NoError(t, os.WriteFile(
+		healthy,
+		[]byte(`{"type":"user","uuid":"u1","timestamp":"2026-12-06T10:00:00Z","message":{"role":"user","content":"initial"}}`+"\n"),
+		0o600,
+	))
+
+	hubServer, hub := newStubRawSyncHub(t, "dev-watch-cap-err", "avdc_watch_cap_err_secret")
+	cfg := config.Config{
+		DataDir:   dataDir,
+		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {claudeDir}},
+		RawSync: config.RawSyncConfig{
+			Upload:            true,
+			Server:            hubServer.URL,
+			DeviceID:          "dev-watch-cap-err",
+			CredentialFile:    credPath,
+			AllowInsecureHTTP: true,
+		},
+	}
+	board := rawwatch.NewStatusBoard(true)
+	runner := newDaemonRawSync(cfg, board, daemonRawSyncOptions{
+		Debounce:      50 * time.Millisecond,
+		AuditInterval: 300 * time.Millisecond,
+		RetryInterval: 200 * time.Millisecond,
+		AuditLimit:    1,
+	})
+	runner.Start(t.Context())
+	t.Cleanup(runner.Stop)
+
+	select {
+	case <-hub.committed:
+	case <-time.After(10 * time.Second):
+		require.FailNowf(t, "initial healthy transcript did not upload", "status=%+v", board.Snapshot())
+	}
+
+	// Create an unreadable transcript after startup so the watcher batch hits
+	// the capture error first.
+	unreadable := filepath.Join(projDir, "02-unreadable.jsonl")
+	require.NoError(t, os.WriteFile(
+		unreadable,
+		[]byte(`{"type":"user","uuid":"u2","timestamp":"2026-12-06T10:00:01Z","message":{"role":"user","content":"blocked"}}`+"\n"),
+		0o000,
+	))
+	t.Cleanup(func() { _ = os.Chmod(unreadable, 0o600) })
+
+	require.Eventually(t, func() bool {
+		snap := board.Snapshot()
+		return snap.State == rawwatch.StateError && snap.LastError == "permission denied"
+	}, 10*time.Second, 20*time.Millisecond)
+
+	// Appending to the unrelated healthy transcript triggers a successful
+	// watcher batch and upload; it must NOT clear the capture error.
+	f, err := os.OpenFile(healthy, os.O_APPEND|os.O_WRONLY, 0o600)
+	require.NoError(t, err)
+	_, err = f.WriteString(`{"type":"user","uuid":"u3","timestamp":"2026-12-06T10:00:02Z","message":{"role":"user","content":"unrelated update"}}` + "\n")
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+
+	select {
+	case <-hub.committed:
+	case <-time.After(10 * time.Second):
+		require.FailNowf(t, "unrelated healthy update did not upload", "status=%+v", board.Snapshot())
+	}
+	require.Eventually(t, func() bool {
+		snap := board.Snapshot()
+		return snap.PendingGenerations == 0 && snap.State == rawwatch.StateError && snap.LastError == "permission denied"
+	}, 5*time.Second, 20*time.Millisecond)
+	assert.Never(t, func() bool {
+		snap := board.Snapshot()
+		return snap.State == rawwatch.StateRunning || snap.LastError != "permission denied"
+	}, 400*time.Millisecond, 20*time.Millisecond)
+
+	// Restore permissions; once a full bounded audit finishes cleanly, the
+	// blocked file uploads and the error clears.
+	require.NoError(t, os.Chmod(unreadable, 0o600))
+	select {
+	case <-hub.committed:
+	case <-time.After(15 * time.Second):
+		require.FailNowf(t, "unblocked transcript did not upload", "status=%+v", board.Snapshot())
+	}
+	require.Eventually(t, func() bool {
+		snap := board.Snapshot()
+		return snap.State == rawwatch.StateRunning && snap.LastError == ""
+	}, 10*time.Second, 20*time.Millisecond)
+}
+
 func TestDaemonHostedRawCaptureEndToEndAndCleanShutdown(t *testing.T) {
 	isolateServeTestHome(t)
 	clearRawSyncEnv(t)

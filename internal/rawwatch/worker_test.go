@@ -584,7 +584,7 @@ func TestWorkerAuditAllReportTracksBoundedCompletionAndFailure(t *testing.T) {
 		NewAuditor(store, capturer, 1), nil,
 	)
 
-	var failedReport AuditAllResult
+	var failedReport WorkReport
 	var failedErr error
 	var partialCount int
 	for range 20 {
@@ -609,6 +609,30 @@ func TestWorkerAuditAllReportTracksBoundedCompletionAndFailure(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, restarted.CompletedProviders)
 	assert.Empty(t, restarted.FailedProvider)
+
+	// A direct watch batch on the blocked file reports FailedProvider, while
+	// an unrelated healthy batch and a partial reconcile batch must not report
+	// provider completion.
+	batchErrReport, err := worker.HandleBatchReport(t.Context(), syncpkg.WatchBatch{
+		Paths: []string{blocked},
+	})
+	require.Error(t, err)
+	assert.Equal(t, parser.AgentClaude, batchErrReport.FailedProvider)
+	assert.Empty(t, batchErrReport.CompletedProviders)
+
+	healthyBatchReport, err := worker.HandleBatchReport(t.Context(), syncpkg.WatchBatch{
+		Paths: []string{filepath.Join(root, "01-ok.jsonl")},
+	})
+	require.NoError(t, err)
+	assert.Empty(t, healthyBatchReport.CompletedProviders)
+	assert.Empty(t, healthyBatchReport.FailedProvider)
+
+	reconcilePartialReport, err := worker.HandleBatchReport(t.Context(), syncpkg.WatchBatch{
+		ReconcileRoots: []string{root},
+	})
+	require.NoError(t, err)
+	assert.Empty(t, reconcilePartialReport.CompletedProviders)
+	assert.Empty(t, reconcilePartialReport.FailedProvider)
 
 	// Once the blocked file becomes readable, bounded passes finish cleanly
 	// and report provider completion.
