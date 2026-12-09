@@ -198,6 +198,33 @@ func TestResumeRemoteCommandOnly(t *testing.T) {
 	assert.NotContains(t, resp.Command, "~")
 }
 
+func TestResumeRemotePiWindowsCommandOnly(t *testing.T) {
+	te := setup(t)
+	te.seedSession(t, "devbox1~pi:session-1", "remote-project", 1, func(s *db.Session) {
+		s.Agent = "pi"
+		s.Cwd = `C:\work\app`
+		path := `devbox1:C:\Users\O'Brien\.pi\s.jsonl`
+		s.FilePath = &path
+	})
+	te.seedSession(t, "devbox1~pi:session-2", "remote-project", 1, func(s *db.Session) {
+		s.Agent = "pi"
+		path := `devbox1:C:\Users\O'Brien\.pi\t.jsonl`
+		s.FilePath = &path
+	})
+	for id, want := range map[string]string{
+		"devbox1~pi:session-1": `Set-Location -LiteralPath 'C:\work\app' -ErrorAction Stop; pi --session 'C:\Users\O''Brien\.pi\s.jsonl'`,
+		"devbox1~pi:session-2": `pi --session 'C:\Users\O''Brien\.pi\t.jsonl'`,
+	} {
+		w := te.post(t, "/api/v1/sessions/"+id+"/resume", `{"command_only":true}`)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		var resp struct {
+			Command string `json:"command"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+		assert.Equal(t, want, resp.Command, id)
+	}
+}
+
 func TestAntigravityResume(t *testing.T) {
 	te := setup(t)
 	w := te.post(t, "/api/v1/config/terminal", `{"mode":"custom","custom_bin":"agentsview-test-terminal-missing"}`)
@@ -418,6 +445,12 @@ func TestResumeSession(t *testing.T) {
 		assert.Contains(t, resp.Command, "claude --resume claude-model --model 'claude sonnet'")
 	})
 
+	// On a Windows runner the project directory is a Windows path, so the copied command is PowerShell-quoted.
+	quotedModel := `'x'"'"'$(command)'`
+	if runtime.GOOS == "windows" {
+		quotedModel = `'x''$(command)'`
+	}
+
 	t.Run("claude_recorded_model_shell_quoted", func(t *testing.T) {
 		te.seedSession(t, "claude-model-quoted", projectDir, 3, func(s *db.Session) {
 			s.Agent = "claude"
@@ -435,7 +468,7 @@ func TestResumeSession(t *testing.T) {
 		assert.Contains(
 			t,
 			resp.Command,
-			`claude --resume claude-model-quoted --model 'x'"'"'$(command)'`,
+			"claude --resume claude-model-quoted --model "+quotedModel,
 		)
 	})
 
@@ -473,7 +506,7 @@ func TestResumeSession(t *testing.T) {
 		assert.Contains(
 			t,
 			resp.Command,
-			`codex resume codex-model-quoted -m 'x'"'"'$(command)'`,
+			"codex resume codex-model-quoted -m "+quotedModel,
 		)
 	})
 
@@ -613,15 +646,18 @@ func TestResumeSession(t *testing.T) {
 		}
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 		assert.False(t, resp.Launched, "expected launched=false for command_only")
-		const cmdSuffix = "' && kiro-cli chat --resume-id sqlite-chat"
-		if !strings.HasPrefix(resp.Command, "cd '") ||
+		cmdPrefix, cmdSuffix := "cd '", "' && kiro-cli chat --resume-id sqlite-chat"
+		if runtime.GOOS == "windows" {
+			cmdPrefix, cmdSuffix = "Set-Location -LiteralPath '", "' -ErrorAction Stop; kiro-cli chat --resume-id sqlite-chat"
+		}
+		if !strings.HasPrefix(resp.Command, cmdPrefix) ||
 			!strings.HasSuffix(resp.Command, cmdSuffix) {
 			assert.Fail(t, "command shape mismatch",
-				"command = %q, want cd command ending with %q",
-				resp.Command, cmdSuffix)
+				"command = %q, want %q...%q",
+				resp.Command, cmdPrefix, cmdSuffix)
 		} else {
 			commandCwd := strings.TrimSuffix(
-				strings.TrimPrefix(resp.Command, "cd '"),
+				strings.TrimPrefix(resp.Command, cmdPrefix),
 				cmdSuffix,
 			)
 			assertSamePath(t, "command cwd", commandCwd, projectDir)
@@ -712,7 +748,7 @@ func TestResumeSession(t *testing.T) {
 				}
 				require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 				assert.False(t, resp.Launched, "expected launched=false for command_only")
-				assert.Equal(t, "cd '"+tt.wantCwd+"' && "+tt.wantSuffix, resp.Command)
+				assert.Equal(t, resumeInDir(tt.wantCwd, tt.wantSuffix), resp.Command)
 				assert.Equal(t, tt.wantCwd, resp.Cwd)
 			})
 		}
@@ -1297,7 +1333,7 @@ func TestResumeRemoteCwd(t *testing.T) {
 				require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 				want := tc.command
 				if cwd != "" && (tc.agent == "claude" || tc.agent == "kiro") {
-					want = "cd '" + cwd + "' && " + want
+					want = resumeInDir(cwd, want)
 				}
 				assert.Equal(t, want, resp.Command)
 				assert.Equal(t, cwd, resp.Cwd)
@@ -1902,7 +1938,7 @@ func TestResumeSessionDirectoryValidation(t *testing.T) {
 		t.Logf("status=%d cwd=%q command=%q", w.Code, resp.Cwd, resp.Command)
 		assert.False(t, resp.Launched)
 		assert.Equal(t, projectDir, resp.Cwd)
-		assert.Equal(t, "cd '"+projectDir+"' && claude --resume resume-existing-fallback", resp.Command)
+		assert.Equal(t, resumeInDir(projectDir, "claude --resume resume-existing-fallback"), resp.Command)
 	})
 }
 
@@ -2076,4 +2112,12 @@ func TestResumeTerminalSurvivesRequestCancellation(t *testing.T) {
 		_, err := os.Stat(completed)
 		return err == nil
 	}, time.Second, 5*time.Millisecond)
+}
+
+// resumeInDir is the copied command for an apostrophe-free POSIX or drive dir.
+func resumeInDir(dir, cmd string) string {
+	if len(dir) > 1 && dir[1] == ':' {
+		return "Set-Location -LiteralPath '" + dir + "' -ErrorAction Stop; " + cmd
+	}
+	return "cd '" + dir + "' && " + cmd
 }
