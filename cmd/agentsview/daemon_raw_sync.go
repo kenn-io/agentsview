@@ -172,9 +172,10 @@ func (d *daemonRawSync) openWithBackoff(
 }
 
 type daemonRawSyncWorker struct {
-	d      *daemonRawSync
-	rt     *rawSyncRuntime
-	stepMu sync.Mutex
+	d            *daemonRawSync
+	rt           *rawSyncRuntime
+	stepMu       sync.Mutex
+	lastAccepted *time.Time
 }
 
 func (w *daemonRawSyncWorker) runStep(
@@ -197,17 +198,30 @@ func (w *daemonRawSyncWorker) runStep(
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	if err != nil {
+	captureWarn := w.rt.worker.CaptureWarning()
+	w.d.board.SetCaptureError(captureWarn)
+	if err != nil && (rawwatch.IsUploadError(err) || captureWarn == "") {
 		reason := rawwatch.ClassifyError(err)
 		if reason == "" {
 			reason = op + " failed"
 		}
 		w.d.board.RecordError(reason)
-	} else {
-		w.d.board.ClearError()
 	}
 	if cs, sumErr := w.rt.store.ClientSummary(ctx); sumErr == nil {
 		w.d.board.UpdateCheckpoint(cs)
+		if err == nil {
+			retryablePending := max(cs.PendingGenerations-cs.PermanentFailures, 0)
+			acceptedAdvanced := cs.LastAcceptedAt != nil &&
+				(w.lastAccepted == nil || cs.LastAcceptedAt.After(*w.lastAccepted))
+			if retryablePending == 0 || acceptedAdvanced {
+				w.d.board.ClearError()
+			}
+		}
+		if cs.LastAcceptedAt != nil {
+			w.lastAccepted = cs.LastAcceptedAt
+		}
+	} else if err == nil {
+		w.d.board.ClearError()
 	}
 	return err
 }
@@ -228,11 +242,14 @@ func (d *daemonRawSync) runActive(
 	d.board.SetDeviceID(conn.DeviceID)
 	d.board.SetState(rawwatch.StateRunning, "")
 	d.board.ClearError()
+	d.board.SetCaptureError("")
+	var initialAccepted *time.Time
 	if cs, err := rt.store.ClientSummary(ctx); err == nil {
 		d.board.UpdateCheckpoint(cs)
+		initialAccepted = cs.LastAcceptedAt
 	}
 
-	worker := &daemonRawSyncWorker{d: d, rt: rt}
+	worker := &daemonRawSyncWorker{d: d, rt: rt, lastAccepted: initialAccepted}
 	var refreshRoots func() error
 	watcher, err := syncpkg.NewWatcherWithCallback(
 		defaultRawSyncDebounce,

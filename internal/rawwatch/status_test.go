@@ -252,4 +252,23 @@ func TestStatusBoardStallDetection(t *testing.T) {
 		assert.NotContains(t, lines[0], "config error")
 		assert.NotContains(t, lines[0], "restart daemon")
 	})
+
+	t.Run("capture error stays visible across upload recovery until cleared", func(t *testing.T) {
+		sepBoard := NewStatusBoardWithClock(true, func() time.Time { return now })
+		sepBoard.SetState(StateRunning, "")
+		sepBoard.SetCaptureError("permission denied")
+		sepBoard.RecordError("HTTP 503 (internal_error)")
+
+		assert.Equal(t, "HTTP 503 (internal_error)", sepBoard.Snapshot().LastError)
+
+		sepBoard.ClearError()
+		snap := sepBoard.Snapshot()
+		assert.Equal(t, StateError, snap.State)
+		assert.Equal(t, "permission denied", snap.LastError)
+
+		sepBoard.SetCaptureError("")
+		snap = sepBoard.Snapshot()
+		assert.Equal(t, StateRunning, snap.State)
+		assert.Empty(t, snap.LastError)
+	})
 }

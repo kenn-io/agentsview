@@ -69,6 +69,8 @@ type StatusBoard struct {
 	status                  UploadStatus
 	oldestPendingCapturedAt *time.Time
 	retryAt                 *time.Time
+	captureError            string
+	captureErrorAt          *time.Time
 	degradedReason          string
 	degradedAt              *time.Time
 }
@@ -114,6 +116,24 @@ func (b *StatusBoard) ClearError() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.status.LastError, b.status.LastErrorAt = "", nil
+}
+
+// SetCaptureError records or clears a path-free local capture or incomplete-scan
+// warning independently from upload errors so empty or successful upload retries
+// never hide an unresolved capture problem.
+func (b *StatusBoard) SetCaptureError(reason string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		b.captureError, b.captureErrorAt = "", nil
+		return
+	}
+	if b.captureError == reason {
+		return
+	}
+	now := b.now().UTC()
+	b.captureError, b.captureErrorAt = reason, &now
 }
 
 // UpdateCheckpoint refreshes durable outbox, timestamp, and degraded-coverage
@@ -189,6 +209,9 @@ func (b *StatusBoard) Snapshot() UploadStatus {
 	}
 
 	retryable := out.RetryablePending()
+	if out.LastError == "" && b.captureError != "" {
+		out.LastError, out.LastErrorAt = b.captureError, cloneTimePtr(b.captureErrorAt)
+	}
 	if b.degradedReason != "" && (out.LastError == "" ||
 		(b.degradedAt != nil && (out.LastErrorAt == nil || b.degradedAt.After(*out.LastErrorAt)))) {
 		out.LastError, out.LastErrorAt = b.degradedReason, cloneTimePtr(b.degradedAt)

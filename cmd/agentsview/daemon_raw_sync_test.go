@@ -26,6 +26,7 @@ import (
 	"go.kenn.io/agentsview/internal/rawsync"
 	"go.kenn.io/agentsview/internal/rawwatch"
 	"go.kenn.io/agentsview/internal/server"
+	syncpkg "go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/kit/safefileio"
 )
 
@@ -369,8 +370,12 @@ func TestDaemonRawSyncStepSurfacesFailureAndClearsOnRecovery(t *testing.T) {
 	hub.failUploads.Store(true)
 
 	cfg := config.Config{
-		DataDir:   dataDir,
-		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {claudeDir}},
+		DataDir: dataDir,
+		AgentDirs: map[parser.AgentType][]string{
+			parser.AgentClaude:   {claudeDir},
+			parser.AgentHermes:   {filepath.Join(dataDir, "missing-hermes")},
+			parser.AgentOpenCode: {filepath.Join(dataDir, "missing-opencode")},
+		},
 		RawSync: config.RawSyncConfig{
 			Upload:            true,
 			Server:            hubServer.URL,
@@ -416,6 +421,39 @@ func TestDaemonRawSyncStepSurfacesFailureAndClearsOnRecovery(t *testing.T) {
 	snap = board.Snapshot()
 	assert.Empty(t, snap.LastError)
 	assert.NotNil(t, snap.LastAcceptedAt)
+
+	// Capture failures persist across empty upload retries and unrelated watch
+	// batches until a completed audit pass succeeds, while missing default
+	// roots (codex here) produce no warning.
+	if runtime.GOOS != "windows" && os.Geteuid() != 0 {
+		blocked := filepath.Join(projDir, "sess-blocked.jsonl")
+		require.NoError(t, os.WriteFile(
+			blocked,
+			[]byte(`{"type":"user","uuid":"u3","timestamp":"2026-12-06T10:02:00Z","message":{"role":"user","content":"blocked"}}`+"\n"),
+			0o000,
+		))
+		t.Cleanup(func() { _ = os.Chmod(blocked, 0o600) })
+
+		require.Error(t, worker.AuditAll(t.Context()))
+		assert.Equal(t, "permission denied", board.Snapshot().LastError)
+
+		// Empty upload retry and an unrelated healthy watcher batch must not
+		// clear the active capture error.
+		require.NoError(t, worker.Drain(t.Context()))
+		assert.Equal(t, "permission denied", board.Snapshot().LastError)
+
+		healthy := filepath.Join(projDir, "sess-retry-2.jsonl")
+		require.NoError(t, worker.runStep(t.Context(), "watch batch", func(workCtx context.Context) error {
+			return rt.worker.HandleBatch(workCtx, syncpkg.WatchBatch{Paths: []string{healthy}})
+		}))
+		assert.Equal(t, "permission denied", board.Snapshot().LastError)
+
+		// Restoring permissions lets the next audit capture, upload, and clear.
+		require.NoError(t, os.Chmod(blocked, 0o600))
+		require.NoError(t, worker.AuditAll(t.Context()))
+		<-hub.committed
+		assert.Empty(t, board.Snapshot().LastError)
+	}
 
 	// Draining idle tracker skips step work without clearing a recorded error.
 	synctest.Test(t, func(t *testing.T) {
