@@ -234,7 +234,7 @@ func TestVectorMirrorReusesSQL(t *testing.T) {
 	assert.Equal(t, "document 21", content)
 }
 
-func TestPreparedSearchKeepsCandidateCountAfterFailedReindex(t *testing.T) {
+func TestPreparedSearchKeepWindowSurvivesWrites(t *testing.T) {
 	ctx := t.Context()
 	ix := openTestIndex(t)
 	src := threeDocSearchSource()

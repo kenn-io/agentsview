@@ -66,10 +66,14 @@ type conceptMember struct {
 
 // searchContentConcepts runs one semantic search per concept and keeps the
 // sessions every concept found, even when different messages carry the
-// evidence. Results rank by the mean of each concept's best score; the legs
-// share one vector generation, so their scores are comparable. truncated
-// reports that a full candidate window, the candidate fetch cap, or the
-// limit may have hidden sessions.
+// evidence. Results rank by the mean of each concept's best score. The legs
+// run concurrently and each pins the active vector generation during its own
+// preparation, so they usually share one generation and their scores are
+// comparable. If a generation switch lands between two legs' preparation, this
+// request mixes scores from two generations and its ranking may be skewed;
+// requests that start after the switch pin the new generation on every leg.
+// truncated reports that a full candidate window, the candidate fetch cap, or
+// the limit may have hidden sessions.
 func (b *directBackend) searchContentConcepts(
 	ctx context.Context, f db.ContentSearchFilter, concepts []string,
 ) (page db.ContentSearchPage, truncated bool, err error) {
