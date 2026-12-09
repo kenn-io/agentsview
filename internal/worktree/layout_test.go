@@ -9,10 +9,9 @@ import (
 
 func TestMatchKnownLayout(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
-		path     string
-		want     PathLayoutMatch
-		fallback bool
+		name string
+		path string
+		want PathLayoutMatch
 	}{
 		{
 			name: "claude nested worktree",
@@ -24,7 +23,6 @@ func TestMatchKnownLayout(t *testing.T) {
 				MarkerDir: ".claude/worktrees",
 				Leaf:      "feat-1",
 			},
-			fallback: true,
 		},
 		{
 			name: "dot worktrees nested",
@@ -36,7 +34,6 @@ func TestMatchKnownLayout(t *testing.T) {
 				MarkerDir: ".worktrees",
 				Leaf:      "fix-2",
 			},
-			fallback: true,
 		},
 		{
 			name: "t3code container worktree",
@@ -47,7 +44,6 @@ func TestMatchKnownLayout(t *testing.T) {
 				ContainerDir: "/users/dev/.t3code/worktrees/app",
 				Leaf:         "slot-1",
 			},
-			fallback: true,
 		},
 		{
 			name: "roborev repo container worktree",
@@ -58,7 +54,6 @@ func TestMatchKnownLayout(t *testing.T) {
 				ContainerDir: "/users/dev/.roborev/ci-worktrees/app",
 				Leaf:         "job-9",
 			},
-			fallback: true,
 		},
 		{
 			name: "roborev bare ci worktree barrier",
@@ -68,7 +63,6 @@ func TestMatchKnownLayout(t *testing.T) {
 				Root: "/users/dev/.roborev/ci-worktrees/roborev-ci-42-123456",
 				Leaf: "roborev-ci-42-123456",
 			},
-			fallback: false,
 		},
 		{
 			name: "repo dot worktrees container",
@@ -79,7 +73,6 @@ func TestMatchKnownLayout(t *testing.T) {
 				ContainerDir: "/work/app.worktrees",
 				Leaf:         "pr-12",
 			},
-			fallback: true,
 		},
 		{
 			name: "codex opaque worktree",
@@ -89,7 +82,6 @@ func TestMatchKnownLayout(t *testing.T) {
 				Root: "/users/dev/.codex/worktrees/a1b2/app",
 				Leaf: "app",
 			},
-			fallback: true,
 		},
 		{
 			name: "github worktrees opaque",
@@ -99,7 +91,6 @@ func TestMatchKnownLayout(t *testing.T) {
 				Root: "/work/worktrees/github.com/acme/app/branch-1",
 				Leaf: "branch-1",
 			},
-			fallback: true,
 		},
 		{
 			name: "deepest nested layout wins over outer container",
@@ -111,7 +102,6 @@ func TestMatchKnownLayout(t *testing.T) {
 				MarkerDir: ".claude/worktrees",
 				Leaf:      "inner",
 			},
-			fallback: true,
 		},
 		{
 			name: "windows separators normalized",
@@ -123,31 +113,26 @@ func TestMatchKnownLayout(t *testing.T) {
 				MarkerDir: ".claude/worktrees",
 				Leaf:      "feat-win",
 			},
-			fallback: true,
 		},
 		{
-			name:     "container without leaf does not match",
-			path:     "/users/dev/.t3code/worktrees/app",
-			want:     PathLayoutMatch{},
-			fallback: false,
+			name: "container without leaf does not match",
+			path: "/users/dev/.t3code/worktrees/app",
+			want: PathLayoutMatch{},
 		},
 		{
-			name:     "plain directory does not match",
-			path:     "/work/app/src",
-			want:     PathLayoutMatch{},
-			fallback: false,
+			name: "plain directory does not match",
+			path: "/work/app/src",
+			want: PathLayoutMatch{},
 		},
 		{
-			name:     "empty path does not match",
-			path:     "",
-			want:     PathLayoutMatch{},
-			fallback: false,
+			name: "empty path does not match",
+			path: "",
+			want: PathLayoutMatch{},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := MatchKnownLayout(tc.path)
 			assert.Equal(t, tc.want, got)
-			assert.Equal(t, tc.fallback, got.EligibleForFallback())
 		})
 	}
 }

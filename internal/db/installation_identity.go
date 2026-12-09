@@ -13,8 +13,6 @@ const archiveMachineKeysSQL = `SELECT machine FROM sessions
 	UNION SELECT machine FROM worktree_project_mappings
 	UNION SELECT machine FROM project_identity_observations
 	UNION SELECT machine FROM session_project_identity_snapshots
-	UNION SELECT machine FROM project_identity_repositories
-	UNION SELECT machine FROM project_identity_checkout_states
 	UNION SELECT machine FROM local_session_source_baselines`
 
 type MachineIdentityCandidate struct {
@@ -194,27 +192,10 @@ func adoptMachineRowsTx(ctx context.Context, tx *sql.Tx, machine, identity strin
 			)`, pair[0], pair[1]); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM project_identity_repositories AS old
-			WHERE old.machine = ? AND EXISTS (
-				SELECT 1 FROM project_identity_repositories target
-				WHERE target.machine = ? AND target.repository_path = old.repository_path
-					AND rtrim(target.observed_at, 'Z') >= rtrim(old.observed_at, 'Z')
-			)`, pair[0], pair[1]); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM project_identity_checkout_states AS old
-			WHERE old.machine = ? AND EXISTS (
-				SELECT 1 FROM project_identity_checkout_states target
-				WHERE target.machine = ? AND target.checkout_root = old.checkout_root
-					AND rtrim(target.observed_at, 'Z') >= rtrim(old.observed_at, 'Z')
-			)`, pair[0], pair[1]); err != nil {
-			return err
-		}
 	}
 	for _, table := range []string{
 		"worktree_project_mappings", "project_identity_observations",
-		"session_project_identity_snapshots", "project_identity_repositories",
-		"project_identity_checkout_states", "local_session_source_baselines",
+		"session_project_identity_snapshots", "local_session_source_baselines",
 	} {
 		if _, err := tx.ExecContext(ctx, "UPDATE "+table+" SET machine = ? WHERE machine = ?", identity, machine); err != nil {
 			return fmt.Errorf("adopting %s: %w", table, err)

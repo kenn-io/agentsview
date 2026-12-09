@@ -47,6 +47,17 @@ type ApplyWorktreeProjectMappingsResult struct {
 	UpdatedSessions int `json:"updated_sessions"`
 }
 
+// WorktreeMappingVersion returns a monotonic counter bumped whenever stored or
+// configured worktree mappings change on this DB handle. Sync discovery uses it
+// to invalidate cached project identities within their TTL.
+func (db *DB) WorktreeMappingVersion() uint64 {
+	return db.worktreeMappingVersion.Load()
+}
+
+func (db *DB) bumpWorktreeMappingVersion() {
+	db.worktreeMappingVersion.Add(1)
+}
+
 func normalizeWorktreeMapping(
 	machine string,
 	pathPrefix string,
@@ -182,20 +193,7 @@ func (db *DB) CreateWorktreeProjectMapping(
 	db.mu.Lock()
 	defer db.mu.Unlock()
 
-	tx, err := db.getWriter().BeginTx(ctx, nil)
-	if err != nil {
-		return WorktreeProjectMapping{}, fmt.Errorf("beginning worktree mapping create: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	var beforeMappings []WorktreeProjectMapping
-	if enabled != 0 {
-		beforeMappings, err = db.loadActiveWorktreeMappings(ctx, tx, normalized.Machine)
-		if err != nil {
-			return WorktreeProjectMapping{}, err
-		}
-	}
-	res, err := tx.ExecContext(ctx, `
+	res, err := db.getWriter().ExecContext(ctx, `
 		INSERT INTO worktree_project_mappings
 			(machine, path_prefix, layout, project, pattern, original_project, enabled)
 		VALUES (?, ?, ?, ?, ?, ?, ?)`,
@@ -214,17 +212,9 @@ func (db *DB) CreateWorktreeProjectMapping(
 		return WorktreeProjectMapping{}, fmt.Errorf("creating worktree mapping: %w", err)
 	}
 	normalized.ID, _ = res.LastInsertId()
-	if enabled != 0 {
-		if err := db.republishMappedProjectSessionsTx(ctx, tx, normalized.Machine, beforeMappings); err != nil {
-			return WorktreeProjectMapping{}, err
-		}
-	}
-	created, err := getWorktreeProjectMappingTx(ctx, tx, normalized.Machine, normalized.ID)
+	created, err := db.getWorktreeProjectMappingLocked(ctx, normalized.Machine, normalized.ID)
 	if err != nil {
 		return WorktreeProjectMapping{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return WorktreeProjectMapping{}, fmt.Errorf("committing worktree mapping create: %w", err)
 	}
 	db.bumpWorktreeMappingVersion()
 	return created, nil
@@ -249,17 +239,7 @@ func (db *DB) UpdateWorktreeProjectMapping(
 	db.mu.Lock()
 	defer db.mu.Unlock()
 
-	tx, err := db.getWriter().BeginTx(ctx, nil)
-	if err != nil {
-		return WorktreeProjectMapping{}, fmt.Errorf("beginning worktree mapping update: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	beforeMappings, err := db.loadActiveWorktreeMappings(ctx, tx, normalized.Machine)
-	if err != nil {
-		return WorktreeProjectMapping{}, err
-	}
-	res, err := tx.ExecContext(ctx, `
+	res, err := db.getWriter().ExecContext(ctx, `
 		UPDATE worktree_project_mappings
 		SET path_prefix = ?,
 			layout = ?,
@@ -291,15 +271,9 @@ func (db *DB) UpdateWorktreeProjectMapping(
 	if changed == 0 {
 		return WorktreeProjectMapping{}, sql.ErrNoRows
 	}
-	if err := db.republishMappedProjectSessionsTx(ctx, tx, normalized.Machine, beforeMappings); err != nil {
-		return WorktreeProjectMapping{}, err
-	}
-	updated, err := getWorktreeProjectMappingTx(ctx, tx, normalized.Machine, id)
+	updated, err := db.getWorktreeProjectMappingLocked(ctx, normalized.Machine, id)
 	if err != nil {
 		return WorktreeProjectMapping{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return WorktreeProjectMapping{}, fmt.Errorf("committing worktree mapping update: %w", err)
 	}
 	db.bumpWorktreeMappingVersion()
 	return updated, nil
@@ -310,25 +284,13 @@ func (db *DB) DeleteWorktreeProjectMapping(
 	machine string,
 	id int64,
 ) error {
-	trimmedMachine := strings.TrimSpace(machine)
-
 	db.mu.Lock()
 	defer db.mu.Unlock()
 
-	tx, err := db.getWriter().BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("beginning worktree mapping delete: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	beforeMappings, err := db.loadActiveWorktreeMappings(ctx, tx, trimmedMachine)
-	if err != nil {
-		return err
-	}
-	res, err := tx.ExecContext(ctx,
+	res, err := db.getWriter().ExecContext(ctx,
 		`DELETE FROM worktree_project_mappings WHERE id = ? AND machine = ?`,
 		id,
-		trimmedMachine,
+		strings.TrimSpace(machine),
 	)
 	if err != nil {
 		return fmt.Errorf("deleting worktree mapping: %w", err)
@@ -337,152 +299,16 @@ func (db *DB) DeleteWorktreeProjectMapping(
 	if changed == 0 {
 		return sql.ErrNoRows
 	}
-	if err := db.republishMappedProjectSessionsTx(ctx, tx, trimmedMachine, beforeMappings); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("committing worktree mapping delete: %w", err)
-	}
 	db.bumpWorktreeMappingVersion()
 	return nil
 }
 
-type conversationSessionChangeTarget struct {
-	id      string
-	deleted bool
-}
-
-func publishConversationSessionChangesTx(
+func (db *DB) getWorktreeProjectMappingLocked(
 	ctx context.Context,
-	tx *sql.Tx,
-	changes []conversationSessionChangeTarget,
-) error {
-	for _, c := range changes {
-		var revision int64
-		if err := tx.QueryRowContext(ctx, `
-			INSERT INTO archive_metadata(key, value)
-			VALUES (?, '1')
-			ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1
-			RETURNING CAST(value AS INTEGER)`,
-			conversationRevisionKey,
-		).Scan(&revision); err != nil {
-			return fmt.Errorf("bumping conversation publication revision: %w", err)
-		}
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO conversation_session_changes(session_id, revision, deleted)
-			VALUES (?, ?, ?)
-			ON CONFLICT(session_id) DO UPDATE SET
-				revision = excluded.revision,
-				deleted = excluded.deleted`,
-			c.id, revision, c.deleted,
-		); err != nil {
-			return fmt.Errorf("republishing mapped session %s: %w", c.id, err)
-		}
-	}
-	return nil
-}
-
-// republishMappedProjectSessionsTx records conversation_session_changes entries
-// for sessions whose read-time mapped project label, fallback eligibility, or
-// checkout lookup boundary changed due to a worktree mapping edit, preserving
-// stored snapshot labels.
-func (db *DB) republishMappedProjectSessionsTx(
-	ctx context.Context,
-	tx *sql.Tx,
-	machine string,
-	beforeMappings []WorktreeProjectMapping,
-) error {
-	machine = strings.TrimSpace(machine)
-	if machine == "" {
-		return nil
-	}
-	afterMappings, err := db.loadActiveWorktreeMappings(ctx, tx, machine)
-	if err != nil {
-		return err
-	}
-	return republishMappedProjectSessionsBetweenTx(ctx, tx, machine, beforeMappings, afterMappings)
-}
-
-func republishMappedProjectSessionsBetweenTx(
-	ctx context.Context,
-	tx *sql.Tx,
-	machine string,
-	beforeMappings, afterMappings []WorktreeProjectMapping,
-) error {
-	machine = strings.TrimSpace(machine)
-	if machine == "" {
-		return nil
-	}
-	active, err := conversationExportActiveTx(contextTransaction{ctx: ctx, tx: tx})
-	if err != nil || !active {
-		return err
-	}
-	changed, err := func() ([]conversationSessionChangeTarget, error) {
-		rows, qErr := tx.QueryContext(ctx, `
-			SELECT s.id, s.project, s.cwd, snap.project, snap.root_path, snap.remote_resolution, s.deleted_at IS NOT NULL
-			FROM sessions s
-			JOIN session_project_identity_snapshots snap ON snap.session_id = s.id
-			WHERE s.machine = ?
-			  AND (
-				(snap.remote_resolution = 'resolved' AND snap.git_remote != '' AND snap.project != s.project)
-				OR (snap.remote_resolution = 'unknown' AND snap.git_remote = '' AND snap.repository_path = '')
-			  )
-			  AND NOT EXISTS (SELECT 1 FROM session_project_assignments a WHERE a.session_id = s.id)
-			  AND (EXISTS (SELECT 1 FROM conversation_messages cm WHERE cm.session_id = s.id AND cm.removed = 0)
-			    OR EXISTS (SELECT 1 FROM conversation_session_changes cc WHERE cc.session_id = s.id))
-			ORDER BY s.id`, machine,
-		)
-		if qErr != nil {
-			return nil, fmt.Errorf("listing mapped sessions to republish: %w", qErr)
-		}
-		defer rows.Close()
-		var out []conversationSessionChangeTarget
-		for rows.Next() {
-			var id, sessProj, cwd, snapProj, rootPath, resolution string
-			var deleted bool
-			if err := rows.Scan(&id, &sessProj, &cwd, &snapProj, &rootPath, &resolution, &deleted); err != nil {
-				return nil, fmt.Errorf("scanning mapped session to republish: %w", err)
-			}
-			effective := strings.TrimSpace(sessProj)
-			matchPath := strings.TrimSpace(cwd)
-			if matchPath == "" {
-				matchPath = strings.TrimSpace(rootPath)
-			}
-			if effective == "" || matchPath == "" {
-				continue
-			}
-			current := strings.TrimSpace(snapProj)
-			if current == "" {
-				current = effective
-			}
-			beforeMapped, beforeOK := ResolveWorktreeProjectFromMappings(beforeMappings, matchPath, current)
-			afterMapped, afterOK := ResolveWorktreeProjectFromMappings(afterMappings, matchPath, current)
-			sameMapping := (beforeOK && beforeMapped == effective) == (afterOK && afterMapped == effective)
-			if sameMapping && resolution == "unknown" {
-				beforeBound, beforeExact := mappingCheckoutBoundary(beforeMappings, matchPath)
-				afterBound, afterExact := mappingCheckoutBoundary(afterMappings, matchPath)
-				sameMapping = beforeBound == afterBound && beforeExact == afterExact
-			}
-			if sameMapping {
-				continue
-			}
-			out = append(out, conversationSessionChangeTarget{id: id, deleted: deleted})
-		}
-		return out, rows.Err()
-	}()
-	if err != nil || len(changed) == 0 {
-		return err
-	}
-	return publishConversationSessionChangesTx(ctx, tx, changed)
-}
-
-func getWorktreeProjectMappingTx(
-	ctx context.Context,
-	tx *sql.Tx,
 	machine string,
 	id int64,
 ) (WorktreeProjectMapping, error) {
-	row := tx.QueryRowContext(ctx, `
+	row := db.getWriter().QueryRowContext(ctx, `
 		SELECT `+worktreeMappingColumns+`
 		FROM worktree_project_mappings
 		WHERE id = ? AND machine = ?`,
@@ -987,28 +813,27 @@ func (db *DB) applyMappedSessionProjectTx(
 // ActiveWorktreeMappingBoundary returns the discovery boundary for the longest
 // active worktree mapping (stored or configured) whose full layout and pattern
 // match path on machine. For dynamic layouts, it returns the exact matched
-// worktree root directory with exactCheckout=true. For explicit prefix rules,
-// it returns the rule's path prefix with exactCheckout=false.
+// worktree root directory; for explicit prefix rules, it returns the prefix.
 func (db *DB) ActiveWorktreeMappingBoundary(
 	ctx context.Context,
 	machine, path string,
-) (string, bool) {
+) string {
 	machine = strings.TrimSpace(machine)
 	if machine == "" || strings.TrimSpace(path) == "" {
-		return "", false
+		return ""
 	}
 	mappings, err := db.loadActiveWorktreeMappings(ctx, db.getReader(), machine)
 	if err != nil {
-		return "", false
+		return ""
 	}
-	boundary, exact := mappingCheckoutBoundary(mappings, path)
+	boundary := mappingCheckoutBoundary(mappings, path)
 	if boundary == "" {
-		return "", false
+		return ""
 	}
-	return filepath.Clean(filepath.FromSlash(boundary)), exact
+	return filepath.Clean(filepath.FromSlash(boundary))
 }
 
-func mappingCheckoutBoundary(mappings []WorktreeProjectMapping, path string) (string, bool) {
+func mappingCheckoutBoundary(mappings []WorktreeProjectMapping, path string) string {
 	for _, m := range mappings {
 		if !worktreePathMatches(m.PathPrefix, path) {
 			continue
@@ -1016,15 +841,15 @@ func mappingCheckoutBoundary(mappings []WorktreeProjectMapping, path string) (st
 		switch m.Layout {
 		case "", WorktreeMappingLayoutExplicit:
 			if m.Project != "" {
-				return normalizedMappingPath(m.PathPrefix), false
+				return normalizedMappingPath(m.PathPrefix)
 			}
 		default:
 			if _, matchedRoot, ok := worktree.ResolveProjectRoot(m.PathPrefix, m.Layout, m.Pattern, path); ok {
-				return normalizedMappingPath(matchedRoot), true
+				return normalizedMappingPath(matchedRoot)
 			}
 		}
 	}
-	return "", false
+	return ""
 }
 
 func (db *DB) ApplyWorktreeProjectMappings(

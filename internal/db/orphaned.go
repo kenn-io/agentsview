@@ -2280,9 +2280,6 @@ func (d *DB) CopySessionMetadataFrom(
 			return err
 		}
 	}
-	if err := copyProjectIdentityCatalogTx(ctx, tx); err != nil {
-		return err
-	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}

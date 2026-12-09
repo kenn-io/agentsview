@@ -219,14 +219,6 @@ type ProjectIdentityObservation struct {
 	// OriginImported marks an authoritative per-session identity loaded from
 	// origin metadata, exempting it from local checkout freshness checks.
 	OriginImported bool `json:"-"`
-	// NonGitPresent reports that permitted local discovery positively observed
-	// the working directory existing on disk without a Git repository (or hit a
-	// conflicting sibling worktree container), blocking read-time remote fallback.
-	NonGitPresent bool `json:"-"`
-	// CheckoutMissing reports that permitted local discovery confirmed the
-	// working directory no longer exists on disk (ENOENT), clearing an earlier
-	// NonGitPresent flag when observed at a newer timestamp. Not stored.
-	CheckoutMissing bool `json:"-"`
 }
 
 type SessionExportCursor struct {

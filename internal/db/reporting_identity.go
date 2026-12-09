@@ -19,7 +19,7 @@ func (db *DB) reportingSessionReferences(
 		ids[i] = session.SessionID
 	}
 	repoRootKeys := make(map[string]string)
-	refs, err := db.loadExportProjectReferencesWithRepoRoots(ctx, tx, ids, scope, nil, repoRootKeys)
+	refs, err := loadExportProjectReferencesWithRepoRoots(ctx, tx, ids, scope, nil, repoRootKeys)
 	return refs, repoRootKeys, err
 }
 

@@ -1,7 +1,6 @@
 package db
 
 import (
-	"cmp"
 	"context"
 	"crypto/rand"
 	"database/sql"
@@ -14,7 +13,6 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/export"
-	"go.kenn.io/agentsview/internal/worktree"
 )
 
 const (
@@ -1005,9 +1003,6 @@ func (db *DB) upsertProjectIdentityObservationWithSnapshotProjectTxContext(
 		allowSnapshotProjectCorrection,
 	)
 	if err != nil {
-		return false, nil, err
-	}
-	if err := db.recordProjectIdentityCatalogTx(ctx, tx, normalized); err != nil {
 		return false, nil, err
 	}
 	if promoted == nil && adopted {
@@ -2156,32 +2151,17 @@ func resolveExportProjectRef(
 // loadExportProjectReferences loads session_project_identity_snapshots in
 // bounded chunks using only the columns needed by ResolveProjectReferenceFromObservation
 // and resolves each row through memo. Sessions without a snapshot are omitted.
-func (db *DB) loadExportProjectReferences(
+func loadExportProjectReferences(
 	ctx context.Context,
 	q sessionExportQuerier,
 	sessionIDs []string,
 	scope export.IdentityScope,
 	memo map[export.ProjectIdentityObservation]export.ProjectReference,
 ) (map[string]export.ProjectReference, error) {
-	return db.loadExportProjectReferencesWithRepoRoots(ctx, q, sessionIDs, scope, memo, nil)
+	return loadExportProjectReferencesWithRepoRoots(ctx, q, sessionIDs, scope, memo, nil)
 }
 
-type projectMachineKey struct {
-	project string
-	machine string
-}
-
-type resolvedProjectRemote struct {
-	gitRemote string
-	ok        bool
-}
-
-type presentCheckoutKey struct {
-	machine   string
-	exactRoot string
-}
-
-func (db *DB) loadExportProjectReferencesWithRepoRoots(
+func loadExportProjectReferencesWithRepoRoots(
 	ctx context.Context,
 	q sessionExportQuerier,
 	sessionIDs []string,
@@ -2196,495 +2176,45 @@ func (db *DB) loadExportProjectReferencesWithRepoRoots(
 	if memo == nil {
 		memo = make(map[export.ProjectIdentityObservation]export.ProjectReference, 64)
 	}
-	mappingsByMachine := make(map[string][]WorktreeProjectMapping)
-	remoteByProjectMachine := make(map[projectMachineKey]resolvedProjectRemote)
-	checkoutStates := make(map[presentCheckoutKey]cachedCheckoutState)
-	repoCatalog := make(map[presentCheckoutKey]cachedProjectRepository)
-
 	err := queryChunked(sessionIDs, func(chunk []string) error {
 		placeholders, args := InPlaceholders(chunk)
 		rows, err := q.QueryContext(ctx, `
-			SELECT snap.session_id, snap.project, snap.machine, snap.root_path,
-				snap.git_remote, snap.git_remote_name,
-				snap.repository_path, snap.worktree_name,
-				snap.worktree_root_path, snap.worktree_relationship, snap.checkout_state,
-				snap.git_branch, snap.remote_resolution, snap.observed_at,
-				COALESCE(s.project, ''), COALESCE(s.cwd, '')
-			FROM session_project_identity_snapshots snap
-			LEFT JOIN sessions s ON s.id = snap.session_id
-			WHERE snap.session_id IN `+placeholders, args...)
+			SELECT session_id, project, machine, root_path, git_remote,
+				git_remote_name, repository_path, worktree_name,
+				worktree_root_path, worktree_relationship, checkout_state,
+				git_branch, remote_resolution
+			FROM session_project_identity_snapshots
+			WHERE session_id IN `+placeholders, args...)
 		if err != nil {
 			return fmt.Errorf("listing session project identity snapshots: %w", err)
 		}
 		defer rows.Close()
-		snapshots := make(map[string]export.ProjectIdentityObservation, len(chunk))
-		sessionProjects := make(map[string]string, len(chunk))
-		sessionCwds := make(map[string]string, len(chunk))
 		for rows.Next() {
 			var obs export.ProjectIdentityObservation
-			var observedAtStr, sessionProject, sessionCwd string
 			if err := rows.Scan(
 				&obs.SessionID, &obs.Project, &obs.Machine, &obs.RootPath,
-				&obs.GitRemote, &obs.GitRemoteName,
-				&obs.RepositoryPath, &obs.WorktreeName, &obs.WorktreeRootPath,
+				&obs.GitRemote, &obs.GitRemoteName, &obs.RepositoryPath,
+				&obs.WorktreeName, &obs.WorktreeRootPath,
 				&obs.WorktreeRelationship, &obs.CheckoutState, &obs.GitBranch,
-				&obs.RemoteResolution, &observedAtStr, &sessionProject, &sessionCwd,
+				&obs.RemoteResolution,
 			); err != nil {
 				return fmt.Errorf("scanning session project identity snapshot: %w", err)
 			}
-			if t, parseErr := time.Parse(time.RFC3339Nano, observedAtStr); parseErr == nil {
-				obs.ObservedAt = t
-			}
-			snapshots[obs.SessionID] = obs
-			sessionProjects[obs.SessionID] = sessionProject
-			sessionCwds[obs.SessionID] = sessionCwd
-		}
-		if err := rows.Err(); err != nil {
-			return fmt.Errorf("iterating session project identity snapshots: %w", err)
-		}
-		if err := rows.Close(); err != nil {
-			return fmt.Errorf("closing session project identity snapshots: %w", err)
-		}
-		if err := db.resolveExportFallbackAndMappedSnapshots(
-			ctx, q, snapshots, sessionProjects, sessionCwds,
-			mappingsByMachine, remoteByProjectMachine, checkoutStates, repoCatalog,
-		); err != nil {
-			return err
-		}
-		for id, obs := range snapshots {
-			obs.NonGitPresent = false
-			obs.ObservedAt = time.Time{}
-			out[id] = resolveExportProjectRef(obs, scope, memo)
+			out[obs.SessionID] = resolveExportProjectRef(obs, scope, memo)
 			if repoRootKeys != nil && obs.RepositoryPath != "" && obs.RepositoryPath != obs.RootPath {
 				repoObs := obs
 				repoObs.RootPath = obs.RepositoryPath
 				if repoRef := resolveExportProjectRef(repoObs, scope, memo); repoRef.Identity != nil && repoRef.Identity.RootKey != "" {
-					repoRootKeys[id] = repoRef.Identity.RootKey
+					repoRootKeys[obs.SessionID] = repoRef.Identity.RootKey
 				}
 			}
+		}
+		if err := rows.Err(); err != nil {
+			return fmt.Errorf("iterating session project identity snapshots: %w", err)
 		}
 		return nil
 	})
 	return out, err
-}
-
-// resolveExportFallbackAndMappedSnapshots performs read-time project identity
-// resolution on an export batch without mutating stored SQLite snapshots:
-//  1. For unknown snapshots in recognized ephemeral worktree layouts or active
-//     worktree-mapped folders (unless positively observed non-Git), borrow the
-//     unambiguous direct Git remote of (effectiveProject, machine).
-//  2. For resolved remote-backed snapshots whose stored source label differs
-//     from sessions.project, align the export label when an active worktree
-//     mapping proves the mapping and no manual override exists.
-func (db *DB) resolveExportFallbackAndMappedSnapshots(
-	ctx context.Context,
-	q sessionExportQuerier,
-	snapshots map[string]export.ProjectIdentityObservation,
-	sessionProjects map[string]string,
-	sessionCwds map[string]string,
-	mappingsByMachine map[string][]WorktreeProjectMapping,
-	remoteByProjectMachine map[projectMachineKey]resolvedProjectRemote,
-	checkoutStates map[presentCheckoutKey]cachedCheckoutState,
-	repoCatalog map[presentCheckoutKey]cachedProjectRepository,
-) error {
-	var fallbackIDs, mappedIDs []string
-	matchPaths := make(map[string]string)
-	for id, obs := range snapshots {
-		effective := strings.TrimSpace(sessionProjects[id])
-		matchPath := cmp.Or(strings.TrimSpace(sessionCwds[id]), strings.TrimSpace(obs.RootPath))
-		if effective == "" || matchPath == "" || obs.Machine == "" {
-			continue
-		}
-		if obs.RemoteResolution == export.ProjectResolutionUnknown &&
-			obs.GitRemote == "" &&
-			obs.RepositoryPath == "" {
-			fallbackIDs = append(fallbackIDs, id)
-			matchPaths[id] = matchPath
-			continue
-		}
-		if obs.RemoteResolution == export.ProjectResolutionResolved &&
-			obs.GitRemote != "" &&
-			obs.Project != effective {
-			mappedIDs = append(mappedIDs, id)
-			matchPaths[id] = matchPath
-		}
-	}
-	if len(fallbackIDs) == 0 && len(mappedIDs) == 0 {
-		return nil
-	}
-
-	assignCheckIDs := make([]string, 0, len(fallbackIDs)+len(mappedIDs))
-	assignCheckIDs = append(assignCheckIDs, fallbackIDs...)
-	assignCheckIDs = append(assignCheckIDs, mappedIDs...)
-	assigned, err := loadAssignedSessionIDs(ctx, q, assignCheckIDs)
-	if err != nil {
-		return err
-	}
-
-	loadMappings := func(machine string) ([]WorktreeProjectMapping, error) {
-		if m, ok := mappingsByMachine[machine]; ok {
-			return m, nil
-		}
-		m, err := db.loadActiveWorktreeMappings(ctx, q, machine)
-		if err != nil {
-			return nil, fmt.Errorf("loading worktree mappings for export: %w", err)
-		}
-		mappingsByMachine[machine] = m
-		return m, nil
-	}
-
-	for _, id := range fallbackIDs {
-		obs := snapshots[id]
-		effective := strings.TrimSpace(sessionProjects[id])
-		matchPath := matchPaths[id]
-		known := worktree.MatchKnownLayout(matchPath)
-		mappings, err := loadMappings(obs.Machine)
-		if err != nil {
-			return err
-		}
-		mappedEligible := false
-		var mappedBound string
-		var mappedExact bool
-		targetProject := effective
-		if assigned[id] {
-			// Manual project overrides do not prove repository ownership; keep
-			// fallback scoped to the session's original source project.
-			targetProject = strings.TrimSpace(obs.Project)
-		} else {
-			current := cmp.Or(strings.TrimSpace(obs.Project), effective)
-			if mapped, ok := ResolveWorktreeProjectFromMappings(mappings, matchPath, current); ok && mapped == effective {
-				mappedEligible = true
-				mappedBound, mappedExact = mappingCheckoutBoundary(mappings, matchPath)
-			}
-		}
-		if targetProject == "" || (!known.EligibleForFallback() && !mappedEligible) {
-			continue
-		}
-		lookupRoot := cmp.Or(exactCheckoutRootForPath(known, mappedBound, mappedExact), canonicalCatalogPath(matchPath))
-		if lookupRoot == "" {
-			continue
-		}
-		cs, found, err := lookupCheckoutState(ctx, q, obs.Machine, lookupRoot, checkoutStates)
-		if err != nil {
-			return err
-		}
-		// Require confirmed filesystem state (deleted or previously Git) from
-		// project_identity_checkout_states so unprobed, probe-blocked, or
-		// live non-Git directories never borrow another checkout's remote.
-		if !found || cs.State == CheckoutStateNonGit {
-			continue
-		}
-		if (cs.State == CheckoutStateGit || cs.State == CheckoutStateMissing) && cs.RepositoryPath != "" {
-			repo, repoFound, err := lookupProjectRepository(ctx, q, obs.Machine, cs.RepositoryPath, repoCatalog)
-			if err != nil {
-				return err
-			}
-			if repoFound {
-				if repo.RemoteResolution == export.ProjectResolutionResolved && repo.GitRemote != "" {
-					obs.Project = targetProject
-					obs.GitRemote = repo.GitRemote
-					obs.GitRemoteName = ""
-					obs.RepositoryPath = repo.RepositoryPath
-					obs.RemoteResolution = export.ProjectResolutionResolved
-					obs.RemoteCandidateCount = 1
-					if obs.WorktreeRelationship == "" || obs.WorktreeRelationship == export.WorktreeUnknown {
-						obs.WorktreeRelationship = export.WorktreeLinked
-					}
-					snapshots[id] = obs
-				}
-				continue
-			}
-		}
-		resolved, err := db.lookupUnambiguousProjectRemote(
-			ctx, q, targetProject, obs.Machine, remoteByProjectMachine, repoCatalog,
-		)
-		if err != nil {
-			return err
-		}
-		if !resolved.ok {
-			continue
-		}
-		obs.Project = targetProject
-		obs.GitRemote = resolved.gitRemote
-		obs.GitRemoteName = ""
-		obs.RemoteResolution = export.ProjectResolutionResolved
-		obs.RemoteCandidateCount = 1
-		if obs.WorktreeRelationship == "" || obs.WorktreeRelationship == export.WorktreeUnknown {
-			obs.WorktreeRelationship = export.WorktreeLinked
-		}
-		snapshots[id] = obs
-	}
-
-	for _, id := range mappedIDs {
-		if assigned[id] {
-			continue
-		}
-		obs := snapshots[id]
-		effective := strings.TrimSpace(sessionProjects[id])
-		mappings, err := loadMappings(obs.Machine)
-		if err != nil {
-			return err
-		}
-		current := cmp.Or(strings.TrimSpace(obs.Project), effective)
-		if mapped, ok := ResolveWorktreeProjectFromMappings(mappings, matchPaths[id], current); ok && mapped == effective {
-			obs.Project = effective
-			snapshots[id] = obs
-		}
-	}
-	return nil
-}
-
-func loadAssignedSessionIDs(
-	ctx context.Context,
-	q sessionExportQuerier,
-	sessionIDs []string,
-) (map[string]bool, error) {
-	assigned := make(map[string]bool)
-	if len(sessionIDs) == 0 {
-		return assigned, nil
-	}
-	err := queryChunked(sessionIDs, func(chunk []string) error {
-		placeholders, args := InPlaceholders(chunk)
-		rows, err := q.QueryContext(ctx, `
-			SELECT session_id
-			FROM session_project_assignments
-			WHERE session_id IN `+placeholders,
-			args...,
-		)
-		if err != nil {
-			return fmt.Errorf("checking session project assignments for export: %w", err)
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
-				return fmt.Errorf("scanning session project assignment: %w", err)
-			}
-			assigned[id] = true
-		}
-		return rows.Err()
-	})
-	return assigned, err
-}
-
-func exactCheckoutRootForPath(
-	known worktree.PathLayoutMatch,
-	customBound string,
-	customExact bool,
-) string {
-	if customBound != "" && (known.Root == "" || (customBound != known.Root && worktree.PathWithinRoot(customBound, known.Root))) {
-		if customExact {
-			return customBound
-		}
-		return ""
-	}
-	return known.Root
-}
-
-func (db *DB) lookupUnambiguousProjectRemote(
-	ctx context.Context,
-	q sessionExportQuerier,
-	project, machine string,
-	cache map[projectMachineKey]resolvedProjectRemote,
-	repoCatalog map[presentCheckoutKey]cachedProjectRepository,
-) (resolvedProjectRemote, error) {
-	key := projectMachineKey{project: project, machine: machine}
-	if cached, ok := cache[key]; ok {
-		return cached, nil
-	}
-	remote, ok, err := unambiguousRemoteForProjectMachine(ctx, q, project, machine, repoCatalog)
-	if err != nil {
-		return resolvedProjectRemote{}, err
-	}
-	res := resolvedProjectRemote{gitRemote: remote, ok: ok}
-	cache[key] = res
-	return res, nil
-}
-
-// unambiguousRemoteForProjectMachine returns the sole normalized Git remote
-// observed directly across checkouts of (project, machine), overlaying the
-// live repository catalog so renamed remotes, ambiguous repos, and remote-less
-// Git checkouts stay authoritative across projects.
-func unambiguousRemoteForProjectMachine(
-	ctx context.Context,
-	q sessionExportQuerier,
-	project, machine string,
-	repoCatalog map[presentCheckoutKey]cachedProjectRepository,
-) (string, bool, error) {
-	rows, err := q.QueryContext(ctx, `
-		WITH active_snaps AS (
-			SELECT snap.root_path, snap.git_remote, snap.normalized_remote,
-				snap.remote_resolution, snap.repository_path,
-				snap.worktree_relationship, snap.observed_at,
-				CASE WHEN snap.recorded_git_remote != '' AND snap.git_remote_name = '' THEN 1 ELSE 0 END AS is_recorded
-			FROM session_project_identity_snapshots snap
-			JOIN sessions s ON s.id = snap.session_id
-			WHERE s.deleted_at IS NULL
-			  AND s.project = ?1 AND s.machine = ?2
-			  AND snap.machine = ?2
-			  AND snap.remote_resolution != 'unknown'
-			  AND NOT EXISTS (
-				SELECT 1 FROM session_project_assignments a
-				WHERE a.session_id = s.id AND snap.project != s.project
-			  )
-		)
-		SELECT root_path, git_remote, normalized_remote, remote_resolution,
-			repository_path, worktree_relationship, observed_at, is_recorded
-		FROM active_snaps
-		UNION ALL
-		SELECT obs.root_path, obs.git_remote, obs.normalized_remote,
-			obs.remote_resolution, obs.repository_path,
-			obs.worktree_relationship, obs.observed_at,
-			CASE WHEN obs.git_remote != '' AND obs.git_remote_name = '' THEN 1 ELSE 0 END AS is_recorded
-		FROM project_identity_observations obs
-		WHERE obs.project = ?1 AND obs.machine = ?2
-		  AND obs.remote_resolution != 'unknown'
-		  AND NOT EXISTS (
-			SELECT 1 FROM active_snaps a
-			WHERE a.root_path = obs.root_path
-			  AND a.git_remote = obs.git_remote
-		  )
-		  AND NOT EXISTS (
-			SELECT 1 FROM session_project_identity_snapshots snap
-			JOIN sessions s ON s.id = snap.session_id
-			JOIN session_project_assignments a ON a.session_id = s.id
-			WHERE s.deleted_at IS NULL
-			  AND s.project = ?1 AND s.machine = ?2
-			  AND snap.machine = ?2
-			  AND snap.root_path = obs.root_path
-			  AND snap.git_remote = obs.git_remote
-			  AND snap.project != s.project
-		  )`,
-		project, machine,
-	)
-	if err != nil {
-		return "", false, fmt.Errorf("checking unambiguous project remote: %w", err)
-	}
-	defer rows.Close()
-
-	type checkoutEvidence struct {
-		observedAt       time.Time
-		hasTime          bool
-		live             bool
-		gitRemote        string
-		normalizedRemote string
-		resolution       export.ProjectResolution
-		remoteLessRepo   bool
-		conflict         bool
-	}
-	byCheckout := map[string]checkoutEvidence{}
-	var checkoutOrder []string
-	mergeEvidence := func(checkoutKey string, ev checkoutEvidence) {
-		existing, ok := byCheckout[checkoutKey]
-		if !ok {
-			byCheckout[checkoutKey] = ev
-			checkoutOrder = append(checkoutOrder, checkoutKey)
-			return
-		}
-		if ev.live != existing.live {
-			if ev.live {
-				byCheckout[checkoutKey] = ev
-			}
-			return
-		}
-		if ev.live {
-			if ev.hasTime && (!existing.hasTime || ev.observedAt.After(existing.observedAt)) {
-				byCheckout[checkoutKey] = ev
-				return
-			}
-			if existing.hasTime && (!ev.hasTime || ev.observedAt.Before(existing.observedAt)) {
-				return
-			}
-		}
-		if existing.resolution != ev.resolution ||
-			existing.remoteLessRepo != ev.remoteLessRepo ||
-			existing.normalizedRemote != ev.normalizedRemote {
-			existing.conflict = true
-			byCheckout[checkoutKey] = existing
-		}
-	}
-
-	for rows.Next() {
-		var rootPath, gitRemote, normalizedRemote, repoPath, observedAtStr string
-		var resolution export.ProjectResolution
-		var relationship export.WorktreeRelationship
-		var isRecordedInt int
-		if err := rows.Scan(
-			&rootPath, &gitRemote, &normalizedRemote, &resolution,
-			&repoPath, &relationship, &observedAtStr, &isRecordedInt,
-		); err != nil {
-			return "", false, fmt.Errorf("scanning project remote candidate: %w", err)
-		}
-		remoteLessRepo := gitRemote == "" && resolution == export.ProjectResolutionResolved &&
-			(repoPath != "" || relationship == export.WorktreeMain || relationship == export.WorktreeLinked)
-		if resolution != export.ProjectResolutionAmbiguous && !remoteLessRepo &&
-			(gitRemote == "" || resolution != export.ProjectResolutionResolved || normalizedRemote == "") {
-			continue
-		}
-		checkoutKey := canonicalCatalogPath(cmp.Or(repoPath, rootPath))
-		obsTime, parseErr := time.Parse(time.RFC3339Nano, observedAtStr)
-		mergeEvidence(checkoutKey, checkoutEvidence{
-			observedAt:       obsTime,
-			hasTime:          parseErr == nil,
-			live:             isRecordedInt == 0,
-			gitRemote:        gitRemote,
-			normalizedRemote: normalizedRemote,
-			resolution:       resolution,
-			remoteLessRepo:   remoteLessRepo,
-		})
-	}
-	if err := rows.Err(); err != nil {
-		return "", false, fmt.Errorf("iterating project remote candidates: %w", err)
-	}
-	if err := rows.Close(); err != nil {
-		return "", false, fmt.Errorf("closing project remote candidates: %w", err)
-	}
-
-	// Overlay authoritative live repository state from project_identity_repositories
-	// so remote renames or ambiguity observed via any session or worktree on this
-	// machine apply uniformly across every project referencing the repository.
-	for _, checkoutKey := range checkoutOrder {
-		if checkoutKey == "" {
-			continue
-		}
-		repo, found, err := lookupProjectRepository(ctx, q, machine, checkoutKey, repoCatalog)
-		if err != nil {
-			return "", false, err
-		}
-		if !found || repo.RemoteResolution == export.ProjectResolutionUnknown {
-			continue
-		}
-		mergeEvidence(checkoutKey, checkoutEvidence{
-			observedAt:       repo.ObservedAt,
-			hasTime:          !repo.ObservedAt.IsZero(),
-			live:             true,
-			gitRemote:        repo.GitRemote,
-			normalizedRemote: repo.NormalizedRemote,
-			resolution:       repo.RemoteResolution,
-			remoteLessRepo:   repo.GitRemote == "" && repo.RemoteResolution == export.ProjectResolutionResolved,
-		})
-	}
-
-	var chosenRemote, chosenNormalized string
-	for _, checkoutKey := range checkoutOrder {
-		ev := byCheckout[checkoutKey]
-		if ev.conflict || ev.resolution == export.ProjectResolutionAmbiguous || ev.remoteLessRepo {
-			return "", false, nil
-		}
-		if ev.gitRemote == "" || ev.resolution != export.ProjectResolutionResolved || ev.normalizedRemote == "" {
-			continue
-		}
-		if chosenNormalized == "" {
-			chosenRemote = ev.gitRemote
-			chosenNormalized = ev.normalizedRemote
-		} else if chosenNormalized != ev.normalizedRemote {
-			return "", false, nil
-		}
-	}
-	if chosenRemote == "" {
-		return "", false, nil
-	}
-	return chosenRemote, true, nil
 }
 
 func (db *DB) listSessionProjectIdentitySnapshotsFrom(

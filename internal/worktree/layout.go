@@ -23,7 +23,7 @@ const (
 	// sibling container on disk (such as .codex/worktrees/<hash>/<repo>).
 	PathLayoutOpaque
 	// PathLayoutBarrier marks a temporary worktree directory that stops
-	// ancestor Git discovery without sibling recovery or fallback inheritance
+	// ancestor Git discovery without sibling recovery
 	// (bare .roborev/ci-worktrees/roborev-ci-<job>-<id>).
 	PathLayoutBarrier
 )
@@ -37,14 +37,6 @@ type PathLayoutMatch struct {
 	MarkerDir    string
 	ContainerDir string
 	Leaf         string
-}
-
-// EligibleForFallback reports whether a deleted checkout matching this layout
-// may borrow an unambiguous repository remote from the same (project, machine).
-func (m PathLayoutMatch) EligibleForFallback() bool {
-	return m.Kind == PathLayoutNested ||
-		m.Kind == PathLayoutContainer ||
-		m.Kind == PathLayoutOpaque
 }
 
 // NativeRoot converts Root to native OS path separators.

@@ -530,7 +530,7 @@ func (db *DB) attachConversationMetadata(ctx context.Context, tx *sql.Tx, archiv
 		return err
 	}
 	memo := make(map[export.ProjectIdentityObservation]export.ProjectReference, 32)
-	refs, err := db.loadExportProjectReferences(ctx, tx, ids, scope, memo)
+	refs, err := loadExportProjectReferences(ctx, tx, ids, scope, memo)
 	if err != nil {
 		return err
 	}

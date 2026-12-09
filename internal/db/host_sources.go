@@ -55,8 +55,6 @@ func (db *DB) ClearHostSources(ctx context.Context) error {
 			`DELETE FROM artifact_checkpoint_stage_sessions`, `DELETE FROM artifact_checkpoint_stages`,
 			`DELETE FROM worktree_project_mappings`, `DELETE FROM project_identity_observations`,
 			`DELETE FROM session_project_identity_snapshots`, `DELETE FROM repository_project_names`,
-			`DELETE FROM project_identity_repositories`, `DELETE FROM project_identity_checkout_states`,
-			`DELETE FROM archive_metadata WHERE key = 'configured_worktree_mappings_snapshot'`,
 			`DELETE FROM worktree_project_mapping_changes`, `DELETE FROM project_identity_observation_changes`,
 			`DELETE FROM session_project_identity_snapshot_changes`,
 			`DELETE FROM archive_session_provenance`, `DELETE FROM archive_attachment_sources`,

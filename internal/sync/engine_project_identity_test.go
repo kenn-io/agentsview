@@ -105,7 +105,6 @@ func TestDiscoverDeletedWorktreeIdentity(t *testing.T) {
 		assert.Equal(t, resolvedRepo, id.repositoryPath)
 		assert.Equal(t, export.WorktreeLinked, id.worktreeKind)
 		assert.Equal(t, "https://example.com/acme/app.git", id.remotes["origin"])
-		assert.False(t, id.nonGitPresent)
 	})
 
 	t.Run("container worktree recovers from surviving sibling and rejects sibling conflict", func(t *testing.T) {
@@ -166,7 +165,6 @@ func TestDiscoverDeletedWorktreeIdentity(t *testing.T) {
 
 		conflict := discoverLocalGitIdentity(gone, allowAll)
 		assert.Empty(t, conflict.rootPath)
-		assert.True(t, conflict.nonGitPresent)
 	})
 
 	t.Run("existing non-git worktree directory stops at boundary", func(t *testing.T) {
@@ -183,8 +181,6 @@ func TestDiscoverDeletedWorktreeIdentity(t *testing.T) {
 
 		id := discoverLocalGitIdentity(plainDir, allowAll)
 		assert.Empty(t, id.rootPath)
-		assert.True(t, id.nonGitPresent)
-		assert.False(t, id.checkoutMissing)
 	})
 
 	t.Run("bare roborev ci barrier does not climb into enclosing repo", func(t *testing.T) {
@@ -200,8 +196,6 @@ func TestDiscoverDeletedWorktreeIdentity(t *testing.T) {
 
 		id := discoverLocalGitIdentity(gone, allowAll)
 		assert.Empty(t, id.rootPath)
-		assert.True(t, id.checkoutMissing)
-		assert.False(t, id.nonGitPresent)
 	})
 
 	t.Run("missing subdir inside surviving main repo recovers main repo", func(t *testing.T) {
@@ -259,88 +253,4 @@ func TestProjectIdentityCacheInvalidatesOnWorktreeMappingChange(t *testing.T) {
 	require.True(t, ok)
 	assert.Empty(t, after.GitRemote)
 	assert.Empty(t, after.RemoteResolution)
-	assert.True(t, after.CheckoutMissing)
-	assert.False(t, after.NonGitPresent)
-}
-
-func TestBackfillProjectIdentityCheckoutStatesProbesUnknownAndRespectsGuards(t *testing.T) {
-	ctx := t.Context()
-	database := openTestDB(t)
-	engine := NewEngine(ctx, database, EngineConfig{Machine: "local"})
-	t.Cleanup(engine.Close)
-
-	now := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
-	base := t.TempDir()
-	mainRepo := filepath.Join(base, "app")
-	require.NoError(t, os.MkdirAll(filepath.Join(mainRepo, ".git"), 0o755))
-	require.NoError(t, os.WriteFile(
-		filepath.Join(mainRepo, ".git", "config"),
-		[]byte("[remote \"origin\"]\n\turl = https://example.com/acme/app.git\n"),
-		0o644,
-	))
-
-	// Seed a resolved main checkout so (app, local) has an unambiguous remote.
-	require.NoError(t, database.UpsertSession(ctx, db.Session{
-		ID: "main-1", Project: "app", Machine: "local", Agent: "claude", Cwd: mainRepo,
-		StartedAt: new("2026-07-28T10:00:00Z"), EndedAt: new("2026-07-28T10:01:00Z"),
-	}))
-	require.NoError(t, database.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{
-		SessionID: "main-1", Project: "app", Machine: "local",
-		RootPath: mainRepo, RepositoryPath: mainRepo, WorktreeRelationship: export.WorktreeMain,
-		GitRemote: "https://example.com/acme/app.git", GitRemoteName: "origin",
-		RemoteResolution: export.ProjectResolutionResolved, ObservedAt: now,
-	}))
-
-	// Seed a pre-upgrade unknown deleted worktree snapshot (no catalog entry yet)
-	// and a remote-machine unknown session that must not be probed locally.
-	goneWT := filepath.Join(base, ".codex", "worktrees", "a1b2", "app")
-	require.NoError(t, database.UpsertSession(ctx, db.Session{
-		ID: "pre-upgrade-gone", Project: "app", Machine: "local", Agent: "codex", Cwd: goneWT,
-		StartedAt: new("2026-07-28T10:02:00Z"), EndedAt: new("2026-07-28T10:03:00Z"),
-	}))
-	require.NoError(t, database.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{
-		SessionID: "pre-upgrade-gone", Project: "app", Machine: "local",
-		RootPath: goneWT, RemoteResolution: export.ProjectResolutionUnknown, ObservedAt: now,
-	}))
-
-	remoteWT := filepath.Join(base, ".codex", "worktrees", "c3d4", "app")
-	require.NoError(t, database.UpsertSession(ctx, db.Session{
-		ID: "remote-unknown", Project: "app", Machine: "other-host", Agent: "codex", Cwd: remoteWT,
-		StartedAt: new("2026-07-28T10:04:00Z"), EndedAt: new("2026-07-28T10:05:00Z"),
-	}))
-	require.NoError(t, database.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{
-		SessionID: "remote-unknown", Project: "app", Machine: "other-host",
-		RootPath: remoteWT, RemoteResolution: export.ProjectResolutionUnknown, ObservedAt: now,
-	}))
-
-	// Before backfill, pre-upgrade-gone has no confirmed checkout state and stays unknown.
-	_, foundBefore, err := database.GetProjectCheckoutState(ctx, "local", goneWT)
-	require.NoError(t, err)
-	assert.False(t, foundBefore)
-
-	require.NoError(t, engine.BackfillProjectIdentitySnapshots(ctx))
-
-	// Backfill confirms missing state in the catalog without rewriting the historical snapshot.
-	state, foundAfter, err := database.GetProjectCheckoutState(ctx, "local", goneWT)
-	require.NoError(t, err)
-	require.True(t, foundAfter)
-	assert.Equal(t, db.CheckoutStateMissing, state.State)
-
-	snaps, err := database.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"pre-upgrade-gone"})
-	require.NoError(t, err)
-	assert.Equal(t, export.ProjectResolutionUnknown, snaps["pre-upgrade-gone"].RemoteResolution)
-
-	exported, err := database.ExportSessionSummaries(ctx, db.SessionExportOptions{Limit: 20})
-	require.NoError(t, err)
-	for _, row := range exported.Rows {
-		if row.ID == "pre-upgrade-gone" {
-			require.NotNil(t, row.ProjectReference.Identity)
-			assert.Equal(t, "example.com/acme/app", row.ProjectReference.Identity.NormalizedRemote)
-		}
-	}
-
-	// Remote machine session must not be probed locally.
-	_, remoteFound, err := database.GetProjectCheckoutState(ctx, "other-host", remoteWT)
-	require.NoError(t, err)
-	assert.False(t, remoteFound)
 }

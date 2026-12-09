@@ -167,10 +167,6 @@ func (db *DB) ApplyWorktreeReclassification(
 			ErrWorktreeMappingSetChanged
 	}
 
-	beforeMappings, err := db.loadActiveWorktreeMappings(ctx, tx, normalized.Machine)
-	if err != nil {
-		return WorktreeProjectMapping{}, WorktreeReclassificationPreview{}, err
-	}
 	mapping, err := upsertWorktreeReclassificationMappingTx(
 		ctx, tx, normalized, collision,
 	)
@@ -192,11 +188,6 @@ func (db *DB) ApplyWorktreeReclassification(
 				return WorktreeProjectMapping{}, WorktreeReclassificationPreview{}, err
 			}
 		}
-	}
-	if err := db.republishMappedProjectSessionsTx(
-		ctx, tx, normalized.Machine, beforeMappings,
-	); err != nil {
-		return WorktreeProjectMapping{}, WorktreeReclassificationPreview{}, err
 	}
 	// Return the rule state committed by this correction, so a sequential batch
 	// can distinguish its own writes from intervening edits to the same machine.

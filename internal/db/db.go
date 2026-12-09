@@ -2299,7 +2299,7 @@ CREATE TABLE IF NOT EXISTS background_migrations (
     started_at      TEXT,
     updated_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
     completed_at    TEXT
-);` + projectIdentityCatalogSchemaSQL + projectIdentityRevisionSchemaSQL + projectIdentitySnapshotInvariantSchemaSQL + cursorAccountPollsSchemaSQL + `
+);` + projectIdentityRevisionSchemaSQL + projectIdentitySnapshotInvariantSchemaSQL + cursorAccountPollsSchemaSQL + `
 CREATE INDEX IF NOT EXISTS idx_cursor_account_polls_hour ON cursor_account_polls(hour_start);`
 
 const sessionStartCwdMigrationSQL = "ALTER TABLE sessions ADD COLUMN start_cwd TEXT NOT NULL DEFAULT ''"
@@ -2320,7 +2320,6 @@ var exportIdentityColumnMigrations = []schemaColumnMigration{
 	{"project_identity_observations", "remote_resolution", "ALTER TABLE project_identity_observations ADD COLUMN remote_resolution TEXT NOT NULL DEFAULT 'unknown'"},
 	{"project_identity_observations", "remote_candidate_count", "ALTER TABLE project_identity_observations ADD COLUMN remote_candidate_count INTEGER NOT NULL DEFAULT 0"},
 	{"session_project_identity_snapshots", "recorded_git_remote", "ALTER TABLE session_project_identity_snapshots ADD COLUMN recorded_git_remote TEXT NOT NULL DEFAULT ''"},
-	{"project_identity_checkout_states", "invalidated_at", "ALTER TABLE project_identity_checkout_states ADD COLUMN invalidated_at TEXT NOT NULL DEFAULT ''"},
 }
 
 var exportIdentityUpgradeTables = map[string]struct{}{
@@ -2331,8 +2330,6 @@ var exportIdentityUpgradeTables = map[string]struct{}{
 	"background_migrations":              {},
 	"project_identity_observations":      {},
 	"session_project_identity_snapshots": {},
-	"project_identity_repositories":      {},
-	"project_identity_checkout_states":   {},
 }
 
 func exportSchemaUpgradeTarget(err error) (*SchemaUpgradeRequiredError, bool) {
@@ -2424,12 +2421,6 @@ func UpgradeExportSchemaInPlace(ctx context.Context, path string, cause error) (
 		return err
 	}
 	if err := initializeSchemaUpgradeMetadata(ctx, tx); err != nil {
-		return err
-	}
-	if err := seedProjectIdentityCatalogTx(ctx, tx); err != nil {
-		return err
-	}
-	if err := markProjectIdentityCatalogSeededTx(ctx, tx); err != nil {
 		return err
 	}
 	if err := ensureProjectIdentityBackfillQueuedTx(
@@ -2577,8 +2568,6 @@ var readOnlyRequiredTables = []string{
 	"background_migrations",
 	"project_identity_observations",
 	"session_project_identity_snapshots",
-	"project_identity_repositories",
-	"project_identity_checkout_states",
 	"pg_sync_state",
 	"model_pricing",
 	"model_pricing_bands",
@@ -3578,10 +3567,6 @@ func schemaColumnMigrations() []schemaColumnMigration {
 			"ALTER TABLE session_project_identity_snapshots ADD COLUMN recorded_git_remote TEXT NOT NULL DEFAULT ''",
 		},
 		{
-			"project_identity_checkout_states", "invalidated_at",
-			"ALTER TABLE project_identity_checkout_states ADD COLUMN invalidated_at TEXT NOT NULL DEFAULT ''",
-		},
-		{
 			// These follow the columns their backfills read. Backfill once
 			// when the column is added; later writes compute it.
 			"sessions", "relationship_inferred",
@@ -4255,9 +4240,6 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 			"creating project identity metadata: %w", err,
 		)
 	}
-	if _, err := w.ExecContext(ctx, projectIdentityCatalogSchemaSQL); err != nil {
-		return fmt.Errorf("creating project identity catalog tables: %w", err)
-	}
 	if _, err := w.ExecContext(ctx, projectIdentityRevisionSchemaSQL); err != nil {
 		return fmt.Errorf("creating project identity revision triggers: %w", err)
 	}
@@ -4269,9 +4251,6 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 	}
 	if !deferWork {
 		if err := db.scrubProjectIdentityGitRemoteCredentialsLocked(ctx, w); err != nil {
-			return err
-		}
-		if err := ensureProjectIdentityCatalogSeededLocked(ctx, w); err != nil {
 			return err
 		}
 	}
@@ -5319,8 +5298,8 @@ func loadAutomatedSignalRefreshesTx(
 
 func (db *DB) deferredMaintenanceNeededLocked(ctx context.Context, w *writerHandle) (bool, error) {
 	var needed bool
-	if err := w.QueryRow(ctx, `SELECT NOT EXISTS (SELECT 1 FROM stats WHERE key = ? AND value = 1) OR EXISTS (SELECT 1 FROM stats WHERE key = ?) OR EXISTS (SELECT 1 FROM archive_metadata WHERE key IN (?, ?)) OR NOT EXISTS (SELECT 1 FROM archive_metadata WHERE key = ?) OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_cursor_usage_events_account_time') OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_cursor_usage_events_cache_source')`,
-		deferredMaintenanceStatsKey, dialogueDedupeCursorKey, conversationVisibleBackfillPendingKey, conversationUsageKeyBackfillPendingKey, projectIdentityCatalogSeededKey).Scan(&needed); err != nil {
+	if err := w.QueryRow(ctx, `SELECT NOT EXISTS (SELECT 1 FROM stats WHERE key = ? AND value = 1) OR EXISTS (SELECT 1 FROM stats WHERE key = ?) OR EXISTS (SELECT 1 FROM archive_metadata WHERE key IN (?, ?)) OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_cursor_usage_events_account_time') OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_cursor_usage_events_cache_source')`,
+		deferredMaintenanceStatsKey, dialogueDedupeCursorKey, conversationVisibleBackfillPendingKey, conversationUsageKeyBackfillPendingKey).Scan(&needed); err != nil {
 		return false, fmt.Errorf("probing deferred maintenance: %w", err)
 	}
 	return needed, nil

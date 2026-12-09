@@ -1057,32 +1057,6 @@ CREATE INDEX IF NOT EXISTS idx_session_project_identity_snapshots_repo
 CREATE INDEX IF NOT EXISTS idx_session_project_identity_snapshots_remote
     ON session_project_identity_snapshots(normalized_remote);
 
--- Live repository remote catalog keyed by (machine, repository_path),
--- separate from immutable per-session snapshots.
-CREATE TABLE IF NOT EXISTS project_identity_repositories (
-    machine                TEXT NOT NULL,
-    repository_path        TEXT NOT NULL,
-    git_remote             TEXT NOT NULL DEFAULT '',
-    git_remote_name        TEXT NOT NULL DEFAULT '',
-    normalized_remote      TEXT NOT NULL DEFAULT '',
-    remote_resolution      TEXT NOT NULL DEFAULT 'unknown',
-    remote_candidate_count INTEGER NOT NULL DEFAULT 0,
-    observed_at            TEXT NOT NULL,
-    PRIMARY KEY (machine, repository_path)
-) WITHOUT ROWID;
-
--- Live filesystem presence state per exact checkout or ephemeral worktree
--- root, linking known checkouts to project_identity_repositories.
-CREATE TABLE IF NOT EXISTS project_identity_checkout_states (
-    machine         TEXT NOT NULL,
-    checkout_root   TEXT NOT NULL,
-    state           TEXT NOT NULL,
-    repository_path TEXT NOT NULL DEFAULT '',
-    invalidated_at  TEXT NOT NULL DEFAULT '',
-    observed_at     TEXT NOT NULL,
-    PRIMARY KEY (machine, checkout_root)
-) WITHOUT ROWID;
-
 CREATE TABLE IF NOT EXISTS background_migrations (
     name            TEXT PRIMARY KEY,
     state           TEXT NOT NULL,

@@ -11613,10 +11613,9 @@ func (e *Engine) BackfillSignalComputer() func(context.Context, string) error {
 }
 
 // BackfillProjectIdentitySnapshots reconstructs immutable export evidence from
-// stored session metadata and runs bounded local checkout-presence rediscovery
-// for existing unknown snapshots. Candidate selection and progress are durable,
-// while filesystem and Git discovery happen here so database startup stays cheap.
-func (e *Engine) BackfillProjectIdentitySnapshots(ctx context.Context) error {
+// stored session metadata. Candidate selection and progress are durable, while
+// filesystem and Git discovery happen here so database startup remains cheap.
+func (e *Engine) BackfillProjectIdentitySnapshots(ctx context.Context) (resultErr error) {
 	if errors.Is(e.sourceSyncErr, db.ErrArchiveOnly) {
 		return e.sourceSyncErr
 	}
@@ -11625,13 +11624,6 @@ func (e *Engine) BackfillProjectIdentitySnapshots(ctx context.Context) error {
 			"BackfillProjectIdentitySnapshots refused on report-only parse-diff engine",
 		)
 	}
-	if err := e.backfillMissingProjectIdentitySnapshots(ctx); err != nil {
-		return err
-	}
-	return e.backfillProjectIdentityCheckoutStates(ctx)
-}
-
-func (e *Engine) backfillMissingProjectIdentitySnapshots(ctx context.Context) (resultErr error) {
 	defer func() {
 		if resultErr != nil && ctx.Err() == nil {
 			resultErr = e.failProjectIdentityBackfill(ctx, resultErr)
@@ -11684,53 +11676,6 @@ func (e *Engine) backfillMissingProjectIdentitySnapshots(ctx context.Context) (r
 			return err
 		}
 		afterID = candidates[len(candidates)-1].ID
-	}
-}
-
-func (e *Engine) backfillProjectIdentityCheckoutStates(ctx context.Context) (resultErr error) {
-	needed, err := e.db.EnsureProjectIdentityCheckoutBackfillQueued(ctx)
-	if err != nil || !needed {
-		return err
-	}
-	defer func() {
-		if resultErr != nil && ctx.Err() == nil {
-			_ = e.db.FailProjectIdentityCheckoutBackfill(ctx, resultErr)
-		}
-	}()
-	afterID, err := e.db.StartProjectIdentityCheckoutBackfill(ctx)
-	if err != nil {
-		return err
-	}
-	for {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		candidates, err := e.db.ProjectIdentityCheckoutBackfillCandidatesAfter(ctx, afterID)
-		if err != nil {
-			return err
-		}
-		if len(candidates) == 0 {
-			return e.db.CompleteProjectIdentityCheckoutBackfill(ctx)
-		}
-		observations := make([]export.ProjectIdentityObservation, 0, len(candidates))
-		for _, session := range candidates {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			if !e.mayDiscoverLocalProject(session.Machine, session.Cwd) {
-				continue
-			}
-			if obs, ok := e.projectIdentityObservation(session); ok {
-				observations = append(observations, obs)
-			}
-		}
-		lastID := candidates[len(candidates)-1].ID
-		if err := e.db.ApplyProjectIdentityCheckoutBackfillBatch(
-			ctx, observations, len(candidates), lastID,
-		); err != nil {
-			return err
-		}
-		afterID = lastID
 	}
 }
 
@@ -13281,7 +13226,6 @@ func (e *Engine) writeStagedFullParse(
 	if writeErr != nil {
 		return writeErr
 	}
-	e.invalidateProjectIdentityWritten(s.ID)
 	e.anomalies.recordSanitize(pw.staged.ValidationStats())
 
 	return nil
@@ -13344,9 +13288,6 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 				pendingIndex := pendingIndexes[writtenIndex]
 				outcome.written[pendingIndex] = true
 				outcome.resolved[pendingIndex] = true
-			}
-			if writtenIndex >= 0 && writtenIndex < len(writes) {
-				e.invalidateProjectIdentityWritten(writes[writtenIndex].Session.ID)
 			}
 		}
 		for _, id := range result.FailedIDs {
@@ -13707,13 +13648,9 @@ func (e *Engine) upsertSessionPendingContentForWrite(ctx context.Context,
 	if !ok {
 		return e.db.UpsertSessionPendingContent(ctx, s)
 	}
-	written, err := e.db.UpsertSessionPendingContentWithProjectIdentity(ctx,
+	return e.db.UpsertSessionPendingContentWithProjectIdentity(ctx,
 		s, obs, e.snapshotProjectForWrite(ctx, pw, s),
 	)
-	if err == nil {
-		e.invalidateProjectIdentityWritten(s.ID)
-	}
-	return written, err
 }
 
 func shouldReplaceFullParseMessages(
