@@ -541,6 +541,7 @@ func verifyJournaledUsageRollup(ctx context.Context, conn *sql.Conn, prepared us
 			_ = rows.Close()
 			return 0, false, err
 		}
+		forward := false
 		if prepared.kind.readsJournaledTotals() {
 			if pricing != catalog {
 				_ = rows.Close()
@@ -551,13 +552,17 @@ func verifyJournaledUsageRollup(ctx context.Context, conn *sql.Conn, prepared us
 					_ = rows.Close()
 					return 0, false, errUsageCacheSourceChanged
 				}
+				forward = true
 				usedForward = true
 			}
 		}
 		if sessions == nil {
 			sessions = usageRollupSessionMap(snapshot)
 		}
-		if session, ok := sessions[id]; ok && (revision != snapshot.ChangeRevision || pricing != catalog || agent != session.Agent || startedAt != session.StartedAt) {
+		// An accepted forward install may carry a newer revision, but its baked
+		// metadata must still match the snapshot's session.
+		revisionMoved := revision != snapshot.ChangeRevision && !forward
+		if session, ok := sessions[id]; ok && (revisionMoved || pricing != catalog || agent != session.Agent || startedAt != session.StartedAt) {
 			_ = rows.Close()
 			return 0, false, errUsageCacheSourceChanged
 		}

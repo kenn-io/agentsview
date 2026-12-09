@@ -995,11 +995,21 @@ func TestUsageSummarySurvivesContinuousLiveSyncBeforeRead(t *testing.T) {
 				}}))
 				cache.fill.processNotificationBatch(map[string]bool{"codex:live": true}, false)
 			}
+			var journaledRead atomic.Bool
+			database.usageCache.usageWindowObserver.afterRead = func(journaled bool) {
+				journaledRead.Store(journaled)
+			}
 
 			got, err := database.getDailyUsageUncached(ctx, filter)
 			require.NoError(t, err)
 			totalWrites := int(writes.Load())
 			require.GreaterOrEqual(t, totalWrites, 3, "strict attempts should recapture before forward-install fallback")
+			if tc.journal {
+				// The first forward-tolerant attempt must succeed on the fast
+				// journaled path instead of falling back to a full-window scan.
+				assert.Equal(t, 3, totalWrites)
+				assert.True(t, journaledRead.Load(), "warm read should stay journaled")
+			}
 			assert.Equal(t, 20+5*totalWrites, got.Totals.InputTokens)
 		})
 	}
