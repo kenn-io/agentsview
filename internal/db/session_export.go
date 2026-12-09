@@ -711,8 +711,10 @@ func (db *DB) exportAllSessionSummariesBulk(
 		}
 		pagePricing := pricing
 		pageProjects := projects
-		if start > 0 && projects != nil {
-			pageProjects = map[string]export.ProjectMapEntry{}
+		if start > 0 {
+			if projects != nil {
+				pageProjects = map[string]export.ProjectMapEntry{}
+			}
 			if pricing != nil {
 				clone := *pricing
 				clone.Models = map[string]export.ModelPricingProvenance{}

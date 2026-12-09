@@ -101,6 +101,8 @@ func (o SessionExportOptions) wants(field string) bool {
 	return o.Fields == nil || slices.Contains(o.Fields, field)
 }
 
+// wantsPlanUsage also covers model_usage: plan usage is what tells a
+// plan-billed session's missing usage (null) apart from zero usage.
 func (o SessionExportOptions) wantsPlanUsage() bool {
-	return o.wants("plan_usage") || o.wants("capture_coverage")
+	return o.wants("plan_usage") || o.wants("capture_coverage") || o.wants("model_usage")
 }

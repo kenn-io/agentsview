@@ -9,6 +9,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 func TestParseSessionExportFields(t *testing.T) {
@@ -136,34 +138,50 @@ func TestSessionExportSingleFieldMatchesFullExport(t *testing.T) {
 	_, err = d.getWriter().ExecContext(ctx, `UPDATE sessions SET start_cwd = '/work/' || id`)
 	require.NoError(t, err)
 	d.SetReportingMachine("this-machine")
+	// A codex-cloud session without usage events exports null usage.
+	insertExportSession(t, d, Session{
+		ID: "cloud-1", Project: "proj-a", Machine: "this-machine", Agent: string(parser.AgentCodexCloud),
+		StartedAt: Ptr("2026-05-01T12:00:00Z"), EndedAt: Ptr("2026-05-01T12:30:00Z"),
+		MessageCount: 2, UserMessageCount: 1,
+	})
 	filter := SessionFilter{IncludeChildren: true}
+	// One row per page, so metadata that repeats across pages shows up.
+	const limit = 1
 
-	full, err := d.ExportAllSessionSummaries(ctx, SessionExportOptions{Filter: filter, StartFolders: true, Locality: true})
+	full, err := d.ExportAllSessionSummaries(ctx, SessionExportOptions{Filter: filter, Limit: limit, StartFolders: true, Locality: true})
 	require.NoError(t, err)
 	want := map[string]map[string]jsontext.Value{}
-	for _, row := range full[0].Rows {
-		var obj map[string]jsontext.Value
-		require.NoError(t, json.Unmarshal(mustMarshal(t, &row), &obj))
-		want[row.ID] = obj
+	for _, page := range full {
+		for _, row := range page.Rows {
+			var obj map[string]jsontext.Value
+			require.NoError(t, json.Unmarshal(mustMarshal(t, &row), &obj))
+			want[row.ID] = obj
+		}
 	}
-	require.Len(t, want, 8)
+	require.Len(t, want, 9)
+	require.Equal(t, "null", string(want["cloud-1"]["model_usage"]), "fixture: the full export writes null usage for the cloud session")
 
 	for _, name := range sessionSummaryFieldNames {
 		t.Run(name, func(t *testing.T) {
 			fields, err := ParseSessionExportFields("id," + name)
 			require.NoError(t, err)
-			pages, err := d.ExportAllSessionSummaries(ctx, SessionExportOptions{Filter: filter, Fields: fields})
+			pages, err := d.ExportAllSessionSummaries(ctx, SessionExportOptions{Filter: filter, Limit: limit, Fields: fields})
 			require.NoError(t, err)
-			require.Len(t, pages[0].Rows, len(want))
-			for _, row := range pages[0].Rows {
-				var buf bytes.Buffer
-				require.NoError(t, EncodeSessionSummaryFields(jsontext.NewEncoder(&buf), &row, fields))
-				var got map[string]jsontext.Value
-				require.NoError(t, json.Unmarshal(buf.Bytes(), &got))
-				if value, ok := want[row.ID][name]; ok {
-					assert.JSONEq(t, string(value), string(got[name]), "%s of %s", name, row.ID)
-				} else {
-					assert.NotContains(t, got, name, "%s of %s", name, row.ID)
+			require.Len(t, pages, len(full))
+			for i, page := range pages {
+				if name == "model_usage" {
+					assert.Equal(t, full[i].Pricing, page.Pricing, "pricing of page %d", i)
+				}
+				for _, row := range page.Rows {
+					var buf bytes.Buffer
+					require.NoError(t, EncodeSessionSummaryFields(jsontext.NewEncoder(&buf), &row, fields))
+					var got map[string]jsontext.Value
+					require.NoError(t, json.Unmarshal(buf.Bytes(), &got))
+					if value, ok := want[row.ID][name]; ok {
+						assert.JSONEq(t, string(value), string(got[name]), "%s of %s", name, row.ID)
+					} else {
+						assert.NotContains(t, got, name, "%s of %s", name, row.ID)
+					}
 				}
 			}
 		})
