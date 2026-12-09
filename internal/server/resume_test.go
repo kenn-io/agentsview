@@ -1164,21 +1164,12 @@ func encodeCursorProjectPathForTest(path string) string {
 	return strings.Join(tokens, "-")
 }
 
-func decodePowerShellScript(t *testing.T, enc string) string {
-	t.Helper()
-	raw, err := base64.StdEncoding.DecodeString(enc)
-	require.NoError(t, err)
-	units := make([]uint16, len(raw)/2)
-	for i := range units {
-		units[i] = binary.LittleEndian.Uint16(raw[i*2:])
-	}
-	return string(utf16.Decode(units))
-}
-
 func TestDetectTerminalWindows(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "cmd.exe")
+	psPath := filepath.Join(dir, "powershell.exe")
 	require.NoError(t, os.WriteFile(path, []byte("x"), 0o755))
+	require.NoError(t, os.WriteFile(psPath, []byte("x"), 0o755))
 	t.Setenv("PATH", dir)
 	t.Setenv("PATHEXT", ".EXE")
 
@@ -1187,10 +1178,14 @@ func TestDetectTerminalWindows(t *testing.T) {
 	assert.Equal(t, "PowerShell", name)
 	assert.Equal(t, path, bin)
 	require.Len(t, args, 8)
-	assert.Equal(t, []string{"/c", "start", "", "powershell.exe", "-NoLogo",
+	assert.Equal(t, []string{"/c", "start", "", psPath, "-NoLogo",
 		"-NoExit", "-EncodedCommand"}, args[:7])
 	assert.Equal(t, "claude --resume 'abc'",
-		decodePowerShellScript(t, args[7]))
+		decodePowerShellEncodedCommandForTest(t, args[7]))
+
+	t.Setenv("PATH", t.TempDir())
+	_, _, _, err = detectTerminalWindows("x")
+	assert.Error(t, err)
 }
 
 func TestWindowsResumeCommandUsesPowerShellQuoting(t *testing.T) {
