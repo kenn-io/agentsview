@@ -26,12 +26,11 @@ import (
 )
 
 func materializePi(ctx context.Context, cfg config.Config, session *db.Session, cwd string) (Result, error) {
-	cwd, err := filepath.Abs(cwd)
+	// Resolve symlinks so macOS /tmp and /var paths and symlinked checkouts
+	// match Pi's process.cwd() folder naming in /resume.
+	cwd, err := filepath.EvalSymlinks(cwd)
 	if err != nil {
 		return Result{}, err
-	}
-	if info, err := os.Stat(cwd); err != nil || !info.IsDir() {
-		return Result{}, errors.New("cwd must be an existing directory")
 	}
 	host, raw := parser.StripHostPrefix(session.ID)
 	id, ok := strings.CutPrefix(raw, "pi:")
@@ -74,12 +73,6 @@ func materializePi(ctx context.Context, cfg config.Config, session *db.Session, 
 	}
 	if err != nil {
 		return Result{}, fmt.Errorf("reading native Pi transcript: %w", err)
-	}
-	if data == nil {
-		return Result{}, errors.New("reading native Pi transcript: empty transcript")
-	}
-	if len(data) == 0 {
-		return Result{}, errors.New("reading native Pi transcript: empty transcript")
 	}
 	data, err = relocatePiHeader(data, id, filepath.Base(name), cwd)
 	if err != nil {
