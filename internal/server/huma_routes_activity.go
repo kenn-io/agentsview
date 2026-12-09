@@ -34,16 +34,17 @@ func (s *Server) registerActivityRoutes() {
 }
 
 type activityReportInput struct {
-	Preset    string `query:"preset" enum:"day,week,month,custom" doc:"Range preset"`
-	Date      string `query:"date" format:"date" doc:"Calendar day (YYYY-MM-DD) for presets"`
-	From      string `query:"from" doc:"Range start (RFC3339) for custom ranges"`
-	To        string `query:"to" doc:"Range end (RFC3339) for custom ranges"`
-	Timezone  string `query:"timezone" doc:"IANA timezone name"`
-	Bucket    string `query:"bucket" enum:"5m,15m,1h,1d,1w" doc:"Timeline bucket size override"`
-	Project   string `query:"project" doc:"Filter by project"`
-	GitBranch string `query:"git_branch" doc:"Filter by git branch; opaque (project, branch) tokens from the /branches endpoint"`
-	Agent     string `query:"agent" doc:"Filter by agent"`
-	Machine   string `query:"machine" doc:"Exact machine ID or alias, comma-separated IDs or aliases, or a unique whole display label (case-sensitive). Blank means all machines; unknown or ambiguous values return HTTP 400."`
+	AllSessions bool   `query:"all_sessions" doc:"Return all sessions without pagination"`
+	Preset      string `query:"preset" enum:"day,week,month,custom" doc:"Range preset"`
+	Date        string `query:"date" format:"date" doc:"Calendar day (YYYY-MM-DD) for presets"`
+	From        string `query:"from" doc:"Range start (RFC3339) for custom ranges"`
+	To          string `query:"to" doc:"Range end (RFC3339) for custom ranges"`
+	Timezone    string `query:"timezone" doc:"IANA timezone name"`
+	Bucket      string `query:"bucket" enum:"5m,15m,1h,1d,1w" doc:"Timeline bucket size override"`
+	Project     string `query:"project" doc:"Filter by project"`
+	GitBranch   string `query:"git_branch" doc:"Filter by git branch; opaque (project, branch) tokens from the /branches endpoint"`
+	Agent       string `query:"agent" doc:"Filter by agent"`
+	Machine     string `query:"machine" doc:"Exact machine ID or alias, comma-separated IDs or aliases, or a unique whole display label (case-sensitive). Blank means all machines; unknown or ambiguous values return HTTP 400."`
 	// Automation classes the report: "all" (default) keeps both, "interactive"
 	// drops automated sessions, "automated" drops interactive ones. Empty is
 	// treated as "all"; any other value is rejected.
@@ -88,7 +89,7 @@ func (s *Server) humaActivityReport(
 	if err != nil {
 		return nil, err
 	}
-	buildInputs, err := s.resolveActivityReportBuildInputs(ctx, selection)
+	buildInputs, err := s.resolveActivityReportBuildInputs(ctx, selection, in.AllSessions)
 	if err != nil {
 		responseErr, hasResponseErr := errors.AsType[*apiResponseError](err)
 		if hasResponseErr && responseErr.Status >= 400 &&
@@ -117,7 +118,7 @@ func (s *Server) humaActivityReport(
 			onProgress = sendProgress
 		}
 		report, buildErr := s.buildActivityReport(
-			ctx, selection, buildInputs, onProgress,
+			ctx, selection, buildInputs, onProgress, in.AllSessions,
 		)
 		if buildErr != nil {
 			publicErr := internalError("activity report build", buildErr)
@@ -149,6 +150,7 @@ func (s *Server) buildActivityReport(
 	selection resolvedActivitySelection,
 	inputs *activityReportBuildInputs,
 	onProgress activity.ProgressFunc,
+	allSessions bool,
 ) (activity.Report, error) {
 	if inputs == nil {
 		report, err := s.db.GetActivityReport(ctx, selection.filter, selection.query)
@@ -167,6 +169,9 @@ func (s *Server) buildActivityReport(
 	if err != nil {
 		return activity.Report{}, err
 	}
+	if allSessions {
+		return activity.ReportWithSessions(artifacts), nil
+	}
 	return s.prepareActivityReport(
 		selection, inputs.tokenStore, artifacts, inputs.probe,
 		activity.SessionPageOptions{},
@@ -174,7 +179,7 @@ func (s *Server) buildActivityReport(
 }
 
 func (s *Server) resolveActivityReportBuildInputs(
-	ctx context.Context, selection resolvedActivitySelection,
+	ctx context.Context, selection resolvedActivitySelection, allSessions bool,
 ) (*activityReportBuildInputs, error) {
 	artifactStore, artifactsOK := s.db.(db.ActivityReportArtifactStore)
 	tokenStore, tokenOK := s.db.(db.ActivityReportTokenStore)
@@ -185,7 +190,7 @@ func (s *Server) resolveActivityReportBuildInputs(
 	if err != nil {
 		return nil, err
 	}
-	if err := preflightActivityReportToken(tokenStore, selection, probe); err != nil {
+	if err := preflightActivityReportToken(tokenStore, selection, probe, allSessions); err != nil {
 		if errors.Is(err, db.ErrActivityReportTokenTooLong) {
 			return nil, apiError(http.StatusBadRequest,
 				"activity filters produce an oversized report ID")
@@ -201,7 +206,11 @@ func preflightActivityReportToken(
 	tokenStore db.ActivityReportTokenStore,
 	selection resolvedActivitySelection,
 	probe activity.SourceProbe,
+	allSessions bool,
 ) error {
+	if allSessions {
+		return nil
+	}
 	_, err := encodeActivityToken(tokenStore, newActivityReportTokenPayload(
 		selection, strings.Repeat("0", sha256.Size*2), probe,
 	))

@@ -192,8 +192,8 @@ func TestToolAndSignalAnalyticsBothBackends(t *testing.T) {
 
 func TestActivityReportBothBackendsReturnsEverySession(t *testing.T) {
 	t.Parallel()
-	// More sessions than one daemon page, so the HTTP backend must follow
-	// the session cursor.
+	// More sessions than the daemon's default page verifies both backends
+	// return the complete report.
 	const extra = activity.DefaultSessionPageLimit + 5
 	for name, svc := range analyticsBackends(t, extra) {
 		t.Run(name, func(t *testing.T) {
