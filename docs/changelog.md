@@ -144,6 +144,9 @@ The latest release is
 
 **Bug fixes**
 
+- VS Code Copilot, Positron, Windsurf, and Trae sessions from a folder like
+  `My Project` or `Café` now show under that name instead of `My%20Project`.
+  Sessions already imported update on upgrade while their files are on disk.
 - PostgreSQL semantic search no longer matches outdated embeddings to changed
   document text when machines use different embedding configurations. See
   [shared generations](/docs/semantic-search/#shared-generations-across-machines)
