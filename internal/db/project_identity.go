@@ -1007,6 +1007,9 @@ func (db *DB) upsertProjectIdentityObservationWithSnapshotProjectTxContext(
 	if err != nil {
 		return false, nil, err
 	}
+	if err := db.recordProjectIdentityCatalogTx(ctx, tx, normalized); err != nil {
+		return false, nil, err
+	}
 	if promoted == nil && adopted {
 		promoted = &liveTouchPromotion{obs: normalized}
 	}
@@ -2224,7 +2227,8 @@ func (db *DB) loadExportProjectReferencesWithRepoRoots(
 	}
 	mappingsByMachine := make(map[string][]WorktreeProjectMapping)
 	remoteByProjectMachine := make(map[projectMachineKey]resolvedProjectRemote)
-	nonGitRootTimes := make(map[presentCheckoutKey]time.Time)
+	checkoutStates := make(map[presentCheckoutKey]cachedCheckoutState)
+	repoCatalog := make(map[presentCheckoutKey]cachedProjectRepository)
 
 	err := queryChunked(sessionIDs, func(chunk []string) error {
 		placeholders, args := InPlaceholders(chunk)
@@ -2274,7 +2278,7 @@ func (db *DB) loadExportProjectReferencesWithRepoRoots(
 		}
 		if err := db.resolveExportFallbackAndMappedSnapshots(
 			ctx, q, snapshots, sessionProjects, sessionCwds,
-			mappingsByMachine, remoteByProjectMachine, nonGitRootTimes,
+			mappingsByMachine, remoteByProjectMachine, checkoutStates, repoCatalog,
 		); err != nil {
 			return err
 		}
@@ -2311,7 +2315,8 @@ func (db *DB) resolveExportFallbackAndMappedSnapshots(
 	sessionCwds map[string]string,
 	mappingsByMachine map[string][]WorktreeProjectMapping,
 	remoteByProjectMachine map[projectMachineKey]resolvedProjectRemote,
-	nonGitRootTimes map[presentCheckoutKey]time.Time,
+	checkoutStates map[presentCheckoutKey]cachedCheckoutState,
+	repoCatalog map[presentCheckoutKey]cachedProjectRepository,
 ) error {
 	var fallbackIDs, mappedIDs []string
 	matchPaths := make(map[string]string)
@@ -2389,18 +2394,39 @@ func (db *DB) resolveExportFallbackAndMappedSnapshots(
 		}
 		exactRoot := exactCheckoutRootForPath(known, mappedBound, mappedExact)
 		if exactRoot != "" {
-			newestNonGit, err := newestNonGitPresentOnExactCheckout(
-				ctx, q, obs.Machine, exactRoot, mappings, nonGitRootTimes,
-			)
+			cs, found, err := lookupCheckoutState(ctx, q, obs.Machine, exactRoot, checkoutStates)
 			if err != nil {
 				return err
 			}
-			if !newestNonGit.IsZero() && (obs.ObservedAt.IsZero() || !newestNonGit.Before(obs.ObservedAt)) {
-				continue
+			if found {
+				if cs.State == CheckoutStateNonGit && (obs.ObservedAt.IsZero() || !cs.ObservedAt.Before(obs.ObservedAt)) {
+					continue
+				}
+				if (cs.State == CheckoutStateGit || cs.State == CheckoutStateMissing) && cs.RepositoryPath != "" {
+					repo, repoFound, err := lookupProjectRepository(ctx, q, obs.Machine, cs.RepositoryPath, repoCatalog)
+					if err != nil {
+						return err
+					}
+					if repoFound {
+						if repo.RemoteResolution == export.ProjectResolutionResolved && repo.GitRemote != "" {
+							obs.Project = targetProject
+							obs.GitRemote = repo.GitRemote
+							obs.GitRemoteName = ""
+							obs.RepositoryPath = repo.RepositoryPath
+							obs.RemoteResolution = export.ProjectResolutionResolved
+							obs.RemoteCandidateCount = 1
+							if obs.WorktreeRelationship == "" || obs.WorktreeRelationship == export.WorktreeUnknown {
+								obs.WorktreeRelationship = export.WorktreeLinked
+							}
+							snapshots[id] = obs
+						}
+						continue
+					}
+				}
 			}
 		}
 		resolved, err := db.lookupUnambiguousProjectRemote(
-			ctx, q, targetProject, obs.Machine, remoteByProjectMachine,
+			ctx, q, targetProject, obs.Machine, remoteByProjectMachine, repoCatalog,
 		)
 		if err != nil {
 			return err
@@ -2485,79 +2511,18 @@ func exactCheckoutRootForPath(
 	return known.Root
 }
 
-func newestNonGitPresentOnExactCheckout(
-	ctx context.Context,
-	q sessionExportQuerier,
-	machine, exactRoot string,
-	mappings []WorktreeProjectMapping,
-	cache map[presentCheckoutKey]time.Time,
-) (time.Time, error) {
-	key := presentCheckoutKey{machine: machine, exactRoot: exactRoot}
-	if cached, ok := cache[key]; ok {
-		return cached, nil
-	}
-	normRoot := `replace(rtrim(snap.root_path, '/\'), '\', '/')`
-	normCwd := `replace(rtrim(s.cwd, '/\'), '\', '/')`
-	rows, err := q.QueryContext(ctx, `
-		SELECT snap.root_path, s.cwd, snap.observed_at
-		FROM session_project_identity_snapshots snap
-		JOIN sessions s ON s.id = snap.session_id
-		WHERE s.deleted_at IS NULL
-		  AND snap.machine = ?
-		  AND snap.non_git_present = 1
-		  AND (
-			`+normRoot+` = ? OR substr(`+normRoot+`, 1, length(?) + 1) = ? || '/'
-			OR `+normCwd+` = ? OR substr(`+normCwd+`, 1, length(?) + 1) = ? || '/'
-		  )`,
-		machine, exactRoot, exactRoot, exactRoot, exactRoot, exactRoot, exactRoot,
-	)
-	if err != nil {
-		return time.Time{}, fmt.Errorf("checking non-git checkout presence: %w", err)
-	}
-	defer rows.Close()
-	var newest time.Time
-	matchesExactRoot := func(raw string) bool {
-		if strings.TrimSpace(raw) == "" {
-			return false
-		}
-		candKnown := worktree.MatchKnownLayout(raw)
-		candCustom, candCustomExact := mappingCheckoutBoundary(mappings, raw)
-		return exactCheckoutRootForPath(candKnown, candCustom, candCustomExact) == exactRoot
-	}
-	for rows.Next() {
-		var candRoot, candCwd, obsStr string
-		if err := rows.Scan(&candRoot, &candCwd, &obsStr); err != nil {
-			return time.Time{}, fmt.Errorf("scanning non-git checkout presence: %w", err)
-		}
-		t, parseErr := time.Parse(time.RFC3339Nano, obsStr)
-		if parseErr != nil {
-			continue
-		}
-		if !matchesExactRoot(candRoot) && !matchesExactRoot(candCwd) {
-			continue
-		}
-		if t.After(newest) {
-			newest = t
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return time.Time{}, fmt.Errorf("iterating non-git checkout presence: %w", err)
-	}
-	cache[key] = newest
-	return newest, nil
-}
-
 func (db *DB) lookupUnambiguousProjectRemote(
 	ctx context.Context,
 	q sessionExportQuerier,
 	project, machine string,
 	cache map[projectMachineKey]resolvedProjectRemote,
+	repoCatalog map[presentCheckoutKey]cachedProjectRepository,
 ) (resolvedProjectRemote, error) {
 	key := projectMachineKey{project: project, machine: machine}
 	if cached, ok := cache[key]; ok {
 		return cached, nil
 	}
-	remote, ok, err := unambiguousRemoteForProjectMachine(ctx, q, project, machine)
+	remote, ok, err := unambiguousRemoteForProjectMachine(ctx, q, project, machine, repoCatalog)
 	if err != nil {
 		return resolvedProjectRemote{}, err
 	}
@@ -2567,12 +2532,14 @@ func (db *DB) lookupUnambiguousProjectRemote(
 }
 
 // unambiguousRemoteForProjectMachine returns the sole normalized Git remote
-// observed directly across checkouts of (project, machine), rejecting projects
-// with multiple remotes, ambiguous repositories, or remote-less Git checkouts.
+// observed directly across checkouts of (project, machine), overlaying the
+// live repository catalog so renamed remotes, ambiguous repos, and remote-less
+// Git checkouts stay authoritative across projects.
 func unambiguousRemoteForProjectMachine(
 	ctx context.Context,
 	q sessionExportQuerier,
 	project, machine string,
+	repoCatalog map[presentCheckoutKey]cachedProjectRepository,
 ) (string, bool, error) {
 	rows, err := q.QueryContext(ctx, `
 		WITH active_snaps AS (
@@ -2669,7 +2636,7 @@ func unambiguousRemoteForProjectMachine(
 			(gitRemote == "" || resolution != export.ProjectResolutionResolved || normalizedRemote == "") {
 			continue
 		}
-		checkoutKey := cmp.Or(repoPath, rootPath)
+		checkoutKey := canonicalCatalogPath(cmp.Or(repoPath, rootPath))
 		obsTime, parseErr := time.Parse(time.RFC3339Nano, observedAtStr)
 		mergeEvidence(checkoutKey, checkoutEvidence{
 			observedAt:       obsTime,
@@ -2683,6 +2650,34 @@ func unambiguousRemoteForProjectMachine(
 	}
 	if err := rows.Err(); err != nil {
 		return "", false, fmt.Errorf("iterating project remote candidates: %w", err)
+	}
+	if err := rows.Close(); err != nil {
+		return "", false, fmt.Errorf("closing project remote candidates: %w", err)
+	}
+
+	// Overlay authoritative live repository state from project_identity_repositories
+	// so remote renames or ambiguity observed via any session or worktree on this
+	// machine apply uniformly across every project referencing the repository.
+	for _, checkoutKey := range checkoutOrder {
+		if checkoutKey == "" {
+			continue
+		}
+		repo, found, err := lookupProjectRepository(ctx, q, machine, checkoutKey, repoCatalog)
+		if err != nil {
+			return "", false, err
+		}
+		if !found || repo.RemoteResolution == export.ProjectResolutionUnknown {
+			continue
+		}
+		mergeEvidence(checkoutKey, checkoutEvidence{
+			observedAt:       repo.ObservedAt,
+			hasTime:          !repo.ObservedAt.IsZero(),
+			live:             true,
+			gitRemote:        repo.GitRemote,
+			normalizedRemote: repo.NormalizedRemote,
+			resolution:       repo.RemoteResolution,
+			remoteLessRepo:   repo.GitRemote == "" && repo.RemoteResolution == export.ProjectResolutionResolved,
+		})
 	}
 
 	var chosenRemote, chosenNormalized string

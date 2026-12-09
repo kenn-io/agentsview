@@ -2300,7 +2300,7 @@ CREATE TABLE IF NOT EXISTS background_migrations (
     started_at      TEXT,
     updated_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
     completed_at    TEXT
-);` + projectIdentityRevisionSchemaSQL + projectIdentitySnapshotInvariantSchemaSQL + cursorAccountPollsSchemaSQL + `
+);` + projectIdentityCatalogSchemaSQL + projectIdentityRevisionSchemaSQL + projectIdentitySnapshotInvariantSchemaSQL + cursorAccountPollsSchemaSQL + `
 CREATE INDEX IF NOT EXISTS idx_cursor_account_polls_hour ON cursor_account_polls(hour_start);`
 
 const sessionStartCwdMigrationSQL = "ALTER TABLE sessions ADD COLUMN start_cwd TEXT NOT NULL DEFAULT ''"
@@ -2332,6 +2332,8 @@ var exportIdentityUpgradeTables = map[string]struct{}{
 	"background_migrations":              {},
 	"project_identity_observations":      {},
 	"session_project_identity_snapshots": {},
+	"project_identity_repositories":      {},
+	"project_identity_checkout_states":   {},
 }
 
 func exportSchemaUpgradeTarget(err error) (*SchemaUpgradeRequiredError, bool) {
@@ -2423,6 +2425,9 @@ func UpgradeExportSchemaInPlace(ctx context.Context, path string, cause error) (
 		return err
 	}
 	if err := initializeSchemaUpgradeMetadata(ctx, tx); err != nil {
+		return err
+	}
+	if err := seedProjectIdentityCatalogTx(ctx, tx); err != nil {
 		return err
 	}
 	if err := ensureProjectIdentityBackfillQueuedTx(
@@ -2570,6 +2575,8 @@ var readOnlyRequiredTables = []string{
 	"background_migrations",
 	"project_identity_observations",
 	"session_project_identity_snapshots",
+	"project_identity_repositories",
+	"project_identity_checkout_states",
 	"pg_sync_state",
 	"model_pricing",
 	"model_pricing_bands",
@@ -4247,6 +4254,9 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 			"creating project identity metadata: %w", err,
 		)
 	}
+	if _, err := w.ExecContext(ctx, projectIdentityCatalogSchemaSQL); err != nil {
+		return fmt.Errorf("creating project identity catalog tables: %w", err)
+	}
 	if _, err := w.ExecContext(ctx, projectIdentityRevisionSchemaSQL); err != nil {
 		return fmt.Errorf("creating project identity revision triggers: %w", err)
 	}
@@ -4258,6 +4268,9 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 	}
 	if !deferWork {
 		if err := db.scrubProjectIdentityGitRemoteCredentialsLocked(ctx, w); err != nil {
+			return err
+		}
+		if err := seedProjectIdentityCatalogIfEmptyLocked(ctx, w); err != nil {
 			return err
 		}
 	}
