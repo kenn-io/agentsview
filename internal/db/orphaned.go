@@ -2062,6 +2062,20 @@ func (d *DB) CopySessionMetadataFrom(
 				AND (
 					(trim(excluded.root_path) != '' AND excluded.root_path = session_project_identity_snapshots.root_path)
 					OR (trim(excluded.repository_path) != '' AND excluded.repository_path = session_project_identity_snapshots.repository_path)
+					OR (
+						trim(excluded.root_path) != '' AND trim(session_project_identity_snapshots.root_path) != ''
+						AND substr(replace(rtrim(excluded.root_path, '/\'), '\', '/'), 1, length(replace(rtrim(session_project_identity_snapshots.root_path, '/\'), '\', '/')) + 1)
+							= replace(rtrim(session_project_identity_snapshots.root_path, '/\'), '\', '/') || '/'
+						AND EXISTS (
+							SELECT 1 FROM main.sessions s
+							WHERE s.id = session_project_identity_snapshots.session_id
+							  AND (
+								replace(rtrim(s.cwd, '/\'), '\', '/') = replace(rtrim(session_project_identity_snapshots.root_path, '/\'), '\', '/')
+								OR substr(replace(rtrim(s.cwd, '/\'), '\', '/'), 1, length(replace(rtrim(session_project_identity_snapshots.root_path, '/\'), '\', '/')) + 1)
+									= replace(rtrim(session_project_identity_snapshots.root_path, '/\'), '\', '/') || '/'
+							  )
+						)
+					)
 				)
 			) AND NOT (
 				-- Preserve fresh proof that a directory exists on disk without
@@ -2612,10 +2626,10 @@ func restoreFreshSnapshotPreserveStateTx(
 			presentRoots[presentRootKey{machine: fresh.machine, rootPath: fresh.rootPath}] = struct{}{}
 		}
 	}
-	for key := range presentRoots {
+	if len(presentRoots) > 0 || len(verified) > 0 {
 		if _, err := tx.ExecContext(ctx, `
 			DELETE FROM main.project_identity_observations
-			WHERE machine = ? AND root_path = ? AND remote_inherited = 1
+			WHERE remote_inherited = 1
 			  AND NOT EXISTS (
 				SELECT 1 FROM main.session_project_identity_snapshots snap
 				JOIN main.sessions s ON s.id = snap.session_id
@@ -2623,7 +2637,7 @@ func restoreFreshSnapshotPreserveStateTx(
 				  AND snap.machine = project_identity_observations.machine
 				  AND snap.root_path = project_identity_observations.root_path
 				  AND snap.remote_inherited = 1
-			  )`, key.machine, key.rootPath,
+			  )`,
 		); err != nil {
 			return fmt.Errorf("cleaning stale inherited aggregates for present checkout: %w", err)
 		}

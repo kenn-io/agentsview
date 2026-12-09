@@ -1064,6 +1064,12 @@ func (db *DB) upsertProjectIdentityObservationWithSnapshotProjectDeferredTxConte
 		promoted = &liveTouchPromotion{obs: normalized}
 	}
 	if !inherited && !checkoutStale && normalized.SourceArchiveID == "" &&
+		normalized.CheckoutPresent && normalized.Machine != "" && normalized.RootPath != "" {
+		if err := retractInheritedSiblingsForPresentCheckoutTx(ctx, tx, normalized); err != nil {
+			return false, nil, err
+		}
+	}
+	if !inherited && !checkoutStale && normalized.SourceArchiveID == "" &&
 		normalized.RemoteResolution != export.ProjectResolutionUnknown &&
 		(checkoutChanged || aggChanged || (promoted != nil && promoted.fromLiveUpdate)) {
 		mach := strings.TrimSpace(normalized.Machine)
@@ -1707,18 +1713,126 @@ func listInheritedWorktreeSnapshotCandidatesTx(
 		return nil, fmt.Errorf("listing worktree snapshot inheritance candidates: %w", err)
 	}
 	defer rows.Close()
-	return scanInheritedWorktreeCandidates(rows, "worktree snapshot inheritance candidate",
-		func(obs *export.ProjectIdentityObservation, observedAt *string, inheritedInt, missingInt *int) []any {
-			return []any{
-				&obs.SessionID, &obs.Project, &obs.Machine, &obs.RootPath,
-				&obs.GitRemote, &obs.GitRemoteName, inheritedInt, missingInt,
-				&obs.RepositoryPath, &obs.WorktreeName, &obs.WorktreeRootPath,
-				&obs.WorktreeRelationship, &obs.CheckoutState, &obs.GitBranch,
-				&obs.RemoteResolution, &obs.RemoteCandidateCount, observedAt,
-				&obs.NormalizedRemote, &obs.KeySource, &obs.Key,
-			}
-		},
+	return scanInheritedWorktreeCandidates(rows, "worktree snapshot inheritance candidate", snapshotCandidateScanDest)
+}
+
+func snapshotCandidateScanDest(
+	obs *export.ProjectIdentityObservation, observedAt *string, inheritedInt, missingInt *int,
+) []any {
+	return []any{
+		&obs.SessionID, &obs.Project, &obs.Machine, &obs.RootPath,
+		&obs.GitRemote, &obs.GitRemoteName, inheritedInt, missingInt,
+		&obs.RepositoryPath, &obs.WorktreeName, &obs.WorktreeRootPath,
+		&obs.WorktreeRelationship, &obs.CheckoutState, &obs.GitBranch,
+		&obs.RemoteResolution, &obs.RemoteCandidateCount, observedAt,
+		&obs.NormalizedRemote, &obs.KeySource, &obs.Key,
+	}
+}
+
+func listPresentCheckoutSiblingCandidatesTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	machine, rootPath string,
+) ([]inheritedWorktreeCandidate, error) {
+	rows, err := tx.QueryContext(ctx, `
+		SELECT snap.session_id, s.project, snap.machine, snap.root_path,
+			snap.git_remote, snap.git_remote_name, snap.remote_inherited,
+			snap.checkout_missing,
+			snap.repository_path, snap.worktree_name, snap.worktree_root_path,
+			snap.worktree_relationship, snap.checkout_state, snap.git_branch,
+			snap.remote_resolution, snap.remote_candidate_count,
+			snap.observed_at, snap.normalized_remote, snap.key_source, snap.key
+		FROM session_project_identity_snapshots snap
+		JOIN sessions s ON s.id = snap.session_id
+		WHERE s.deleted_at IS NULL
+		  AND snap.machine = ? AND snap.root_path = ?
+		  AND snap.recorded_git_remote = ''
+		  AND (snap.remote_inherited = 1
+		    OR (snap.git_remote = '' AND snap.remote_resolution = 'unknown' AND snap.remote_inherited = 0 AND snap.repository_path = '' AND snap.checkout_missing = 1))`,
+		machine, rootPath,
 	)
+	if err != nil {
+		return nil, fmt.Errorf("listing sibling snapshots for present checkout: %w", err)
+	}
+	defer rows.Close()
+	return scanInheritedWorktreeCandidates(rows, "present checkout sibling candidate", snapshotCandidateScanDest)
+}
+
+func retractInheritedSiblingsForPresentCheckoutTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	present export.ProjectIdentityObservation,
+) error {
+	candidates, err := listPresentCheckoutSiblingCandidatesTx(ctx, tx, present.Machine, present.RootPath)
+	if err != nil {
+		return err
+	}
+	queryRow := func(ctx context.Context, query string, args ...any) rowScanner {
+		return tx.QueryRowContext(ctx, query, args...)
+	}
+	type aggKey struct {
+		project   string
+		gitRemote string
+	}
+	reconcileSet := map[aggKey]struct{}{}
+	presentAtStr := present.ObservedAt.UTC().Format(time.RFC3339Nano)
+	for _, c := range candidates {
+		if c.obs.SessionID == present.SessionID || c.obs.ObservedAt.After(present.ObservedAt) {
+			continue
+		}
+		if c.inherited {
+			next, normErr := retractInheritedWorktreeRemote(c.obs)
+			if normErr != nil {
+				return normErr
+			}
+			next.CheckoutMissing = false
+			next.CheckoutPresent = true
+			next.ObservedAt = present.ObservedAt
+			if _, err := upsertSessionProjectIdentitySnapshotExec(
+				ctx, tx, queryRow, next, false, false, false,
+			); err != nil {
+				return err
+			}
+			reconcileSet[aggKey{project: c.obs.Project, gitRemote: c.obs.GitRemote}] = struct{}{}
+			reconcileSet[aggKey{project: next.Project, gitRemote: ""}] = struct{}{}
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE session_project_identity_snapshots
+			SET checkout_missing = -1, observed_at = ?
+			WHERE session_id = ?`,
+			presentAtStr, c.obs.SessionID,
+		); err != nil {
+			return fmt.Errorf("marking sibling checkout present: %w", err)
+		}
+	}
+	for _, wantEmpty := range []bool{false, true} {
+		for key := range reconcileSet {
+			if (key.gitRemote == "") != wantEmpty {
+				continue
+			}
+			if err := reconcileInheritedAggregateKeyExec(
+				ctx, tx, present.Machine, present.RootPath, key.gitRemote, key.project,
+			); err != nil {
+				return err
+			}
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `
+		DELETE FROM project_identity_observations
+		WHERE machine = ? AND root_path = ? AND remote_inherited = 1
+		  AND NOT EXISTS (
+			SELECT 1 FROM session_project_identity_snapshots snap
+			JOIN sessions s ON s.id = snap.session_id
+			WHERE s.deleted_at IS NULL
+			  AND snap.machine = project_identity_observations.machine
+			  AND snap.root_path = project_identity_observations.root_path
+			  AND snap.remote_inherited = 1
+		  )`, present.Machine, present.RootPath,
+	); err != nil {
+		return fmt.Errorf("cleaning stale inherited aggregates for present checkout: %w", err)
+	}
+	return nil
 }
 
 func listInheritedWorktreeAggregateOnlyCandidatesTx(

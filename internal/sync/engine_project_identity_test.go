@@ -770,7 +770,7 @@ func TestDiscoverDeletedSubdirInsideSurvivingCheckouts(t *testing.T) {
 		outerParent := filepath.Join(base, "outer-repo")
 		makeRepo(t, outerParent, "https://example.com/org/outer-repo.git")
 		outerWT := filepath.Join(outerParent, ".claude", "worktrees", "outer-wt")
-		makeRepo(t, outerWT, "https://example.com/org/outer-wt.git")
+		resolvedOuterWT := makeRepo(t, outerWT, "https://example.com/org/outer-wt.git")
 
 		innerDeleted := filepath.Join(outerWT, ".t3code", "worktrees", "inner-app", "slot-gone")
 		got := discoverLocalGitIdentity(innerDeleted, allowAll)
@@ -784,5 +784,7 @@ func TestDiscoverDeletedSubdirInsideSurvivingCheckouts(t *testing.T) {
 		gotNested := discoverLocalGitIdentity(innerNested, allowAll)
 		assert.False(t, gotNested.checkoutMissing)
 		assert.Equal(t, "https://example.com/org/outer-wt.git", gotNested.remotes["origin"])
+		assert.Equal(t, filepath.Join(resolvedOuterWT, ".claude", "worktrees", "inner-wt"), gotNested.rootPath)
+		assert.Equal(t, export.WorktreeLinked, gotNested.worktreeKind)
 	})
 }

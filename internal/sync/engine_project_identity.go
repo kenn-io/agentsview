@@ -3,6 +3,7 @@ package sync
 import (
 	"context"
 	"errors"
+	"iter"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -540,16 +541,33 @@ func knownWorktreeRootBoundary(cleaned string) string {
 	return knownWorktreeLayoutMatch(cleaned).root
 }
 
+func markerSplits(cleaned, marker string) iter.Seq2[string, string] {
+	sepLen := len(string(filepath.Separator))
+	return func(yield func(string, string) bool) {
+		for offset := 0; offset < len(cleaned); {
+			idx := strings.Index(cleaned[offset:], marker)
+			if idx < 0 {
+				return
+			}
+			pos := offset + idx
+			offset = pos + sepLen
+			if !yield(cleaned[:pos], cleaned[pos+len(marker):]) {
+				return
+			}
+		}
+	}
+}
+
 func knownWorktreeLayoutMatch(cleaned string) knownWorktreeMatch {
 	sep := string(filepath.Separator)
 	var best knownWorktreeMatch
-	consider := func(candidate knownWorktreeMatch) {
-		if candidate.root == "" {
-			return
+	consider := func(c knownWorktreeMatch) {
+		if len(c.root) > len(best.root) {
+			best = c
 		}
-		if best.root == "" || len(candidate.root) > len(best.root) {
-			best = candidate
-		}
+	}
+	validSeg := func(s string) bool {
+		return s != "" && s != "." && s != ".."
 	}
 
 	for _, relMarker := range []string{
@@ -557,20 +575,12 @@ func knownWorktreeLayoutMatch(cleaned string) knownWorktreeMatch {
 		".worktrees",
 	} {
 		marker := sep + relMarker + sep
-		for offset := 0; offset < len(cleaned); {
-			idx := strings.Index(cleaned[offset:], marker)
-			if idx < 0 {
-				break
-			}
-			pos := offset + idx
-			offset = pos + len(sep)
-			before := cleaned[:pos]
+		for before, after := range markerSplits(cleaned, marker) {
 			if before == "" {
 				continue
 			}
-			after := cleaned[pos+len(marker):]
 			leaf, _, _ := strings.Cut(after, sep)
-			if leaf == "" || leaf == "." || leaf == ".." {
+			if !validSeg(leaf) {
 				continue
 			}
 			repoRoot := filepath.Clean(before)
@@ -592,24 +602,16 @@ func knownWorktreeLayoutMatch(cleaned string) knownWorktreeMatch {
 		filepath.Join(".t3code", "worktrees"),
 	} {
 		marker := sep + relMarker + sep
-		for offset := 0; offset < len(cleaned); {
-			idx := strings.Index(cleaned[offset:], marker)
-			if idx < 0 {
-				break
-			}
-			pos := offset + idx
-			offset = pos + len(sep)
-			before := cleaned[:pos]
-			after := cleaned[pos+len(marker):]
+		for before, after := range markerSplits(cleaned, marker) {
 			repo, rest, hasLeaf := strings.Cut(after, sep)
-			if !hasLeaf || repo == "" || repo == "." || repo == ".." {
+			if !hasLeaf || !validSeg(repo) {
 				continue
 			}
 			if relMarker == filepath.Join(".roborev", "ci-worktrees") && parser.IsRoborevCIWorktreeLeaf(repo) {
 				continue
 			}
 			leaf, _, _ := strings.Cut(rest, sep)
-			if leaf == "" || leaf == "." || leaf == ".." {
+			if !validSeg(leaf) {
 				continue
 			}
 			containerDir := filepath.Clean(before + marker + repo)
@@ -628,7 +630,7 @@ func knownWorktreeLayoutMatch(cleaned string) knownWorktreeMatch {
 			continue
 		}
 		leaf := parts[i+1]
-		if leaf == "" || leaf == "." || leaf == ".." {
+		if !validSeg(leaf) {
 			continue
 		}
 		container := strings.Join(parts[:i+1], sep)
@@ -645,21 +647,13 @@ func knownWorktreeLayoutMatch(cleaned string) knownWorktreeMatch {
 	}
 
 	codexMarker := sep + filepath.Join(".codex", "worktrees") + sep
-	for offset := 0; offset < len(cleaned); {
-		idx := strings.Index(cleaned[offset:], codexMarker)
-		if idx < 0 {
-			break
-		}
-		pos := offset + idx
-		offset = pos + len(sep)
-		before := cleaned[:pos]
-		after := cleaned[pos+len(codexMarker):]
+	for before, after := range markerSplits(cleaned, codexMarker) {
 		hash, rest, hasRepo := strings.Cut(after, sep)
-		if !hasRepo || hash == "" || hash == "." || hash == ".." {
+		if !hasRepo || !validSeg(hash) {
 			continue
 		}
 		repo, _, _ := strings.Cut(rest, sep)
-		if repo == "" || repo == "." || repo == ".." {
+		if !validSeg(repo) {
 			continue
 		}
 		consider(knownWorktreeMatch{
@@ -673,20 +667,9 @@ func knownWorktreeLayoutMatch(cleaned string) knownWorktreeMatch {
 		filepath.Join("worktrees", "github.com"),
 	} {
 		marker := sep + relMarker + sep
-		for offset := 0; offset < len(cleaned); {
-			idx := strings.Index(cleaned[offset:], marker)
-			if idx < 0 {
-				break
-			}
-			pos := offset + idx
-			offset = pos + len(sep)
-			before := cleaned[:pos]
-			after := cleaned[pos+len(marker):]
+		for before, after := range markerSplits(cleaned, marker) {
 			seg := strings.Split(after, sep)
-			if len(seg) >= 3 &&
-				seg[0] != "" && seg[0] != "." && seg[0] != ".." &&
-				seg[1] != "" && seg[1] != "." && seg[1] != ".." &&
-				seg[2] != "" && seg[2] != "." && seg[2] != ".." {
+			if len(seg) >= 3 && validSeg(seg[0]) && validSeg(seg[1]) && validSeg(seg[2]) {
 				consider(knownWorktreeMatch{
 					kind: knownWorktreeLayoutOpaque,
 					root: filepath.Clean(before + marker + filepath.Join(seg[0], seg[1], seg[2])),
