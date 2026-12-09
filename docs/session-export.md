@@ -23,25 +23,28 @@ agentsview export sessions --format ndjson
 The command reads your local SQLite archive directly. You do not need a running
 daemon, and the command does not stream source transcript files.
 
-Pass `--start-folders` to include `start_folder` for local Claude Code and Codex
-sessions when their first entry or accepted session metadata records a folder.
-Later working folder changes do not replace it. An absent field means the folder
-is unknown, the session originated elsewhere, the agent is unsupported, or the
-archive has no local installation ID yet. Keep these paths on the computer;
-conversation exports do not include them. Repeat `--start-folders` on each page
-when resuming with a cursor. After a writable sync reparses older sessions from
-their available sources, run `agentsview export sessions --all --start-folders`
-to collect their folders. `--active-since` filters by session activity time,
-which the reparse does not change.
+List `start_folder` in [`--fields`](#field-selection) to include the starting
+folder of local Claude Code and Codex sessions whose first entry or accepted
+session metadata records a folder. Later working folder changes do not replace
+it. An absent field means the folder is unknown, the session originated
+elsewhere, the agent is unsupported, or the archive has no local installation ID
+yet. Keep these paths on the computer; conversation exports do not include them.
+Repeat the field list on each page when resuming with a cursor. After a writable
+sync reparses older sessions from their available sources, export them again to
+collect their folders. `--active-since` filters by session activity time, which
+the reparse does not change. `--start-folders` still adds the field but is
+deprecated and prints a warning on stderr after a successful export.
 
-Pass `--include-locality` to add `locality` to each session: `local` for this
+List `locality` in `--fields` to add each session's locality: `local` for this
 installation, `foreign` for another known installation, or `unknown` when its
 origin cannot be determined. Account-hosted conversations report `unknown`
 because the fetching machine does not establish their origin. Each page uses the
 identities recorded when it is read. If the reporting identity changes, discard
 the saved cursor and restart from the beginning to refresh locality. In
-conversation exports, trashed and deleted sessions and sessions no longer held
-by the archive are `unknown`.
+conversation exports, which take `--include-locality`, trashed and deleted
+sessions and sessions no longer held by the archive are `unknown`. On
+`export sessions`, `--include-locality` still adds the field but is deprecated
+the same way as `--start-folders`.
 
 ### Field selection
 

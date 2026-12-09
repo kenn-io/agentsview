@@ -1673,13 +1673,18 @@ func TestExportSessionsStartFolders(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(database.Path()), "telemetry-install-id"), []byte(host), 0o600))
 	require.NoError(t, database.SetSyncState(t.Context(), "artifact_local_installation_id", host))
 	insertExportSessionsTestSession(t, database, db.Session{ID: "start-folder", Project: "alpha", Machine: host, Agent: "claude", StartCwd: "/work/start", StartedAt: dbtest.Ptr("2026-06-01T09:30:00Z"), MessageCount: 2, UserMessageCount: 2})
-	stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--limit", "1", "--start-folders")
+	stdout, stderr, err := executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--limit", "1", "--start-folders")
 	require.NoError(t, err)
+	assert.Equal(t, "warning: '--start-folders' is deprecated; add start_folder to --fields instead\n", stderr)
+	_, stderr, err = executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--include-locality")
+	require.NoError(t, err)
+	assert.Equal(t, "warning: '--include-locality' is deprecated; add locality to --fields instead\n", stderr)
 	cursor := decodeExportSessionsDocument(t, stdout).Cursor.Next
 	require.NotEmpty(t, cursor)
-	stdout, _, err = executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--cursor", cursor)
+	stdout, stderr, err = executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--cursor", cursor)
 	require.NoError(t, err)
 	assert.NotContains(t, stdout, `"start_folder"`)
+	assert.Empty(t, stderr, "exports without --start-folders print no deprecation warning")
 	stdout, _, err = executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--cursor", cursor, "--start-folders")
 	require.NoError(t, err)
 	assert.Contains(t, stdout, `"start_folder":"/work/start"`)
@@ -1707,10 +1712,15 @@ func TestExportSessionsStartFoldersRestoredArchive(t *testing.T) {
 				insertExportSessionsTestSession(t, database, session)
 			}
 			require.NoError(t, database.Close())
-			stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--start-folders", "--all")
-			require.NoError(t, err)
-			assert.Contains(t, stdout, tc.want)
-			assert.NotContains(t, stdout, tc.other)
+			for _, args := range [][]string{
+				{"export", "sessions", "--start-folders", "--all"},
+				{"export", "sessions", "--all", "--fields", "id,start_folder"},
+			} {
+				stdout, _, err := executeExportSessionsCommand(newRootCommand(), args...)
+				require.NoError(t, err, args)
+				assert.Contains(t, stdout, tc.want, args)
+				assert.NotContains(t, stdout, tc.other, args)
+			}
 		})
 	}
 }

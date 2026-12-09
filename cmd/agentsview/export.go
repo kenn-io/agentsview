@@ -213,7 +213,23 @@ func newExportSessionsCommand() *cobra.Command {
 				}
 				cfg.Format = exportSessionsFormat("json")
 			}
-			return runExportSessions(cmd, cfg)
+			if err := runExportSessions(cmd, cfg); err != nil {
+				return err
+			}
+			// Warn after success so stdout stays one document and a failure's
+			// diagnostic stays the only stderr output.
+			for _, opt := range []struct{ flag, field string }{
+				{"start-folders", "start_folder"}, {"include-locality", "locality"},
+			} {
+				if cmd.Flags().Changed(opt.flag) {
+					if _, err := fmt.Fprintf(cmd.ErrOrStderr(),
+						"warning: '--%s' is deprecated; add %s to --fields instead\n", opt.flag, opt.field,
+					); err != nil {
+						return err
+					}
+				}
+			}
+			return nil
 		},
 	}
 	profile = bindExportProfile(cmd)
@@ -270,8 +286,9 @@ func newExportSessionsCommand() *cobra.Command {
 		"Emit JSON output (alias for --format json)")
 	flags.BoolVar(&cfg.Wait, "wait", false, "Wait for project identification")
 	flags.BoolVar(&cfg.StartFolders, "start-folders", false,
-		"Include local Claude Code and Codex starting folders")
-	flags.BoolVar(&cfg.Locality, "include-locality", false, "Include each session's locality")
+		"Deprecated: add start_folder to --fields. Include local Claude Code and Codex starting folders")
+	flags.BoolVar(&cfg.Locality, "include-locality", false,
+		"Deprecated: add locality to --fields. Include each session's locality")
 	flags.StringVar(&cfg.Fields, "fields", "",
 		"Comma-separated session fields to write, such as id,start_folder,last_activity_at (default: every field)")
 	flags.BoolVar(&cfg.All, "all", false,
