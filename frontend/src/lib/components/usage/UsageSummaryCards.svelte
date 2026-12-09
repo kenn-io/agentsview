@@ -169,7 +169,7 @@
     const kind = both ? "both" : automated ? "automated" : "oneShot";
     return usage.hiddenCounted
       ? {
-          prefix: `${m.usage_hidden_counted({ value })} · `,
+          prefix: m.usage_hidden_counted({ value }),
           action: m.usage_hidden_hide(),
           title: {
             both: m.usage_hidden_hide_title_both(),

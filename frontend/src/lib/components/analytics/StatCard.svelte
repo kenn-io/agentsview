@@ -59,7 +59,7 @@
   {/if}
   {#if note && !error}
     <span class="card-note">
-      {#if note.prefix}{note.prefix}{/if}<button type="button" class="card-note-action" title={note.title} onclick={note.onAction}>{note.action}</button>
+      {#if note.prefix}{note.prefix}{" "}<span class="card-note-tail">· <button type="button" class="card-note-action" title={note.title} onclick={note.onAction}>{note.action}</button></span>{:else}<button type="button" class="card-note-action" title={note.title} onclick={note.onAction}>{note.action}</button>{/if}
     </span>
   {/if}
 </Card>
@@ -172,6 +172,11 @@
     line-height: 12px;
     color: var(--text-muted);
     min-width: 0;
+  }
+
+  /* The separator stays with its action when the line wraps. */
+  .card-note-tail {
+    white-space: nowrap;
   }
 
   .card-note-action {
