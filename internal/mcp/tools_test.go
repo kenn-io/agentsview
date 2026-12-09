@@ -1455,7 +1455,7 @@ func TestServer_SearchContentIncludeOneShot(t *testing.T) {
 	defer server.Close()
 
 	srv := newServer(ServeOptions{
-		Service: servicehttp.NewHTTPBackend(server.URL, "", false, ""),
+		Service: servicehttp.NewHTTPBackendForServer(server.URL, "", servicehttp.HTTPServerCapabilities{APIVersion: service.SessionModelFilterAPIVersion}),
 		Now:     func() time.Time { return fixedNow },
 	})
 	st, ct := newInMemoryPair(t, srv)
@@ -2260,7 +2260,7 @@ func TestListSessionsIncludesBrowserLink(t *testing.T) {
 		fmt.Fprint(w, `{"sessions":[{"id":"codex:session-42"}]}`)
 	}))
 	defer server.Close()
-	tools := &toolset{svc: servicehttp.NewHTTPBackend(server.URL, "", false, "")}
+	tools := &toolset{svc: servicehttp.NewHTTPBackendForServer(server.URL, "", servicehttp.HTTPServerCapabilities{APIVersion: service.SessionModelFilterAPIVersion})}
 	_, out, err := tools.listSessions(t.Context(), nil, listSessionsIn{})
 	require.NoError(t, err)
 	require.Len(t, out.Sessions, 1)
@@ -2353,7 +2353,7 @@ func TestListSessionsOneShotHTTPPresence(t *testing.T) {
 				}))
 				t.Cleanup(srv.Close)
 				ts := &toolset{svc: servicehttp.NewHTTPBackendForServer(srv.URL, "",
-					servicehttp.HTTPServerCapabilities{APIVersion: service.SessionAnnotationsAPIVersion})}
+					servicehttp.HTTPServerCapabilities{APIVersion: service.SessionModelFilterAPIVersion})}
 				in := selection.in
 				require.NoError(t, json.Unmarshal([]byte(tc.args), &in))
 				_, _, err := ts.listSessions(t.Context(), nil, in)

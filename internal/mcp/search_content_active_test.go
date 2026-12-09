@@ -225,7 +225,7 @@ func TestSearchContent_HintsApplyLegacyActivityFilter(t *testing.T) {
 				_, _ = fmt.Fprintf(w, `{"id":%q,"ended_at":%q}`, id, activity)
 			}))
 			defer srv.Close()
-			ts := &toolset{svc: servicehttp.NewHTTPBackend(srv.URL, "", false, ""), now: func() time.Time { return fixedNow }}
+			ts := &toolset{svc: servicehttp.NewHTTPBackendForServer(srv.URL, "", servicehttp.HTTPServerCapabilities{APIVersion: service.SessionModelFilterAPIVersion}), now: func() time.Time { return fixedNow }}
 			_, out, err := ts.searchContent(t.Context(), nil, searchContentIn{Pattern: "marker", Limit: limit, IncludeAutomated: includeAutomated})
 			require.NoError(t, err)
 			assert.Empty(t, out.Matches)

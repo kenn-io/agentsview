@@ -31,6 +31,8 @@ func TestCLIArchiveStaleWarning(t *testing.T) {
 					w.Header().Set(apiclient.ArchiveStaleHeader, "true")
 				}
 				switch r.URL.Path {
+				case "/api/v1/version":
+					answerSessionListVersion(w, r)
 				case "/api/v1/sessions":
 					writeJSONResponse(w, `{"sessions":[],"total":0}`)
 				default:

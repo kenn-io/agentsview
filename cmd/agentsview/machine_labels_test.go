@@ -51,6 +51,9 @@ func TestSessionListJSONDegradesWhenMachineCatalogUnavailable(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(
 		w http.ResponseWriter, r *http.Request,
 	) {
+		if answerSessionListVersion(w, r) {
+			return
+		}
 		if r.URL.Path == "/api/v1/machines" {
 			w.WriteHeader(http.StatusInternalServerError)
 			_, _ = io.WriteString(w, `{"error":"catalog unavailable"}`)
@@ -107,6 +110,9 @@ func TestSessionListHumanSkipsMachineCatalog(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(
 		w http.ResponseWriter, r *http.Request,
 	) {
+		if answerSessionListVersion(w, r) {
+			return
+		}
 		if r.URL.Path == "/api/v1/machines" {
 			machineRequests++
 			return
