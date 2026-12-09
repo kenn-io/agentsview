@@ -135,6 +135,21 @@ describe("RecentEditsPage", () => {
     expect(path?.textContent?.trim()).toBe(fullPath);
   });
 
+  it("keeps a Unix name with a colon but no drive backslash whole", async () => {
+    const defaultResponse = await mocks.getApiV1RecentEdits.getMockImplementation()!();
+    const fullPath = "a:b\\cart\\total.ts";
+    mocks.getApiV1RecentEdits.mockResolvedValueOnce({
+      ...defaultResponse,
+      files: [{ ...defaultResponse.files[0], file_path: fullPath }],
+    });
+    component = mount(RecentEditsPage, { target: document.body });
+    await tick();
+    await tick();
+
+    const path = document.querySelector<HTMLButtonElement>(".re-path");
+    expect(path?.textContent?.trim()).toBe(fullPath);
+  });
+
   it("labels the columns above the file rows", async () => {
     component = mount(RecentEditsPage, { target: document.body });
     await tick();

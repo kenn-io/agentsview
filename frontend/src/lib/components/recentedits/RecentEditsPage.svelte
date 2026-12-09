@@ -130,8 +130,8 @@
   }
 
   function shortPath(p: string) {
-    // A drive or UNC root marks a Windows path; Unix names may contain "\".
-    const sep = /^([A-Za-z]:|\\\\)/.test(p) ? /([\\/])/ : /(\/)/;
+    // A drive ("C:\") or UNC ("\\") root marks a Windows path; Unix names may contain ":" and "\".
+    const sep = /^([A-Za-z]:\\|\\\\)/.test(p) ? /([\\/])/ : /(\/)/;
     return p.split(sep).slice(-3).join("");
   }
 
