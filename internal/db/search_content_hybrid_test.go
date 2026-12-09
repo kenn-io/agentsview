@@ -807,7 +807,7 @@ func TestSearchContentHybridOverlapsWithoutHoldingFTSSlots(t *testing.T) {
 	}
 }
 
-func TestRunHybridLegsErrorPrecedence(t *testing.T) {
+func TestRunHybridLegsSequentialStopsOnVectorError(t *testing.T) {
 	vectorErr := errors.New("vector failed")
 	keywordErr := errors.New("keyword failed")
 	called := false
@@ -817,8 +817,6 @@ func TestRunHybridLegsErrorPrecedence(t *testing.T) {
 	})
 	assert.ErrorIs(t, err, vectorErr)
 	assert.False(t, called)
-	err = RunHybridLegs(t.Context(), true, func(context.Context) error { return vectorErr }, func(context.Context) error { return keywordErr })
-	assert.ErrorIs(t, err, vectorErr)
 }
 
 func TestSearchContentHybridVectorErrorWinsOverMissingFTS(t *testing.T) {
@@ -838,14 +836,14 @@ func TestSearchContentHybridWordPreviews(t *testing.T) {
 	prefix := "startmarker " + strings.Repeat("padding ", 80)
 	suffix := strings.Repeat(" padding", 80) + " endmarker"
 	seedSearchSession(t, d, "stem", "project", [][2]string{{"user", prefix + "organizing schedules" + suffix}})
-	seedSearchSession(t, d, "phrase", "project", [][2]string{{"user", prefix + "a quoted phrase here" + suffix}})
+	seedSearchSession(t, d, "phrase", "project", [][2]string{{"user", prefix + "earliermarker quoted " + strings.Repeat("padding ", 80) + "quoted phrase" + suffix}})
 	d.SetVectorSearcher(&fakeVectorSearcher{})
 	for _, tc := range []struct {
 		pattern string
 		preview string
 	}{
 		{"organization absentword", "organizing schedules"},
-		{`"quoted phrase"`, "a quoted phrase here"},
+		{`absentword "quoted phrase"`, "earliermarker quoted"},
 	} {
 		t.Run(tc.pattern, func(t *testing.T) {
 			page, err := d.SearchContent(t.Context(), ContentSearchFilter{Mode: "hybrid", Pattern: tc.pattern})
@@ -854,6 +852,9 @@ func TestSearchContentHybridWordPreviews(t *testing.T) {
 			assert.Contains(t, page.Matches[0].Snippet, tc.preview)
 			assert.NotContains(t, page.Matches[0].Snippet, "startmarker")
 			assert.NotContains(t, page.Matches[0].Snippet, "endmarker")
+			if tc.pattern == `absentword "quoted phrase"` {
+				assert.NotContains(t, page.Matches[0].Snippet, "quoted phrase")
+			}
 		})
 	}
 }

@@ -2401,15 +2401,20 @@ func (db *DB) enrichHybridMatches(
 						snippetErr = err
 						return ""
 					}
-					defer rows.Close()
 					var fragment string
 					if rows.Next() {
-						_ = rows.Scan(&fragment)
+						snippetErr = rows.Scan(&fragment)
+					}
+					if snippetErr == nil {
+						snippetErr = rows.Err()
+					}
+					if err := rows.Close(); snippetErr == nil {
+						snippetErr = err
 					}
 					return fragment
 				})
 				if snippetErr != nil {
-					return ContentSearchPage{}, fmt.Errorf("preparing word snippet: %w", snippetErr)
+					return ContentSearchPage{}, fmt.Errorf("reading word snippet: %w", snippetErr)
 				}
 			}
 		}

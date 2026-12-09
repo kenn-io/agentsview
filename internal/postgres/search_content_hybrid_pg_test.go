@@ -330,12 +330,11 @@ func TestPGHybridLongKeywordPreview(t *testing.T) {
 	t.Parallel()
 	store := wireHybrid(t, &hybridFakeSearcher{})
 	insertCSSession(t, store, "preview", "proj", "claude", hybridStart, hybridEnd)
-	body := "startmarker " + strings.Repeat("padding ", 80) + "needle target" + strings.Repeat(" padding", 80) + " endmarker"
+	prefix := "startmarker " + strings.Repeat("padding ", 80)
+	body := prefix + "needle " + strings.Repeat("padding ", 80) + "target" + strings.Repeat(" padding", 80) + " endmarker"
 	insertCSUnitMessage(t, store, "preview", 0, "user", body, false, false)
 	page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{Pattern: "needle target", Mode: "hybrid"})
 	require.NoError(t, err)
 	require.Len(t, page.Matches, 1)
-	assert.Contains(t, page.Matches[0].Snippet, "needle target")
-	assert.NotContains(t, page.Matches[0].Snippet, "startmarker")
-	assert.NotContains(t, page.Matches[0].Snippet, "endmarker")
+	assert.Equal(t, body[len(prefix)-120:len(prefix)+len("needle")+120], page.Matches[0].Snippet)
 }
