@@ -59,9 +59,8 @@ type WatchRename struct {
 	ItemType WatchItemType `json:"item_type,omitempty"`
 }
 
-// WatchBatch describes one serialized watcher callback. FullSync is an
-// explicit overflow signal: retained strings are empty and the consumer must
-// rescan all configured sources so coalescing never silently drops a change.
+// WatchBatch describes one serialized watcher callback. FullSync requests
+// authoritative discovery across the available configured sources.
 // LostEvents distinguishes overflow recovery from an ordinary authoritative
 // reconciliation so freshness shortcuts can be invalidated only when needed.
 type WatchBatch struct {
@@ -70,6 +69,8 @@ type WatchBatch struct {
 	ReconcileRoots []string      `json:"reconcile_roots,omitempty"`
 	FullSync       bool          `json:"full_sync,omitzero"`
 	LostEvents     bool          `json:"lost_events,omitzero"`
+	// Reasons are diagnostic and stay in-process; transport drops them.
+	Reasons WatchSyncReasons `json:"-"`
 	// StartupCatchup keeps a registration catch-up retry tied to its completion.
 	StartupCatchup  bool `json:"-"`
 	lifecycleTokens []backendLifecycleToken
@@ -169,6 +170,7 @@ type pendingWatchBatch struct {
 	fullSync         bool
 	lostEvents       bool
 	startupCatchup   bool
+	reasons          WatchSyncReasons
 	preparedRecovery *Engine
 	immediate        bool // Keep control urgency with the batch it belongs to.
 	onOverflow       func(WatchBatchPromotionReason)
@@ -274,7 +276,11 @@ func (p *pendingWatchBatch) AddBackendEvent(event backendEvent) bool {
 	if event.Lifecycle.valid() {
 		p.AddLifecycle(event.Lifecycle)
 	}
+	p.reasons |= event.Reasons
 	if event.Op&backendOpFullSync != 0 {
+		if event.Reasons == 0 {
+			p.reasons |= watchReasonBackendEventLoss
+		}
 		p.AddFullSync()
 		return false
 	}
@@ -354,6 +360,7 @@ func (p *pendingWatchBatch) merge(other *pendingWatchBatch) {
 	}()
 	p.immediate = p.immediate || other.immediate
 	p.startupCatchup = p.startupCatchup || other.startupCatchup
+	p.reasons |= other.reasons
 	if other.fullSync {
 		p.makeFullSync(other.lostEvents)
 	}
@@ -428,6 +435,12 @@ func (p *pendingWatchBatch) retainedStringCost(values ...string) (int, int) {
 }
 
 func (p *pendingWatchBatch) overflow(reason WatchBatchPromotionReason) {
+	switch reason {
+	case WatchBatchPromotionEntryLimit:
+		p.reasons |= watchReasonPendingEntries
+	case WatchBatchPromotionByteLimit:
+		p.reasons |= watchReasonPendingBytes
+	}
 	if !p.fullSync && p.onOverflow != nil {
 		p.onOverflow(reason)
 	}
@@ -467,7 +480,7 @@ func (p *pendingWatchBatch) TakeWithRootAgents(
 		p.lostEvents = false
 		tokens := p.takeLifecycleTokens()
 		return WatchBatch{
-			FullSync: true, LostEvents: lostEvents,
+			FullSync: true, LostEvents: lostEvents, Reasons: p.takeReasons(),
 			StartupCatchup: startupCatchup, lifecycleTokens: tokens,
 		}, true
 	}
@@ -492,7 +505,7 @@ func (p *pendingWatchBatch) TakeWithRootAgents(
 				p.lostEvents = false
 				tokens := p.takeLifecycleTokens()
 				return WatchBatch{
-					FullSync: true, LostEvents: lostEvents,
+					FullSync: true, LostEvents: lostEvents, Reasons: p.takeReasons(),
 					StartupCatchup: startupCatchup, lifecycleTokens: tokens,
 				}, true
 			}
@@ -539,7 +552,7 @@ func (p *pendingWatchBatch) TakeWithRootAgents(
 	p.preparedRecovery = nil
 	return WatchBatch{
 		Paths: paths, Renames: renames, ReconcileRoots: roots,
-		LostEvents: lostEvents, StartupCatchup: startupCatchup,
+		LostEvents: lostEvents, StartupCatchup: startupCatchup, Reasons: p.takeReasons(),
 		lifecycleTokens: tokens, preparedRecovery: prepared,
 	}, true
 }
@@ -684,9 +697,10 @@ func (s *watchEventSink) AddCreatedSubtreePath(path, root string) bool {
 
 // RetainAuthoritative records a lifecycle-bearing full reconciliation through
 // the same lock-free bounded handoff used by native callbacks.
-func (s *watchEventSink) RetainAuthoritative(token backendLifecycleToken) {
+func (s *watchEventSink) RetainAuthoritative(token backendLifecycleToken, reasons WatchSyncReasons) {
 	batch := newPendingWatchBatch(s.pending.maxEntries, s.pending.maxPathBytes)
 	batch.AddFullSync()
+	batch.reasons |= reasons
 	batch.AddLifecycle(token)
 	batch.immediate = true
 	s.publishHandoff(batch)
@@ -1516,8 +1530,8 @@ func (w *Watcher) loop() {
 		worker.Go(func() {
 			if batch.FullSync {
 				log.Printf(
-					"watcher: authoritative full sync requested (pending overflows=%d)",
-					w.eventSink.overflows.Load(),
+					"watcher: authoritative full sync requested (pending overflows=%d lost_events=%t reasons=%s)",
+					w.eventSink.overflows.Load(), batch.LostEvents, batch.reconciliationReasons(),
 				)
 			} else {
 				log.Printf("watcher: %d file(s) changed, triggering sync", len(batch.Paths))
@@ -1844,6 +1858,7 @@ func (w *Watcher) loop() {
 				}
 				retryRetained := false
 				if retry, ok := callbackRetryBatch(result.err); ok {
+					retry.Reasons |= result.batch.Reasons | watchReasonCallbackRetry
 					if !deferOnly {
 						retry.lifecycleTokens = append(
 							[]backendLifecycleToken(nil), result.batch.lifecycleTokens...,
@@ -1858,6 +1873,7 @@ func (w *Watcher) loop() {
 							[]string(nil), result.batch.ReconcileRoots...,
 						),
 						LostEvents:     result.batch.LostEvents,
+						Reasons:        result.batch.Reasons | watchReasonCallbackRetry,
 						StartupCatchup: true,
 					}
 					if !deferOnly {
@@ -1880,6 +1896,7 @@ func (w *Watcher) loop() {
 						w.eventSink.RetainRetry(WatchBatch{
 							FullSync:        true,
 							LostEvents:      result.batch.LostEvents,
+							Reasons:         result.batch.Reasons | watchReasonCallbackRetry,
 							lifecycleTokens: lifecycleTokens,
 						})
 						retryRetained = true
@@ -1889,6 +1906,7 @@ func (w *Watcher) loop() {
 						w.eventSink.RetainRetry(WatchBatch{
 							FullSync:        true,
 							LostEvents:      result.batch.LostEvents,
+							Reasons:         result.batch.Reasons | watchReasonCallbackRetry | watchReasonAmbiguousRename,
 							lifecycleTokens: lifecycleTokens,
 						})
 						retryRetained = true
@@ -1896,6 +1914,7 @@ func (w *Watcher) loop() {
 						w.eventSink.RetainRetry(WatchBatch{
 							ReconcileRoots:  result.batch.ReconcileRoots,
 							LostEvents:      result.batch.LostEvents,
+							Reasons:         result.batch.Reasons | watchReasonCallbackRetry,
 							lifecycleTokens: lifecycleTokens,
 						})
 						retryRetained = true
@@ -2019,7 +2038,7 @@ func callbackRetryBatch(err error) (WatchBatch, bool) {
 	if retry.FullSync {
 		return WatchBatch{
 			FullSync: true, LostEvents: retry.LostEvents,
-			StartupCatchup: retry.StartupCatchup,
+			StartupCatchup: retry.StartupCatchup, Reasons: retry.Reasons,
 		}, true
 	}
 	if len(retry.Paths) == 0 && len(retry.ReconcileRoots) == 0 {
@@ -2029,11 +2048,12 @@ func callbackRetryBatch(err error) (WatchBatch, bool) {
 		Paths:          append([]string(nil), retry.Paths...),
 		ReconcileRoots: append([]string(nil), retry.ReconcileRoots...),
 		LostEvents:     retry.LostEvents, StartupCatchup: retry.StartupCatchup,
-		preparedRecovery: retry.preparedRecovery,
+		Reasons: retry.Reasons, preparedRecovery: retry.preparedRecovery,
 	}, true
 }
 
 func retainWatchRetry(pending *pendingWatchBatch, retry WatchBatch) {
+	pending.reasons |= retry.Reasons
 	prepared := retry.preparedRecovery
 	if !pending.Empty() && pending.preparedRecovery != prepared {
 		prepared = nil

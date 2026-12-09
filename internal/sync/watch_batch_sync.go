@@ -90,6 +90,7 @@ type watchBatchPlan struct {
 	reconcileRoots []string
 	full           bool
 	lostEvents     bool
+	reasons        WatchSyncReasons
 }
 
 type watchBatchApplyError struct {
@@ -107,6 +108,24 @@ func (e *watchBatchApplyError) WatchRetryBatch() WatchBatch {
 	retry.Paths = append([]string(nil), retry.Paths...)
 	retry.ReconcileRoots = append([]string(nil), retry.ReconcileRoots...)
 	return retry
+}
+
+func watchBatchErrorWithReasons(err error, reasons WatchSyncReasons) error {
+	if err == nil || reasons == 0 {
+		return err
+	}
+	retryErr, ok := errors.AsType[WatchRetryError](err)
+	if !ok {
+		return err
+	}
+	retry := retryErr.WatchRetryBatch()
+	if retry.Reasons&reasons == reasons {
+		return err
+	}
+	retry.Reasons |= reasons
+	return &watchBatchApplyError{
+		cause: err, retry: retry, deferOnly: watchBatchDeferOnlyError(err),
+	}
 }
 
 func watchBatchDeferOnlyError(err error) bool {
@@ -159,7 +178,7 @@ func watchBatchDeferOnlyError(err error) bool {
 }
 
 func watchBatchReconciliationError(
-	cause error, paths, roots []string, full, lostEvents bool,
+	cause error, paths, roots []string, full, lostEvents bool, reasons WatchSyncReasons,
 ) error {
 	deferOnly := watchBatchDeferOnlyError(cause)
 	// When discovery and reconciliation finished cleanly and only deferred
@@ -198,20 +217,20 @@ func watchBatchReconciliationError(
 	overflowed := hasOverflow && overflow.ReconciliationRetryOverflow()
 	if overflowed && len(retryPaths) == 0 && len(retryRoots) == 0 {
 		return &watchBatchApplyError{cause: cause, retry: WatchBatch{
-			FullSync: true, LostEvents: retryLostEvents,
+			FullSync: true, LostEvents: retryLostEvents, Reasons: reasons,
 		}, deferOnly: deferOnly}
 	}
 	if len(retryPaths) > 0 || len(retryRoots) > 0 {
 		return &watchBatchApplyError{cause: cause, retry: WatchBatch{
-			Paths: retryPaths, ReconcileRoots: retryRoots, LostEvents: retryLostEvents,
+			Paths: retryPaths, ReconcileRoots: retryRoots, LostEvents: retryLostEvents, Reasons: reasons,
 		}, deferOnly: deferOnly}
 	}
 	if full {
 		return &watchBatchApplyError{cause: cause, retry: WatchBatch{
-			FullSync: true, LostEvents: retryLostEvents,
+			FullSync: true, LostEvents: retryLostEvents, Reasons: reasons,
 		}, deferOnly: deferOnly}
 	}
-	retry := WatchBatch{FullSync: full, LostEvents: retryLostEvents}
+	retry := WatchBatch{FullSync: full, LostEvents: retryLostEvents, Reasons: reasons}
 	if !full && !hasScopedRoots {
 		retry.ReconcileRoots = append([]string(nil), roots...)
 	}
@@ -259,6 +278,7 @@ func composeWatchBatchErrors(phases ...error) error {
 		combined.FullSync = combined.FullSync || batch.FullSync
 		combined.LostEvents = combined.LostEvents || batch.LostEvents
 		combined.StartupCatchup = combined.StartupCatchup || batch.StartupCatchup
+		combined.Reasons |= batch.Reasons
 	}
 	if combined.FullSync {
 		combined.preparedRecovery = nil
@@ -286,6 +306,10 @@ func planWatchBatch(ctx context.Context,
 		full:           batch.FullSync,
 		reconcileRoots: append([]string(nil), batch.ReconcileRoots...),
 		lostEvents:     batch.LostEvents,
+		// Retry batches carry only causes the batch actually recorded.
+		// The caller_request label is a display fallback for the watcher
+		// log line, not a cause to persist into retries.
+		reasons: batch.Reasons,
 	}
 	type renameOwner struct {
 		path  string
@@ -362,7 +386,8 @@ func ApplyWatchBatch(
 	engine WatchBatchSyncer,
 	batch WatchBatch,
 	recovery *WatchRecoveryScope,
-) error {
+) (err error) {
+	defer func() { err = watchBatchErrorWithReasons(err, batch.Reasons) }()
 	if err := ValidateWatchBatch(batch, recovery); err != nil {
 		return err
 	}
@@ -377,7 +402,7 @@ func ApplyWatchBatch(
 	if len(plan.paths) > 0 {
 		if err := engine.SyncPathsContext(ctx, plan.paths); err != nil {
 			if !watchBatchDeferOnlyError(err) {
-				retry := WatchBatch{FullSync: plan.full, LostEvents: plan.lostEvents}
+				retry := WatchBatch{FullSync: plan.full, LostEvents: plan.lostEvents, Reasons: plan.reasons}
 				if !plan.full {
 					retry.Paths = append([]string(nil), plan.paths...)
 					retry.ReconcileRoots = append(
@@ -387,7 +412,7 @@ func ApplyWatchBatch(
 				return &watchBatchApplyError{cause: err, retry: retry}
 			}
 			pathErr := watchBatchReconciliationError(
-				err, plan.paths, nil, plan.full, plan.lostEvents,
+				err, plan.paths, nil, plan.full, plan.lostEvents, plan.reasons,
 			)
 			if plan.full {
 				plan.reconcileRoots = watchRecoveryAvailableRoots(recovery)
@@ -400,7 +425,7 @@ func ApplyWatchBatch(
 					rootErr = engine.ReconcileWatchRoots(ctx, plan.reconcileRoots, false)
 				}
 				if rootErr != nil {
-					rootErr = watchBatchReconciliationError(rootErr, nil, plan.reconcileRoots, false, plan.lostEvents)
+					rootErr = watchBatchReconciliationError(rootErr, nil, plan.reconcileRoots, false, plan.lostEvents, plan.reasons)
 				}
 			}
 			return composeWatchBatchErrors(pathErr, rootErr)
@@ -419,7 +444,7 @@ func ApplyWatchBatch(
 			err = engine.ReconcileWatchRoots(ctx, reconcileRoots, false)
 		}
 		if err != nil {
-			return watchBatchReconciliationError(err, nil, nil, true, plan.lostEvents)
+			return watchBatchReconciliationError(err, nil, nil, true, plan.lostEvents, plan.reasons)
 		}
 		return nil
 	}
@@ -435,7 +460,7 @@ func ApplyWatchBatch(
 	}
 	if err != nil {
 		return watchBatchReconciliationError(
-			err, nil, plan.reconcileRoots, false, plan.lostEvents,
+			err, nil, plan.reconcileRoots, false, plan.lostEvents, plan.reasons,
 		)
 	}
 	return nil
@@ -493,6 +518,7 @@ func (e *Engine) applyWatchBatchLocked(
 		if len(titleRetry.Paths) > 0 {
 			err = composeWatchBatchErrors(err, &watchBatchApplyError{cause: errors.New("native title reconciliation failed"), retry: titleRetry})
 		}
+		err = watchBatchErrorWithReasons(err, batch.Reasons)
 		e.clearCurrentProgress()
 	}()
 	e.reportProgress(nil, Progress{
@@ -515,7 +541,7 @@ func (e *Engine) applyWatchBatchLocked(
 		changed = changed || pathStats.hasSessionChanges() || tombstoned > 0
 		if pathErr != nil {
 			if !watchBatchDeferOnlyError(pathErr) {
-				retry := WatchBatch{FullSync: plan.full, LostEvents: plan.lostEvents}
+				retry := WatchBatch{FullSync: plan.full, LostEvents: plan.lostEvents, Reasons: plan.reasons}
 				if !plan.full {
 					retry.Paths = append([]string(nil), plan.paths...)
 					retry.ReconcileRoots = append(
@@ -525,7 +551,7 @@ func (e *Engine) applyWatchBatchLocked(
 				return stats, changed, &watchBatchApplyError{cause: pathErr, retry: retry}
 			}
 			pathPhaseErr = watchBatchReconciliationError(
-				pathErr, plan.paths, nil, plan.full, plan.lostEvents,
+				pathErr, plan.paths, nil, plan.full, plan.lostEvents, plan.reasons,
 			)
 		}
 	}
@@ -543,7 +569,7 @@ func (e *Engine) applyWatchBatchLocked(
 		changed = changed || reconcileStats.hasSessionChanges() || tombstoned > 0
 		if reconcileErr != nil {
 			reconcilePhaseErr = watchBatchReconciliationError(
-				reconcileErr, nil, reconcileRoots, plan.full, plan.lostEvents,
+				reconcileErr, nil, reconcileRoots, plan.full, plan.lostEvents, plan.reasons,
 			)
 			_, localised := parser.IncompleteDiscoveryScopes(reconcileErr)
 			if preparation.prepared && localised && reconcileStats.Failed == 0 &&

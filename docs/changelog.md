@@ -19,6 +19,10 @@ The latest release is
 
 **New features**
 
+- The watcher log now reports why discovery was needed, including
+  backend event loss, fallback startup, native recovery and capacity limits.
+  The causes stay visible when no pending overflow occurred and across
+  callback retries.
 - Freebuff Desktop sessions now sync under their own `freebuff-desktop` agent
   with transcripts, thinking, tool activity, and per-turn token counts. Set
   `FREEBUFF_DESKTOP_DIR` or `agents.freebuff-desktop.dirs` if the app stores
