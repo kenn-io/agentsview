@@ -200,26 +200,61 @@ func TestTokenCoverageStopsAfterContextCancellation(t *testing.T) {
 // probes, so its count is 6 (plan start, primary readWith, primary read,
 // sibling probe, stored-path probe, parent's first read), which cancels it at
 // its first read.
-func TestPiRawCaptureHeaderScanStopsAfterContextCancellation(t *testing.T) {
-	headerAfterBlanks := func(id string) string {
-		return strings.Repeat("\n", 256*1024) +
-			`{"type":"session","id":"` + id + `"}` + "\n"
+// errOnceContext reports context.Canceled from exactly its nth Err check and
+// nil before and after, so only the read that observed it can carry the
+// cancellation to the caller: a later check cannot stand in for an error the
+// scan swallowed.
+type errOnceContext struct {
+	context.Context
+	mu        sync.Mutex
+	remaining int
+}
+
+func (ctx *errOnceContext) Err() error {
+	ctx.mu.Lock()
+	defer ctx.mu.Unlock()
+	ctx.remaining--
+	if ctx.remaining == 0 {
+		return context.Canceled
 	}
+	return nil
+}
+
+// errCheckCounter counts Err checks without canceling.
+type errCheckCounter struct {
+	context.Context
+	mu     sync.Mutex
+	checks int
+}
+
+func (ctx *errCheckCounter) Err() error {
+	ctx.mu.Lock()
+	ctx.checks++
+	ctx.mu.Unlock()
+	return ctx.Context.Err()
+}
+
+func TestPiRawCaptureHeaderScanStopsAfterContextCancellation(t *testing.T) {
+	blanks := strings.Repeat("\n", 256*1024)
 	for _, tc := range []struct {
 		name   string
 		checks int
-		write  func(t *testing.T, root string) string
+		// once reports the cancellation only to the check that observes it.
+		once  bool
+		write func(t *testing.T, root string) string
 	}{
-		{"tolerant primary", 4, func(t *testing.T, root string) string {
+		{"tolerant primary", 4, false, func(t *testing.T, root string) string {
 			t.Helper()
 			child := filepath.Join(root, "child.jsonl")
-			writePiRawFixture(t, child, headerAfterBlanks("child"))
+			writePiRawFixture(t, child, blanks+`{"type":"session","id":"child"}`+"\n")
 			return child
 		}},
-		{"strict parent", 6, func(t *testing.T, root string) string {
+		// The parent holds no header, so nothing after its scan reads a file
+		// identity that could report the cancellation the scan observed.
+		{"strict parent", 6, true, func(t *testing.T, root string) string {
 			t.Helper()
 			parent := filepath.Join(root, "other", "parent.jsonl")
-			writePiRawFixture(t, parent, headerAfterBlanks("parent"))
+			writePiRawFixture(t, parent, blanks)
 			child := filepath.Join(root, "child.jsonl")
 			writePiRawFixture(t, child,
 				`{"type":"session","id":"child","parentSession":`+
@@ -238,11 +273,44 @@ func TestPiRawCaptureHeaderScanStopsAfterContextCancellation(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, sources, 1)
 
-			_, _, err = ResolveRawCapturePlan(
-				newCancelOnErrCheckContext(t, tc.checks), provider, sources[0],
-			)
+			ctx := newCancelOnErrCheckContext(t, tc.checks)
+			if tc.once {
+				ctx = &errOnceContext{Context: t.Context(), remaining: tc.checks}
+			}
+			_, _, err = ResolveRawCapturePlan(ctx, provider, sources[0])
 
 			require.ErrorIs(t, err, context.Canceled)
 		})
 	}
+}
+
+// Capture reruns local parent selection after planning, reading files that
+// capture itself never scans, such as a parent outside the configured root.
+// That scan stops at cancellation and capture reports it.
+func TestPiRawCaptureLocalParentSelectionStopsAfterContextCancellation(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "root")
+	parent := filepath.Join(base, "outside", "parent.jsonl")
+	child := filepath.Join(root, "child.jsonl")
+	writePiRawFixture(t, child,
+		`{"type":"session","id":"child","parentSession":`+strconv.Quote(parent)+"}\n")
+	provider, ok := NewProvider(AgentPi, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	sources, err := RawCaptureSourcesForChangedPath(
+		t.Context(), provider, ChangedPathRequest{Path: child},
+	)
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+	// Without the parent, only capture's own checks run; any check beyond them
+	// belongs to the selection scan of the parent written next.
+	counter := &errCheckCounter{Context: t.Context()}
+	_, _, err = ResolveRawCapturePlan(counter, provider, sources[0])
+	require.NoError(t, err)
+	writePiRawFixture(t, parent, strings.Repeat("\n", 4<<20))
+
+	_, _, err = ResolveRawCapturePlan(
+		newCancelOnErrCheckContext(t, counter.checks+2), provider, sources[0],
+	)
+
+	require.ErrorIs(t, err, context.Canceled)
 }

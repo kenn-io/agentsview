@@ -498,18 +498,26 @@ func (p *piProvider) PlanRawCapture(ctx context.Context, source SourceRef) (RawC
 		return readWith(path, scanPiSessionHeaderStrict)
 	})
 	header, valid := readWith(src.Path, scanPiSessionHeader)
-	selectedParent := ""
-	if valid && gjson.Valid(header) {
+	lineage := valid && gjson.Valid(header)
+	if lineage {
 		resolvePiLineage(src.Path, header, p.Def.Type, p.Def.IDPrefix, read, p.Config.StoredPathResolver, p.Config.ParentOmitted)
-		// The parent file local parsing selects decides the omission, whatever
-		// kept it out of the plan: a letter-case collision, the configured root,
-		// or any other unrecordable path. A replayed plan cannot observe it.
-		if p.Config.PathRewriter == nil {
-			_, _, _, selectedParent = resolvePiLineage(src.Path, header, p.Def.Type, p.Def.IDPrefix, p.parentHeaderLookup(nil), nil, false)
-		}
 	}
 	if readErr != nil {
 		return RawCapturePlan{}, readErr
+	}
+	// The parent file local parsing selects decides the omission, whatever
+	// kept it out of the plan: a letter-case collision, the configured root,
+	// or any other unrecordable path. A replayed plan cannot observe it. Its
+	// reads stop at cancellation, so a lineage built after it is not trusted.
+	selectedParent := ""
+	if lineage && p.Config.PathRewriter == nil {
+		if err := ctx.Err(); err != nil {
+			return RawCapturePlan{}, err
+		}
+		_, _, _, selectedParent = resolvePiLineage(src.Path, header, p.Def.Type, p.Def.IDPrefix, p.parentHeaderLookup(ctx, nil), nil, false)
+		if err := ctx.Err(); err != nil {
+			return RawCapturePlan{}, err
+		}
 	}
 	if len(plan.Entries) == 0 {
 		return RawCapturePlan{}, invalidRawCapturePlan("pi primary is missing")
@@ -552,7 +560,7 @@ func piCapturedFile(ctx context.Context, entries []RawCaptureEntry, path string)
 // parentHeaderLookup preserves local parent resolution, while remote imports
 // can read only captured entries beneath their materialized roots, matched by
 // the exact path that resolve, the parse's stored-path resolver, records.
-func (p *piProvider) parentHeaderLookup(resolve func(string) (string, bool)) piHeaderLookup {
+func (p *piProvider) parentHeaderLookup(ctx context.Context, resolve func(string) (string, bool)) piHeaderLookup {
 	return func(path string) (string, bool) {
 		if resolve != nil {
 			if local, ok := resolvePiStoredPath(resolve, path); ok {
@@ -560,7 +568,7 @@ func (p *piProvider) parentHeaderLookup(resolve func(string) (string, bool)) piH
 			}
 		}
 		if p.Config.PathRewriter == nil {
-			return piSessionHeader(path)
+			return piSessionHeader(ctx, path)
 		}
 		for _, root := range p.Config.Roots {
 			rel, ok := relUnder(root, path)
@@ -586,7 +594,7 @@ func (p *piProvider) parentHeaderLookup(resolve func(string) (string, bool)) piH
 			}
 			// Identity matches local: an oversized record ends the scan and the
 			// parent keeps its filename, though its captured bytes stay available.
-			header, ok, _ := scanPiSessionHeaderStrict(file)
+			header, ok, _ := scanPiSessionHeaderStrict(ctxio.Reader{Context: ctx, Reader: file})
 			return header, ok
 		}
 		return "", false

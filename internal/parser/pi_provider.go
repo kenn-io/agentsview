@@ -138,7 +138,7 @@ func (p *piProvider) FindSource(
 			if !isJSONL {
 				continue
 			}
-			headerID, valid := piSessionHeaderID(src.Path)
+			headerID, valid := piSessionHeaderID(ctx, src.Path)
 			if valid && (headerID == req.RawSessionID ||
 				(headerID == "" &&
 					piSessionIDFromPath("", src.Path) == req.RawSessionID)) {
@@ -191,7 +191,7 @@ func (p *piProvider) sourceForPrimeSessionID(
 		if !ok {
 			continue
 		}
-		headerID, valid := piSessionHeaderID(src.Path)
+		headerID, valid := piSessionHeaderID(ctx, src.Path)
 		if valid && (headerID == "" || headerID == sessionID) {
 			return source, true, nil
 		}
@@ -249,7 +249,7 @@ func (p *piProvider) sourceForHeaderSessionID(
 		if !ok {
 			continue
 		}
-		headerID, ok := piSessionHeaderID(src.Path)
+		headerID, ok := piSessionHeaderID(ctx, src.Path)
 		if !ok {
 			continue
 		}
@@ -284,7 +284,7 @@ func (p *piProvider) Parse(
 	}
 	machine := firstNonEmptyJSONLString(req.Machine, p.Config.Machine)
 	resolver := req.StoredPathResolver
-	sess, msgs, err := parsePiLikeSessionContext(ctx, path, req.Source.ProjectHint, machine, p.Def.Type, p.Def.IDPrefix, p.parentHeaderLookup(resolver), resolver, p.Config.ParentOmitted)
+	sess, msgs, err := parsePiLikeSessionContext(ctx, path, req.Source.ProjectHint, machine, p.Def.Type, p.Def.IDPrefix, p.parentHeaderLookup(ctx, resolver), resolver, p.Config.ParentOmitted)
 	if err != nil {
 		return ParseOutcome{}, err
 	}

@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/tidwall/gjson"
+
+	"go.kenn.io/agentsview/internal/ctxio"
 )
 
 func parsePiLikeSession(
@@ -24,7 +26,8 @@ func parsePiLikeSession(
 	agent AgentType,
 	idPrefix string,
 ) (*ParsedSession, []ParsedMessage, error) {
-	return parsePiLikeSessionContext(ctx, path, project, machine, agent, idPrefix, piHeaderLookup(piSessionHeader), nil, false)
+	read := piHeaderLookup(func(path string) (string, bool) { return piSessionHeader(ctx, path) })
+	return parsePiLikeSessionContext(ctx, path, project, machine, agent, idPrefix, read, nil, false)
 }
 
 func parsePiLikeSessionContext(ctx context.Context, path, project, machine string, agent AgentType, idPrefix string, read piHeaderLookup, resolve func(string) (string, bool), parentOmitted bool) (*ParsedSession, []ParsedMessage, error) {
@@ -80,6 +83,11 @@ func parsePiLikeSessionContext(ctx context.Context, path, project, machine strin
 	parentSessionID, isOMPSubagent, isPiSubagent, _ := resolvePiLineage(
 		path, headerLine, agent, idPrefix, read, resolve, parentOmitted,
 	)
+	// Parent header reads stop at cancellation and report no header, so a
+	// lineage built after it is not trusted.
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
 
 	// V1 detection: if header has no id, we may need to derive from filename.
 	isV1 := sessionID == ""
@@ -964,23 +972,25 @@ func isPiSubagentRunDir(name string) bool {
 // piSessionHeaderID reads path's session header id, skipping a leading OMP
 // title slot line. The boolean reports whether the file has a valid pi session
 // header. os.Open intentionally follows symlinks to supported transcripts.
-func piSessionHeaderID(path string) (string, bool) {
-	header, ok := piSessionHeader(path)
+func piSessionHeaderID(ctx context.Context, path string) (string, bool) {
+	header, ok := piSessionHeader(ctx, path)
 	return gjson.Get(header, "id").Str, ok
 }
 
-func piSessionHeader(path string) (string, bool) {
-	header, ok, _ := readPiSessionHeader(path)
+// piSessionHeader stops reading once ctx is canceled and then reports no
+// header; callers check ctx before trusting a lineage built from it.
+func piSessionHeader(ctx context.Context, path string) (string, bool) {
+	header, ok, _ := readPiSessionHeader(ctx, path)
 	return header, ok
 }
 
-func readPiSessionHeader(path string) (string, bool, error) {
+func readPiSessionHeader(ctx context.Context, path string) (string, bool, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return "", false, err
 	}
 	defer f.Close()
-	return scanPiSessionHeaderStrict(f)
+	return scanPiSessionHeaderStrict(ctxio.Reader{Context: ctx, Reader: f})
 }
 
 // scanPiSessionHeader skips oversized records, so hosted capture of a primary
