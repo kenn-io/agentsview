@@ -2232,6 +2232,7 @@ agentsview export sessions [flags]
 | `--all`               | `false` | Export every eligible page as one output stream (schema 7 only) |
 | `--wait`              | `false` | Wait for project identification                           |
 | `--start-folders`     | `false` | Include known local starting folders                      |
+| `--start-folders-only` | `false` | With `--all`, export only local starting folders         |
 | `--include-locality`  | `false` | Include each session's locality                          |
 | `--project`           |         | Filter by exact project name                              |
 | `--exclude-project`   |         | Exclude sessions from the given project                   |
@@ -2264,12 +2265,21 @@ Because one-shot and automated sessions are excluded by default, token and cost
 totals can be lower than the full archive unless you pass the corresponding
 include flags.
 
+`--start-folders-only` requires `--all` and writes one `id`, `start_folder`, and
+`last_activity_at` per matching session that has a local starting folder, in the
+same order and with the same filters as `--start-folders`. It skips project,
+usage, and pricing lookups, so its metadata has only `schema_version`,
+`archive_id`, and `database_id`, and it does not wait for project
+identification. It cannot be combined with `--cursor`, `--schema-version 8`,
+`--include-locality`, or `--wait`.
+
 **Examples:**
 
 ```bash
 agentsview export sessions --format json
 agentsview export sessions --format ndjson --limit 100
 agentsview export sessions --all --format ndjson --project agentsview
+agentsview export sessions --all --format ndjson --start-folders-only --active-since 2026-01-01T00:00:00Z
 ```
 
 The JSON top level includes `schema_version`, `archive_id`, `database_id`,

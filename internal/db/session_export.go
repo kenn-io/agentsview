@@ -32,6 +32,10 @@ const (
 	sessionExportIDOrder = "id ASC"
 )
 
+// sessionExportBulkUsageMinRows is the row count above which an --all export
+// loads the whole usage-cache rollup zone instead of per-session chunks.
+const sessionExportBulkUsageMinRows = 4000
+
 const (
 	sessionExportActivityTable = "_export_activity_sort"
 	sessionExportActivityIndex = "_export_activity_sort_order"
@@ -55,6 +59,7 @@ type sessionExportTxCache struct {
 	pricingLoaded   bool
 	rateMemo        *usageRateMemo
 	usageCache      *sessionExportUsageCache
+	usageCachePin   *sessionExportUsageCachePin
 	usageCacheTried bool
 	bulkUsageCache  *sessionExportBulkUsageCache
 	worktrees       map[string]map[string]sessionExportWorktreeValue
@@ -67,6 +72,8 @@ func (c *sessionExportTxCache) close() {
 	if c == nil {
 		return
 	}
+	c.usageCachePin.close()
+	c.usageCachePin = nil
 	if c.usageCache != nil {
 		c.usageCache.Close()
 		c.usageCache = nil
@@ -266,13 +273,13 @@ func (db *DB) ExportSessionSummaries(
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	tx, err := db.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, pin, err := db.beginSessionExportSnapshot(ctx)
 	if err != nil {
 		return SessionExportResult{}, fmt.Errorf(
 			"starting session export snapshot: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	txCache := &sessionExportTxCache{}
+	txCache := &sessionExportTxCache{usageCachePin: pin}
 	defer txCache.close()
 	result, err := db.exportSessionSummariesTx(
 		ctx, tx, opts, true, sessionExportActivitySource{cache: txCache},
@@ -308,23 +315,23 @@ func (db *DB) exportAllSessionSummaries(
 		opts.SchemaVersion != export.SessionSummaryIDOrderSchemaVersion {
 		return db.exportAllSessionSummariesBulk(ctx, opts)
 	}
-	tx, err := db.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return nil, fmt.Errorf("starting complete session export snapshot: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
 	normalized, _, _, _, err := db.normalizeSessionExportRequest(opts, true)
 	if err != nil {
 		return nil, err
 	}
+	tx, pin, err := db.beginSessionExportSnapshot(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("starting complete session export snapshot: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	txCache := &sessionExportTxCache{allPages: true, usageCachePin: pin}
+	defer txCache.close()
 	where, args := buildSessionExportFilterForAlias(normalized.Filter, "sessions")
 	if err := db.materializeSessionExportActivitySort(
 		ctx, tx, where, args,
 	); err != nil {
 		return nil, err
 	}
-	txCache := &sessionExportTxCache{allPages: true}
-	defer txCache.close()
 	pages := []SessionExportResult{}
 	for {
 		result, err := db.exportSessionSummariesTx(
@@ -497,11 +504,13 @@ func (db *DB) exportAllSessionSummariesBulk(
 		return nil, err
 	}
 
-	tx, err := db.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, pin, err := db.beginSessionExportSnapshot(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("starting complete session export snapshot: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	txCache := &sessionExportTxCache{usageCachePin: pin, allPages: true}
+	defer txCache.close()
 
 	identity, err := loadExportArchiveIdentity(ctx, tx)
 	if err != nil {
@@ -522,45 +531,47 @@ func (db *DB) exportAllSessionSummariesBulk(
 		return nil, err
 	}
 
-	txCache := &sessionExportTxCache{
-		identity:        identity,
-		identityLoaded:  true,
-		pricingRows:     pricingRows,
-		pricingDigest:   pricingDigest,
-		pricingLoaded:   true,
-		usageCacheTried: true,
-		projectRefMemo:  make(map[export.ProjectIdentityObservation]export.ProjectReference, 64),
-		allPages:        true,
-	}
-	defer txCache.close()
+	txCache.identity = identity
+	txCache.identityLoaded = true
+	txCache.pricingRows = pricingRows
+	txCache.pricingDigest = pricingDigest
+	txCache.pricingLoaded = true
+	txCache.usageCacheTried = true
+	txCache.projectRefMemo = make(map[export.ProjectIdentityObservation]export.ProjectReference, 64)
+	txCache.usageCachePin = nil
 	txCache.usageCache = db.openSessionExportUsageCache(
-		ctx, tx, databaseID, pricingRows, pricingDigest,
+		ctx, tx, pin, databaseID, pricingRows, pricingDigest,
 	)
 
 	// Start bulk preloading the separate usage-cache database concurrently
-	// with archive queries whenever the filter can match a large slice.
+	// with archive queries whenever the filter can match a large slice. Root
+	// and child sessions both count: a 30-day window that includes one-shot
+	// and automated sessions matches tens of thousands of root sessions.
 	var bulkDone chan struct{}
 	var bulkData *sessionExportBulkUsageCache
 	var bulkErr error
+	cancelBulk := context.CancelFunc(func() {})
 	allowBulk := !hasNarrowSessionExportIndex(opts.Filter)
 	hasTimeFilter := opts.Filter.Date != "" || opts.Filter.DateFrom != "" ||
 		opts.Filter.DateTo != "" || opts.Filter.ActiveSince != ""
 	speculateBulk := txCache.usageCache != nil &&
 		allowBulk &&
 		opts.Filter.Date == "" &&
-		(!hasTimeFilter || (!opts.Filter.ExcludeOneShot && !opts.Filter.ExcludeAutomated && opts.Filter.IncludeChildren))
+		(!hasTimeFilter || (!opts.Filter.ExcludeOneShot && opts.Filter.AutomatedScope == "all"))
 	if speculateBulk {
 		uc := txCache.usageCache
-		bulkCtx, cancelBulk := context.WithCancel(ctx)
-		bulkDone = make(chan struct{})
+		var bulkCtx context.Context
+		bulkCtx, cancelBulk = context.WithCancel(ctx)
+		done := make(chan struct{})
+		bulkDone = done
 		go func() {
-			defer close(bulkDone)
+			defer close(done)
 			bulkData, bulkErr = uc.loadBulkUsageCache(bulkCtx)
 		}()
 		// Ensure goroutine finishes before defer txCache.close() runs.
 		defer func() {
 			cancelBulk()
-			<-bulkDone
+			<-done
 		}()
 	}
 
@@ -591,8 +602,13 @@ func (db *DB) exportAllSessionSummariesBulk(
 		}}, nil
 	}
 
-	if err := attachSessionExportAssistantCountsBulk(ctx, tx, rows, allowBulk); err != nil {
-		return nil, err
+	if bulkDone != nil && hasTimeFilter && len(rows) <= sessionExportBulkUsageMinRows {
+		// The window matched few sessions: loading their rollups in chunks
+		// beats waiting for the whole zone. An interrupted cache query only
+		// fails its own statement, so the pinned cache snapshot stays usable.
+		cancelBulk()
+		<-bulkDone
+		bulkDone, bulkData = nil, nil
 	}
 	if err := db.attachSessionExportMachineFields(ctx, tx, rows, archiveID, opts, txCache); err != nil {
 		return nil, err
@@ -616,7 +632,7 @@ func (db *DB) exportAllSessionSummariesBulk(
 			txCache.bulkUsageCache = bulkData
 			bulkData = nil
 		}
-	} else if allowBulk && txCache.usageCache != nil && len(rows) > 4000 {
+	} else if allowBulk && txCache.usageCache != nil && len(rows) > sessionExportBulkUsageMinRows {
 		bulk, err := txCache.usageCache.loadBulkUsageCache(ctx)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -733,9 +749,14 @@ func (db *DB) querySessionExportAllRows(
 	if includeStartFolder {
 		startCwdExpr = "sessions.start_cwd"
 	}
+	// Counting each matched session's assistant messages through the
+	// idx_messages_session_role seek avoids scanning every archived
+	// assistant message when a time window matches a fraction of sessions.
 	query := `
 SELECT
 	` + sessionExportBaseColumnsSQL("sessions.id", startCwdExpr, activityCols) + `,
+	(SELECT COUNT(*) FROM messages m
+	 WHERE m.session_id = sessions.id AND m.role = 'assistant' AND m.is_system = 0),
 	p.session_id IS NOT NULL,
 	COALESCE(p.project, ''),
 	COALESCE(p.machine, ''),
@@ -793,6 +814,7 @@ WHERE ` + where
 			&row.PeakContextTokens,
 			&row.HasTotalOutputTokens,
 			&row.HasPeakContextTokens,
+			&row.AssistantMessageCount,
 			&hasSnapshot,
 			&obs.Project,
 			&obs.Machine,
@@ -846,29 +868,6 @@ WHERE ` + where
 		addSessionExportProjectEntry(projects, out[i].ProjectReference)
 	}
 	return out, projects, nil
-}
-
-func attachSessionExportAssistantCountsBulk(
-	ctx context.Context,
-	q sessionExportQuerier,
-	rows []SessionSummaryRow,
-	allowBulk bool,
-) error {
-	if len(rows) == 0 {
-		return nil
-	}
-	if !allowBulk || len(rows) <= 4000 {
-		for start := 0; start < len(rows); start += maxSQLVars {
-			end := min(start+maxSQLVars, len(rows))
-			if err := attachSessionExportAssistantCounts(ctx, q, rows[start:end]); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-	return attachSessionExportAssistantCountsWhere(
-		ctx, q, rows, "role = 'assistant' AND is_system = 0", nil,
-	)
 }
 
 func attachSessionExportPlanUsageBulk(

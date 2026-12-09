@@ -34,6 +34,23 @@ their available sources, run `agentsview export sessions --all --start-folders`
 to collect their folders. `--active-since` filters by session activity time,
 which the reparse does not change.
 
+To list only local starting folders, pass `--start-folders-only` with `--all`.
+Each row has the `id`, `start_folder`, and `last_activity_at` that the same
+`--start-folders` export reports, for sessions with a known local folder, in the
+same order. Sessions without one are omitted. Rows are not collapsed by folder.
+The export reads only session rows and machine identities, so it skips project,
+usage, and pricing data and does not wait for project identification. The
+metadata carries only `schema_version`, `archive_id`, and `database_id`:
+
+```json
+{"type":"meta","schema_version":7,"archive_id":"...","database_id":"..."}
+{"id":"...","start_folder":"/work/project","last_activity_at":"2026-06-01T10:10:00Z"}
+```
+
+With `--format json`, the document has `schema_version`, `archive_id`,
+`database_id`, and `sessions`. `--start-folders-only` cannot be combined with
+`--cursor`, `--schema-version 8`, `--include-locality`, or `--wait`.
+
 Pass `--include-locality` to add `locality` to each session: `local` for this
 installation, `foreign` for another known installation, or `unknown` when its
 origin cannot be determined. Account-hosted conversations report `unknown`

@@ -67,6 +67,7 @@ type exportSessionsConfig struct {
 	JSON               bool
 	All                bool
 	StartFolders       bool
+	StartFoldersOnly   bool
 	Locality           bool
 	Wait               bool
 	MinToolFailuresSet bool
@@ -90,6 +91,22 @@ type exportSessionsMetaOutput struct {
 	Cursor        exportSessionsOutputCursor        `json:"cursor"`
 	Pricing       any                               `json:"pricing"`
 	Projects      map[string]export.ProjectMapEntry `json:"projects"`
+}
+
+// exportSessionStartFoldersMeta and exportSessionStartFoldersOutput carry
+// --start-folders-only results, which load no pricing or projects.
+type exportSessionStartFoldersMeta struct {
+	Type          string `json:"type"`
+	SchemaVersion int    `json:"schema_version"`
+	ArchiveID     string `json:"archive_id"`
+	DatabaseID    string `json:"database_id"`
+}
+
+type exportSessionStartFoldersOutput struct {
+	SchemaVersion int                        `json:"schema_version"`
+	ArchiveID     string                     `json:"archive_id"`
+	DatabaseID    string                     `json:"database_id"`
+	Sessions      []db.SessionStartFolderRow `json:"sessions"`
 }
 
 type exportSessionsOutputCursor struct {
@@ -269,6 +286,8 @@ func newExportSessionsCommand() *cobra.Command {
 	flags.BoolVar(&cfg.Wait, "wait", false, "Wait for project identification")
 	flags.BoolVar(&cfg.StartFolders, "start-folders", false,
 		"Include local Claude Code and Codex starting folders")
+	flags.BoolVar(&cfg.StartFoldersOnly, "start-folders-only", false,
+		"With --all, export only id, start_folder, and last_activity_at for sessions with a local starting folder")
 	flags.BoolVar(&cfg.Locality, "include-locality", false, "Include each session's locality")
 	flags.BoolVar(&cfg.All, "all", false,
 		"Export every page as one output stream")
@@ -304,6 +323,11 @@ func startExportDaemon(ctx context.Context, cfg *config.Config) (*DaemonRuntime,
 }
 
 func runExportSessions(cmd *cobra.Command, cfg exportSessionsConfig) error {
+	if cfg.StartFoldersOnly {
+		if err := validateExportStartFoldersOnlyFlags(cmd.Flags(), cfg); err != nil {
+			return err
+		}
+	}
 	if cfg.All && cfg.SchemaVersion == export.SessionSummaryIDOrderSchemaVersion {
 		return errors.New("--all cannot be combined with --schema-version 8")
 	}
@@ -328,6 +352,12 @@ func runExportSessions(cmd *cobra.Command, cfg exportSessionsConfig) error {
 	defer func() { _ = database.Close() }()
 
 	ctx := cmd.Context()
+	if cfg.StartFoldersOnly {
+		// Start folders come from session rows alone, so pending project
+		// identification does not block them.
+		database.SetReportingMachine(appCfg.LocalSessionMachine())
+		return runExportSessionStartFolders(ctx, cmd.OutOrStdout(), database, cfg)
+	}
 	backfill, err := database.ProjectIdentityBackfillStatus(ctx)
 	if err != nil {
 		return fmt.Errorf("checking project identity evidence: %w", err)
@@ -397,6 +427,62 @@ func runExportSessions(cmd *cobra.Command, cfg exportSessionsConfig) error {
 	}
 	output := buildExportSessionsOutput(pages)
 	if err := json.MarshalEncode(enc, output); err != nil {
+		return err
+	}
+	return bw.Flush()
+}
+
+func validateExportStartFoldersOnlyFlags(flags *pflag.FlagSet, cfg exportSessionsConfig) error {
+	if !cfg.All {
+		return errors.New("--start-folders-only requires --all")
+	}
+	if cfg.SchemaVersion != export.SessionSummarySchemaVersion {
+		return fmt.Errorf("--start-folders-only requires --schema-version %d", export.SessionSummarySchemaVersion)
+	}
+	for _, name := range []string{"cursor", "include-locality", "wait"} {
+		if flags.Changed(name) {
+			return fmt.Errorf("--start-folders-only cannot be combined with --%s", name)
+		}
+	}
+	return nil
+}
+
+func runExportSessionStartFolders(
+	ctx context.Context, out io.Writer, database *db.DB, cfg exportSessionsConfig,
+) error {
+	filter := exportSessionsFilter(cfg)
+	var err error
+	if filter.Machine, err = db.ResolveMachineFilter(ctx, database, filter.Machine); err != nil {
+		return err
+	}
+	result, err := database.ExportSessionStartFolders(ctx, filter)
+	if err != nil {
+		return err
+	}
+	bw := bufio.NewWriterSize(out, 256*1024)
+	enc := jsontext.NewEncoder(bw)
+	if cfg.Format == "ndjson" {
+		if err := json.MarshalEncode(enc, exportSessionStartFoldersMeta{
+			Type:          "meta",
+			SchemaVersion: export.SessionSummarySchemaVersion,
+			ArchiveID:     result.ArchiveID,
+			DatabaseID:    result.DatabaseID,
+		}); err != nil {
+			return err
+		}
+		for i := range result.Rows {
+			if err := json.MarshalEncode(enc, &result.Rows[i]); err != nil {
+				return err
+			}
+		}
+		return bw.Flush()
+	}
+	if err := json.MarshalEncode(enc, exportSessionStartFoldersOutput{
+		SchemaVersion: export.SessionSummarySchemaVersion,
+		ArchiveID:     result.ArchiveID,
+		DatabaseID:    result.DatabaseID,
+		Sessions:      result.Rows,
+	}); err != nil {
 		return err
 	}
 	return bw.Flush()

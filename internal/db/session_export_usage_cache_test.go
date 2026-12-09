@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -250,7 +251,7 @@ func TestSessionExportWarmCacheParityWithUncached(t *testing.T) {
 	require.NoError(t, err)
 	pRows, pDigest, err := roWarm.snapshotPricing(ctx, tx, dbID)
 	require.NoError(t, err)
-	uc := roWarm.openSessionExportUsageCache(ctx, tx, dbID, pRows, pDigest)
+	uc := roWarm.openSessionExportUsageCache(ctx, tx, roWarm.pinSessionExportUsageCache(ctx, dbID), dbID, pRows, pDigest)
 	require.NotNil(t, uc, "warmed usage cache must be opened by read-only export")
 	uc.Close()
 	require.NoError(t, tx.Rollback())
@@ -494,7 +495,7 @@ func TestSessionExportUsageCacheInvalidationAndPricingChanges(t *testing.T) {
 		require.NoError(t, err)
 		pRows, pDigest, err := ro.snapshotPricing(ctx, tx, dbID)
 		require.NoError(t, err)
-		uc := ro.openSessionExportUsageCache(ctx, tx, dbID, pRows, pDigest)
+		uc := ro.openSessionExportUsageCache(ctx, tx, ro.pinSessionExportUsageCache(ctx, dbID), dbID, pRows, pDigest)
 		if uc != nil {
 			uc.Close()
 		}
@@ -574,7 +575,7 @@ func TestSessionExportUsageCacheInvalidationAndPricingChanges(t *testing.T) {
 
 		pRows, pDigest, err := ro.snapshotPricing(ctx, tx, dbID)
 		require.NoError(t, err)
-		uc := ro.openSessionExportUsageCache(ctx, tx, dbID, pRows, pDigest)
+		uc := ro.openSessionExportUsageCache(ctx, tx, ro.pinSessionExportUsageCache(ctx, dbID), dbID, pRows, pDigest)
 		if uc != nil {
 			uc.Close()
 		}
@@ -700,7 +701,7 @@ func TestSessionExportUsageCacheInvalidationAndPricingChanges(t *testing.T) {
 		defer func() { _ = tx.Rollback() }()
 		pRows, pDigest, err := roDamagedInstall.snapshotPricing(ctx, tx, dbID)
 		require.NoError(t, err)
-		uc := roDamagedInstall.openSessionExportUsageCache(ctx, tx, dbID, pRows, pDigest)
+		uc := roDamagedInstall.openSessionExportUsageCache(ctx, tx, roDamagedInstall.pinSessionExportUsageCache(ctx, dbID), dbID, pRows, pDigest)
 		require.NotNil(t, uc)
 		require.NoError(t, uc.tx.Rollback())
 
@@ -1243,4 +1244,77 @@ func TestSessionExportWorktreeIndexMatching(t *testing.T) {
 		SessionSummaryRow{Cwd: "c:/work/repo/wt/feature/internal/db"}, linuxIdx["winrepo\x00winbox"], "linux",
 	)
 	assert.False(t, ok)
+}
+
+// A live daemon commits archive writes and then advances usage-cache-v24 while
+// an export opens. Pinning the cache before the archive snapshot keeps the
+// cache at or behind the archive, so the export still uses it wherever the
+// writes land.
+func TestSessionExportUsageCacheSurvivesWritesDuringOpen(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// archiveFirst reads the archive before the writes land, the window
+		// in which an export that opened the cache after its archive
+		// snapshot saw the cache ahead and fell back to raw messages.
+		archiveFirst bool
+	}{
+		{name: "writes before archive snapshot"},
+		{name: "writes after archive snapshot", archiveFirst: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			d, path := seedRichUsageCacheExportArchive(t)
+			warmSessionExportUsageCache(t, d)
+
+			ro, err := OpenReadOnly(ctx, path)
+			require.NoError(t, err)
+			defer func() { _ = ro.Close() }()
+			dbID, err := ro.GetDatabaseID(ctx)
+			require.NoError(t, err)
+
+			tx, pin, err := ro.beginSessionExportSnapshot(ctx)
+			require.NoError(t, err)
+			defer func() { _ = tx.Rollback() }()
+			require.NotNil(t, pin, "a warmed cache must be pinned")
+			var pRows []export.EffectivePricingRow
+			var pDigest string
+			if tc.archiveFirst {
+				pRows, pDigest, err = ro.snapshotPricing(ctx, tx, dbID)
+				require.NoError(t, err)
+			}
+
+			require.NoError(t, d.SoftDeleteSession(ctx, "s-peer-child"))
+			_, err = d.GetDailyUsage(ctx, UsageFilter{From: "2026-05-01", To: "2026-05-01"})
+			require.NoError(t, err)
+			rawCache, err := sql.Open("sqlite3", usageCacheGenerationPath(path, usageCacheFormatVersion, dbID))
+			require.NoError(t, err)
+			var cacheMutationRev int64
+			require.NoError(t, rawCache.QueryRowContext(ctx,
+				`SELECT CAST(value AS INTEGER) FROM usage_cache_metadata WHERE key = ?`,
+				usageCacheMetadataSourceMutation,
+			).Scan(&cacheMutationRev))
+			require.NoError(t, rawCache.Close())
+			require.Greater(t, cacheMutationRev, pin.mutationRevision,
+				"the cache must have advanced past the pin while the export opened")
+
+			if !tc.archiveFirst {
+				pRows, pDigest, err = ro.snapshotPricing(ctx, tx, dbID)
+				require.NoError(t, err)
+			}
+			uc := ro.openSessionExportUsageCache(ctx, tx, pin, dbID, pRows, pDigest)
+			require.NotNil(t, uc, "a cache pinned before the archive snapshot must stay usable")
+
+			opts := SessionExportOptions{Filter: SessionFilter{IncludeChildren: true}, Limit: 50}
+			cached := &sessionExportTxCache{usageCache: uc, usageCacheTried: true}
+			defer cached.close()
+			got, err := ro.exportSessionSummariesTx(ctx, tx, opts, true, sessionExportActivitySource{cache: cached})
+			require.NoError(t, err)
+			want, err := ro.exportSessionSummariesTx(ctx, tx, opts, true,
+				sessionExportActivitySource{cache: &sessionExportTxCache{usageCacheTried: true}})
+			require.NoError(t, err)
+			assert.Equal(t, want, got, "cache-backed usage must match the raw archive snapshot")
+			assert.Equal(t, tc.archiveFirst, slices.Contains(sessionExportIDs(got.Rows), "s-peer-child"),
+				"the export must reflect the archive snapshot, not the cache refresh")
+		})
+	}
 }
