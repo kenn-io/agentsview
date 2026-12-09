@@ -696,7 +696,7 @@ func TestPiParentExactSiblingBeatsCaseFoldedPersistedPath(t *testing.T) {
 				header, ok := tc.headers[path]
 				return header, ok
 			})
-			got, _, _ := resolvePiLineage(child, header, AgentPi, "pi:", read, tc.resolve)
+			got, _, _ := resolvePiLineage(child, header, AgentPi, "pi:", read, tc.resolve, false)
 			assert.Equal(t, tc.want, got)
 			assert.Equal(t, tc.probed, probed)
 		})
@@ -727,7 +727,7 @@ func TestPiHostedOMPStructuralParentHeaderReadOnce(t *testing.T) {
 				return tc.parent, true
 			})
 			got, _, _ := resolvePiLineage(child, header, AgentOMP, "omp:", read,
-				func(string) (string, bool) { return structural, true })
+				func(string) (string, bool) { return structural, true }, false)
 			assert.Equal(t, tc.want, got)
 			assert.Equal(t, 1, reads)
 		})

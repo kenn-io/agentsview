@@ -347,7 +347,7 @@ func (c *Capturer) capture(ctx context.Context, provider parser.Provider, source
 			return Result{}, err
 		}
 	}
-	assessment, err := c.assessCapture(ctx, observed, sourceBytes, base, hasBase, rootAliases)
+	assessment, err := c.assessCapture(ctx, observed, sourceBytes, base, hasBase, rootAliases, originalPlan.ParentOmitted)
 	if err != nil {
 		return Result{}, err
 	}
@@ -401,12 +401,12 @@ func (c *Capturer) capture(ctx context.Context, provider parser.Provider, source
 		return Result{}, err
 	}
 	capturedAt := c.storeNow()
-	if err := c.validateForUpload(identity, captureID, capturedAt, assessment.entries, rootAliases); err != nil {
+	if err := c.validateForUpload(identity, captureID, capturedAt, assessment.entries, rootAliases, originalPlan.ParentOmitted); err != nil {
 		if assessment.mode != captureAppend {
 			return rejectOversizedManifest(identity, err)
 		}
 		assessment = c.fullAssessment(observed, sourceBytes)
-		if err := c.validateForUpload(identity, captureID, capturedAt, assessment.entries, rootAliases); err != nil {
+		if err := c.validateForUpload(identity, captureID, capturedAt, assessment.entries, rootAliases, originalPlan.ParentOmitted); err != nil {
 			return rejectOversizedManifest(identity, err)
 		}
 	}
@@ -479,7 +479,7 @@ func (c *Capturer) capture(ctx context.Context, provider parser.Provider, source
 	if err := verifyOriginal(); err != nil {
 		return Result{}, err
 	}
-	if err := c.validateForUpload(identity, captureID, capturedAt, entries, rootAliases); err != nil {
+	if err := c.validateForUpload(identity, captureID, capturedAt, entries, rootAliases, originalPlan.ParentOmitted); err != nil {
 		return rejectOversizedManifest(identity, err)
 	}
 	predecessor := ""
@@ -494,6 +494,7 @@ func (c *Capturer) capture(ctx context.Context, provider parser.Provider, source
 		Kind:                 rawsync.ManifestSnapshot,
 		Entries:              entries,
 		RootAliases:          slices.Clone(rootAliases),
+		ParentOmitted:        originalPlan.ParentOmitted,
 	}
 	var publishErr error
 	if runID == "" {
@@ -711,6 +712,7 @@ func (c *Capturer) assessCapture(
 	base rawcheckpoint.CaptureBaseState,
 	hasBase bool,
 	rootAliases []string,
+	parentOmitted bool,
 ) (captureAssessment, error) {
 	full := c.fullAssessment(observed, sourceBytes)
 	if !hasBase || len(observed) != len(base.Entries) {
@@ -768,11 +770,12 @@ func (c *Capturer) assessCapture(
 		}
 		prospective = append(prospective, cloneCapturedEntry(previous))
 	}
-	if suffixBytes == 0 && slices.Equal(rootAliases, base.RootAliases) {
+	if suffixBytes == 0 && slices.Equal(rootAliases, base.RootAliases) && parentOmitted == base.ParentOmitted {
 		return captureAssessment{entries: prospective, unchanged: true}, nil
 	}
-	// A new, removed or changed alias with identical entries reuses every base
-	// object and publishes only the new alias metadata.
+	// A new, removed or changed alias, or a parent that became omitted or
+	// recordable, with identical entries reuses every base object and publishes
+	// only the new metadata.
 	return captureAssessment{
 		mode: captureAppend, objectBytes: suffixBytes, entries: prospective,
 		appendBases: appendBases,
@@ -815,6 +818,7 @@ func (c *Capturer) validateForUpload(
 	capturedAt time.Time,
 	entries []rawcheckpoint.CapturedEntry,
 	rootAliases []string,
+	parentOmitted bool,
 ) error {
 	manifestEntries := make([]rawsync.Entry, 0, len(entries))
 	for _, entry := range entries {
@@ -825,7 +829,7 @@ func (c *Capturer) validateForUpload(
 		})
 	}
 	return rawsync.ValidateManifestForUpload(rawsync.Manifest{
-		SchemaVersion:    rawsync.ManifestVersionForAliases(rootAliases),
+		SchemaVersion:    rawsync.ManifestVersionFor(rootAliases, parentOmitted),
 		Provider:         identity.Provider,
 		ConfiguredRootID: identity.ConfiguredRootID,
 		SourceKey:        identity.SourceKey,
@@ -834,6 +838,7 @@ func (c *Capturer) validateForUpload(
 		Kind:             rawsync.ManifestSnapshot,
 		Entries:          manifestEntries,
 		RootAliases:      slices.Clone(rootAliases),
+		ParentOmitted:    parentOmitted,
 	}, c.manifestLimits)
 }
 
@@ -877,7 +882,7 @@ func sameCapturePlan(a, b parser.RawCapturePlan) bool {
 	if a.ConfiguredRoot != b.ConfiguredRoot || a.CaptureRoot != b.CaptureRoot ||
 		a.SourceKey != b.SourceKey || a.SnapshotPath != b.SnapshotPath || len(a.Entries) != len(b.Entries) ||
 		!slices.Equal(a.SidecarRoots, b.SidecarRoots) ||
-		!slices.Equal(a.RootAliases, b.RootAliases) {
+		!slices.Equal(a.RootAliases, b.RootAliases) || a.ParentOmitted != b.ParentOmitted {
 		return false
 	}
 	for i := range a.Entries {

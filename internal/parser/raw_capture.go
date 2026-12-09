@@ -82,6 +82,12 @@ type RawCapturePlan struct {
 	// They are persisted as lookup prefixes so hosted replay can resolve paths
 	// recorded through a configured-root symlink without probing the client.
 	RootAliases []string
+	// ParentOmitted records that capture read the transcript's parent but could
+	// not record it beside the plan's entries, because its path collides by
+	// letter case with a different file the plan already holds. Replay cannot
+	// tell an omitted parent from a missing one, so it leaves the parent
+	// unresolved instead of resolving the reference to another captured file.
+	ParentOmitted bool
 	// SidecarRoots lists additional local directories whose files a
 	// provider reads as inputs for this source, such as a second Codex
 	// home's session_index.jsonl. Entries may live under any of them.
@@ -465,6 +471,7 @@ func validateRawCapturePlan(
 		SourceKey:      plan.SourceKey,
 		Entries:        entries,
 		RootAliases:    rootAliases,
+		ParentOmitted:  plan.ParentOmitted,
 		SidecarRoots:   sidecarRoots,
 		SnapshotPath:   plan.SnapshotPath,
 	}, nil

@@ -291,7 +291,9 @@ func downgradeToVersionEight(t *testing.T, store *Store) {
 		`ALTER TABLE outbox_config DROP COLUMN destination`,
 		`ALTER TABLE outbox_generations DROP COLUMN root_aliases_json`,
 		`ALTER TABLE outbox_generations DROP COLUMN manifest_schema_version`,
+		`ALTER TABLE outbox_generations DROP COLUMN parent_omitted`,
 		`ALTER TABLE raw_sources DROP COLUMN head_root_aliases_json`,
+		`ALTER TABLE raw_sources DROP COLUMN head_parent_omitted`,
 		`PRAGMA user_version=8`,
 	} {
 		_, err := store.db.ExecContext(t.Context(), statement)

@@ -180,7 +180,8 @@ func (s *Store) finalizeNextManifest(ctx context.Context, deviceID, runID string
 			generation.provider, generation.configured_root_id,
 			generation.source_key, generation.captured_at, generation.kind,
 			generation.state, generation.expected_parent_receipt,
-			generation.root_aliases_json, generation.manifest_schema_version
+			generation.root_aliases_json, generation.parent_omitted,
+			generation.manifest_schema_version
 			FROM outbox_generations AS generation
 			LEFT JOIN outbox_generations AS predecessor
 				ON predecessor.capture_id = generation.predecessor_capture_id
@@ -193,7 +194,7 @@ func (s *Store) finalizeNextManifest(ctx context.Context, deviceID, runID string
 			args...,
 		).Scan(&manifest.CaptureID, &provider, &manifest.ConfiguredRootID,
 			&manifest.SourceKey, &capturedAt, &kind, &state, &expectedParent,
-			&rootAliasesJSON, &manifestSchemaVersion)
+			&rootAliasesJSON, &manifest.ParentOmitted, &manifestSchemaVersion)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
@@ -518,12 +519,13 @@ func (s *Store) AcknowledgeGeneration(
 		var source SourceIdentity
 		var state, expectedParent, storedManifestID, storedReceipt, rootAliasesJSON string
 		var storedGeneration int64
+		var parentOmitted bool
 		var current SourceHead
 		err := conn.QueryRowContext(ctx, `SELECT generation.provider,
 			generation.configured_root_id, generation.source_key, generation.state,
 			generation.expected_parent_receipt, generation.manifest_id,
 			generation.ack_receipt, generation.ack_generation,
-			generation.root_aliases_json,
+			generation.root_aliases_json, generation.parent_omitted,
 			source.head_manifest_id, source.head_receipt, source.head_generation
 			FROM outbox_generations AS generation
 			JOIN raw_sources AS source
@@ -533,7 +535,7 @@ func (s *Store) AcknowledgeGeneration(
 			WHERE generation.capture_id = ?`, captureID,
 		).Scan(&source.Provider, &source.ConfiguredRootID, &source.SourceKey,
 			&state, &expectedParent, &storedManifestID, &storedReceipt, &storedGeneration,
-			&rootAliasesJSON, &current.ManifestID, &current.Receipt, &current.Generation)
+			&rootAliasesJSON, &parentOmitted, &current.ManifestID, &current.Receipt, &current.Generation)
 		if errors.Is(err, sql.ErrNoRows) {
 			var replay SourceHead
 			err = conn.QueryRowContext(ctx, `SELECT head_manifest_id, head_receipt,
@@ -585,10 +587,11 @@ func (s *Store) AcknowledgeGeneration(
 		}
 		if _, err := conn.ExecContext(ctx, `UPDATE raw_sources SET
 			head_capture_id = ?, head_manifest_id = ?, head_receipt = ?,
-			head_generation = ?, head_root_aliases_json = ?, updated_at = ?
+			head_generation = ?, head_root_aliases_json = ?, head_parent_omitted = ?,
+			updated_at = ?
 			WHERE provider = ? AND configured_root_id = ? AND source_key = ?`,
 			captureID, commit.ManifestID, commit.Receipt, commit.Generation,
-			rootAliasesJSON, now,
+			rootAliasesJSON, parentOmitted, now,
 			string(source.Provider), source.ConfiguredRootID, source.SourceKey); err != nil {
 			return fmt.Errorf("rawcheckpoint: acknowledge generation: advance head: %w", err)
 		}

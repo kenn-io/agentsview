@@ -132,6 +132,36 @@ func TestManifestV1RejectsRootAliases(t *testing.T) {
 	assert.ErrorIs(t, err, ErrInvalid)
 }
 
+// An omitted parent is part of the signed manifest and survives the stored
+// canonical round trip. Only the v2 format carries it.
+func TestManifestParentOmission(t *testing.T) {
+	t.Parallel()
+	identity, err := NewAuthIdentity("tenant-a", "device-a")
+	require.NoError(t, err)
+	manifest := validManifest()
+	manifest.ParentOmitted = true
+
+	manifest.SchemaVersion = ManifestSchemaVersion
+	_, err = ValidateAndCanonicalize(identity, manifest, DefaultManifestLimits())
+	require.ErrorIs(t, err, ErrInvalid)
+
+	manifest.SchemaVersion = ManifestVersionFor(nil, true)
+	canonical, err := ValidateAndCanonicalize(identity, manifest, DefaultManifestLimits())
+	require.NoError(t, err)
+	assert.Contains(t, string(canonical.CanonicalJSON), `"parent_omitted":true`)
+	parsed, err := ParseCanonicalManifest(
+		identity, canonical.ManifestID, canonical.CanonicalJSON, DefaultManifestLimits(),
+	)
+	require.NoError(t, err)
+	assert.True(t, parsed.Manifest.ParentOmitted)
+
+	recorded := manifest
+	recorded.ParentOmitted = false
+	other, err := ValidateAndCanonicalize(identity, recorded, DefaultManifestLimits())
+	require.NoError(t, err)
+	assert.NotEqual(t, canonical.ManifestID, other.ManifestID, "the omission changes the manifest identity")
+}
+
 func TestValidateAndCanonicalizeBindsAuthenticatedIdentity(t *testing.T) {
 	t.Parallel()
 

@@ -284,7 +284,7 @@ func (p *piProvider) Parse(
 	}
 	machine := firstNonEmptyJSONLString(req.Machine, p.Config.Machine)
 	resolver := req.StoredPathResolver
-	sess, msgs, err := parsePiLikeSessionContext(ctx, path, req.Source.ProjectHint, machine, p.Def.Type, p.Def.IDPrefix, p.parentHeaderLookup(resolver), resolver)
+	sess, msgs, err := parsePiLikeSessionContext(ctx, path, req.Source.ProjectHint, machine, p.Def.Type, p.Def.IDPrefix, p.parentHeaderLookup(resolver), resolver, p.Config.ParentOmitted)
 	if err != nil {
 		return ParseOutcome{}, err
 	}

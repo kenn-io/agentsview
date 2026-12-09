@@ -1489,7 +1489,7 @@ func TestAssessCaptureSanitizesOpenFileErrors(t *testing.T) {
 		PrefixSHA256: strings.Repeat("a", 64), Appendable: true,
 	}}}
 
-	_, err = capturer.assessCapture(t.Context(), observed, info.Size(), base, true, nil)
+	_, err = capturer.assessCapture(t.Context(), observed, info.Size(), base, true, nil, false)
 
 	require.ErrorIs(t, err, want)
 	assert.NotContains(t, err.Error(), path)
@@ -1778,6 +1778,50 @@ func acknowledgeNextCapture(t *testing.T, store *rawcheckpoint.Store, generation
 	require.NoError(t, store.BindFinalizedCommit(t.Context(), "device-a", manifest.CaptureID, commit))
 	_, err = store.AcknowledgeGeneration(t.Context(), "device-a", manifest.CaptureID, commit)
 	require.NoError(t, err)
+}
+
+// A parent that becomes omitted, or recordable again, changes the manifest
+// without changing any entry. Capture publishes that change alone, reusing the
+// acknowledged objects, and the acknowledged head remembers the omission so an
+// unchanged plan stays unchanged.
+func TestCapturerPublishesParentOmissionChange(t *testing.T) {
+	provider, source, _ := captureFileProvider(t, "one\n")
+	store, _ := openCapturerTestStore(t, 1<<20)
+	require.NoError(t, store.SetDevice(t.Context(), "device-a"))
+	capturer := New(store)
+	first, err := capturer.Capture(t.Context(), provider, source)
+	require.NoError(t, err)
+	require.Equal(t, StatusCaptured, first.Status)
+	acknowledgeNextCapture(t, store, 1)
+	before, ok, err := store.CaptureBase(t.Context(), first.Source)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.False(t, before.ParentOmitted)
+
+	provider.plan.ParentOmitted = true
+	omitted, err := capturer.Capture(t.Context(), provider, source)
+	require.NoError(t, err)
+	require.Equal(t, StatusCaptured, omitted.Status, "an omission alone must not be reported unchanged")
+	queued, ok, err := store.NextGeneration(t.Context())
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.True(t, queued.ParentOmitted)
+	require.Len(t, queued.Entries, 1)
+	assert.Equal(t, before.Entries[0].Objects, queued.Entries[0].Objects)
+	acknowledgeNextCapture(t, store, 2)
+
+	acked, ok, err := store.CaptureBase(t.Context(), omitted.Source)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.True(t, acked.ParentOmitted)
+	again, err := capturer.Capture(t.Context(), provider, source)
+	require.NoError(t, err)
+	assert.Equal(t, StatusUnchanged, again.Status)
+
+	provider.plan.ParentOmitted = false
+	recorded, err := capturer.Capture(t.Context(), provider, source)
+	require.NoError(t, err)
+	assert.Equal(t, StatusCaptured, recorded.Status)
 }
 
 // A root alias that appears or disappears without any byte or file change

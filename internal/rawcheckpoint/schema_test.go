@@ -24,7 +24,9 @@ func downgradeToVersionNine(t *testing.T, store *Store) map[string][]string {
 		`DROP INDEX raw_source_base_objects_object_idx`,
 		`ALTER TABLE outbox_generations DROP COLUMN root_aliases_json`,
 		`ALTER TABLE outbox_generations DROP COLUMN manifest_schema_version`,
+		`ALTER TABLE outbox_generations DROP COLUMN parent_omitted`,
 		`ALTER TABLE raw_sources DROP COLUMN head_root_aliases_json`,
+		`ALTER TABLE raw_sources DROP COLUMN head_parent_omitted`,
 		`PRAGMA user_version = 9`,
 	} {
 		_, err := store.db.ExecContext(t.Context(), statement)
@@ -319,13 +321,14 @@ func TestVersionNineUpgradePreservesTransportState(t *testing.T) {
 	}
 	assert.Equal(t, queued.CaptureID, acknowledgeNextTestGeneration(t, store, next))
 
-	// The upgraded checkpoint stores root aliases for a new generation and
-	// finalizes it as a version 2 manifest that carries them.
+	// The upgraded checkpoint stores root aliases and an omitted parent for a
+	// new generation and finalizes it as a version 2 manifest that carries them.
 	aliasedObject := rawsync.ObjectRef{SHA256: validCheckpointDigest(7), Length: 1}
 	installOutboxTestObject(t, store, aliasedObject, []byte("r"))
 	aliased := testCapturedGeneration(3, root, "", aliasedObject)
 	aliased.Source.SourceKey = "source-aliased"
 	aliased.RootAliases = []string{"/configured/alias"}
+	aliased.ParentOmitted = true
 	reservation, err := store.ReserveSourceCapture(t.Context(), aliased.Source, 2048)
 	require.NoError(t, err)
 	require.NoError(t, store.CommitCapture(t.Context(), reservation.ID, aliased))
@@ -333,6 +336,7 @@ func TestVersionNineUpgradePreservesTransportState(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, found)
 	assert.Equal(t, []string{"/configured/alias"}, withAliases.RootAliases)
+	assert.True(t, withAliases.ParentOmitted)
 	assert.Equal(t, 2, withAliases.SchemaVersion)
 }
 

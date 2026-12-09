@@ -119,12 +119,11 @@ func TestProviderParserHostedPiWindowsParent(t *testing.T) {
 	}
 }
 
-// A Windows client on a case-sensitive directory can hold child.jsonl beside a
-// distinct CHILD.jsonl. Capture cannot record both, so the manifest holds only
-// the child. Replay folds case when it resolves Windows client paths, so an
-// absolute reference to CHILD.jsonl resolves onto the child's own entry. That
-// must not make the session its own parent: the reference keeps its filename
-// identity.
+// On a Windows client whose directory folds case, a reference to CHILD.jsonl
+// names the child's own file, so capture omits no parent and ships only the
+// child. Replay folds case when it resolves Windows client paths, so the
+// absolute reference resolves onto the child's own entry. That must not make
+// the session its own parent: the reference keeps its filename identity.
 func TestProviderParserHostedPiWindowsCaseVariantOfChildIsNotParent(t *testing.T) {
 	for _, agent := range []parser.AgentType{parser.AgentPi, parser.AgentOMO, parser.AgentStepCode, parser.AgentPrimeAgent} {
 		t.Run(string(agent), func(t *testing.T) {
@@ -378,24 +377,78 @@ func TestProviderParserHostedParentMatchesRecordedSpellingOnly(t *testing.T) {
 	}
 }
 
-// The manifest an OMP capture ships when its explicit parent differs from the
-// structural parent only by a directory's letter case: capture claims the
-// structural A/parent.jsonl first and cannot record a/parent.jsonl beside it.
-// The explicit reference is absent from the manifest because capture dropped
-// it, so replay must leave the parent unresolved rather than fall back to the
-// structural file the reference does not name. This replays on every server;
-// the capture row in TestProviderParserHostedUnrecordableParentEndsLookup needs
-// a case-sensitive client.
-func TestProviderParserHostedOMPDroppedCaseVariantParentStaysUnresolved(t *testing.T) {
-	manifest, objects := hostedCaseManifest(t, parser.AgentOMP, "/captures/A/parent/worker.jsonl", map[string]string{
-		"A/parent/worker.jsonl": `{"type":"session","id":"child","parentSession":"/captures/a/parent.jsonl"}` + "\n",
-		"A/parent.jsonl":        `{"type":"session","id":"unrelated"}` + "\n",
-	})
-	hosted := derivePiManifest(t, manifest, objects)
-	require.Len(t, hosted.Outcome.Results, 1)
-	got := hosted.Outcome.Results[0].Result.Session
-	assert.Empty(t, got.ParentSessionID)
-	assert.Equal(t, parser.RelSubagent, got.RelationshipType)
+// A capture that could not record a transcript's parent beside its entries
+// says so in the manifest, and replay leaves that parent unresolved: OMP gets no
+// parent and other Pi-family providers keep the reference's filename identity.
+// Neither a retained file in the child's directory nor a case-folded Windows
+// spelling stands in for it. Without the omission the same files resolve as
+// before: a Windows reference that differs from a captured entry only by case is
+// a verified alias of that file, and a stale reference that names a parent
+// elsewhere falls back to the OMP structural parent.
+func TestProviderParserHostedOmittedParentStaysUnresolved(t *testing.T) {
+	const structural = `{"type":"session","id":"structural-header"}`
+	for _, tc := range []struct {
+		name               string
+		agent              parser.AgentType
+		sourceKey, primary string
+		reference          string
+		other              string // a second captured entry holding structural
+		omitted            bool
+		want               string
+		rel                parser.RelationshipType
+	}{
+		{
+			name: "OMP directories differ by case", agent: parser.AgentOMP,
+			sourceKey: "/captures/A/parent/worker.jsonl", primary: "A/parent/worker.jsonl",
+			reference: "/captures/a/parent.jsonl", other: "A/parent.jsonl",
+			omitted: true, want: "", rel: parser.RelSubagent,
+		},
+		{
+			name: "OMP Windows reference folds onto a different file", agent: parser.AgentOMP,
+			sourceKey: `C:\captures\A\parent\worker.jsonl`, primary: "A/parent/worker.jsonl",
+			reference: `C:\captures\a\parent.jsonl`, other: "A/parent.jsonl",
+			omitted: true, want: "", rel: parser.RelSubagent,
+		},
+		{
+			name: "OMP Windows verified case alias", agent: parser.AgentOMP,
+			sourceKey: `C:\captures\A\parent\worker.jsonl`, primary: "A/parent/worker.jsonl",
+			reference: `C:\captures\a\parent.jsonl`, other: "A/parent.jsonl",
+			want: "omp:structural-header", rel: parser.RelSubagent,
+		},
+		{
+			name: "OMP stale reference elsewhere", agent: parser.AgentOMP,
+			sourceKey: "/captures/A/parent/worker.jsonl", primary: "A/parent/worker.jsonl",
+			reference: "/moved/project/parent.jsonl", other: "A/parent.jsonl",
+			want: "omp:structural-header", rel: parser.RelSubagent,
+		},
+		{
+			name: "Pi Windows reference folds onto a different file", agent: parser.AgentPi,
+			sourceKey: `C:\captures\project\child.jsonl`, primary: "project/child.jsonl",
+			reference: `C:\captures\other\PARENT.jsonl`, other: "other/parent.jsonl",
+			omitted: true, want: "pi:PARENT", rel: parser.RelFork,
+		},
+		{
+			name: "Pi Windows verified case alias", agent: parser.AgentPi,
+			sourceKey: `C:\captures\project\child.jsonl`, primary: "project/child.jsonl",
+			reference: `C:\captures\other\PARENT.jsonl`, other: "other/parent.jsonl",
+			want: "pi:structural-header", rel: parser.RelFork,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			manifest, objects := hostedCaseManifest(t, tc.agent, tc.sourceKey, map[string]string{
+				tc.primary: `{"type":"session","id":"child","parentSession":` + strconv.Quote(tc.reference) + "}\n",
+				tc.other:   structural + "\n",
+			})
+			if tc.omitted {
+				manifest = withParentOmitted(t, manifest)
+			}
+			hosted := derivePiManifest(t, manifest, objects)
+			require.Len(t, hosted.Outcome.Results, 1)
+			got := hosted.Outcome.Results[0].Result.Session
+			assert.Equal(t, tc.want, got.ParentSessionID)
+			assert.Equal(t, tc.rel, got.RelationshipType)
+		})
+	}
 }
 
 // A readable parent candidate that capture cannot record beside the entries it
@@ -482,6 +535,7 @@ func TestProviderParserHostedUnrecordableParentEndsLookup(t *testing.T) {
 				wantPaths = []string{tc.child}
 			}
 			assert.ElementsMatch(t, wantPaths, paths)
+			assert.True(t, manifest.Manifest.ParentOmitted, "capture records the parent it could not ship")
 			require.NoError(t, os.RemoveAll(root))
 			hosted := derivePiManifest(t, manifest, objects)
 			require.Len(t, hosted.Outcome.Results, 1)
@@ -592,6 +646,7 @@ func TestProviderParserHostedCaseReferenceClientRoundTrip(t *testing.T) {
 			}
 
 			manifest, objects := manifestFromCapturePlan(t, tc.agent, provider, sources[0])
+			assert.False(t, manifest.Manifest.ParentOmitted, "a case spelling of a captured file omits no parent")
 			require.NoError(t, os.RemoveAll(root))
 			hosted := derivePiManifest(t, manifest, objects)
 			require.Len(t, hosted.Outcome.Results, 1)

@@ -6655,6 +6655,8 @@ components:
           type: string
         kind:
           type: string
+        parent_omitted:
+          type: boolean
         provider:
           type: string
         root_aliases:

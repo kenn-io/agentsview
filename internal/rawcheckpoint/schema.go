@@ -390,6 +390,12 @@ var versionElevenMigrationStatements = []string{
 	// acknowledged before this column existed carried no aliases.
 	`ALTER TABLE raw_sources
 		ADD COLUMN head_root_aliases_json TEXT NOT NULL DEFAULT '[]'`,
+	// A generation records whether capture omitted its transcript's parent,
+	// and the acknowledged head keeps it so a change alone is published.
+	`ALTER TABLE outbox_generations
+		ADD COLUMN parent_omitted INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE raw_sources
+		ADD COLUMN head_parent_omitted INTEGER NOT NULL DEFAULT 0`,
 }
 
 var versionTwelveMigrationStatements = []string{

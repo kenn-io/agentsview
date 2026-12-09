@@ -717,9 +717,9 @@ root may leave a dangling link until multi-root capture is supported. It also
 omits a parent whose path, or a directory on that path, differs from an already
 captured file or directory only by letter case, because servers that compare
 case and servers that ignore it would read such a manifest differently. That
-parent ends the lookup: capture records no other candidate in its place, so the
-child uploads without a hosted parent link, and multi-root capture does not
-change it. An ambiguous parent filename that differs only by letter case may
+parent ends the lookup: capture records no other candidate in its place and
+marks the parent as omitted in the manifest, so the child uploads without a
+hosted parent link, and multi-root capture does not change it. An ambiguous parent filename that differs only by letter case may
 likewise have no hosted parent link. Hosted parsing uses the captured files and
 derives project and skill names without reading the client working directory. It
 finds a captured file only by the exact path the client recorded, whatever the
@@ -732,15 +732,16 @@ capture budget, so a child plus its parent can exceed the default 1 GiB outbox.
 The capture is marked degraded when it exceeds the outbox limit. Periodic audits
 refresh parent dependencies.
 
-Captures without root aliases use manifest v1, including queued captures from
-older clients. A Pi-family capture whose parent needs an alternate root spelling
-uses manifest v2, so upgrade the server first. The client records a spelling
+Captures without root aliases or an omitted parent use manifest v1, including
+queued captures from older clients. A Pi-family capture whose parent needs an
+alternate root spelling, or whose parent it omitted for letter case, uses
+manifest v2, so upgrade the server first. The client records a spelling
 only after the filesystem confirms that it names the configured root: a symlink
 to it, or a spelling that differs only by letter case on a case-insensitive
 POSIX filesystem. Windows compares paths without regard to case, so it needs no
 alias for that spelling. A parent that the capture already holds under the
 configured spelling needs no alias and keeps the capture on v1. When only the
-verified aliases change, the client publishes a new generation that reuses the
+verified aliases or the parent omission change, the client publishes a new generation that reuses the
 existing objects instead of uploading their bytes again. On a case-sensitive
 filesystem, a directory whose name differs only by letter case is a different
 directory, so a parent in it is outside the root. An older server rejects the

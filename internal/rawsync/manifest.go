@@ -37,9 +37,10 @@ const (
 	maxOpaqueIDBytes             = 128
 )
 
-// ManifestVersionForAliases selects the oldest wire format that carries the aliases.
-func ManifestVersionForAliases(aliases []string) int {
-	if len(aliases) == 0 {
+// ManifestVersionFor selects the oldest wire format that carries the root
+// aliases and the parent omission.
+func ManifestVersionFor(aliases []string, parentOmitted bool) int {
+	if len(aliases) == 0 && !parentOmitted {
 		return ManifestSchemaVersion
 	}
 	return aliasesManifestSchemaVersion
@@ -110,6 +111,7 @@ type Manifest struct {
 	Kind                  ManifestKind     `json:"kind"`
 	Entries               []Entry          `json:"entries,omitempty"`
 	RootAliases           []string         `json:"root_aliases,omitempty"`
+	ParentOmitted         bool             `json:"parent_omitted,omitzero"`
 }
 
 // ManifestLimits bounds work and retained metadata before object-store access.
@@ -154,6 +156,7 @@ type canonicalEnvelope struct {
 	Kind                  ManifestKind     `json:"kind"`
 	Entries               []Entry          `json:"entries,omitempty"`
 	RootAliases           []string         `json:"root_aliases,omitempty"`
+	ParentOmitted         bool             `json:"parent_omitted,omitzero"`
 }
 
 // ParseCanonicalManifest reconstructs a canonical manifest only when the
@@ -191,6 +194,7 @@ func ParseCanonicalManifest(
 		Kind:                  envelope.Kind,
 		Entries:               envelope.Entries,
 		RootAliases:           envelope.RootAliases,
+		ParentOmitted:         envelope.ParentOmitted,
 	}, limits)
 	if err != nil {
 		return CanonicalManifest{}, err
@@ -250,6 +254,7 @@ func ValidateAndCanonicalize(
 		Kind:                  canonical.Kind,
 		Entries:               canonical.Entries,
 		RootAliases:           canonical.RootAliases,
+		ParentOmitted:         canonical.ParentOmitted,
 	}
 	encoded, err := json.Marshal(envelope)
 	if err != nil {
@@ -318,6 +323,7 @@ func manifestsEqual(a, b Manifest) bool {
 		a.CapturedAt.Location() == b.CapturedAt.Location() &&
 		a.Kind == b.Kind &&
 		slices.Equal(a.RootAliases, b.RootAliases) &&
+		a.ParentOmitted == b.ParentOmitted &&
 		slices.EqualFunc(a.Entries, b.Entries, entriesEqual)
 }
 
@@ -371,6 +377,9 @@ func validateManifestHeader(manifest Manifest) error {
 	}
 	if manifest.SchemaVersion == ManifestSchemaVersion && len(manifest.RootAliases) != 0 {
 		return fmt.Errorf("%w: manifest schema version 1 cannot declare root aliases", ErrInvalid)
+	}
+	if manifest.SchemaVersion == ManifestSchemaVersion && manifest.ParentOmitted {
+		return fmt.Errorf("%w: manifest schema version 1 cannot declare an omitted parent", ErrInvalid)
 	}
 	if err := validateProvider(manifest.Provider); err != nil {
 		return err

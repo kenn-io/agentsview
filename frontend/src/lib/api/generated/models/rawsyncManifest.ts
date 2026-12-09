@@ -10,6 +10,7 @@ export interface RawsyncManifest {
   entries?: RawsyncEntry[];
   expected_parent_receipt?: string;
   kind: string;
+  parent_omitted?: boolean;
   provider: string;
   root_aliases?: string[];
   schema_version: number;

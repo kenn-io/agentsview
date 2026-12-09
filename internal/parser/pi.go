@@ -16,8 +16,6 @@ import (
 	"time"
 
 	"github.com/tidwall/gjson"
-
-	"go.kenn.io/agentsview/internal/rawpath"
 )
 
 func parsePiLikeSession(
@@ -26,10 +24,10 @@ func parsePiLikeSession(
 	agent AgentType,
 	idPrefix string,
 ) (*ParsedSession, []ParsedMessage, error) {
-	return parsePiLikeSessionContext(ctx, path, project, machine, agent, idPrefix, piHeaderLookup(piSessionHeader), nil)
+	return parsePiLikeSessionContext(ctx, path, project, machine, agent, idPrefix, piHeaderLookup(piSessionHeader), nil, false)
 }
 
-func parsePiLikeSessionContext(ctx context.Context, path, project, machine string, agent AgentType, idPrefix string, read piHeaderLookup, resolve func(string) (string, bool)) (*ParsedSession, []ParsedMessage, error) {
+func parsePiLikeSessionContext(ctx context.Context, path, project, machine string, agent AgentType, idPrefix string, read piHeaderLookup, resolve func(string) (string, bool), parentOmitted bool) (*ParsedSession, []ParsedMessage, error) {
 	info, err := os.Stat(path)
 	if err != nil {
 		return nil, nil, fmt.Errorf("stat %s: %w", path, err)
@@ -80,7 +78,7 @@ func parsePiLikeSessionContext(ctx context.Context, path, project, machine strin
 	}
 
 	parentSessionID, isOMPSubagent, isPiSubagent := resolvePiLineage(
-		path, headerLine, agent, idPrefix, read, resolve,
+		path, headerLine, agent, idPrefix, read, resolve, parentOmitted,
 	)
 
 	// V1 detection: if header has no id, we may need to derive from filename.
@@ -849,15 +847,17 @@ func piTimestamp(line string) time.Time {
 	return time.Time{}
 }
 
+// piOMPPathReference reports whether an OMP parentSession names a transcript
+// path rather than a raw session ID.
+func piOMPPathReference(reference string) bool {
+	return strings.ContainsAny(reference, `/\`) || strings.HasSuffix(reference, ".jsonl")
+}
+
 // ompParentID preserves raw parent IDs and resolves path references
 // through transcript headers. A stale path can use a matching local structural
-// parent or sibling, but must not borrow an unrelated directory parent. A
-// reference that differs from the structural path only by letter case is not
-// stale: capture drops such a parent when it cannot record it beside the
-// structural one, so replay must not substitute the structural parent for it.
+// parent or sibling, but must not borrow an unrelated directory parent.
 func (read piHeaderLookup) ompParentID(childPath, parentReference, originalReference, childID, structuralParentID string) string {
-	if !strings.ContainsAny(parentReference, `/\`) &&
-		!strings.HasSuffix(parentReference, ".jsonl") {
+	if !piOMPPathReference(parentReference) {
 		return parentReference
 	}
 	if childID == "" {
@@ -879,8 +879,7 @@ func (read piHeaderLookup) ompParentID(childPath, parentReference, originalRefer
 		}
 	}
 	base := piPersistedPathBase(parentReference)
-	if structuralParentID != "" && structuralParentID != childID && base == filepath.Base(structuralParentPath) &&
-		!piCaseVariantPath(cleanParentPath, structuralParentPath) {
+	if structuralParentID != "" && structuralParentID != childID && base == filepath.Base(structuralParentPath) {
 		return structuralParentID
 	}
 	// The sibling is named by the reference as stored, not by a resolved spelling.
@@ -891,27 +890,6 @@ func (read piHeaderLookup) ompParentID(childPath, parentReference, originalRefer
 		}
 	}
 	return ""
-}
-
-// piCaseVariantPath reports whether reference spells a trailing component of
-// target with different letter case before the two paths diverge. It compares
-// components by rawpath.PlatformKey, the rule capture uses to claim entries, so
-// lineage treats as one location exactly the spellings capture cannot record
-// apart.
-func piCaseVariantPath(reference, target string) bool {
-	refs := strings.Split(filepath.ToSlash(reference), "/")
-	targets := strings.Split(filepath.ToSlash(target), "/")
-	variant := false
-	for i, j := len(refs)-1, len(targets)-1; i >= 0 && j >= 0; i, j = i-1, j-1 {
-		if refs[i] == targets[j] {
-			continue
-		}
-		if rawpath.PlatformKey(refs[i]) != rawpath.PlatformKey(targets[j]) {
-			break
-		}
-		variant = true
-	}
-	return variant
 }
 
 // hostedOMPParentID resolves an OMP parentSession reference in local lookup
@@ -1057,8 +1035,13 @@ func selectPiSessionHeader(next func() (string, bool)) (string, bool) {
 	return strings.TrimSpace(line), true
 }
 
-// resolvePiLineage shares the exact parent lookup order between parsing and capture.
-func resolvePiLineage(path, headerLine string, agent AgentType, idPrefix string, read piHeaderLookup, resolve func(string) (string, bool)) (string, bool, bool) {
+// resolvePiLineage shares the exact parent lookup order between parsing and
+// capture. parentOmitted replays a capture that recorded the parentSession
+// reference's parent as omitted: the lookup still reads what capture read, so a
+// replayed plan claims the same entries, but the reference stays unresolved.
+// It keeps its filename identity, or for OMP no parent, as when no file
+// answers it; no directory, sibling or folded spelling stands in for it.
+func resolvePiLineage(path, headerLine string, agent AgentType, idPrefix string, read piHeaderLookup, resolve func(string) (string, bool), parentOmitted bool) (string, bool, bool) {
 	sessionID := gjson.Get(headerLine, "id").Str
 	// OMP's directory layout identifies subagents independently of whether
 	// their headers also carry lineage.
@@ -1101,6 +1084,13 @@ func resolvePiLineage(path, headerLine string, agent AgentType, idPrefix string,
 				path, originalParentSession, parentSession,
 				resolve == nil || resolvedAlias,
 			)
+		}
+		// Only a path reference is read, so only a path reference can be
+		// omitted; an OMP raw parent ID stands as written.
+		if parentOmitted && agent != AgentOMP {
+			parentSessionID = idPrefix + piPersistedPathSessionID(originalParentSession)
+		} else if parentOmitted && piOMPPathReference(originalParentSession) {
+			parentSessionID = ""
 		}
 	} else if ompParentID != "" {
 		// Older OMP children omit parentSession entirely.

@@ -88,6 +88,11 @@ type ProviderConfig struct {
 	// StoredPathResolver maps captured client paths to materialized entries.
 	// It is available during discovery and raw plan matching, before Parse.
 	StoredPathResolver func(string) (string, bool)
+	// ParentOmitted replays a raw capture that recorded its transcript's
+	// parent as omitted (RawCapturePlan.ParentOmitted). Lineage leaves that
+	// parent reference unresolved rather than resolving it from other
+	// captured files.
+	ParentOmitted bool
 	// SQLiteContainerListsWatermarkOnly authorizes a shared SQLite container
 	// at dbPath to use its complete-membership, session/project-watermark
 	// listing for this discovery pass. The caller's container gate decides

@@ -669,7 +669,11 @@ func manifestFromPlan(
 			Objects:   []rawsync.ObjectRef{object},
 		})
 	}
-	return parserTestManifest(t, agent, plan.SourceKey, entries, plan.RootAliases), objects
+	manifest := parserTestManifest(t, agent, plan.SourceKey, entries, plan.RootAliases)
+	if plan.ParentOmitted {
+		manifest = withParentOmitted(t, manifest)
+	}
+	return manifest, objects
 }
 
 func TestProviderParserHostedParseMatchesLocalBackgroundForkLineage(t *testing.T) {
@@ -1536,6 +1540,18 @@ func (p *projectPolicyProbingFixture) Parse(
 	}, nil
 }
 
+// withParentOmitted re-canonicalizes manifest as a capture that recorded its
+// transcript's parent as omitted.
+func withParentOmitted(t *testing.T, manifest rawsync.CanonicalManifest) rawsync.CanonicalManifest {
+	t.Helper()
+	declared := manifest.Manifest
+	declared.ParentOmitted = true
+	declared.SchemaVersion = rawsync.ManifestVersionFor(declared.RootAliases, true)
+	omitted, err := rawsync.ValidateAndCanonicalize(manifest.Identity, declared, rawsync.DefaultManifestLimits())
+	require.NoError(t, err)
+	return omitted
+}
+
 func parserTestManifest(
 	t *testing.T,
 	provider parser.AgentType,
@@ -1551,7 +1567,7 @@ func parserTestManifest(
 	identity, err := rawsync.NewAuthIdentity("tenant-a", "device-a")
 	require.NoError(t, err)
 	manifest, err := rawsync.ValidateAndCanonicalize(identity, rawsync.Manifest{
-		SchemaVersion:    rawsync.ManifestVersionForAliases(aliases),
+		SchemaVersion:    rawsync.ManifestVersionFor(aliases, false),
 		Provider:         provider,
 		ConfiguredRootID: "root-a",
 		SourceKey:        sourceKey,

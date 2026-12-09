@@ -157,6 +157,7 @@ func (p *ProviderParser) prepareSource(
 		StableSourceSnapshots: true,
 		PathRewriter:          paths.rewrite,
 		StoredPathResolver:    paths.resolve,
+		ParentOmitted:         manifest.Manifest.ParentOmitted,
 	})
 	if provider == nil {
 		return nil, parser.SourceRef{}, nil, nil, nil, fmt.Errorf("%w: provider construction failed", rawsync.ErrInvalid)

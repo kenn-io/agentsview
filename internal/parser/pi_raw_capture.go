@@ -459,9 +459,15 @@ func (p *piProvider) PlanRawCapture(ctx context.Context, source SourceRef) (RawC
 			}
 			// A file whose path collides with a claimed entry or its directories
 			// only by letter case, or that doubles as a claimed directory, cannot
-			// be recorded alike on every server. It ends the lookup.
+			// be recorded alike on every server. It ends the lookup. Unless it is
+			// a case spelling of the very file already claimed, the parent it
+			// names is omitted, and the plan says so: replay cannot tell an
+			// omitted parent from a missing one by the files it receives.
 			if !claimPiEntry(logical, filePaths, directoryPaths, directorySpellings) {
 				unrecordable = true
+				if !piClaimedSameFile(plan.Entries, filePaths[rawpath.PlatformKey(logical)], info) {
+					plan.ParentOmitted = true
+				}
 				return "", false
 			}
 			if needsAlias {
@@ -498,7 +504,7 @@ func (p *piProvider) PlanRawCapture(ctx context.Context, source SourceRef) (RawC
 	})
 	header, valid := readWith(src.Path, scanPiSessionHeader)
 	if valid && gjson.Valid(header) {
-		resolvePiLineage(src.Path, header, p.Def.Type, p.Def.IDPrefix, read, p.Config.StoredPathResolver)
+		resolvePiLineage(src.Path, header, p.Def.Type, p.Def.IDPrefix, read, p.Config.StoredPathResolver, p.Config.ParentOmitted)
 	}
 	if readErr != nil {
 		return RawCapturePlan{}, readErr
@@ -506,7 +512,22 @@ func (p *piProvider) PlanRawCapture(ctx context.Context, source SourceRef) (RawC
 	if len(plan.Entries) == 0 {
 		return RawCapturePlan{}, invalidRawCapturePlan("pi primary is missing")
 	}
+	// A replayed plan cannot observe the omission; it carries the recorded one.
+	plan.ParentOmitted = plan.ParentOmitted || p.Config.ParentOmitted
 	return plan, nil
+}
+
+// piClaimedSameFile reports whether the claimed entry at logical is the file
+// info describes, so a colliding read is that entry spelled with other case.
+func piClaimedSameFile(entries []RawCaptureEntry, logical string, info os.FileInfo) bool {
+	for _, entry := range entries {
+		if entry.Path != logical {
+			continue
+		}
+		claimed, err := os.Stat(entry.LocalPath)
+		return err == nil && os.SameFile(claimed, info)
+	}
+	return false
 }
 
 // parentHeaderLookup preserves local parent resolution, while remote imports

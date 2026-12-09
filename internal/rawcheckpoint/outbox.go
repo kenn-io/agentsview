@@ -98,6 +98,7 @@ type CapturedGeneration struct {
 	Kind                        rawsync.ManifestKind
 	Entries                     []CapturedEntry
 	RootAliases                 []string
+	ParentOmitted               bool
 	ExpectedObservationRevision *int64
 }
 
@@ -110,7 +111,10 @@ type CaptureBaseState struct {
 	Entries             []CapturedEntry
 	// RootAliases are the canonical aliases of the queued generation, or of the
 	// acknowledged head when the base is acknowledged.
-	RootAliases         []string
+	RootAliases []string
+	// ParentOmitted is the queued generation's omission, or the acknowledged
+	// head's when the base is acknowledged.
+	ParentOmitted       bool
 	PermanentlyRejected bool
 }
 
@@ -788,13 +792,13 @@ func (s *Store) commitCapture(ctx context.Context, reservationID string, generat
 		if _, err := conn.ExecContext(ctx, `INSERT INTO outbox_generations
 			(capture_id, provider, configured_root_id, source_key,
 			 predecessor_capture_id, captured_at, kind, state, metadata_bytes,
-			 root_aliases_json, manifest_schema_version, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?)`,
+			 root_aliases_json, parent_omitted, manifest_schema_version, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?)`,
 			validated.CaptureID, string(validated.Source.Provider),
 			validated.Source.ConfiguredRootID, validated.Source.SourceKey,
 			predecessor, checkpointTimestamp(validated.CapturedAt),
-			string(validated.Kind), metadataBytes, string(rootAliasesJSON),
-			rawsync.ManifestVersionForAliases(validated.RootAliases), now, now); err != nil {
+			string(validated.Kind), metadataBytes, string(rootAliasesJSON), validated.ParentOmitted,
+			rawsync.ManifestVersionFor(validated.RootAliases, validated.ParentOmitted), now, now); err != nil {
 			return fmt.Errorf("rawcheckpoint: commit capture: insert generation: %w", err)
 		}
 		if err := insertCapturedObjectsConn(ctx, conn, s, uniqueObjects, now); err != nil {
@@ -1066,13 +1070,14 @@ func captureBaseSnapshot(
 	var head SourceHead
 	var observationRevision int64
 	var updatedAt, headRootAliasesJSON string
+	var headParentOmitted bool
 	err := queryer.QueryRowContext(ctx, `SELECT latest_capture_id, head_capture_id, head_manifest_id,
 		head_receipt, head_generation, observation_revision, updated_at,
-		head_root_aliases_json FROM raw_sources
+		head_root_aliases_json, head_parent_omitted FROM raw_sources
 		WHERE provider = ? AND configured_root_id = ? AND source_key = ?`,
 		string(source.Provider), source.ConfiguredRootID, source.SourceKey,
 	).Scan(&captureID, &headCaptureID, &head.ManifestID, &head.Receipt,
-		&head.Generation, &observationRevision, &updatedAt, &headRootAliasesJSON)
+		&head.Generation, &observationRevision, &updatedAt, &headRootAliasesJSON, &headParentOmitted)
 	if errors.Is(err, sql.ErrNoRows) || captureID == "" {
 		return CaptureBaseState{}, false, nil
 	}
@@ -1094,6 +1099,7 @@ func captureBaseSnapshot(
 			Kind: generation.Kind,
 			Head: head, Entries: generation.Entries,
 			RootAliases:         generation.RootAliases,
+			ParentOmitted:       generation.ParentOmitted,
 			PermanentlyRejected: permanentRoot != "",
 		}, true, nil
 	}
@@ -1112,6 +1118,7 @@ func captureBaseSnapshot(
 	return CaptureBaseState{
 		CaptureID: captureID, ObservationRevision: observationRevision,
 		Kind: kind, Head: head, Entries: entries, RootAliases: rootAliases,
+		ParentOmitted: headParentOmitted,
 	}, true, nil
 }
 
@@ -1257,11 +1264,12 @@ func loadGeneration(
 	var provider, capturedAt, kind, rootAliasesJSON string
 	var predecessor sql.NullString
 	err := queryer.QueryRowContext(ctx, `SELECT provider, configured_root_id,
-		source_key, predecessor_capture_id, captured_at, kind, root_aliases_json
+		source_key, predecessor_capture_id, captured_at, kind, root_aliases_json,
+		parent_omitted
 		FROM outbox_generations WHERE capture_id = ?`, captureID,
 	).Scan(&provider, &generation.Source.ConfiguredRootID,
 		&generation.Source.SourceKey, &predecessor, &capturedAt, &kind,
-		&rootAliasesJSON)
+		&rootAliasesJSON, &generation.ParentOmitted)
 	if err != nil {
 		return CapturedGeneration{}, fmt.Errorf("rawcheckpoint: load generation: %w", err)
 	}
