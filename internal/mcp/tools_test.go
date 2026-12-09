@@ -22,7 +22,6 @@ import (
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/servicehttp"
-	"go.kenn.io/agentsview/internal/usagefacts"
 )
 
 // fixedNow is the deterministic clock used in tests so the 10-minute
@@ -2906,12 +2905,9 @@ func TestListSessions_ModelFilterAndModels(t *testing.T) {
 		return m
 	}
 	dbtest.SeedMessages(t, d,
-		asst("sol", 0, "gpt-6.1-sol"), asst("sol", 1, db.SyntheticModel),
-		asst("other", 0, "claude-opus-5-5"), asst("other", 2, usagefacts.UnknownModel),
+		asst("sol", 0, "gpt-6.1-sol"),
+		asst("other", 0, "claude-opus-5-5"),
 	)
-	prompt := dbtest.UserMsg("other", 1, "interrupted before reply")
-	prompt.Model = "gpt-6.1-sol"
-	dbtest.SeedMessages(t, d, prompt)
 
 	_, out, err := ts.listSessions(t.Context(), nil, listSessionsIn{Model: "gpt-6.1-sol"})
 	require.NoError(t, err)

@@ -78,3 +78,16 @@ func TestClickHouseTreeModelLookupIsBoundedByTreeCandidates(t *testing.T) {
 	assert.Equal(t, strings.Count(normalized, "?"), len(args))
 	assert.Equal(t, []any{"p", "p", "m", "p", "m"}, args)
 }
+
+func TestClickHouseFlatModelLookupIsBoundedByLabelCandidates(t *testing.T) {
+	got, args := BuildSessionFilterSQL(
+		SessionFilter{Model: "m", Labels: []string{"skip"}, IncludeChildren: true, Flat: true},
+		ClickHouseQueryDialect())
+	normalized := normalizeSQL(got)
+
+	for _, table := range []string{"messages", "usage_events"} {
+		assert.Contains(t, normalized, "FROM "+table+
+			" WHERE session_id IN (SELECT cand.id FROM sessions cand WHERE 1 = 1 AND has(cand.labels, ?)) AND model = ?")
+	}
+	assert.Equal(t, []any{"skip", "m", "skip", "m", "skip"}, args)
+}

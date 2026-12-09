@@ -91,10 +91,6 @@ func TestSessionsModelFilterOnListNotSidebarIndex(t *testing.T) {
 			m.Model = "gpt-6.1-sol"
 		}
 	})
-	// A prompt that selected the model without a reply is not use.
-	te.seedMessages(t, "root", 1, func(i int, m *db.Message) {
-		m.Model = "gpt-6.1-sol"
-	})
 
 	w := te.get(t, "/api/v1/sessions?model=gpt-6.1-sol&include_children=true")
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())

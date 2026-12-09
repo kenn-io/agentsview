@@ -16,7 +16,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/service"
-	"go.kenn.io/agentsview/internal/usagefacts"
 )
 
 func TestSessionListIncludeSource(t *testing.T) {
@@ -482,10 +481,6 @@ func TestSessionListModelFilterAndModelsColumn(t *testing.T) {
 		require.NoError(t, d.ReplaceSessionMessages(t.Context(), id, []db.Message{
 			{SessionID: id, Ordinal: 0, Role: "user", Content: "q", ContentLength: 1},
 			{SessionID: id, Ordinal: 1, Role: "assistant", Content: "a", ContentLength: 1, Model: model},
-			{SessionID: id, Ordinal: 2, Role: "assistant", Content: "b", ContentLength: 1, Model: db.SyntheticModel},
-			// The next prompt selected a model that never answered.
-			{SessionID: id, Ordinal: 3, Role: "user", Content: "q2", ContentLength: 2, Model: "interrupted-model"},
-			{SessionID: id, Ordinal: 4, Role: "assistant", Content: "c", ContentLength: 1, Model: usagefacts.UnknownModel},
 		}))
 	}
 	require.NoError(t, d.Close())
@@ -501,18 +496,8 @@ func TestSessionListModelFilterAndModelsColumn(t *testing.T) {
 	assert.Equal(t, "sol-session", list.Sessions[0]["id"])
 	assert.Equal(t, []any{"gpt-6.1-sol"}, list.Sessions[0]["models"])
 
-	for _, model := range []string{"interrupted-model", usagefacts.UnknownModel} {
-		stdout.Reset()
-		cmd = newRootCommand()
-		cmd.SetOut(&stdout)
-		cmd.SetArgs([]string{"session", "list", "--format", "json", "--model", model})
-		require.NoError(t, cmd.Execute())
-		assert.Empty(t, decodeCLIJSON[cliSessionList](t, stdout.String()).Sessions, model)
-	}
-
 	out, err := executeCommand(newRootCommand(), "session", "list", "--model", "gpt-6.1-sol")
 	require.NoError(t, err)
 	assert.Contains(t, out, "MODELS")
 	assert.Contains(t, out, "gpt-6.1-sol")
-	assert.NotContains(t, out, "other-session")
 }

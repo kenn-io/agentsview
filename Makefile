@@ -568,7 +568,7 @@ test-session-model-filter-clickhouse: pricing-snapshot
 	./scripts/test-lease.sh ./scripts/test-service-compose.sh clickhouse 9000 $(TEST_SERVICE_MAKE) test-session-model-filter-clickhouse-run
 
 test-session-model-filter-clickhouse-run: ensure-embed-dir
-	CGO_ENABLED=1 go test -tags "fts5,chtest" ./internal/clickhouse -run '^TestSessionModelFilter(TreeScopesLookups|FlatLabelScopesLookups)$$' -count=1 -timeout=5m
+	CGO_ENABLED=1 go test -tags "fts5,chtest" ./internal/clickhouse -run '^TestSessionModelFilterFlatLabelMatchesUsageEvent$$' -count=1 -timeout=5m
 
 # The usage lane moves these reporting tests to the other integration job.
 # The rest lane runs every test outside these prefixes.

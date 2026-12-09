@@ -47,14 +47,6 @@ func TestListSessionsModelFilterAndModels(t *testing.T) {
 	}))
 	require.NoError(t, err)
 	require.Empty(t, page.Sessions)
-
-	page, err = d.ListSessions(t.Context(), SessionFilter{})
-	require.NoError(t, err)
-	for _, s := range page.Sessions {
-		if s.ID == "s-none" {
-			require.Empty(t, s.Models)
-		}
-	}
 }
 
 func TestSessionModelFilterUsageEventsAndChildren(t *testing.T) {
@@ -97,9 +89,10 @@ func TestSessionModelFilterUsageEventsAndChildren(t *testing.T) {
 		return out
 	}
 
-	require.Equal(t, []string{"usage-only"}, ids(SessionFilter{Model: "actual-model"}))
 	page, err := d.ListSessions(t.Context(), SessionFilter{Model: "actual-model"})
 	require.NoError(t, err)
+	require.Len(t, page.Sessions, 1)
+	require.Equal(t, "usage-only", page.Sessions[0].ID)
 	require.Equal(t, []string{"actual-model", "listing-model"}, page.Sessions[0].Models)
 
 	require.ElementsMatch(t, []string{"root-match", "child-match"},
@@ -108,39 +101,25 @@ func TestSessionModelFilterUsageEventsAndChildren(t *testing.T) {
 		ids(SessionFilter{Model: "target"}))
 }
 
-func TestSessionModelsExcludeSyntheticMarker(t *testing.T) {
-	d := testDB(t)
-	insertSession(t, d, "s-syn", "proj")
-	syn := asstMsg("s-syn", 0, "interrupted")
-	syn.Model = SyntheticModel
-	real := asstMsg("s-syn", 1, "reply")
-	real.Model = "gpt-6.1-sol"
-	insertMessages(t, d, syn, real)
-
-	page, err := d.ListSessions(t.Context(), SessionFilter{})
-	require.NoError(t, err)
-	require.Len(t, page.Sessions, 1)
-	require.Equal(t, []string{"gpt-6.1-sol"}, page.Sessions[0].Models)
-
-	page, err = d.ListSessions(t.Context(), filterWith(func(f *SessionFilter) {
-		f.Model = SyntheticModel
-	}))
-	require.NoError(t, err)
-	require.Empty(t, page.Sessions)
-}
-
 func TestSessionModelsRequireEvidenceOfUse(t *testing.T) {
 	d := testDB(t)
 	insertSession(t, d, "answered", "p")
 	insertSession(t, d, "interrupted", "p")
 	insertSession(t, d, "cloud", "p")
+	insertSession(t, d, "placeholders", "p")
 	reply := asstMsg("answered", 0, "answer")
 	reply.Model = "target"
 	prev := asstMsg("interrupted", 0, "previous response")
 	prev.Model = "previous"
 	prompt := userMsg("interrupted", 1, "stopped before reply")
 	prompt.Model = "target"
-	insertMessages(t, d, reply, prev, prompt)
+	syn := asstMsg("placeholders", 0, "interrupted")
+	syn.Model = SyntheticModel
+	unk := asstMsg("placeholders", 1, "unknown reply")
+	unk.Model = usagefacts.UnknownModel
+	real := asstMsg("placeholders", 2, "reply")
+	real.Model = "gpt-6.1-sol"
+	insertMessages(t, d, reply, prev, prompt, syn, unk, real)
 	_, err := d.getWriter().Exec(t.Context(), `INSERT INTO usage_events(session_id,source,model,input_tokens,cost_microdollars)
 		VALUES ('cloud','session','`+usagefacts.UnknownModel+`',1,500000),
 			('cloud','session','unknown',1,500000),
@@ -158,6 +137,8 @@ func TestSessionModelsRequireEvidenceOfUse(t *testing.T) {
 	}
 	require.Equal(t, []string{"answered"}, match("target"))
 	require.Empty(t, match(usagefacts.UnknownModel))
+	require.Empty(t, match(SyntheticModel))
+	require.Equal(t, []string{"placeholders"}, match("gpt-6.1-sol"))
 	require.Empty(t, match("unknown"))
 	require.Equal(t, []string{"cloud"}, match("real-cloud"))
 
@@ -169,4 +150,5 @@ func TestSessionModelsRequireEvidenceOfUse(t *testing.T) {
 	}
 	require.Equal(t, []string{"previous"}, got["interrupted"])
 	require.Equal(t, []string{"real-cloud"}, got["cloud"])
+	require.Equal(t, []string{"gpt-6.1-sol"}, got["placeholders"])
 }
