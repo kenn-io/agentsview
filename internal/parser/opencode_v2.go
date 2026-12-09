@@ -362,6 +362,7 @@ func loadOpenCodeV2Messages(ctx context.Context, db *sql.DB, sessionID, cwd stri
 			// OpenCode reads part rows first, then inline content. A message an
 			// older build rewrote after its parts moved has both.
 			var texts []string
+			var thinking []string
 			for _, item := range slices.Concat(parts[id], data.Content) {
 				switch item.Type {
 				case "text":
@@ -371,6 +372,7 @@ func loadOpenCodeV2Messages(ctx context.Context, db *sql.DB, sessionID, cwd stri
 				case "reasoning":
 					if item.Text != "" {
 						pm.HasThinking = true
+						thinking = append(thinking, item.Text)
 						texts = append(texts, "[Thinking]\n"+item.Text+"\n[/Thinking]")
 					}
 				case "tool":
@@ -383,6 +385,7 @@ func loadOpenCodeV2Messages(ctx context.Context, db *sql.DB, sessionID, cwd stri
 				}
 			}
 			pm.Content = strings.Join(texts, "\n")
+			pm.ThinkingText = strings.Join(thinking, "\n\n")
 			applyOpenCodeTokenUsage(&pm, openCodeMessageData{ModelID: data.Model.ID}, raw, nil, true)
 			applyOpenCodeV2RecordedCost(&pm, raw)
 		case "system", "synthetic", "skill", "compaction":
