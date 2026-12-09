@@ -25,11 +25,15 @@ import (
 type hybridFakeSearcher struct {
 	hits  []db.VectorHit
 	units []db.UnitRef
+	err   error
 }
 
 func (f *hybridFakeSearcher) PrepareSemanticSearch(
 	context.Context, string,
 ) (db.VectorSearchPage, int, error) {
+	if f.err != nil {
+		return nil, 0, f.err
+	}
 	return func(_ context.Context, limit int) ([]db.VectorHit, bool, error) {
 		hits := f.hits
 		if limit > 0 && limit < len(hits) {
@@ -368,22 +372,12 @@ func TestPGHybridKeepsMatchedRevision(t *testing.T) {
 	assert.Equal(t, 2, page.Matches[0].MatchedWords)
 }
 
-type failingHybridSearcher struct{ err error }
-
-func (s failingHybridSearcher) PrepareSemanticSearch(context.Context, string) (db.VectorSearchPage, int, error) {
-	return nil, 0, s.err
-}
-
-func (s failingHybridSearcher) ResolveMessageUnits(_ context.Context, refs []db.MessageRef) ([]db.UnitRef, error) {
-	return make([]db.UnitRef, len(refs)), nil
-}
-
 func TestPGHybridSharedTransactionSkipsKeywordOnMeaningError(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	store := setupContentSearch(t)
 	vectorErr := errors.New("meaning search failed")
-	store.SetVectorSearcher(failingHybridSearcher{err: vectorErr})
+	store.SetVectorSearcher(&hybridFakeSearcher{err: vectorErr})
 	tx, err := store.DB().BeginTx(ctx, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = tx.Rollback() })

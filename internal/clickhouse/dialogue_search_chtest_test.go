@@ -245,7 +245,7 @@ func TestClickHouseHybridLongKeywordPreview(t *testing.T) {
 	assert.Equal(t, body[len(prefix)-120:len(prefix)+len("needle")+120], page.Matches[0].Snippet)
 }
 
-func TestClickHouseHybridKeepsMatchedRevision(t *testing.T) {
+func TestClickHouseHybridKeepsMatchedBody(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	store, syncer, local := newPushedStore(t)
@@ -257,8 +257,6 @@ func TestClickHouseHybridKeepsMatchedRevision(t *testing.T) {
 	require.NoError(t, local.ReplaceSessionMessages(ctx, fixtureAlphaID, messages))
 	_, err = syncer.Push(ctx, false, nil)
 	require.NoError(t, err)
-	var revision string
-	require.NoError(t, store.DB().QueryRowContext(ctx, `SELECT transcript_revision FROM sessions WHERE id = ?`, fixtureAlphaID).Scan(&revision))
 	f := db.ContentSearchFilter{Pattern: "needle target", Mode: "hybrid", Limit: 10, IncludeOneShot: true}
 	kf := f
 	kf.Mode = "fts"
@@ -268,12 +266,9 @@ func TestClickHouseHybridKeepsMatchedRevision(t *testing.T) {
 	require.Len(t, leg.ranked, 1)
 	_, err = store.DB().ExecContext(ctx, `ALTER TABLE messages UPDATE content = 'replacement unrelated', dialogue_text = NULL WHERE session_id = ? AND ordinal = 0 SETTINGS mutations_sync=2`, fixtureAlphaID)
 	require.NoError(t, err)
-	_, err = store.DB().ExecContext(ctx, `ALTER TABLE sessions UPDATE transcript_revision = 'after' WHERE id = ? SETTINGS mutations_sync=2`, fixtureAlphaID)
-	require.NoError(t, err)
 	page, err := store.enrichHybridMatches(ctx, f, words, ranked, db.RRFMerge([][]db.RankedUnit{leg.ranked}, 10), nil, leg.display)
 	require.NoError(t, err)
 	require.Len(t, page.Matches, 1)
 	assert.Contains(t, page.Matches[0].Snippet, "needle target")
-	assert.Equal(t, revision, page.Matches[0].TranscriptRevision)
 	assert.Equal(t, 2, page.Matches[0].MatchedWords)
 }

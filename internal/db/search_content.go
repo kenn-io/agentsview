@@ -2238,7 +2238,7 @@ func (db *DB) hybridWordHits(
 	}
 	hits := make([]hybridDisplay, len(matches))
 	for i, m := range matches {
-		hits[i] = hybridDisplay{sessionID: m.SessionID, ordinal: m.Ordinal, body: m.wordBody, snippet: m.Snippet, transcriptRevision: m.TranscriptRevision, matchedWords: m.MatchedWords}
+		hits[i] = hybridDisplay{sessionID: m.SessionID, ordinal: m.Ordinal, body: m.wordBody, transcriptRevision: m.TranscriptRevision, matchedWords: m.MatchedWords}
 	}
 	return hits, nil
 }
@@ -2390,6 +2390,12 @@ func (db *DB) enrichHybridMatches(
 	targets := wordSnippetTargets(q)
 	previewFilter := f
 	previewFilter.RevealSecrets = true
+	var snapshot *MessageSnapshot
+	defer func() {
+		if snapshot != nil {
+			_ = snapshot.Close()
+		}
+	}()
 	out := make([]ContentMatch, 0, len(merged))
 	for i, m := range merged {
 		d := displays[i]
@@ -2403,7 +2409,32 @@ func (db *DB) enrichHybridMatches(
 			content = d.body
 			revision = d.transcriptRevision
 			if d.matchedWords > 0 {
-				d.snippet = wordPreview(previewFilter, targets, content, func() string { return d.snippet })
+				if start, end, found := wordSnippetSpan(content, f.Pattern, targets); found {
+					d.snippet = previewFilter.BuildSnippet(content, start, end)
+				} else {
+					if snapshot == nil {
+						snapshot, err = db.BeginMessageSnapshot(ctx)
+						if err != nil {
+							return ContentSearchPage{}, err
+						}
+						_, err = snapshot.tx.ExecContext(ctx, `CREATE VIRTUAL TABLE temp.hybrid_word_preview USING fts5(content, tokenize='porter unicode61')`)
+						if err != nil {
+							return ContentSearchPage{}, fmt.Errorf("creating word preview index: %w", err)
+						}
+					}
+					if _, err = snapshot.tx.ExecContext(ctx, `DELETE FROM temp.hybrid_word_preview`); err != nil {
+						return ContentSearchPage{}, fmt.Errorf("clearing word preview index: %w", err)
+					}
+					if _, err = snapshot.tx.ExecContext(ctx, `INSERT INTO temp.hybrid_word_preview(content) VALUES (?)`, content); err != nil {
+						return ContentSearchPage{}, fmt.Errorf("indexing word preview: %w", err)
+					}
+					var fragment string
+					err = snapshot.tx.QueryRowContext(ctx, `SELECT snippet(hybrid_word_preview, 0, '', '', '...', 32) FROM temp.hybrid_word_preview WHERE content MATCH ?`, q.snippetTerm()).Scan(&fragment)
+					if err != nil && !errors.Is(err, sql.ErrNoRows) {
+						return ContentSearchPage{}, fmt.Errorf("reading word preview: %w", err)
+					}
+					d.snippet = previewFilter.SemanticSnippet(content, fragment)
+				}
 			}
 		}
 		score := m.Score

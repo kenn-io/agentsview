@@ -5,7 +5,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json/v2"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -1780,10 +1779,9 @@ func hydrateContentWordPage(
 	if err != nil {
 		return nil, err
 	}
-	bodyColumn := "COALESCE(m.dialogue_text, m.content)"
 	rows, err := tx.QueryContext(ctx,
 		`SELECT m.id, m.session_id, s.project, s.agent, s.transcript_revision,
-			m.role, m.ordinal, COALESCE(m.timestamp,''), `+bodyColumn+`
+			m.role, m.ordinal, COALESCE(m.timestamp,''), COALESCE(m.dialogue_text, m.content)
 		FROM json_each(?) j
 		CROSS JOIN messages m ON m.id = j.value
 		CROSS JOIN sessions s ON s.id = m.session_id`,
@@ -1835,53 +1833,25 @@ func hydrateContentWordPage(
 		m.MatchedWords = c.n
 		if f.Mode == "hybrid" {
 			m.wordBody = fr.body
-			if _, _, found := wordSnippetSpan(fr.body, f.Pattern, targets); !found {
-				var err error
-				m.Snippet, err = hybridWordFragment(ctx, tx, c.id, q.snippetTerm())
-				if err != nil {
-					return nil, err
-				}
-			}
+		} else if start, end, found := wordSnippetSpan(fr.body, f.Pattern, targets); found {
+			m.Snippet = f.BuildSnippet(fr.body, start, end)
 		} else {
-			var snippetErr error
-			m.Snippet = wordPreview(f, targets, fr.body, func() string {
-				if ftsSnippetStmt == nil {
-					ftsSnippetStmt, snippetErr = tx.PrepareContext(ctx,
-						wordSnippetSQL+`?`+wordSnippetMatchSQL)
-					if snippetErr != nil {
-						return ""
-					}
+			if ftsSnippetStmt == nil {
+				ftsSnippetStmt, err = tx.PrepareContext(ctx,
+					`SELECT snippet(messages_fts, 0, '', '', '...', 32)
+					FROM messages_fts WHERE rowid = ? AND messages_fts.content MATCH ?`,
+				)
+				if err != nil {
+					return nil, fmt.Errorf("preparing word snippet: %w", err)
 				}
-				var fragment string
-				_ = ftsSnippetStmt.QueryRowContext(ctx, c.id, q.snippetTerm()).Scan(&fragment)
-				return fragment
-			})
-			if snippetErr != nil {
-				return nil, fmt.Errorf("preparing word snippet: %w", snippetErr)
 			}
+			var fragment string
+			_ = ftsSnippetStmt.QueryRowContext(ctx, c.id, q.snippetTerm()).Scan(&fragment)
+			m.Snippet = f.SemanticSnippet(fr.body, fragment)
 		}
 		out = append(out, m)
 	}
 	return out, nil
-}
-
-const wordSnippetSQL = `SELECT snippet(messages_fts, 0, '', '', '...', 32) FROM messages_fts WHERE rowid = `
-const wordSnippetMatchSQL = ` AND messages_fts.content MATCH ?`
-
-func hybridWordFragment(ctx context.Context, tx *sql.Tx, id int64, term string) (string, error) {
-	var fragment string
-	err := tx.QueryRowContext(ctx, wordSnippetSQL+`?`+wordSnippetMatchSQL, id, term).Scan(&fragment)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return "", fmt.Errorf("reading word snippet: %w", err)
-	}
-	return fragment, nil
-}
-
-func wordPreview(f ContentSearchFilter, targets []string, body string, fragment func() string) string {
-	if start, end, found := wordSnippetSpan(body, f.Pattern, targets); found {
-		return f.BuildSnippet(body, start, end)
-	}
-	return f.SemanticSnippet(body, fragment())
 }
 
 // lexicalMessageFilter is the scope, system, and anchor filter the substring

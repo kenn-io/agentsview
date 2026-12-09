@@ -1063,3 +1063,16 @@ func TestSearchContentHybridKeepsMatchedRevision(t *testing.T) {
 		})
 	}
 }
+
+func TestHybridWordHitsDefersStemmedPreview(t *testing.T) {
+	d := testDB(t)
+	requireFTS(t, d)
+	seedSearchSession(t, d, "s1", "project", [][2]string{{"user", strings.Repeat("padding ", 80) + "organizing"}})
+	f := ContentSearchFilter{Mode: "hybrid", Pattern: "organization absentword"}
+	q, ok := contentWordsQuery(f.Pattern)
+	require.True(t, ok)
+	hits, err := d.hybridWordHits(t.Context(), f, q, 10)
+	require.NoError(t, err)
+	require.Len(t, hits, 1)
+	assert.Empty(t, hits[0].snippet)
+}
