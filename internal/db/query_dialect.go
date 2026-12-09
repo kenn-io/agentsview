@@ -884,35 +884,41 @@ func sessionModelPredicate(
 
 // modelUseWindow bounds a model's use to the requested date range, so a
 // session active in the range does not match a model it used only outside it.
-// Evidence with no usable timestamp stays eligible: the session's own date
-// filters already placed the session in range.
+// Evidence with no timestamp takes its session's started_at, as usage rows do.
 func modelUseWindow(f SessionFilter, b *QueryBuilder, col string) string {
-	ts, untimed := col, col+" IS NULL"
-	if b.dialect.name == "sqlite" {
-		ts = "julianday(" + col + ")"
-		untimed = ts + " IS NULL"
+	ts := func(c string) string {
+		if b.dialect.name == "sqlite" {
+			return "julianday(" + c + ")"
+		}
+		return c
 	}
-	var bounds []string
-	add := func(op, bound string) {
-		bounds = append(bounds, ts+" "+op+" "+b.dialect.dateParam(b.Add(bound)))
+	within := func(c string) string {
+		var bounds []string
+		add := func(op, bound string) {
+			bounds = append(bounds, ts(c)+" "+op+" "+b.dialect.dateParam(b.Add(bound)))
+		}
+		if f.Date != "" {
+			add(">=", sessionDateBoundary(f.Date, f.Timezone, false))
+			add("<", sessionDateBoundary(f.Date, f.Timezone, true))
+		}
+		if f.DateFrom != "" {
+			add(">=", sessionDateBoundary(f.DateFrom, f.Timezone, false))
+		}
+		if f.DateTo != "" {
+			add("<", sessionDateBoundary(f.DateTo, f.Timezone, true))
+		}
+		if f.ActiveSince != "" {
+			add(">=", f.ActiveSince)
+		}
+		return strings.Join(bounds, " AND ")
 	}
-	if f.Date != "" {
-		add(">=", sessionDateBoundary(f.Date, f.Timezone, false))
-		add("<", sessionDateBoundary(f.Date, f.Timezone, true))
-	}
-	if f.DateFrom != "" {
-		add(">=", sessionDateBoundary(f.DateFrom, f.Timezone, false))
-	}
-	if f.DateTo != "" {
-		add("<", sessionDateBoundary(f.DateTo, f.Timezone, true))
-	}
-	if f.ActiveSince != "" {
-		add(">=", f.ActiveSince)
-	}
-	if len(bounds) == 0 {
+	timed := within(col)
+	if timed == "" {
 		return ""
 	}
-	return " AND (" + untimed + " OR (" + strings.Join(bounds, " AND ") + "))"
+	sid := strings.Split(col, ".")[0] + ".session_id"
+	return " AND ((" + timed + ") OR (" + ts(col) + " IS NULL AND " + sid +
+		" IN (SELECT id FROM sessions WHERE " + within("started_at") + ")))"
 }
 
 // SessionTreeMemberPredicate is the visibility every descendant in a session

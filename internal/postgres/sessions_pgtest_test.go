@@ -699,3 +699,59 @@ func TestListSessionsModelFilterAndModels(t *testing.T) {
 	assert.Empty(t, list(db.SessionFilter{Model: "user-selected"}), "a user message's selected model is not use")
 	assert.Empty(t, list(db.SessionFilter{Model: "<synthetic>"}))
 }
+
+func TestListSessionsModelUseBoundedByDateRange(t *testing.T) {
+	t.Parallel()
+	pgURL := testPGStoreURL(t)
+	ensureStoreSchema(t, pgURL)
+	store, err := NewStore(t.Context(), pgURL, testSchema, true)
+	require.NoError(t, err)
+	t.Cleanup(func() { store.Close() })
+	ctx := t.Context()
+	_, err = store.DB().ExecContext(ctx, `
+		INSERT INTO sessions (id, machine, project, agent, message_count, user_message_count, started_at, ended_at)
+		VALUES
+			('recent', 'm', 'window', 'claude', 2, 1, '2026-05-01T09:00:00Z', '2026-05-20T09:00:00Z'),
+			('old', 'm', 'window', 'claude', 2, 1, '2026-05-01T09:00:00Z', '2026-05-20T09:00:00Z'),
+			('usage-old', 'm', 'window', 'claude', 2, 1, '2026-05-01T09:00:00Z', '2026-05-20T09:00:00Z'),
+			('untimed-in', 'm', 'window', 'claude', 2, 1, '2026-05-16T09:00:00Z', '2026-05-20T09:00:00Z'),
+			('untimed-out', 'm', 'window', 'claude', 2, 1, '2026-05-01T09:00:00Z', '2026-05-20T09:00:00Z'),
+			('usage-untimed-in', 'm', 'window', 'claude', 2, 1, '2026-05-16T09:00:00Z', '2026-05-20T09:00:00Z'),
+			('usage-untimed-out', 'm', 'window', 'claude', 2, 1, '2026-05-01T09:00:00Z', '2026-05-20T09:00:00Z')`)
+	require.NoError(t, err)
+	_, err = store.DB().ExecContext(ctx, `
+		INSERT INTO messages (session_id, ordinal, role, content, content_length, model, token_usage, timestamp)
+		VALUES
+			('recent', 0, 'assistant', 'a', 1, 'old-model', '', '2026-05-02T09:00:00Z'),
+			('recent', 1, 'assistant', 'b', 1, 'target', '', '2026-05-19T09:00:00Z'),
+			('old', 0, 'assistant', 'a', 1, 'target', '', '2026-05-02T09:00:00Z'),
+			('old', 1, 'assistant', 'b', 1, 'other', '', '2026-05-19T09:00:00Z'),
+			('untimed-in', 0, 'assistant', 'a', 1, 'target', '', NULL),
+			('untimed-out', 0, 'assistant', 'a', 1, 'target', '', NULL)`)
+	require.NoError(t, err)
+	_, err = store.DB().ExecContext(ctx, `
+		INSERT INTO usage_events (session_id, source, model, input_tokens, occurred_at)
+		VALUES
+			('usage-old', 'session', 'target', 1, '2026-05-02T09:00:00Z'),
+			('usage-untimed-in', 'session', 'target', 1, NULL),
+			('usage-untimed-out', 'session', 'target', 1, NULL)`)
+	require.NoError(t, err)
+
+	ids := func(f db.SessionFilter) []string {
+		t.Helper()
+		f.Project, f.Model = "window", "target"
+		page, err := store.ListSessions(ctx, f)
+		require.NoError(t, err)
+		var out []string
+		for _, s := range page.Sessions {
+			out = append(out, s.ID)
+		}
+		return out
+	}
+	assert.ElementsMatch(t, []string{"recent", "untimed-in", "usage-untimed-in"},
+		ids(db.SessionFilter{DateFrom: "2026-05-15"}))
+	assert.ElementsMatch(t, []string{"recent", "untimed-in", "usage-untimed-in"},
+		ids(db.SessionFilter{ActiveSince: "2026-05-15T00:00:00Z"}))
+	assert.ElementsMatch(t, []string{"old", "usage-old", "untimed-out", "usage-untimed-out"},
+		ids(db.SessionFilter{DateTo: "2026-05-10"}))
+}

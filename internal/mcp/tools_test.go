@@ -2894,3 +2894,36 @@ func TestSearchContentTimeoutAdvice(t *testing.T) {
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	assert.ErrorContains(t, err, "date_from, project, or session_id")
 }
+
+func TestListSessions_ModelUseBoundedByDateRange(t *testing.T) {
+	ts, d := newTestToolset(t)
+	for _, id := range []string{"recent", "old", "untimed-in", "untimed-out"} {
+		started := "2026-05-01T09:00:00Z"
+		if id == "untimed-in" {
+			started = "2026-05-16T09:00:00Z"
+		}
+		dbtest.SeedSession(t, d, id, "proj", dbtest.WithMessageCounts(4, 2), func(s *db.Session) {
+			s.StartedAt, s.EndedAt = &started, new("2026-05-20T09:00:00Z")
+		})
+	}
+	use := func(sid, model, at string) db.Message {
+		m := dbtest.AsstMsg(sid, 0, "reply")
+		m.Model, m.Timestamp = model, at
+		return m
+	}
+	dbtest.SeedMessages(t, d,
+		use("recent", "target", "2026-05-19T09:00:00Z"),
+		use("old", "target", "2026-05-02T09:00:00Z"),
+		use("untimed-in", "target", ""),
+		use("untimed-out", "target", ""),
+	)
+	_, out, err := ts.listSessions(t.Context(), nil, listSessionsIn{
+		Model: "target", DateFrom: "2026-05-15", IncludeOneShot: new(true),
+	})
+	require.NoError(t, err)
+	var got []string
+	for _, s := range out.Sessions {
+		got = append(got, s.SessionID)
+	}
+	assert.ElementsMatch(t, []string{"recent", "untimed-in"}, got)
+}

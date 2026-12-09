@@ -160,7 +160,16 @@ func TestSessionModelFilterBoundsModelUseByDateRange(t *testing.T) {
 	insertSession(t, d, "recent-use", "p", span)
 	insertSession(t, d, "old-use", "p", span)
 	insertSession(t, d, "usage-old", "p", span)
-	insertSession(t, d, "untimed", "p", span)
+	insertSession(t, d, "untimed-in", "p", func(s *Session) {
+		s.StartedAt = new("2026-05-16T09:00:00Z")
+		s.EndedAt = new("2026-05-20T09:00:00Z")
+	})
+	insertSession(t, d, "untimed-out", "p", span)
+	insertSession(t, d, "usage-untimed-in", "p", func(s *Session) {
+		s.StartedAt = new("2026-05-16T09:00:00Z")
+		s.EndedAt = new("2026-05-20T09:00:00Z")
+	})
+	insertSession(t, d, "usage-untimed-out", "p", span)
 	at := func(sid string, ord int, model, ts string) Message {
 		m := asstMsg(sid, ord, "reply")
 		m.Model, m.Timestamp = model, ts
@@ -171,11 +180,14 @@ func TestSessionModelFilterBoundsModelUseByDateRange(t *testing.T) {
 		at("recent-use", 1, "target", "2026-05-19T09:00:00Z"),
 		at("old-use", 0, "target", "2026-05-02T09:00:00Z"),
 		at("old-use", 1, "other", "2026-05-19T09:00:00Z"),
-		at("untimed", 0, "target", ""),
+		at("untimed-in", 0, "target", ""),
+		at("untimed-out", 0, "target", ""),
 	)
 	_, err := d.getWriter().Exec(t.Context(),
 		`INSERT INTO usage_events(session_id, source, model, input_tokens, occurred_at)
-		 VALUES ('usage-old', 'session', 'target', 5, '2026-05-02T09:00:00Z')`)
+		 VALUES ('usage-old', 'session', 'target', 5, '2026-05-02T09:00:00Z'),
+			('usage-untimed-in', 'session', 'target', 5, NULL),
+			('usage-untimed-out', 'session', 'target', 5, NULL)`)
 	require.NoError(t, err)
 
 	ids := func(f SessionFilter) []string {
@@ -188,11 +200,11 @@ func TestSessionModelFilterBoundsModelUseByDateRange(t *testing.T) {
 		}
 		return out
 	}
-	require.ElementsMatch(t, []string{"recent-use", "untimed"},
+	require.ElementsMatch(t, []string{"recent-use", "untimed-in", "usage-untimed-in"},
 		ids(SessionFilter{DateFrom: "2026-05-15"}))
-	require.ElementsMatch(t, []string{"recent-use", "untimed"},
+	require.ElementsMatch(t, []string{"recent-use", "untimed-in", "usage-untimed-in"},
 		ids(SessionFilter{ActiveSince: "2026-05-15T00:00:00Z"}))
-	require.ElementsMatch(t, []string{"old-use", "usage-old", "untimed"},
+	require.ElementsMatch(t, []string{"old-use", "usage-old", "untimed-out", "usage-untimed-out"},
 		ids(SessionFilter{DateTo: "2026-05-10"}))
-	require.ElementsMatch(t, []string{"old-use", "usage-old", "recent-use", "untimed"}, ids(SessionFilter{}))
+	require.ElementsMatch(t, []string{"old-use", "usage-old", "recent-use", "untimed-in", "untimed-out", "usage-untimed-in", "usage-untimed-out"}, ids(SessionFilter{}))
 }
