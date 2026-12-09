@@ -309,6 +309,13 @@ The latest release is
   clearer separation, and the update notice directs users back to the source
   they used to install AgentsView.
 
+- Syncs that run for 30 seconds or longer now report in `debug.log` whether
+  they are waiting for the engine lock or processing sources, with a heartbeat
+  every 30 seconds and a final record with lock-wait and running times. Quicker
+  syncs write nothing. Recovery source counts accumulate across processing
+  pages. The records contain aggregate counts without source paths or
+  transcript contents.
+
 **Bug fixes**
 
 - The status bar now highlights failed `[[remote_hosts]]` syncs in red (with
