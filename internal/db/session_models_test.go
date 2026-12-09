@@ -1,6 +1,8 @@
 package db
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	"go.kenn.io/agentsview/internal/usagefacts"
@@ -182,4 +184,29 @@ func TestSessionModelsMatchUsageFactEligibility(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestSessionModelFilterSeeksDeferredModelIndex(t *testing.T) {
+	d := testDB(t)
+	for i := range 30 {
+		id := fmt.Sprintf("s%02d", i)
+		insertSession(t, d, id, "proj")
+		m := asstMsg(id, 0, "reply")
+		m.Model = "common"
+		if i == 0 {
+			m.Model = "rare"
+		}
+		insertMessages(t, d, m)
+	}
+	require.NoError(t, d.RunDeferredMaintenance(t.Context()))
+	_, err := d.getWriter().Exec(t.Context(), "ANALYZE")
+	require.NoError(t, err)
+
+	where, args := buildSessionFilter(SessionFilter{Model: "rare"})
+	rows, err := d.getWriter().Query(t.Context(),
+		"EXPLAIN QUERY PLAN SELECT s.id FROM sessions s WHERE "+where, args...)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, rows.Close()) }()
+	plan := strings.Join(explainQueryPlanDetails(t, rows), "\n")
+	require.Contains(t, plan, "SEARCH m USING INDEX idx_messages_model_session (model=? AND session_id=?)", plan)
 }
