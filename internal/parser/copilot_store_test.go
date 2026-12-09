@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -30,7 +29,7 @@ func createCopilotUsageStore(t *testing.T, root string) *sql.DB {
 }
 
 func TestCopilotStoreSubagentOwnership(t *testing.T) {
-	for _, mode := range []string{"agent", "parent tool", "legacy store", "store only"} {
+	for _, mode := range []string{"agent", "parent tool", "legacy store"} {
 		t.Run(mode, func(t *testing.T) {
 			root := t.TempDir()
 			store := createCopilotUsageStore(t, root)
@@ -50,19 +49,14 @@ ALTER TABLE assistant_usage_events ADD COLUMN parent_tool_call_id TEXT;`)
 				}
 				require.NoError(t, err)
 			}
-			lines := []string{
+			path := writeCopilotJSONL(t,
 				`{"type":"session.start","timestamp":"2026-11-01T10:00:00Z","data":{"sessionId":"owned"}}`,
 				`{"type":"session.usage_record","timestamp":"2026-11-01T10:00:02Z","data":{"usage":{"model":"gpt-5.4","outputTokens":2}}}`,
 				`{"type":"assistant.message","timestamp":"2026-11-01T10:00:02Z","data":{"content":"Main answer","model":"gpt-5.4","outputTokens":2,"toolRequests":[{"name":"task","toolCallId":"spawn"}]}}`,
-			}
-			if mode != "store only" {
-				lines = append(lines,
-					`{"type":"subagent.started","agentId":"child","data":{"toolCallId":"spawn","agentName":"explore"}}`,
-					`{"type":"session.usage_record","agentId":"child","timestamp":"2026-11-01T10:00:03Z","data":{"usage":{"model":"gpt-5.4","outputTokens":3}}}`,
-					`{"type":"assistant.message","agentId":"child","timestamp":"2026-11-01T10:00:03Z","data":{"content":"Child answer","model":"gpt-5.4","outputTokens":3}}`,
-				)
-			}
-			path := writeCopilotJSONL(t, lines...)
+				`{"type":"subagent.started","agentId":"child","data":{"toolCallId":"spawn","agentName":"explore"}}`,
+				`{"type":"session.usage_record","agentId":"child","timestamp":"2026-11-01T10:00:03Z","data":{"usage":{"model":"gpt-5.4","outputTokens":3}}}`,
+				`{"type":"assistant.message","agentId":"child","timestamp":"2026-11-01T10:00:03Z","data":{"content":"Child answer","model":"gpt-5.4","outputTokens":3}}`,
+			)
 			results, err := newCopilotTestProvider(t).parseSessionsWithStore(t.Context(), path, "local", filepath.Join(root, "session-store.db"))
 			require.NoError(t, err)
 			require.Len(t, results, 2)
@@ -77,60 +71,41 @@ ALTER TABLE assistant_usage_events ADD COLUMN parent_tool_call_id TEXT;`)
 				assert.Equal(t, "session-store:2", results[1].UsageEvents[0].DedupKey)
 				assert.Equal(t, 200, results[1].UsageEvents[0].InputTokens)
 			}
-			if mode == "store only" {
-				assert.Empty(t, results[1].Messages)
-				assert.Equal(t, "2026-11-01T10:00:03Z", results[1].Session.StartedAt.Format(time.RFC3339))
-			}
 		})
 	}
 }
 
-func TestCopilotStoreLinksNestedSubagentsWithoutStarts(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		rows string
-	}{
-		{"parent tool first", `(NULL,'spawn-b',11),('child-a','spawn-a',7),('child-b','spawn-b',13)`},
-		{"explicit agent first", `('child-b','spawn-b',13),('child-a','spawn-a',7),(NULL,'spawn-b',11)`},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			root := t.TempDir()
-			store := createCopilotUsageStore(t, root)
-			_, err := store.ExecContext(t.Context(), `ALTER TABLE assistant_usage_events ADD COLUMN agent_id TEXT;
+func TestCopilotStoreRemovalPreservesTranscriptChildren(t *testing.T) {
+	root := t.TempDir()
+	store := createCopilotUsageStore(t, root)
+	_, err := store.ExecContext(t.Context(), `ALTER TABLE assistant_usage_events ADD COLUMN agent_id TEXT;
 ALTER TABLE assistant_usage_events ADD COLUMN parent_tool_call_id TEXT;
-INSERT INTO sessions VALUES ('store-nested');
-INSERT INTO assistant_usage_events(agent_id,parent_tool_call_id,output_tokens) VALUES `+tc.rows+`;
-UPDATE assistant_usage_events SET session_id='store-nested', model='gpt-5.4', created_at='2026-11-01T10:00:03Z';`)
-			require.NoError(t, err)
-			path := filepath.Join(root, "session-state", "store-nested", "events.jsonl")
-			writeSourceFile(t, path, `{"type":"session.start","timestamp":"2026-11-01T10:00:00Z","data":{"sessionId":"store-nested"}}
-{"type":"assistant.message","timestamp":"2026-11-01T10:00:01Z","data":{"content":"Delegate inspection","model":"gpt-5.4","outputTokens":2,"toolRequests":[{"name":"task","toolCallId":"spawn-a"}]}}
-{"type":"assistant.message","agentId":"child-a","timestamp":"2026-11-01T10:00:02Z","data":{"toolRequests":[{"name":"task","toolCallId":"spawn-b"}]}}
-`)
-			provider := newCopilotTestProvider(t, root)
-			sources, err := provider.Discover(t.Context())
-			require.NoError(t, err)
-			require.Len(t, sources, 1)
-			outcome, err := provider.Parse(t.Context(), ParseRequest{Source: sources[0], Machine: "local"})
-			require.NoError(t, err)
-			require.Len(t, outcome.Results, 3, "partial ownership must not create a duplicate synthetic child")
-			parent, a, b := outcome.Results[0].Result, outcome.Results[1].Result, outcome.Results[2].Result
-			assert.Equal(t, "copilot:store-nested:agent:child-a", a.Session.ID)
-			assert.Equal(t, "copilot:store-nested:agent:child-b", b.Session.ID)
-			assert.Equal(t, "copilot:store-nested", a.Session.ParentSessionID)
-			assert.Equal(t, "copilot:store-nested:agent:child-a", b.Session.ParentSessionID)
-			require.Len(t, parent.Messages, 1)
-			require.Len(t, a.Messages, 1)
-			require.Len(t, parent.Messages[0].ToolCalls, 1)
-			require.Len(t, a.Messages[0].ToolCalls, 1)
-			assert.Equal(t, "copilot:store-nested:agent:child-a", parent.Messages[0].ToolCalls[0].SubagentSessionID)
-			assert.Equal(t, "copilot:store-nested:agent:child-b", a.Messages[0].ToolCalls[0].SubagentSessionID)
-			assert.Equal(t, []int{2, 7, 24}, []int{parent.Session.TotalOutputTokens, a.Session.TotalOutputTokens, b.Session.TotalOutputTokens})
-			require.Len(t, b.UsageEvents, 2)
-			assert.Equal(t, "copilot:store-nested:agent:child-b", b.UsageEvents[0].SessionID)
-			assert.Equal(t, "copilot:store-nested:agent:child-b", b.UsageEvents[1].SessionID)
-		})
-	}
+INSERT INTO sessions VALUES ('store-removed');
+INSERT INTO assistant_usage_events(session_id,agent_id,parent_tool_call_id,model,input_tokens,output_tokens,created_at) VALUES
+('store-removed',NULL,NULL,'gpt-5.4',100,4,'2026-11-01T10:00:01Z'),
+('store-removed','child-a','spawn-a','gpt-5.4',200,9,'2026-11-01T10:00:03Z');`)
+	require.NoError(t, err)
+	require.NoError(t, store.Close())
+
+	path := writeCopilotJSONL(t,
+		`{"type":"session.start","timestamp":"2026-11-01T10:00:00Z","data":{"sessionId":"store-removed"}}`,
+		`{"type":"assistant.message","timestamp":"2026-11-01T10:00:01Z","data":{"content":"Main","model":"gpt-5.4","outputTokens":4,"toolRequests":[{"name":"task","toolCallId":"spawn-a"}]}}`,
+		`{"type":"subagent.started","agentId":"child-a","timestamp":"2026-11-01T10:00:02Z","data":{"toolCallId":"spawn-a","agentName":"explore"}}`,
+		`{"type":"assistant.message","agentId":"child-a","timestamp":"2026-11-01T10:00:03Z","data":{"parentToolCallId":"spawn-a","content":"Child answer","model":"gpt-5.4","outputTokens":9}}`,
+	)
+	storePath := filepath.Join(root, "session-store.db")
+	withStore, err := newCopilotTestProvider(t).parseSessionsWithStore(t.Context(), path, "local", storePath)
+	require.NoError(t, err)
+	require.Len(t, withStore, 2)
+
+	require.NoError(t, os.Remove(storePath))
+	withoutStore, err := newCopilotTestProvider(t).parseSessionsWithStore(t.Context(), path, "local", storePath)
+	require.NoError(t, err)
+	require.Len(t, withoutStore, 2)
+	assert.Equal(t, []string{"copilot:store-removed", "copilot:store-removed:agent:child-a"}, []string{withoutStore[0].Session.ID, withoutStore[1].Session.ID})
+	require.Len(t, withoutStore[0].Messages, 1, "removing the optional store must not duplicate child messages into the parent")
+	require.Len(t, withoutStore[1].Messages, 1)
+	assert.Equal(t, []int{4, 9}, []int{withoutStore[0].Session.TotalOutputTokens, withoutStore[1].Session.TotalOutputTokens})
 }
 
 func TestCopilotStoreGapRetainsOnlyAggregateOutputRemainder(t *testing.T) {
@@ -235,46 +210,30 @@ VALUES ('receipt-first','gpt-5.4',100,5,'2026-11-01T10:00:01Z')`)
 	}
 }
 
-func TestCopilotStoreResolvesParentToolCallEventsWithoutStart(t *testing.T) {
-	t.Run("store identifies agent and parent tool call", func(t *testing.T) {
+func TestCopilotStoreUnmatchedChildrenStayOnParentWithoutDoubleCount(t *testing.T) {
+	t.Run("disconnected parentToolCallId transcript and agent_id store count output once", func(t *testing.T) {
 		root := t.TempDir()
 		store := createCopilotUsageStore(t, root)
 		_, err := store.ExecContext(t.Context(), `ALTER TABLE assistant_usage_events ADD COLUMN agent_id TEXT;
-ALTER TABLE assistant_usage_events ADD COLUMN parent_tool_call_id TEXT;
-INSERT INTO sessions VALUES ('no-start');
-INSERT INTO assistant_usage_events(session_id,agent_id,parent_tool_call_id,model,input_tokens,output_tokens,created_at) VALUES
-('no-start',NULL,NULL,'gpt-5.4',100,4,'2026-11-01T10:00:01Z'),
-('no-start','child-a','spawn-a','gpt-5.4',200,9,'2026-11-01T10:00:03Z');`)
+INSERT INTO sessions VALUES ('disconnected');
+INSERT INTO assistant_usage_events(session_id,agent_id,model,input_tokens,output_tokens,created_at) VALUES
+('disconnected',NULL,'gpt-5.4',100,2,'2026-11-01T10:00:01Z'),
+('disconnected','child-a','gpt-5.4',150,3,'2026-11-01T10:00:02Z');`)
 		require.NoError(t, err)
 
 		path := writeCopilotJSONL(t,
-			`{"type":"session.start","timestamp":"2026-11-01T10:00:00Z","data":{"sessionId":"no-start"}}`,
-			`{"type":"assistant.message","timestamp":"2026-11-01T10:00:01Z","data":{"content":"Spawning child","model":"gpt-5.4","outputTokens":4,"toolRequests":[{"name":"task","toolCallId":"spawn-a"}]}}`,
-			`{"type":"assistant.message","timestamp":"2026-11-01T10:00:02Z","data":{"parentToolCallId":"spawn-a","content":"Inspecting","model":"gpt-5.4","outputTokens":3,"toolRequests":[{"name":"view","toolCallId":"read-1"}]}}`,
-			`{"type":"tool.execution_complete","timestamp":"2026-11-01T10:00:02.5Z","data":{"parentToolCallId":"spawn-a","toolCallId":"read-1","result":"module body","success":true}}`,
-			`{"type":"session.usage_record","timestamp":"2026-11-01T10:00:03Z","data":{"parentToolCallId":"spawn-a","usage":{"model":"gpt-5.4","outputTokens":9}}}`,
-			`{"type":"assistant.message","timestamp":"2026-11-01T10:00:03Z","data":{"parentToolCallId":"spawn-a","content":"Child answer","model":"gpt-5.4","outputTokens":6}}`,
+			`{"type":"session.start","timestamp":"2026-11-01T10:00:00Z","data":{"sessionId":"disconnected"}}`,
+			`{"type":"assistant.message","timestamp":"2026-11-01T10:00:01Z","data":{"content":"Main","model":"gpt-5.4","outputTokens":2,"toolRequests":[{"name":"task","toolCallId":"spawn-a"}]}}`,
+			`{"type":"assistant.message","timestamp":"2026-11-01T10:00:02Z","data":{"parentToolCallId":"spawn-a","content":"Child","model":"gpt-5.4","outputTokens":3}}`,
 		)
 		results, err := newCopilotTestProvider(t).parseSessionsWithStore(t.Context(), path, "local", filepath.Join(root, "session-store.db"))
 		require.NoError(t, err)
-		require.Len(t, results, 2)
-
-		parent, child := results[0], results[1]
-		assert.Equal(t, "copilot:no-start", parent.Session.ID)
-		require.Len(t, parent.Messages, 1, "child messages and tool results must not stay on the parent")
-		assert.Equal(t, "Spawning child", parent.Messages[0].Content)
-		assert.Equal(t, "copilot:no-start:agent:child-a", parent.Messages[0].ToolCalls[0].SubagentSessionID)
-		assert.Equal(t, 4, parent.Session.TotalOutputTokens)
-
-		assert.Equal(t, "copilot:no-start:agent:child-a", child.Session.ID)
-		assert.Equal(t, "copilot:no-start", child.Session.ParentSessionID)
-		require.Len(t, child.Messages, 3)
-		assert.Equal(t, "Inspecting", child.Messages[0].Content)
-		require.Len(t, child.Messages[0].ToolCalls, 1)
-		require.Len(t, child.Messages[0].ToolCalls[0].ResultEvents, 1)
-		assert.Equal(t, "module body", child.Messages[0].ToolCalls[0].ResultEvents[0].Content)
-		assert.Equal(t, "Child answer", child.Messages[2].Content)
-		assert.Equal(t, 9, child.Session.TotalOutputTokens)
+		require.Len(t, results, 1, "store-only agent_id without a transcript child stays on the parent")
+		assert.Equal(t, "copilot:disconnected", results[0].Session.ID)
+		assert.Empty(t, results[0].Messages[0].ToolCalls[0].SubagentSessionID)
+		require.Len(t, results[0].Messages, 2)
+		assert.Equal(t, 5, results[0].Session.TotalOutputTokens)
+		require.Len(t, results[0].UsageEvents, 2)
 	})
 
 	t.Run("store with parent tool call only stays flattened on parent", func(t *testing.T) {
@@ -295,118 +254,48 @@ INSERT INTO assistant_usage_events(session_id,agent_id,parent_tool_call_id,model
 		)
 		results, err := newCopilotTestProvider(t).parseSessionsWithStore(t.Context(), path, "local", filepath.Join(root, "session-store.db"))
 		require.NoError(t, err)
-		require.Len(t, results, 1, "parent-tool-only rows without any observed agentId must stay on the parent")
+		require.Len(t, results, 1, "parent-tool-only rows without any transcript agentId must stay on the parent")
 		assert.Equal(t, "copilot:tool-only", results[0].Session.ID)
 		assert.Empty(t, results[0].Messages[0].ToolCalls[0].SubagentSessionID)
 		require.Len(t, results[0].Messages, 2)
 		assert.Equal(t, 7, results[0].Session.TotalOutputTokens)
 	})
 
-	t.Run("nested child spawned from store-resolved child without starts", func(t *testing.T) {
+	t.Run("transcript subagent.completed confirms idless start and attributes store rows", func(t *testing.T) {
 		root := t.TempDir()
 		store := createCopilotUsageStore(t, root)
 		_, err := store.ExecContext(t.Context(), `ALTER TABLE assistant_usage_events ADD COLUMN agent_id TEXT;
 ALTER TABLE assistant_usage_events ADD COLUMN parent_tool_call_id TEXT;
-INSERT INTO sessions VALUES ('nested-no-start');
+INSERT INTO sessions VALUES ('merge-provisional');
 INSERT INTO assistant_usage_events(session_id,agent_id,parent_tool_call_id,model,input_tokens,output_tokens,created_at) VALUES
-('nested-no-start',NULL,NULL,'gpt-5.4',100,2,'2026-11-01T10:00:01Z'),
-('nested-no-start','child-a','spawn-a','gpt-5.4',100,3,'2026-11-01T10:00:02Z'),
-('nested-no-start','child-b','spawn-b','gpt-5.4',100,5,'2026-11-01T10:00:03Z');`)
+('merge-provisional',NULL,NULL,'gpt-5.4',100,2,'2026-11-01T10:00:01Z'),
+('merge-provisional',NULL,'spawn','gpt-5.4',100,4,'2026-11-01T10:00:03Z'),
+('merge-provisional','child-a','spawn-2','gpt-5.4',100,5,'2026-11-01T10:00:05Z');`)
 		require.NoError(t, err)
 
 		path := writeCopilotJSONL(t,
-			`{"type":"session.start","timestamp":"2026-11-01T10:00:00Z","data":{"sessionId":"nested-no-start"}}`,
-			`{"type":"assistant.message","timestamp":"2026-11-01T10:00:01Z","data":{"content":"Main","model":"gpt-5.4","outputTokens":2,"toolRequests":[{"name":"task","toolCallId":"spawn-a"}]}}`,
-			`{"type":"assistant.message","timestamp":"2026-11-01T10:00:02Z","data":{"parentToolCallId":"spawn-a","content":"Outer","model":"gpt-5.4","outputTokens":3,"toolRequests":[{"name":"task","toolCallId":"spawn-b"}]}}`,
-			`{"type":"assistant.message","timestamp":"2026-11-01T10:00:03Z","data":{"parentToolCallId":"spawn-b","content":"Inner","model":"gpt-5.4","outputTokens":5}}`,
+			`{"type":"session.start","timestamp":"2026-11-01T10:00:00Z","data":{"sessionId":"merge-provisional"}}`,
+			`{"type":"assistant.message","timestamp":"2026-11-01T10:00:01Z","data":{"content":"Main","model":"gpt-5.4","outputTokens":2,"toolRequests":[{"name":"task","toolCallId":"spawn"}]}}`,
+			`{"type":"subagent.started","timestamp":"2026-11-01T10:00:02Z","data":{"toolCallId":"spawn","agentName":"explore","agentDisplayName":"module-explorer","model":"gpt-5.4"}}`,
+			`{"type":"assistant.message","timestamp":"2026-11-01T10:00:03Z","data":{"parentToolCallId":"spawn","content":"Child answer","outputTokens":4}}`,
+			`{"type":"subagent.completed","agentId":"child-a","timestamp":"2026-11-01T10:00:04Z","data":{"toolCallId":"spawn","agentName":"explore"}}`,
+			`{"type":"subagent.started","agentId":"child-a","timestamp":"2026-11-01T10:00:04.5Z","data":{"toolCallId":"spawn-2","agentName":"explore","agentDisplayName":"module-explorer","model":"gpt-5.4"}}`,
+			`{"type":"assistant.message","agentId":"child-a","timestamp":"2026-11-01T10:00:05Z","data":{"parentToolCallId":"spawn-2","content":"Resumed answer","outputTokens":5}}`,
 		)
 		results, err := newCopilotTestProvider(t).parseSessionsWithStore(t.Context(), path, "local", filepath.Join(root, "session-store.db"))
 		require.NoError(t, err)
-		require.Len(t, results, 3)
-		assert.Equal(t, "copilot:nested-no-start:agent:child-a", results[1].Session.ID)
-		assert.Equal(t, "copilot:nested-no-start", results[1].Session.ParentSessionID)
-		assert.Equal(t, "copilot:nested-no-start:agent:child-b", results[2].Session.ID)
-		assert.Equal(t, "copilot:nested-no-start:agent:child-a", results[2].Session.ParentSessionID)
-		assert.Equal(t, results[2].Session.ID, results[1].Messages[0].ToolCalls[0].SubagentSessionID)
-		assert.Equal(t, []int{2, 3, 5}, []int{results[0].Session.TotalOutputTokens, results[1].Session.TotalOutputTokens, results[2].Session.TotalOutputTokens})
+		require.Len(t, results, 2)
+
+		parent, child := results[0], results[1]
+		assert.Equal(t, "copilot:merge-provisional:agent:child-a", child.Session.ID)
+		assert.Equal(t, "copilot:merge-provisional", child.Session.ParentSessionID)
+		assert.Equal(t, "module-explorer", child.Session.SessionName)
+		assert.Equal(t, "explore", child.Session.AgentLabel)
+		assert.Equal(t, child.Session.ID, parent.Messages[0].ToolCalls[0].SubagentSessionID)
+		require.Len(t, child.Messages, 2)
+		assert.Equal(t, 2, parent.Session.TotalOutputTokens)
+		assert.Equal(t, 9, child.Session.TotalOutputTokens)
 	})
-}
-
-func TestCopilotStoreMergesProvisionalStartWithConfirmedAgent(t *testing.T) {
-	for _, tc := range []struct {
-		name      string
-		storeRows string
-		extraLine string
-		wantChild int
-		wantMsgs  int
-	}{
-		{
-			name:      "store confirms agent_id for idless start",
-			storeRows: `(NULL,NULL,2),('child-a','spawn',3)`,
-			wantChild: 3,
-			wantMsgs:  1,
-		},
-		{
-			name:      "store parent-tool row precedes confirmed agent_id row",
-			storeRows: `(NULL,NULL,2),(NULL,'spawn',4),('child-a','spawn',3)`,
-			wantChild: 7,
-			wantMsgs:  1,
-		},
-		{
-			name:      "transcript subagent.completed confirms agent_id without store",
-			extraLine: `{"type":"subagent.completed","agentId":"child-a","timestamp":"2026-11-01T10:00:04Z","data":{"toolCallId":"spawn","agentName":"explore"}}`,
-			wantChild: 3,
-			wantMsgs:  1,
-		},
-		{
-			name:      "idless start confirmed then resumed via second tool call",
-			storeRows: `(NULL,NULL,2),('child-a','spawn',3),('child-a','spawn-2',5)`,
-			extraLine: `{"type":"subagent.started","agentId":"child-a","timestamp":"2026-11-01T10:00:04Z","data":{"toolCallId":"spawn-2","agentName":"explore","agentDisplayName":"module-explorer","model":"gpt-5.4"}}` + "\n" +
-				`{"type":"assistant.message","agentId":"child-a","timestamp":"2026-11-01T10:00:05Z","data":{"parentToolCallId":"spawn-2","content":"Resumed answer","outputTokens":5}}`,
-			wantChild: 8,
-			wantMsgs:  2,
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			root := t.TempDir()
-			storePath := ""
-			if tc.storeRows != "" {
-				store := createCopilotUsageStore(t, root)
-				_, err := store.ExecContext(t.Context(), `ALTER TABLE assistant_usage_events ADD COLUMN agent_id TEXT;
-ALTER TABLE assistant_usage_events ADD COLUMN parent_tool_call_id TEXT;
-INSERT INTO sessions VALUES ('merge-provisional');
-INSERT INTO assistant_usage_events(agent_id,parent_tool_call_id,output_tokens) VALUES `+tc.storeRows+`;
-UPDATE assistant_usage_events SET session_id='merge-provisional', model='gpt-5.4', input_tokens=100, created_at='2026-11-01T10:00:03Z';`)
-				require.NoError(t, err)
-				storePath = filepath.Join(root, "session-store.db")
-			}
-			lines := []string{
-				`{"type":"session.start","timestamp":"2026-11-01T10:00:00Z","data":{"sessionId":"merge-provisional"}}`,
-				`{"type":"assistant.message","timestamp":"2026-11-01T10:00:01Z","data":{"content":"Main","model":"gpt-5.4","outputTokens":2,"toolRequests":[{"name":"task","toolCallId":"spawn"}]}}`,
-				`{"type":"subagent.started","timestamp":"2026-11-01T10:00:02Z","data":{"toolCallId":"spawn","agentName":"explore","agentDisplayName":"module-explorer","model":"gpt-5.4"}}`,
-				`{"type":"assistant.message","timestamp":"2026-11-01T10:00:03Z","data":{"parentToolCallId":"spawn","content":"Child answer","outputTokens":3}}`,
-			}
-			if tc.extraLine != "" {
-				lines = append(lines, tc.extraLine)
-			}
-			path := writeCopilotJSONL(t, lines...)
-			results, err := newCopilotTestProvider(t).parseSessionsWithStore(t.Context(), path, "local", storePath)
-			require.NoError(t, err)
-			require.Len(t, results, 2, "all spawns for child-a must merge into one child")
-
-			parent, child := results[0], results[1]
-			assert.Equal(t, "copilot:merge-provisional:agent:child-a", child.Session.ID)
-			assert.Equal(t, "copilot:merge-provisional", child.Session.ParentSessionID)
-			assert.Equal(t, "module-explorer", child.Session.SessionName)
-			assert.Equal(t, "explore", child.Session.AgentLabel)
-			assert.Equal(t, child.Session.ID, parent.Messages[0].ToolCalls[0].SubagentSessionID)
-			require.Len(t, child.Messages, tc.wantMsgs)
-			assert.Equal(t, "Child answer", child.Messages[0].Content)
-			assert.Equal(t, "gpt-5.4", child.Messages[0].Model)
-			assert.Equal(t, 2, parent.Session.TotalOutputTokens)
-			assert.Equal(t, tc.wantChild, child.Session.TotalOutputTokens)
-		})
-	}
 }
 
 func TestParseCopilotSession_StoreUsageSupersedesShutdown(t *testing.T) {
@@ -591,11 +480,15 @@ VALUES (1,'schema-upgrade','gpt-5.4',100,5,'2026-11-01T10:00:01Z');`)
 	before, err := provider.Fingerprint(t.Context(), sources[0])
 	require.NoError(t, err)
 
-	_, err = store.ExecContext(t.Context(), `ALTER TABLE assistant_usage_events ADD COLUMN agent_id TEXT;
-UPDATE assistant_usage_events SET agent_id = 'child-a' WHERE id = 1;`)
+	_, err = store.ExecContext(t.Context(), `ALTER TABLE assistant_usage_events ADD COLUMN agent_id TEXT;`)
 	require.NoError(t, err)
 
 	after, err := provider.Fingerprint(t.Context(), sources[0])
 	require.NoError(t, err)
-	assert.NotEqual(t, before.Hash, after.Hash, "adding ownership columns in place must invalidate cached store hashes")
+	assert.NotEqual(t, before.Hash, after.Hash, "adding empty ownership columns in place must invalidate cached store hashes")
+
+	cold := newCopilotTestProvider(t, root)
+	afterRestart, err := cold.Fingerprint(t.Context(), sources[0])
+	require.NoError(t, err)
+	assert.Equal(t, after.Hash, afterRestart.Hash, "schema marker must be stable and distinct from absent columns across restarts")
 }

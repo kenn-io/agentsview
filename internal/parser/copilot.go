@@ -349,8 +349,9 @@ func (b *copilotSessionBuilder) clearReportedCost() {
 // session.shutdown event's modelMetrics field.
 func (b *copilotSessionBuilder) handleShutdown(
 	data gjson.Result, ts time.Time, messages, receipts, totalReceipts, conversationReceipts int,
+	allowReportedCost bool,
 ) {
-	useReportedCost := !b.startedAt.IsZero() &&
+	useReportedCost := allowReportedCost && !b.startedAt.IsZero() &&
 		!b.startedAt.Before(copilotUsageBasedPricingStartedAt)
 	totalNanoAiu := data.Get("totalNanoAiu")
 	hasReportedCost := useReportedCost && totalNanoAiu.Type == gjson.Number &&
@@ -707,6 +708,17 @@ func (p *copilotProvider) parseSessionsWithStore(ctx context.Context,
 		return nil, err
 	}
 
+	if spawns, reprocess := conversation.resolvedSpawns(); reprocess {
+		if _, err := f.Seek(0, io.SeekStart); err != nil {
+			return nil, fmt.Errorf("rewinding copilot %s: %w", path, err)
+		}
+		conversation = newCopilotConversationWithSpawns(spawns)
+		malformed, err = scanLines(conversation)
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	rawSessionID := conversation.main.sessionID
 	if rawSessionID == "" {
 		rawSessionID = sessionIDFromPath(path)
@@ -718,24 +730,14 @@ func (p *copilotProvider) parseSessionsWithStore(ctx context.Context,
 			return nil, err
 		}
 	}
-	if spawns, reprocess := conversation.resolvedSpawns(storeUsage); reprocess {
-		if _, err := f.Seek(0, io.SeekStart); err != nil {
-			return nil, fmt.Errorf("rewinding copilot %s: %w", path, err)
-		}
-		conversation = newCopilotConversationWithSpawns(spawns)
-		malformed, err = scanLines(conversation)
-		if err != nil {
-			return nil, err
-		}
-	}
 	return conversation.results(path, machine, rawSessionID, info, malformed, storeUsage), nil
 }
 
 func (b *copilotSessionBuilder) result(
 	path, machine, sessionID, sessionName string, info os.FileInfo,
-	storeUsage []ParsedUsageEvent, splitRoot bool,
+	storeUsage []ParsedUsageEvent, splitRoot, retainedUnidentifiedChild bool,
 ) ParseResult {
-	sessionTotal := b.applyShutdowns(splitRoot)
+	sessionTotal := b.applyShutdowns(splitRoot, retainedUnidentifiedChild)
 	usesRequestUsage := false
 	if len(storeUsage) == 0 {
 		storeUsage = b.usageRecords

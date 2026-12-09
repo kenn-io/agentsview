@@ -41,7 +41,7 @@ func addCopilotTotalModel(dst map[string]ParsedSessionTotalModel, key string, m 
 	dst[key] = acc
 }
 
-func (b *copilotSessionBuilder) applyShutdowns(splitRoot bool) *ParsedSessionTotal {
+func (b *copilotSessionBuilder) applyShutdowns(splitRoot, retainedUnidentifiedChild bool) *ParsedSessionTotal {
 	var totalCost *money.Money
 	preReceipt := make(map[string]ParsedSessionTotalModel)
 	var postReceipt map[string]ParsedSessionTotalModel
@@ -88,7 +88,8 @@ func (b *copilotSessionBuilder) applyShutdowns(splitRoot bool) *ParsedSessionTot
 		if splitRoot {
 			receipts, totalReceipts = shutdown.parentReceipts, b.parentUsageRecords
 		}
-		b.handleShutdown(data, shutdown.timestamp, shutdown.messages, receipts, totalReceipts, shutdown.conversationReceipts)
+		allowReportedCost := !splitRoot || !retainedUnidentifiedChild
+		b.handleShutdown(data, shutdown.timestamp, shutdown.messages, receipts, totalReceipts, shutdown.conversationReceipts, allowReportedCost)
 	}
 	if !splitRoot {
 		return nil
@@ -191,18 +192,7 @@ func (c *copilotConversation) recordSpawn(callID, agentID string) {
 	}
 }
 
-func (c *copilotConversation) applyStoreSpawns(store []copilotStoreUsageEvent) {
-	for _, event := range store {
-		if event.AgentID != "" && event.ParentToolCallID != "" {
-			c.recordSpawn(event.ParentToolCallID, event.AgentID)
-		}
-	}
-}
-
-func (c *copilotConversation) resolvedSpawns(
-	store []copilotStoreUsageEvent,
-) (map[string]string, bool) {
-	c.applyStoreSpawns(store)
+func (c *copilotConversation) resolvedSpawns() (map[string]string, bool) {
 	for callID := range c.unresolvedParentTools {
 		if c.spawns[callID] != "" {
 			return maps.Clone(c.spawns), true
@@ -331,15 +321,21 @@ func (c *copilotConversation) results(
 	path, machine, rawID string, info os.FileInfo, malformed int,
 	store []copilotStoreUsageEvent,
 ) []ParseResult {
-	c.applyStoreSpawns(store)
 	storeByAgent := make(map[string][]ParsedUsageEvent)
+	retainedUnidentifiedStore := false
 	for _, event := range store {
 		id := event.AgentID
 		if id == "" && event.ParentToolCallID != "" {
 			id = c.spawns[event.ParentToolCallID]
 		}
-		if id != "" {
-			c.agent(id)
+		if id != "" && c.agents[id] == nil {
+			// Child sessions are derived strictly from the durable transcript so
+			// removing or rebuilding the optional store never changes session
+			// membership or duplicates messages across parent and child.
+			id = ""
+		}
+		if id == "" && event.HasOwnership && (event.AgentID != "" || event.ParentToolCallID != "") {
+			retainedUnidentifiedStore = true
 		}
 		storeByAgent[id] = append(storeByAgent[id], event.ParsedUsageEvent)
 	}
@@ -378,7 +374,10 @@ func (c *copilotConversation) results(
 	for _, id := range c.order {
 		linkCalls(c.agent(id).builder, copilotSubagentSessionID(rawID, id))
 	}
-	root := c.main.result(path, machine, rootID, readCopilotWorkspaceName(path), info, storeByAgent[""], split)
+	retainedUnidentifiedChild := len(c.main.subagentMessageIdx) > 0 ||
+		len(c.main.usageRecords) > c.main.parentUsageRecords ||
+		retainedUnidentifiedStore
+	root := c.main.result(path, machine, rootID, readCopilotWorkspaceName(path), info, storeByAgent[""], split, retainedUnidentifiedChild)
 	root.Session.MalformedLines = malformed
 	results := []ParseResult{root}
 	for _, id := range c.order {
@@ -390,7 +389,7 @@ func (c *copilotConversation) results(
 			agent.builder.endedAt = parseTimestamp(usage[len(usage)-1].OccurredAt)
 		}
 		title := firstNonEmptyJSONLString(agent.title, agent.name, id)
-		result := agent.builder.result(path, machine, copilotSubagentSessionID(rawID, id), title, info, usage, false)
+		result := agent.builder.result(path, machine, copilotSubagentSessionID(rawID, id), title, info, usage, false, false)
 		result.Session.AgentLabel = agent.name
 		result.Session.ParentSessionID = firstNonEmptyJSONLString(parents[id], rootID)
 		result.Session.RelationshipType = RelSubagent

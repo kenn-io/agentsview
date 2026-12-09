@@ -289,6 +289,7 @@ func (c *copilotSourceCache) readUsageHashes(ctx context.Context, tx *sql.Tx, ow
 			finish()
 			current = sessionID
 			h = sha256.New()
+			fmt.Fprintf(h, "ownership:%s\n", ownership)
 		}
 		lastID = id
 		fmt.Fprintf(h, "%d:%q:%d:%d:%d:%d:%d:%q\n", id, model, input, output, read, write, reasoning, timestamp)

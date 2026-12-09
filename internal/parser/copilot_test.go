@@ -1423,10 +1423,11 @@ func TestCopilotSubagentChildReceiptBeforeParentShutdownAndFirstParentReceipt(t 
 		assert.Equal(t, "copilot:mixed-unidentified-receipt", parent.Session.ID)
 		assert.Equal(t, "copilot:mixed-unidentified-receipt:agent:child-a", child.Session.ID)
 
-		require.Len(t, parent.UsageEvents, 3, "expected unidentified child receipt + single cumulative main shutdown + main reported cost")
+		require.Len(t, parent.UsageEvents, 2, "expected unidentified child receipt + single cumulative main shutdown without main-only authoritative cost")
 		assert.Equal(t, "usage-record", parent.UsageEvents[0].Source)
 		assert.Equal(t, 120, parent.UsageEvents[0].InputTokens)
 		assert.Equal(t, 10, parent.UsageEvents[0].OutputTokens)
+		assert.Nil(t, parent.UsageEvents[0].Cost)
 
 		assert.Equal(t, "shutdown", parent.UsageEvents[1].Source)
 		assert.Equal(t, 1000, parent.UsageEvents[1].InputTokens)
@@ -1434,12 +1435,39 @@ func TestCopilotSubagentChildReceiptBeforeParentShutdownAndFirstParentReceipt(t 
 		assert.Equal(t, 200, parent.UsageEvents[1].CacheCreationInputTokens)
 		assert.Equal(t, 60, parent.UsageEvents[1].ReasoningTokens)
 		assert.Equal(t, 50, parent.UsageEvents[1].OutputTokens)
-
-		require.NotNil(t, parent.UsageEvents[2].Cost)
-		assert.Equal(t, int64(8000), parent.UsageEvents[2].Cost.Microdollars)
+		assert.Nil(t, parent.UsageEvents[1].Cost, "main-only reported cost must not override estimates when unidentified child tokens stay on the parent")
+		assert.Empty(t, parent.UsageEvents[1].CostSource)
 		assert.Equal(t, 60, parent.Session.TotalOutputTokens)
+
+		require.NotNil(t, parent.Session.SessionTotal)
+		assert.Equal(t, SubagentScopeIncluded, parent.Session.SessionTotal.SubagentScope)
+		require.NotNil(t, parent.Session.SessionTotal.Cost)
+		assert.Equal(t, int64(11000), parent.Session.SessionTotal.Cost.Microdollars)
 
 		require.Len(t, child.UsageEvents, 1)
 		assert.Equal(t, 40, child.Session.TotalOutputTokens)
+	})
+
+	t.Run("preserves main reported cost when all children are identified", func(t *testing.T) {
+		path := writeCopilotJSONL(t,
+			`{"type":"session.start","timestamp":"2026-11-01T10:00:00Z","data":{"sessionId":"all-identified-cost"}}`,
+			`{"type":"assistant.message","timestamp":"2026-11-01T10:00:01Z","data":{"content":"Main","model":"gpt-5.4","outputTokens":20,"toolRequests":[{"toolCallId":"call-a","name":"task"}]}}`,
+			`{"type":"subagent.started","timestamp":"2026-11-01T10:00:02Z","agentId":"child-a","data":{"toolCallId":"call-a","agentName":"explore","model":"claude-sonnet-4.6"}}`,
+			`{"type":"session.usage_record","timestamp":"2026-11-01T10:00:03Z","agentId":"child-a","data":{"usage":{"model":"claude-sonnet-4.6","inputTokens":300,"outputTokens":40}}}`,
+			`{"type":"session.shutdown","timestamp":"2026-11-01T10:00:04Z","data":{"totalNanoAiu":1000000000,"modelMetrics":{"gpt-5.4":{"usage":{"inputTokens":200,"outputTokens":20}},"claude-sonnet-4.6":{"usage":{"inputTokens":300,"outputTokens":40}}},"agentMetrics":{"main":{"totalNanoAiu":600000000,"modelMetrics":{"gpt-5.4":{"usage":{"inputTokens":200,"outputTokens":20}}}}}}}`,
+		)
+
+		results, err := newCopilotTestProvider(t).parseSessionsWithStore(t.Context(), path, "local", "")
+		require.NoError(t, err)
+		require.Len(t, results, 2)
+
+		parent := results[0]
+		require.Len(t, parent.UsageEvents, 1)
+		require.NotNil(t, parent.UsageEvents[0].Cost)
+		assert.Equal(t, int64(6000), parent.UsageEvents[0].Cost.Microdollars)
+		assert.Equal(t, copilotReportedCostSource, parent.UsageEvents[0].CostSource)
+		require.NotNil(t, parent.Session.SessionTotal)
+		require.NotNil(t, parent.Session.SessionTotal.Cost)
+		assert.Equal(t, int64(10000), parent.Session.SessionTotal.Cost.Microdollars)
 	})
 }

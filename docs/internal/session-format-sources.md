@@ -2123,25 +2123,28 @@ fixtures retain this field; missing identities remain source-local.
   `agentId`; `parent_tool_call_id` is also an optional ownership column. These
   are observed artifacts, not a public persistence schema.
 
-    AgentsView emits one linked child session per agent ID, scoped to the
-    containing session. It separates messages, tools, and usage, links the
+    AgentsView emits one linked child session per transcript `agentId`, scoped to
+    the containing session. It separates messages, tools, and usage, links the
     spawning task call, and keeps subsequent turns under the same child.
-    `data.parentToolCallId` also routes events to a spawn whose agent ID is
-    known from transcript or index ownership; subagent events without any
-    observed agent ID remain on the parent session. Missing lifecycle records do
-    not discard explicitly owned messages or index usage. Stores without
-    ownership columns cannot safely split usage; these sessions use owned
-    transcript receipts instead.
+    `data.parentToolCallId` also routes events to a spawn whose `agentId` is
+    known from the transcript; subagent events without a transcript `agentId`
+    remain on the parent session so removing or rebuilding the optional store
+    never changes session membership or duplicates messages. Missing lifecycle
+    records do not discard explicitly owned transcript messages or matching
+    index usage. Stores without ownership columns cannot safely split usage;
+    these sessions use owned transcript receipts instead.
 
     Shutdown `modelMetrics` and `totalNanoAiu` include children. The observed
     `agentMetrics.main` bucket supplies parent-only shutdown accounting, but
-    other buckets group agent types rather than individual runs. The inclusive
-    total is retained separately with `subagent_scope: included`, never added to
-    the parent's own usage. Child request tokens use catalog estimates;
-    agent-type costs are not prorated between children. Without parent-only
-    shutdown metrics, owned requests and message output remain the additive
-    usage sources. Data version 216 reparses available Copilot sources in place
-    and retains existing parent/source identities and source-missing history.
+    other buckets group agent types rather than individual runs. When the parent
+    retains unidentified child messages or usage, main-only reported cost is
+    omitted so catalog estimates price all retained tokens. The inclusive total
+    is retained separately with `subagent_scope: included`, never added to the
+    parent's own usage. Child request tokens use catalog estimates; agent-type
+    costs are not prorated between children. Without parent-only shutdown
+    metrics, owned requests and message output remain the additive usage
+    sources. Data version 216 reparses available Copilot sources in place and
+    retains existing parent/source identities and source-missing history.
 
 - **Receipt schema:** Reverified 2026-10-31 against the published
   [Copilot CLI 1.0.105 Linux x64 package](https://registry.npmjs.org/@github/copilot-linux-x64/-/copilot-linux-x64-1.0.105.tgz)
