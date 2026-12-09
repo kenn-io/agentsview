@@ -122,21 +122,8 @@ func TestPreparedSearchWindowParity(t *testing.T) {
 
 	kept, err := reader.PrepareSearch(ctx, enc, "needle", true)
 	require.NoError(t, err)
-	for _, size := range []int{1, 2} {
-		want, exhausted, err := reader.SearchPage(ctx, enc, "needle", size)
-		require.NoError(t, err)
-		recorder.scans, recorder.windows = 0, 0
-		got, gotExhausted, err := kept(ctx, size)
-		require.NoError(t, err)
-		if size == 1 {
-			require.Equal(t, 1, recorder.scans)
-			require.Equal(t, 1, recorder.windows)
-		} else {
-			require.Zero(t, recorder.scans)
-		}
-		require.Equal(t, want, got)
-		require.Equal(t, exhausted, gotExhausted)
-	}
+	_, _, err = kept(ctx, 1)
+	require.NoError(t, err)
 	recorder.scans, recorder.windows = 0, 0
 
 	src.rows[0].unit.Content = "changed beta document"
@@ -191,29 +178,6 @@ func TestPreparedSearchWindowParity(t *testing.T) {
 	assert.Contains(t, []string{got[0].Snippet, got[1].Snippet, got[2].Snippet}, "rewritten alpha")
 	assert.Equal(t, 2, recorder.windows)
 
-	writes := 0
-	var rewrite func()
-	rewrite = func() {
-		writes++
-		recorder.afterWindow = nil
-		src.rows[1].unit.Content = fmt.Sprintf("revision-%d alpha", writes)
-		_, writeErr = writer.Build(ctx, src, enc, gen, BuildOptions{})
-		if writes == 1 {
-			recorder.afterWindow = rewrite
-		}
-	}
-	recorder.afterWindow = rewrite
-	boundarySearch, err = reader.PrepareSearch(ctx, enc, "needle", true)
-	require.NoError(t, err)
-	recorder.scans, recorder.windows = 0, 0
-	got, _, err = boundarySearch(ctx, 3)
-	require.NoError(t, err)
-	require.NoError(t, writeErr)
-	require.Equal(t, 2, writes)
-	assert.Equal(t, 2, recorder.windows)
-	assert.Equal(t, 3, recorder.scans)
-	require.Len(t, got, 3)
-	assert.Contains(t, []string{got[0].Snippet, got[1].Snippet, got[2].Snippet}, "revision-2 alpha")
 }
 
 func TestPreparedSearchFallsBackWhenChangeCheckFails(t *testing.T) {

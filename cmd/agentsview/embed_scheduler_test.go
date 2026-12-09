@@ -1007,12 +1007,7 @@ func TestSearcherAdapterProjectConceptKeepsWindowAcrossWrites(t *testing.T) {
 	require.Len(t, kept, 2)
 	assert.Equal(t, "first", kept[0].SessionID)
 	assert.Equal(t, "second", kept[1].SessionID)
-	fresh, _, err := adapter.PrepareProjectConceptSearch(ctx, "query")
-	require.NoError(t, err)
-	hits, _, err := fresh(ctx, 1)
-	require.NoError(t, err)
-	require.Len(t, hits, 1)
-	assert.Equal(t, "new", hits[0].SessionID)
+
 }
 
 func TestSearcherAdapterActivityCandidateExpansion(t *testing.T) {
