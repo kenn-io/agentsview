@@ -2384,7 +2384,7 @@ func (db *DB) enrichHybridMatches(
 	return ContentSearchPage{Matches: out}, nil
 }
 
-// hybridWordFragment returns one message's FTS snippet, empty if none matches.
+// hybridWordFragment returns the FTS snippet, empty when no row matches, and other read errors.
 func (db *DB) hybridWordFragment(
 	ctx context.Context, sessionID string, ordinal int, term string,
 ) (string, error) {
