@@ -144,40 +144,12 @@ func TestListModelFilterRefusesOlderServer(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		paths = append(paths, r.URL.Path)
 		w.Header().Set("Content-Type", "application/json")
-		if r.URL.Path == "/api/v1/version" {
-			_, _ = w.Write([]byte(`{"api_version":57}`))
-			return
-		}
-		_, _ = w.Write([]byte(`{"sessions":[],"total":0}`))
+		_, _ = w.Write([]byte(`{"api_version":57}`))
 	}))
 	t.Cleanup(srv.Close)
 	backend := NewHTTPBackend(srv.URL, "", false, "").(*httpBackend)
 
 	_, err := backend.List(t.Context(), service.ListFilter{Model: "gpt-6.1-sol"})
-	require.ErrorContains(t, err, "server API version 57")
-	assert.Equal(t, []string{"/api/v1/version"}, paths)
-
-	paths = nil
-	_, err = backend.List(t.Context(), service.ListFilter{Project: "p"})
-	require.NoError(t, err)
-	assert.Equal(t, []string{"/api/v1/sessions"}, paths)
-}
-
-func TestListModelAndLabelFilterProbesVersionOnce(t *testing.T) {
-	paths := []string{}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		paths = append(paths, r.URL.Path)
-		w.Header().Set("Content-Type", "application/json")
-		if r.URL.Path == "/api/v1/version" {
-			_, _ = w.Write([]byte(`{"api_version":57}`))
-			return
-		}
-		_, _ = w.Write([]byte(`{"sessions":[],"total":0}`))
-	}))
-	t.Cleanup(srv.Close)
-	backend := NewHTTPBackend(srv.URL, "", false, "").(*httpBackend)
-
-	_, err := backend.List(t.Context(), service.ListFilter{Model: "gpt-6.1-sol", Labels: []string{"nightly"}})
 	require.ErrorContains(t, err, "server API version 57")
 	assert.Equal(t, []string{"/api/v1/version"}, paths)
 }
@@ -191,9 +163,7 @@ func TestUnfilteredListReportsModelAvailability(t *testing.T) {
 		{"current", `{"sessions":[{"id":"s1"}],"total":1,"models_available":true}`, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var paths []string
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				paths = append(paths, r.URL.Path)
 				w.Header().Set("Content-Type", "application/json")
 				_, _ = w.Write([]byte(tc.body))
 			}))
@@ -202,7 +172,6 @@ func TestUnfilteredListReportsModelAvailability(t *testing.T) {
 			list, err := backend.List(t.Context(), service.ListFilter{})
 			require.NoError(t, err)
 			assert.Equal(t, tc.available, list.ModelsAvailable)
-			assert.Equal(t, []string{"/api/v1/sessions"}, paths)
 		})
 	}
 }

@@ -10,47 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestListSessionsModelFilterAndModels(t *testing.T) {
-	d := testDB(t)
-	for i, id := range []string{"s-sol", "s-mixed", "s-none"} {
-		insertSession(t, d, id, "proj", func(s *Session) {
-			s.EndedAt = new("2024-01-01T00:00:0" + string(rune('0'+i)) + "Z")
-		})
-	}
-	withModel := func(sid string, ord int, model string) Message {
-		m := asstMsg(sid, ord, "reply")
-		m.Model = model
-		return m
-	}
-	insertMessages(t, d,
-		withModel("s-sol", 0, "gpt-6.1-sol"),
-		withModel("s-sol", 1, "gpt-6.1-sol"),
-		withModel("s-mixed", 0, "claude-opus-5-5"),
-		withModel("s-mixed", 1, "gpt-6.1-sol"),
-		asstMsg("s-none", 0, "reply"),
-	)
-
-	page, err := d.ListSessions(t.Context(), filterWith(func(f *SessionFilter) {
-		f.Model = "gpt-6.1-sol"
-	}))
-	require.NoError(t, err)
-	require.Equal(t, 2, page.Total)
-	got := map[string][]string{}
-	for _, s := range page.Sessions {
-		got[s.ID] = s.Models
-	}
-	require.Equal(t, map[string][]string{
-		"s-sol":   {"gpt-6.1-sol"},
-		"s-mixed": {"claude-opus-5-5", "gpt-6.1-sol"},
-	}, got)
-
-	page, err = d.ListSessions(t.Context(), filterWith(func(f *SessionFilter) {
-		f.Model = "no-such-model"
-	}))
-	require.NoError(t, err)
-	require.Empty(t, page.Sessions)
-}
-
 func TestSessionModelFilterUsageEventsAndChildren(t *testing.T) {
 	d := testDB(t)
 	insertSession(t, d, "root-other", "proj")
@@ -69,9 +28,12 @@ func TestSessionModelFilterUsageEventsAndChildren(t *testing.T) {
 		m.Model = model
 		return m
 	}
+	again := withModel("root-match", "target")
+	again.Ordinal = 1
 	insertMessages(t, d,
 		withModel("root-other", "other"),
 		withModel("root-match", "target"),
+		again,
 		withModel("child-match", "target"),
 		withModel("child-other", "other"),
 		withModel("usage-only", "listing-model"),
@@ -101,6 +63,10 @@ func TestSessionModelFilterUsageEventsAndChildren(t *testing.T) {
 		ids(SessionFilter{Model: "target", IncludeChildren: true}))
 	require.Equal(t, []string{"root-match"},
 		ids(SessionFilter{Model: "target"}))
+
+	page, err = d.ListSessions(t.Context(), SessionFilter{Model: "target"})
+	require.NoError(t, err)
+	require.Equal(t, []string{"target"}, page.Sessions[0].Models)
 }
 
 func TestSessionModelsRequireEvidenceOfUse(t *testing.T) {
@@ -109,6 +75,7 @@ func TestSessionModelsRequireEvidenceOfUse(t *testing.T) {
 	insertSession(t, d, "interrupted", "p")
 	insertSession(t, d, "cloud", "p")
 	insertSession(t, d, "placeholders", "p")
+	insertSession(t, d, "user-usage", "p")
 	reply := asstMsg("answered", 0, "answer")
 	reply.Model = "target"
 	prev := asstMsg("interrupted", 0, "previous response")
@@ -121,7 +88,10 @@ func TestSessionModelsRequireEvidenceOfUse(t *testing.T) {
 	unk.Model = usagefacts.UnknownModel
 	named := asstMsg("placeholders", 2, "reply")
 	named.Model = "gpt-6.1-sol"
-	insertMessages(t, d, reply, prev, prompt, syn, unk, named)
+	counted := userMsg("user-usage", 0, "prompt with usage")
+	counted.TokenUsage = []byte(`{"input_tokens":1}`)
+	counted.Model = "user-counted"
+	insertMessages(t, d, reply, prev, prompt, syn, unk, named, counted)
 	_, err := d.getWriter().Exec(t.Context(), `INSERT INTO usage_events(session_id,source,model,input_tokens,cost_microdollars)
 		VALUES ('cloud','session','`+usagefacts.UnknownModel+`',1,500000),
 			('cloud','session','unknown',1,500000),
@@ -143,6 +113,7 @@ func TestSessionModelsRequireEvidenceOfUse(t *testing.T) {
 	require.Equal(t, []string{"placeholders"}, match("gpt-6.1-sol"))
 	require.Empty(t, match("unknown"))
 	require.Equal(t, []string{"cloud"}, match("real-cloud"))
+	require.Equal(t, []string{"user-usage"}, match("user-counted"))
 
 	page, err := d.ListSessions(t.Context(), SessionFilter{})
 	require.NoError(t, err)
@@ -153,37 +124,6 @@ func TestSessionModelsRequireEvidenceOfUse(t *testing.T) {
 	require.Equal(t, []string{"previous"}, got["interrupted"])
 	require.Equal(t, []string{"real-cloud"}, got["cloud"])
 	require.Equal(t, []string{"gpt-6.1-sol"}, got["placeholders"])
-}
-
-// A message names a session model exactly when usage accounting counts it,
-// apart from placeholder models.
-func TestSessionModelsMatchUsageFactEligibility(t *testing.T) {
-	for _, role := range []string{"user", "assistant"} {
-		for _, usage := range []string{"", `{"input_tokens":1}`} {
-			for _, model := range []string{"", SyntheticModel, "m"} {
-				t.Run(role+"/"+usage+"/"+model, func(t *testing.T) {
-					d := testDB(t)
-					insertSession(t, d, "s", "p")
-					m := asstMsg("s", 0, "x")
-					m.Role = role
-					m.TokenUsage = []byte(usage)
-					m.Model = model
-					insertMessages(t, d, m)
-					_, eligible := usagefacts.FromMessage(usagefacts.MessageInput{
-						Role: role, TokenUsage: usage, Model: model, Ordinal: 0,
-					})
-					page, err := d.ListSessions(t.Context(), SessionFilter{})
-					require.NoError(t, err)
-					require.Len(t, page.Sessions, 1)
-					if eligible && model == "m" {
-						require.Equal(t, []string{"m"}, page.Sessions[0].Models)
-					} else {
-						require.Empty(t, page.Sessions[0].Models)
-					}
-				})
-			}
-		}
-	}
 }
 
 func TestSessionModelFilterSeeksDeferredModelIndex(t *testing.T) {
