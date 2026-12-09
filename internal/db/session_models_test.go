@@ -150,3 +150,29 @@ func TestSessionModelFilterSeeksDeferredModelIndex(t *testing.T) {
 	plan := strings.Join(explainQueryPlanDetails(t, rows), "\n")
 	require.Contains(t, plan, "SEARCH m USING INDEX idx_messages_model_session (model=? AND session_id=?)", plan)
 }
+
+func TestSessionModelFilterSelectsSessionsByDateActivity(t *testing.T) {
+	d := testDB(t)
+	insertSession(t, d, "spans-range", "proj", func(s *Session) {
+		s.StartedAt = new("2026-01-01T09:00:00Z")
+		s.EndedAt = new("2026-01-10T09:00:00Z")
+	})
+	insertSession(t, d, "ended-before", "proj", func(s *Session) {
+		s.StartedAt = new("2026-01-01T09:00:00Z")
+		s.EndedAt = new("2026-01-02T09:00:00Z")
+	})
+	for _, sid := range []string{"spans-range", "ended-before"} {
+		m := asstMsgAt(sid, 0, "reply", "2026-01-01T09:30:00Z")
+		m.Model = "target"
+		insertMessages(t, d, m)
+	}
+
+	page, err := d.ListSessions(t.Context(), SessionFilter{
+		Model:    "target",
+		DateFrom: "2026-01-05",
+		DateTo:   "2026-01-08",
+	})
+	require.NoError(t, err)
+	require.Len(t, page.Sessions, 1)
+	require.Equal(t, "spans-range", page.Sessions[0].ID)
+}
