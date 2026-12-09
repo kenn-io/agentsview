@@ -268,9 +268,9 @@ func claudeMessagePointWindowsScript(
 	if skipPermissions {
 		b.WriteString(" --dangerously-skip-permissions")
 	}
-	b.WriteString("; Remove-Item -LiteralPath ")
+	b.WriteString("; if ($LASTEXITCODE -eq 0) { Remove-Item -LiteralPath ")
 	b.WriteString(shellquote.PowerShell(promptPath))
-	b.WriteString(" -Force -ErrorAction SilentlyContinue")
+	b.WriteString(" -Force -ErrorAction SilentlyContinue }")
 	return b.String()
 }
 
@@ -761,10 +761,12 @@ func detectTerminalWindows(
 	if err != nil {
 		return "", nil, "", errors.New("powershell.exe not found")
 	}
-	// Enter the folder after the user's profile has run, which may change it.
+	// Enter the folder after the user's profile has run, which may change
+	// it, and stop if it can't be entered.
 	if cwd != "" {
-		script = "Set-Location -LiteralPath " + shellquote.PowerShell(cwd) +
-			"; " + script
+		script = "$ErrorActionPreference = 'Stop'; " +
+			"Set-Location -LiteralPath " + shellquote.PowerShell(cwd) +
+			"; $ErrorActionPreference = 'Continue'; " + script
 	}
 	return cmdExe, []string{
 		"/c", "start", "", ps, "-NoLogo", "-NoExit",

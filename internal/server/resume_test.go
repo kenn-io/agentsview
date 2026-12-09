@@ -182,6 +182,7 @@ func TestClaudeMessagePointResponseCommandUsesPowerShellOnWindows(
 	assert.True(t, strings.HasPrefix(script,
 		"$OutputEncoding = [System.Text.UTF8Encoding]::new($false); "+
 			"$ErrorActionPreference = 'Stop'; "))
+	assert.Contains(t, script, "; if ($LASTEXITCODE -eq 0) { Remove-Item")
 	assert.Less(t, strings.Index(script, "& 'claude'"),
 		strings.Index(script, "Remove-Item"))
 	assert.NotContains(t, script, "finally")
@@ -1188,7 +1189,9 @@ func TestDetectTerminalWindows(t *testing.T) {
 		"-NoExit", "-EncodedCommand",
 	}, args[:7])
 	assert.Equal(t,
-		"Set-Location -LiteralPath 'C:\\work\\O''Brien'; claude --resume 'abc'",
+		"$ErrorActionPreference = 'Stop'; "+
+			"Set-Location -LiteralPath 'C:\\work\\O''Brien'; "+
+			"$ErrorActionPreference = 'Continue'; claude --resume 'abc'",
 		decodePowerShellEncodedCommandForTest(t, args[7]))
 
 	_, args, _, err = detectTerminalWindows("x", "")
