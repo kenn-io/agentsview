@@ -2231,8 +2231,8 @@ agentsview export sessions [flags]
 | `--cursor`            |         | Opaque cursor from a previous response                    |
 | `--all`               | `false` | Export every eligible page as one output stream (schema 7 only) |
 | `--wait`              | `false` | Wait for project identification                           |
-| `--start-folders`     | `false` | Include known local starting folders                      |
-| `--include-locality`  | `false` | Include each session's locality                          |
+| `--start-folders`     | `false` | Deprecated: add `start_folder` to `--fields`              |
+| `--include-locality`  | `false` | Deprecated: add `locality` to `--fields`                  |
 | `--fields`            |         | Comma-separated session fields to write; default is all   |
 | `--project`           |         | Filter by exact project name                              |
 | `--exclude-project`   |         | Exclude sessions from the given project                   |
