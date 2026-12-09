@@ -278,74 +278,79 @@ func (d *daemonRawSync) runActive(
 		op string,
 		fn func(context.Context) (rawwatch.WorkReport, error),
 	) error {
-		var report rawwatch.WorkReport
 		var stepErr error
 		ran := d.withWork(func() {
+			statusMu.Lock()
+			defer statusMu.Unlock()
+
+			if ctx.Err() != nil {
+				stepErr = ctx.Err()
+				return
+			}
+			var report rawwatch.WorkReport
 			report, stepErr = fn(ctx)
+			if ctx.Err() != nil {
+				stepErr = ctx.Err()
+				return
+			}
+
+			isDrain := op == "upload retry"
+			prevUploadErr := uploadErr
+			for _, provider := range report.CompletedProviders {
+				delete(failedAuditProviders, provider)
+			}
+			if len(failedAuditProviders) == 0 && len(report.CompletedProviders) > 0 {
+				captureErr = ""
+			}
+			if stepErr != nil {
+				reason := rawwatch.ClassifyError(stepErr)
+				if reason == "" {
+					reason = op + " failed"
+				}
+				isCaptureFailure := !isDrain &&
+					(report.FailedProvider != "" || errors.Is(stepErr, rawwatch.ErrFullSyncIncomplete))
+				if isCaptureFailure {
+					captureErr = reason
+					if report.FailedProvider != "" {
+						failedAuditProviders[report.FailedProvider] = struct{}{}
+					} else {
+						for _, provider := range rt.providers {
+							if provider.Capabilities().RawCapture.Support == parser.CapabilitySupported {
+								failedAuditProviders[provider.Definition().Type] = struct{}{}
+							}
+						}
+						for _, provider := range report.CompletedProviders {
+							delete(failedAuditProviders, provider)
+						}
+					}
+				} else {
+					uploadErr = reason
+				}
+				d.board.RecordError(reason)
+			}
+			if cs, err := rt.store.ClientSummary(ctx); err == nil {
+				d.board.UpdateCheckpoint(cs)
+				if stepErr == nil {
+					retryablePending := max(cs.PendingGenerations-cs.PermanentFailures, 0)
+					acceptedAdvanced := cs.LastAcceptedAt != nil &&
+						(lastAccepted == nil || cs.LastAcceptedAt.After(*lastAccepted))
+					if retryablePending == 0 || acceptedAdvanced {
+						uploadErr = ""
+					}
+					switch {
+					case captureErr == "" && uploadErr == "":
+						d.board.ClearError()
+					case prevUploadErr != "" && uploadErr == "" && captureErr != "":
+						d.board.RecordError(captureErr)
+					}
+				}
+				if cs.LastAcceptedAt != nil {
+					lastAccepted = cs.LastAcceptedAt
+				}
+			}
 		})
 		if !ran {
 			return ctx.Err()
-		}
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-
-		statusMu.Lock()
-		defer statusMu.Unlock()
-
-		isDrain := op == "upload retry"
-		prevUploadErr := uploadErr
-		for _, provider := range report.CompletedProviders {
-			delete(failedAuditProviders, provider)
-		}
-		if len(failedAuditProviders) == 0 && len(report.CompletedProviders) > 0 {
-			captureErr = ""
-		}
-		if stepErr != nil {
-			reason := rawwatch.ClassifyError(stepErr)
-			if reason == "" {
-				reason = op + " failed"
-			}
-			isCaptureFailure := !isDrain &&
-				(report.FailedProvider != "" || errors.Is(stepErr, rawwatch.ErrFullSyncIncomplete))
-			if isCaptureFailure {
-				captureErr = reason
-				if report.FailedProvider != "" {
-					failedAuditProviders[report.FailedProvider] = struct{}{}
-				} else {
-					for _, provider := range rt.providers {
-						if provider.Capabilities().RawCapture.Support == parser.CapabilitySupported {
-							failedAuditProviders[provider.Definition().Type] = struct{}{}
-						}
-					}
-					for _, provider := range report.CompletedProviders {
-						delete(failedAuditProviders, provider)
-					}
-				}
-			} else {
-				uploadErr = reason
-			}
-			d.board.RecordError(reason)
-		}
-		if cs, err := rt.store.ClientSummary(ctx); err == nil {
-			d.board.UpdateCheckpoint(cs)
-			if stepErr == nil {
-				retryablePending := max(cs.PendingGenerations-cs.PermanentFailures, 0)
-				acceptedAdvanced := cs.LastAcceptedAt != nil &&
-					(lastAccepted == nil || cs.LastAcceptedAt.After(*lastAccepted))
-				if retryablePending == 0 || acceptedAdvanced {
-					uploadErr = ""
-				}
-				switch {
-				case captureErr == "" && uploadErr == "":
-					d.board.ClearError()
-				case prevUploadErr != "" && uploadErr == "" && captureErr != "":
-					d.board.RecordError(captureErr)
-				}
-			}
-			if cs.LastAcceptedAt != nil {
-				lastAccepted = cs.LastAcceptedAt
-			}
 		}
 		return stepErr
 	}

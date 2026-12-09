@@ -614,9 +614,9 @@ func TestDaemonRawSyncWatcherCaptureErrorPersistsAcrossUnrelatedHealthyBatch(t *
 	board := rawwatch.NewStatusBoard(true)
 	runner := newDaemonRawSync(cfg, board, daemonRawSyncOptions{
 		Debounce:      50 * time.Millisecond,
-		AuditInterval: 300 * time.Millisecond,
-		RetryInterval: 200 * time.Millisecond,
-		AuditLimit:    1,
+		AuditInterval: time.Hour,
+		RetryInterval: 100 * time.Millisecond,
+		AuditLimit:    16,
 	})
 	runner.Start(t.Context())
 	t.Cleanup(runner.Stop)
@@ -626,9 +626,13 @@ func TestDaemonRawSyncWatcherCaptureErrorPersistsAcrossUnrelatedHealthyBatch(t *
 	case <-time.After(10 * time.Second):
 		require.FailNowf(t, "initial healthy transcript did not upload", "status=%+v", board.Snapshot())
 	}
+	require.Eventually(t, func() bool {
+		snap := board.Snapshot()
+		return snap.State == rawwatch.StateRunning && snap.LastError == "" && snap.PendingGenerations == 0
+	}, 10*time.Second, 20*time.Millisecond)
 
-	// Create an unreadable transcript after startup so the watcher batch hits
-	// the capture error first.
+	// Create an unreadable transcript after startup while periodic audits are
+	// paused so only watcher dispatch can surface the capture error.
 	unreadable := filepath.Join(projDir, "02-unreadable.jsonl")
 	require.NoError(t, os.WriteFile(
 		unreadable,
@@ -642,8 +646,9 @@ func TestDaemonRawSyncWatcherCaptureErrorPersistsAcrossUnrelatedHealthyBatch(t *
 		return snap.State == rawwatch.StateError && snap.LastError == "permission denied"
 	}, 10*time.Second, 20*time.Millisecond)
 
-	// Appending to the unrelated healthy transcript triggers a successful
-	// watcher batch and upload; it must NOT clear the capture error.
+	// Appending to the unrelated healthy transcript uploads generation 2 via
+	// the watcher/drain path with no periodic audit running; it must NOT clear
+	// the capture error.
 	f, err := os.OpenFile(healthy, os.O_APPEND|os.O_WRONLY, 0o600)
 	require.NoError(t, err)
 	_, err = f.WriteString(`{"type":"user","uuid":"u3","timestamp":"2026-12-06T10:00:02Z","message":{"role":"user","content":"unrelated update"}}` + "\n")
@@ -651,7 +656,12 @@ func TestDaemonRawSyncWatcherCaptureErrorPersistsAcrossUnrelatedHealthyBatch(t *
 	require.NoError(t, f.Close())
 
 	select {
-	case <-hub.committed:
+	case manifest := <-hub.committed:
+		assert.Contains(t, manifest.SourceKey, "01-ok.jsonl")
+		hub.mu.Lock()
+		gen := hub.genBySource[manifest.SourceKey]
+		hub.mu.Unlock()
+		assert.Equal(t, int64(2), gen)
 	case <-time.After(10 * time.Second):
 		require.FailNowf(t, "unrelated healthy update did not upload", "status=%+v", board.Snapshot())
 	}
@@ -663,19 +673,6 @@ func TestDaemonRawSyncWatcherCaptureErrorPersistsAcrossUnrelatedHealthyBatch(t *
 		snap := board.Snapshot()
 		return snap.State == rawwatch.StateRunning || snap.LastError != "permission denied"
 	}, 400*time.Millisecond, 20*time.Millisecond)
-
-	// Restore permissions; once a full bounded audit finishes cleanly, the
-	// blocked file uploads and the error clears.
-	require.NoError(t, os.Chmod(unreadable, 0o600))
-	select {
-	case <-hub.committed:
-	case <-time.After(15 * time.Second):
-		require.FailNowf(t, "unblocked transcript did not upload", "status=%+v", board.Snapshot())
-	}
-	require.Eventually(t, func() bool {
-		snap := board.Snapshot()
-		return snap.State == rawwatch.StateRunning && snap.LastError == ""
-	}, 10*time.Second, 20*time.Millisecond)
 }
 
 func TestDaemonHostedRawCaptureEndToEndAndCleanShutdown(t *testing.T) {

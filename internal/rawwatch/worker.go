@@ -104,6 +104,13 @@ func (w *Worker) HandleBatchReport(
 		return report, w.drainLocked(ctx)
 	}
 	var report WorkReport
+	failProvider := func(providerType parser.AgentType, err error) (WorkReport, error) {
+		if w.auditor != nil {
+			w.auditor.stopDiscoveryScan(providerType)
+		}
+		report.FailedProvider = providerType
+		return report, err
+	}
 	for _, provider := range w.providers {
 		if provider.Capabilities().RawCapture.Support != parser.CapabilitySupported {
 			continue
@@ -111,8 +118,7 @@ func (w *Worker) HandleBatchReport(
 		providerType := provider.Definition().Type
 		plan, err := provider.WatchPlan(ctx)
 		if err != nil {
-			report.FailedProvider = providerType
-			return report, err
+			return failProvider(providerType, err)
 		}
 		needsAudit := false
 		seen := make(map[string]struct{})
@@ -125,8 +131,7 @@ func (w *Worker) HandleBatchReport(
 					needsAudit = true
 					break
 				} else if err != nil {
-					report.FailedProvider = providerType
-					return report, fmt.Errorf("rawwatch: inspect changed source: %w", err)
+					return failProvider(providerType, fmt.Errorf("rawwatch: inspect changed source: %w", err))
 				}
 				sources, err := parser.RawCaptureSourcesForChangedPath(
 					ctx, provider, parser.ChangedPathRequest{
@@ -134,8 +139,7 @@ func (w *Worker) HandleBatchReport(
 					},
 				)
 				if err != nil {
-					report.FailedProvider = providerType
-					return report, err
+					return failProvider(providerType, err)
 				}
 				if len(sources) == 0 {
 					needsAudit = true
@@ -152,8 +156,7 @@ func (w *Worker) HandleBatchReport(
 							needsAudit = true
 							continue
 						}
-						report.FailedProvider = providerType
-						return report, fmt.Errorf("rawwatch: capture changed source: %w", err)
+						return failProvider(providerType, fmt.Errorf("rawwatch: capture changed source: %w", err))
 					}
 				}
 			}
@@ -161,8 +164,7 @@ func (w *Worker) HandleBatchReport(
 		if needsAudit {
 			result, err := w.auditor.AuditProvider(ctx, provider)
 			if err != nil {
-				report.FailedProvider = providerType
-				return report, err
+				return failProvider(providerType, err)
 			}
 			if result.PassFinished && result.Complete {
 				report.CompletedProviders = append(report.CompletedProviders, providerType)

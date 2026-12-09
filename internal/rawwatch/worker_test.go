@@ -648,3 +648,83 @@ func TestWorkerAuditAllReportTracksBoundedCompletionAndFailure(t *testing.T) {
 	}
 	assert.True(t, completed, "provider should report completion after a full clean pass")
 }
+
+func TestWorkerHandleBatchFailureResetsPausedDiscoveryScan(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("chmod 0000 does not block owner reads on Windows")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses file permission restrictions")
+	}
+
+	base := t.TempDir()
+	store, err := rawcheckpoint.OpenWithOptions(
+		t.Context(), filepath.Join(base, "checkpoint.db"),
+		rawcheckpoint.Options{
+			SpoolDir: filepath.Join(base, "spool"), MaxOutboxBytes: 1 << 20,
+		},
+	)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+
+	root := t.TempDir()
+	first := filepath.Join(root, "01-first.jsonl")
+	for _, path := range []string{
+		first,
+		filepath.Join(root, "02-mid.jsonl"),
+		filepath.Join(root, "03-last.jsonl"),
+	} {
+		require.NoError(t, os.WriteFile(path, []byte("ok\n"), 0o600))
+	}
+
+	provider := newAuditProvider(root)
+	capturer := rawcapture.New(store)
+	auditor := NewAuditor(store, capturer, 1)
+	worker := NewWorker([]parser.Provider{provider}, capturer, auditor, nil)
+
+	// Advance the bounded scan until 01-first.jsonl has been visited while the
+	// scan remains paused before finishing.
+	configured, err := store.ResolveConfiguredRoot(t.Context(), parser.AgentClaude, root)
+	require.NoError(t, err)
+	var visitedFirst bool
+	for range 20 {
+		report, err := worker.AuditAllReport(t.Context())
+		require.NoError(t, err)
+		require.Empty(t, report.CompletedProviders)
+		_, ok, err := store.CaptureBase(t.Context(), rawcheckpoint.SourceIdentity{
+			Provider: parser.AgentClaude, ConfiguredRootID: configured.ID,
+			SourceKey: "01-first.jsonl",
+		})
+		require.NoError(t, err)
+		if ok {
+			visitedFirst = true
+			break
+		}
+	}
+	require.True(t, visitedFirst, "bounded scan should visit 01-first.jsonl before finishing")
+
+	// Make the already-visited file unreadable and fail a direct watcher batch
+	// on it; the paused discovery scan must be discarded so subsequent audits
+	// cannot finish cleanly without revisiting 01-first.jsonl.
+	require.NoError(t, os.Chmod(first, 0o000))
+	t.Cleanup(func() { _ = os.Chmod(first, 0o600) })
+
+	batchReport, err := worker.HandleBatchReport(t.Context(), syncpkg.WatchBatch{
+		Paths: []string{first},
+	})
+	require.Error(t, err)
+	assert.Equal(t, parser.AgentClaude, batchReport.FailedProvider)
+
+	var auditErr error
+	for range 20 {
+		report, err := worker.AuditAllReport(t.Context())
+		if err != nil {
+			auditErr = err
+			assert.Equal(t, parser.AgentClaude, report.FailedProvider)
+			assert.Empty(t, report.CompletedProviders)
+			break
+		}
+		assert.Empty(t, report.CompletedProviders, "restarted scan must not complete while 01-first.jsonl is unreadable")
+	}
+	require.Error(t, auditErr, "restarted bounded audit must revisit and fail on 01-first.jsonl")
+}
