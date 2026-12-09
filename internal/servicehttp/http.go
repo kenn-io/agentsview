@@ -370,14 +370,14 @@ func (b *httpBackend) requireRawLookup(ctx context.Context) error {
 func (b *httpBackend) List(
 	ctx context.Context, f service.ListFilter,
 ) (*service.SessionList, error) {
-	if len(f.Labels) > 0 || f.PR != "" {
-		if err := b.requireAPIVersion(ctx, service.SessionAnnotationsAPIVersion, "session labels, parent links, or their filters"); err != nil {
-			return nil, err
-		}
-	}
 	// An older server would ignore the model filter and return every session.
+	// The model API also includes annotations, so a combined filter probes once.
 	if f.Model != "" {
 		if err := b.requireAPIVersion(ctx, service.SessionModelFilterAPIVersion, "the session model filter"); err != nil {
+			return nil, err
+		}
+	} else if len(f.Labels) > 0 || f.PR != "" {
+		if err := b.requireAPIVersion(ctx, service.SessionAnnotationsAPIVersion, "session labels, parent links, or their filters"); err != nil {
 			return nil, err
 		}
 	}
