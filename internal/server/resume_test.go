@@ -16,7 +16,6 @@ import (
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
-	"go.kenn.io/agentsview/internal/shellquote"
 )
 
 func canonicalTestDir(path string) string {
@@ -180,6 +179,12 @@ func TestClaudeMessagePointResponseCommandUsesPowerShellOnWindows(
 			"-Force -ErrorAction SilentlyContinue")
 	assert.NotContains(t, script, " < ")
 	assert.NotContains(t, script, "rm -f --")
+	assert.True(t, strings.HasPrefix(script,
+		"$OutputEncoding = [System.Text.UTF8Encoding]::new($false); "+
+			"$ErrorActionPreference = 'Stop'; "))
+	assert.Less(t, strings.Index(script, "& 'claude'"),
+		strings.Index(script, "Remove-Item"))
+	assert.NotContains(t, script, "finally")
 }
 
 func decodePowerShellEncodedCommandForTest(
@@ -1184,32 +1189,25 @@ func TestDetectTerminalWindows(t *testing.T) {
 		"Set-Location -LiteralPath 'C:\\work\\O''Brien'; claude --resume 'abc'",
 		decodePowerShellEncodedCommandForTest(t, args[7]))
 
-	t.Setenv("PATH", t.TempDir())
+	_, args, _, err = detectTerminalWindows("x", "")
+	require.NoError(t, err)
+	assert.Equal(t, "x", decodePowerShellEncodedCommandForTest(t, args[7]))
+
+	require.NoError(t, os.Remove(psPath))
 	_, _, _, err = detectTerminalWindows("x", "")
-	assert.Error(t, err)
+	assert.EqualError(t, err, "powershell.exe not found")
+
+	require.NoError(t, os.Remove(path))
+	_, _, _, err = detectTerminalWindows("x", "")
+	assert.EqualError(t, err, "cmd.exe not found")
 }
 
-func TestWindowsResumeCommandUsesPowerShellQuoting(t *testing.T) {
-	path := `C:\Users\O'Brien\session.jsonl`
-	cmd := resumeCommandQuoted(
-		"pi", "pi --session %s", path, "", shellquote.PowerShell,
-	)
-	assert.Equal(t, `pi --session 'C:\Users\O''Brien\session.jsonl'`, cmd)
-	assert.NotContains(t, cmd, `'"'"'`)
-	assert.Equal(t, "claude --resume 'abc' --model 'm'",
-		resumeCommandQuoted("claude", "claude --resume %s", "abc", "m", shellquote.PowerShell))
-}
-
-func TestClaudeMessagePointWindowsScript(t *testing.T) {
-	got := claudeMessagePointWindowsScript(`C:\tmp\O'Brien\p.txt`, true, `C:\work`)
-	assert.True(t, strings.HasPrefix(got,
-		"$OutputEncoding = [System.Text.UTF8Encoding]::new($false); "))
-	assert.NotContains(t, got, " < ")
-	assert.Contains(t, got, `'C:\tmp\O''Brien\p.txt'`)
-	assert.Contains(t, got, "--dangerously-skip-permissions")
-	assert.Contains(t, got, "$ErrorActionPreference = 'Stop'; ")
-	assert.NotContains(t, got, "finally")
-	assert.True(t, strings.HasSuffix(got, "-ErrorAction SilentlyContinue"))
+func TestResumeCommandQuotedAppliesQuote(t *testing.T) {
+	quote := func(v string) string { return "<" + v + ">" }
+	assert.Equal(t, "pi --session <abc>",
+		resumeCommandQuoted("pi", "pi --session %s", "abc", "", quote))
+	assert.Equal(t, "claude --resume <abc> --model <m>",
+		resumeCommandQuoted("claude", "claude --resume %s", "abc", "m", quote))
 }
 
 func TestWindowsDefaultTerminal(t *testing.T) {
@@ -1217,5 +1215,7 @@ func TestWindowsDefaultTerminal(t *testing.T) {
 	custom := config.TerminalConfig{Mode: "custom", CustomBin: "x"}
 	assert.True(t, windowsDefaultTerminal("windows", auto))
 	assert.False(t, windowsDefaultTerminal("windows", custom))
+	assert.True(t, windowsDefaultTerminal("windows",
+		config.TerminalConfig{Mode: "custom"}))
 	assert.False(t, windowsDefaultTerminal("linux", auto))
 }
