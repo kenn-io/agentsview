@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -800,67 +801,88 @@ func waitExportProgress(t *testing.T, progress <-chan struct{}, done <-chan erro
 	}
 }
 
+func stubRuntimeProbeClientForTestServer(t *testing.T, ts *httptest.Server) {
+	t.Helper()
+	transport, ok := ts.Client().Transport.(*http.Transport)
+	require.True(t, ok, "expected *http.Transport from httptest.NewTestServer")
+	previous := runtimeProbeHTTPClient
+	runtimeProbeHTTPClient = func(_ daemon.Endpoint, opts daemon.HTTPClientOptions) *http.Client {
+		cloned := transport.Clone()
+		cloned.DisableKeepAlives = opts.DisableKeepAlives
+		return &http.Client{
+			Timeout:   opts.Timeout,
+			Transport: cloned,
+		}
+	}
+	t.Cleanup(func() { runtimeProbeHTTPClient = previous })
+}
+
 func TestExportWaitDuringDaemonChanges(t *testing.T) {
 	for _, mode := range []string{"daemon stops", "daemon stops during retry", "temporary ping failures", "single ping"} {
 		t.Run(mode, func(t *testing.T) {
-			path := pendingExportArchive(t, false)
-			if mode == "daemon stops during retry" {
-				raw, err := sql.Open("sqlite3", path)
-				require.NoError(t, err)
-				_, err = raw.ExecContext(t.Context(), `INSERT INTO background_migrations (name, state, last_error, updated_at) VALUES (?, 'failed', 'disk error', strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 hour'))`, db.ProjectIdentityBackfillName)
-				require.NoError(t, err)
-				require.NoError(t, raw.Close())
-			}
-			dir := filepath.Dir(path)
-			var fail, observed, calls atomic.Int32
-			ping := daemon.NewPingHandler(daemon.PingHandlerOptions{Service: daemonService, Version: "test"})
-			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				calls.Add(1)
-				if fail.Load() > 0 {
-					fail.Add(-1)
-					observed.Add(1)
-					http.Error(w, "temporary ping error", http.StatusServiceUnavailable)
-					return
-				}
-				ping.ServeHTTP(w, r)
-			}))
-			t.Cleanup(ts.Close)
-			ep := serverEndpoint(t, ts)
-			writeDaemonRuntimeForTest(t, dir, ep.Host, ep.Port, "test", false)
-			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-			defer cancel()
-			progress := make(chan struct{}, 1)
-			out, done := exportWaitCommand(t, ctx, exportProgressSignal(progress))
-			waitExportProgress(t, progress, done)
-			assert.Empty(t, out.String())
-			switch mode {
-			case "daemon stops", "daemon stops during retry":
-				ts.Close()
-				RemoveDaemonRuntime(dir)
-				err := <-done
-				require.ErrorContains(t, err, "agentsview daemon restart")
-				require.ErrorContains(t, err, "agentsview export status")
+			synctest.Test(t, func(t *testing.T) {
+				path := pendingExportArchive(t, false)
 				if mode == "daemon stops during retry" {
-					assert.Contains(t, err.Error(), "disk error")
+					raw, err := sql.Open("sqlite3", path)
+					require.NoError(t, err)
+					failedAt := time.Now().UTC().Add(-time.Hour).Format(time.RFC3339Nano)
+					_, err = raw.ExecContext(t.Context(), `INSERT INTO background_migrations (name, state, last_error, updated_at) VALUES (?, 'failed', 'disk error', ?)`, db.ProjectIdentityBackfillName, failedAt)
+					require.NoError(t, err)
+					require.NoError(t, raw.Close())
 				}
-				assert.Empty(t, out.String())
-			case "single ping":
-				before := calls.Load()
+				dir := filepath.Dir(path)
+				var fail, observed, calls atomic.Int32
+				ping := daemon.NewPingHandler(daemon.PingHandlerOptions{Service: daemonService, Version: "test"})
+				ts := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					calls.Add(1)
+					if fail.Load() > 0 {
+						fail.Add(-1)
+						observed.Add(1)
+						http.Error(w, "temporary ping error", http.StatusServiceUnavailable)
+						return
+					}
+					ping.ServeHTTP(w, r)
+				}))
+				stubRuntimeProbeClientForTestServer(t, ts)
+				writeDaemonRuntimeForTest(t, dir, "127.0.0.1", 1, "test", false)
+				ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+				defer cancel()
+				progress := make(chan struct{}, 1)
+				out, done := exportWaitCommand(t, ctx, exportProgressSignal(progress))
 				waitExportProgress(t, progress, done)
-				assert.EqualValues(t, 1, calls.Load()-before)
-				cancel()
-				require.ErrorIs(t, <-done, context.Canceled)
+				synctest.Wait()
 				assert.Empty(t, out.String())
-			case "temporary ping failures":
-				fail.Store(2)
-				for observed.Load() < 2 {
+				switch mode {
+				case "daemon stops", "daemon stops during retry":
+					ts.Close()
+					RemoveDaemonRuntime(dir)
+					err := <-done
+					require.ErrorContains(t, err, "agentsview daemon restart")
+					require.ErrorContains(t, err, "agentsview export status")
+					if mode == "daemon stops during retry" {
+						assert.Contains(t, err.Error(), "disk error")
+					}
+					assert.Empty(t, out.String())
+				case "single ping":
+					before := calls.Load()
 					waitExportProgress(t, progress, done)
+					synctest.Wait()
+					assert.EqualValues(t, 1, calls.Load()-before)
+					cancel()
+					require.ErrorIs(t, <-done, context.Canceled)
+					assert.Empty(t, out.String())
+				case "temporary ping failures":
+					fail.Store(2)
+					for observed.Load() < 2 {
+						waitExportProgress(t, progress, done)
+						synctest.Wait()
+					}
+					require.EqualValues(t, 2, observed.Load())
+					require.NoError(t, backfillExportArchive(t.Context(), path))
+					require.NoError(t, <-done)
+					assert.Len(t, decodeExportSessionsDocument(t, out.String()).Sessions, 2)
 				}
-				require.EqualValues(t, 2, observed.Load())
-				require.NoError(t, backfillExportArchive(t.Context(), path))
-				require.NoError(t, <-done)
-				assert.Len(t, decodeExportSessionsDocument(t, out.String()).Sessions, 2)
-			}
+			})
 		})
 	}
 }
