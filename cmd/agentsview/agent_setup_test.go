@@ -120,16 +120,19 @@ func requireMCPCheckOK(t *testing.T, agent string) {
 	require.NoError(t, err, out)
 }
 
+func exeSuffix() string {
+	if runtime.GOOS == "windows" {
+		return ".exe"
+	}
+	return ""
+}
+
 // putSelfOnPath makes PATH find the running binary as agentsview.
 func putSelfOnPath(t *testing.T) {
 	t.Helper()
 	self, err := os.Executable()
 	require.NoError(t, err)
-	name := "agentsview"
-	if runtime.GOOS == "windows" {
-		name += ".exe"
-	}
-	link := filepath.Join(os.Getenv("PATH"), name)
+	link := filepath.Join(os.Getenv("PATH"), "agentsview"+exeSuffix())
 	if err := os.Symlink(self, link); err != nil {
 		if err := os.Link(self, link); err != nil {
 			t.Skipf("cannot link the test binary onto PATH: %v", err)
@@ -631,11 +634,7 @@ func TestAgentSetupInstallsSessionStartHook(t *testing.T) {
 			setDoctorMemoryTestEnvironment(t, home)
 			setupHooks = agentsetup.Hooks
 			fakeAgent(t, tc.agent, "")
-			name := "agentsview"
-			if runtime.GOOS == "windows" {
-				name += ".exe"
-			}
-			require.NoError(t, os.WriteFile(filepath.Join(os.Getenv("PATH"), name), []byte("#!/bin/sh\n"), 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(os.Getenv("PATH"), "agentsview"+exeSuffix()), []byte("#!/bin/sh\n"), 0o755))
 			path := filepath.Join(home, tc.config)
 			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
 			require.NoError(t, os.WriteFile(path, []byte(tc.existing), 0o600))
@@ -713,4 +712,88 @@ func TestAgentsviewCommandNamesThisBinaryWhenPathFindsAnother(t *testing.T) {
 	// PATH finds this binary, so the bare name keeps working across updates.
 	same := func(string) (string, error) { return self, nil }
 	require.Equal(t, "agentsview", agentsviewCommand(running, same), "with this binary on PATH")
+}
+
+func TestHookCommandReturnsPathLinkNotBareName(t *testing.T) {
+	dir := t.TempDir()
+	self := filepath.Join(dir, "apps", "agentsview")
+	link := filepath.Join(dir, "bin", "agentsview")
+	require.NoError(t, os.MkdirAll(filepath.Dir(self), 0o755))
+	require.NoError(t, os.WriteFile(self, []byte(self), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Dir(link), 0o755))
+	if err := os.Symlink(self, link); err != nil {
+		t.Skipf("cannot link: %v", err)
+	}
+	running := func() (string, error) { return self, nil }
+	found := func(string) (string, error) { return link, nil }
+	require.Equal(t, link, hookCommand(running, found))
+}
+
+func TestAgentSetupRewritesBareSessionStartHook(t *testing.T) {
+	for _, tc := range []struct{ agent, config string }{
+		{"claude", ".claude/settings.json"},
+		{"codex", ".codex/hooks.json"},
+	} {
+		t.Run(tc.agent, func(t *testing.T) {
+			home := t.TempDir()
+			setDoctorMemoryTestEnvironment(t, home)
+			setupHooks = agentsetup.Hooks
+			fakeAgent(t, tc.agent, "")
+			putSelfOnPath(t)
+			link := filepath.Join(os.Getenv("PATH"), "agentsview"+exeSuffix())
+			path := filepath.Join(home, tc.config)
+			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+
+			// Earlier releases registered the hook with the bare name.
+			setup := func() []byte {
+				_, err := executeCommand(newRootCommand(), "agent", "setup", "--agent", tc.agent, "--mcp=false", "--json")
+				if tc.agent == "codex" {
+					require.ErrorContains(t, err, "agent setup is not ready")
+				} else {
+					require.NoError(t, err)
+				}
+				data, err := os.ReadFile(path)
+				require.NoError(t, err)
+				return data
+			}
+			legacy := sessionStartHookOptions()
+			legacy.Executable = "agentsview"
+			_, err := agenthook.Install(agenthook.Agent(tc.agent), legacy)
+			require.NoError(t, err)
+			data := setup()
+
+			var decoded any
+			require.NoError(t, json.Unmarshal(data, &decoded))
+			require.Contains(t, hookCommands(decoded), link)
+			require.NotContains(t, string(data), `"agentsview memory session-start`)
+			require.Equal(t, 1, strings.Count(string(data), `"timeout"`), string(data))
+
+			// Rerunning setup leaves the file alone.
+			require.Equal(t, string(data), string(setup()))
+		})
+	}
+}
+
+// hookCommands joins every "command" string in decoded hook JSON, so
+// assertions compare real paths instead of JSON-escaped ones.
+func hookCommands(v any) string {
+	var out []string
+	var walk func(any)
+	walk = func(v any) {
+		switch x := v.(type) {
+		case map[string]any:
+			for k, e := range x {
+				if c, ok := e.(string); ok && k == "command" {
+					out = append(out, c)
+				}
+				walk(e)
+			}
+		case []any:
+			for _, e := range x {
+				walk(e)
+			}
+		}
+	}
+	walk(v)
+	return strings.Join(out, "\n")
 }

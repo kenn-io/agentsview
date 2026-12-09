@@ -154,6 +154,10 @@ The latest release is
 - VS Code Copilot, Positron, Windsurf, and Trae sessions from a folder like
   `My Project` or `Café` now show under that name instead of `My%20Project`.
   Sessions already imported update on upgrade while their files are on disk.
+- `agentsview agent setup` registers its SessionStart hook with an absolute
+  path to `agentsview`, the `PATH` link to it when `PATH` finds this binary. The
+  hook now starts when an agent runs with a shorter `PATH` than setup did, such
+  as Claude Code launched from the Dock.
 - PostgreSQL semantic search no longer matches outdated embeddings to changed
   document text when machines use different embedding configurations. See
   [shared generations](/docs/semantic-search/#shared-generations-across-machines)
