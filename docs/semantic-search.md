@@ -310,7 +310,10 @@ A built-in server defaults to `batch_size = 8`, `concurrency = 1`, and
 A loopback Ollama endpoint (`localhost`, `127.0.0.1`, or `[::1]` on port 11434)
 that sets neither `batch_size` nor `concurrency` also fills 8 inputs per call,
 one request at a time. On a CPU, that keeps a search question from waiting
-behind a queue of large requests. On a GPU, it makes builds slower, because
+behind a queue of large requests. With automatic Recall embedding on, the
+Recall fill runs on its own and may send another 8-input request to the same
+Ollama while the message index fills, so a search question can also wait
+behind one Recall batch. On a GPU, it makes builds slower, because
 Ollama can embed bigger batches together. If your Ollama uses a GPU, write both
 values on its server to restore the endpoint defaults:
 
