@@ -95,7 +95,9 @@ test("shows the whole Sessions breakdown in narrow summary cards", async ({ page
   // A large mixed breakdown, as on a busy day; the fixture day has none.
   await page.route("**/api/v1/activity/report?*", async (route) => {
     // Ask for the plain JSON form; the page reads either form.
-    const upstream = await route.fetch({ headers: { accept: "application/json" } });
+    const upstream = await route.fetch({
+      headers: { accept: "application/json" },
+    });
     const report = await upstream.json();
     Object.assign(report.totals, {
       sessions: 857,
@@ -134,3 +136,54 @@ test("shows the whole Sessions breakdown in narrow summary cards", async ({ page
   expect(line.length).toBeGreaterThan(1);
   expect(new Set(line.map((box) => box.height)).size).toBe(1);
 });
+
+for (const route of ["/activity", "/quality"]) {
+  test(`sizes each ${route} filter chip and its list to the widest item`, async ({ page }) => {
+    await page.goto(route);
+    const chips = page.locator(".filter-chip");
+    await expect(chips.first()).toBeVisible();
+    const count = await chips.count();
+    expect(count).toBeGreaterThan(1);
+    const panel = page.locator(".kit-typeahead__panel");
+    const options = panel.locator(".kit-typeahead__option:not(.kit-typeahead__option--group)");
+
+    for (let i = 0; i < count; i++) {
+      const chip = chips.nth(i);
+      const trigger = chip.locator(".kit-typeahead__trigger");
+      const label = chip.locator(".kit-typeahead__value-label");
+      const chipWidth = (await trigger.boundingBox())!.width;
+
+      await trigger.click();
+      await expect(panel).toBeVisible();
+      // The search box takes the chip's place and the list hangs under it
+      // at the chip's width, with no floor of its own.
+      expect(Math.abs((await panel.boundingBox())!.width - chipWidth)).toBeLessThanOrEqual(1);
+      const input = chip.locator(".kit-typeahead__input");
+      expect(Math.abs((await input.boundingBox())!.width - chipWidth)).toBeLessThanOrEqual(1);
+      const optionCount = await options.count();
+      expect(optionCount).toBeGreaterThan(1);
+      await page.keyboard.press("Escape");
+      await expect(panel).toBeHidden();
+
+      // Choosing any item shows it whole and leaves the chip's width alone.
+      let widest = 0;
+      for (let j = 0; j < optionCount; j++) {
+        await trigger.click();
+        await options.nth(j).click();
+        await expect(panel).toBeHidden();
+        expect(Math.abs((await trigger.boundingBox())!.width - chipWidth)).toBeLessThanOrEqual(0.5);
+        const shown = await label.evaluate((el) => {
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          return { text: range.getBoundingClientRect().width, box: el.clientWidth };
+        });
+        expect(shown.text).toBeLessThanOrEqual(shown.box + 0.5);
+        widest = Math.max(widest, shown.text);
+      }
+
+      // The chip is as wide as its widest item, without room to spare.
+      const column = (await chip.locator(".kit-typeahead__value-text").boundingBox())!.width;
+      expect(column).toBeLessThanOrEqual(widest + 16);
+    }
+  });
+}

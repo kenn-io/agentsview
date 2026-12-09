@@ -5,7 +5,9 @@
      each one filters, and a funnel on every chip in a row repeated the same
      mark without telling them apart. Callers pass the dimension through
      the Typeahead's `triggerPrefix` ("Agent:") and give the unfiltered
-     option a short `displayLabel` ("All"). Only appearance changes. -->
+     option a short `displayLabel` ("All"). The chip keeps kit-ui's width,
+     which is as wide as its widest option, so choosing a value never
+     resizes it and the open list hangs under it at the same width. -->
 <script lang="ts">
   import type { Snippet } from "svelte";
 
@@ -31,9 +33,6 @@
     --typeahead-control-padding: 0 10px;
     --typeahead-min-width: 0px;
     --typeahead-max-width: var(--filter-chip-max-width, 240px);
-    /* The chip is narrower than its option labels; give the open list
-       its own width instead of the chip's. */
-    --typeahead-panel-min-width: 240px;
   }
 
   .filter-chip :global(.kit-typeahead__trigger) {
