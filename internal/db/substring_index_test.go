@@ -1669,17 +1669,19 @@ func TestToolSubstringCandidateLimitFallsBackToScan(t *testing.T) {
 							table, alias = "tool_result_events", "tre"
 						}
 						union, args := substringUnion(f, "session_id IN (?)", []any{"tools"}, candidates)
-						rows, err := snapshot.tx.QueryContext(ctx, "EXPLAIN QUERY PLAN "+union, args...)
-						require.NoError(t, err)
 						var details []string
-						for rows.Next() {
-							var id, parent, unused int
-							var detail string
-							require.NoError(t, rows.Scan(&id, &parent, &unused, &detail))
-							details = append(details, detail)
-						}
-						require.NoError(t, rows.Err())
-						require.NoError(t, rows.Close())
+						func() {
+							rows, err := snapshot.tx.QueryContext(ctx, "EXPLAIN QUERY PLAN "+union, args...)
+							require.NoError(t, err)
+							defer rows.Close()
+							for rows.Next() {
+								var id, parent, unused int
+								var detail string
+								require.NoError(t, rows.Scan(&id, &parent, &unused, &detail))
+								details = append(details, detail)
+							}
+							require.NoError(t, rows.Err())
+						}()
 						require.Contains(t, strings.Join(details, " "), "SEARCH "+alias+" USING INDEX idx_"+table+"_session")
 					}
 					require.NoError(t, snapshot.Close())
