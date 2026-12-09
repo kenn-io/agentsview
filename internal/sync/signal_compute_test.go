@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/signals"
 )
 
@@ -363,6 +364,30 @@ func TestComputeSignalsFromMessages_ExplicitBoundariesOverrideHeuristic(t *testi
 	}
 	got := computeSignalsFromMessages(sess, msgs)
 	assert.Equal(t, 2, got.CompactionCount)
+}
+
+func TestComputeSignalsFromMessages_DirectAPISkipsTokenDropCompactions(t *testing.T) {
+	t.Parallel()
+	msgs := []db.Message{
+		{Ordinal: 0, Role: "user"},
+		{Ordinal: 1, Role: "assistant", Model: "gpt-6-luna", HasContextTokens: true, ContextTokens: 100_000},
+		{Ordinal: 2, Role: "assistant", Model: "gpt-6-luna", HasContextTokens: true, ContextTokens: 20_000},
+		{Ordinal: 3, Role: "assistant", Model: "gpt-6-luna", HasContextTokens: true, ContextTokens: 90_000},
+		{Ordinal: 4, Role: "assistant", Model: "gpt-6-luna", HasContextTokens: true, ContextTokens: 15_000},
+	}
+	directAPI := computeSignalsFromMessages(
+		db.Session{ID: "direct-api:batch", Agent: string(parser.AgentDirectAPI), MessageCount: len(msgs), PeakContextTokens: 92_200},
+		msgs,
+	)
+	assert.Zero(t, directAPI.CompactionCount)
+	require.NotNil(t, directAPI.ContextPressureMax)
+	assert.InDelta(t, 0.1, *directAPI.ContextPressureMax, 1e-9)
+
+	interactive := computeSignalsFromMessages(
+		db.Session{ID: "pi:interactive", Agent: string(parser.AgentPi), MessageCount: len(msgs), PeakContextTokens: 92_200},
+		msgs,
+	)
+	assert.Equal(t, 2, interactive.CompactionCount)
 }
 
 func TestSignalsIgnoreToolResultPrompts(t *testing.T) {

@@ -1028,3 +1028,61 @@ func TestUsageOnlyFullRebuildRestoresReadOnlyAfterCheckoutDeleted(t *testing.T) 
 	}
 	assert.Equal(t, map[string]int64{"app": 19}, got)
 }
+
+func TestRenamedRepositoryRemoteReconcilesSnapshotTouchesAndExport(t *testing.T) {
+	ctx := t.Context()
+	database := openTestDB(t)
+	require.NoError(t, database.ConfigureArtifactLocalMachine(ctx, "0123456789abcdef0123456789abcdef"))
+
+	repo := filepath.Join(t.TempDir(), "repo")
+	require.NoError(t, os.MkdirAll(filepath.Join(repo, ".git"), 0o755))
+	configPath := filepath.Join(repo, ".git", "config")
+	require.NoError(t, os.WriteFile(configPath, []byte("[remote \"origin\"]\nurl = https://example.com/org/old-name.git\n"), 0o644))
+	file := filepath.Join(repo, "main.go")
+	require.NoError(t, os.WriteFile(file, []byte("package main\n"), 0o644))
+
+	engine := NewEngine(ctx, database, EngineConfig{Machine: "local"})
+	t.Cleanup(engine.Close)
+
+	start := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
+	write := pendingWrite{
+		sess: parser.ParsedSession{
+			ID: "rename-sess", Agent: parser.AgentClaude, Machine: "local",
+			Project: "repo", Cwd: repo, StartedAt: start, EndedAt: start.Add(3 * time.Minute),
+		},
+		msgs: []parser.ParsedMessage{
+			{Ordinal: 0, Role: parser.RoleUser, Content: "first", Timestamp: start},
+			{
+				Ordinal: 1, Role: parser.RoleAssistant, Content: "read", Timestamp: start.Add(time.Minute),
+				Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`),
+				ToolCalls: []parser.ParsedToolCall{{ToolUseID: "c1", ToolName: "Read", FilePath: file}},
+			},
+			{Ordinal: 2, Role: parser.RoleUser, Content: "second", Timestamp: start.Add(2 * time.Minute)},
+			{Ordinal: 3, Role: parser.RoleAssistant, Content: "summary", Timestamp: start.Add(3 * time.Minute), Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":20}`)},
+		},
+	}
+
+	require.Zero(t, engine.writeBatchWithOutcome([]pendingWrite{write}, syncWriteDefault, true).failedSessions)
+	require.NoError(t, os.WriteFile(configPath, []byte("[remote \"origin\"]\nurl = https://example.com/org/new-name.git\n"), 0o644))
+	engine.clearResyncDiscoveryCaches()
+	require.Zero(t, engine.writeBatchWithOutcome([]pendingWrite{write}, syncWriteDefault, true).failedSessions)
+
+	snaps, err := database.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"rename-sess"})
+	require.NoError(t, err)
+	assert.Equal(t, "example.com/org/new-name", snaps["rename-sess"].NormalizedRemote)
+	touches := storedRepositoryTouches(t, database, "rename-sess")
+	require.Len(t, touches, 1)
+	assert.Contains(t, touches[1], "example.com/org/new-name")
+	assert.NotContains(t, touches[1], "example.com/org/old-name")
+
+	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
+	day, err := database.ExportReportingDay(ctx, db.ReportingExportOptions{
+		Date: date, Now: date.Add(24 * time.Hour),
+		SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true,
+	})
+	require.NoError(t, err)
+	hour := day.Hours[12]
+	require.Len(t, hour.Usage.ByProject, 1)
+	assert.Equal(t, int64(30), hour.Usage.ByProject[0].OutputTokens)
+	assert.Equal(t, "example.com/org/new-name", hour.Joint.Projects[hour.Usage.ByProject[0].ProjectKey].Identity.NormalizedRemote)
+}

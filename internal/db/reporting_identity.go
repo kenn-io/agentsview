@@ -11,32 +11,16 @@ import (
 
 // Resolve once per export snapshot, in bounded queries, not once per hour.
 // Aggregate label catalogs are not evidence for individual contributions.
-func (db *DB) reportingSessionReferences(ctx context.Context, tx *sql.Tx, sessions []activity.SessionMeta) (map[string]export.ProjectReference, error) {
-	archiveID, err := sessionExportMetadataValue(ctx, tx, archiveMetadataArchiveIDKey, ErrArchiveIDMissing, "archive id")
-	if err != nil {
-		return nil, err
-	}
-	salt, err := sessionExportMetadataValue(ctx, tx, archiveMetadataArchiveSaltKey, ErrArchiveSaltMissing, "archive salt")
-	if err != nil {
-		return nil, err
-	}
-	scope := export.IdentityScope{ArchiveID: archiveID, ArchiveSalt: salt}
+func (db *DB) reportingSessionReferences(
+	ctx context.Context, tx *sql.Tx, sessions []activity.SessionMeta, scope export.IdentityScope,
+) (map[string]export.ProjectReference, map[string]string, error) {
 	ids := make([]string, len(sessions))
 	for i, session := range sessions {
 		ids[i] = session.SessionID
 	}
-	references := make(map[string]export.ProjectReference, len(ids))
-	err = queryChunked(ids, func(chunk []string) error {
-		snapshots, err := db.listSessionProjectIdentitySnapshotsFrom(ctx, tx, chunk)
-		if err != nil {
-			return err
-		}
-		for id, observation := range snapshots {
-			references[id] = export.ResolveProjectReferenceFromObservation(observation, scope)
-		}
-		return nil
-	})
-	return references, err
+	repoRootKeys := make(map[string]string)
+	refs, err := loadExportProjectReferencesWithRepoRoots(ctx, tx, ids, scope, nil, repoRootKeys)
+	return refs, repoRootKeys, err
 }
 
 // Partition before aggregation so missing evidence cannot erase a known

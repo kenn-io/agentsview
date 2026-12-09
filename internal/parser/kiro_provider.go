@@ -400,23 +400,24 @@ func (s kiroSourceSet) Discover(ctx context.Context) ([]SourceRef, error) {
 func (s kiroSourceSet) sourcePlan(ctx context.Context) (map[string]SourceRef, []SourceRef, error) {
 	candidates := make(map[string][]SourceRef)
 	databases := make([]SourceRef, 0)
-	for _, root := range s.roots {
-		if err := ctx.Err(); err != nil {
-			return nil, nil, err
-		}
+	// Check every root before failing so a permission denial, which sync
+	// degrades to a warning, cannot hide a corrupt database in a later root.
+	// A failed plan is discarded whole, so arbitration never sees a partial
+	// candidate set.
+	planRoot := func(root string) error {
 		dbPath, dbPathErr := kiroSQLiteDBPathChecked(root)
 		if dbPathErr != nil {
-			return nil, nil, dbPathErr
+			return dbPathErr
 		}
 		if dbPath != "" {
 			dbSource := s.newSourceRef(root, dbPath, dbPath, "", kiroSourceSQLiteDB)
 			metas, err := ListKiroSQLiteSessionMeta(ctx, dbPath)
 			if err != nil {
-				return nil, nil, fmt.Errorf("list Kiro SQLite sessions in %s: %w", dbPath, err)
+				return fmt.Errorf("list Kiro SQLite sessions in %s: %w", dbPath, err)
 			}
 			dbSourceSrc, ok := s.sourceFromRef(dbSource)
 			if !ok {
-				return nil, nil, fmt.Errorf("kiro SQLite source unavailable: %s", dbPath)
+				return fmt.Errorf("kiro SQLite source unavailable: %s", dbPath)
 			}
 			dbSourceSrc.SessionIDsTotal = len(metas)
 			dbSource.Opaque = dbSourceSrc
@@ -429,7 +430,7 @@ func (s kiroSourceSet) sourcePlan(ctx context.Context) (map[string]SourceRef, []
 		}
 		currentFiles, err := s.discoverCurrentJSONL(root)
 		if err != nil {
-			return nil, nil, err
+			return err
 		}
 		for _, file := range currentFiles {
 			if source, ok := s.sourceRef(root, file.Path, false); ok {
@@ -440,7 +441,7 @@ func (s kiroSourceSet) sourcePlan(ctx context.Context) (map[string]SourceRef, []
 			}
 			subagents, err := s.discoverSubagentJSONL(root, file.Path)
 			if err != nil {
-				return nil, nil, err
+				return err
 			}
 			for _, source := range subagents {
 				s.setSourceMTime(&source)
@@ -449,7 +450,7 @@ func (s kiroSourceSet) sourcePlan(ctx context.Context) (map[string]SourceRef, []
 		}
 		legacyFiles, err := s.discoverLegacyJSONL(root)
 		if err != nil {
-			return nil, nil, err
+			return err
 		}
 		for _, file := range legacyFiles {
 			id := KiroSessionIDFromPath(file.Path)
@@ -461,6 +462,17 @@ func (s kiroSourceSet) sourcePlan(ctx context.Context) (map[string]SourceRef, []
 				candidates[id] = append(candidates[id], source)
 			}
 		}
+		return nil
+	}
+	var planErr error
+	for _, root := range s.roots {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
+		planErr = errors.Join(planErr, planRoot(root))
+	}
+	if planErr != nil {
+		return nil, nil, planErr
 	}
 	winners := make(map[string]SourceRef, len(candidates))
 	for id, list := range candidates {
@@ -507,21 +519,22 @@ func (s kiroSourceSet) setSourceMTime(source *SourceRef) {
 }
 
 func (s kiroSourceSet) DiscoverEach(ctx context.Context, yield func(SourceRef) error) error {
-	var firstErr error
+	// Join every root failure so a permission denial, which sync degrades
+	// to a warning, cannot hide a later non-permission failure.
+	var discoveryErr error
 	for _, root := range s.roots {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		dbPath, dbPathErr := kiroSQLiteDBPathChecked(root)
 		if dbPathErr != nil {
-			return dbPathErr
+			discoveryErr = errors.Join(discoveryErr, dbPathErr)
+			continue
 		}
 		if dbPath != "" {
 			store, err := OpenKiroSQLiteStore(dbPath)
 			if err != nil {
-				if firstErr == nil {
-					firstErr = err
-				}
+				discoveryErr = errors.Join(discoveryErr, err)
 				continue
 			}
 			err = store.ForEachSessionMeta(ctx, func(meta KiroSQLiteSessionMeta) error {
@@ -534,32 +547,24 @@ func (s kiroSourceSet) DiscoverEach(ctx context.Context, yield func(SourceRef) e
 			})
 			closeErr := store.Close()
 			if err != nil {
-				if firstErr == nil {
-					firstErr = err
-				}
+				discoveryErr = errors.Join(discoveryErr, err)
 				continue
 			}
 			if closeErr != nil {
-				if firstErr == nil {
-					firstErr = closeErr
-				}
+				discoveryErr = errors.Join(discoveryErr, closeErr)
 				continue
 			}
 		}
 		if err := s.discoverLegacyJSONLEach(ctx, root, yield); err != nil {
-			if firstErr == nil {
-				firstErr = err
-			}
+			discoveryErr = errors.Join(discoveryErr, err)
 			continue
 		}
 		if err := s.discoverCurrentJSONLEach(ctx, root, yield); err != nil {
-			if firstErr == nil {
-				firstErr = err
-			}
+			discoveryErr = errors.Join(discoveryErr, err)
 			continue
 		}
 	}
-	return firstErr
+	return discoveryErr
 }
 
 func (s kiroSourceSet) WatchPlan(context.Context) (WatchPlan, error) {

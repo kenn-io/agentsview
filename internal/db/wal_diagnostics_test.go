@@ -57,7 +57,16 @@ func TestReaderLaneWaitDiagnostics(t *testing.T) {
 			},
 			lane:  func(d *DB) *readerLane { return &d.contentScans },
 			stats: func(diag *walDiagnostics) *sql.DBStats { return &diag.contentStats },
-			cases: []waitCase{{"admitted wait", false, 2 * time.Second, true, false, false}},
+			cases: []waitCase{{"canceled wait", true, 2 * time.Second, true, false, false}},
+		},
+		{
+			name:  "fts search",
+			slots: ftsSearchSlots,
+			acquire: func(d *DB, ctx context.Context) (func(), error) {
+				return d.acquireFTSLane(ctx)
+			},
+			lane:  func(d *DB) *readerLane { return &d.ftsSearches },
+			cases: []waitCase{{"admitted wait", false, 2 * time.Second, false, false, false}},
 		},
 	}
 	for _, lane := range lanes {
@@ -81,7 +90,11 @@ func TestReaderLaneWaitDiagnostics(t *testing.T) {
 							release()
 						}
 					}()
-					ctx, cancel := context.WithCancel(t.Context())
+					ctx := t.Context()
+					if lane.name != "bulk read" {
+						ctx = WithContentScanBudget(ctx)
+					}
+					ctx, cancel := context.WithCancel(ctx)
 					defer cancel()
 					done := make(chan error, 1)
 					go func() {
@@ -109,11 +122,16 @@ func TestReaderLaneWaitDiagnostics(t *testing.T) {
 						releases = releases[1:]
 						require.NoError(t, <-done)
 					}
+					if lane.name != "bulk read" {
+						assert.Equal(t, tc.wait, ContentScanWait(ctx))
+					}
 					activeLane := lane.lane(d)
 					activeLane.waitMu.Lock()
 					waitCount, waitDuration := activeLane.waitCount, activeLane.waitDuration
 					activeLane.waitMu.Unlock()
-					assert.EqualValues(t, 1, waitCount)
+					if lane.name != "fts search" {
+						assert.EqualValues(t, 1, waitCount)
+					}
 					if tc.checkDuration {
 						assert.Equal(t, tc.wait, waitDuration)
 					}
@@ -126,7 +144,7 @@ func TestReaderLaneWaitDiagnostics(t *testing.T) {
 					if tc.checkDuration {
 						assert.Contains(t, output.String(), tc.wait.Round(time.Millisecond).String())
 					}
-				} else {
+				} else if lane.name != "fts search" {
 					assert.NotContains(t, output.String(), slotDescription)
 				}
 				if lane.name == "bulk read" {

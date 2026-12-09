@@ -53,7 +53,7 @@ type SessionBatchWrite struct {
 	ReplaceIfStale bool
 	// KeepTrashedCopyOnlyOnPinLoss limits ReplaceSessionKeepingTrashedCopy to replacements that lose a pin or note.
 	KeepTrashedCopyOnlyOnPinLoss bool
-	// CompleteStoredRows lets an append write complete stored rows at stored ordinals: it sets results on stored calls that are still empty, replaces stored text with longer text that starts with it (IsTextExtension), and fills a missing model or source identity. Rows keep their IDs; other stored rows are untouched.
+	// CompleteStoredRows lets an append write complete stored rows at stored ordinals: it sets results on stored calls that are still empty, replaces stored text with text that completes it (CompletesText), and fills a missing model or source identity. Rows keep their IDs; other stored rows are untouched.
 	// Results come from ToolCall.ResultContent and ResultContentLength; result events are not written.
 	CompleteStoredRows bool
 	// RejectMessageCountDecrease prevents full replacement with fewer messages.
@@ -223,6 +223,7 @@ func (db *DB) WriteSessionBatchContext(
 	var pendingRecallRevocations recallEvidenceRevocationEvents
 	var writtenUsageIDs []string
 
+	batchRemoteChanges := map[string]liveTouchPromotion{}
 	for i, write := range writes {
 		write, err = sanitizeSessionBatchWriteContext(ctx, write)
 		if err != nil {
@@ -237,7 +238,8 @@ func (db *DB) WriteSessionBatchContext(
 		}
 
 		var sessionRecallRevocations recallEvidenceRevocationEvents
-		messagesWritten, copyID, err := db.writeSessionBatchPreservingPinsTx(ctx, tx, ctxTx, write, &sessionRecallRevocations)
+		var sessionPromo *liveTouchPromotion
+		messagesWritten, copyID, err := db.writeSessionBatchPreservingPinsTx(ctx, tx, ctxTx, write, &sessionRecallRevocations, batchRemoteChanges, &sessionPromo)
 		switch {
 		case err == nil:
 			if _, err := ctxTx.Exec("RELEASE SAVEPOINT " + savepoint); err != nil {
@@ -246,6 +248,7 @@ func (db *DB) WriteSessionBatchContext(
 					savepoint, err,
 				)
 			}
+			recordBatchRemoteChange(batchRemoteChanges, sessionPromo)
 			pendingRecallRevocations = append(
 				pendingRecallRevocations,
 				sessionRecallRevocations...,
@@ -289,7 +292,23 @@ func (db *DB) WriteSessionBatchContext(
 	return result, nil
 }
 
-func (db *DB) writeSessionBatchPreservingPinsTx(ctx context.Context, tx *sql.Tx, queries contextTransaction, write SessionBatchWrite, pending *recallEvidenceRevocationEvents) (int, string, error) {
+func recordBatchRemoteChange(dst map[string]liveTouchPromotion, promo *liveTouchPromotion) {
+	if promo == nil || !promo.fromLiveUpdate {
+		return
+	}
+	entry := liveTouchPromotion{
+		obs:         promo.obs,
+		matchRemote: true,
+		onlyRemote:  promo.fromRemote,
+	}
+	for _, p := range []string{promo.obs.RootPath, promo.obs.RepositoryPath} {
+		if p != "" {
+			dst[promo.obs.Machine+"\x00"+p] = entry
+		}
+	}
+}
+
+func (db *DB) writeSessionBatchPreservingPinsTx(ctx context.Context, tx *sql.Tx, queries contextTransaction, write SessionBatchWrite, pending *recallEvidenceRevocationEvents, batchRemoteChanges map[string]liveTouchPromotion, promoOut **liveTouchPromotion) (int, string, error) {
 	var count int
 	if write.ReplaceMessages && write.KeepTrashedCopyOnlyOnPinLoss {
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM pinned_messages WHERE session_id = ?`, write.Session.ID).Scan(&count); err != nil {
@@ -297,7 +316,7 @@ func (db *DB) writeSessionBatchPreservingPinsTx(ctx context.Context, tx *sql.Tx,
 		}
 	}
 	if count == 0 {
-		n, err := db.writeOneSessionBatchTx(ctx, tx, queries, write, pending, db.usageOnlyStorage(), nil)
+		n, err := db.writeOneSessionBatchWithPromotionTx(ctx, tx, queries, write, pending, db.usageOnlyStorage(), nil, batchRemoteChanges, promoOut)
 		return n, "", err
 	}
 	src, err := db.GetArtifactExportSession(ctx, write.Session.ID)
@@ -324,7 +343,7 @@ func (db *DB) writeSessionBatchPreservingPinsTx(ctx context.Context, tx *sql.Tx,
 		return 0, "", err
 	}
 	var pins []savedPin
-	n, err := db.writeOneSessionBatchTx(ctx, tx, queries, write, pending, db.usageOnlyStorage(), &pins)
+	n, err := db.writeOneSessionBatchWithPromotionTx(ctx, tx, queries, write, pending, db.usageOnlyStorage(), &pins, batchRemoteChanges, promoOut)
 	if err != nil {
 		return 0, "", err
 	}
@@ -369,17 +388,23 @@ func (db *DB) WriteSessionBatchAtomic(ctx context.Context,
 	var pendingRecallRevocations recallEvidenceRevocationEvents
 	var writtenUsageIDs []string
 
+	batchRemoteChanges := map[string]liveTouchPromotion{}
 	for i, write := range writes {
 		sanitized, err := sanitizeSessionBatchWriteContext(ctx, write)
 		var messagesWritten int
+		var sessionPromo *liveTouchPromotion
 		if err == nil {
 			write = db.storageSessionBatchWrite(sanitized)
-			messagesWritten, err = db.writeOneSessionBatchTx(
+			messagesWritten, err = db.writeOneSessionBatchWithPromotionTx(
 				ctx, tx, tx,
 				write,
 				&pendingRecallRevocations,
 				db.usageOnlyStorage(), nil,
+				batchRemoteChanges, &sessionPromo,
 			)
+		}
+		if err == nil {
+			recordBatchRemoteChange(batchRemoteChanges, sessionPromo)
 		}
 		if err != nil {
 			result.WrittenSessions = 0
@@ -575,6 +600,22 @@ func (db *DB) writeOneSessionBatchTx(
 	usageOnly bool,
 	pinSnapshot *[]savedPin,
 ) (int, error) {
+	return db.writeOneSessionBatchWithPromotionTx(
+		ctx, tx, queries, write, pendingRecallRevocations, usageOnly, pinSnapshot, nil, nil,
+	)
+}
+
+func (db *DB) writeOneSessionBatchWithPromotionTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	queries transactionQueries,
+	write SessionBatchWrite,
+	pendingRecallRevocations *recallEvidenceRevocationEvents,
+	usageOnly bool,
+	pinSnapshot *[]savedPin,
+	batchRemoteChanges map[string]liveTouchPromotion,
+	promoOut **liveTouchPromotion,
+) (int, error) {
 	upsertResult, err := db.upsertSessionBatchTx(ctx, tx, write)
 	if err != nil {
 		return 0, err
@@ -611,8 +652,12 @@ func (db *DB) writeOneSessionBatchTx(
 		)
 	}
 
-	if err := db.writeSessionBatchMetadataTx(ctx, tx, queries, write, upsertResult); err != nil {
+	liveIdentityObs, err := db.writeSessionBatchMetadataTx(ctx, tx, queries, write, upsertResult, batchRemoteChanges)
+	if err != nil {
 		return 0, err
+	}
+	if promoOut != nil {
+		*promoOut = liveIdentityObs
 	}
 
 	msgs := write.Messages
@@ -732,6 +777,9 @@ func (db *DB) writeOneSessionBatchTx(
 		if err := insertToolResultEventsTx(queries, events); err != nil {
 			return 0, err
 		}
+	}
+	if err := promoteLiveTouchPromotionTx(ctx, tx, liveIdentityObs); err != nil {
+		return 0, err
 	}
 	if completed > 0 {
 		active, err := conversationExportActiveTx(queries)
@@ -1004,7 +1052,7 @@ func completeStoredMessagesTx(
 				sessionID, m.Ordinal, err,
 			)
 		}
-		extended := IsTextExtension(stored, m.Content)
+		extended := CompletesText(stored, m.Content)
 		filledUUID := cmp.Or(sourceUUID, m.SourceUUID)
 		filledParentUUID := cmp.Or(sourceParentUUID, m.SourceParentUUID)
 		if !extended && model == cmp.Or(model, m.Model) && sourceUUID == filledUUID && sourceParentUUID == filledParentUUID {
@@ -1066,40 +1114,56 @@ func (db *DB) upsertSessionBatchTx(ctx context.Context, tx *sql.Tx, write Sessio
 	return upsertResult, nil
 }
 
-func (db *DB) writeSessionBatchMetadataTx(ctx context.Context, tx *sql.Tx, queries transactionQueries, write SessionBatchWrite, upsertResult sessionUpsertResult) error {
+func (db *DB) writeSessionBatchMetadataTx(ctx context.Context, tx *sql.Tx, queries transactionQueries, write SessionBatchWrite, upsertResult sessionUpsertResult, batchRemoteChanges map[string]liveTouchPromotion) (*liveTouchPromotion, error) {
 	if write.IdentityObservation.Project != "" {
 		normalized, err := normalizeProjectIdentityObservation(
 			write.IdentityObservation,
 		)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if normalized.SessionID == "" {
 			normalized.SessionID = write.Session.ID
 		}
 		if normalized.SessionID != write.Session.ID {
-			return fmt.Errorf(
+			return nil, fmt.Errorf(
 				"identity observation session id %q does not match session id %q",
 				normalized.SessionID, write.Session.ID,
 			)
 		}
 		write.IdentityObservation = normalized
 	}
+	var liveIdentityObs *liveTouchPromotion
 	if write.IdentityObservation.Project != "" {
-		var err error
-		if write.IdentitySnapshotProject == nil {
-			err = db.upsertProjectIdentityObservationTxContext(
-				ctx, tx, write.IdentityObservation,
-			)
-		} else {
-			err = db.upsertProjectIdentityObservationWithSnapshotProjectTxContext(
-				ctx, tx, write.IdentityObservation,
-				*write.IdentitySnapshotProject,
-				upsertResult.inserted, true, write.Session.RecordedProject,
-			)
+		snapshotProject := write.IdentityObservation.Project
+		allowCorrection := false
+		if write.IdentitySnapshotProject != nil {
+			snapshotProject = *write.IdentitySnapshotProject
+			allowCorrection = true
 		}
+		_, promoted, err := db.upsertProjectIdentityObservationWithSnapshotProjectTxContext(
+			ctx, tx, write.IdentityObservation, snapshotProject,
+			upsertResult.inserted, allowCorrection, write.Session.RecordedProject,
+		)
 		if err != nil {
-			return err
+			return nil, err
+		}
+		liveIdentityObs = promoted
+		if liveIdentityObs == nil && len(batchRemoteChanges) > 0 && !write.IdentityObservation.SourceRecorded {
+			obs := write.IdentityObservation
+			for _, p := range []string{obs.RootPath, obs.RepositoryPath} {
+				if p == "" {
+					continue
+				}
+				if prev, ok := batchRemoteChanges[obs.Machine+"\x00"+p]; ok && prev.obs.NormalizedRemote == obs.NormalizedRemote {
+					liveIdentityObs = &liveTouchPromotion{
+						obs:         obs,
+						matchRemote: prev.matchRemote,
+						onlyRemote:  prev.onlyRemote,
+					}
+					break
+				}
+			}
 		}
 	}
 	if !upsertResult.inserted &&
@@ -1111,36 +1175,36 @@ func (db *DB) writeSessionBatchMetadataTx(ctx context.Context, tx *sql.Tx, queri
 				upsertResult.currentProject,
 			},
 		); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	if err := writeCodexForkStateTx(ctx, tx, write.Session.ID, write.CodexForkState); err != nil {
-		return err
+		return nil, err
 	}
 	if write.CodexCloudAccount != "" {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO codex_cloud_accounts(session_id, account_key) VALUES (?, ?)
 		 ON CONFLICT(session_id) DO UPDATE SET account_key = excluded.account_key`,
 			write.Session.ID, write.CodexCloudAccount); err != nil {
-			return fmt.Errorf("recording Codex cloud account: %w", err)
+			return nil, fmt.Errorf("recording Codex cloud account: %w", err)
 		}
 	}
 	if err := replaceSessionUsageEventsTx(
 		queries, write.Session.ID, write.UsageEvents, false,
 	); err != nil {
-		return err
+		return nil, err
 	}
 	if err := replaceSessionPlanUsageTx(
 		queries, write.Session.ID, write.PlanUsage, false,
 	); err != nil {
-		return err
+		return nil, err
 	}
 	if write.ReplaceSessionTotal {
 		if err := replaceSessionUsageTotalTx(
 			queries, write.Session.ID, write.SessionTotal, false,
 		); err != nil {
-			return err
+			return nil, err
 		}
 	}
 
-	return nil
+	return liveIdentityObs, nil
 }

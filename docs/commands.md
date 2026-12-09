@@ -2410,17 +2410,18 @@ agentsview session parent <id> <parent>  # record the launching session
 `session export` can locate the source through saved rows during a scoped
 parser upgrade. It reads the current source file.
 
-`session materialize <id> --cwd <path>` installs the original Claude Code
-transcript and its native companions for an existing local checkout, then
-prints a resume command. It reads the local archive without starting a daemon
-and finds originals in configured local roots, remote mirrors, configured S3
-roots, or configured archive snapshots (`[[archive_sources]]` with `snapshot`
-and `repository`). For a snapshot-backed session, it installs the transcript
-and companions kept by that snapshot without changing the archive or keeping an
-on-disk cache, and refuses when the snapshot is unconfigured, missing, or busy,
-or when saved records are ambiguous. Directory captures cannot materialize
-native sessions, and Pi and Codex are not yet supported. Archive-only fork
-sessions cannot be installed; select a
+`session materialize <id> --cwd <path>` installs the original Claude Code or Pi
+transcript, and Claude's native companions, for an existing local checkout,
+then prints a resume command. It reads the local archive without starting a
+daemon and finds originals in configured local roots, remote mirrors,
+configured S3 roots, or, for Claude, configured archive snapshots
+(`[[archive_sources]]` with `snapshot` and `repository`). For a
+snapshot-backed Claude session, it installs the transcript and companions kept
+by that snapshot without changing the archive or keeping an on-disk cache, and
+refuses when the snapshot is unconfigured, missing, or busy, or when saved
+records are ambiguous. Directory captures cannot materialize native sessions,
+Pi sessions are not installed from snapshots, and Codex is not yet supported.
+Archive-only Claude fork sessions cannot be installed; select a
 session with a native Claude UUID. The transcript and companions together are
 limited to 512 MiB. `--server`, `--server-token-file`, and `--pg` are
 unavailable. Use `--json` for the source, installed paths, checkout, command,
@@ -2431,6 +2432,16 @@ transcript is inside it; an externally linked project is confined to that
 project. Remote mirror files must remain inside the mirror root.
 An explicitly set `CLAUDE_CONFIG_DIR` must be an absolute path; the printed
 command preserves its spelling so Claude uses the same credentials.
+
+For Pi, the command rewrites only the header `cwd` and a missing, empty, or
+non-string `id`. It installs into `PI_CODING_AGENT_SESSION_DIR`, then Pi's
+`sessionDir` setting (the checkout's `.pi/settings.json` over the global one),
+then the checkout folder under `PI_CODING_AGENT_DIR`. A transcript with a
+generic name such as a subagent's `session.jsonl` is installed as
+`<id>.jsonl`. A checkout folder name over 255 bytes becomes a hash-named
+folder, which Pi's all-sessions list shows but checkout-filtered `/resume` does
+not. A changed copy of the same session is refused, and the error includes its
+resume command.
 
 Existing identical files are reused; a different or non-regular file causes
 an error. Dependencies are installed before the transcript. If publication
@@ -2647,7 +2658,10 @@ see [Recall](/docs/recall/#automatic-extraction). `preview` replaces the
 earlier `extract --session <id> --dry-run` form, which still works as a
 fallback. Extraction subcommands work on the local archive only and reject
 `--server`. While a daemon owns the archive, it runs extraction passes itself
-and refuses manual `run`, `activate`, and `retire`.
+and refuses manual `run`, `activate`, and `retire`. To check the configured
+[project filter](/docs/recall/#limit-extraction-to-selected-projects), use
+`doctor` to show both lists and `status` to count otherwise eligible sessions
+that the filter excludes.
 
 Use an isolated `AGENTSVIEW_DATA_DIR` for Recall population experiments. Test
 imports with `--dry-run` first; writing requires `--yes`, and a remote write
@@ -2885,6 +2899,7 @@ first:
 agentsview friction run [--date YYYY-MM-DD] [--rebuild] [--dry-run] [--format human|json | --json]
 agentsview friction digest [--date D | --from D --to D] [--format md|json | --json]
 agentsview friction findings [--date D] [--kind K] [--session ID] [--limit N] [--cursor C] [--format table|json | --json]
+agentsview friction groups [--session ID] [--limit N] [--format table|json | --json] [--pg]
 agentsview friction patterns [--kind K] [--since D] [--limit N] [--cursor C] [--format table|json | --json]
 agentsview friction file <fingerprint> [--dry-run] [--format human|json | --json]
 agentsview friction link <fingerprint> <issue>
@@ -2902,16 +2917,32 @@ agentsview friction unlink <fingerprint>
   recurring patterns by occurrences and shows each pattern's Kata issue.
   `--kind` accepts `correction`, `error`, `workaround`, `deferral`, `pattern`,
   `frustration`, and `interruption`.
+- `friction groups` ranks current, stored tool failures by the number of calls.
+  It reports each group's call and session counts and the location of its most
+  recent failure. Use `--session` to count within one session and `--limit` to
+  change how many groups are shown (default 100).
 - `friction file` files a pattern to [Kata](/docs/kata/) or links the issue
   Kata already holds for it, and `friction link` and `friction unlink` set or
   remove a pattern's issue by hand. Only the AgentsView hub files.
 
-Read commands use the running daemon, starting one when needed, or an explicit
-`--server <url>` or `--pg` for the configured PostgreSQL hub. Supply a
-`--server` token with `AGENTSVIEW_SERVER_TOKEN` or
-`--server-token-file <path>`. `friction run`, `friction file`, `friction link`,
-and `friction unlink` use the daemon when one is running and write the local
-archive directly otherwise.
+`friction groups` reads the local SQLite archive or the configured ordinary
+PostgreSQL replica (`--pg`) directly. It does not start a daemon, run a review,
+or use `--server`. After an upgrade, the writable archive backfills from saved
+transcripts with Friction Log enabled. Run a push to publish the new findings to
+your replica.
+
+Groups keep tool names exact. They ignore source coordinates in recognized
+leading TypeScript diagnostics and measured wall time in Codex's `apply_patch`
+output.
+Other error text matches byte for byte. Failures without readable full text or a
+known tool appear separately. The group keys are independent of the pattern
+fingerprints used by Kata.
+
+The other read commands use the running daemon, starting one when needed, or an
+explicit `--server <url>` or `--pg` for the configured PostgreSQL hub. Supply a
+`--server` token with `AGENTSVIEW_SERVER_TOKEN` or `--server-token-file <path>`.
+`friction run`, `friction file`, `friction link`, and `friction unlink` use the
+daemon when one is running and write the local archive directly otherwise.
 
 ______________________________________________________________________
 

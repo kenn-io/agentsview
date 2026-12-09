@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 // Phase describes the current sync phase.
@@ -135,6 +136,8 @@ type SyncStats struct {
 	parserExcludedIDs          []string
 	providerFailures           int // provider discovery or source processing failures
 	providerProcessingFailures int // failures after a source was discovered
+	providerFailureDetails     []string
+	providerFailureAgents      []string
 	deferredRetryPaths         []string
 	deferredRetryOverflow      bool
 	deferredPathCounts         map[string]int
@@ -568,6 +571,71 @@ func (s *SyncStats) mergeCauses(src SyncStats) {
 	s.retryCauseCount += src.retryCauseCount
 	room := max(retryCauseLimit-len(s.retryCauses), 0)
 	s.retryCauses = append(s.retryCauses, src.retryCauses[:min(room, len(src.retryCauses))]...)
+	for _, detail := range src.providerFailureDetails {
+		if !slices.Contains(s.providerFailureDetails, detail) {
+			s.providerFailureDetails = append(s.providerFailureDetails, detail)
+		}
+	}
+	for _, agent := range src.providerFailureAgents {
+		if !slices.Contains(s.providerFailureAgents, agent) {
+			s.providerFailureAgents = append(s.providerFailureAgents, agent)
+		}
+	}
+}
+
+func (s *SyncStats) addUniqueWarning(warning string) {
+	if warning == "" || slices.Contains(s.Warnings, warning) {
+		return
+	}
+	s.Warnings = append(s.Warnings, warning)
+}
+
+func formatProviderPermissionWarning(agent parser.AgentType, scopes []parser.DiscoveryScope, err error) string {
+	location := ""
+	if len(scopes) > 0 && scopes[0].Path != "" {
+		location = " (" + scopes[0].Path + ")"
+	}
+	return fmt.Sprintf(
+		"skipping %s%s: %v (grant permission or add %q to disabled_agents in config.toml)",
+		agent, location, err, string(agent),
+	)
+}
+
+func (s *SyncStats) recordPermissionDeniedProvider(agent parser.AgentType, scopes []parser.DiscoveryScope, err error) {
+	if err == nil {
+		return
+	}
+	s.addUniqueWarning(formatProviderPermissionWarning(agent, scopes, err))
+}
+
+func (s *SyncStats) recordProviderDiscoveryFailure(agent parser.AgentType, err error) {
+	s.providerFailures++
+	s.RecordFailed()
+	if err == nil {
+		return
+	}
+	detail := fmt.Sprintf("%s: %v", agent, err)
+	if !slices.Contains(s.providerFailureDetails, detail) {
+		s.providerFailureDetails = append(s.providerFailureDetails, detail)
+	}
+	if name := string(agent); name != "" && !slices.Contains(s.providerFailureAgents, name) {
+		s.providerFailureAgents = append(s.providerFailureAgents, name)
+	}
+	s.addUniqueWarning(fmt.Sprintf(
+		"%s could not list session files: %v (add %q to disabled_agents in config.toml to skip)",
+		agent, err, string(agent),
+	))
+}
+
+func formatDisabledAgentsHint(agents []string) string {
+	if len(agents) == 0 {
+		return ""
+	}
+	quoted := make([]string, len(agents))
+	for i, agent := range agents {
+		quoted[i] = fmt.Sprintf("%q", agent)
+	}
+	return fmt.Sprintf(" (add %s to disabled_agents in config.toml to skip)", strings.Join(quoted, ", "))
 }
 
 // retryCauseSample lists up to retryCauseSampleSize retry causes and how many
@@ -619,8 +687,12 @@ func (s *SyncStats) IncompleteCause() string {
 	if s.Deferred > 0 {
 		parts = append(parts, countNoun(s.Deferred, "session waits", "sessions wait")+" for a retry")
 	}
-	if s.providerFailures > 0 {
-		parts = append(parts, countNoun(s.providerFailures, "agent", "agents")+" could not list their session files")
+	if listingFailures := s.providerFailures - s.providerProcessingFailures; listingFailures > 0 {
+		part := countNoun(listingFailures, "agent", "agents") + " could not list their session files"
+		if len(s.providerFailureDetails) > 0 {
+			part += ": " + strings.Join(s.providerFailureDetails, "; ") + formatDisabledAgentsHint(s.providerFailureAgents)
+		}
+		parts = append(parts, part)
 	}
 	if len(parts) == 0 {
 		parts = append(parts, "not every session file was read")

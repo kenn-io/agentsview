@@ -2812,6 +2812,9 @@ func checkPushSchemaCompat(ctx context.Context, db *sql.DB) error {
 		return fmt.Errorf(
 			"sessions table missing friction columns: %w", err)
 	}
+	if _, err = db.ExecContext(ctx, `SELECT error_group_key FROM friction_findings LIMIT 0`); err != nil {
+		return fmt.Errorf("friction_findings table missing error group key: %w", err)
+	}
 	if _, err = db.ExecContext(ctx, `SELECT origin FROM commit_links LIMIT 0`); err != nil {
 		return fmt.Errorf("commit_links table missing origin column: %w", err)
 	}

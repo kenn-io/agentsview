@@ -310,6 +310,10 @@ and intentionally do not provide cross-machine continuity. Historical sessions
 with no captured evidence stay `unknown` instead of guessing an identity from a
 directory basename.
 
+When a live checkout changes its configured remote on disk, AgentsView updates
+the stored sessions that recorded the old remote on that checkout. Repository
+URLs that an agent wrote into its own transcript stay fixed.
+
 The report-level `projects` catalog uses the same identities, except that
 remote-backed catalog entries omit the session-specific `root_key`. For key
 prefixes, normalization, shared-store scope, and privacy guarantees, see

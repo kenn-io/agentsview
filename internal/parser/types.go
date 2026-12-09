@@ -110,6 +110,14 @@ const AgentCodexCloud AgentType = "codex-cloud"
 
 const AgentFreebuffDesktop AgentType = "freebuff-desktop"
 
+// HasConversationContext reports whether consecutive assistant context-token
+// measurements belong to one growing conversation transcript. Direct API
+// sessions log independent stateless calls in one stream, so prompt-size drops
+// between calls do not indicate context compaction.
+func (a AgentType) HasConversationContext() bool {
+	return a != AgentDirectAPI
+}
+
 // AgentDef describes a supported coding agent's filesystem
 // layout, configuration keys, and session ID conventions.
 type AgentDef struct {

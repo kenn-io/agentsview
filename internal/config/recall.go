@@ -56,6 +56,10 @@ type RecallExtractConfig struct {
 	// FailureBackoff is how long a failed session waits before being
 	// retried. Default "1h".
 	FailureBackoff string `toml:"failure_backoff" json:"failure_backoff"`
+	// Projects and ExcludeProjects restrict extraction to or away from exact
+	// project names. They are mutually exclusive and outside corpus identity.
+	Projects        []string `toml:"projects" json:"projects,omitempty"`
+	ExcludeProjects []string `toml:"exclude_projects" json:"exclude_projects,omitempty"`
 	// CandidateFindings selects how candidate-confidence secret findings
 	// (high-entropy assignments, JWT-shaped tokens, basic-auth URLs — the
 	// heuristics `secrets list` hides by default) gate extraction: "block"
@@ -169,9 +173,6 @@ func (c RecallExtractConfig) AllowCandidateFindings() bool {
 	return c.CandidateFindings == RecallCandidateFindingsAllow
 }
 
-// Validate checks the extraction config for internal consistency. When the
-// section is disabled, it validates only CandidateFindings because the
-// reconcile-only daemon path still applies that policy to a serving corpus.
 // resolveRecallExtractSecrets validates the section and, when extraction is
 // enabled, reads each server's api_key_file.
 func resolveRecallExtractSecrets(c *RecallExtractConfig) error {
@@ -198,7 +199,12 @@ func resolveRecallExtractSecrets(c *RecallExtractConfig) error {
 	return nil
 }
 
+// Validate checks the extraction config for internal consistency. Even
+// when disabled, the daemon applies the eligibility policy to its corpus.
 func (c RecallExtractConfig) Validate() error {
+	if err := ValidateProjectFilters(c.Projects, c.ExcludeProjects); err != nil {
+		return fmt.Errorf("[recall.extract] %w", err)
+	}
 	switch c.CandidateFindings {
 	case "", RecallCandidateFindingsBlock, RecallCandidateFindingsAllow:
 	default:
@@ -496,6 +502,12 @@ func (c *Config) mergeRecallExtractTOML(file RecallConfig, meta toml.MetaData) {
 	}
 	if file.Extract.FailureBackoff != "" {
 		extract.FailureBackoff = file.Extract.FailureBackoff
+	}
+	if file.Extract.Projects != nil {
+		extract.Projects = file.Extract.Projects
+	}
+	if file.Extract.ExcludeProjects != nil {
+		extract.ExcludeProjects = file.Extract.ExcludeProjects
 	}
 	if file.Extract.CandidateFindings != "" {
 		extract.CandidateFindings = file.Extract.CandidateFindings

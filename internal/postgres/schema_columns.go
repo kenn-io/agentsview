@@ -432,6 +432,11 @@ func schemaColumnMigrations() []columnMigration {
 			"adding sessions.friction_hash",
 		},
 		{
+			"friction_findings", "error_group_key",
+			`error_group_key TEXT`,
+			"adding friction_findings.error_group_key",
+		},
+		{
 			"sessions", "session_name",
 			`session_name TEXT`,
 			"adding sessions.session_name",

@@ -2612,3 +2612,120 @@ func TestUsageOnlyPushEvictsDeletedSessionVectors(t *testing.T) {
 		})
 	}
 }
+
+func TestVectorPushOtherGenerationInvalidation(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name       string
+		docs       []storage.VectorPushDoc
+		mutate     func(*fakeVectorSource)
+		staleScope bool
+		wantChunks map[string]int
+		wantState  int
+		recover    bool
+		ordinal    bool
+	}{
+		{
+			name: "changed content and recovery",
+			docs: []storage.VectorPushDoc{
+				vdoc("X", "X#0", 0, "old text", "old", []float32{1, 0, 0, 0}),
+				vdoc("X", "X#1", 1, "unchanged", "same", []float32{0, 1, 0, 0}),
+			},
+			mutate: func(fake *fakeVectorSource) {
+				fake.docs["X"][0] = vdoc("X", "X#0", 0, "new text", "new", []float32{1, 0, 0, 0})
+			},
+			wantChunks: map[string]int{"X#0": 0, "X#1": 1}, wantState: 0, recover: true,
+		},
+		{
+			name: "generation created after scope was captured",
+			docs: []storage.VectorPushDoc{
+				vdoc("X", "X#0", 0, "old", "old", []float32{1, 0, 0, 0}),
+				vdoc("X", "X#1", 1, "removed", "removed", []float32{0, 1, 0, 0}),
+			},
+			mutate: func(fake *fakeVectorSource) {
+				fake.docs["X"] = []storage.VectorPushDoc{vdoc("X", "X#0", 0, "new", "new", []float32{1, 0, 0, 0})}
+			},
+			staleScope: true, wantChunks: map[string]int{"X#0": 0, "X#1": 0}, wantState: 0,
+		},
+		{
+			name: "append preserves existing vectors but clears state",
+			docs: []storage.VectorPushDoc{vdoc("X", "X#0", 0, "first", "first", []float32{1, 0, 0, 0})},
+			mutate: func(fake *fakeVectorSource) {
+				fake.docs["X"] = append(fake.docs["X"], vdoc("X", "X#1", 1, "second", "second", []float32{0, 1, 0, 0}))
+			},
+			wantChunks: map[string]int{"X#0": 1}, wantState: 0,
+		},
+		{
+			name:       "ordinal change preserves existing vectors and state",
+			docs:       []storage.VectorPushDoc{vdoc("X", "X#0", 0, "same text", "same", []float32{1, 0, 0, 0})},
+			mutate:     func(fake *fakeVectorSource) { fake.docs["X"][0].Ordinal = 2 },
+			wantChunks: map[string]int{"X#0": 1}, wantState: 1, ordinal: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sync, localDB, pg := newVectorPushTestSync(t)
+			ctx := t.Context()
+			seedVectorSession(t, localDB, "X")
+			fake := &fakeVectorSource{
+				gen: storage.VectorGenerationInfo{Fingerprint: "fp-a", Model: "m", Dimension: 4}, hasGen: true,
+				hashes: map[string]string{"X": "old"}, docs: map[string][]storage.VectorPushDoc{"X": tt.docs},
+			}
+			sync.vectorSource = fake
+			_, err := sync.Push(ctx, false, nil)
+			require.NoError(t, err)
+			genA, _, ok, err := LookupVectorGeneration(ctx, pg, "fp-a")
+			require.NoError(t, err)
+			require.True(t, ok)
+
+			var scope vectorPushScope
+			if tt.staleScope {
+				owner, err := sync.vectorOwnerIdentity(ctx)
+				require.NoError(t, err)
+				// This hand-built stale list traps a regression that reuses the scope's generation list.
+				scope = vectorPushScope{gen: vectorGeneration{id: genA}, genIDs: []int64{genA}, owner: owner}
+			}
+			fake.gen.Fingerprint = "fp-b"
+			if tt.staleScope {
+				_, err = sync.Push(ctx, false, nil)
+				require.NoError(t, err)
+			}
+			fake.hashes["X"] = "new"
+			tt.mutate(fake)
+			if tt.staleScope {
+				_, err = sync.pushVectorSession(ctx, &scope, &fakeVectorExport{source: fake}, "X", "new")
+			} else {
+				_, err = sync.Push(ctx, false, nil)
+			}
+			require.NoError(t, err)
+			genB, _, ok, err := LookupVectorGeneration(ctx, pg, "fp-b")
+			require.NoError(t, err)
+			require.True(t, ok)
+			otherGen := genA
+			if tt.staleScope {
+				otherGen = genB
+			}
+			if tt.ordinal {
+				// Confirm the metadata change was applied before checking the other generation.
+				require.Equal(t, 1, countRows(t, pg, `SELECT count(*) FROM vector_documents WHERE doc_key='X#0' AND ordinal=2`))
+			}
+			for key, want := range tt.wantChunks {
+				assert.Equal(t, want, countRows(t, pg, `SELECT count(*) FROM `+vectorChunkTable(otherGen)+` WHERE doc_key=$1`, key), key)
+			}
+			assert.Equal(t, tt.wantState, countRows(t, pg, `SELECT count(*) FROM vector_push_state WHERE generation_id=$1 AND session_id=$2`, otherGen, "X"))
+			if tt.recover {
+				assert.Equal(t, 1, countRows(t, pg, `SELECT count(*) FROM `+vectorChunkTable(genB)+` WHERE doc_key=$1`, "X#0"))
+				searcher := NewVectorSearcher(pg, genA, 4, searchMaxInputChars, fixedEncoder([]float32{1, 0, 0, 0}))
+				hits, err := dbtest.SemanticSearch(ctx, searcher, "query", 10)
+				require.NoError(t, err)
+				require.Len(t, hits, 1)
+				assert.Equal(t, "unchanged", hits[0].Snippet)
+				fake.gen.Fingerprint = "fp-a"
+				_, err = sync.Push(ctx, false, nil)
+				require.NoError(t, err)
+				assert.Equal(t, 1, countRows(t, pg, `SELECT count(*) FROM `+vectorChunkTable(genA)+` WHERE doc_key=$1`, "X#0"))
+				assert.Equal(t, 1, countRows(t, pg, `SELECT count(*) FROM vector_push_state WHERE generation_id=$1 AND session_id=$2`, genA, "X"))
+			}
+		})
+	}
+}

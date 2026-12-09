@@ -901,8 +901,7 @@ fixtures retain this field; missing identities remain source-local.
   `...(1/5 in 183ms)... retries=1 max_retries=5 sampling_error=...`. The
   owning thread comes from the SQLite column and the turn, when present, comes
   from the tracing span. This input is not part of the rollout parser or its
-  data-version digest. Data version 214 protects stored retry diagnostics from
-  older archive writers without a rollout reparse. See
+  data-version digest, and adding it needed no data version. See
   `TestReadCodexRetryLogWAL` for the synthetic replay fixture.
 
 - **Launched runs (rechecked 2026-11-30):** The pinned
@@ -1589,6 +1588,16 @@ fixtures retain this field; missing identities remain source-local.
   markers; Agentsview maps those to `tool_calls.file_path` and emits one tool
   call per file. `custom_tool_call` items carry the same patch text under
   `input` instead of a JSON `patch` argument.
+
+- **apply_patch outcomes (rechecked 2026-12-08):** A Codex CLI
+  `0.174.0-alpha.17` rollout from synthetic local patch attempts recorded
+  `custom_tool_call_output` without `status` for both a verification failure
+  (`apply_patch verification failed: …`) and a write failure (`Exit code: 1`,
+  `Wall time: … seconds`, `Output:`). The recorded success shape reproduced in
+  the parser fixture has the same envelope with `Exit code: 0`. The Codex
+  parser defaults these events to `completed`. Friction reads the outcome from
+  the final event for Codex `apply_patch` only, so backfill can recover
+  failures without rewriting archived events or needing the original rollout.
 
 - **Tool working directories (rechecked 2026-11-29):** The Codex
   [`exec_command` schema](https://github.com/openai/codex/blob/main/codex-rs/core/src/tools/handlers/shell_spec.rs)
@@ -5944,6 +5953,18 @@ schemas keep their existing ordering behavior.
   rows, literal tags, incomplete envelopes, and empty requests retain their
   text. Evidence remains `no-public-source`. Ordinary sync repairs existing
   CLI messages and titles in place, even when source files are unchanged.
+
+- **Headless no-tool-call nudge (checked 2026-12-05):** Antigravity CLI 1.5.22
+  reported in
+  [agentsview#3625](https://github.com/kenn-io/agentsview/issues/3625) injects
+  a fixed `step_type` 14 user step (`You did not call any tools. ...`) when a
+  headless model turn answers without calling a tool. Agentsview marks a
+  normalized match as a system row with no visible dialogue unless it matches
+  a `history.jsonl` entry for the conversation (by `conversationId`, or for
+  untagged CLI 1.4.7 rows by text, workspace, and 60-second timestamp
+  proximity), so injected nudges do not raise `user_message_count` or bypass
+  automated-session classification. Evidence remains `no-public-source`. Data
+  version 214 reparses existing `antigravity-cli` sources in place.
 
 - **Agentsview:** `internal/parser/antigravity_cli.go`,
   `internal/parser/antigravity_crypto.go`,

@@ -705,7 +705,7 @@ func TestSessionExportUsageCacheInvalidationAndPricingChanges(t *testing.T) {
 		require.NoError(t, uc.tx.Rollback())
 
 		txCache := &sessionExportTxCache{
-			databaseID:      dbID,
+			identity:        exportArchiveIdentity{databaseID: dbID},
 			pricingRows:     pRows,
 			pricingDigest:   pDigest,
 			pricingLoaded:   true,
@@ -1156,7 +1156,7 @@ func TestSessionExportRateMemoWindowExpansion(t *testing.T) {
 	}
 	digest, err := export.EffectivePricingDigest(rows)
 	require.NoError(t, err)
-	memo := newSessionExportRateMemo(export.NewPricingResolverWithDigest(rows, digest))
+	memo := newUsageRateMemo(export.NewPricingResolverWithDigest(rows, digest))
 
 	oldRate, err := memo.resolve("", "kimi-for-coding", "2025-01-10T10:01:00Z")
 	require.NoError(t, err)

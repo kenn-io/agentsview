@@ -545,6 +545,177 @@ func TestAntigravityCLIDBPreservesTypedPromptMissingFromHistory(t *testing.T) {
 	assert.Equal(t, "typed prompt", sess.FirstMessage)
 }
 
+func TestAntigravityCLIDBNoToolCallNudgeIsNotAUserTurn(t *testing.T) {
+	const id = "33333333-4444-5555-6666-777777777777"
+	const prompt = "You are a code reviewer. Review the diff."
+	// The runner text as agy stores it, with surrounding whitespace and a
+	// line break that normalization must ignore.
+	const nudge = "  You did not call any tools.\nYou should continue calling tools until you've completed your task. If you have completed your task call the finish tool.\n"
+
+	writeSession := func(t *testing.T, nudgeText string) (string, string) {
+		t.Helper()
+		root := t.TempDir()
+		mustMkdir(t, filepath.Join(root, "conversations"))
+		dbPath := filepath.Join(root, "conversations", id+".db")
+		db, err := sql.Open("sqlite3", dbPath)
+		require.NoError(t, err)
+		createAntigravityStepTables(t, db)
+		mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
+			0, 14, agTestUserStep(1779000000, prompt))
+		mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
+			1, 15, agTestPlannerStep(1779000100, "review verdict", ""))
+		mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
+			2, 14, agTestUserStep(1779000200, nudgeText))
+		mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
+			3, 15, agTestPlannerStep(1779000300, "done", ""))
+		require.NoError(t, db.Close())
+		return root, dbPath
+	}
+
+	t.Run("runner nudge is a system row", func(t *testing.T) {
+		_, dbPath := writeSession(t, nudge)
+		sess, msgs, err := parseAntigravityCLITestSession(t, dbPath, "", "test-machine")
+		require.NoError(t, err)
+		require.Len(t, msgs, 4)
+		assert.Equal(t, RoleUser, msgs[2].Role)
+		assert.Contains(t, msgs[2].Content, "You did not call any tools.")
+		assert.True(t, msgs[2].IsSystem, "runner nudge is a system row")
+		assert.Nil(t, msgs[2].DialogueText, "system rows leave dialogue unset")
+		assert.Equal(t, 1, sess.UserMessageCount)
+		assert.Equal(t, prompt, sess.FirstMessage)
+	})
+
+	t.Run("wrapped runner nudge is a system row", func(t *testing.T) {
+		wrapped := "<USER_REQUEST>\n" + strings.TrimSpace(nudge) + "\n</USER_REQUEST>\n<ADDITIONAL_METADATA>ignored</ADDITIONAL_METADATA>"
+		_, dbPath := writeSession(t, wrapped)
+		sess, msgs, err := parseAntigravityCLITestSession(t, dbPath, "", "test-machine")
+		require.NoError(t, err)
+		require.Len(t, msgs, 4)
+		assert.Equal(t, RoleUser, msgs[2].Role)
+		assert.Equal(t, strings.TrimSpace(nudge), msgs[2].Content)
+		assert.True(t, msgs[2].IsSystem, "wrapped runner nudge is a system row")
+		assert.Nil(t, msgs[2].DialogueText, "system rows leave dialogue unset")
+		assert.Equal(t, 1, sess.UserMessageCount)
+		assert.Equal(t, prompt, sess.FirstMessage)
+	})
+
+	t.Run("same text in history stays a user turn", func(t *testing.T) {
+		root, dbPath := writeSession(t, nudge)
+		promptJSON, err := json.Marshal(prompt)
+		require.NoError(t, err)
+		typedJSON, err := json.Marshal(strings.TrimSpace(nudge))
+		require.NoError(t, err)
+		mustWrite(t, filepath.Join(root, "history.jsonl"), []byte(
+			`{"display":`+string(promptJSON)+`,"timestamp":1779000000000,"conversationId":"`+id+`"}`+"\n"+
+				`{"display":`+string(typedJSON)+`,"timestamp":1779000200000,"conversationId":"`+id+`"}`+"\n"))
+
+		sess, msgs, err := parseAntigravityCLITestSession(t, dbPath, "", "test-machine")
+		require.NoError(t, err)
+		require.Len(t, msgs, 4)
+		assert.Equal(t, RoleUser, msgs[2].Role)
+		assert.False(t, msgs[2].IsSystem, "a typed prompt keeps its user turn")
+		assert.Equal(t, new(strings.TrimSpace(nudge)), msgs[2].DialogueText)
+		assert.Equal(t, 2, sess.UserMessageCount)
+	})
+
+	t.Run("untagged history preserves typed reminder matching workspace and time", func(t *testing.T) {
+		root, dbPath := writeSession(t, nudge)
+		promptJSON, err := json.Marshal(prompt)
+		require.NoError(t, err)
+		typedJSON, err := json.Marshal(strings.TrimSpace(nudge))
+		require.NoError(t, err)
+		mustWrite(t, filepath.Join(root, "history.jsonl"), []byte(
+			`{"display":`+string(promptJSON)+`,"timestamp":1779000005000,"workspace":"/tmp/interactive-proj"}`+"\n"+
+				`{"display":`+string(typedJSON)+`,"timestamp":1779000205000,"workspace":"/tmp/interactive-proj"}`+"\n"))
+
+		sess, msgs, err := parseAntigravityCLITestSession(t, dbPath, "", "test-machine")
+		require.NoError(t, err)
+		require.Len(t, msgs, 4)
+		assert.Equal(t, "/tmp/interactive-proj", sess.Cwd)
+		assert.False(t, msgs[2].IsSystem, "untagged CLI 1.4.7 typed prompt keeps its user turn")
+		assert.Equal(t, new(strings.TrimSpace(nudge)), msgs[2].DialogueText)
+		assert.Equal(t, 2, sess.UserMessageCount)
+	})
+
+	t.Run("untagged history in different workspace still demotes runner nudge", func(t *testing.T) {
+		root, dbPath := writeSession(t, nudge)
+		promptJSON, err := json.Marshal(prompt)
+		require.NoError(t, err)
+		typedJSON, err := json.Marshal(strings.TrimSpace(nudge))
+		require.NoError(t, err)
+		mustWrite(t, filepath.Join(root, "history.jsonl"), []byte(
+			`{"display":`+string(promptJSON)+`,"timestamp":1779000005000,"workspace":"/tmp/session-proj"}`+"\n"+
+				`{"display":`+string(typedJSON)+`,"timestamp":1779000205000,"workspace":"/tmp/other-proj"}`+"\n"))
+
+		sess, msgs, err := parseAntigravityCLITestSession(t, dbPath, "", "test-machine")
+		require.NoError(t, err)
+		require.Len(t, msgs, 4)
+		assert.Equal(t, "/tmp/session-proj", sess.Cwd)
+		assert.True(t, msgs[2].IsSystem, "different workspace untagged history must not preserve runner nudge")
+		assert.Nil(t, msgs[2].DialogueText)
+		assert.Equal(t, 1, sess.UserMessageCount)
+	})
+
+	t.Run("untagged history outside timestamp window still demotes runner nudge", func(t *testing.T) {
+		root, dbPath := writeSession(t, nudge)
+		promptJSON, err := json.Marshal(prompt)
+		require.NoError(t, err)
+		typedJSON, err := json.Marshal(strings.TrimSpace(nudge))
+		require.NoError(t, err)
+		mustWrite(t, filepath.Join(root, "history.jsonl"), []byte(
+			`{"display":`+string(promptJSON)+`,"timestamp":1779000005000,"workspace":"/tmp/session-proj"}`+"\n"+
+				`{"display":`+string(typedJSON)+`,"timestamp":1779000320000,"workspace":"/tmp/session-proj"}`+"\n"))
+
+		sess, msgs, err := parseAntigravityCLITestSession(t, dbPath, "", "test-machine")
+		require.NoError(t, err)
+		require.Len(t, msgs, 4)
+		assert.True(t, msgs[2].IsSystem, "stale untagged history outside 60s window must not preserve runner nudge")
+		assert.Nil(t, msgs[2].DialogueText)
+		assert.Equal(t, 1, sess.UserMessageCount)
+	})
+
+	t.Run("one untagged history row preserves only the closest matching turn", func(t *testing.T) {
+		root := t.TempDir()
+		mustMkdir(t, filepath.Join(root, "conversations"))
+		dbPath := filepath.Join(root, "conversations", id+".db")
+		db, err := sql.Open("sqlite3", dbPath)
+		require.NoError(t, err)
+		createAntigravityStepTables(t, db)
+		mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
+			0, 14, agTestUserStep(1779000000, prompt))
+		mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
+			1, 15, agTestPlannerStep(1779000100, "first answer", ""))
+		// Typed prompt at 1779000200 (5s from history), followed by an
+		// injected runner nudge at 1779000220 (15s from the same history row).
+		mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
+			2, 14, agTestUserStep(1779000200, nudge))
+		mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
+			3, 15, agTestPlannerStep(1779000210, "second answer", ""))
+		mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
+			4, 14, agTestUserStep(1779000220, nudge))
+		mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
+			5, 15, agTestPlannerStep(1779000230, "done", ""))
+		require.NoError(t, db.Close())
+
+		promptJSON, err := json.Marshal(prompt)
+		require.NoError(t, err)
+		typedJSON, err := json.Marshal(strings.TrimSpace(nudge))
+		require.NoError(t, err)
+		mustWrite(t, filepath.Join(root, "history.jsonl"), []byte(
+			`{"display":`+string(promptJSON)+`,"timestamp":1779000005000,"workspace":"/tmp/session-proj"}`+"\n"+
+				`{"display":`+string(typedJSON)+`,"timestamp":1779000205000,"workspace":"/tmp/session-proj"}`+"\n"))
+
+		sess, msgs, err := parseAntigravityCLITestSession(t, dbPath, "", "test-machine")
+		require.NoError(t, err)
+		require.Len(t, msgs, 6)
+		assert.False(t, msgs[2].IsSystem, "typed reminder matched to untagged history stays a user turn")
+		assert.Equal(t, new(strings.TrimSpace(nudge)), msgs[2].DialogueText)
+		assert.True(t, msgs[4].IsSystem, "subsequent injected nudge without its own history row is demoted")
+		assert.Nil(t, msgs[4].DialogueText)
+		assert.Equal(t, 2, sess.UserMessageCount)
+	})
+}
+
 func TestAntigravityCLIHistoryKeepsTurnOrder(t *testing.T) {
 	type historyRow struct {
 		prompt    string

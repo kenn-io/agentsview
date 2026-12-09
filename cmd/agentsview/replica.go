@@ -874,8 +874,8 @@ func resolvePushProjects(
 		exclude = splitProjectList(cfg.ExcludeProjects)
 		projects = nil
 	}
-	if len(projects) > 0 && len(exclude) > 0 {
-		return nil, nil, errors.New("projects and exclude_projects are mutually exclusive")
+	if err := storage.ValidateProjectFilters(projects, exclude); err != nil {
+		return nil, nil, err
 	}
 	return projects, exclude, nil
 }

@@ -9,7 +9,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -363,9 +365,7 @@ func runExportSessions(cmd *cobra.Command, cfg exportSessionsConfig) error {
 		database = reopened
 	}
 	database.SetReportingMachine(appCfg.LocalSessionMachine())
-	if err := ensureExportSessionsPricing(ctx, database, appCfg); err != nil {
-		return err
-	}
+	applyEmptyCatalogPricing(database, appCfg.CustomModelPricing)
 	databaseID, err := database.GetDatabaseID(ctx)
 	if err != nil {
 		if errors.Is(err, db.ErrDatabaseIDMissing) {
@@ -623,25 +623,6 @@ func waitForExportBackfill(ctx context.Context, progress io.Writer, cfg *config.
 		case <-timer.C:
 		}
 	}
-}
-
-// ensureExportSessionsPricing installs embedded fallback plus custom pricing
-// for archives whose model_pricing table was never seeded (fresh sync-only
-// archives, before serve or usage commands run). The read-only export cannot
-// seed the table, and the overlay would override newer fetched rows, so it is
-// gated on the table being empty.
-func ensureExportSessionsPricing(
-	ctx context.Context, database *db.DB, appCfg config.Config,
-) error {
-	seeded, err := database.HasModelPricingRows(ctx)
-	if err != nil {
-		return fmt.Errorf("checking export pricing: %w", err)
-	}
-	if seeded {
-		return nil
-	}
-	applyFallbackPricing(database, appCfg.CustomModelPricing)
-	return nil
 }
 
 func validateExportSessionsCursorFlags(flags *pflag.FlagSet) error {
@@ -1072,19 +1053,10 @@ func mergeExportSessionsStringSets(a, b []string) []string {
 			set[value] = struct{}{}
 		}
 	}
-	return sortedStringSet(set)
-}
-
-func sortedStringSet(set map[string]struct{}) []string {
 	if len(set) == 0 {
 		return []string{}
 	}
-	values := make([]string, 0, len(set))
-	for value := range set {
-		values = append(values, value)
-	}
-	sort.Strings(values)
-	return values
+	return slices.Sorted(maps.Keys(set))
 }
 
 func isExportSessionsCursorReset(err error) bool {

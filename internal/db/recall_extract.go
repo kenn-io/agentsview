@@ -230,9 +230,13 @@ func (db *DB) ActivateExtractGeneration(
 	if err != nil {
 		return err
 	}
+	allowCandidates := db.ExtractCandidateFindingsAllowed()
+	projects := db.extractProjectScope()
+	eligible, eligibleArgs := extractEligibleSessionPredicate(
+		scanVersions, quietCutoff, allowCandidates, projects, "s.project")
 	if err := verifyExtractActivationCoverageTx(
-		ctx, tx, fingerprint, scanVersions, quietCutoff,
-		db.ExtractCandidateFindingsAllowed(), serving,
+		ctx, tx, fingerprint, scanVersions, serving,
+		eligible, eligibleArgs, allowCandidates, projects,
 	); err != nil {
 		return err
 	}
@@ -287,24 +291,11 @@ func (db *DB) ActivateExtractGeneration(
 	// race against a restore that arrives first — while a cleared session
 	// is rediscovered and re-extracted from scratch when it settles or
 	// returns.
-	versionMarks := strings.TrimSuffix(
-		strings.Repeat("?,", len(scanVersions)), ",")
-	// Concatenation, not a second Sprintf pass: the rendered eligibility
-	// SQL contains literal % characters (strftime), which a re-format
-	// would mangle into %!Y(MISSING)-style garbage.
 	staleSessionFor := func(idColumn string) string {
 		return `NOT EXISTS (SELECT 1 FROM sessions s
-			WHERE s.id = ` + idColumn + `
-			  AND ` +
-			fmt.Sprintf(extractEligibleSessionSQL, versionMarks,
-				extractFindingsGateSQL(db.ExtractCandidateFindingsAllowed())) + `)`
+			WHERE s.id = ` + idColumn + ` AND ` + eligible + `)`
 	}
-	staleArgs := make([]any, 0, len(scanVersions)+2)
-	staleArgs = append(staleArgs, fingerprint)
-	for _, version := range scanVersions {
-		staleArgs = append(staleArgs, version)
-	}
-	staleArgs = append(staleArgs, quietCutoff.UTC().Format(extractTimeLayout))
+	staleArgs := append([]any{fingerprint}, eligibleArgs...)
 	if _, err := tx.ExecContext(ctx, `
 		DELETE FROM recall_entries
 		WHERE review_state = 'unreviewed_auto' AND status = 'archived'
@@ -406,22 +397,19 @@ func (db *DB) ActivateExtractGeneration(
 // excludes their entries and the retraction pass removes them.
 func verifyExtractActivationCoverageTx(
 	ctx context.Context, tx *sql.Tx, fingerprint string,
-	scanVersions []string, quietCutoff time.Time, allowCandidates bool,
-	serving bool,
+	scanVersions []string, serving bool,
+	eligible string, eligibleArgs []any, allowCandidates bool, projects extractProjectScope,
 ) error {
-	gate := extractFindingsGateSQL(allowCandidates)
-	versionMarks := strings.TrimSuffix(
-		strings.Repeat("?,", len(scanVersions)), ",")
 	if serving {
 		if err := refuseUnfinishedExtractCoverageTx(
-			ctx, tx, fingerprint, scanVersions, quietCutoff,
-			versionMarks, gate,
+			ctx, tx, fingerprint, eligible, eligibleArgs,
 		); err != nil {
 			return err
 		}
 	}
-	args := make([]any, 0, len(scanVersions)+2)
-	args = append(args, fingerprint, ExtractProgressDone)
+	versionMarks := listPlaceholders(len(scanVersions))
+	ineligible, ineligibleArgs := extractSessionIneligibleSQL(allowCandidates, projects)
+	args := append([]any{fingerprint, ExtractProgressDone}, ineligibleArgs...)
 	for _, version := range scanVersions {
 		args = append(args, version)
 	}
@@ -436,7 +424,7 @@ func verifyExtractActivationCoverageTx(
 		SELECT COUNT(*) FROM recall_extract_progress p
 		JOIN sessions s ON s.id = p.session_id
 		WHERE p.generation_fingerprint = ? AND p.state = ?
-		  AND NOT (`+extractSessionIneligibleSQL(allowCandidates)+`)
+		  AND NOT (`+ineligible+`)
 		  AND (
 			((s.local_modified_at IS NULL AND p.content_stamped_at = '')
 				OR s.local_modified_at >= p.content_stamped_at)
@@ -452,12 +440,7 @@ func verifyExtractActivationCoverageTx(
 			"generation %s has %d completed sessions whose coverage went "+
 				"stale: %w", fingerprint, stale, ErrExtractActivationBlocked)
 	}
-	stagedArgs := make([]any, 0, len(scanVersions)+4)
-	stagedArgs = append(stagedArgs, fingerprint, ExtractProgressPartial, ExtractProgressFailed)
-	for _, version := range scanVersions {
-		stagedArgs = append(stagedArgs, version)
-	}
-	stagedArgs = append(stagedArgs, quietCutoff.UTC().Format(extractTimeLayout))
+	stagedArgs := append([]any{fingerprint, ExtractProgressPartial, ExtractProgressFailed}, eligibleArgs...)
 	// Partial and failed rows can hold staged entries until extraction
 	// resumes. A session write after their coverage stamp makes that output
 	// stale. Only eligible sessions with staged output count: the cleanup
@@ -467,7 +450,7 @@ func verifyExtractActivationCoverageTx(
 		SELECT COUNT(*) FROM recall_extract_progress p
 		JOIN sessions s ON s.id = p.session_id
 		WHERE p.generation_fingerprint = ? AND p.state IN (?, ?)
-		  AND `+fmt.Sprintf(extractEligibleSessionSQL, versionMarks, gate)+`
+		  AND `+eligible+`
 		  AND ((s.local_modified_at IS NULL AND p.content_stamped_at = '')
 			OR s.local_modified_at >= p.content_stamped_at)
 		  AND EXISTS (
@@ -490,8 +473,7 @@ func verifyExtractActivationCoverageTx(
 	}
 	if serving {
 		if err := refuseUncoveredEligibleSessionsTx(
-			ctx, tx, fingerprint, scanVersions, quietCutoff,
-			versionMarks, gate,
+			ctx, tx, fingerprint, eligible, eligibleArgs,
 		); err != nil {
 			return err
 		}
@@ -530,22 +512,15 @@ func extractCorpusServingTx(ctx context.Context, tx *sql.Tx) (bool, error) {
 // re-extracts once the session settles.
 func refuseUnfinishedExtractCoverageTx(
 	ctx context.Context, tx *sql.Tx, fingerprint string,
-	scanVersions []string, quietCutoff time.Time,
-	versionMarks, gate string,
+	eligible string, eligibleArgs []any,
 ) error {
-	args := make([]any, 0, len(scanVersions)+4)
-	args = append(args,
-		fingerprint, ExtractProgressPending, ExtractProgressPartial)
-	for _, version := range scanVersions {
-		args = append(args, version)
-	}
-	args = append(args, quietCutoff.UTC().Format(extractTimeLayout))
+	args := append([]any{fingerprint, ExtractProgressPending, ExtractProgressPartial}, eligibleArgs...)
 	var building int
 	if err := tx.QueryRowContext(ctx, `
 		SELECT COUNT(*) FROM recall_extract_progress p
 		JOIN sessions s ON s.id = p.session_id
 		WHERE p.generation_fingerprint = ? AND p.state IN (?, ?)
-		  AND `+fmt.Sprintf(extractEligibleSessionSQL, versionMarks, gate),
+		  AND `+eligible,
 		args...,
 	).Scan(&building); err != nil {
 		return fmt.Errorf("counting unfinished coverage: %w", err)
@@ -563,20 +538,16 @@ func refuseUnfinishedExtractCoverageTx(
 // extracted, and no progress-based gate can see work that left no row.
 func refuseUncoveredEligibleSessionsTx(
 	ctx context.Context, tx *sql.Tx, fingerprint string,
-	scanVersions []string, quietCutoff time.Time,
-	versionMarks, gate string,
+	eligible string, eligibleArgs []any,
 ) error {
-	args := make([]any, 0, len(scanVersions)+2)
-	for _, version := range scanVersions {
-		args = append(args, version)
-	}
-	args = append(args,
-		quietCutoff.UTC().Format(extractTimeLayout), fingerprint)
+	args := make([]any, 0, len(eligibleArgs)+1)
+	args = append(args, eligibleArgs...)
+	args = append(args, fingerprint)
 	var uncovered bool
 	if err := tx.QueryRowContext(ctx, `
 		SELECT EXISTS (
 			SELECT 1 FROM sessions s
-			WHERE `+fmt.Sprintf(extractEligibleSessionSQL, versionMarks, gate)+`
+			WHERE `+eligible+`
 			  AND NOT EXISTS (
 				SELECT 1 FROM recall_extract_progress p
 				WHERE p.session_id = s.id
@@ -1265,6 +1236,32 @@ type ExtractCandidateQuery struct {
 	// allowCandidateFindings mirrors DB.ExtractCandidateFindingsAllowed at
 	// query time; ExtractCandidates sets it, tests may leave it zero.
 	allowCandidateFindings bool
+	projects               extractProjectScope
+}
+
+type extractProjectScope struct {
+	include, exclude []string
+}
+
+// SetExtractProjectFilter sets the archive's extraction-only project scope.
+// Each daemon or manual command applies it before starting extraction work.
+func (db *DB) SetExtractProjectFilter(projects, excludeProjects []string) {
+	db.extractProjects.Store(&extractProjectScope{
+		include: slices.Clone(projects), exclude: slices.Clone(excludeProjects),
+	})
+}
+
+func (db *DB) extractProjectScope() extractProjectScope {
+	if scope := db.extractProjects.Load(); scope != nil {
+		return *scope
+	}
+	return extractProjectScope{}
+}
+
+// ExtractProjectAllowed applies the same exact label matching as replica push.
+func (db *DB) ExtractProjectAllowed(project string) bool {
+	scope := db.extractProjectScope()
+	return ProjectMatchesPushScope(project, scope.include, scope.exclude)
 }
 
 // extractFindingsGateSQL is the secret_findings predicate shared by every
@@ -1297,6 +1294,25 @@ const extractEligibleSessionSQL = `s.deleted_at IS NULL
 	AND s.ended_at != ''
 	AND strftime('%%Y-%%m-%%dT%%H:%%M:%%fZ', s.ended_at) <= ?`
 
+func extractEligibleSessionPredicate(
+	scanVersions []string, quietCutoff time.Time, allowCandidates bool,
+	projects extractProjectScope, projectColumn string,
+) (string, []any) {
+	eligible := fmt.Sprintf(extractEligibleSessionSQL, listPlaceholders(len(scanVersions)),
+		extractFindingsGateSQL(allowCandidates))
+	projectSQL, projectArgs := projectScopeSQL(projectColumn, projects.include, projects.exclude)
+	args := make([]any, 0, len(scanVersions)+1+len(projectArgs))
+	for _, version := range scanVersions {
+		args = append(args, version)
+	}
+	args = append(args, quietCutoff.UTC().Format(extractTimeLayout))
+	if projectSQL != "" {
+		eligible += " AND " + projectSQL
+		args = append(args, projectArgs...)
+	}
+	return eligible, args
+}
+
 // extractCandidateSQL builds the candidates query as a union of indexed
 // arms: discovery walks sessions by local_modified_at (bounded by
 // ChangedSince when set) for sessions with no progress row; the queue arm
@@ -1318,16 +1334,16 @@ func extractCandidateSQL(q ExtractCandidateQuery) (string, []any, error) {
 	if limit <= 0 {
 		limit = -1
 	}
-	versionMarks := strings.Repeat("?,", len(q.ScanVersions))
-	versionMarks = versionMarks[:len(versionMarks)-1]
-	eligible := fmt.Sprintf(extractEligibleSessionSQL, versionMarks,
-		extractFindingsGateSQL(q.allowCandidateFindings))
-	eligibleArgs := make([]any, 0, len(q.ScanVersions)+1)
-	for _, version := range q.ScanVersions {
-		eligibleArgs = append(eligibleArgs, version)
+	projectColumn := "s.project"
+	if !q.ChangedSince.IsZero() || q.IncludeDone && !q.DoneChangedSince.IsZero() {
+		// Keep project matching a residual filter on bounded passes. An
+		// index seek by project can otherwise walk its entire history
+		// instead of taking the local_modified_at ranges. Unary + prevents
+		// that seek; the column and bound labels are both SQLite text.
+		projectColumn = "+s.project"
 	}
-	eligibleArgs = append(eligibleArgs,
-		q.QuietCutoff.UTC().Format(extractTimeLayout))
+	eligible, eligibleArgs := extractEligibleSessionPredicate(
+		q.ScanVersions, q.QuietCutoff, q.allowCandidateFindings, q.projects, projectColumn)
 
 	var sb strings.Builder
 	var args []any
@@ -1428,9 +1444,7 @@ func extractCandidateSQL(q ExtractCandidateQuery) (string, []any, error) {
 }
 
 // ExtractCandidates returns eligible session ids, newest ended first.
-// Eligibility encodes the extraction privacy boundary and is deliberately
-// not configurable: automated sessions, trashed sessions, and sessions with
-// any secret findings never reach the extraction model.
+// The project scope can only narrow the existing extraction gates.
 func (db *DB) ExtractCandidates(
 	ctx context.Context, q ExtractCandidateQuery,
 ) ([]string, error) {
@@ -1438,6 +1452,7 @@ func (db *DB) ExtractCandidates(
 		ctx = context.Background()
 	}
 	q.allowCandidateFindings = db.ExtractCandidateFindingsAllowed()
+	q.projects = db.extractProjectScope()
 	query, args, err := extractCandidateSQL(q)
 	if err != nil {
 		return nil, err
@@ -1459,6 +1474,29 @@ func (db *DB) ExtractCandidates(
 		return nil, fmt.Errorf("reading extract candidates: %w", err)
 	}
 	return ids, nil
+}
+
+// CountExtractProjectExcludedSessions counts sessions that would be eligible
+// now if no project filter were configured, regardless of their progress.
+func (db *DB) CountExtractProjectExcludedSessions(
+	ctx context.Context, scanVersions []string, quietCutoff time.Time,
+) (int, error) {
+	projects := db.extractProjectScope()
+	projectSQL, projectArgs := projectScopeSQL("s.project", projects.include, projects.exclude)
+	if projectSQL == "" {
+		return 0, nil
+	}
+	eligible, args := extractEligibleSessionPredicate(
+		scanVersions, quietCutoff, db.ExtractCandidateFindingsAllowed(), extractProjectScope{}, "s.project")
+	var count int
+	err := db.getReader().QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM sessions s WHERE `+eligible+` AND NOT (`+projectSQL+`)`,
+		append(args, projectArgs...)...,
+	).Scan(&count)
+	if err != nil {
+		return 0, fmt.Errorf("counting sessions excluded by project filter: %w", err)
+	}
+	return count, nil
 }
 
 // InsertExtractedRecallEntries inserts entries whose deterministic ids are
@@ -1573,7 +1611,7 @@ func (db *DB) CommitExtractedUnit(
 		return 0, fmt.Errorf("begin extracted unit commit: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := verifyExtractSessionGuardTx(ctx, tx, ExtractSessionGuard{
+	if err := db.verifyExtractSessionGuardTx(ctx, tx, ExtractSessionGuard{
 		AllowCandidateFindings: db.ExtractCandidateFindingsAllowed(),
 		SessionID:              u.SessionID,
 		ScanVersions:           u.ScanVersions,
@@ -1645,22 +1683,22 @@ type ExtractSessionGuard struct {
 	EndedAt                *string
 }
 
-func verifyExtractSessionGuardTx(
+func (db *DB) verifyExtractSessionGuardTx(
 	ctx context.Context, tx *sql.Tx, u ExtractSessionGuard,
 ) error {
 	var (
 		deletedAt, revision, localModified, endedAt sql.NullString
 		isAutomated                                 bool
 		leakCount, messageCount                     int
-		rulesVersion                                string
+		rulesVersion, project                       string
 	)
 	err := tx.QueryRowContext(ctx, `
 		SELECT deleted_at, is_automated, secret_leak_count,
 		       secrets_rules_version, message_count,
-		       transcript_revision, local_modified_at, ended_at
+		       transcript_revision, local_modified_at, ended_at, project
 		FROM sessions WHERE id = ?`, u.SessionID,
 	).Scan(&deletedAt, &isAutomated, &leakCount, &rulesVersion,
-		&messageCount, &revision, &localModified, &endedAt)
+		&messageCount, &revision, &localModified, &endedAt, &project)
 	if errors.Is(err, sql.ErrNoRows) {
 		return extractDriftErrorf("session %s vanished", u.SessionID)
 	}
@@ -1681,6 +1719,8 @@ func verifyExtractSessionGuardTx(
 	case !versionOK:
 		return extractDriftErrorf(
 			"session %s lost its current secret scan", u.SessionID)
+	case !db.ExtractProjectAllowed(project):
+		return extractDriftErrorf("session %s is excluded by the project filter", u.SessionID)
 	case messageCount != u.MessageCount:
 		return extractDriftErrorf(
 			"session %s message count moved from %d to %d",
@@ -1776,19 +1816,24 @@ func bindExtractedEvidenceTx(
 }
 
 // extractSessionIneligibleSQL matches sessions (aliased s) whose extraction
-// output must be retracted: trashed, flagged automated, or carrying secret
-// findings or leaks. Stale or missing scan versions deliberately do not
-// qualify — they are transient (every transcript write clears the stamp
-// until rescan) and retracting on them would rebuild the corpus on every
-// sync.
-func extractSessionIneligibleSQL(allowCandidates bool) string {
-	return `s.deleted_at IS NOT NULL
+// output must be retracted: trashed, flagged automated, carrying secret
+// findings or leaks, or outside the project scope. Stale or missing scan
+// versions deliberately do not qualify: every transcript write clears the
+// stamp until rescan, so retracting on them would rebuild the corpus on
+// every sync.
+func extractSessionIneligibleSQL(allowCandidates bool, projects extractProjectScope) (string, []any) {
+	ineligible := `s.deleted_at IS NOT NULL
 	OR s.is_automated != 0
 	OR s.secret_leak_count > 0
 	OR EXISTS (
 		SELECT 1 FROM secret_findings sf WHERE ` +
 		extractFindingsGateSQL(allowCandidates) + `
 	)`
+	projectSQL, args := projectScopeSQL("s.project", projects.include, projects.exclude)
+	if projectSQL != "" {
+		ineligible += " OR NOT (" + projectSQL + ")"
+	}
+	return ineligible, args
 }
 
 // ReconcileIneligibleExtractSessions removes the generated corpus of
@@ -1802,8 +1847,9 @@ func extractSessionIneligibleSQL(allowCandidates bool) string {
 // rediscovered and re-extracted from scratch. Both deletes are set-based —
 // no per-session host parameters, so retraction cannot be blocked by
 // SQLite's parameter limit however many sessions match. changedSince bounds
-// the walk: every ineligibility write records a local write, so the zero
-// value (fresh manager) is the only unbounded path. Returns how many
+// the walk by local write time. Worktree mapping can change a project without
+// a local write stamp, so it retracts excluded sessions in its own transaction.
+// The zero value (fresh manager) is the only unbounded path. Returns how many
 // progress rows were removed and how many entries were deleted.
 func (db *DB) ReconcileIneligibleExtractSessions(
 	ctx context.Context, changedSince time.Time,
@@ -1821,25 +1867,43 @@ func (db *DB) ReconcileIneligibleExtractSessions(
 		return 0, 0, fmt.Errorf("begin extract reconcile: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	ineligible := `
-		SELECT s.id FROM sessions s
-		WHERE (` + extractSessionIneligibleSQL(db.ExtractCandidateFindingsAllowed()) + `)`
-	var bound []any
+	predicate, bound := extractSessionIneligibleSQL(
+		db.ExtractCandidateFindingsAllowed(), db.extractProjectScope())
+	ineligible := `SELECT s.id FROM sessions s WHERE (` + predicate + `)`
 	if !changedSince.IsZero() {
-		ineligible += `
-		  AND s.local_modified_at >= ?`
-		bound = append(bound,
-			changedSince.UTC().Format(extractTimeLayout))
+		ineligible += ` AND s.local_modified_at >= ?`
+		bound = append(bound, changedSince.UTC().Format(extractTimeLayout))
 	}
-	entryArgs := make([]any, 0, len(bound)+1)
+	rows, entries, err := retractExtractOutputTx(ctx, tx, "recall_entries", ineligible, bound...)
+	if err != nil {
+		return 0, 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, 0, fmt.Errorf("commit extract reconcile: %w", err)
+	}
+	return rows, entries, nil
+}
+
+// retractExtractSessionOutputTx is for a session the caller already knows is
+// ineligible. Seek its entries directly instead of walking all generations.
+func retractExtractSessionOutputTx(ctx context.Context, tx *sql.Tx, sessionID string) error {
+	_, _, err := retractExtractOutputTx(ctx, tx,
+		"recall_entries INDEXED BY idx_recall_entries_source_session", "?", sessionID)
+	return err
+}
+
+func retractExtractOutputTx(
+	ctx context.Context, tx *sql.Tx, entryTable, sessionIDs string, args ...any,
+) (int, int, error) {
+	entryArgs := make([]any, 0, len(args)+1)
 	entryArgs = append(entryArgs, corerecall.ReviewStateUnreviewedAuto)
-	entryArgs = append(entryArgs, bound...)
+	entryArgs = append(entryArgs, args...)
 	result, err := tx.ExecContext(ctx, `
-		DELETE FROM recall_entries
+		DELETE FROM `+entryTable+`
 		WHERE review_state = ?
 		  AND source_run_id IN
 		      (SELECT fingerprint FROM recall_extract_generations)
-		  AND source_session_id IN (`+ineligible+`)`, entryArgs...)
+		  AND source_session_id IN (`+sessionIDs+`)`, entryArgs...)
 	if err != nil {
 		return 0, 0, fmt.Errorf("deleting ineligible entries: %w", err)
 	}
@@ -1849,16 +1913,13 @@ func (db *DB) ReconcileIneligibleExtractSessions(
 	}
 	result, err = tx.ExecContext(ctx, `
 		DELETE FROM recall_extract_progress
-		WHERE session_id IN (`+ineligible+`)`, bound...)
+		WHERE session_id IN (`+sessionIDs+`)`, args...)
 	if err != nil {
 		return 0, 0, fmt.Errorf("removing ineligible progress rows: %w", err)
 	}
 	rowsRemoved, err := result.RowsAffected()
 	if err != nil {
 		return 0, 0, fmt.Errorf("counting reconciled progress rows: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, 0, fmt.Errorf("commit extract reconcile: %w", err)
 	}
 	return int(rowsRemoved), int(entriesDeleted), nil
 }
@@ -2128,7 +2189,7 @@ func (db *DB) RefreshExtractedSessionCoverage(
 		return zero, fmt.Errorf("begin coverage refresh: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := verifyExtractSessionGuardTx(ctx, tx, ExtractSessionGuard{
+	if err := db.verifyExtractSessionGuardTx(ctx, tx, ExtractSessionGuard{
 		AllowCandidateFindings: db.ExtractCandidateFindingsAllowed(),
 		SessionID:              u.Session.ID,
 		ScanVersions:           u.ScanVersions,

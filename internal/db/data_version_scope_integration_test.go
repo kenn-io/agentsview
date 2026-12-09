@@ -3060,28 +3060,22 @@ func TestCodexSlashCommandUpgradeRetitlesInPlace(t *testing.T) {
 	assert.Equal(t, 1, count)
 }
 
-func TestCodexRetryDataVersionUpgradeInPlace(t *testing.T) {
+// An archive written before the retry tables existed gains them on open, at
+// the same data version and without a resync.
+func TestCodexRetryTablesAddedInPlace(t *testing.T) {
 	ctx := t.Context()
 	const (
-		oldVersion = 213
-		newVersion = 214
 		thread     = "00000000-0000-4000-8000-000000000001"
 		sessionID  = "codex:" + thread
 		body       = "archived transcript without a source"
 	)
-	scope := db.ScopedDataVersionProviders(oldVersion, newVersion)
-	require.NotNil(t, scope)
-	assert.Empty(t, scope)
-	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(newVersion))
-
 	archive := dbtest.OpenTestDB(t)
 	require.NoError(t, archive.UpsertSession(ctx, db.Session{ID: sessionID, Agent: "codex", Machine: "local", MessageCount: 1}))
 	require.NoError(t, archive.InsertMessages(ctx, []db.Message{{SessionID: sessionID, Role: "user", Content: body}}))
-	require.NoError(t, archive.SetSessionDataVersion(ctx, sessionID, oldVersion))
-	// Model the pre-diagnostics archive, including the absence of retry tables.
+	var version int
+	require.NoError(t, archive.Reader().QueryRow(ctx, "PRAGMA user_version").Scan(&version))
 	require.NoError(t, archive.Update(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `DROP TABLE codex_retry_events;
-			DROP TABLE codex_retry_cursors; PRAGMA user_version = 213`)
+		_, err := tx.ExecContext(ctx, `DROP TABLE codex_retry_events; DROP TABLE codex_retry_cursors`)
 		return err
 	}))
 	path := archive.Path()
@@ -3104,10 +3098,9 @@ func TestCodexRetryDataVersionUpgradeInPlace(t *testing.T) {
 	pending, err := upgraded.ScopedUpgradePending(ctx)
 	require.NoError(t, err)
 	assert.False(t, pending)
-	var version int
-	require.NoError(t, upgraded.Reader().QueryRow(ctx, "PRAGMA user_version").Scan(&version))
-	assert.GreaterOrEqual(t, version, newVersion)
-	assert.Equal(t, version, upgraded.GetSessionDataVersion(ctx, sessionID))
+	var reopenedVersion int
+	require.NoError(t, upgraded.Reader().QueryRow(ctx, "PRAGMA user_version").Scan(&reopenedVersion))
+	assert.Equal(t, version, reopenedVersion)
 	messages, err := upgraded.GetAllMessages(ctx, sessionID)
 	require.NoError(t, err)
 	require.Len(t, messages, 1)

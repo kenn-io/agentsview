@@ -1,8 +1,10 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -115,7 +117,28 @@ func (s *Server) humaSearch(
 func (s *Server) humaSearchContent(
 	ctx context.Context,
 	in *contentSearchInput,
-) (*contentSearchOutput, error) {
+) (_ *contentSearchOutput, err error) {
+	started := time.Now()
+	ctx = db.WithContentScanBudget(ctx)
+	timezone, tzErr := db.NormalizeSessionTimezone(in.Timezone)
+	logTimezone := timezone
+	if tzErr != nil {
+		logTimezone = in.Timezone
+	}
+	logMode := string(in.Mode)
+	defer func() {
+		wait := "n/a"
+		if _, ok := s.db.(*db.DB); ok {
+			wait = db.ContentScanWait(ctx).String()
+		}
+		status := "ok"
+		if err != nil {
+			status = "error"
+		}
+		log.Printf("content search: mode=%s date=%q date_from=%q date_to=%q active_since=%q exclude_active_since=%q timezone=%q wait=%s elapsed=%s status=%s",
+			cmp.Or(logMode, "n/a"), in.Date, in.DateFrom, in.DateTo, in.ActiveSince, in.ExcludeActiveSince,
+			logTimezone, wait, time.Since(started), status)
+	}()
 	if strings.TrimSpace(in.Pattern) == "" && len(in.Concepts) == 0 {
 		return nil, apiError(http.StatusBadRequest, "pattern or concepts required")
 	}
@@ -126,6 +149,7 @@ func (s *Server) humaSearchContent(
 	if err != nil {
 		return nil, apiError(http.StatusBadRequest, err.Error())
 	}
+	logMode = cmp.Or(normalized.Mode, "substring")
 	mode := contentSearchMode(normalized.Mode)
 	if in.Reveal && !isLocalhostContext(ctx) {
 		return nil, apiError(http.StatusForbidden, "reveal is only permitted from localhost")
@@ -146,11 +170,9 @@ func (s *Server) humaSearchContent(
 	if err := validateDateFilterValues(in.Date, in.DateFrom, in.DateTo, in.ActiveSince); err != nil {
 		return nil, err
 	}
-	timezone, err := db.NormalizeSessionTimezone(in.Timezone)
-	if err != nil {
-		return nil, apiError(http.StatusBadRequest, err.Error())
+	if tzErr != nil {
+		return nil, apiError(http.StatusBadRequest, tzErr.Error())
 	}
-	ctx = db.WithContentScanBudget(ctx)
 	res, err := s.sessions.SearchContent(ctx, service.ContentSearchRequest{
 		Pattern:            in.Pattern,
 		Concepts:           in.Concepts,

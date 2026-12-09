@@ -113,13 +113,27 @@ const slowProviderDiscoveryThreshold = 100 * time.Millisecond
 // discoverProviderSources runs full-sync discovery through the provider facade
 // for every concrete provider that is authoritative. It is the sole on-disk
 // discovery path: every file-based agent owns discovery through its provider.
+type providerDiscoveryFailure struct {
+	agent parser.AgentType
+	err   error
+}
+
+type providerPermissionDenial struct {
+	agent  parser.AgentType
+	scopes []parser.DiscoveryScope
+	err    error
+}
+
+// discoverProviderSources collects file-based session sources across all
+// provider-authoritative agents.
 func (e *Engine) discoverProviderSources(
 	ctx context.Context,
 	scope *rootSyncScope,
 	preContainerStates map[string]parser.SQLiteContainerState,
-) ([]parser.DiscoveredFile, int) {
+) ([]parser.DiscoveredFile, []providerDiscoveryFailure, []providerPermissionDenial) {
 	var files []parser.DiscoveredFile
-	var failures int
+	var failures []providerDiscoveryFailure
+	var permDenials []providerPermissionDenial
 	containerListsWatermarkOnly := e.sqliteContainerListsWatermarkOnly(
 		preContainerStates,
 	)
@@ -188,10 +202,26 @@ func (e *Engine) discoverProviderSources(
 			)
 		}
 		if err != nil {
-			log.Printf("%s provider discovery: %v", agentType, err)
-			failures++
-			_, incomplete := errors.AsType[parser.DiscoveryIncompleteError](err)
-			if !incomplete || ctx.Err() != nil || !provider.Capabilities().Sync.PartialDiscovery {
+			permScopes, permErr, otherErr := parser.SplitDiscoveryPermissionErrors(err)
+			if permErr != nil {
+				e.warnPermissionDeniedOnce(agentType, permScopes, permErr)
+				permDenials = append(permDenials, providerPermissionDenial{
+					agent:  agentType,
+					scopes: permScopes,
+					err:    permErr,
+				})
+			}
+			if otherErr != nil {
+				log.Printf("%s provider discovery: %v", agentType, otherErr)
+				failures = append(failures, providerDiscoveryFailure{
+					agent: agentType,
+					err:   otherErr,
+				})
+				_, incomplete := errors.AsType[parser.DiscoveryIncompleteError](otherErr)
+				if !incomplete || ctx.Err() != nil || !provider.Capabilities().Sync.PartialDiscovery {
+					continue
+				}
+			} else if ctx.Err() != nil {
 				continue
 			}
 		}
@@ -262,7 +292,7 @@ func (e *Engine) discoverProviderSources(
 			files = append(files, discovered)
 		}
 	}
-	return files, failures
+	return files, failures, permDenials
 }
 
 func filterProviderSourcesToScope(

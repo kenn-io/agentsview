@@ -46,6 +46,7 @@ func newFrictionCommand() *cobra.Command {
 	cmd.AddCommand(newFrictionRunCommand())
 	cmd.AddCommand(newFrictionDigestCommand())
 	cmd.AddCommand(newFrictionFindingsCommand())
+	cmd.AddCommand(newFrictionGroupsCommand())
 	cmd.AddCommand(newFrictionPatternsCommand())
 	cmd.AddCommand(newFrictionFileCommand())
 	cmd.AddCommand(newFrictionLinkCommand())

@@ -117,6 +117,15 @@ func (db *DB) ListStarredSessionIDsForScope(
 // which both join a curation table to sessions under the same alias
 // convention to compute a project-scoped curation fingerprint.
 func curationScopeWhere(alias string, projects, excludeProjects []string) (string, []any) {
+	clause, args := projectScopeSQL(alias+".project", projects, excludeProjects)
+	if clause == "" {
+		return "", nil
+	}
+	return " WHERE " + clause, args
+}
+
+// projectScopeSQL matches exact stored project names, as in replica push.
+func projectScopeSQL(column string, projects, excludeProjects []string) (string, []any) {
 	var args []any
 	var where []string
 	if len(projects) > 0 {
@@ -125,7 +134,7 @@ func curationScopeWhere(alias string, projects, excludeProjects []string) (strin
 			placeholders[i] = "?"
 			args = append(args, p)
 		}
-		where = append(where, alias+".project IN ("+strings.Join(placeholders, ", ")+")")
+		where = append(where, column+" IN ("+strings.Join(placeholders, ", ")+")")
 	}
 	if len(excludeProjects) > 0 {
 		placeholders := make([]string, len(excludeProjects))
@@ -133,12 +142,9 @@ func curationScopeWhere(alias string, projects, excludeProjects []string) (strin
 			placeholders[i] = "?"
 			args = append(args, p)
 		}
-		where = append(where, alias+".project NOT IN ("+strings.Join(placeholders, ", ")+")")
+		where = append(where, column+" NOT IN ("+strings.Join(placeholders, ", ")+")")
 	}
-	if len(where) == 0 {
-		return "", nil
-	}
-	return " WHERE " + strings.Join(where, " AND "), args
+	return strings.Join(where, " AND "), args
 }
 
 // BulkStarSessions stars multiple sessions in a single transaction.

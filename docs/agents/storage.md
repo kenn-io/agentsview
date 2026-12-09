@@ -251,9 +251,7 @@ rebuilds; ordinary archives keep their parser version unchanged. Data version
 whose image-text index they cannot maintain.
 
 Data version 208 requires no source reparse; it keeps older binaries from
-writing archives with pushed sessions they cannot preserve. Data version 214
-also requires no source reparse; it keeps older binaries from rebuilding
-archives without preserving Codex retry diagnostics.
+writing archives with pushed sessions they cannot preserve.
 
 ### Artifact checkpoint landings
 
