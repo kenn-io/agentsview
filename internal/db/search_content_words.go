@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -1817,10 +1818,7 @@ func hydrateContentWordPage(
 		return nil, fmt.Errorf("closing word matches: %w", err)
 	}
 
-	var targets []string
-	if f.Mode != "hybrid" {
-		targets = wordSnippetTargets(q)
-	}
+	targets := wordSnippetTargets(q)
 	out := make([]ContentMatch, 0, len(picked))
 	var ftsSnippetStmt *sql.Stmt
 	defer func() {
@@ -1837,6 +1835,13 @@ func hydrateContentWordPage(
 		m.MatchedWords = c.n
 		if f.Mode == "hybrid" {
 			m.wordBody = fr.body
+			if _, _, found := wordSnippetSpan(fr.body, f.Pattern, targets); !found {
+				var err error
+				m.Snippet, err = hybridWordFragment(ctx, tx, c.id, q.snippetTerm())
+				if err != nil {
+					return nil, err
+				}
+			}
 		} else {
 			var snippetErr error
 			m.Snippet = wordPreview(f, targets, fr.body, func() string {
@@ -1862,6 +1867,15 @@ func hydrateContentWordPage(
 
 const wordSnippetSQL = `SELECT snippet(messages_fts, 0, '', '', '...', 32) FROM messages_fts WHERE rowid = `
 const wordSnippetMatchSQL = ` AND messages_fts.content MATCH ?`
+
+func hybridWordFragment(ctx context.Context, tx *sql.Tx, id int64, term string) (string, error) {
+	var fragment string
+	err := tx.QueryRowContext(ctx, wordSnippetSQL+`?`+wordSnippetMatchSQL, id, term).Scan(&fragment)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", fmt.Errorf("reading word snippet: %w", err)
+	}
+	return fragment, nil
+}
 
 func wordPreview(f ContentSearchFilter, targets []string, body string, fragment func() string) string {
 	if start, end, found := wordSnippetSpan(body, f.Pattern, targets); found {

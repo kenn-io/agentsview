@@ -1029,11 +1029,20 @@ func (s *rewritingHybridSearcher) ResolveMessageUnits(_ context.Context, refs []
 }
 
 func TestSearchContentHybridKeepsMatchedRevision(t *testing.T) {
-	for _, pattern := range []string{"needle target", `"needle target"`} {
-		t.Run(pattern, func(t *testing.T) {
+	for _, tc := range []struct {
+		pattern      string
+		match        string
+		matchedWords int
+	}{
+		{"needle target", "needle target", 2},
+		{`"needle target"`, "needle target", 0},
+		{"organization absentword", "organizing", 1},
+		{`"organization" OR missing`, "organizing", 0},
+	} {
+		t.Run(tc.pattern, func(t *testing.T) {
 			d := testDB(t)
 			requireFTS(t, d)
-			body := strings.Repeat("padding ", 80) + "needle target" + strings.Repeat(" padding", 80)
+			body := strings.Repeat("padding ", 80) + tc.match + strings.Repeat(" padding", 80)
 			seedSearchSession(t, d, "s1", "project", [][2]string{{"user", body}})
 			var revision string
 			require.NoError(t, d.getReader().QueryRowContext(t.Context(), `SELECT transcript_revision FROM sessions WHERE id = 's1'`).Scan(&revision))
@@ -1042,17 +1051,15 @@ func TestSearchContentHybridKeepsMatchedRevision(t *testing.T) {
 			}})
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
-			page, err := d.SearchContent(ctx, ContentSearchFilter{Mode: "hybrid", Pattern: pattern})
+			page, err := d.SearchContent(ctx, ContentSearchFilter{Mode: "hybrid", Pattern: tc.pattern})
 			require.NoError(t, err)
 			require.Len(t, page.Matches, 1)
-			assert.Contains(t, page.Matches[0].Snippet, "needle target")
+			assert.Contains(t, page.Matches[0].Snippet, tc.match)
 			assert.Equal(t, revision, page.Matches[0].TranscriptRevision)
 			var currentRevision string
 			require.NoError(t, d.getReader().QueryRowContext(t.Context(), `SELECT transcript_revision FROM sessions WHERE id = 's1'`).Scan(&currentRevision))
 			assert.NotEqual(t, revision, currentRevision)
-			if pattern == "needle target" {
-				assert.Equal(t, 2, page.Matches[0].MatchedWords)
-			}
+			assert.Equal(t, tc.matchedWords, page.Matches[0].MatchedWords)
 		})
 	}
 }

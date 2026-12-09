@@ -2238,7 +2238,7 @@ func (db *DB) hybridWordHits(
 	}
 	hits := make([]hybridDisplay, len(matches))
 	for i, m := range matches {
-		hits[i] = hybridDisplay{sessionID: m.SessionID, ordinal: m.Ordinal, body: m.wordBody, transcriptRevision: m.TranscriptRevision, matchedWords: m.MatchedWords}
+		hits[i] = hybridDisplay{sessionID: m.SessionID, ordinal: m.Ordinal, body: m.wordBody, snippet: m.Snippet, transcriptRevision: m.TranscriptRevision, matchedWords: m.MatchedWords}
 	}
 	return hits, nil
 }
@@ -2256,7 +2256,8 @@ func (db *DB) fetchHybridFTSBatch(
 	}
 	scope, scopeArgs := semanticSessionScopeSubquery(f)
 	query := fmt.Sprintf(`
-		SELECT m.session_id, m.ordinal, COALESCE(m.dialogue_text, m.content), s.transcript_revision
+		SELECT m.session_id, m.ordinal, COALESCE(m.dialogue_text, m.content), s.transcript_revision,
+		       snippet(messages_fts, 0, '', '', '...', 32)
 		FROM messages_fts f JOIN messages m ON m.id = f.rowid
 		JOIN sessions s ON s.id = m.session_id
 		WHERE f.content MATCH ? AND m.role IN ('user','assistant')
@@ -2279,7 +2280,7 @@ func (db *DB) fetchHybridFTSBatch(
 	var hits []hybridDisplay
 	for rows.Next() {
 		var hit hybridDisplay
-		if err := rows.Scan(&hit.sessionID, &hit.ordinal, &hit.body, &hit.transcriptRevision); err != nil {
+		if err := rows.Scan(&hit.sessionID, &hit.ordinal, &hit.body, &hit.transcriptRevision, &hit.snippet); err != nil {
 			return nil, fmt.Errorf("scan hybrid fts hit: %w", err)
 		}
 		hits = append(hits, hit)
@@ -2402,32 +2403,7 @@ func (db *DB) enrichHybridMatches(
 			content = d.body
 			revision = d.transcriptRevision
 			if d.matchedWords > 0 {
-				var snippetErr error
-				d.snippet = wordPreview(previewFilter, targets, content, func() string {
-					var fragment string
-					err := db.getReader().QueryRowContext(ctx, wordSnippetSQL+`(SELECT id FROM messages WHERE session_id = ? AND ordinal = ? AND COALESCE(dialogue_text, content) = ?)`+wordSnippetMatchSQL, d.sessionID, d.ordinal, d.body, q.snippetTerm()).Scan(&fragment)
-					if err != nil && !errors.Is(err, sql.ErrNoRows) {
-						snippetErr = err
-					}
-					return fragment
-				})
-				if snippetErr != nil {
-					return ContentSearchPage{}, fmt.Errorf("reading word snippet: %w", snippetErr)
-				}
-			} else {
-				ftsQuery, err := db.prepareMessageFTSQuery(ctx, f.Pattern)
-				if err != nil {
-					return ContentSearchPage{}, err
-				}
-				query := strings.ReplaceAll(wordSnippetSQL+`(SELECT id FROM messages WHERE session_id = ? AND ordinal = ? AND COALESCE(dialogue_text, content) = ?)`+wordSnippetMatchSQL, "messages_fts", ftsQuery.table)
-				err = db.getReader().QueryRowContext(ctx, query, d.sessionID, d.ordinal, d.body, ftsQuery.match).Scan(&d.snippet)
-				if errors.Is(err, sql.ErrNoRows) {
-					start, end := FTSSnippetRange(f.Pattern, content)
-					lo, hi := SnippetBounds(content, start, end, ContentSnippetRadius)
-					d.snippet = content[lo:hi]
-				} else if err != nil {
-					return ContentSearchPage{}, fmt.Errorf("reading fts snippet: %w", err)
-				}
+				d.snippet = wordPreview(previewFilter, targets, content, func() string { return d.snippet })
 			}
 		}
 		score := m.Score
