@@ -750,6 +750,8 @@ func (db *DB) substringCandidates(
 				continue
 			}
 			candidateLimit := initialLimit
+			// Each fill returns at most candidateLimit+1 IDs; the extra ID signals overflow.
+			// count.rows is exact when complete and a lower bound otherwise.
 			// Larger fills share the snapshot and cannot lose the first candidate.
 			for n <= toolLimit {
 				required := n * substringIndexMaxShare
