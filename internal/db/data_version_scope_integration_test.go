@@ -3065,9 +3065,9 @@ func TestCodexSlashCommandUpgradeRetitlesInPlace(t *testing.T) {
 func TestCodexRetryTablesAddedInPlace(t *testing.T) {
 	ctx := t.Context()
 	const (
-		thread     = "00000000-0000-4000-8000-000000000001"
-		sessionID  = "codex:" + thread
-		body       = "archived transcript without a source"
+		thread    = "00000000-0000-4000-8000-000000000001"
+		sessionID = "codex:" + thread
+		body      = "archived transcript without a source"
 	)
 	archive := dbtest.OpenTestDB(t)
 	require.NoError(t, archive.UpsertSession(ctx, db.Session{ID: sessionID, Agent: "codex", Machine: "local", MessageCount: 1}))
