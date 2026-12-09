@@ -66,11 +66,12 @@ func modelIdentifiedPredicate(col string) string {
 // messageModelEvidence keeps messages (aliased m) a model answered. A user
 // message carries the turn's selected model, which proves nothing about use,
 // so only messages usage accounting counts, by tokens or by assistant role,
-// qualify; unknown placeholders are excluded on top.
-var messageModelEvidence = "((" + usageMessageSourceEligibility + ") OR (" +
-	usageMatchingMessageSourceEligibility + ")) AND " + modelIdentifiedPredicate("m.model")
+// qualify, under an identified model. It mirrors usageMessageSourceEligibility
+// and usageMatchingMessageSourceEligibility with their shared model checks
+// applied once.
+var messageModelEvidence = "(m.token_usage != '' OR m.role = 'assistant') AND " +
+	modelIdentifiedPredicate("m.model")
 
 // usageModelEvidence keeps usage events (aliased ue) as usage accounting
-// counts them, under an identified model.
-var usageModelEvidence = "(" + usageEventSourceEligibility + ") AND " +
-	modelIdentifiedPredicate("ue.model")
+// counts them (usageEventSourceEligibility), under an identified model.
+var usageModelEvidence = modelIdentifiedPredicate("ue.model")
