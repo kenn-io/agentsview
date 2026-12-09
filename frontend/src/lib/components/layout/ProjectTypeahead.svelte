@@ -32,7 +32,7 @@
     allowCustom = false,
     customLabel = m.data_reclassify_use_custom_project({ query: "{query}" }),
     placeholder = m.shared_project_filter_placeholder(),
-    title = m.shared_select_project(),
+    title: titleProp = m.shared_select_project(),
     emptyLabel = m.shared_no_matching_projects(),
     disabled = false,
     triggerPrefix = "",
@@ -71,6 +71,11 @@
       : includeAll
         ? allLabel
         : placeholder,
+  );
+
+  // A truncated chip's hover text names the full chosen project.
+  const title = $derived(
+    triggerPrefix && value ? `${triggerPrefix} ${value}` : titleProp,
   );
 </script>
 

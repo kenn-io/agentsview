@@ -410,7 +410,7 @@
         <Typeahead
           options={agentOptions}
           value={analytics.agent}
-          fallbackLabel={analytics.agent
+          fallbackLabel={analytics.agent && !agentOptions.some((o) => o.name === analytics.agent)
             ? agentLabel(analytics.agent)
             : m.filter_dropdown_all()}
           placeholder={m.insights_page_filter_agents()}
@@ -424,7 +424,7 @@
         <Typeahead
           options={scopeOptions}
           value={analytics.automatedScope}
-          fallbackLabel={m.insights_page_scope_no_automated()}
+          fallbackLabel=""
           placeholder={m.insights_page_filter_scopes()}
           title={m.insights_page_filter_by_scope()}
           emptyLabel={m.insights_page_no_matching_scopes()}

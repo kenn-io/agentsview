@@ -451,7 +451,9 @@
       <Typeahead
         options={machineOptions}
         value={activity.machine}
-        fallbackLabel={activity.machine || m.filter_dropdown_all()}
+        fallbackLabel={activity.machine && !activity.machines.includes(activity.machine)
+          ? activity.machine
+          : m.filter_dropdown_all()}
         placeholder={m.activity_filter_machines_placeholder()}
         title={m.activity_filter_by_machine()}
         emptyLabel={m.activity_no_matching_machines()}

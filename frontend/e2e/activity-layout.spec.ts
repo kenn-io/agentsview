@@ -174,13 +174,22 @@ for (const route of ["/activity", "/quality"]) {
         await options.nth(j).click();
         await expect(panel).toBeHidden();
         expect(Math.abs((await trigger.boundingBox())!.width - chipWidth)).toBeLessThanOrEqual(0.5);
-        const shown = await label.evaluate((el) => {
+        // A long chosen value truncates inside its label; the label never
+        // spills past the chip, and the prefix stays visible.
+        const fits = await trigger.evaluate((el) => {
+          const box = el.getBoundingClientRect();
+          const text = el.querySelector(".kit-typeahead__value-label")!.getBoundingClientRect();
+          return text.right <= box.right + 0.5;
+        });
+        expect(fits).toBe(true);
+        const natural = await label.evaluate((el) => {
           const range = document.createRange();
           range.selectNodeContents(el);
-          return { text: range.getBoundingClientRect().width, box: el.clientWidth };
+          return range.getBoundingClientRect().width;
         });
-        expect(shown.text).toBeLessThanOrEqual(shown.box + 0.5);
-        widest = Math.max(widest, shown.text);
+        widest = Math.max(widest, natural);
+        const prefix = chip.locator(".kit-typeahead__prefix");
+        if ((await prefix.count()) > 0) await expect(prefix).toBeVisible();
       }
 
       // The chip is as wide as its widest item or list row, without room to spare.
@@ -190,7 +199,9 @@ for (const route of ["/activity", "/quality"]) {
   });
 }
 
-test("shows a long project name whole in the open list and the chosen chip", async ({ page }) => {
+test("truncates a long chosen project name in the chip and names it in the title", async ({
+  page,
+}) => {
   const long = "an-unusually-long-project-name-from-a-deeply-nested-monorepo";
   await page.route("**/api/v1/projects*", (route) =>
     route.fulfill({
@@ -206,6 +217,7 @@ test("shows a long project name whole in the open list and the chosen chip", asy
   const chip = page.locator(".filter-chip").first();
   const trigger = chip.locator(".kit-typeahead__trigger");
   await expect(trigger).toBeVisible();
+  const before = (await trigger.boundingBox())!.width;
 
   await trigger.click();
   const option = page.locator(".kit-typeahead__option", { hasText: long });
@@ -219,9 +231,17 @@ test("shows a long project name whole in the open list and the chosen chip", asy
   await option.click();
   const label = chip.locator(".kit-typeahead__value-label");
   await expect(label).toHaveText(long);
-  // The name is wider than the 240px the chip used to stop at.
-  expect((await trigger.boundingBox())!.width).toBeGreaterThan(240);
-  expect(await label.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await expect(chip.locator(".kit-typeahead__prefix")).toBeVisible();
+  // The chip keeps its width; a name wider than its label truncates inside it.
+  expect(Math.abs((await trigger.boundingBox())!.width - before)).toBeLessThanOrEqual(0.5);
+  const inside = await trigger.evaluate((el) => {
+    const box = el.getBoundingClientRect();
+    const text = el.querySelector(".kit-typeahead__value-label")!.getBoundingClientRect();
+    return text.right <= box.right + 0.5;
+  });
+  expect(inside).toBe(true);
+  await expect(trigger).toHaveAttribute("title", `Project: ${long}`);
+  await expect(trigger).toHaveAttribute("aria-label", `Project: ${long}`);
 });
 
 test("keeps the Project chip and its list width when the longest project is chosen", async ({
@@ -259,8 +279,7 @@ test("keeps the Project chip and its list width when the longest project is chos
   const rows = await measureRows(options);
   const widest = Math.max(...rows.map((row) => row.width));
   // No empty band past the widest row beyond the chip's own chrome.
-  const chrome =
-    before - (await chip.locator(".kit-typeahead__value-text").boundingBox())!.width;
+  const chrome = before - (await chip.locator(".kit-typeahead__value-text").boundingBox())!.width;
   const band = (await panel.boundingBox())!.width - widest;
   expect(band).toBeLessThanOrEqual(chrome + 8);
   expect(Math.abs((await panel.boundingBox())!.width - before)).toBeLessThanOrEqual(1);
