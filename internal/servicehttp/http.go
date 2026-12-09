@@ -370,6 +370,15 @@ func (b *httpBackend) requireRawLookup(ctx context.Context) error {
 func (b *httpBackend) List(
 	ctx context.Context, f service.ListFilter,
 ) (*service.SessionList, error) {
+	q, err := filterToQuery(f)
+	if err != nil {
+		return nil, err
+	}
+	if f.IDs != nil && len(f.IDs) == 0 {
+		// Empty IDs selects no sessions at the service layer. Keep it local so
+		// the HTTP endpoint's non-empty CSV validation remains unchanged.
+		return &service.SessionList{Sessions: []db.Session{}}, nil
+	}
 	if len(f.Labels) > 0 || f.PR != "" {
 		if err := b.requireAPIVersion(ctx, service.SessionAnnotationsAPIVersion, "session labels, parent links, or their filters"); err != nil {
 			return nil, err
@@ -379,15 +388,6 @@ func (b *httpBackend) List(
 	// not only filtered ones, or missing models would read as empty.
 	if err := b.requireAPIVersion(ctx, service.SessionModelFilterAPIVersion, "session models and model filter"); err != nil {
 		return nil, err
-	}
-	q, err := filterToQuery(f)
-	if err != nil {
-		return nil, err
-	}
-	if f.IDs != nil && len(f.IDs) == 0 {
-		// Empty IDs selects no sessions at the service layer. Keep it local so
-		// the HTTP endpoint's non-empty CSV validation remains unchanged.
-		return &service.SessionList{Sessions: []db.Session{}}, nil
 	}
 	api, err := b.apiClient(b.client)
 	if err != nil {

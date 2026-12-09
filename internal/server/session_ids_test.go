@@ -106,5 +106,8 @@ func TestSessionsModelFilterOnListNotSidebarIndex(t *testing.T) {
 
 	w = te.get(t, "/api/v1/sessions/sidebar-index?model=gpt-6.1-sol")
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	assert.NotContains(t, w.Body.String(), "model")
+	var index db.SidebarSessionIndex
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &index))
+	assert.Equal(t, 1, index.Total)
+	assert.ElementsMatch(t, []string{"root", "child"}, sidebarIndexRowIDs(index.Sessions))
 }

@@ -54,12 +54,28 @@ func listWithStatement(t *testing.T, store *Store, f db.SessionFilter) (ids []st
 	return ids, statement
 }
 
-// requireModelLookupsScoped checks that both the message and the usage-event
-// lookup read only the sessions the other filters select.
-func requireModelLookupsScoped(t *testing.T, statement string) {
+// requireModelLookupsPresent checks that the query uses both model sources.
+func requireModelLookupsPresent(t *testing.T, statement string) {
 	t.Helper()
 	assert.Equal(t, 1, strings.Count(statement, "FROM messages WHERE session_id IN ("), statement)
 	assert.Equal(t, 1, strings.Count(statement, "FROM usage_events WHERE session_id IN ("), statement)
+}
+
+// requireModelLookupsScoped checks that both model lookups apply the requested
+// candidate restriction before reading messages or usage events.
+func requireModelLookupsScoped(t *testing.T, statement, candidatePredicate string) {
+	t.Helper()
+	for _, table := range []string{"messages", "usage_events"} {
+		lookup := "FROM " + table + " WHERE session_id IN ("
+		start := strings.Index(statement, lookup)
+		require.NotEqual(t, -1, start, statement)
+		rest := statement[start:]
+		end := strings.Index(rest, " AND model = 'target'")
+		require.NotEqual(t, -1, end, statement)
+		candidate := rest[:end]
+		assert.Contains(t, candidate, "FROM sessions cand WHERE", statement)
+		assert.Contains(t, candidate, candidatePredicate, statement)
+	}
 }
 
 // A model filter on the include_children tree path scopes the message and
@@ -69,7 +85,7 @@ func TestSessionModelFilterTreeScopesLookups(t *testing.T) {
 	store := seedSessionModelScope(t)
 	ids, statement := listWithStatement(t, store, db.SessionFilter{Model: "target", Project: "small", IncludeChildren: true})
 	assert.Equal(t, []string{"s0"}, ids)
-	requireModelLookupsScoped(t, statement)
+	requireModelLookupsPresent(t, statement)
 }
 
 // A flat model filter narrowed only by a label scopes the lookups to the
@@ -79,5 +95,5 @@ func TestSessionModelFilterFlatLabelScopesLookups(t *testing.T) {
 	store := seedSessionModelScope(t)
 	ids, statement := listWithStatement(t, store, db.SessionFilter{Model: "target", Labels: []string{"skip"}, IncludeChildren: true, Flat: true})
 	assert.Equal(t, []string{"s1"}, ids)
-	requireModelLookupsScoped(t, statement)
+	requireModelLookupsScoped(t, statement, "has(cand.labels, 'skip')")
 }
