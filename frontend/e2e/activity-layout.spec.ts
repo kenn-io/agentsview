@@ -95,9 +95,7 @@ test("shows the whole Sessions breakdown in narrow summary cards", async ({ page
   // A large mixed breakdown, as on a busy day; the fixture day has none.
   await page.route("**/api/v1/activity/report?*", async (route) => {
     // Ask for the plain JSON form; the page reads either form.
-    const upstream = await route.fetch({
-      headers: { accept: "application/json" },
-    });
+    const upstream = await route.fetch({ headers: { accept: "application/json" } });
     const report = await upstream.json();
     Object.assign(report.totals, {
       sessions: 857,
@@ -205,3 +203,37 @@ for (const route of ["/activity", "/quality"]) {
     }
   });
 }
+
+test("shows a long project name whole in the open list and the chosen chip", async ({ page }) => {
+  const long = "an-unusually-long-project-name-from-a-deeply-nested-monorepo";
+  await page.route("**/api/v1/projects*", (route) =>
+    route.fulfill({
+      json: {
+        projects: [
+          { name: "docs", session_count: 3 },
+          { name: long, session_count: 12 },
+        ],
+      },
+    }),
+  );
+  await page.goto("/activity");
+  const chip = page.locator(".filter-chip").first();
+  const trigger = chip.locator(".kit-typeahead__trigger");
+  await expect(trigger).toBeVisible();
+
+  await trigger.click();
+  const option = page.locator(".kit-typeahead__option", { hasText: long });
+  await expect(option).toBeVisible();
+  const row = await option.locator(".kit-typeahead__option-label").evaluate((label) => ({
+    text: label.textContent,
+    clipped: label.scrollWidth > label.clientWidth,
+  }));
+  expect(row).toEqual({ text: long, clipped: false });
+
+  await option.click();
+  const label = chip.locator(".kit-typeahead__value-label");
+  await expect(label).toHaveText(long);
+  // The name is wider than the 240px the chip used to stop at.
+  expect((await trigger.boundingBox())!.width).toBeGreaterThan(240);
+  expect(await label.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+});

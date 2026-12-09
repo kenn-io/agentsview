@@ -399,7 +399,6 @@
      server that can sync, 128px leaves the 1440px bar about 12px of slack
      before its tabs collapse. */
   .project-picker {
-    --project-picker-open-width: 340px;
     position: relative;
     display: flex;
     align-items: center;
@@ -407,16 +406,16 @@
     height: 26px;
     min-width: 0;
     --typeahead-min-width: 0px;
-    --typeahead-panel-min-width: var(--project-picker-open-width);
   }
 
   .project-picker :global(.kit-typeahead) {
     width: 100%;
   }
 
-  /* Open, the filter field lifts out of the flow and widens to its list
-     over the neighbouring tabs. kit-ui anchors the list to this box, so
-     field and list share a left edge and a width. */
+  /* Open, the filter field lifts out of the flow over the neighbouring
+     tabs and grows to its widest list row, which kit-ui's hidden sizers
+     in the trigger measure, up to 340px. kit-ui anchors the list to this
+     box, so field and list share a left edge and a width. */
   .project-picker:has(:global(.kit-typeahead__input)) :global(.kit-typeahead) {
     position: absolute;
     top: 0;
@@ -426,8 +425,9 @@
        take its clicks. The popover layer keeps the fixed list above the
        sidebar inside this box's stacking context. */
     z-index: var(--z-popover);
-    width: var(--project-picker-open-width);
-    max-width: calc(100vw - 16px);
+    width: max-content;
+    min-width: 128px;
+    max-width: min(340px, calc(100vw - 16px));
   }
 
   /* Fixed-height rows, and a list height rounded down to a whole number
@@ -439,9 +439,14 @@
     --project-row: 27px;
   }
 
+  /* The row sizers take the rows' type, so the open field fits them. */
+  .project-picker :global(.kit-typeahead__option),
+  .project-picker :global(.kit-typeahead__sizer--row) {
+    font-size: 12.5px;
+  }
+
   .project-picker :global(.kit-typeahead__option) {
     height: var(--project-row);
-    font-size: 12.5px;
   }
 
   .project-picker :global(.kit-typeahead__body) {

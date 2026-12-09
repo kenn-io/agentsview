@@ -32,7 +32,7 @@
     --typeahead-control-height: var(--filter-chip-height);
     --typeahead-control-padding: 0 10px;
     --typeahead-min-width: 0px;
-    --typeahead-max-width: var(--filter-chip-max-width, 240px);
+    --typeahead-max-width: none;
   }
 
   .filter-chip :global(.kit-typeahead__trigger) {

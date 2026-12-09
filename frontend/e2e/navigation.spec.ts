@@ -318,6 +318,65 @@ test.describe("Project picker", () => {
       expect(layout.bodyInsidePanel).toBe(true);
     });
   }
+
+  async function openWith(
+    page: import("@playwright/test").Page,
+    list: { name: string; session_count: number }[],
+  ) {
+    await page.route("**/api/v1/projects*", (route) => route.fulfill({ json: { projects: list } }));
+    await page.goto("/sessions");
+    const tabs = page.locator(".kit-top-bar__tab");
+    await expect(tabs.first()).toBeVisible();
+    const tabBoxes = () => tabs.evaluateAll((els) => els.map((el) => el.getBoundingClientRect().x));
+    const before = await tabBoxes();
+    await page.locator(".project-picker .kit-typeahead__trigger").click();
+    const options = page.locator(".kit-typeahead__option");
+    await expect(options).toHaveCount(list.length + 1);
+    // The field opens over the tabs without moving them.
+    expect(await tabBoxes()).toEqual(before);
+    const field = (await page.locator(".project-picker .kit-typeahead__input").boundingBox())!;
+    const panel = (await page.locator(".kit-typeahead__panel").boundingBox())!;
+    expect(Math.abs(panel.width - field.width)).toBeLessThanOrEqual(1);
+    expect(Math.abs(panel.x - field.x)).toBeLessThanOrEqual(1);
+    const rows = await options.evaluateAll((items) =>
+      items.map((item) => {
+        const text = (el: Element | null) => {
+          if (!el) return 0;
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          return range.getBoundingClientRect().width;
+        };
+        const label = item.querySelector(".kit-typeahead__option-label")!;
+        const meta = item.querySelector(".kit-typeahead__option-meta");
+        return {
+          clipped: label.scrollWidth > label.clientWidth,
+          width: text(label) + (meta ? 6 + text(meta) : 0),
+        };
+      }),
+    );
+    return { field, rows };
+  }
+
+  test("the open field fits short project names", async ({ page }) => {
+    const { field, rows } = await openWith(page, [
+      { name: "api", session_count: 3 },
+      { name: "web", session_count: 12 },
+    ]);
+    expect(rows.filter((row) => row.clipped)).toEqual([]);
+    // As wide as the widest row and its padding, not the 340px cap.
+    const widest = Math.max(...rows.map((row) => row.width));
+    expect(field.width).toBeGreaterThanOrEqual(128);
+    expect(field.width).toBeLessThanOrEqual(Math.max(128, widest + 40));
+    expect(field.width).toBeLessThan(300);
+  });
+
+  test("the open field stops at 340px for a long project name", async ({ page }) => {
+    const { field } = await openWith(page, [
+      { name: "api", session_count: 3 },
+      { name: "an-unusually-long-project-name-from-a-deeply-nested-monorepo", session_count: 12 },
+    ]);
+    expect(Math.abs(field.width - 340)).toBeLessThanOrEqual(1);
+  });
 });
 
 for (const width of [320, 375]) {
