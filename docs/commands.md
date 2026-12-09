@@ -2760,9 +2760,12 @@ links nothing, a resumed run (`codex exec resume`, `claude --resume` or
 A ClickHouse sidebar hides automated launched runs.
 
 Setup registers `agentsview mcp --profile memory` without server flags. The
-MCP entry and the hook run the bare `agentsview` when `PATH` finds the binary
-that ran setup, and that binary's full path otherwise. Setup switches its own
-memory entry between those two commands without `--force`. To use a remote
+MCP entry runs the bare `agentsview` when `PATH` finds the binary that ran
+setup, and that binary's full path otherwise. Setup switches its own memory
+entry between those two commands without `--force`. The hook always runs an
+absolute path: the `PATH` link to this binary when `PATH` finds it, else the
+binary itself. Rerunning setup from a different binary repoints the hook, and
+Codex then asks you to trust hooks again. To use a remote
 archive, set `AGENTSVIEW_MEMORY_SERVER` or `AGENTSVIEW_MEMORY_PG` where the
 agent starts the MCP server, and point the skill at the same server with
 [`agentsview skills install --server`](#agentsview-skills).
