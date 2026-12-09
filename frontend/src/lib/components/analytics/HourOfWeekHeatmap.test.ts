@@ -156,10 +156,7 @@ describe("HourOfWeekHeatmap", () => {
     // The trigger also holds hidden sizer text; the label span is what shows.
     const triggerLabel = (button: HTMLElement) =>
       button.querySelector(".kit-typeahead__value-label")?.textContent?.trim();
-    expect(triggers().map((button) => triggerLabel(button))).toEqual([
-      "All days",
-      "All hours",
-    ]);
+    expect(triggers().map((button) => triggerLabel(button))).toEqual(["All days", "All hours"]);
 
     async function pickOption(triggerIndex: number, label: string) {
       triggers()[triggerIndex]!.click();
