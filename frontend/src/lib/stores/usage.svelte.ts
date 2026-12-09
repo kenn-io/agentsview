@@ -200,18 +200,16 @@ class UsageStore {
    * the user has revealed them, the cost they add. Null when it is zero. */
   hiddenCost = $state<Money | null>(null);
   private hiddenScope = "";
-  /** The scope the current amount was computed for. */
-  private hiddenCostScope = "";
   /** What the user's click on the hidden line switched on, and the automated
    * marker from before it, so Hide restores that state. Null otherwise. */
   private revealed: { automated: boolean; oneShot: boolean; automatedFilterSet: boolean } | null =
     $state(null);
 
-  /** The revealed kinds are still on, so the line offers Hide. */
+  /** The reveal's switches (both on) are unchanged, so the line offers Hide. */
   get hiddenCounted(): boolean {
     const f = sessions.filters;
     const r = this.revealed;
-    return !!r && (!r.automated || f.includeAutomated) && (!r.oneShot || f.includeOneShot);
+    return !!r && f.includeAutomated && f.includeOneShot;
   }
 
   /** The kinds the line is about: the revealed ones once counted, else the
@@ -283,20 +281,12 @@ class UsageStore {
       const total = data.totals.totalCost.microdollars;
       const diff = r ? shown.microdollars - total : total - shown.microdollars;
       this.hiddenCost = diff > 0 ? moneyFromMicrodollars(diff) : null;
-      this.hiddenCostScope = this.hiddenScope;
     } catch {
-      if (fetchVersion === this.fetchAllVersion && !this.keepsAmountAfterFailure()) {
-        this.hiddenCost = null;
-      }
+      // Hide stays usable beside the last amount while counted.
+      if (fetchVersion === this.fetchAllVersion && !this.hiddenCounted) this.hiddenCost = null;
     } finally {
       this.clearAbortSignal("hidden", signal);
     }
-  }
-
-  /** Hide stays usable after a failed read, but only beside an amount that
-   * belongs to the current scope. */
-  private keepsAmountAfterFailure(): boolean {
-    return this.hiddenCounted && this.hiddenCostScope === this.hiddenScope;
   }
 
   private resetHiddenCostForScope(params: UsageParams): void {
@@ -308,9 +298,8 @@ class UsageStore {
     if (scope === this.hiddenScope) return;
     this.hiddenScope = scope;
     this.abortPanel("hidden");
-    // The reveal is about the switches, so a counted line stays and its amount
-    // is recomputed for the new scope; an uncounted amount would be stale.
-    if (!this.hiddenCounted) this.hiddenCost = null;
+    // The reveal is about the switches and stays; the amount belongs to the old scope.
+    this.hiddenCost = null;
   }
 
   private currentPairwisePromise: Promise<FetchResult> = Promise.resolve("ok");

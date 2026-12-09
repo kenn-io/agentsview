@@ -805,6 +805,34 @@ describe("UsageStore session filter params", () => {
       expect(usage.hiddenKinds).toEqual({ automated: true, oneShot: false });
     });
 
+    it("clears the old scope's amount at once, even when the main read fails", async () => {
+      const { usage, sessions } = await revealThenFail();
+      usageServiceMocks.getApiV1UsageSummary.mockRejectedValue(new Error("boom"));
+      sessions.filters.project = "other";
+      await usage.fetchAll();
+      expect(usage.hiddenCost).toBeNull();
+      expect(usage.hiddenKinds).toEqual({ automated: true, oneShot: false });
+    });
+
+    it("ends the counted state when the other kind is hidden by hand", async () => {
+      mockCostsByFilters();
+      const { usage, sessions } = await setup(true, false);
+      await usage.fetchAll();
+      usage.countHiddenSessions();
+      await usage.fetchAll();
+      await vi.waitFor(() => expect(hiddenReads()).toHaveLength(2));
+
+      sessions.filters.includeOneShot = false;
+      await usage.fetchAll();
+      await vi.waitFor(() => expect(hiddenReads()).toHaveLength(3));
+      expect(hiddenReads()[2]?.[0]).toEqual(
+        expect.objectContaining({ include_one_shot: true, include_automated: true }),
+      );
+      // Shown $13 (automated only); all kinds make $14.
+      await vi.waitFor(() => expect(usage.hiddenCost?.microdollars).toBe(1_000_000));
+      expect(usage.hiddenCounted).toBe(false);
+    });
+
     it("skips the hidden read in token mode and clears the amount on a mode change", async () => {
       mockCostsByFilters();
       const { usage } = await setup(true, false);
