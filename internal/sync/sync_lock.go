@@ -1,6 +1,12 @@
 package sync
 
-import gosync "sync"
+import (
+	"runtime"
+	"strings"
+	gosync "sync"
+	"sync/atomic"
+	"time"
+)
 
 // engineSyncLock is the engine's exclusive sync mutex. Live waiters precede
 // ordinary waiters, with FIFO order within each group. Unlock transfers
@@ -15,6 +21,19 @@ type engineSyncLock struct {
 	// transfers ownership by closing the head channel.
 	queue   []syncLockWaiter
 	arrival chan struct{}
+	// owner identifies the current holder for waiting syncs to report. The
+	// holder registers it after every acquisition, and every handover clears
+	// it first, so a release cannot erase the next owner's registration.
+	owner atomic.Pointer[syncLockOwner]
+}
+
+// syncLockOwner identifies one engine-lock acquisition: the operation that
+// holds it, what kind of work that is, and when it was acquired. Instrumented
+// syncs replace the automatic identity with their operation ID and kind.
+type syncLockOwner struct {
+	operation uint64
+	kind      syncOperationKind
+	acquired  time.Time
 }
 
 type syncLockWaiter struct {
@@ -31,6 +50,7 @@ func (l *engineSyncLock) lock(live bool) {
 	if !l.locked {
 		l.locked = true
 		l.state.Unlock()
+		l.registerOwner()
 		return
 	}
 	turn := make(chan struct{})
@@ -57,17 +77,22 @@ func (l *engineSyncLock) lock(live bool) {
 	}
 	l.state.Unlock()
 	<-turn
+	// The previous holder cleared its registration before handing over, so a
+	// waiting sync may briefly observe no owner until this one registers.
+	l.registerOwner()
 }
 
 // TryLock takes the lock only when it is free and nobody is queued for it, so
 // it never jumps ahead of a blocked caller.
 func (l *engineSyncLock) TryLock() bool {
 	l.state.Lock()
-	defer l.state.Unlock()
 	if l.locked {
+		l.state.Unlock()
 		return false
 	}
 	l.locked = true
+	l.state.Unlock()
+	l.registerOwner()
 	return true
 }
 
@@ -77,6 +102,7 @@ func (l *engineSyncLock) Unlock() {
 	if !l.locked {
 		panic("sync: unlock of unlocked engineSyncLock")
 	}
+	l.owner.Store(nil)
 	if len(l.queue) == 0 {
 		l.locked = false
 		return
@@ -175,11 +201,50 @@ func (l *engineSyncLock) yieldLive(beforeRelease func()) bool {
 	l.queue = append(l.queue, syncLockWaiter{})
 	copy(l.queue[boundary+1:], l.queue[boundary:])
 	l.queue[boundary] = syncLockWaiter{turn: turn}
+	l.owner.Store(nil)
 	next := l.queue[0]
 	l.queue[0] = syncLockWaiter{}
 	l.queue = l.queue[1:]
 	close(next.turn)
 	l.state.Unlock()
 	<-turn
+	l.registerOwner()
 	return true
+}
+
+// registerOwner records the calling goroutine as the holder. Only the holder
+// calls it, after acquiring, so it runs outside the state mutex. The kind is
+// the first caller outside the lock and the engine's lock helpers, so it names
+// the real work. lockctx takes the lock from a helper goroutine whose stack
+// cannot name the waiting caller, so that path keeps the generic kind.
+func (l *engineSyncLock) registerOwner() {
+	acquired := time.Now()
+	var pcs [12]uintptr
+	n := runtime.Callers(2, pcs[:])
+	frames := runtime.CallersFrames(pcs[:n])
+	kind := syncOperationKind("engine_lock")
+	for {
+		frame, more := frames.Next()
+		fn := frame.Function
+		helper := strings.Contains(fn, ".(*engineSyncLock).") ||
+			strings.HasSuffix(fn, ".(*Engine).lockSync") ||
+			strings.HasSuffix(fn, ".(*Engine).lockLiveSync") ||
+			strings.HasSuffix(fn, ".(*Engine).lockSyncWithProgress")
+		if strings.Contains(fn, "/lockctx.") {
+			break
+		}
+		if fn != "" && !helper {
+			if slash := strings.LastIndexByte(fn, '/'); slash >= 0 {
+				fn = fn[slash+1:]
+			}
+			kind = syncOperationKind(fn)
+			break
+		}
+		if !more {
+			break
+		}
+	}
+	l.owner.Store(&syncLockOwner{
+		operation: syncOperationSequence.Add(1), kind: kind, acquired: acquired,
+	})
 }
