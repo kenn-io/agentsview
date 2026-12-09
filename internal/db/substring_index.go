@@ -651,6 +651,8 @@ const toolSubstringCandidateLimit = 4_000_000
 
 const toolSubstringInitialLimit = 1024
 
+const toolSubstringGrowthFactor = 16
+
 // substringCandidates returns conditions for rows that may contain the
 // literals, ignoring case. A branch scans when its index is unavailable, the
 // literal is too short, or candidates exceed a quarter of its scoped rows.
@@ -774,7 +776,7 @@ func (db *DB) substringCandidates(
 					*branch.filter = substringFilter{sql: " AND " + prefix + branch.alias + ".id IN (SELECT id FROM " + branch.temp + ")"}
 					break
 				}
-				candidateLimit = min(candidateLimit*2, toolLimit)
+				candidateLimit = min(candidateLimit*toolSubstringGrowthFactor, toolLimit)
 				n, err = materializeSubstringCandidates(ctx, tx, branch.field.index, branch.temp, query, candidateLimit)
 				if err != nil {
 					return out, err
