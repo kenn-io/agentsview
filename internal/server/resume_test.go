@@ -1173,18 +1173,19 @@ func TestDetectTerminalWindows(t *testing.T) {
 	t.Setenv("PATH", dir)
 	t.Setenv("PATHEXT", ".EXE")
 
-	bin, args, name, err := detectTerminalWindows("claude --resume 'abc'")
+	bin, args, name, err := detectTerminalWindows("claude --resume 'abc'", `C:\work\O'Brien`)
 	require.NoError(t, err)
 	assert.Equal(t, "PowerShell", name)
 	assert.Equal(t, path, bin)
-	require.Len(t, args, 9)
+	require.Len(t, args, 8)
 	assert.Equal(t, []string{"/c", "start", "", psPath, "-NoLogo",
-		"-NoProfile", "-NoExit", "-EncodedCommand"}, args[:8])
-	assert.Equal(t, "claude --resume 'abc'",
-		decodePowerShellEncodedCommandForTest(t, args[8]))
+		"-NoExit", "-EncodedCommand"}, args[:7])
+	assert.Equal(t,
+		"Set-Location -LiteralPath 'C:\\work\\O''Brien'; claude --resume 'abc'",
+		decodePowerShellEncodedCommandForTest(t, args[7]))
 
 	t.Setenv("PATH", t.TempDir())
-	_, _, _, err = detectTerminalWindows("x")
+	_, _, _, err = detectTerminalWindows("x", "")
 	assert.Error(t, err)
 }
 
@@ -1206,7 +1207,9 @@ func TestClaudeMessagePointWindowsScript(t *testing.T) {
 	assert.NotContains(t, got, " < ")
 	assert.Contains(t, got, `'C:\tmp\O''Brien\p.txt'`)
 	assert.Contains(t, got, "--dangerously-skip-permissions")
-	assert.True(t, strings.HasSuffix(got, "-ErrorAction SilentlyContinue }"))
+	assert.Contains(t, got, "$ErrorActionPreference = 'Stop'; ")
+	assert.NotContains(t, got, "finally")
+	assert.True(t, strings.HasSuffix(got, "-ErrorAction SilentlyContinue"))
 }
 
 func TestWindowsDefaultTerminal(t *testing.T) {

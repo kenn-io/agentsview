@@ -255,7 +255,8 @@ func claudeMessagePointWindowsScript(
 	var b strings.Builder
 	// Windows PowerShell 5.1 pipes native-command input as ASCII.
 	b.WriteString("$OutputEncoding = [System.Text.UTF8Encoding]::new($false); ")
-	b.WriteString("try { ")
+	// A failure before claude reads the prompt leaves the file for a retry.
+	b.WriteString("$ErrorActionPreference = 'Stop'; ")
 	if cwd != "" {
 		b.WriteString("Set-Location -LiteralPath ")
 		b.WriteString(shellquote.PowerShell(cwd))
@@ -267,9 +268,9 @@ func claudeMessagePointWindowsScript(
 	if skipPermissions {
 		b.WriteString(" --dangerously-skip-permissions")
 	}
-	b.WriteString(" } finally { Remove-Item -LiteralPath ")
+	b.WriteString("; Remove-Item -LiteralPath ")
 	b.WriteString(shellquote.PowerShell(promptPath))
-	b.WriteString(" -Force -ErrorAction SilentlyContinue }")
+	b.WriteString(" -Force -ErrorAction SilentlyContinue")
 	return b.String()
 }
 
@@ -430,7 +431,7 @@ func detectTerminal(
 	case "linux":
 		return detectTerminalLinux(cmd)
 	case "windows":
-		return detectTerminalWindows(cmd)
+		return detectTerminalWindows(cmd, cwd)
 	default:
 		return "", nil, "", fmt.Errorf(
 			"unsupported OS %q for terminal launch", runtime.GOOS,
@@ -750,7 +751,7 @@ func windowsDefaultTerminal(goos string, tc config.TerminalConfig) bool {
 // `cmd /c start`, so the console owns real standard handles. The script is
 // passed encoded so quoting never depends on argument parsing.
 func detectTerminalWindows(
-	script string,
+	script, cwd string,
 ) (string, []string, string, error) {
 	cmdExe, err := exec.LookPath("cmd.exe")
 	if err != nil {
@@ -760,8 +761,13 @@ func detectTerminalWindows(
 	if err != nil {
 		return "", nil, "", errors.New("powershell.exe not found")
 	}
+	// Enter the folder after the user's profile has run, which may change it.
+	if cwd != "" {
+		script = "Set-Location -LiteralPath " + shellquote.PowerShell(cwd) +
+			"; " + script
+	}
 	return cmdExe, []string{
-		"/c", "start", "", ps, "-NoLogo", "-NoProfile", "-NoExit",
+		"/c", "start", "", ps, "-NoLogo", "-NoExit",
 		"-EncodedCommand", powerShellEncodedCommand(script),
 	}, "PowerShell", nil
 }
