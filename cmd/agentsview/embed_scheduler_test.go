@@ -840,6 +840,8 @@ func TestLiveVectorServingNotify(t *testing.T) {
 	}
 }
 
+var _ db.ProjectConceptSearcher = searcherAdapter{}
+
 // --- searcherAdapter error taxonomy ---
 
 func TestTranslateSearchErrorMapsVectorErrorsToSemanticUnavailable(t *testing.T) {
@@ -960,6 +962,44 @@ func TestSearcherAdapterVersionMismatchedIndexReturnsSemanticUnavailable(t *test
 		"a version-mismatched index must surface the semantic-unavailable taxonomy")
 	assert.Contains(t, err.Error(), "embeddings build",
 		"the error must tell the user to rebuild the index")
+}
+
+func TestSearcherAdapterProjectConceptKeepsWindowAcrossWrites(t *testing.T) {
+	ctx := t.Context()
+	cfg := enabledVectorConfig(t)
+	ix, err := vector.Open(ctx, cfg.Vector.ResolvedDBPath(cfg.DataDir), false, cfg.Vector.Embeddings.MaxInputChars)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, ix.Close()) })
+	gen := kitvec.Generation{Model: "fake-model", Dimensions: 4}
+	vectors := map[string][]float32{"query": {1, 0, 0, 0}, "best": {1, 0, 0, 0}, "first": {1, 0.2, 0, 0}, "second": {1, 0.5, 0, 0}}
+	enc := func(_ context.Context, texts []string) ([][]float32, error) {
+		out := make([][]float32, len(texts))
+		for i, text := range texts {
+			out[i] = vectors[text]
+		}
+		return out, nil
+	}
+	source := fakePushUnitSource{units: []db.EmbeddableUnit{
+		{SessionID: "first", Kind: "user", SourceUUID: "u1", Content: "first"},
+		{SessionID: "second", Kind: "user", SourceUUID: "u2", Content: "second"},
+	}}
+	_, err = ix.Build(ctx, source, enc, gen, vector.BuildOptions{})
+	require.NoError(t, err)
+	adapter := newSearcherAdapter(ix, enc, generationSpace(gen))
+	search, _, err := adapter.PrepareProjectConceptSearch(ctx, "query")
+	require.NoError(t, err)
+	first, _, err := search(ctx, 1)
+	require.NoError(t, err)
+	require.Len(t, first, 1)
+	assert.Equal(t, "first", first[0].SessionID)
+
+	source.units = append(source.units, db.EmbeddableUnit{SessionID: "new", Kind: "user", SourceUUID: "u3", Content: "best"})
+	_, err = ix.Build(ctx, source, enc, gen, vector.BuildOptions{})
+	require.NoError(t, err)
+	kept, _, err := search(ctx, 2)
+	require.NoError(t, err)
+	require.Len(t, kept, 2)
+	assert.Equal(t, []string{"first", "second"}, []string{kept[0].SessionID, kept[1].SessionID})
 }
 
 func TestSearcherAdapterActivityCandidateExpansion(t *testing.T) {

@@ -115,7 +115,7 @@ func TestSearchPageExhaustionUsesChunkCandidatesBeforeDocumentRollup(t *testing.
 		encodes++
 		assert.Equal(t, []string{"alpha"}, texts)
 		return fakeSearchEncoder()(ctx, texts)
-	}, "alpha")
+	}, "alpha", false)
 	require.NoError(t, err)
 	hits, exhausted, err := search(ctx, 2)
 	require.NoError(t, err)

@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -50,6 +51,23 @@ func (c *recordedSearchConn) QueryContext(ctx context.Context, query string, arg
 	return c.SQLiteConn.QueryContext(ctx, query, args)
 }
 
+func searchWindowEncoder(_ context.Context, texts []string) ([][]float32, error) {
+	out := make([][]float32, len(texts))
+	for i, text := range texts {
+		switch {
+		case strings.Contains(text, "alpha"):
+			out[i] = []float32{1, 0.1, 0}
+		case strings.Contains(text, "beta"):
+			out[i] = []float32{1, 0.5, 0}
+		case strings.Contains(text, "gamma"):
+			out[i] = []float32{1, 1, 0}
+		default:
+			out[i] = []float32{1, 0, 0}
+		}
+	}
+	return out, nil
+}
+
 func TestPreparedSearchWindowParity(t *testing.T) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "vectors.db")
@@ -57,22 +75,7 @@ func TestPreparedSearchWindowParity(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, writer.Close()) })
 	src := threeDocSearchSource()
-	enc := func(_ context.Context, texts []string) ([][]float32, error) {
-		out := make([][]float32, len(texts))
-		for i, text := range texts {
-			switch {
-			case strings.Contains(text, "alpha"):
-				out[i] = []float32{1, 0.1, 0}
-			case strings.Contains(text, "beta"):
-				out[i] = []float32{1, 0.5, 0}
-			case strings.Contains(text, "gamma"):
-				out[i] = []float32{1, 1, 0}
-			default:
-				out[i] = []float32{1, 0, 0}
-			}
-		}
-		return out, nil
-	}
+	enc := searchWindowEncoder
 	gen := fakeGeneration("fake-model")
 	_, err = writer.Build(ctx, src, enc, gen, BuildOptions{})
 	require.NoError(t, err)
@@ -90,7 +93,7 @@ func TestPreparedSearchWindowParity(t *testing.T) {
 		reader.db, reader.store = originalDB, originalStore
 		require.NoError(t, recordedDB.Close())
 	})
-	search, err := reader.PrepareSearch(ctx, enc, "needle")
+	search, err := reader.PrepareSearch(ctx, enc, "needle", false)
 	require.NoError(t, err)
 	_, _, err = search(ctx, 1)
 	require.NoError(t, err)
@@ -135,7 +138,7 @@ func TestPreparedSearchFallsBackWhenChangeCheckFails(t *testing.T) {
 	ctx := t.Context()
 	_, err := ix.Build(ctx, threeDocSearchSource(), fakeSearchEncoder(), fakeGeneration("fake-model"), BuildOptions{})
 	require.NoError(t, err)
-	search, err := ix.PrepareSearch(ctx, fakeSearchEncoder(), "alpha")
+	search, err := ix.PrepareSearch(ctx, fakeSearchEncoder(), "alpha", false)
 	require.NoError(t, err)
 	_, _, err = search(ctx, 1)
 	require.NoError(t, err)
@@ -164,7 +167,7 @@ func TestPreparedSearchFallsBackWhenWindowQueryFails(t *testing.T) {
 	ctx := t.Context()
 	_, err := ix.Build(ctx, threeDocSearchSource(), fakeSearchEncoder(), fakeGeneration("fake-model"), BuildOptions{})
 	require.NoError(t, err)
-	search, err := ix.PrepareSearch(ctx, fakeSearchEncoder(), "alpha")
+	search, err := ix.PrepareSearch(ctx, fakeSearchEncoder(), "alpha", false)
 	require.NoError(t, err)
 	_, _, err = search(ctx, 1)
 	require.NoError(t, err)
@@ -229,4 +232,28 @@ func TestVectorMirrorReusesSQL(t *testing.T) {
 	require.NoError(t, ix.db.QueryRowContext(t.Context(),
 		`SELECT content FROM vector_messages WHERE session_id = 'session' AND ordinal = 21`).Scan(&content))
 	assert.Equal(t, "document 21", content)
+}
+
+func TestPreparedSearchKeepWindowSurvivesWrites(t *testing.T) {
+	ctx := t.Context()
+	ix := openTestIndex(t)
+	src := threeDocSearchSource()
+	enc := searchWindowEncoder
+	gen := fakeGeneration("fake-model")
+	_, err := ix.Build(ctx, src, enc, gen, BuildOptions{})
+	require.NoError(t, err)
+	search, err := ix.PrepareSearch(ctx, enc, "needle", true)
+	require.NoError(t, err)
+	_, _, err = search(ctx, 1)
+	require.NoError(t, err)
+	src.rows[0].unit.Content = "rewritten"
+	_, err = ix.Build(ctx, src, func(context.Context, []string) ([][]float32, error) {
+		return nil, errors.New("embedding failed")
+	}, gen, BuildOptions{})
+	require.Error(t, err)
+	hits, exhausted, err := search(ctx, 2)
+	require.NoError(t, err)
+	require.Len(t, hits, 1)
+	assert.Equal(t, 1, hits[0].Ordinal)
+	assert.False(t, exhausted)
 }
