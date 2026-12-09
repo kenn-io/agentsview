@@ -74,17 +74,20 @@
 
   let selectionError: string | null = $state(null);
 
-  /** Saves the choice before announcing it and reloading into it. */
+  /**
+   * Saves the choice before announcing it and reloading into it. The actions
+   * stay disabled until the reload, so a second choice cannot race the first.
+   */
   async function applySelection(serverUrl: string, token: string, message: string) {
+    if (saving) return;
     saving = true;
     selectionError = null;
     try {
       await commitRemoteSelection({ serverUrl, token });
     } catch {
       selectionError = m.app_auth_save_failed();
-      return;
-    } finally {
       saving = false;
+      return;
     }
     saveMsg = message;
     setTimeout(() => window.location.reload(), 500);

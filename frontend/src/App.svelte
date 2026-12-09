@@ -76,14 +76,19 @@
     sessionId: router.sessionId,
   }));
   let globalAuthError: string | null = $state(null);
+  // Authentication and disconnect both rewrite the remote choice, so only one
+  // may run at a time; otherwise a slower save could undo the other.
+  let globalAuthPending = $state(false);
   async function handleGlobalAuth() {
     const token = globalAuthToken.trim();
-    if (!token) return;
+    if (!token || globalAuthPending) return;
+    globalAuthPending = true;
     globalAuthError = null;
     try {
       await commitAuthToken(token);
     } catch {
       globalAuthError = m.app_auth_save_failed();
+      globalAuthPending = false;
       return;
     }
     // Full reload ensures all stores (settings, sessions, starred,
@@ -91,14 +96,18 @@
     window.location.reload();
   }
   async function handleGlobalDisconnect() {
+    if (globalAuthPending) return;
+    globalAuthPending = true;
     globalAuthError = null;
     try {
       await commitRemoteSelection({ serverUrl: "", token: "" });
     } catch {
       globalAuthError = m.app_auth_save_failed();
+      globalAuthPending = false;
       return;
     }
     settings.needsAuth = false;
+    globalAuthPending = false;
     settings.load();
   }
   import {
@@ -856,7 +865,7 @@
         />
         <button
           class="auth-card-btn"
-          disabled={!globalAuthToken.trim()}
+          disabled={globalAuthPending || !globalAuthToken.trim()}
           onclick={handleGlobalAuth}
         >
           {m.app_auth_authenticate()}
@@ -867,6 +876,7 @@
       {/if}
       <button
         class="auth-card-disconnect"
+        disabled={globalAuthPending}
         onclick={handleGlobalDisconnect}
       >
         {m.app_auth_disconnect_reset()}
@@ -1209,7 +1219,12 @@
     text-decoration: underline;
   }
 
-  .auth-card-disconnect:hover {
+  .auth-card-disconnect:disabled {
+    opacity: var(--opacity-disabled);
+    cursor: default;
+  }
+
+  .auth-card-disconnect:hover:not(:disabled) {
     color: var(--text-secondary);
   }
 </style>

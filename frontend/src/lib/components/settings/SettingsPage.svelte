@@ -105,28 +105,40 @@
   });
 
   let remoteSaveError: string | null = $state(null);
+  // Authentication and disconnect both rewrite the remote choice, so only one
+  // may run at a time; otherwise a slower save could undo the other.
+  let remoteActionPending = $state(false);
 
   async function handleAuthSubmit() {
     const token = authTokenInput.trim();
-    if (!token) return;
+    if (!token || remoteActionPending) return;
+    remoteActionPending = true;
     remoteSaveError = null;
     try {
       await commitAuthToken(token);
     } catch {
       remoteSaveError = m.app_auth_save_failed();
+      remoteActionPending = false;
       return;
     }
     window.location.reload();
   }
 
-  /** Returns to the local backend; false when the choice could not be saved. */
+  /**
+   * Returns to the local backend; false when another action is running or the
+   * choice could not be saved. On success the action stays pending until the
+   * caller leaves the authentication prompt.
+   */
   async function disconnectRemote(): Promise<boolean> {
+    if (remoteActionPending) return false;
+    remoteActionPending = true;
     remoteSaveError = null;
     try {
       await commitRemoteSelection({ serverUrl: "", token: "" });
       return true;
     } catch {
       remoteSaveError = m.app_auth_save_failed();
+      remoteActionPending = false;
       return false;
     }
   }
@@ -149,6 +161,7 @@
           {#if isRemoteConnection()}
             <button
               class="auth-disconnect"
+              disabled={remoteActionPending}
               onclick={async () => {
                 if (await disconnectRemote()) window.location.reload();
               }}
@@ -179,7 +192,7 @@
             />
             <button
               class="auth-btn"
-              disabled={!authTokenInput.trim()}
+              disabled={remoteActionPending || !authTokenInput.trim()}
               onclick={handleAuthSubmit}
             >
               {m.app_auth_authenticate()}
@@ -190,9 +203,11 @@
           {/if}
           <button
             class="auth-disconnect"
+            disabled={remoteActionPending}
             onclick={async () => {
               if (!(await disconnectRemote())) return;
               settings.needsAuth = false;
+              remoteActionPending = false;
               settings.load();
             }}
           >
@@ -635,7 +650,12 @@
     text-decoration: underline;
   }
 
-  .auth-disconnect:hover {
+  .auth-disconnect:disabled {
+    opacity: var(--opacity-disabled);
+    cursor: default;
+  }
+
+  .auth-disconnect:hover:not(:disabled) {
     color: var(--text-secondary);
   }
 </style>

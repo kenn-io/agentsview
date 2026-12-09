@@ -111,6 +111,10 @@ describe("RemoteSettings", () => {
       expect(localStorage.getItem("agentsview-server-url")).toBeNull();
 
       finishWrite();
+      await vi.advanceTimersByTimeAsync(0);
+      expect((view.getByRole("button", { name: "Connect" }) as HTMLButtonElement).disabled).toBe(
+        true,
+      );
       await vi.advanceTimersByTimeAsync(500);
 
       expect(localStorage.getItem("agentsview-server-url")).toBe("https://remote.example.test");

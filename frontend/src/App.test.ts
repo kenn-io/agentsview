@@ -2412,10 +2412,65 @@ it("saves a remote server's new auth token before reloading", async () => {
     selection: { serverUrl: "https://remote.example.test", token: "fresh-token" },
   });
   expect(reload).not.toHaveBeenCalled();
+  const disconnect = document.querySelector<HTMLButtonElement>(".auth-card-disconnect")!;
+  expect(document.querySelector<HTMLButtonElement>(".auth-card-btn")!.disabled).toBe(true);
+  expect(disconnect.disabled).toBe(true);
+  disconnect.click();
+  input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  await flushEffects();
+  expect(invoke).toHaveBeenCalledOnce();
 
   finishWrite();
   await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
   expect(localStorage.getItem("agentsview-auth-token::https://remote.example.test")).toBe(
     "fresh-token",
   );
+});
+
+it("ignores authentication while a disconnect is saving", async () => {
+  stubAppDependencies();
+  router.route = "sessions";
+  settings.needsAuth = true;
+  localStorage.setItem("agentsview-server-url", "https://remote.example.test");
+  const reload = vi.fn();
+  const originalLocation = window.location;
+  let finishWrite!: () => void;
+  const invoke = vi.fn(
+    () =>
+      new Promise<void>((resolve) => {
+        finishWrite = resolve;
+      }),
+  );
+  vi.stubGlobal("__TAURI__", { core: { invoke } });
+  Object.defineProperty(window, "location", {
+    value: { reload },
+    writable: true,
+  });
+  onTestFinished(() => {
+    Object.defineProperty(window, "location", { value: originalLocation, writable: true });
+  });
+  component = mount(App, { target: document.body });
+  await flushEffects();
+
+  const input = document.querySelector<HTMLInputElement>(".auth-card-input")!;
+  input.value = "fresh-token";
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  await flushEffects();
+  document.querySelector<HTMLButtonElement>(".auth-card-disconnect")!.click();
+  await flushEffects();
+
+  const authenticate = document.querySelector<HTMLButtonElement>(".auth-card-btn")!;
+  expect(authenticate.disabled).toBe(true);
+  authenticate.click();
+  input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  await flushEffects();
+  expect(invoke).toHaveBeenCalledOnce();
+  expect(invoke).toHaveBeenCalledWith("persist_remote_selection", {
+    selection: { serverUrl: "", token: "" },
+  });
+
+  finishWrite();
+  await vi.waitFor(() => expect(localStorage.getItem("agentsview-server-url")).toBeNull());
+  expect(invoke).toHaveBeenCalledOnce();
+  expect(reload).not.toHaveBeenCalled();
 });
