@@ -455,23 +455,16 @@ func selectWorktreeDiscoveryBoundary(
 	if customBoundary != nil {
 		custom, customExact = customBoundary(cleaned)
 	}
-	switch {
-	case known == "" && custom == "":
-		return worktreeDiscoveryBoundary{}
-	case known == "":
-		return worktreeDiscoveryBoundary{path: custom, exactCheckout: customExact}
-	case custom == "":
-		return worktreeDiscoveryBoundary{path: known, isKnown: true, exactCheckout: true}
-	}
-	knownClean := filepath.Clean(known)
-	customClean := filepath.Clean(custom)
 	// Honor the strictly narrower boundary. When boundaries match or do not
 	// nest, keep the known layout so deleted-worktree sibling and parent
 	// recovery still runs.
-	if customClean != knownClean && pathWithinRoot(customClean, knownClean) {
-		return worktreeDiscoveryBoundary{path: customClean, exactCheckout: customExact}
+	if custom != "" && (known == "" || (custom != known && pathWithinRoot(custom, known))) {
+		return worktreeDiscoveryBoundary{path: custom, exactCheckout: customExact}
 	}
-	return worktreeDiscoveryBoundary{path: knownClean, isKnown: true, exactCheckout: true}
+	if known == "" {
+		return worktreeDiscoveryBoundary{}
+	}
+	return worktreeDiscoveryBoundary{path: known, isKnown: true, exactCheckout: true}
 }
 
 func resolveBoundaryPath(boundary string, mayProbe func(string) bool) string {
@@ -522,43 +515,187 @@ func discoverGitIdentityFromRoot(
 	return result
 }
 
-// knownWorktreeRootBoundary returns the worktree root directory for recognized
-// ephemeral worktree layouts so ancestor discovery never walks above a deleted
-// worktree into an unrelated outer repository.
+type knownWorktreeLayoutKind int
+
+const (
+	knownWorktreeLayoutNone knownWorktreeLayoutKind = iota
+	knownWorktreeLayoutNested
+	knownWorktreeLayoutContainer
+	knownWorktreeLayoutOpaque
+)
+
+type knownWorktreeMatch struct {
+	kind         knownWorktreeLayoutKind
+	root         string
+	repoRoot     string
+	markerDir    string
+	containerDir string
+	leaf         string
+}
+
+// knownWorktreeRootBoundary returns the deepest worktree root directory across
+// recognized ephemeral worktree layouts so ancestor discovery never walks above
+// a deleted worktree into an unrelated outer repository.
 func knownWorktreeRootBoundary(cleaned string) string {
-	if repoCandidate, markerDir, leaf, ok := nestedWorktreeLayoutParts(cleaned); ok {
-		return filepath.Join(repoCandidate, markerDir, leaf)
-	}
-	if containerDir, leaf, ok := worktreeContainerLayoutParts(cleaned); ok {
-		return filepath.Join(containerDir, leaf)
-	}
+	return knownWorktreeLayoutMatch(cleaned).root
+}
+
+func knownWorktreeLayoutMatch(cleaned string) knownWorktreeMatch {
 	sep := string(filepath.Separator)
-	codexMarker := sep + filepath.Join(".codex", "worktrees") + sep
-	if before, after, found := strings.Cut(cleaned, codexMarker); found {
-		hash, rest, hasRepo := strings.Cut(after, sep)
-		if hasRepo && hash != "" && hash != "." && hash != ".." {
-			repo, _, _ := strings.Cut(rest, sep)
-			if repo != "" && repo != "." && repo != ".." {
-				return filepath.Clean(before + codexMarker + hash + sep + repo)
-			}
+	var best knownWorktreeMatch
+	consider := func(candidate knownWorktreeMatch) {
+		if candidate.root == "" {
+			return
+		}
+		if best.root == "" || len(candidate.root) > len(best.root) {
+			best = candidate
 		}
 	}
+
+	for _, relMarker := range []string{
+		filepath.Join(".claude", "worktrees"),
+		".worktrees",
+	} {
+		marker := sep + relMarker + sep
+		for offset := 0; offset < len(cleaned); {
+			idx := strings.Index(cleaned[offset:], marker)
+			if idx < 0 {
+				break
+			}
+			pos := offset + idx
+			offset = pos + len(sep)
+			before := cleaned[:pos]
+			if before == "" {
+				continue
+			}
+			after := cleaned[pos+len(marker):]
+			leaf, _, _ := strings.Cut(after, sep)
+			if leaf == "" || leaf == "." || leaf == ".." {
+				continue
+			}
+			repoRoot := filepath.Clean(before)
+			consider(knownWorktreeMatch{
+				kind:      knownWorktreeLayoutNested,
+				root:      filepath.Join(repoRoot, relMarker, leaf),
+				repoRoot:  repoRoot,
+				markerDir: relMarker,
+				leaf:      leaf,
+			})
+		}
+	}
+
+	for _, relMarker := range []string{
+		filepath.Join(".roborev", "ci-worktrees"),
+		filepath.Join(".superset", "worktrees"),
+		filepath.Join("conductor", "workspaces"),
+		filepath.Join(".t3", "worktrees"),
+		filepath.Join(".t3code", "worktrees"),
+	} {
+		marker := sep + relMarker + sep
+		for offset := 0; offset < len(cleaned); {
+			idx := strings.Index(cleaned[offset:], marker)
+			if idx < 0 {
+				break
+			}
+			pos := offset + idx
+			offset = pos + len(sep)
+			before := cleaned[:pos]
+			after := cleaned[pos+len(marker):]
+			repo, rest, hasLeaf := strings.Cut(after, sep)
+			if !hasLeaf || repo == "" || repo == "." || repo == ".." {
+				continue
+			}
+			if relMarker == filepath.Join(".roborev", "ci-worktrees") && parser.IsRoborevCIWorktreeLeaf(repo) {
+				continue
+			}
+			leaf, _, _ := strings.Cut(rest, sep)
+			if leaf == "" || leaf == "." || leaf == ".." {
+				continue
+			}
+			containerDir := filepath.Clean(before + marker + repo)
+			consider(knownWorktreeMatch{
+				kind:         knownWorktreeLayoutContainer,
+				root:         filepath.Join(containerDir, leaf),
+				containerDir: containerDir,
+				leaf:         leaf,
+			})
+		}
+	}
+
+	parts := strings.Split(cleaned, sep)
+	for i, part := range parts {
+		if !strings.HasSuffix(part, ".worktrees") || part == ".worktrees" || i+1 >= len(parts) {
+			continue
+		}
+		leaf := parts[i+1]
+		if leaf == "" || leaf == "." || leaf == ".." {
+			continue
+		}
+		container := strings.Join(parts[:i+1], sep)
+		if container == "" {
+			continue
+		}
+		containerDir := filepath.Clean(container)
+		consider(knownWorktreeMatch{
+			kind:         knownWorktreeLayoutContainer,
+			root:         filepath.Join(containerDir, leaf),
+			containerDir: containerDir,
+			leaf:         leaf,
+		})
+	}
+
+	codexMarker := sep + filepath.Join(".codex", "worktrees") + sep
+	for offset := 0; offset < len(cleaned); {
+		idx := strings.Index(cleaned[offset:], codexMarker)
+		if idx < 0 {
+			break
+		}
+		pos := offset + idx
+		offset = pos + len(sep)
+		before := cleaned[:pos]
+		after := cleaned[pos+len(codexMarker):]
+		hash, rest, hasRepo := strings.Cut(after, sep)
+		if !hasRepo || hash == "" || hash == "." || hash == ".." {
+			continue
+		}
+		repo, _, _ := strings.Cut(rest, sep)
+		if repo == "" || repo == "." || repo == ".." {
+			continue
+		}
+		consider(knownWorktreeMatch{
+			kind: knownWorktreeLayoutOpaque,
+			root: filepath.Clean(before + codexMarker + hash + sep + repo),
+		})
+	}
+
 	for _, relMarker := range []string{
 		filepath.Join("worktrees", "github", "github.com"),
 		filepath.Join("worktrees", "github.com"),
 	} {
 		marker := sep + relMarker + sep
-		if before, after, found := strings.Cut(cleaned, marker); found {
-			parts := strings.Split(after, sep)
-			if len(parts) >= 3 &&
-				parts[0] != "" && parts[0] != "." && parts[0] != ".." &&
-				parts[1] != "" && parts[1] != "." && parts[1] != ".." &&
-				parts[2] != "" && parts[2] != "." && parts[2] != ".." {
-				return filepath.Clean(before + marker + filepath.Join(parts[0], parts[1], parts[2]))
+		for offset := 0; offset < len(cleaned); {
+			idx := strings.Index(cleaned[offset:], marker)
+			if idx < 0 {
+				break
+			}
+			pos := offset + idx
+			offset = pos + len(sep)
+			before := cleaned[:pos]
+			after := cleaned[pos+len(marker):]
+			seg := strings.Split(after, sep)
+			if len(seg) >= 3 &&
+				seg[0] != "" && seg[0] != "." && seg[0] != ".." &&
+				seg[1] != "" && seg[1] != "." && seg[1] != ".." &&
+				seg[2] != "" && seg[2] != "." && seg[2] != ".." {
+				consider(knownWorktreeMatch{
+					kind: knownWorktreeLayoutOpaque,
+					root: filepath.Clean(before + marker + filepath.Join(seg[0], seg[1], seg[2])),
+				})
 			}
 		}
 	}
-	return ""
+
+	return best
 }
 
 // survivingAncestorWithinBoundary checks whether a missing cwd lies inside a
@@ -619,11 +756,13 @@ const maxDeletedWorktreeSiblingScan = 1024
 func discoverDeletedWorktreeGitIdentity(
 	cleaned string, mayProbe func(string) bool,
 ) localGitIdentity {
-	if repoCandidate, markerDir, leaf, ok := nestedWorktreeLayoutParts(cleaned); ok {
-		if !mayProbe(repoCandidate) {
+	match := knownWorktreeLayoutMatch(cleaned)
+	switch match.kind {
+	case knownWorktreeLayoutNested:
+		if !mayProbe(match.repoRoot) {
 			return localGitIdentity{}
 		}
-		resolvedRepo, err := filepath.EvalSymlinks(repoCandidate)
+		resolvedRepo, err := filepath.EvalSymlinks(match.repoRoot)
 		if err != nil {
 			return localGitIdentity{}
 		}
@@ -638,146 +777,82 @@ func discoverDeletedWorktreeGitIdentity(
 		if !mayProbe(configPath) {
 			return localGitIdentity{}
 		}
-		worktreeRoot := filepath.Join(resolvedRepo, markerDir, leaf)
+		worktreeRoot := filepath.Join(resolvedRepo, match.markerDir, match.leaf)
 		return localGitIdentity{
 			rootPath:       worktreeRoot,
 			repositoryPath: repositoryPathForGitContext(resolvedRepo, commonDir, mayProbe),
 			worktreeKind:   export.WorktreeLinked,
 			remotes:        readGitRemotes(configPath),
 		}
-	}
-
-	containerDir, leaf, ok := worktreeContainerLayoutParts(cleaned)
-	if !ok || !mayProbe(containerDir) {
-		return localGitIdentity{}
-	}
-	resolvedContainer, err := filepath.EvalSymlinks(containerDir)
-	if err != nil {
-		return localGitIdentity{}
-	}
-	if gitEntryMarksRoot(filepath.Join(resolvedContainer, ".git"), mayProbe) {
-		return localGitIdentity{}
-	}
-	entries, err := os.ReadDir(resolvedContainer)
-	if err != nil || len(entries) == 0 || len(entries) > maxDeletedWorktreeSiblingScan {
-		return localGitIdentity{}
-	}
-	var agreedCommonDir string
-	linkedCount := 0
-	for _, entry := range entries {
-		if !entry.IsDir() && entry.Type()&os.ModeSymlink == 0 {
-			continue
-		}
-		childPath := filepath.Join(resolvedContainer, entry.Name())
-		if !mayProbe(childPath) {
-			continue
-		}
-		if entry.Type()&os.ModeSymlink != 0 {
-			info, statErr := os.Stat(childPath)
-			if statErr != nil || !info.IsDir() {
-				continue
-			}
-		}
-		if !gitEntryMarksRoot(filepath.Join(childPath, ".git"), mayProbe) {
-			continue
-		}
-		_, commonDir, rel := gitDirectoryContext(childPath, mayProbe)
-		if commonDir == "" {
+	case knownWorktreeLayoutContainer:
+		if !mayProbe(match.containerDir) {
 			return localGitIdentity{}
 		}
-		if mayProbe(commonDir) {
-			if evalCommon, evalErr := filepath.EvalSymlinks(commonDir); evalErr == nil {
-				commonDir = evalCommon
+		resolvedContainer, err := filepath.EvalSymlinks(match.containerDir)
+		if err != nil {
+			return localGitIdentity{}
+		}
+		if gitEntryMarksRoot(filepath.Join(resolvedContainer, ".git"), mayProbe) {
+			return localGitIdentity{}
+		}
+		entries, err := os.ReadDir(resolvedContainer)
+		if err != nil || len(entries) == 0 || len(entries) > maxDeletedWorktreeSiblingScan {
+			return localGitIdentity{}
+		}
+		var agreedCommonDir string
+		linkedCount := 0
+		for _, entry := range entries {
+			if !entry.IsDir() && entry.Type()&os.ModeSymlink == 0 {
+				continue
+			}
+			childPath := filepath.Join(resolvedContainer, entry.Name())
+			if !mayProbe(childPath) {
+				continue
+			}
+			if entry.Type()&os.ModeSymlink != 0 {
+				info, statErr := os.Stat(childPath)
+				if statErr != nil || !info.IsDir() {
+					continue
+				}
+			}
+			if !gitEntryMarksRoot(filepath.Join(childPath, ".git"), mayProbe) {
+				continue
+			}
+			_, commonDir, rel := gitDirectoryContext(childPath, mayProbe)
+			if commonDir == "" {
+				return localGitIdentity{}
+			}
+			if mayProbe(commonDir) {
+				if evalCommon, evalErr := filepath.EvalSymlinks(commonDir); evalErr == nil {
+					commonDir = evalCommon
+				}
+			}
+			if agreedCommonDir == "" {
+				agreedCommonDir = commonDir
+			} else if agreedCommonDir != commonDir {
+				return localGitIdentity{siblingConflict: true}
+			}
+			if rel == export.WorktreeLinked {
+				linkedCount++
 			}
 		}
-		if agreedCommonDir == "" {
-			agreedCommonDir = commonDir
-		} else if agreedCommonDir != commonDir {
-			return localGitIdentity{siblingConflict: true}
+		if linkedCount == 0 || agreedCommonDir == "" {
+			return localGitIdentity{}
 		}
-		if rel == export.WorktreeLinked {
-			linkedCount++
+		configPath := filepath.Join(agreedCommonDir, "config")
+		if !mayProbe(configPath) {
+			return localGitIdentity{}
 		}
-	}
-	if linkedCount == 0 || agreedCommonDir == "" {
+		worktreeRoot := filepath.Join(resolvedContainer, match.leaf)
+		return localGitIdentity{
+			rootPath:       worktreeRoot,
+			repositoryPath: repositoryPathForGitContext(worktreeRoot, agreedCommonDir, mayProbe),
+			worktreeKind:   export.WorktreeLinked,
+			remotes:        readGitRemotes(configPath),
+		}
+	default:
 		return localGitIdentity{}
 	}
-	configPath := filepath.Join(agreedCommonDir, "config")
-	if !mayProbe(configPath) {
-		return localGitIdentity{}
-	}
-	worktreeRoot := filepath.Join(resolvedContainer, leaf)
-	return localGitIdentity{
-		rootPath:       worktreeRoot,
-		repositoryPath: repositoryPathForGitContext(worktreeRoot, agreedCommonDir, mayProbe),
-		worktreeKind:   export.WorktreeLinked,
-		remotes:        readGitRemotes(configPath),
-	}
-}
-
-func nestedWorktreeLayoutParts(cleaned string) (repoRoot, markerDir, leaf string, ok bool) {
-	sep := string(filepath.Separator)
-	for _, relMarker := range []string{
-		filepath.Join(".claude", "worktrees"),
-		".worktrees",
-	} {
-		marker := sep + relMarker + sep
-		before, after, found := strings.Cut(cleaned, marker)
-		if !found || before == "" {
-			continue
-		}
-		leaf, _, _ = strings.Cut(after, sep)
-		if leaf == "" || leaf == "." || leaf == ".." {
-			continue
-		}
-		return filepath.Clean(before), relMarker, leaf, true
-	}
-	return "", "", "", false
-}
-
-func worktreeContainerLayoutParts(cleaned string) (containerDir, leaf string, ok bool) {
-	sep := string(filepath.Separator)
-	for _, relMarker := range []string{
-		filepath.Join(".roborev", "ci-worktrees"),
-		filepath.Join(".superset", "worktrees"),
-		filepath.Join("conductor", "workspaces"),
-		filepath.Join(".t3", "worktrees"),
-		filepath.Join(".t3code", "worktrees"),
-	} {
-		marker := sep + relMarker + sep
-		before, after, found := strings.Cut(cleaned, marker)
-		if !found {
-			continue
-		}
-		repo, rest, hasLeaf := strings.Cut(after, sep)
-		if !hasLeaf || repo == "" || repo == "." || repo == ".." {
-			continue
-		}
-		if relMarker == filepath.Join(".roborev", "ci-worktrees") && parser.IsRoborevCIWorktreeLeaf(repo) {
-			continue
-		}
-		leaf, _, _ = strings.Cut(rest, sep)
-		if leaf == "" || leaf == "." || leaf == ".." {
-			continue
-		}
-		return filepath.Clean(before + marker + repo), leaf, true
-	}
-	parts := strings.Split(cleaned, sep)
-	for i, part := range parts {
-		if !strings.HasSuffix(part, ".worktrees") || part == ".worktrees" || i+1 >= len(parts) {
-			continue
-		}
-		leaf := parts[i+1]
-		if leaf == "" || leaf == "." || leaf == ".." {
-			continue
-		}
-		container := strings.Join(parts[:i+1], sep)
-		if container == "" {
-			continue
-		}
-		return filepath.Clean(container), leaf, true
-	}
-	return "", "", false
 }
 
 func safeLocalAbsolutePath(p string) bool {

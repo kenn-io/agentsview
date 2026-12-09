@@ -2047,13 +2047,17 @@ func (d *DB) CopySessionMetadataFrom(
 					)
 				)
 			) AND NOT (
-				-- Preserve freshly verified direct provenance over an old
+				-- Preserve freshly verified direct provenance (resolved,
+				-- remote-less, or ambiguous Git checkout) over an old
 				-- inherited snapshot on the same checkout, even when both
 				-- carry the same normalized remote.
 				excluded.remote_inherited = 1
 				AND session_project_identity_snapshots.remote_inherited = 0
-				AND session_project_identity_snapshots.remote_resolution = 'resolved'
-				AND trim(session_project_identity_snapshots.git_remote) != ''
+				AND (
+					(session_project_identity_snapshots.remote_resolution = 'resolved'
+						AND trim(session_project_identity_snapshots.git_remote) != '')
+					OR trim(session_project_identity_snapshots.repository_path) != ''
+				)
 				AND excluded.machine = session_project_identity_snapshots.machine
 				AND (
 					(trim(excluded.root_path) != '' AND excluded.root_path = session_project_identity_snapshots.root_path)
@@ -2498,6 +2502,7 @@ func captureFreshSnapshotPreserveStateTx(
 		FROM main.session_project_identity_snapshots
 		WHERE remote_inherited = 0
 		  AND ((remote_resolution = 'resolved' AND git_remote != '' AND git_remote_name != '' AND normalized_remote != '')
+		    OR repository_path != ''
 		    OR (remote_resolution = 'unknown' AND git_remote = '' AND checkout_missing != 0))`)
 	if err != nil {
 		return nil, nil, fmt.Errorf("capturing fresh snapshot preserve state: %w", err)
@@ -2513,7 +2518,7 @@ func captureFreshSnapshotPreserveStateTx(
 		); err != nil {
 			return nil, nil, fmt.Errorf("scanning fresh snapshot preserve state: %w", err)
 		}
-		if res == export.ProjectResolutionResolved {
+		if res == export.ProjectResolutionResolved && normRemote != "" {
 			if obsTime, parseErr := time.Parse(time.RFC3339Nano, obsStr); parseErr == nil {
 				verified[id] = freshVerifiedSnapshotState{
 					machine:          machine,
@@ -2524,12 +2529,15 @@ func captureFreshSnapshotPreserveStateTx(
 					observedAt:       obsTime,
 				}
 			}
-		} else {
-			presence[id] = freshPresenceSnapshotState{
-				machine:         machine,
-				rootPath:        rootPath,
-				checkoutMissing: missingInt,
-			}
+			continue
+		}
+		if repoPath != "" {
+			missingInt = -1
+		}
+		presence[id] = freshPresenceSnapshotState{
+			machine:         machine,
+			rootPath:        rootPath,
+			checkoutMissing: missingInt,
 		}
 	}
 	if err := rows.Err(); err != nil {

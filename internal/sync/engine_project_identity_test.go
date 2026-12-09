@@ -735,26 +735,54 @@ func TestDiscoverDeletedSubdirInsideSurvivingCheckouts(t *testing.T) {
 		assert.False(t, deletedSlotObs.CheckoutPresent)
 		assert.Empty(t, deletedSlotObs.GitRemote)
 
-		// Wider custom mapping wrapping a recognized nested worktree still
-		// honors the narrower known worktree boundary and parent recovery.
-		parentRepo := filepath.Join(home, "wide-pool", "parent-app")
-		makeRepo(t, parentRepo, "https://example.com/org/parent-app.git")
+		// Wider custom mapping rooted on an outer Git repo wrapping a deleted
+		// Codex worktree must honor the narrower known boundary and stay
+		// CheckoutMissing (choosing the wider custom boundary would walk up
+		// into dotfiles.git).
+		dotfiles := filepath.Join(home, "dotfiles")
+		makeRepo(t, dotfiles, "https://example.com/org/dotfiles.git")
 		_, err = database.CreateWorktreeProjectMapping(ctx, db.WorktreeProjectMapping{
 			Machine:    "local",
-			PathPrefix: filepath.Join(home, "wide-pool"),
+			PathPrefix: dotfiles,
 			Layout:     db.WorktreeMappingLayoutExplicit,
-			Project:    "parent_app",
+			Project:    "dotfiles",
 			Enabled:    true,
 		})
 		require.NoError(t, err)
 
-		deletedNestedWT := filepath.Join(parentRepo, ".claude", "worktrees", "gone-wt")
-		recoveredObs, ok := engine.projectIdentityObservation(db.Session{
-			ID: "s-wide-recovered", Project: "parent_app", Machine: "local",
-			Cwd: deletedNestedWT,
+		deletedCodexWT := filepath.Join(dotfiles, ".codex", "worktrees", "cd34", "other-app")
+		codexObs, ok := engine.projectIdentityObservation(db.Session{
+			ID: "s-wide-codex", Project: "other_app", Machine: "local",
+			Cwd: deletedCodexWT,
 		})
 		require.True(t, ok)
-		assert.Equal(t, "https://example.com/org/parent-app.git", recoveredObs.GitRemote)
-		assert.False(t, recoveredObs.CheckoutMissing)
+		assert.True(t, codexObs.CheckoutMissing)
+		assert.False(t, codexObs.CheckoutPresent)
+		assert.Empty(t, codexObs.GitRemote)
+	})
+
+	t.Run("deepest recognized worktree layout wins when layouts nest", func(t *testing.T) {
+		t.Parallel()
+		base := t.TempDir()
+
+		// Surviving outer nested worktree hosting an inner deleted container worktree:
+		// inner .t3code/worktrees boundary must win so outer-repo is not inherited.
+		outerParent := filepath.Join(base, "outer-repo")
+		makeRepo(t, outerParent, "https://example.com/org/outer-repo.git")
+		outerWT := filepath.Join(outerParent, ".claude", "worktrees", "outer-wt")
+		makeRepo(t, outerWT, "https://example.com/org/outer-wt.git")
+
+		innerDeleted := filepath.Join(outerWT, ".t3code", "worktrees", "inner-app", "slot-gone")
+		got := discoverLocalGitIdentity(innerDeleted, allowAll)
+		assert.True(t, got.checkoutMissing, "deepest container worktree boundary must beat outer .claude/worktrees")
+		assert.Empty(t, got.remotes)
+		assert.Empty(t, got.rootPath)
+
+		// Second .claude/worktrees inside surviving outer .claude/worktrees recovers
+		// from outer-wt (the immediate parent repo), not outerParent.
+		innerNested := filepath.Join(outerWT, ".claude", "worktrees", "inner-wt")
+		gotNested := discoverLocalGitIdentity(innerNested, allowAll)
+		assert.False(t, gotNested.checkoutMissing)
+		assert.Equal(t, "https://example.com/org/outer-wt.git", gotNested.remotes["origin"])
 	})
 }
