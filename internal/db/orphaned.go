@@ -1904,24 +1904,20 @@ func (d *DB) CopySessionMetadataFrom(
 		if oldDBHasColumn(ctx, tx, "session_project_identity_snapshots", "recorded_git_remote") {
 			recordedRemote = "recorded_git_remote"
 		}
-		nonGitPresent := "0"
-		if oldDBHasColumn(ctx, tx, "session_project_identity_snapshots", "non_git_present") {
-			nonGitPresent = "non_git_present"
-		}
 		// An old thread row may contain a page's parser-source evidence.
 		// Move that evidence with the page instead of replacing the head's.
 		// Retain recovered source evidence when the old identity was unusable.
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO main.session_project_identity_snapshots (
 				session_id, project, machine, root_path, git_remote,
-				git_remote_name, recorded_git_remote, non_git_present, repository_path, worktree_name,
+				git_remote_name, recorded_git_remote, repository_path, worktree_name,
 				worktree_root_path, worktree_relationship, checkout_state,
 				git_branch, remote_resolution, remote_candidate_count,
 				observed_at, normalized_remote, key_source, key
 			)
 			SELECT COALESCE(mapped.target_id, snapshot.session_id),
 				project, machine, root_path, git_remote,
-				git_remote_name, `+recordedRemote+`, `+nonGitPresent+`, repository_path, worktree_name,
+				git_remote_name, `+recordedRemote+`, repository_path, worktree_name,
 				worktree_root_path, worktree_relationship, checkout_state,
 				git_branch, remote_resolution, remote_candidate_count,
 				observed_at, normalized_remote, key_source, key
@@ -1936,15 +1932,6 @@ func (d *DB) CopySessionMetadataFrom(
 				git_remote_name = excluded.git_remote_name,
 				recorded_git_remote = COALESCE(NULLIF(session_project_identity_snapshots.recorded_git_remote, ''),
 					excluded.recorded_git_remote),
-				non_git_present = CASE
-					WHEN session_project_identity_snapshots.remote_resolution = 'unknown'
-					  AND excluded.remote_resolution = 'unknown'
-					  AND excluded.machine = session_project_identity_snapshots.machine
-					  AND excluded.root_path = session_project_identity_snapshots.root_path
-					  AND (session_project_identity_snapshots.non_git_present = 1 OR excluded.non_git_present = 1)
-					THEN session_project_identity_snapshots.non_git_present
-					ELSE excluded.non_git_present
-				END,
 				repository_path = excluded.repository_path,
 				worktree_name = excluded.worktree_name,
 				worktree_root_path = excluded.worktree_root_path,
@@ -1953,18 +1940,10 @@ func (d *DB) CopySessionMetadataFrom(
 				git_branch = excluded.git_branch,
 				remote_resolution = excluded.remote_resolution,
 				remote_candidate_count = excluded.remote_candidate_count,
-				observed_at = CASE
-					WHEN session_project_identity_snapshots.remote_resolution = 'unknown'
-					  AND excluded.remote_resolution = 'unknown'
-					  AND excluded.machine = session_project_identity_snapshots.machine
-					  AND excluded.root_path = session_project_identity_snapshots.root_path
-					  AND (session_project_identity_snapshots.non_git_present = 1 OR excluded.non_git_present = 1)
-					THEN session_project_identity_snapshots.observed_at
-					ELSE excluded.observed_at
-				END,
-				normalized_remote = excluded.normalized_remote,
-				key_source = excluded.key_source,
-				key = excluded.key
+					observed_at = excluded.observed_at,
+					normalized_remote = excluded.normalized_remote,
+					key_source = excluded.key_source,
+					key = excluded.key
 			WHERE NOT (
 				session_project_identity_snapshots.recorded_git_remote != ''
 				AND (excluded.remote_resolution = 'ambiguous' OR trim(excluded.git_remote) = '')

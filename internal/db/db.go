@@ -2262,7 +2262,6 @@ CREATE TABLE IF NOT EXISTS session_project_identity_snapshots (
     git_remote         TEXT NOT NULL DEFAULT '',
     git_remote_name    TEXT NOT NULL DEFAULT '',
     recorded_git_remote TEXT NOT NULL DEFAULT '',
-    non_git_present    INTEGER NOT NULL DEFAULT 0,
     repository_path    TEXT NOT NULL DEFAULT '',
     worktree_name      TEXT NOT NULL DEFAULT '',
     worktree_root_path TEXT NOT NULL DEFAULT '',
@@ -2321,7 +2320,6 @@ var exportIdentityColumnMigrations = []schemaColumnMigration{
 	{"project_identity_observations", "remote_resolution", "ALTER TABLE project_identity_observations ADD COLUMN remote_resolution TEXT NOT NULL DEFAULT 'unknown'"},
 	{"project_identity_observations", "remote_candidate_count", "ALTER TABLE project_identity_observations ADD COLUMN remote_candidate_count INTEGER NOT NULL DEFAULT 0"},
 	{"session_project_identity_snapshots", "recorded_git_remote", "ALTER TABLE session_project_identity_snapshots ADD COLUMN recorded_git_remote TEXT NOT NULL DEFAULT ''"},
-	{"session_project_identity_snapshots", "non_git_present", "ALTER TABLE session_project_identity_snapshots ADD COLUMN non_git_present INTEGER NOT NULL DEFAULT 0"},
 }
 
 var exportIdentityUpgradeTables = map[string]struct{}{
@@ -3576,10 +3574,6 @@ func schemaColumnMigrations() []schemaColumnMigration {
 			"ALTER TABLE session_project_identity_snapshots ADD COLUMN recorded_git_remote TEXT NOT NULL DEFAULT ''",
 		},
 		{
-			"session_project_identity_snapshots", "non_git_present",
-			"ALTER TABLE session_project_identity_snapshots ADD COLUMN non_git_present INTEGER NOT NULL DEFAULT 0",
-		},
-		{
 			// These follow the columns their backfills read. Backfill once
 			// when the column is added; later writes compute it.
 			"sessions", "relationship_inferred",
@@ -4222,7 +4216,6 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 			git_remote         TEXT NOT NULL DEFAULT '',
 			git_remote_name    TEXT NOT NULL DEFAULT '',
 			recorded_git_remote TEXT NOT NULL DEFAULT '',
-			non_git_present    INTEGER NOT NULL DEFAULT 0,
 			repository_path    TEXT NOT NULL DEFAULT '',
 			worktree_name      TEXT NOT NULL DEFAULT '',
 			worktree_root_path TEXT NOT NULL DEFAULT '',

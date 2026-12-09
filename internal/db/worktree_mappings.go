@@ -407,7 +407,7 @@ func (db *DB) republishMappedProjectSessionsTx(
 			WHERE s.machine = ?
 			  AND (
 				(snap.remote_resolution = 'resolved' AND snap.git_remote != '' AND snap.project != s.project)
-				OR (snap.remote_resolution = 'unknown' AND snap.git_remote = '' AND snap.repository_path = '' AND snap.non_git_present = 0)
+				OR (snap.remote_resolution = 'unknown' AND snap.git_remote = '' AND snap.repository_path = '')
 			  )
 			  AND NOT EXISTS (SELECT 1 FROM session_project_assignments a WHERE a.session_id = s.id)
 			  AND (EXISTS (SELECT 1 FROM conversation_messages cm WHERE cm.session_id = s.id AND cm.removed = 0)

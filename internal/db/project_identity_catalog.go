@@ -177,17 +177,17 @@ func (db *DB) recordProjectIdentityCatalogTx(
 		return nil
 	}
 
-	var sessionCwd string
+	var sessionProject, sessionCwd string
 	if obs.SessionID != "" {
-		if err := tx.QueryRowContext(ctx, `SELECT cwd FROM sessions WHERE id = ?`, obs.SessionID).Scan(&sessionCwd); err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("reading session cwd for project identity catalog: %w", err)
+		if err := tx.QueryRowContext(ctx, `SELECT project, cwd FROM sessions WHERE id = ?`, obs.SessionID).Scan(&sessionProject, &sessionCwd); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("reading session metadata for project identity catalog: %w", err)
 		}
 	}
 
 	if liveGit {
 		repoPath := canonicalCatalogPath(cmp.Or(obs.RepositoryPath, obs.RootPath))
 		if repoPath != "" {
-			if err := upsertProjectRepositoryTx(ctx, tx, ProjectRepository{
+			repoChanged, err := upsertProjectRepositoryTx(ctx, tx, ProjectRepository{
 				Machine:              obs.Machine,
 				RepositoryPath:       repoPath,
 				GitRemote:            obs.GitRemote,
@@ -196,20 +196,43 @@ func (db *DB) recordProjectIdentityCatalogTx(
 				RemoteResolution:     obs.RemoteResolution,
 				RemoteCandidateCount: obs.RemoteCandidateCount,
 				ObservedAt:           obs.ObservedAt,
-			}); err != nil {
+			})
+			if err != nil {
 				return err
+			}
+			if repoChanged {
+				if err := republishUnknownSessionsForRepositoryChangeTx(
+					ctx, tx, obs.Machine, repoPath, obs.Project, sessionProject,
+				); err != nil {
+					return err
+				}
 			}
 		}
 		roots := liveGitCheckoutRoots(obs.RootPath, sessionCwd)
+		var mappings []WorktreeProjectMapping
+		var mappingsLoaded bool
 		for _, root := range roots {
-			if err := upsertCheckoutStateTx(ctx, tx, CheckoutState{
+			stateChanged, err := upsertCheckoutStateTx(ctx, tx, CheckoutState{
 				Machine:        obs.Machine,
 				CheckoutRoot:   root,
 				State:          CheckoutStateGit,
 				RepositoryPath: repoPath,
 				ObservedAt:     obs.ObservedAt,
-			}); err != nil {
+			})
+			if err != nil {
 				return err
+			}
+			if stateChanged {
+				if !mappingsLoaded {
+					mappings, err = db.loadActiveWorktreeMappings(ctx, tx, obs.Machine)
+					if err != nil {
+						return fmt.Errorf("loading worktree mappings for checkout republish: %w", err)
+					}
+					mappingsLoaded = true
+				}
+				if err := republishUnknownSessionsForCheckoutStateChangeTx(ctx, tx, obs.Machine, root, mappings); err != nil {
+					return err
+				}
 			}
 		}
 		return nil
@@ -225,13 +248,19 @@ func (db *DB) recordProjectIdentityCatalogTx(
 	}
 	roots := unknownCheckoutRoots(obs.RootPath, sessionCwd, mappings)
 	for _, root := range roots {
-		if err := upsertCheckoutStateTx(ctx, tx, CheckoutState{
+		stateChanged, err := upsertCheckoutStateTx(ctx, tx, CheckoutState{
 			Machine:      obs.Machine,
 			CheckoutRoot: root,
 			State:        stateKind,
 			ObservedAt:   obs.ObservedAt,
-		}); err != nil {
+		})
+		if err != nil {
 			return err
+		}
+		if stateChanged {
+			if err := republishUnknownSessionsForCheckoutStateChangeTx(ctx, tx, obs.Machine, root, mappings); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -285,27 +314,34 @@ func upsertProjectRepositoryTx(
 	ctx context.Context,
 	tx *sql.Tx,
 	repo ProjectRepository,
-) error {
+) (bool, error) {
 	repo.Machine = strings.TrimSpace(repo.Machine)
 	repo.RepositoryPath = canonicalCatalogPath(repo.RepositoryPath)
 	if repo.Machine == "" || repo.RepositoryPath == "" {
-		return nil
+		return false, nil
 	}
-	var existingObsStr string
+	var existingRemote, existingNormalized, existingObsStr string
+	var existingResolution export.ProjectResolution
+	existed := false
 	err := tx.QueryRowContext(ctx, `
-		SELECT observed_at
+		SELECT git_remote, normalized_remote, remote_resolution, observed_at
 		FROM project_identity_repositories
 		WHERE machine = ? AND repository_path = ?`,
 		repo.Machine, repo.RepositoryPath,
-	).Scan(&existingObsStr)
+	).Scan(&existingRemote, &existingNormalized, &existingResolution, &existingObsStr)
 	if err == nil {
+		existed = true
 		if existingTime, parseErr := time.Parse(time.RFC3339Nano, existingObsStr); parseErr == nil &&
 			!repo.ObservedAt.IsZero() && repo.ObservedAt.Before(existingTime) {
-			return nil
+			return false, nil
 		}
 	} else if !errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("checking project identity repository: %w", err)
+		return false, fmt.Errorf("checking project identity repository: %w", err)
 	}
+	changed := !existed ||
+		existingRemote != repo.GitRemote ||
+		existingNormalized != repo.NormalizedRemote ||
+		existingResolution != repo.RemoteResolution
 	obsAt := repo.ObservedAt.UTC().Format(time.RFC3339Nano)
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO project_identity_repositories (
@@ -322,31 +358,34 @@ func upsertProjectRepositoryTx(
 		repo.Machine, repo.RepositoryPath, repo.GitRemote, repo.GitRemoteName,
 		repo.NormalizedRemote, repo.RemoteResolution, repo.RemoteCandidateCount, obsAt,
 	); err != nil {
-		return fmt.Errorf("upserting project identity repository: %w", err)
+		return false, fmt.Errorf("upserting project identity repository: %w", err)
 	}
-	return nil
+	return changed, nil
 }
 
 func upsertCheckoutStateTx(
 	ctx context.Context,
 	tx *sql.Tx,
 	state CheckoutState,
-) error {
+) (bool, error) {
 	state.Machine = strings.TrimSpace(state.Machine)
 	state.CheckoutRoot = canonicalCatalogPath(state.CheckoutRoot)
 	state.RepositoryPath = canonicalCatalogPath(state.RepositoryPath)
 	if state.Machine == "" || state.CheckoutRoot == "" {
-		return nil
+		return false, nil
 	}
 	var existingStateStr, existingRepo, existingObsStr string
+	existed := false
 	err := tx.QueryRowContext(ctx, `
 		SELECT state, repository_path, observed_at
 		FROM project_identity_checkout_states
 		WHERE machine = ? AND checkout_root = ?`,
 		state.Machine, state.CheckoutRoot,
 	).Scan(&existingStateStr, &existingRepo, &existingObsStr)
+	var existingState CheckoutStateKind
 	if err == nil {
-		existingState := CheckoutStateKind(existingStateStr)
+		existed = true
+		existingState = CheckoutStateKind(existingStateStr)
 		existingTime, parseErr := time.Parse(time.RFC3339Nano, existingObsStr)
 		if parseErr == nil && !state.ObservedAt.IsZero() {
 			if state.ObservedAt.Before(existingTime) {
@@ -361,17 +400,18 @@ func upsertCheckoutStateTx(
 						WHERE machine = ? AND checkout_root = ?`,
 						state.RepositoryPath, state.Machine, state.CheckoutRoot,
 					); err != nil {
-						return fmt.Errorf("backfilling checkout repository link: %w", err)
+						return false, fmt.Errorf("backfilling checkout repository link: %w", err)
 					}
+					return true, nil
 				}
-				return nil
+				return false, nil
 			}
 			// Keep a positive non-Git observation when a missing check arrives
 			// at the exact same timestamp.
 			if state.ObservedAt.Equal(existingTime) &&
 				existingState == CheckoutStateNonGit &&
 				state.State == CheckoutStateMissing {
-				return nil
+				return false, nil
 			}
 		}
 		// A direct git -> missing transition keeps the last repository link so
@@ -382,11 +422,12 @@ func upsertCheckoutStateTx(
 			state.RepositoryPath = existingRepo
 		}
 	} else if !errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("checking project identity checkout state: %w", err)
+		return false, fmt.Errorf("checking project identity checkout state: %w", err)
 	}
 	if state.State == CheckoutStateNonGit {
 		state.RepositoryPath = ""
 	}
+	changed := !existed || existingState != state.State || existingRepo != state.RepositoryPath
 	obsAt := state.ObservedAt.UTC().Format(time.RFC3339Nano)
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO project_identity_checkout_states (
@@ -398,9 +439,214 @@ func upsertCheckoutStateTx(
 			observed_at = excluded.observed_at`,
 		state.Machine, state.CheckoutRoot, string(state.State), state.RepositoryPath, obsAt,
 	); err != nil {
-		return fmt.Errorf("upserting project identity checkout state: %w", err)
+		return false, fmt.Errorf("upserting project identity checkout state: %w", err)
 	}
-	return nil
+	return changed, nil
+}
+
+// republishUnknownSessionsForRepositoryChangeTx publishes conversation session
+// revisions for unknown sessions whose read-time exported identity can change
+// when a repository's remote or resolution changes on machine.
+func republishUnknownSessionsForRepositoryChangeTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	machine, repoPath string,
+	seedProjects ...string,
+) error {
+	affectedProjects := make(map[string]bool)
+	for _, p := range seedProjects {
+		if p = strings.TrimSpace(p); p != "" {
+			affectedProjects[p] = true
+		}
+	}
+	boundRoots := make(map[string]bool)
+	if err := collectRepositoryDependentScopeTx(ctx, tx, machine, repoPath, affectedProjects, boundRoots); err != nil {
+		return err
+	}
+	if len(affectedProjects) == 0 && len(boundRoots) == 0 {
+		return nil
+	}
+	targets, err := listUnknownConversationSessionsForRepoScopeTx(ctx, tx, machine, affectedProjects, boundRoots)
+	if err != nil || len(targets) == 0 {
+		return err
+	}
+	return publishConversationSessionChangesTx(ctx, tx, targets)
+}
+
+func collectRepositoryDependentScopeTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	machine, repoPath string,
+	affectedProjects map[string]bool,
+	boundRoots map[string]bool,
+) error {
+	normRepoExpr := `replace(rtrim(snap.repository_path, '/\'), '\', '/')`
+	normRootExpr := `replace(rtrim(snap.root_path, '/\'), '\', '/')`
+	rows, err := tx.QueryContext(ctx, `
+		SELECT DISTINCT s.project, snap.project
+		FROM session_project_identity_snapshots snap
+		JOIN sessions s ON s.id = snap.session_id
+		WHERE s.deleted_at IS NULL
+		  AND snap.machine = ?
+		  AND (`+normRepoExpr+` = ? OR `+normRootExpr+` = ?)`,
+		machine, repoPath, repoPath,
+	)
+	if err != nil {
+		return fmt.Errorf("finding projects referencing repository: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var sp, snapP string
+		if err := rows.Scan(&sp, &snapP); err != nil {
+			return fmt.Errorf("scanning referencing project: %w", err)
+		}
+		if sp = strings.TrimSpace(sp); sp != "" {
+			affectedProjects[sp] = true
+		}
+		if snapP = strings.TrimSpace(snapP); snapP != "" {
+			affectedProjects[snapP] = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterating referencing projects: %w", err)
+	}
+
+	rootRows, err := tx.QueryContext(ctx, `
+		SELECT checkout_root
+		FROM project_identity_checkout_states
+		WHERE machine = ? AND repository_path = ?`,
+		machine, repoPath,
+	)
+	if err != nil {
+		return fmt.Errorf("finding checkouts bound to repository: %w", err)
+	}
+	defer rootRows.Close()
+	for rootRows.Next() {
+		var root string
+		if err := rootRows.Scan(&root); err != nil {
+			return fmt.Errorf("scanning bound checkout root: %w", err)
+		}
+		if root != "" {
+			boundRoots[root] = true
+		}
+	}
+	return rootRows.Err()
+}
+
+func listUnknownConversationSessionsForRepoScopeTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	machine string,
+	affectedProjects map[string]bool,
+	boundRoots map[string]bool,
+) ([]conversationSessionChangeTarget, error) {
+	rows, err := tx.QueryContext(ctx, `
+		SELECT s.id, s.project, snap.project, s.cwd, snap.root_path, s.deleted_at IS NOT NULL
+		FROM sessions s
+		JOIN session_project_identity_snapshots snap ON snap.session_id = s.id
+		WHERE s.machine = ?
+		  AND snap.remote_resolution = 'unknown'
+		  AND snap.git_remote = ''
+		  AND snap.repository_path = ''
+		  AND (EXISTS (SELECT 1 FROM conversation_messages cm WHERE cm.session_id = s.id AND cm.removed = 0)
+		    OR EXISTS (SELECT 1 FROM conversation_session_changes cc WHERE cc.session_id = s.id))
+		ORDER BY s.id`, machine,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("listing dependent unknown sessions for repository change: %w", err)
+	}
+	defer rows.Close()
+	var targets []conversationSessionChangeTarget
+	for rows.Next() {
+		var id, sessProj, snapProj, cwd, rootPath string
+		var deleted bool
+		if err := rows.Scan(&id, &sessProj, &snapProj, &cwd, &rootPath, &deleted); err != nil {
+			return nil, fmt.Errorf("scanning dependent unknown session: %w", err)
+		}
+		matched := affectedProjects[strings.TrimSpace(sessProj)] || affectedProjects[strings.TrimSpace(snapProj)]
+		if !matched && len(boundRoots) > 0 {
+			for bound := range boundRoots {
+				if worktree.PathWithinRoot(cwd, bound) || worktree.PathWithinRoot(rootPath, bound) {
+					matched = true
+					break
+				}
+			}
+		}
+		if matched {
+			targets = append(targets, conversationSessionChangeTarget{id: id, deleted: deleted})
+		}
+	}
+	return targets, rows.Err()
+}
+
+// republishUnknownSessionsForCheckoutStateChangeTx publishes conversation
+// session revisions for unknown sessions whose checkout root matches
+// checkoutRoot when that checkout's presence or repository binding changes.
+func republishUnknownSessionsForCheckoutStateChangeTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	machine, checkoutRoot string,
+	mappings []WorktreeProjectMapping,
+) error {
+	targets, err := listUnknownConversationSessionsForCheckoutRootTx(ctx, tx, machine, checkoutRoot, mappings)
+	if err != nil || len(targets) == 0 {
+		return err
+	}
+	return publishConversationSessionChangesTx(ctx, tx, targets)
+}
+
+func listUnknownConversationSessionsForCheckoutRootTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	machine, checkoutRoot string,
+	mappings []WorktreeProjectMapping,
+) ([]conversationSessionChangeTarget, error) {
+	normRoot := `replace(rtrim(snap.root_path, '/\'), '\', '/')`
+	normCwd := `replace(rtrim(s.cwd, '/\'), '\', '/')`
+	rows, err := tx.QueryContext(ctx, `
+		SELECT s.id, s.cwd, snap.root_path, s.deleted_at IS NOT NULL
+		FROM sessions s
+		JOIN session_project_identity_snapshots snap ON snap.session_id = s.id
+		WHERE s.machine = ?
+		  AND snap.remote_resolution = 'unknown'
+		  AND snap.git_remote = ''
+		  AND snap.repository_path = ''
+		  AND (
+			`+normRoot+` = ? OR substr(`+normRoot+`, 1, length(?) + 1) = ? || '/'
+			OR `+normCwd+` = ? OR substr(`+normCwd+`, 1, length(?) + 1) = ? || '/'
+		  )
+		  AND (EXISTS (SELECT 1 FROM conversation_messages cm WHERE cm.session_id = s.id AND cm.removed = 0)
+		    OR EXISTS (SELECT 1 FROM conversation_session_changes cc WHERE cc.session_id = s.id))
+		ORDER BY s.id`,
+		machine,
+		checkoutRoot, checkoutRoot, checkoutRoot,
+		checkoutRoot, checkoutRoot, checkoutRoot,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("listing dependent unknown sessions for checkout change: %w", err)
+	}
+	defer rows.Close()
+	matchesCheckout := func(raw string) bool {
+		if strings.TrimSpace(raw) == "" {
+			return false
+		}
+		known := worktree.MatchKnownLayout(raw)
+		customBound, customExact := mappingCheckoutBoundary(mappings, raw)
+		root := cmp.Or(exactCheckoutRootForPath(known, customBound, customExact), canonicalCatalogPath(raw))
+		return root == checkoutRoot
+	}
+	var targets []conversationSessionChangeTarget
+	for rows.Next() {
+		var id, cwd, rootPath string
+		var deleted bool
+		if err := rows.Scan(&id, &cwd, &rootPath, &deleted); err != nil {
+			return nil, fmt.Errorf("scanning dependent checkout session: %w", err)
+		}
+		if matchesCheckout(cwd) || matchesCheckout(rootPath) {
+			targets = append(targets, conversationSessionChangeTarget{id: id, deleted: deleted})
+		}
+	}
+	return targets, rows.Err()
 }
 
 func lookupCheckoutState(
@@ -523,21 +769,22 @@ func seedProjectIdentityCatalogIfEmptyLocked(ctx context.Context, w *writerHandl
 	return tx.Commit()
 }
 
-// seedProjectIdentityCatalogTx reduces existing live session snapshots into
+// seedProjectIdentityCatalogTx reduces existing live Git session snapshots into
 // project_identity_repositories and project_identity_checkout_states without
-// overwriting newer entries already present in either catalog table.
+// overwriting newer entries or guessing presence for unverified unknown rows.
 func seedProjectIdentityCatalogTx(ctx context.Context, tx *sql.Tx) error {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT snap.machine, snap.root_path, snap.repository_path,
 			snap.git_remote, snap.git_remote_name, snap.normalized_remote,
 			snap.remote_resolution, snap.remote_candidate_count,
-			snap.worktree_relationship, snap.non_git_present, snap.observed_at,
+			snap.worktree_relationship, snap.observed_at,
 			COALESCE(s.cwd, '')
 		FROM session_project_identity_snapshots snap
 		JOIN sessions s ON s.id = snap.session_id
 		WHERE s.deleted_at IS NULL
 		  AND snap.recorded_git_remote = ''
-		  AND snap.machine != ''`)
+		  AND snap.machine != ''
+		  AND snap.remote_resolution != 'unknown'`)
 	if err != nil {
 		return fmt.Errorf("scanning snapshots for project identity catalog seed: %w", err)
 	}
@@ -545,17 +792,16 @@ func seedProjectIdentityCatalogTx(ctx context.Context, tx *sql.Tx) error {
 
 	repos := make(map[presentCheckoutKey]ProjectRepository)
 	states := make(map[presentCheckoutKey]CheckoutState)
-	mappingsByMachine := make(map[string][]WorktreeProjectMapping)
 
 	for rows.Next() {
 		var machine, rootPath, repoPath, gitRemote, gitRemoteName, normalizedRemote string
 		var resolution export.ProjectResolution
-		var candidates, nonGitInt int
+		var candidates int
 		var relationship export.WorktreeRelationship
 		var obsStr, cwd string
 		if err := rows.Scan(
 			&machine, &rootPath, &repoPath, &gitRemote, &gitRemoteName, &normalizedRemote,
-			&resolution, &candidates, &relationship, &nonGitInt, &obsStr, &cwd,
+			&resolution, &candidates, &relationship, &obsStr, &cwd,
 		); err != nil {
 			return fmt.Errorf("scanning snapshot for project identity catalog seed: %w", err)
 		}
@@ -573,67 +819,36 @@ func seedProjectIdentityCatalogTx(ctx context.Context, tx *sql.Tx) error {
 			RemoteResolution:     resolution,
 			RemoteCandidateCount: candidates,
 			WorktreeRelationship: relationship,
-			NonGitPresent:        nonGitInt != 0,
 			ObservedAt:           obsAt,
 		}
-		if isLiveGitObservation(obs) {
-			normRepo := canonicalCatalogPath(cmp.Or(obs.RepositoryPath, obs.RootPath))
-			if normRepo != "" {
-				key := presentCheckoutKey{machine: machine, exactRoot: normRepo}
-				if prev, ok := repos[key]; !ok || !obsAt.Before(prev.ObservedAt) {
-					repos[key] = ProjectRepository{
-						Machine:              machine,
-						RepositoryPath:       normRepo,
-						GitRemote:            gitRemote,
-						GitRemoteName:        gitRemoteName,
-						NormalizedRemote:     normalizedRemote,
-						RemoteResolution:     resolution,
-						RemoteCandidateCount: candidates,
-						ObservedAt:           obsAt,
-					}
-				}
-			}
-			for _, root := range liveGitCheckoutRoots(rootPath, cwd) {
-				key := presentCheckoutKey{machine: machine, exactRoot: root}
-				if prev, ok := states[key]; !ok || !obsAt.Before(prev.ObservedAt) {
-					states[key] = CheckoutState{
-						Machine:        machine,
-						CheckoutRoot:   root,
-						State:          CheckoutStateGit,
-						RepositoryPath: normRepo,
-						ObservedAt:     obsAt,
-					}
-				}
-			}
+		if !isLiveGitObservation(obs) {
 			continue
 		}
-		if resolution == export.ProjectResolutionUnknown && nonGitInt != 0 {
-			mappings, ok := mappingsByMachine[machine]
-			if !ok {
-				var hasMappingsTable bool
-				if err := tx.QueryRowContext(ctx,
-					`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'worktree_project_mappings')`,
-				).Scan(&hasMappingsTable); err != nil {
-					return fmt.Errorf("checking worktree_project_mappings for catalog seed: %w", err)
+		normRepo := canonicalCatalogPath(cmp.Or(obs.RepositoryPath, obs.RootPath))
+		if normRepo != "" {
+			key := presentCheckoutKey{machine: machine, exactRoot: normRepo}
+			if prev, ok := repos[key]; !ok || !obsAt.Before(prev.ObservedAt) {
+				repos[key] = ProjectRepository{
+					Machine:              machine,
+					RepositoryPath:       normRepo,
+					GitRemote:            gitRemote,
+					GitRemoteName:        gitRemoteName,
+					NormalizedRemote:     normalizedRemote,
+					RemoteResolution:     resolution,
+					RemoteCandidateCount: candidates,
+					ObservedAt:           obsAt,
 				}
-				if hasMappingsTable {
-					var loadErr error
-					mappings, loadErr = storedActiveWorktreeMappings(ctx, tx, machine)
-					if loadErr != nil {
-						return loadErr
-					}
-				}
-				mappingsByMachine[machine] = mappings
 			}
-			for _, root := range unknownCheckoutRoots(rootPath, cwd, mappings) {
-				key := presentCheckoutKey{machine: machine, exactRoot: root}
-				if prev, ok := states[key]; !ok || !obsAt.Before(prev.ObservedAt) {
-					states[key] = CheckoutState{
-						Machine:      machine,
-						CheckoutRoot: root,
-						State:        CheckoutStateNonGit,
-						ObservedAt:   obsAt,
-					}
+		}
+		for _, root := range liveGitCheckoutRoots(rootPath, cwd) {
+			key := presentCheckoutKey{machine: machine, exactRoot: root}
+			if prev, ok := states[key]; !ok || !obsAt.Before(prev.ObservedAt) {
+				states[key] = CheckoutState{
+					Machine:        machine,
+					CheckoutRoot:   root,
+					State:          CheckoutStateGit,
+					RepositoryPath: normRepo,
+					ObservedAt:     obsAt,
 				}
 			}
 		}
@@ -646,12 +861,12 @@ func seedProjectIdentityCatalogTx(ctx context.Context, tx *sql.Tx) error {
 	}
 
 	for _, repo := range repos {
-		if err := upsertProjectRepositoryTx(ctx, tx, repo); err != nil {
+		if _, err := upsertProjectRepositoryTx(ctx, tx, repo); err != nil {
 			return err
 		}
 	}
 	for _, state := range states {
-		if err := upsertCheckoutStateTx(ctx, tx, state); err != nil {
+		if _, err := upsertCheckoutStateTx(ctx, tx, state); err != nil {
 			return err
 		}
 	}
@@ -669,7 +884,7 @@ func copyProjectIdentityCatalogTx(ctx context.Context, tx *sql.Tx) error {
 			return err
 		}
 		for _, repo := range oldRepos {
-			if err := upsertProjectRepositoryTx(ctx, tx, repo); err != nil {
+			if _, err := upsertProjectRepositoryTx(ctx, tx, repo); err != nil {
 				return err
 			}
 		}
@@ -682,7 +897,7 @@ func copyProjectIdentityCatalogTx(ctx context.Context, tx *sql.Tx) error {
 			return err
 		}
 		for _, state := range oldStates {
-			if err := upsertCheckoutStateTx(ctx, tx, state); err != nil {
+			if _, err := upsertCheckoutStateTx(ctx, tx, state); err != nil {
 				return err
 			}
 		}

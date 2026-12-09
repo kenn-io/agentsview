@@ -2211,9 +2211,17 @@ func TestExportReadTimeFallbackForDeletedWorktrees(t *testing.T) {
 		CheckoutMissing:  true,
 		ObservedAt:       now,
 	})
-	// Deleted nested worktree (.claude/worktrees) with pre-upgrade default non_git_present = 0.
+	// Deleted nested worktree (.claude/worktrees), confirmed missing on disk.
 	seed("wt-claude", "/work/app/.claude/worktrees/gone", export.ProjectIdentityObservation{
 		RootPath:         "/work/app/.claude/worktrees/gone",
+		RemoteResolution: export.ProjectResolutionUnknown,
+		CheckoutMissing:  true,
+		ObservedAt:       now,
+	})
+	// Unprobed nested worktree (e.g. probe-refused protected path): neither
+	// CheckoutMissing nor NonGitPresent is set, so it must stay unknown.
+	seed("wt-unprobed", "/work/app/.claude/worktrees/protected", export.ProjectIdentityObservation{
+		RootPath:         "/work/app/.claude/worktrees/protected",
 		RemoteResolution: export.ProjectResolutionUnknown,
 		ObservedAt:       now,
 	})
@@ -2252,6 +2260,8 @@ func TestExportReadTimeFallbackForDeletedWorktrees(t *testing.T) {
 		assert.Equal(t, "example.com/acme/app", byID[id].ProjectReference.Identity.NormalizedRemote, "session %s", id)
 	}
 	assert.Equal(t, export.WorktreeLinked, byID["wt-codex"].ProjectReference.Worktree.Relationship)
+	assert.Equal(t, export.ProjectResolutionUnknown, byID["wt-unprobed"].ProjectReference.Resolution)
+	assert.Nil(t, byID["wt-unprobed"].ProjectReference.Identity)
 	assert.Equal(t, export.ProjectResolutionUnknown, byID["plain-gone"].ProjectReference.Resolution)
 	assert.Nil(t, byID["plain-gone"].ProjectReference.Identity)
 	assert.Equal(t, export.ProjectResolutionUnknown, byID["rb-barrier"].ProjectReference.Resolution)
@@ -2281,7 +2291,7 @@ func TestExportReadTimeFallbackForDeletedWorktrees(t *testing.T) {
 		}
 	}
 	assert.InDelta(t, 15, resolvedMinutes, 0.01, "main-1, wt-codex, and wt-claude should share the resolved project group")
-	assert.InDelta(t, 10, unknownMinutes, 0.01, "plain-gone and rb-barrier should stay unknown")
+	assert.InDelta(t, 15, unknownMinutes, 0.01, "wt-unprobed, plain-gone, and rb-barrier should stay unknown")
 
 	// Live remote rename on main-1 immediately reflects in deleted worktrees without rewriting them.
 	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{
@@ -2566,53 +2576,4 @@ func TestExportReadTimeFallbackAndLabelAlignmentWithMappingsAndOverrides(t *test
 	}
 	_, err = d.ClearSessionProjectAssignment(ctx, "manual-wt")
 	require.NoError(t, err)
-}
-
-func TestUpgradeExportSchemaAndCopySessionMetadataNonGitPresent(t *testing.T) {
-	ctx := t.Context()
-	dir := t.TempDir()
-
-	// Pre-upgrade DB missing non_git_present upgrades cleanly in place.
-	legacyPath := filepath.Join(dir, "legacy.db")
-	legacyDB := testDBAtPath(t, legacyPath, "legacy")
-	_, err := legacyDB.getWriter().ExecContext(ctx, `ALTER TABLE session_project_identity_snapshots DROP COLUMN non_git_present`)
-	require.NoError(t, err)
-	require.NoError(t, legacyDB.Close())
-
-	err = UpgradeExportSchemaInPlace(ctx, legacyPath, &SchemaUpgradeRequiredError{
-		Table: "session_project_identity_snapshots", Column: "non_git_present",
-	})
-	require.NoError(t, err)
-	upgraded := testDBAtPath(t, legacyPath, "upgraded")
-	t.Cleanup(func() { _ = upgraded.Close() })
-	var hasCol int
-	require.NoError(t, upgraded.getReader().QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM pragma_table_info('session_project_identity_snapshots') WHERE name = 'non_git_present'`,
-	).Scan(&hasCol))
-	assert.Equal(t, 1, hasCol)
-
-	// CopySessionMetadataFrom preserves fresh non_git_present transitions on the same unknown checkout.
-	now := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
-	oldPath := filepath.Join(dir, "old.db")
-	oldDB := testDBAtPath(t, oldPath, "old")
-	wtPath := "/work/app/.claude/worktrees/wt1"
-	insertSession(t, oldDB, "s1", "app", func(s *Session) { s.Machine, s.Cwd = "local", wtPath })
-	require.NoError(t, oldDB.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{
-		SessionID: "s1", Project: "app", Machine: "local", RootPath: wtPath,
-		RemoteResolution: export.ProjectResolutionUnknown, CheckoutMissing: true, ObservedAt: now,
-	}))
-	require.NoError(t, oldDB.Close())
-
-	rebuilt := testDB(t)
-	insertSession(t, rebuilt, "s1", "app", func(s *Session) { s.Machine, s.Cwd = "local", wtPath })
-	require.NoError(t, rebuilt.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{
-		SessionID: "s1", Project: "app", Machine: "local", RootPath: wtPath,
-		RemoteResolution: export.ProjectResolutionUnknown, NonGitPresent: true, ObservedAt: now.Add(time.Hour),
-	}))
-	require.NoError(t, rebuilt.CopySessionMetadataFrom(ctx, oldPath))
-
-	snaps, err := rebuilt.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"s1"})
-	require.NoError(t, err)
-	assert.True(t, snaps["s1"].NonGitPresent, "fresh non_git_present=1 must survive rebuild copy")
-	assert.Equal(t, now.Add(time.Hour), snaps["s1"].ObservedAt)
 }
