@@ -327,14 +327,9 @@ concurrency = 4
 
 Writing only one of them keeps the endpoint default for the other.
 
-`ollama_cpu_fallback = true` only turns on recovery from invalid Metal vectors,
-described below. It leaves the fill defaults unchanged, so a GPU Ollama still
-needs `batch_size = 32` and `concurrency = 4` as shown above.
-
-The 8-and-1 fill applies only to an Ollama on `localhost` or a loopback IP
-address, such as `127.0.0.1` or `[::1]`, at port 11434. An Ollama on another port or host keeps the endpoint
-defaults (32 and 4). If that Ollama runs on a CPU, set `batch_size = 8` and
-`concurrency = 1` on its server to get the same CPU-sized fill:
+An Ollama on another port or host keeps the endpoint defaults (32 and 4). If
+that Ollama runs on a CPU, set `batch_size = 8` and `concurrency = 1` on its
+server to get the same CPU-sized fill:
 
 ```toml
 [vector.embeddings.servers.ollama-cpu]

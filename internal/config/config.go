@@ -454,8 +454,7 @@ func isLoopbackOllamaEndpoint(endpoint string) bool {
 	if err != nil || !IsOllamaDefaultPort(endpoint) {
 		return false
 	}
-	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
-	return host == "localhost" || isLoopbackHost(host)
+	return isLoopbackHost(strings.TrimSuffix(strings.ToLower(u.Hostname()), "."))
 }
 
 // sortedServerNames returns the configured server names in sorted order,
