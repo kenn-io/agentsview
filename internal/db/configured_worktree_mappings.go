@@ -76,6 +76,9 @@ func (db *DB) reconcileConfiguredWorktreeMappingsChange(ctx context.Context, mac
 		if err := db.reconcileInheritedWorktreeIdentitiesForMachineTx(ctx, tx, machine); err != nil {
 			return err
 		}
+		if err := db.republishMappedProjectSessionsTx(ctx, tx, machine, nil, false); err != nil {
+			return err
+		}
 		_, err := tx.ExecContext(ctx, setSyncStateQuery, configuredWorktreeMappingsDigestKey, nextDigest)
 		return err
 	}); err != nil {

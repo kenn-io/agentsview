@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json/v2"
 	"fmt"
@@ -5239,6 +5240,30 @@ func TestCopySessionMetadataFromPreservesRecreatedRemoteLessRepoOverInheritedRem
 	require.NoError(t, err)
 	require.Equal(t, "example.com/org/my-app", snaps["wt-recreated-git"].NormalizedRemote)
 	require.Equal(t, "example.com/org/my-app", snaps["wt-recreated-git-sub"].NormalizedRemote)
+	// An unrelated sessionless inherited aggregate-only observation on another
+	// project whose remote remains unambiguous must survive rebuilding my_app.
+	_, err = oldDB.CreateWorktreeProjectMapping(ctx, WorktreeProjectMapping{
+		Machine: "local", PathPrefix: "/other/pool", Layout: WorktreeMappingLayoutExplicit,
+		Project: "other_app", Enabled: true,
+	})
+	require.NoError(t, err)
+	require.NoError(t, oldDB.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{
+		Project: "other_app", Machine: "local",
+		RootPath: "/workspace/other-app", RepositoryPath: "/workspace/other-app",
+		WorktreeRelationship: export.WorktreeMain, GitRemote: "https://example.com/org/other-app.git",
+		GitRemoteName: "origin", RemoteResolution: export.ProjectResolutionResolved, ObservedAt: now,
+	}))
+	require.NoError(t, oldDB.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{
+		Project: "other_app", Machine: "local",
+		RootPath: "/other/pool/unrelated-agg", RemoteResolution: export.ProjectResolutionUnknown,
+		CheckoutMissing: true, ObservedAt: now.Add(3 * time.Second),
+	}))
+	var unrelatedBefore int
+	require.NoError(t, oldDB.getReader().QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM project_identity_observations
+		WHERE machine = 'local' AND root_path = '/other/pool/unrelated-agg' AND remote_inherited = 1`,
+	).Scan(&unrelatedBefore))
+	require.Equal(t, 1, unrelatedBefore)
 	require.NoError(t, oldDB.Close())
 
 	// Fresh rebuild sees /custom/pool/run-git recreated as a remote-less local
@@ -5291,6 +5316,13 @@ func TestCopySessionMetadataFromPreservesRecreatedRemoteLessRepoOverInheritedRem
 		  AND remote_inherited = 1`,
 	).Scan(&staleInheritedAgg))
 	assert.Zero(t, staleInheritedAgg, "stale inherited aggregates for recreated remote-less Git repo must be cleaned")
+
+	var unrelatedAfter int
+	require.NoError(t, fresh.getReader().QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM project_identity_observations
+		WHERE machine = 'local' AND root_path = '/other/pool/unrelated-agg' AND remote_inherited = 1`,
+	).Scan(&unrelatedAfter))
+	assert.Equal(t, 1, unrelatedAfter, "unrelated sessionless inherited aggregate-only observation must survive rebuild")
 }
 
 func TestCheckoutPresentRetractsSiblingInheritedSessionsOnSamePath(t *testing.T) {
@@ -5320,6 +5352,14 @@ func TestCheckoutPresentRetractsSiblingInheritedSessionsOnSamePath(t *testing.T)
 			CheckoutMissing: true, ObservedAt: now.Add(time.Second),
 		}, "run-shared"))
 	}
+	// Subdirectory session beneath /custom/pool/run-shared also borrowed the remote.
+	require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, Session{
+		ID: "wt-sub", Project: "my_app", Machine: "local", Agent: "claude", Cwd: "/custom/pool/run-shared/sub",
+	}, export.ProjectIdentityObservation{
+		SessionID: "wt-sub", Project: "my_app", Machine: "local",
+		RootPath: "/custom/pool/run-shared/sub", RemoteResolution: export.ProjectResolutionUnknown,
+		CheckoutMissing: true, ObservedAt: now.Add(time.Second),
+	}, "sub"))
 	// Historical direct observation on the same path must not be touched.
 	require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, Session{
 		ID: "wt-direct", Project: "my_app", Machine: "local", Agent: "claude", Cwd: "/custom/pool/run-shared",
@@ -5330,10 +5370,11 @@ func TestCheckoutPresentRetractsSiblingInheritedSessionsOnSamePath(t *testing.T)
 		GitRemoteName: "origin", RemoteResolution: export.ProjectResolutionResolved, ObservedAt: now,
 	}, "run-shared"))
 
-	snaps, err := d.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"wt-s1", "wt-s2", "wt-direct"})
+	snaps, err := d.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"wt-s1", "wt-s2", "wt-sub", "wt-direct"})
 	require.NoError(t, err)
 	require.Equal(t, "example.com/org/my-app", snaps["wt-s1"].NormalizedRemote)
 	require.Equal(t, "example.com/org/my-app", snaps["wt-s2"].NormalizedRemote)
+	require.Equal(t, "example.com/org/my-app", snaps["wt-sub"].NormalizedRemote)
 
 	// Refresh only wt-s1 after the directory is recreated without .git.
 	require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, Session{
@@ -5344,27 +5385,158 @@ func TestCheckoutPresentRetractsSiblingInheritedSessionsOnSamePath(t *testing.T)
 		CheckoutPresent: true, ObservedAt: now.Add(time.Hour),
 	}, "run-shared"))
 
-	snaps, err = d.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"wt-s1", "wt-s2", "wt-direct"})
+	snaps, err = d.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"wt-s1", "wt-s2", "wt-sub", "wt-direct"})
 	require.NoError(t, err)
-	assert.Empty(t, snaps["wt-s1"].NormalizedRemote)
-	assert.Equal(t, export.ProjectResolutionUnknown, snaps["wt-s1"].RemoteResolution)
-	assert.Empty(t, snaps["wt-s2"].NormalizedRemote, "untouched sibling inherited session must retract on CheckoutPresent")
-	assert.Equal(t, export.ProjectResolutionUnknown, snaps["wt-s2"].RemoteResolution)
+	for _, id := range []string{"wt-s1", "wt-s2", "wt-sub"} {
+		assert.Empty(t, snaps[id].NormalizedRemote, id)
+		assert.Equal(t, export.ProjectResolutionUnknown, snaps[id].RemoteResolution, id)
+	}
 	assert.Equal(t, "example.com/org/my-app", snaps["wt-direct"].NormalizedRemote, "historical direct observation must remain intact")
 
-	// Subsequent mapping reconciliation must not re-borrow for wt-s2.
+	// Subsequent mapping reconciliation must not re-borrow for wt-s2 or wt-sub.
 	_, err = d.ApplyWorktreeProjectMappings(ctx, "local")
 	require.NoError(t, err)
-	snaps, err = d.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"wt-s2"})
+	snaps, err = d.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"wt-s2", "wt-sub"})
 	require.NoError(t, err)
 	assert.Empty(t, snaps["wt-s2"].NormalizedRemote)
+	assert.Empty(t, snaps["wt-sub"].NormalizedRemote)
 
 	var staleInheritedAgg int
 	require.NoError(t, d.getReader().QueryRowContext(ctx, `
 		SELECT COUNT(*) FROM project_identity_observations
-		WHERE machine = 'local' AND root_path = '/custom/pool/run-shared' AND remote_inherited = 1`,
+		WHERE machine = 'local' AND root_path IN ('/custom/pool/run-shared', '/custom/pool/run-shared/sub')
+		  AND remote_inherited = 1`,
 	).Scan(&staleInheritedAgg))
 	assert.Zero(t, staleInheritedAgg)
+}
+
+func TestCopySessionMetadataFromRetractsRestoredOrphanedSiblingOnNonGitPresent(t *testing.T) {
+	ctx := t.Context()
+	now := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
+
+	oldPath := filepath.Join(t.TempDir(), "old-orphan.db")
+	oldDB, err := Open(ctx, oldPath)
+	require.NoError(t, err)
+	_, err = oldDB.CreateWorktreeProjectMapping(ctx, WorktreeProjectMapping{
+		Machine: "local", PathPrefix: "/custom/pool", Layout: WorktreeMappingLayoutExplicit,
+		Project: "my_app", Enabled: true,
+	})
+	require.NoError(t, err)
+	require.NoError(t, oldDB.UpsertSessionWithProjectIdentity(ctx, Session{
+		ID: "main-1", Project: "my_app", Machine: "local", Agent: "claude", Cwd: "/workspace/my-app",
+	}, export.ProjectIdentityObservation{
+		SessionID: "main-1", Project: "my_app", Machine: "local",
+		RootPath: "/workspace/my-app", RepositoryPath: "/workspace/my-app",
+		WorktreeRelationship: export.WorktreeMain, GitRemote: "https://example.com/org/my-app.git",
+		GitRemoteName: "origin", RemoteResolution: export.ProjectResolutionResolved, ObservedAt: now,
+	}, "my_app"))
+	for _, id := range []string{"wt-live", "wt-orphan"} {
+		require.NoError(t, oldDB.UpsertSessionWithProjectIdentity(ctx, Session{
+			ID: id, Project: "my_app", Machine: "local", Agent: "claude", Cwd: "/custom/pool/run-1",
+		}, export.ProjectIdentityObservation{
+			SessionID: id, Project: "my_app", Machine: "local",
+			RootPath: "/custom/pool/run-1", RemoteResolution: export.ProjectResolutionUnknown,
+			CheckoutMissing: true, ObservedAt: now.Add(time.Second),
+		}, "run-1"))
+	}
+	require.NoError(t, oldDB.Close())
+
+	// Full resync: wt-live is freshly synced seeing CheckoutPresent=true, while
+	// wt-orphan's transcript is gone so it is restored from old_db.
+	fresh := testDB(t)
+	require.NoError(t, fresh.UpsertSessionWithProjectIdentity(ctx, Session{
+		ID: "main-1", Project: "my_app", Machine: "local", Agent: "claude", Cwd: "/workspace/my-app",
+	}, export.ProjectIdentityObservation{
+		SessionID: "main-1", Project: "my_app", Machine: "local",
+		RootPath: "/workspace/my-app", RepositoryPath: "/workspace/my-app",
+		WorktreeRelationship: export.WorktreeMain, GitRemote: "https://example.com/org/my-app.git",
+		GitRemoteName: "origin", RemoteResolution: export.ProjectResolutionResolved, ObservedAt: now.Add(time.Hour),
+	}, "my_app"))
+	require.NoError(t, fresh.UpsertSessionWithProjectIdentity(ctx, Session{
+		ID: "wt-live", Project: "my_app", Machine: "local", Agent: "claude", Cwd: "/custom/pool/run-1",
+	}, export.ProjectIdentityObservation{
+		SessionID: "wt-live", Project: "my_app", Machine: "local",
+		RootPath: "/custom/pool/run-1", RemoteResolution: export.ProjectResolutionUnknown,
+		CheckoutPresent: true, ObservedAt: now.Add(time.Hour),
+	}, "run-1"))
+	_, err = fresh.CopyOrphanedDataFrom(ctx, oldPath)
+	require.NoError(t, err)
+	require.NoError(t, fresh.CopySessionMetadataFrom(ctx, oldPath))
+
+	snaps, err := fresh.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"wt-live", "wt-orphan"})
+	require.NoError(t, err)
+	assert.Empty(t, snaps["wt-live"].NormalizedRemote)
+	assert.Empty(t, snaps["wt-orphan"].NormalizedRemote, "restored orphaned sibling must retract when fresh CheckoutPresent exists on same root")
+	assert.Equal(t, export.ProjectResolutionUnknown, snaps["wt-orphan"].RemoteResolution)
+}
+
+func TestWorktreeMappingCRUDRepublishesMappedSessionChangeStream(t *testing.T) {
+	ctx := t.Context()
+	d := testDB(t)
+	now := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
+
+	created, err := d.CreateWorktreeProjectMapping(ctx, WorktreeProjectMapping{
+		Machine: "remote-box", PathPrefix: "/custom/pool", Layout: WorktreeMappingLayoutExplicit,
+		Project: "my_app", Enabled: true,
+	})
+	require.NoError(t, err)
+
+	// Imported resolved session whose effective project (my_app) differs from
+	// its stored snapshot source label (run-1), with a published change entry.
+	require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, Session{
+		ID: "imp-1", Project: "my_app", Machine: "remote-box", Agent: "claude", Cwd: "/custom/pool/run-1",
+	}, export.ProjectIdentityObservation{
+		SessionID: "imp-1", Project: "my_app", Machine: "remote-box",
+		RootPath: "/custom/pool/run-1", RepositoryPath: "/workspace/my-app",
+		WorktreeRelationship: export.WorktreeLinked, GitRemote: "https://example.com/org/my-app.git",
+		GitRemoteName: "origin", RemoteResolution: export.ProjectResolutionResolved, ObservedAt: now,
+	}, "run-1"))
+	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
+		if _, execErr := tx.ExecContext(ctx, `
+			INSERT INTO archive_metadata(key, value)
+			VALUES ('conversation_publication_revision', '1')
+			ON CONFLICT(key) DO UPDATE SET value = '1'`); execErr != nil {
+			return execErr
+		}
+		_, execErr := tx.ExecContext(ctx, `
+			INSERT INTO conversation_session_changes(session_id, revision, deleted)
+			VALUES ('imp-1', 1, 0)
+			ON CONFLICT(session_id) DO UPDATE SET revision = 1, deleted = 0`)
+		return execErr
+	}))
+
+	var revBefore int64
+	require.NoError(t, d.getReader().QueryRowContext(ctx, `
+		SELECT revision FROM conversation_session_changes WHERE session_id = 'imp-1'`,
+	).Scan(&revBefore))
+
+	// Deleting the mapping changes imp-1's computed export project ref without
+	// altering its stored snapshot source label, so its change-stream revision must advance.
+	require.NoError(t, d.DeleteWorktreeProjectMapping(ctx, "remote-box", created.ID))
+
+	var revAfterDelete int64
+	require.NoError(t, d.getReader().QueryRowContext(ctx, `
+		SELECT revision FROM conversation_session_changes WHERE session_id = 'imp-1'`,
+	).Scan(&revAfterDelete))
+	assert.Greater(t, revAfterDelete, revBefore, "deleting worktree mapping must publish a conversation_session_changes revision")
+
+	var storedSnapProj string
+	require.NoError(t, d.getReader().QueryRowContext(ctx, `
+		SELECT project FROM session_project_identity_snapshots WHERE session_id = 'imp-1'`,
+	).Scan(&storedSnapProj))
+	assert.Equal(t, "run-1", storedSnapProj, "stored snapshot source label must remain untouched")
+
+	// Re-creating the rule must also advance the change-stream revision.
+	_, err = d.CreateWorktreeProjectMapping(ctx, WorktreeProjectMapping{
+		Machine: "remote-box", PathPrefix: "/custom/pool", Layout: WorktreeMappingLayoutExplicit,
+		Project: "my_app", Enabled: true,
+	})
+	require.NoError(t, err)
+	var revAfterCreate int64
+	require.NoError(t, d.getReader().QueryRowContext(ctx, `
+		SELECT revision FROM conversation_session_changes WHERE session_id = 'imp-1'`,
+	).Scan(&revAfterCreate))
+	assert.Greater(t, revAfterCreate, revAfterDelete, "creating worktree mapping must publish a conversation_session_changes revision")
 }
 
 func TestAdoptMachineIdentityPrefersDirectAggregateOverNewerInheritedAggregate(t *testing.T) {

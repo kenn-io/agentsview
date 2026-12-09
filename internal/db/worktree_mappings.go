@@ -188,6 +188,13 @@ func (db *DB) CreateWorktreeProjectMapping(
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	var beforeMappings []WorktreeProjectMapping
+	if enabled != 0 {
+		beforeMappings, err = db.loadActiveWorktreeMappings(ctx, tx, normalized.Machine)
+		if err != nil {
+			return WorktreeProjectMapping{}, err
+		}
+	}
 	res, err := tx.ExecContext(ctx, `
 		INSERT INTO worktree_project_mappings
 			(machine, path_prefix, layout, project, pattern, original_project, enabled)
@@ -209,6 +216,9 @@ func (db *DB) CreateWorktreeProjectMapping(
 	normalized.ID, _ = res.LastInsertId()
 	if enabled != 0 {
 		if err := db.reconcileInheritedWorktreeIdentitiesForMachineTx(ctx, tx, normalized.Machine); err != nil {
+			return WorktreeProjectMapping{}, err
+		}
+		if err := db.republishMappedProjectSessionsTx(ctx, tx, normalized.Machine, beforeMappings, true); err != nil {
 			return WorktreeProjectMapping{}, err
 		}
 	}
@@ -247,6 +257,10 @@ func (db *DB) UpdateWorktreeProjectMapping(
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	beforeMappings, err := db.loadActiveWorktreeMappings(ctx, tx, normalized.Machine)
+	if err != nil {
+		return WorktreeProjectMapping{}, err
+	}
 	res, err := tx.ExecContext(ctx, `
 		UPDATE worktree_project_mappings
 		SET path_prefix = ?,
@@ -282,6 +296,9 @@ func (db *DB) UpdateWorktreeProjectMapping(
 	if err := db.reconcileInheritedWorktreeIdentitiesForMachineTx(ctx, tx, normalized.Machine); err != nil {
 		return WorktreeProjectMapping{}, err
 	}
+	if err := db.republishMappedProjectSessionsTx(ctx, tx, normalized.Machine, beforeMappings, true); err != nil {
+		return WorktreeProjectMapping{}, err
+	}
 	updated, err := getWorktreeProjectMappingTx(ctx, tx, normalized.Machine, id)
 	if err != nil {
 		return WorktreeProjectMapping{}, err
@@ -308,6 +325,10 @@ func (db *DB) DeleteWorktreeProjectMapping(
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	beforeMappings, err := db.loadActiveWorktreeMappings(ctx, tx, trimmedMachine)
+	if err != nil {
+		return err
+	}
 	res, err := tx.ExecContext(ctx,
 		`DELETE FROM worktree_project_mappings WHERE id = ? AND machine = ?`,
 		id,
@@ -323,8 +344,125 @@ func (db *DB) DeleteWorktreeProjectMapping(
 	if err := db.reconcileInheritedWorktreeIdentitiesForMachineTx(ctx, tx, trimmedMachine); err != nil {
 		return err
 	}
+	if err := db.republishMappedProjectSessionsTx(ctx, tx, trimmedMachine, beforeMappings, true); err != nil {
+		return err
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("committing worktree mapping delete: %w", err)
+	}
+	return nil
+}
+
+// republishMappedProjectSessionsTx records conversation_session_changes entries
+// for sessions whose resolveMappedSnapshotProjects export label changed due to
+// a worktree mapping edit, preserving stored snapshot source labels.
+func (db *DB) republishMappedProjectSessionsTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	machine string,
+	beforeMappings []WorktreeProjectMapping,
+	compareBefore bool,
+) error {
+	machine = strings.TrimSpace(machine)
+	if machine == "" {
+		return nil
+	}
+	hasChanges, err := txHasTable(ctx, tx, "conversation_session_changes")
+	if err != nil || !hasChanges {
+		return err
+	}
+	hasMessages, err := txHasTable(ctx, tx, "conversation_messages")
+	if err != nil || !hasMessages {
+		return err
+	}
+	var afterMappings []WorktreeProjectMapping
+	if compareBefore {
+		afterMappings, err = db.loadActiveWorktreeMappings(ctx, tx, machine)
+		if err != nil {
+			return err
+		}
+	}
+	type candidate struct {
+		id      string
+		deleted bool
+	}
+	changed, err := func() ([]candidate, error) {
+		rows, qErr := tx.QueryContext(ctx, `
+			SELECT s.id, s.project, s.cwd, snap.project, snap.root_path, s.deleted_at IS NOT NULL
+			FROM sessions s
+			JOIN session_project_identity_snapshots snap ON snap.session_id = s.id
+			WHERE s.machine = ?
+			  AND snap.remote_resolution = 'resolved'
+			  AND snap.git_remote != ''
+			  AND snap.project != s.project
+			  AND NOT EXISTS (SELECT 1 FROM session_project_assignments a WHERE a.session_id = s.id)
+			  AND (EXISTS (SELECT 1 FROM conversation_messages cm WHERE cm.session_id = s.id AND cm.removed = 0)
+			    OR EXISTS (SELECT 1 FROM conversation_session_changes cc WHERE cc.session_id = s.id))
+			ORDER BY s.id`, machine,
+		)
+		if qErr != nil {
+			return nil, fmt.Errorf("listing mapped sessions to republish: %w", qErr)
+		}
+		defer rows.Close()
+		var out []candidate
+		for rows.Next() {
+			var id, sessProj, cwd, snapProj, rootPath string
+			var deleted bool
+			if err := rows.Scan(&id, &sessProj, &cwd, &snapProj, &rootPath, &deleted); err != nil {
+				return nil, fmt.Errorf("scanning mapped session to republish: %w", err)
+			}
+			if compareBefore {
+				effective := strings.TrimSpace(sessProj)
+				matchPath := strings.TrimSpace(cwd)
+				if matchPath == "" {
+					matchPath = strings.TrimSpace(rootPath)
+				}
+				if effective == "" || matchPath == "" {
+					continue
+				}
+				current := strings.TrimSpace(snapProj)
+				if current == "" {
+					current = effective
+				}
+				beforeMapped, beforeOK := ResolveWorktreeProjectFromMappings(beforeMappings, matchPath, current)
+				afterMapped, afterOK := ResolveWorktreeProjectFromMappings(afterMappings, matchPath, current)
+				if (beforeOK && beforeMapped == effective) == (afterOK && afterMapped == effective) {
+					continue
+				}
+			}
+			out = append(out, candidate{id: id, deleted: deleted})
+		}
+		return out, rows.Err()
+	}()
+	if err != nil || len(changed) == 0 {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO archive_metadata(key, value)
+		VALUES ('conversation_publication_revision', '0')
+		ON CONFLICT(key) DO NOTHING`); err != nil {
+		return err
+	}
+	for _, c := range changed {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE archive_metadata
+			SET value = CAST(value AS INTEGER) + 1
+			WHERE key = 'conversation_publication_revision'`); err != nil {
+			return err
+		}
+		deletedInt := 0
+		if c.deleted {
+			deletedInt = 1
+		}
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO conversation_session_changes(session_id, revision, deleted)
+			SELECT ?, CAST(value AS INTEGER), ?
+			FROM archive_metadata WHERE key = 'conversation_publication_revision'
+			ON CONFLICT(session_id) DO UPDATE SET revision = excluded.revision, deleted = excluded.deleted`,
+			c.id, deletedInt,
+		); err != nil {
+			return fmt.Errorf("republishing mapped session %s: %w", c.id, err)
+		}
 	}
 	return nil
 }

@@ -1685,28 +1685,33 @@ func scanInheritedWorktreeCandidates(
 	return candidates, nil
 }
 
+const (
+	inheritedWorktreeSnapshotColumnsSQL = `snap.machine, snap.root_path,
+		snap.git_remote, snap.git_remote_name, snap.remote_inherited,
+		snap.checkout_missing,
+		snap.repository_path, snap.worktree_name, snap.worktree_root_path,
+		snap.worktree_relationship, snap.checkout_state, snap.git_branch,
+		snap.remote_resolution, snap.remote_candidate_count,
+		snap.observed_at, snap.normalized_remote, snap.key_source, snap.key`
+	inheritedOrMissingWorktreeSnapshotWhereSQL = `snap.recorded_git_remote = ''
+		AND (snap.remote_inherited = 1
+		  OR (snap.git_remote = '' AND snap.remote_resolution = 'unknown' AND snap.remote_inherited = 0 AND snap.repository_path = '' AND snap.checkout_missing = 1))`
+)
+
 func listInheritedWorktreeSnapshotCandidatesTx(
 	ctx context.Context,
 	tx *sql.Tx,
 	project, machine string,
 ) ([]inheritedWorktreeCandidate, error) {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT snap.session_id, snap.project, snap.machine, snap.root_path,
-			snap.git_remote, snap.git_remote_name, snap.remote_inherited,
-			snap.checkout_missing,
-			snap.repository_path, snap.worktree_name, snap.worktree_root_path,
-			snap.worktree_relationship, snap.checkout_state, snap.git_branch,
-			snap.remote_resolution, snap.remote_candidate_count,
-			snap.observed_at, snap.normalized_remote, snap.key_source, snap.key
+		SELECT snap.session_id, snap.project, `+inheritedWorktreeSnapshotColumnsSQL+`
 		FROM session_project_identity_snapshots snap
 		JOIN sessions s ON s.id = snap.session_id
 		WHERE s.deleted_at IS NULL
 		  AND s.machine = ? AND s.project = ?
 		  AND snap.machine = ?
-		  AND snap.recorded_git_remote = ''
 		  AND snap.root_path != ''
-		  AND (snap.remote_inherited = 1
-		    OR (snap.git_remote = '' AND snap.remote_resolution = 'unknown' AND snap.remote_inherited = 0 AND snap.repository_path = '' AND snap.checkout_missing = 1))`,
+		  AND `+inheritedOrMissingWorktreeSnapshotWhereSQL,
 		machine, project, machine,
 	)
 	if err != nil {
@@ -1734,22 +1739,22 @@ func listPresentCheckoutSiblingCandidatesTx(
 	tx *sql.Tx,
 	machine, rootPath string,
 ) ([]inheritedWorktreeCandidate, error) {
+	normRoot := strings.TrimRight(strings.ReplaceAll(rootPath, `\`, "/"), "/")
+	rootFilter := `snap.root_path = ?`
+	args := []any{machine, rootPath}
+	if normRoot != "" {
+		rootFilter = `(snap.root_path = ? OR substr(replace(rtrim(snap.root_path, '/\'), '\', '/'), 1, length(?) + 1) = ? || '/')`
+		args = append(args, normRoot, normRoot)
+	}
 	rows, err := tx.QueryContext(ctx, `
-		SELECT snap.session_id, s.project, snap.machine, snap.root_path,
-			snap.git_remote, snap.git_remote_name, snap.remote_inherited,
-			snap.checkout_missing,
-			snap.repository_path, snap.worktree_name, snap.worktree_root_path,
-			snap.worktree_relationship, snap.checkout_state, snap.git_branch,
-			snap.remote_resolution, snap.remote_candidate_count,
-			snap.observed_at, snap.normalized_remote, snap.key_source, snap.key
+		SELECT snap.session_id, s.project, `+inheritedWorktreeSnapshotColumnsSQL+`
 		FROM session_project_identity_snapshots snap
 		JOIN sessions s ON s.id = snap.session_id
 		WHERE s.deleted_at IS NULL
-		  AND snap.machine = ? AND snap.root_path = ?
-		  AND snap.recorded_git_remote = ''
-		  AND (snap.remote_inherited = 1
-		    OR (snap.git_remote = '' AND snap.remote_resolution = 'unknown' AND snap.remote_inherited = 0 AND snap.repository_path = '' AND snap.checkout_missing = 1))`,
-		machine, rootPath,
+		  AND snap.machine = ?
+		  AND `+rootFilter+`
+		  AND `+inheritedOrMissingWorktreeSnapshotWhereSQL,
+		args...,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("listing sibling snapshots for present checkout: %w", err)
@@ -1772,6 +1777,7 @@ func retractInheritedSiblingsForPresentCheckoutTx(
 	}
 	type aggKey struct {
 		project   string
+		rootPath  string
 		gitRemote string
 	}
 	reconcileSet := map[aggKey]struct{}{}
@@ -1793,8 +1799,8 @@ func retractInheritedSiblingsForPresentCheckoutTx(
 			); err != nil {
 				return err
 			}
-			reconcileSet[aggKey{project: c.obs.Project, gitRemote: c.obs.GitRemote}] = struct{}{}
-			reconcileSet[aggKey{project: next.Project, gitRemote: ""}] = struct{}{}
+			reconcileSet[aggKey{project: c.obs.Project, rootPath: c.obs.RootPath, gitRemote: c.obs.GitRemote}] = struct{}{}
+			reconcileSet[aggKey{project: next.Project, rootPath: next.RootPath, gitRemote: ""}] = struct{}{}
 			continue
 		}
 		if _, err := tx.ExecContext(ctx, `
@@ -1812,15 +1818,35 @@ func retractInheritedSiblingsForPresentCheckoutTx(
 				continue
 			}
 			if err := reconcileInheritedAggregateKeyExec(
-				ctx, tx, present.Machine, present.RootPath, key.gitRemote, key.project,
+				ctx, tx, present.Machine, key.rootPath, key.gitRemote, key.project,
 			); err != nil {
 				return err
 			}
 		}
 	}
+	return deleteUnbackedInheritedAggregatesTx(ctx, tx, present.Machine, present.RootPath, true)
+}
+
+func deleteUnbackedInheritedAggregatesTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	machine, rootPath string,
+	includeDescendants bool,
+) error {
+	if machine == "" || rootPath == "" {
+		return nil
+	}
+	rootFilter := `root_path = ?`
+	args := []any{machine, rootPath}
+	if includeDescendants {
+		if normRoot := strings.TrimRight(strings.ReplaceAll(rootPath, `\`, "/"), "/"); normRoot != "" {
+			rootFilter = `(root_path = ? OR substr(replace(rtrim(root_path, '/\'), '\', '/'), 1, length(?) + 1) = ? || '/')`
+			args = append(args, normRoot, normRoot)
+		}
+	}
 	if _, err := tx.ExecContext(ctx, `
 		DELETE FROM project_identity_observations
-		WHERE machine = ? AND root_path = ? AND remote_inherited = 1
+		WHERE machine = ? AND `+rootFilter+` AND remote_inherited = 1
 		  AND NOT EXISTS (
 			SELECT 1 FROM session_project_identity_snapshots snap
 			JOIN sessions s ON s.id = snap.session_id
@@ -1828,7 +1854,7 @@ func retractInheritedSiblingsForPresentCheckoutTx(
 			  AND snap.machine = project_identity_observations.machine
 			  AND snap.root_path = project_identity_observations.root_path
 			  AND snap.remote_inherited = 1
-		  )`, present.Machine, present.RootPath,
+		  )`, args...,
 	); err != nil {
 		return fmt.Errorf("cleaning stale inherited aggregates for present checkout: %w", err)
 	}
