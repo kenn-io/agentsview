@@ -241,6 +241,81 @@ func TestDiscoverDeletedWorktreeIdentity(t *testing.T) {
 		missingID := discoverLocalGitIdentity(gone, allowAll)
 		assert.Empty(t, missingID.rootPath)
 	})
+
+	t.Run("container symlink sibling with relative gitdir recovers deleted worktree", func(t *testing.T) {
+		base := t.TempDir()
+		repoRoot := filepath.Join(base, "repos", "app")
+		require.NoError(t, os.MkdirAll(filepath.Join(repoRoot, ".git", "worktrees", "live-1"), 0o755))
+		require.NoError(t, os.WriteFile(
+			filepath.Join(repoRoot, ".git", "config"),
+			[]byte("[remote \"origin\"]\n\turl = https://example.com/acme/app.git\n"),
+			0o644,
+		))
+		require.NoError(t, os.WriteFile(
+			filepath.Join(repoRoot, ".git", "worktrees", "live-1", "commondir"),
+			[]byte("../..\n"),
+			0o644,
+		))
+		realSibling := filepath.Join(base, "real-slots", "live-1")
+		require.NoError(t, os.MkdirAll(realSibling, 0o755))
+		// Relative gitdir resolves against realSibling, not the container symlink path.
+		require.NoError(t, os.WriteFile(
+			filepath.Join(realSibling, ".git"),
+			[]byte("gitdir: ../../repos/app/.git/worktrees/live-1\n"),
+			0o644,
+		))
+		container := filepath.Join(base, "nested", "deep", ".t3code", "worktrees", "app")
+		require.NoError(t, os.MkdirAll(container, 0o755))
+		if err := os.Symlink(realSibling, filepath.Join(container, "live-1")); err != nil {
+			t.Skipf("symlink not supported: %v", err)
+		}
+
+		resolvedRepo, err := filepath.EvalSymlinks(repoRoot)
+		require.NoError(t, err)
+		resolvedContainer, err := filepath.EvalSymlinks(container)
+		require.NoError(t, err)
+
+		gone := filepath.Join(container, "gone-1", "pkg")
+		id := discoverLocalGitIdentity(gone, allowAll)
+		assert.Equal(t, filepath.Join(resolvedContainer, "gone-1"), id.rootPath)
+		assert.Equal(t, resolvedRepo, id.repositoryPath)
+		assert.Equal(t, export.WorktreeLinked, id.worktreeKind)
+		assert.Equal(t, "https://example.com/acme/app.git", id.remotes["origin"])
+	})
+
+	t.Run("directory symlink inside worktree pointing to another repo resolves target repo", func(t *testing.T) {
+		base := t.TempDir()
+		outerRepo := filepath.Join(base, "app")
+		require.NoError(t, os.MkdirAll(filepath.Join(outerRepo, ".git"), 0o755))
+		require.NoError(t, os.WriteFile(
+			filepath.Join(outerRepo, ".git", "config"),
+			[]byte("[remote \"origin\"]\n\turl = https://example.com/acme/app.git\n"),
+			0o644,
+		))
+		targetRepo := filepath.Join(base, "dep")
+		targetSub := filepath.Join(targetRepo, "pkg")
+		require.NoError(t, os.MkdirAll(filepath.Join(targetRepo, ".git"), 0o755))
+		require.NoError(t, os.MkdirAll(targetSub, 0o755))
+		require.NoError(t, os.WriteFile(
+			filepath.Join(targetRepo, ".git", "config"),
+			[]byte("[remote \"origin\"]\n\turl = https://example.com/acme/dep.git\n"),
+			0o644,
+		))
+		wtDir := filepath.Join(outerRepo, ".claude", "worktrees", "wt-1")
+		require.NoError(t, os.MkdirAll(wtDir, 0o755))
+		linkedDir := filepath.Join(wtDir, "dep-link")
+		if err := os.Symlink(targetSub, linkedDir); err != nil {
+			t.Skipf("symlink not supported: %v", err)
+		}
+
+		resolvedTarget, err := filepath.EvalSymlinks(targetRepo)
+		require.NoError(t, err)
+
+		id := discoverLocalGitIdentity(linkedDir, allowAll)
+		assert.Equal(t, resolvedTarget, id.rootPath)
+		assert.Equal(t, export.WorktreeMain, id.worktreeKind)
+		assert.Equal(t, "https://example.com/acme/dep.git", id.remotes["origin"])
+	})
 }
 
 func TestWriteProjectIdentityObservationAdvancesTimestampOnSameRemote(t *testing.T) {
@@ -270,6 +345,7 @@ func TestWriteProjectIdentityObservationAdvancesTimestampOnSameRemote(t *testing
 	t2 := t1.Add(10 * time.Second)
 	t3 := t1.Add(20 * time.Second)
 	future := time.Now().Add(time.Hour)
+	mappingVer := database.WorktreeMappingVersion()
 
 	// Write remote A at T1.
 	engine.projectIdentityMu.Lock()
@@ -279,7 +355,7 @@ func TestWriteProjectIdentityObservationAdvancesTimestampOnSameRemote(t *testing
 			worktreeRootPath: resolvedRepo, worktreeName: filepath.Base(resolvedRepo),
 			worktreeKind: export.WorktreeMain, gitRemoteName: "origin",
 			gitRemote: "https://example.com/org/repo-a.git", remoteResolution: export.ProjectResolutionResolved,
-			remoteCandidates: 1, discoveredAt: t1, expiresAt: future,
+			remoteCandidates: 1, mappingVersion: mappingVer, discoveredAt: t1, expiresAt: future,
 		},
 		// Staggered subdir cache observed a transient remote B at T2.
 		"local\x00" + subDir: {
@@ -287,7 +363,7 @@ func TestWriteProjectIdentityObservationAdvancesTimestampOnSameRemote(t *testing
 			worktreeRootPath: resolvedRepo, worktreeName: filepath.Base(resolvedRepo),
 			worktreeKind: export.WorktreeMain, gitRemoteName: "origin",
 			gitRemote: "https://example.com/org/repo-b.git", remoteResolution: export.ProjectResolutionResolved,
-			remoteCandidates: 1, discoveredAt: t2, expiresAt: future,
+			remoteCandidates: 1, mappingVersion: mappingVer, discoveredAt: t2, expiresAt: future,
 		},
 	}
 	engine.projectIdentityMu.Unlock()
@@ -307,6 +383,7 @@ func TestWriteProjectIdentityObservationAdvancesTimestampOnSameRemote(t *testing
 	snaps, err := database.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"sess-a", "sess-b"})
 	require.NoError(t, err)
 	assert.Equal(t, "example.com/org/repo-a", snaps["sess-a"].NormalizedRemote)
+	assert.Equal(t, t3, snaps["sess-a"].ObservedAt)
 	assert.Equal(t, "example.com/org/repo-a", snaps["sess-b"].NormalizedRemote)
 }
 

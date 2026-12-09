@@ -51,8 +51,8 @@ project.
   checkout adopts its current remote, and a newly discovered nested checkout
   replaces its parent. A deleted worktree keeps its saved identity; if it
   disappeared before sync first saw it, AgentsView recovers it from a
-  surviving parent repository or agreeing sibling worktree on disk, and
-  otherwise exports it as `unknown`.
+  surviving parent repository or a sibling worktree of the same repository on
+  disk, and otherwise exports it as `unknown`.
 - The upgrade reparses affected Claude, Codex, and Antigravity CLI sessions in
   place. Sessions whose source or checkout is gone stay under the starting
   repository.

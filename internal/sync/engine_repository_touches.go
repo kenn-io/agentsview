@@ -630,27 +630,18 @@ func (o repositoryTouchObserver) reference(session db.Session, path string) (exp
 	if runtime.GOOS != "windows" && isWindowsTouchPath(path) {
 		return export.ProjectReference{}, false
 	}
-	// The nearest existing ancestor locates the checkout of a file created or
-	// deleted later.
-	for {
-		if !o.e.mayDiscoverLocalProject(session.Machine, path) {
-			return export.ProjectReference{}, false
+	if !o.e.mayDiscoverLocalProject(session.Machine, path) {
+		return export.ProjectReference{}, false
+	}
+	if info, err := os.Stat(path); err == nil {
+		if !info.IsDir() {
+			path = filepath.Dir(path)
 		}
-		info, err := os.Stat(path)
-		if err == nil {
-			if !info.IsDir() {
-				path = filepath.Dir(path)
-			}
-			break
-		}
-		parent := filepath.Dir(path)
-		if !errors.Is(err, os.ErrNotExist) || parent == path {
-			return export.ProjectReference{}, false
-		}
-		path = parent
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return export.ProjectReference{}, false
 	}
 	identity := o.e.cachedProjectIdentity(session.Machine, path)
-	if identity.gitDir == "" {
+	if identity.gitDir == "" && identity.repositoryPath == "" {
 		return export.ProjectReference{}, false
 	}
 	project := parser.ExtractProjectFromCwd(identity.rootPath)

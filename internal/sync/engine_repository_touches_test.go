@@ -1086,3 +1086,59 @@ func TestRenamedRepositoryRemoteReconcilesSnapshotTouchesAndExport(t *testing.T)
 	assert.Equal(t, int64(30), hour.Usage.ByProject[0].OutputTokens)
 	assert.Equal(t, "example.com/org/new-name", hour.Joint.Projects[hour.Usage.ByProject[0].ProjectKey].Identity.NormalizedRemote)
 }
+
+func TestRepositoryTouchesRespectDeletedWorktreeBoundaryAndRecovery(t *testing.T) {
+	ctx := t.Context()
+	database := openTestDB(t)
+	engine := NewEngine(ctx, database, EngineConfig{Machine: "local"})
+	t.Cleanup(engine.Close)
+
+	base := t.TempDir()
+	// Enclosing dotfiles repo must never absorb tool touches from deleted
+	// ephemeral worktrees underneath it.
+	dotfiles := filepath.Join(base, "home")
+	require.NoError(t, os.MkdirAll(filepath.Join(dotfiles, ".git"), 0o755))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(dotfiles, ".git", "config"),
+		[]byte("[remote \"origin\"]\n\turl = https://example.com/acme/dotfiles.git\n"),
+		0o644,
+	))
+
+	appRepo := filepath.Join(base, "app")
+	require.NoError(t, os.MkdirAll(filepath.Join(appRepo, ".git", "worktrees", "live-1"), 0o755))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(appRepo, ".git", "config"),
+		[]byte("[remote \"origin\"]\n\turl = https://example.com/acme/app.git\n"),
+		0o644,
+	))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(appRepo, ".git", "worktrees", "live-1", "commondir"),
+		[]byte("../..\n"),
+		0o644,
+	))
+
+	container := filepath.Join(dotfiles, ".t3code", "worktrees", "app")
+	liveWT := filepath.Join(container, "live-1")
+	require.NoError(t, os.MkdirAll(liveWT, 0o755))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(liveWT, ".git"),
+		[]byte("gitdir: "+filepath.Join(appRepo, ".git", "worktrees", "live-1")+"\n"),
+		0o644,
+	))
+
+	obs, err := engine.repositoryTouchObserver(ctx)
+	require.NoError(t, err)
+	sess := db.Session{ID: "touch-wt", Project: "app", Machine: "local", Agent: "claude"}
+
+	// Deleted worktree with a surviving sibling recovers app rather than dotfiles.
+	goneFile := filepath.Join(container, "gone-1", "src", "main.go")
+	ref, ok := obs.reference(sess, goneFile)
+	require.True(t, ok)
+	require.NotNil(t, ref.Identity)
+	assert.Equal(t, "example.com/acme/app", ref.Identity.NormalizedRemote)
+
+	// Deleted bare roborev CI barrier stays unattributed rather than climbing into dotfiles.
+	bareCIFile := filepath.Join(dotfiles, ".roborev", "ci-worktrees", "roborev-ci-99-123456", "src", "main.go")
+	_, ok = obs.reference(sess, bareCIFile)
+	assert.False(t, ok)
+}

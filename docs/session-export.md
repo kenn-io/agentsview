@@ -316,7 +316,8 @@ URLs that an agent wrote into its own transcript stay fixed.
 
 A deleted worktree keeps its saved identity. If AgentsView never saw it before
 it was deleted, sync recovers its identity from a surviving parent repository or
-agreeing sibling worktree on disk, and otherwise exports it as `unknown`.
+a sibling worktree of the same repository on disk, and otherwise exports it as
+`unknown`.
 
 The report-level `projects` catalog uses the same identities, except that
 remote-backed catalog entries omit the session-specific `root_key`. For key

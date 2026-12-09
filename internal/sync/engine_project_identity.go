@@ -387,19 +387,19 @@ func discoverLocalGitIdentityWithBoundary(
 		if !errors.Is(err, os.ErrNotExist) {
 			return localGitIdentity{}
 		}
-		if bound := selectWorktreeDiscoveryBoundary(cleaned, customBoundary, true); bound.path != "" {
+		if bound := selectWorktreeDiscoveryBoundary(cleaned, customBoundary, worktree.MatchKnownLayout(cleaned)); bound.path != "" {
 			if surviving, ok := survivingAncestorWithinBoundary(cleaned, bound.path, mayProbe); ok {
-				return discoverGitIdentityWithinBoundary(surviving, bound.path, mayProbe)
+				return discoverGitIdentityWithinBoundary(surviving, bound.path, customBoundary, mayProbe)
 			}
 			return discoverDeletedWorktreeGitIdentity(bound.match, mayProbe)
 		}
 		if surviving, ok := survivingAncestorPath(cleaned, mayProbe); ok {
-			return discoverGitIdentityWithinBoundary(surviving, "", mayProbe)
+			return discoverGitIdentityWithinBoundary(surviving, "", customBoundary, mayProbe)
 		}
 		return localGitIdentity{}
 	}
-	bound := selectWorktreeDiscoveryBoundary(cleaned, customBoundary, false)
-	return discoverGitIdentityWithinBoundary(resolved, bound.path, mayProbe)
+	bound := selectWorktreeDiscoveryBoundary(cleaned, customBoundary, worktree.MatchToolLayout(cleaned))
+	return discoverGitIdentityWithinBoundary(resolved, bound.path, customBoundary, mayProbe)
 }
 
 type worktreeDiscoveryBoundary struct {
@@ -410,14 +410,8 @@ type worktreeDiscoveryBoundary struct {
 func selectWorktreeDiscoveryBoundary(
 	cleaned string,
 	customBoundary func(string) string,
-	missing bool,
+	match worktree.PathLayoutMatch,
 ) worktreeDiscoveryBoundary {
-	var match worktree.PathLayoutMatch
-	if missing {
-		match = worktree.MatchKnownLayout(cleaned)
-	} else {
-		match = worktree.MatchToolLayout(cleaned)
-	}
 	known := match.NativeRoot()
 	var custom string
 	if customBoundary != nil {
@@ -446,10 +440,19 @@ func resolveBoundaryPath(boundary string, mayProbe func(string) bool) string {
 }
 
 func discoverGitIdentityWithinBoundary(
-	resolved, boundary string, mayProbe func(string) bool,
+	resolved, boundary string, customBoundary func(string) string, mayProbe func(string) bool,
 ) localGitIdentity {
+	resolvedBound := resolveBoundaryPath(boundary, mayProbe)
+	if resolvedBound != "" && !worktree.PathWithinRoot(resolved, resolvedBound) {
+		// resolved followed a symlink outside the recorded path's boundary;
+		// apply any tool or mapping boundary governing resolved itself.
+		resolvedBound = resolveBoundaryPath(
+			selectWorktreeDiscoveryBoundary(resolved, customBoundary, worktree.MatchToolLayout(resolved)).path,
+			mayProbe,
+		)
+	}
 	return discoverGitIdentityFromRoot(
-		findLocalGitRoot(resolved, resolveBoundaryPath(boundary, mayProbe), mayProbe),
+		findLocalGitRoot(resolved, resolvedBound, mayProbe),
 		mayProbe,
 	)
 }
@@ -577,10 +580,15 @@ func discoverDeletedWorktreeGitIdentity(
 				continue
 			}
 			if entry.Type()&os.ModeSymlink != 0 {
-				info, statErr := os.Stat(childPath)
+				resolvedChild, evalErr := filepath.EvalSymlinks(childPath)
+				if evalErr != nil || !mayProbe(resolvedChild) {
+					continue
+				}
+				info, statErr := os.Stat(resolvedChild)
 				if statErr != nil || !info.IsDir() {
 					continue
 				}
+				childPath = resolvedChild
 			}
 			if !gitEntryMarksRoot(filepath.Join(childPath, ".git"), mayProbe) {
 				continue

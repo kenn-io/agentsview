@@ -212,12 +212,8 @@ func (db *DB) CreateWorktreeProjectMapping(
 		return WorktreeProjectMapping{}, fmt.Errorf("creating worktree mapping: %w", err)
 	}
 	normalized.ID, _ = res.LastInsertId()
-	created, err := db.getWorktreeProjectMappingLocked(ctx, normalized.Machine, normalized.ID)
-	if err != nil {
-		return WorktreeProjectMapping{}, err
-	}
 	db.bumpWorktreeMappingVersion()
-	return created, nil
+	return db.getWorktreeProjectMappingLocked(ctx, normalized.Machine, normalized.ID)
 }
 
 func (db *DB) UpdateWorktreeProjectMapping(
@@ -271,12 +267,8 @@ func (db *DB) UpdateWorktreeProjectMapping(
 	if changed == 0 {
 		return WorktreeProjectMapping{}, sql.ErrNoRows
 	}
-	updated, err := db.getWorktreeProjectMappingLocked(ctx, normalized.Machine, id)
-	if err != nil {
-		return WorktreeProjectMapping{}, err
-	}
 	db.bumpWorktreeMappingVersion()
-	return updated, nil
+	return db.getWorktreeProjectMappingLocked(ctx, normalized.Machine, id)
 }
 
 func (db *DB) DeleteWorktreeProjectMapping(
