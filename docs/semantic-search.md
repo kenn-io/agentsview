@@ -308,9 +308,20 @@ A built-in server defaults to `batch_size = 8`, `concurrency = 1`, and
 `timeout = "5m"`. A server with an `endpoint` defaults to 32, 4, and `"30s"`.
 
 A loopback Ollama endpoint (`localhost`, `127.0.0.1`, or `[::1]` on port 11434)
-that sets neither `batch_size` nor `concurrency` fills 8 inputs per call, one
-request at a time, so a search question never waits behind more than one small
-request. Writing either value restores the 32 and 4 defaults around it.
+that sets neither `batch_size` nor `concurrency` also fills 8 inputs per call,
+one request at a time. On a CPU, that keeps a search question from waiting
+behind a queue of large requests. On a GPU, it makes builds slower, because
+Ollama can embed bigger batches together. If your Ollama uses a GPU, write both
+values on its server to restore the endpoint defaults:
+
+```toml
+[vector.embeddings.servers.ollama]
+endpoint = "http://localhost:11434/v1"
+batch_size = 32
+concurrency = 4
+```
+
+Writing only one of them keeps the endpoint default for the other.
 
 The built-in defaults are sized for Kit's server on a CPU. A request of 8 full
 chunks takes about 20 seconds on a recent laptop, so a 5-minute timeout leaves
@@ -322,8 +333,8 @@ Those defaults come with a few trade-offs:
 
 - **Ollama runs slower than it could.** Automatic discovery may pick up Ollama
   instead of Kit's server, and the built-in defaults leave its GPU underused.
-  To get the endpoint defaults, configure Ollama as a named server with
-  `endpoint = "http://localhost:11434/v1"`.
+  A named server at `http://localhost:11434/v1` gets the same 8 and 1 unless it
+  sets `batch_size` and `concurrency`, as shown above.
 - **A hung server takes a long time to fail.** The 5-minute timeout applies to
   each attempt, and retries and batch splits add more attempts. A search makes
   up to `max_retries` attempts (3 by default), so it can wait about 15
