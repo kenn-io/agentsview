@@ -77,3 +77,55 @@ func TestVSCodeCopilotSharedToolCallIDResyncPreservesIdentity(t *testing.T) {
 	}
 	assert.Equal(t, []string{"toolu_fetch vscode_fetchWebPage_internal"}, calls)
 }
+
+func TestVSCodeCopilotEscapedWorkspaceNameResyncDecodes(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	uuid := "bbbbbbbb-cccc-dddd-eeee-ffffffffffff"
+	hashDir := filepath.Join(root, "workspaceStorage", "abc123")
+	dbtest.WriteTestFile(t, filepath.Join(hashDir, "workspace.json"), []byte(`{"folder":"file:///home/me/My%20Project"}`))
+	dbtest.WriteTestFile(t, filepath.Join(hashDir, "chatSessions", uuid+".json"), []byte(`{"version":3,"sessionId":"`+uuid+`","creationDate":1786000235709,`+
+		`"requests":[{"requestId":"r1","timestamp":1786000291425,"message":{"text":"hi"},"response":[{"value":"hello"}]}]}`))
+
+	database := dbtest.OpenTestDB(t)
+	agentDirs := map[parser.AgentType][]string{parser.AgentVSCodeCopilot: {root}}
+	engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: agentDirs, Machine: "local"})
+	t.Cleanup(engine.Close)
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+	page, err := database.ListSessions(t.Context(), db.SessionFilter{Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, page.Sessions, 1)
+	before := page.Sessions[0]
+
+	// Model a session an earlier release stored with the escaped name.
+	const previousVersion = 215
+	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(t.Context(), `UPDATE sessions SET project = 'My%20Project' WHERE id = ?`, before.ID); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(t.Context(), fmt.Sprintf("PRAGMA user_version = %d", previousVersion))
+		return err
+	}))
+	require.NoError(t, database.SetSessionDataVersion(t.Context(), before.ID, previousVersion))
+	engine.Close()
+	dbPath := database.Path()
+	require.NoError(t, database.Close())
+
+	database, err = db.OpenIsolated(t.Context(), dbPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	stale, err := database.GetSession(t.Context(), before.ID)
+	require.NoError(t, err)
+	require.NotNil(t, stale)
+	assert.Equal(t, "My%20Project", stale.Project)
+	engine = NewEngine(t.Context(), database, EngineConfig{AgentDirs: agentDirs, Machine: "local"})
+	t.Cleanup(engine.Close)
+	engine.SyncAll(t.Context(), nil)
+	assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(t.Context(), before.ID))
+
+	after, err := database.GetSession(t.Context(), before.ID)
+	require.NoError(t, err)
+	require.NotNil(t, after)
+	assert.Equal(t, "My Project", after.Project)
+	assert.Equal(t, before.FilePath, after.FilePath)
+}

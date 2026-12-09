@@ -319,6 +319,11 @@ func TestExtractProjectFromURI(t *testing.T) {
 		{"file:///home/user/code/repo", "repo"},
 		{"file:///C:/Users/dev/projects/app", "app"},
 		{"some-name", "some-name"},
+		{"file:///home/me/My%20Project", "My Project"},
+		{"file:///c%3A/Users/me/Caf%C3%A9", "Café"},
+		{"file:///home/me/My%2520Project", "My%20Project"},
+		{"file:///home/me/a+b", "a+b"},
+		{"vscode-remote://ssh-remote%2Bbox/home/me/My%20Project", "My Project"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.uri, func(t *testing.T) {
@@ -339,6 +344,14 @@ func TestReadVSCodeWorkspaceManifest(t *testing.T) {
 	))
 
 	assert.Equal(t, "agentsview", ReadVSCodeWorkspaceManifest(dir))
+
+	// Multi-root workspace fallback with an escaped name
+	content = `{"workspace":"file:///Users/dev/My%20Work.code-workspace"}`
+	require.NoError(t, os.WriteFile(
+		filepath.Join(dir, "workspace.json"),
+		[]byte(content), 0o644,
+	))
+	assert.Equal(t, "My Work.code-workspace", ReadVSCodeWorkspaceManifest(dir))
 
 	// Non-existent dir
 	assert.Empty(t, ReadVSCodeWorkspaceManifest("/nonexistent"))
