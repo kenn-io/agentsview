@@ -1832,26 +1832,37 @@ func hydrateContentWordPage(
 		m := fr.match
 		m.MatchedWords = c.n
 		if f.Mode == "hybrid" {
-			m.wordBody = fr.body
-		} else if start, end, found := wordSnippetSpan(fr.body, f.Pattern, targets); found {
-			m.Snippet = f.BuildSnippet(fr.body, start, end)
-		} else {
+			out = append(out, m)
+			continue
+		}
+		var snippetErr error
+		m.Snippet = wordPreview(f, fr.body, targets, func() string {
 			if ftsSnippetStmt == nil {
-				ftsSnippetStmt, err = tx.PrepareContext(ctx,
+				ftsSnippetStmt, snippetErr = tx.PrepareContext(ctx,
 					`SELECT snippet(messages_fts, 0, '', '', '...', 32)
 					FROM messages_fts WHERE rowid = ? AND messages_fts.content MATCH ?`,
 				)
-				if err != nil {
-					return nil, fmt.Errorf("preparing word snippet: %w", err)
+				if snippetErr != nil {
+					return ""
 				}
 			}
 			var fragment string
 			_ = ftsSnippetStmt.QueryRowContext(ctx, c.id, q.snippetTerm()).Scan(&fragment)
-			m.Snippet = f.SemanticSnippet(fr.body, fragment)
+			return fragment
+		})
+		if snippetErr != nil {
+			return nil, fmt.Errorf("preparing word snippet: %w", snippetErr)
 		}
 		out = append(out, m)
 	}
 	return out, nil
+}
+
+func wordPreview(f ContentSearchFilter, body string, targets []string, fallback func() string) string {
+	if start, end, found := wordSnippetSpan(body, f.Pattern, targets); found {
+		return f.BuildSnippet(body, start, end)
+	}
+	return f.SemanticSnippet(body, fallback())
 }
 
 // lexicalMessageFilter is the scope, system, and anchor filter the substring

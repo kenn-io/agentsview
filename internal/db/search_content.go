@@ -164,7 +164,6 @@ type VectorCandidates struct {
 // span overlapping the window masked (including secrets that extend past the
 // window). The CLI sanitizes it for terminal display.
 type ContentMatch struct {
-	wordBody string
 	// WebURL is a client-derived browser link, never persisted.
 	WebURL         string   `json:"web_url,omitempty"`
 	SessionID      string   `json:"session_id"`
@@ -1986,15 +1985,13 @@ func ApplySubordinatePenalty(hits []VectorHit) []VectorHit {
 // leg's raw (unredacted) approximate snippet text used only to center the
 // redacted window.
 type hybridDisplay struct {
-	sessionID          string
-	ordinal            int
-	ordinalStart       int
-	ordinalEnd         int
-	subordinate        bool
-	snippet            string
-	matchedWords       int
-	body               string
-	transcriptRevision string
+	sessionID    string
+	ordinal      int
+	ordinalStart int
+	ordinalEnd   int
+	subordinate  bool
+	snippet      string
+	matchedWords int
 }
 
 // hybridLeg is one rank-ordered fusion leg: entries for RRFMerge plus each
@@ -2028,61 +2025,34 @@ func (db *DB) searchContentHybrid(
 		}
 	}
 	k := max(f.Limit*4, SemanticOverfetchMin)
-	var vecLeg, ftsLeg hybridLeg
-	wordCtx, cancelWord := context.WithCancelCause(ctx)
-	defer cancelWord(nil)
-	var followup context.Context
-	var cancelFollowup context.CancelFunc
-	defer func() {
-		if cancelFollowup != nil {
-			cancelFollowup()
-		}
-	}()
-	vector := func(ctx context.Context) error {
-		if searcher == nil {
-			return nil
-		}
-		var err error
+	var vecLeg hybridLeg
+	var err error
+	if searcher != nil {
 		vecLeg, err = db.hybridVectorLeg(ctx, f, searcher, k)
-		if err == nil {
-			followup, cancelFollowup = WithContentScanDeadline(wordCtx)
-			context.AfterFunc(followup, func() { cancelWord(context.Cause(followup)) })
+		if err != nil {
+			return ContentSearchPage{}, err
 		}
-		return err
 	}
-	err := RunHybridLegs(ctx, searcher != nil, vector, func(ctx context.Context) error {
-		stop := context.AfterFunc(ctx, func() { cancelWord(context.Cause(ctx)) })
-		defer stop()
-		err := func(ctx context.Context) error {
-			if !db.HasFTS(ctx) {
-				if err := ctx.Err(); err != nil {
-					return err
-				}
-				return errFTSUnavailable
-			}
-			if f.SessionID == "" {
-				release, err := db.acquireFTSLane(ctx)
-				if err != nil {
-					return err
-				}
-				defer release()
-			}
-			var err error
-			ftsLeg, err = db.hybridFTSLeg(ctx, f, searcher, k)
-			return err
-		}(wordCtx)
-		if errors.Is(err, context.Canceled) && errors.Is(context.Cause(wordCtx), context.DeadlineExceeded) {
-			return context.DeadlineExceeded
+	if searcher != nil {
+		var cancel context.CancelFunc
+		ctx, cancel = WithContentScanDeadline(ctx)
+		defer cancel()
+	}
+	if !db.HasFTS(ctx) {
+		if err := ctx.Err(); err != nil {
+			return ContentSearchPage{}, err
 		}
-		return err
-	})
+		return ContentSearchPage{}, errFTSUnavailable
+	}
+	if f.SessionID == "" {
+		release, err := db.acquireFTSLane(ctx)
+		if err != nil {
+			return ContentSearchPage{}, err
+		}
+		defer release()
+	}
+	ftsLeg, err := db.hybridFTSLeg(ctx, f, searcher, k)
 	if err != nil {
-		return ContentSearchPage{}, err
-	}
-	if followup != nil {
-		ctx = followup
-	}
-	if err := ctx.Err(); err != nil {
 		return ContentSearchPage{}, err
 	}
 	if len(vecLeg.ranked) == 0 && len(ftsLeg.ranked) == 0 {
@@ -2091,29 +2061,6 @@ func (db *DB) searchContentHybrid(
 
 	merged := RRFMerge([][]RankedUnit{vecLeg.ranked, ftsLeg.ranked}, f.Limit)
 	return db.enrichHybridMatches(ctx, f, merged, vecLeg.display, ftsLeg.display)
-}
-
-// RunHybridLegs runs the two search legs, giving vector errors precedence.
-func RunHybridLegs(ctx context.Context, concurrent bool, vector, keyword func(context.Context) error) error {
-	if !concurrent {
-		if err := vector(ctx); err != nil {
-			return err
-		}
-		return keyword(ctx)
-	}
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	done := make(chan error, 1)
-	go func() { done <- keyword(ctx) }()
-	vectorErr := vector(ctx)
-	if vectorErr != nil {
-		cancel()
-	}
-	keywordErr := <-done
-	if vectorErr != nil {
-		return vectorErr
-	}
-	return keywordErr
 }
 
 // hybridVectorLeg over-fetches k semantic unit hits, drops any whose session
@@ -2238,7 +2185,7 @@ func (db *DB) hybridWordHits(
 	}
 	hits := make([]hybridDisplay, len(matches))
 	for i, m := range matches {
-		hits[i] = hybridDisplay{sessionID: m.SessionID, ordinal: m.Ordinal, body: m.wordBody, transcriptRevision: m.TranscriptRevision, matchedWords: m.MatchedWords}
+		hits[i] = hybridDisplay{sessionID: m.SessionID, ordinal: m.Ordinal, matchedWords: m.MatchedWords}
 	}
 	return hits, nil
 }
@@ -2256,10 +2203,9 @@ func (db *DB) fetchHybridFTSBatch(
 	}
 	scope, scopeArgs := semanticSessionScopeSubquery(f)
 	query := fmt.Sprintf(`
-		SELECT m.session_id, m.ordinal, COALESCE(m.dialogue_text, m.content), s.transcript_revision,
-		       snippet(messages_fts, 0, '', '', '...', 32)
+		SELECT m.session_id, m.ordinal,
+		       snippet(messages_fts, 0, '', '', '...', 32) AS snip
 		FROM messages_fts f JOIN messages m ON m.id = f.rowid
-		JOIN sessions s ON s.id = m.session_id
 		WHERE f.content MATCH ? AND m.role IN ('user','assistant')
 		  AND m.is_system = 0 AND %s
 		  AND m.%s
@@ -2280,7 +2226,7 @@ func (db *DB) fetchHybridFTSBatch(
 	var hits []hybridDisplay
 	for rows.Next() {
 		var hit hybridDisplay
-		if err := rows.Scan(&hit.sessionID, &hit.ordinal, &hit.body, &hit.transcriptRevision, &hit.snippet); err != nil {
+		if err := rows.Scan(&hit.sessionID, &hit.ordinal, &hit.snippet); err != nil {
 			return nil, fmt.Errorf("scan hybrid fts hit: %w", err)
 		}
 		hits = append(hits, hit)
@@ -2390,12 +2336,6 @@ func (db *DB) enrichHybridMatches(
 	targets := wordSnippetTargets(q)
 	previewFilter := f
 	previewFilter.RevealSecrets = true
-	var snapshot *MessageSnapshot
-	defer func() {
-		if snapshot != nil {
-			_ = snapshot.Close()
-		}
-	}()
 	out := make([]ContentMatch, 0, len(merged))
 	for i, m := range merged {
 		d := displays[i]
@@ -2404,37 +2344,16 @@ func (db *DB) enrichHybridMatches(
 			continue
 		}
 		content := info.content
-		revision := info.transcriptRevision
 		if _, fromFTS := ftsDisplay[m.Unit.Key]; fromFTS {
-			content = d.body
-			revision = d.transcriptRevision
+			content = info.dialogueContent
 			if d.matchedWords > 0 {
-				if start, end, found := wordSnippetSpan(content, f.Pattern, targets); found {
-					d.snippet = previewFilter.BuildSnippet(content, start, end)
-				} else {
-					if snapshot == nil {
-						snapshot, err = db.BeginMessageSnapshot(ctx)
-						if err != nil {
-							return ContentSearchPage{}, err
-						}
-						_, err = snapshot.tx.ExecContext(ctx, `CREATE VIRTUAL TABLE temp.hybrid_word_preview USING fts5(content, tokenize='porter unicode61')`)
-						if err != nil {
-							return ContentSearchPage{}, fmt.Errorf("creating word preview index: %w", err)
-						}
-					}
-					if _, err = snapshot.tx.ExecContext(ctx, `DELETE FROM temp.hybrid_word_preview`); err != nil {
-						return ContentSearchPage{}, fmt.Errorf("clearing word preview index: %w", err)
-					}
-					if _, err = snapshot.tx.ExecContext(ctx, `INSERT INTO temp.hybrid_word_preview(content) VALUES (?)`, content); err != nil {
-						return ContentSearchPage{}, fmt.Errorf("indexing word preview: %w", err)
-					}
+				d.snippet = wordPreview(previewFilter, content, targets, func() string {
 					var fragment string
-					err = snapshot.tx.QueryRowContext(ctx, `SELECT snippet(hybrid_word_preview, 0, '', '', '...', 32) FROM temp.hybrid_word_preview WHERE content MATCH ?`, q.snippetTerm()).Scan(&fragment)
-					if err != nil && !errors.Is(err, sql.ErrNoRows) {
-						return ContentSearchPage{}, fmt.Errorf("reading word preview: %w", err)
-					}
-					d.snippet = previewFilter.SemanticSnippet(content, fragment)
-				}
+					_ = db.getReader().QueryRowContext(ctx, `SELECT snippet(messages_fts, 0, '', '', '...', 32)
+						FROM messages_fts JOIN messages m ON m.id = messages_fts.rowid
+						WHERE m.session_id = ? AND m.ordinal = ? AND messages_fts.content MATCH ?`, d.sessionID, d.ordinal, q.snippetTerm()).Scan(&fragment)
+					return fragment
+				})
 			}
 		}
 		score := m.Score
@@ -2444,7 +2363,7 @@ func (db *DB) enrichHybridMatches(
 			Agent:              info.agent,
 			Machine:            info.machine,
 			DisplayName:        info.displayName,
-			TranscriptRevision: revision,
+			TranscriptRevision: info.transcriptRevision,
 			Location:           "message",
 			Role:               info.role,
 			Ordinal:            d.ordinal,
@@ -2547,7 +2466,8 @@ type semanticHitKey struct {
 }
 
 // semanticHitInfo is the session/message metadata enrichSemanticHits attaches
-// to a surviving hit. content is the message's full, un-truncated content.
+// to a surviving hit. content is the message's full, un-truncated content;
+// dialogueContent is its full dialogue projection for FTS-contributed hits.
 // Snippets use these bodies rather than pre-truncated searcher text, so secret
 // redaction sees the same whole-body context the substring/regex/fts paths
 // give it instead of a fragment that can split a secret at the truncation
@@ -2556,6 +2476,7 @@ type semanticHitKey struct {
 // store lineage per hit); isSidechain is the ANCHOR ordinal's message flag.
 type semanticHitInfo struct {
 	project, agent, role, timestamp, content string
+	dialogueContent                          string
 	machine                                  string
 	displayName                              *string
 	transcriptRevision                       string
@@ -2592,7 +2513,7 @@ func (db *DB) enrichSemanticHits(
 			query := "WITH hits(session_id, ordinal) AS (VALUES " +
 				strings.Join(values, ", ") + ") " +
 				"SELECT m.session_id, s.project, s.agent, s.machine, COALESCE(s.display_name, s.session_name), m.role, m.ordinal, " +
-				"COALESCE(m.timestamp, ''), m.content, " +
+				"COALESCE(m.timestamp, ''), m.content, COALESCE(m.dialogue_text, m.content), " +
 				"s.transcript_revision, " +
 				"s.relationship_type, " +
 				"COALESCE(s.parent_session_id, ''), m.is_sidechain, m.is_system " +
@@ -2609,7 +2530,7 @@ func (db *DB) enrichSemanticHits(
 				var key semanticHitKey
 				var info semanticHitInfo
 				if err := rows.Scan(&key.sessionID, &info.project, &info.agent, &info.machine, &info.displayName,
-					&info.role, &key.ordinal, &info.timestamp, &info.content,
+					&info.role, &key.ordinal, &info.timestamp, &info.content, &info.dialogueContent,
 					&info.transcriptRevision,
 					&info.relationshipType, &info.parentSessionID,
 					&info.isSidechain, &info.isSystem); err != nil {

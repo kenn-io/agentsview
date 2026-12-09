@@ -58,7 +58,8 @@ func TestContentScanStopsAtDeadline(t *testing.T) {
 				KeywordOnly: tc.keywordOnly,
 			})
 			if tc.name == "hybrid" {
-				assert.False(t, searcher.hadDeadline, "semantic search has no keyword deadline")
+				assert.False(t, searcher.hadDeadline, "semantic search ran before the keyword deadline")
+				assert.Positive(t, searcher.calls, "semantic search ran before the keyword scan")
 			}
 			require.ErrorIs(t, err, context.DeadlineExceeded)
 		})
@@ -89,7 +90,7 @@ func TestFTSSearchReturnsCallerCancellation(t *testing.T) {
 func TestHybridFTSProbeStopsAtDeadline(t *testing.T) {
 	d := testDB(t)
 	requireFTS(t, d)
-	searcher := &deadlineVectorSearcher{}
+	searcher := &fakeVectorSearcher{}
 	d.SetVectorSearcher(searcher)
 	d.rawReader().SetMaxOpenConns(1)
 	conn, err := d.rawReader().Conn(t.Context())
@@ -102,8 +103,7 @@ func TestHybridFTSProbeStopsAtDeadline(t *testing.T) {
 	defer cancel()
 	_, err = d.SearchContent(ctx, ContentSearchFilter{Mode: "hybrid", Pattern: "needle"})
 	require.ErrorIs(t, err, context.DeadlineExceeded)
-	assert.True(t, searcher.hadDeadline, "semantic search retains the caller deadline")
-	assert.Positive(t, searcher.calls, "semantic search runs alongside the FTS probe")
+	assert.Positive(t, searcher.calls, "semantic search runs before the FTS probe")
 	assert.NoError(t, ctx.Err(), "the keyword deadline expired before the caller deadline")
 }
 

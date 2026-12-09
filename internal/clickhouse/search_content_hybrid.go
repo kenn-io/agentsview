@@ -54,20 +54,15 @@ func (s *Store) searchContentHybrid(
 	kf := f
 	kf.Mode = "fts"
 	_, words, ranked := db.RouteContentWords(kf)
-	var vecLeg, kwLeg hybridLeg
-	vector := func(ctx context.Context) error {
-		if searcher != nil {
-			var err error
-			vecLeg, err = s.hybridVectorLeg(ctx, f, searcher, k)
-			return err
+	var vecLeg hybridLeg
+	var err error
+	if searcher != nil {
+		vecLeg, err = s.hybridVectorLeg(ctx, f, searcher, k)
+		if err != nil {
+			return db.ContentSearchPage{}, err
 		}
-		return nil
 	}
-	err := db.RunHybridLegs(ctx, searcher != nil, vector, func(ctx context.Context) error {
-		var err error
-		kwLeg, err = s.hybridKeywordLeg(ctx, f, searcher, words, ranked, k)
-		return err
-	})
+	kwLeg, err := s.hybridKeywordLeg(ctx, f, searcher, words, ranked, k)
 	if err != nil {
 		return db.ContentSearchPage{}, err
 	}

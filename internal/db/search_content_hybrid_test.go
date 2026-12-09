@@ -2,11 +2,8 @@ package db
 
 import (
 	"context"
-	"errors"
 	"strings"
-	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -764,72 +761,6 @@ func TestSearchContentHybridKeywordOnlyIgnoresMirrorScope(t *testing.T) {
 	}
 }
 
-type overlappingHybridSearcher struct {
-	resolved chan struct{}
-	count    atomic.Int32
-}
-
-func (s *overlappingHybridSearcher) PrepareSemanticSearch(ctx context.Context, _ string) (VectorSearchPage, int, error) {
-	return func(ctx context.Context, _ int) ([]VectorHit, bool, error) {
-		select {
-		case <-s.resolved:
-		case <-ctx.Done():
-			return nil, false, ctx.Err()
-		}
-		return []VectorHit{{SessionID: "s1", Ordinal: 0}}, true, nil
-	}, 0, nil
-}
-
-func (s *overlappingHybridSearcher) ResolveMessageUnits(_ context.Context, refs []MessageRef) ([]UnitRef, error) {
-	if s.count.Add(1) == 3 {
-		close(s.resolved)
-	}
-	return make([]UnitRef, len(refs)), nil
-}
-
-func TestSearchContentHybridOverlapsWithoutHoldingFTSSlots(t *testing.T) {
-	d := testDB(t)
-	requireFTS(t, d)
-	seedSearchSession(t, d, "s1", "project", [][2]string{{"user", "needle"}})
-	searcher := &overlappingHybridSearcher{resolved: make(chan struct{})}
-	d.SetVectorSearcher(searcher)
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-	results := make(chan error, 3)
-	for range 3 {
-		go func() {
-			_, err := d.SearchContent(ctx, ContentSearchFilter{Mode: "hybrid", Pattern: "needle"})
-			results <- err
-		}()
-	}
-	for range 3 {
-		require.NoError(t, <-results)
-	}
-}
-
-func TestRunHybridLegsSequentialStopsOnVectorError(t *testing.T) {
-	vectorErr := errors.New("vector failed")
-	keywordErr := errors.New("keyword failed")
-	called := false
-	err := RunHybridLegs(t.Context(), false, func(context.Context) error { return vectorErr }, func(context.Context) error {
-		called = true
-		return keywordErr
-	})
-	assert.ErrorIs(t, err, vectorErr)
-	assert.False(t, called)
-}
-
-func TestSearchContentHybridVectorErrorWinsOverMissingFTS(t *testing.T) {
-	d := testDB(t)
-	requireFTS(t, d)
-	_, err := d.rawWriter().ExecContext(t.Context(), "DROP TABLE messages_fts")
-	require.NoError(t, err)
-	vectorErr := errors.New("vector failed")
-	d.SetVectorSearcher(&fakeVectorSearcher{err: vectorErr})
-	_, err = d.SearchContent(t.Context(), ContentSearchFilter{Mode: "hybrid", Pattern: "needle"})
-	assert.ErrorIs(t, err, vectorErr)
-}
-
 func TestSearchContentHybridWordPreviews(t *testing.T) {
 	d := testDB(t)
 	requireFTS(t, d)
@@ -860,210 +791,6 @@ func TestSearchContentHybridWordPreviews(t *testing.T) {
 	}
 }
 
-func TestRunHybridLegsCancelsBlockedKeyword(t *testing.T) {
-	started := make(chan struct{})
-	stopped := make(chan struct{})
-	vectorErr := errors.New("vector failed")
-	err := RunHybridLegs(t.Context(), true, func(context.Context) error {
-		<-started
-		return vectorErr
-	}, func(ctx context.Context) error {
-		close(started)
-		<-ctx.Done()
-		close(stopped)
-		return ctx.Err()
-	})
-	require.ErrorIs(t, err, vectorErr)
-	select {
-	case <-stopped:
-	default:
-		t.Fatal("keyword did not stop before the search returned")
-	}
-}
-
-func TestSearchContentHybridFailureLeavesFallbackBudget(t *testing.T) {
-	d := testDB(t)
-	requireFTS(t, d)
-	seedSearchSession(t, d, "s1", "project", [][2]string{{"user", "needle"}})
-	vectorErr := errors.New("vector failed")
-	d.SetVectorSearcher(&fakeVectorSearcher{err: vectorErr})
-	ctx := WithContentScanBudget(t.Context())
-	_, err := d.SearchContent(ctx, ContentSearchFilter{Mode: "hybrid", Pattern: "needle"})
-	require.ErrorIs(t, err, vectorErr)
-	assert.True(t, ContentScanDeadline(ctx).IsZero())
-	page, err := d.SearchContent(ctx, ContentSearchFilter{Mode: "hybrid", Pattern: "needle", KeywordOnly: true})
-	require.NoError(t, err)
-	require.Len(t, page.Matches, 1)
-	assert.False(t, ContentScanDeadline(ctx).IsZero())
-}
-
-func TestSearchContentHybridSuccessSetsFollowupBudget(t *testing.T) {
-	d := testDB(t)
-	requireFTS(t, d)
-	seedSearchSession(t, d, "s1", "project", [][2]string{{"user", "needle"}})
-	d.SetVectorSearcher(&fakeVectorSearcher{})
-	ctx := WithContentScanBudget(t.Context())
-	_, err := d.SearchContent(ctx, ContentSearchFilter{Mode: "hybrid", Pattern: "needle"})
-	require.NoError(t, err)
-	assert.False(t, ContentScanDeadline(ctx).IsZero())
-}
-
-type delayedMeaningSearcher struct {
-	resolved chan time.Time
-	release  chan struct{}
-}
-
-func (s *delayedMeaningSearcher) PrepareSemanticSearch(context.Context, string) (VectorSearchPage, int, error) {
-	return func(ctx context.Context, _ int) ([]VectorHit, bool, error) {
-		select {
-		case <-s.release:
-			return nil, true, nil
-		case <-ctx.Done():
-			return nil, false, ctx.Err()
-		}
-	}, 0, nil
-}
-
-func (s *delayedMeaningSearcher) ResolveMessageUnits(ctx context.Context, _ []MessageRef) ([]UnitRef, error) {
-	deadline, _ := ctx.Deadline()
-	s.resolved <- deadline
-	<-ctx.Done()
-	return nil, ctx.Err()
-}
-
-func TestSearchContentHybridWordBudgetStartsAfterMeaning(t *testing.T) {
-	d := testDB(t)
-	requireFTS(t, d)
-	seedSearchSession(t, d, "s1", "project", [][2]string{{"user", "needle"}})
-	searcher := &delayedMeaningSearcher{resolved: make(chan time.Time, 1), release: make(chan struct{})}
-	d.SetVectorSearcher(searcher)
-	previous := contentScanTimeout
-	contentScanTimeout = -time.Second
-	t.Cleanup(func() { contentScanTimeout = previous })
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-	result := make(chan error, 1)
-	go func() {
-		_, err := d.SearchContent(ctx, ContentSearchFilter{Mode: "hybrid", Pattern: "needle"})
-		result <- err
-	}()
-	select {
-	case deadline := <-searcher.resolved:
-		callerDeadline, _ := ctx.Deadline()
-		assert.Equal(t, callerDeadline, deadline, "word search keeps the caller deadline while meaning search waits")
-	case <-ctx.Done():
-		<-result
-		t.Fatal("word search did not progress while meaning search waited")
-	}
-	close(searcher.release)
-	require.ErrorIs(t, <-result, context.DeadlineExceeded)
-}
-
-type expiredBudgetSearcher struct {
-	db       *DB
-	resolved chan struct{}
-}
-
-func (s *expiredBudgetSearcher) PrepareSemanticSearch(context.Context, string) (VectorSearchPage, int, error) {
-	return func(ctx context.Context, _ int) ([]VectorHit, bool, error) {
-		select {
-		case <-s.resolved:
-		case <-ctx.Done():
-			return nil, false, ctx.Err()
-		}
-		release, err := s.db.acquireFTSLane(ctx)
-		if err != nil {
-			return nil, false, err
-		}
-		defer release()
-		return nil, true, nil
-	}, 0, nil
-}
-
-func (s *expiredBudgetSearcher) ResolveMessageUnits(_ context.Context, refs []MessageRef) ([]UnitRef, error) {
-	units := make([]UnitRef, len(refs))
-	for i, ref := range refs {
-		units[i] = UnitRef{DocKey: "unit", SessionID: ref.SessionID, OrdinalStart: ref.Ordinal, OrdinalEnd: ref.Ordinal, Subordinate: true}
-	}
-	close(s.resolved)
-	return units, nil
-}
-
-func TestSearchContentHybridExpiredSharedBudgetWithEmptyLegs(t *testing.T) {
-	d := testDB(t)
-	requireFTS(t, d)
-	seedSearchSession(t, d, "s1", "project", [][2]string{{"user", "needle"}})
-	for range 2 {
-		release, err := d.acquireFTSLane(t.Context())
-		require.NoError(t, err)
-		t.Cleanup(release)
-	}
-	d.SetVectorSearcher(&expiredBudgetSearcher{db: d, resolved: make(chan struct{})})
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-	ctx = WithContentScanBudget(ctx)
-	SetContentScanDeadline(ctx, time.Now().Add(-time.Second))
-	_, err := d.SearchContent(ctx, ContentSearchFilter{Mode: "hybrid", Pattern: "needle", Scope: "top"})
-	require.ErrorIs(t, err, context.DeadlineExceeded)
-}
-
-type rewritingHybridSearcher struct {
-	resolved chan struct{}
-	rewrite  func(context.Context) error
-}
-
-func (s *rewritingHybridSearcher) PrepareSemanticSearch(context.Context, string) (VectorSearchPage, int, error) {
-	return func(ctx context.Context, _ int) ([]VectorHit, bool, error) {
-		select {
-		case <-s.resolved:
-		case <-ctx.Done():
-			return nil, false, ctx.Err()
-		}
-		return nil, true, s.rewrite(ctx)
-	}, 0, nil
-}
-
-func (s *rewritingHybridSearcher) ResolveMessageUnits(_ context.Context, refs []MessageRef) ([]UnitRef, error) {
-	close(s.resolved)
-	return make([]UnitRef, len(refs)), nil
-}
-
-func TestSearchContentHybridKeepsMatchedRevision(t *testing.T) {
-	for _, tc := range []struct {
-		pattern      string
-		match        string
-		matchedWords int
-	}{
-		{"needle target", "needle target", 2},
-		{`"needle target"`, "needle target", 0},
-		{"organization absentword", "organizing", 1},
-		{`"organization" OR missing`, "organizing", 0},
-	} {
-		t.Run(tc.pattern, func(t *testing.T) {
-			d := testDB(t)
-			requireFTS(t, d)
-			body := strings.Repeat("padding ", 80) + tc.match + strings.Repeat(" padding", 80)
-			seedSearchSession(t, d, "s1", "project", [][2]string{{"user", body}})
-			var revision string
-			require.NoError(t, d.getReader().QueryRowContext(t.Context(), `SELECT transcript_revision FROM sessions WHERE id = 's1'`).Scan(&revision))
-			d.SetVectorSearcher(&rewritingHybridSearcher{resolved: make(chan struct{}), rewrite: func(ctx context.Context) error {
-				return d.ReplaceSessionMessages(ctx, "s1", []Message{{SessionID: "s1", Ordinal: 0, Role: "user", Content: "replacement unrelated"}})
-			}})
-			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-			defer cancel()
-			page, err := d.SearchContent(ctx, ContentSearchFilter{Mode: "hybrid", Pattern: tc.pattern})
-			require.NoError(t, err)
-			require.Len(t, page.Matches, 1)
-			assert.Contains(t, page.Matches[0].Snippet, tc.match)
-			assert.Equal(t, revision, page.Matches[0].TranscriptRevision)
-			var currentRevision string
-			require.NoError(t, d.getReader().QueryRowContext(t.Context(), `SELECT transcript_revision FROM sessions WHERE id = 's1'`).Scan(&currentRevision))
-			assert.NotEqual(t, revision, currentRevision)
-			assert.Equal(t, tc.matchedWords, page.Matches[0].MatchedWords)
-		})
-	}
-}
-
 func TestHybridWordHitsDefersStemmedPreview(t *testing.T) {
 	d := testDB(t)
 	requireFTS(t, d)
@@ -1075,4 +802,26 @@ func TestHybridWordHitsDefersStemmedPreview(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, hits, 1)
 	assert.Empty(t, hits[0].snippet)
+}
+
+type replacingHybridSearcher struct {
+	fakeVectorSearcher
+	db *DB
+}
+
+func (s *replacingHybridSearcher) PrepareSemanticSearch(context.Context, string) (VectorSearchPage, int, error) {
+	return func(ctx context.Context, _ int) ([]VectorHit, bool, error) {
+		err := s.db.ReplaceSessionMessages(ctx, "s1", []Message{{SessionID: "s1", Ordinal: 0, Role: "user", Content: "replacement unrelated"}})
+		return nil, true, err
+	}, 0, nil
+}
+
+func TestSearchContentHybridReadsWordsAfterMeaning(t *testing.T) {
+	d := testDB(t)
+	requireFTS(t, d)
+	seedSearchSession(t, d, "s1", "project", [][2]string{{"user", "needle target"}})
+	d.SetVectorSearcher(&replacingHybridSearcher{db: d})
+	page, err := d.SearchContent(t.Context(), ContentSearchFilter{Mode: "hybrid", Pattern: "needle target"})
+	require.NoError(t, err)
+	assert.Empty(t, page.Matches)
 }

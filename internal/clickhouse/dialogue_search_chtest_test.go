@@ -244,31 +244,3 @@ func TestClickHouseHybridLongKeywordPreview(t *testing.T) {
 	require.Len(t, page.Matches, 1)
 	assert.Equal(t, body[len(prefix)-120:len(prefix)+len("needle")+120], page.Matches[0].Snippet)
 }
-
-func TestClickHouseHybridKeepsMatchedBody(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	store, syncer, local := newPushedStore(t)
-	messages, err := local.GetAllMessages(ctx, fixtureAlphaID)
-	require.NoError(t, err)
-	body := strings.Repeat("padding ", 80) + "needle target" + strings.Repeat(" padding", 80)
-	messages[0].Content = body
-	messages[0].DialogueText = new(body)
-	require.NoError(t, local.ReplaceSessionMessages(ctx, fixtureAlphaID, messages))
-	_, err = syncer.Push(ctx, false, nil)
-	require.NoError(t, err)
-	f := db.ContentSearchFilter{Pattern: "needle target", Mode: "hybrid", Limit: 10, IncludeOneShot: true}
-	kf := f
-	kf.Mode = "fts"
-	_, words, ranked := db.RouteContentWords(kf)
-	leg, err := store.hybridKeywordLeg(ctx, f, nil, words, ranked, 10)
-	require.NoError(t, err)
-	require.Len(t, leg.ranked, 1)
-	_, err = store.DB().ExecContext(ctx, `ALTER TABLE messages UPDATE content = 'replacement unrelated', dialogue_text = NULL WHERE session_id = ? AND ordinal = 0 SETTINGS mutations_sync=2`, fixtureAlphaID)
-	require.NoError(t, err)
-	page, err := store.enrichHybridMatches(ctx, f, words, ranked, db.RRFMerge([][]db.RankedUnit{leg.ranked}, 10), nil, leg.display)
-	require.NoError(t, err)
-	require.Len(t, page.Matches, 1)
-	assert.Contains(t, page.Matches[0].Snippet, "needle target")
-	assert.Equal(t, 2, page.Matches[0].MatchedWords)
-}
