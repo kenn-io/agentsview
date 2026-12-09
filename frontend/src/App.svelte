@@ -52,6 +52,7 @@
   import { m } from "./lib/i18n/index.js";
   import { documentTitle } from "./lib/utils/documentTitle.js";
   import { setAuthToken, getAuthToken, setServerUrl } from "./lib/api/runtime.js";
+  import { persistDesktopRemoteSelection, setRemoteSelection } from "./lib/api/desktopRemote.js";
   import { setupVisibilityHealthCheck } from "./lib/utils/health.js";
   import { LIVE_SESSION_API_VERSION } from "./lib/api/remoteVersion.js";
   import { reportTelemetry, setupTelemetryReporting } from "./lib/utils/telemetry.js";
@@ -78,6 +79,7 @@
     const token = globalAuthToken.trim();
     if (!token) return;
     setAuthToken(token);
+    persistDesktopRemoteSelection(getServerUrl(), token);
     // Full reload ensures all stores (settings, sessions, starred,
     // sync, pins, etc.) reinitialize with the new credentials.
     window.location.reload();
@@ -846,8 +848,7 @@
       <button
         class="auth-card-disconnect"
         onclick={() => {
-          setAuthToken("");
-          setServerUrl("");
+          setRemoteSelection("", "", setServerUrl, setAuthToken);
           settings.needsAuth = false;
           settings.load();
         }}

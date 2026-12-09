@@ -14,6 +14,10 @@
   import { ui } from "../../stores/ui.svelte.js";
   import { router } from "../../stores/router.svelte.js";
   import { setAuthToken, getAuthToken, setServerUrl, isRemoteConnection } from "../../api/runtime.js";
+  import {
+    persistDesktopRemoteSelection,
+    setRemoteSelection,
+  } from "../../api/desktopRemote.js";
   import { m } from "../../i18n/index.js";
   import AppearanceSettings from "./AppearanceSettings.svelte";
   import AgentDirSettings from "./AgentDirSettings.svelte";
@@ -107,6 +111,7 @@
     const token = authTokenInput.trim();
     if (!token) return;
     setAuthToken(token);
+    persistDesktopRemoteSelection(getServerUrl(), token);
     window.location.reload();
   }
 </script>
@@ -129,8 +134,7 @@
             <button
               class="auth-disconnect"
               onclick={() => {
-                setAuthToken("");
-                setServerUrl("");
+                setRemoteSelection("", "", setServerUrl, setAuthToken);
                 window.location.reload();
               }}
             >
@@ -166,8 +170,7 @@
           <button
             class="auth-disconnect"
             onclick={() => {
-              setAuthToken("");
-              setServerUrl("");
+              setRemoteSelection("", "", setServerUrl, setAuthToken);
               settings.needsAuth = false;
               settings.load();
             }}

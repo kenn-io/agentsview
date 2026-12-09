@@ -93,6 +93,46 @@ const STATUS_PROBE_TIMEOUT: Duration = Duration::from_millis(1250);
 const STATUS_PROBE_FAILURE_NOTICE_AFTER: u32 = 10;
 const STATUS_PROBE_FAILURE_FAIL_AFTER: u32 = 30;
 const LOGIN_SHELL_ENV_TIMEOUT: Duration = Duration::from_secs(3);
+const REMOTE_SETTINGS_FILE_NAME: &str = "remote-settings.json";
+// At document start, localStorage does not exist yet. This script selects the
+// desktop copy first for the page's own origin; an empty desktop copy
+// preserves the current page's value and asks Rust to migrate it once.
+const REMOTE_SELECTION_RESTORE_SCRIPT: &str = r#"
+(() => {
+  try {
+    const selection = window.__AGENTSVIEW_REMOTE_SELECTION__;
+    if (!selection) return;
+    const urlKey = "agentsview-server-url";
+    const tokenKey = (url) => "agentsview-auth-token::" + url;
+    const current = localStorage.getItem(urlKey) || "";
+    if (!selection.serverUrl && current) {
+      window.__AGENTSVIEW_REMOTE_SELECTION_TO_PERSIST__ = {
+        serverUrl: current,
+        token: localStorage.getItem(tokenKey(current)) || "",
+      };
+      return;
+    }
+    if (!selection.serverUrl) return;
+    localStorage.setItem(urlKey, selection.serverUrl);
+    const key = tokenKey(selection.serverUrl);
+    if (selection.token) localStorage.setItem(key, selection.token);
+    else localStorage.removeItem(key);
+  } catch (_) {}
+})();
+"#;
+
+const REMOTE_SELECTION_PERSIST_SCRIPT: &str = r#"
+(() => {
+  const selection = window.__AGENTSVIEW_REMOTE_SELECTION_TO_PERSIST__;
+  if (!selection) return;
+  delete window.__AGENTSVIEW_REMOTE_SELECTION_TO_PERSIST__;
+  if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
+    void window.__TAURI_INTERNALS__.invoke("persist_remote_selection", {
+      selection,
+    });
+  }
+})();
+"#;
 
 static LOGIN_SHELL_ENV: OnceLock<Vec<(OsString, OsString)>> = OnceLock::new();
 // Stopping the detached daemon before an update install must outlast
@@ -200,6 +240,13 @@ struct SidecarProcess {
 
 struct DeepLinkState {
     dispatch: Mutex<DeepLinkDispatch>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RemoteSelection {
+    server_url: String,
+    token: String,
 }
 
 // Routes stay Deferred until the next backend redirect so a deep
@@ -387,7 +434,8 @@ pub fn run() {
             claude_auth_connect,
             claude_auth_fetch,
             claude_auth_close,
-            claude_auth_fetch_result
+            claude_auth_fetch_result,
+            persist_remote_selection
         ]);
 
     #[cfg(target_os = "macos")]
@@ -643,6 +691,84 @@ fn take_pending_deep_link_route(handle: &AppHandle) -> Option<String> {
         return None;
     };
     dispatch.take_pending()
+}
+
+#[cfg(test)]
+mod remote_selection_tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn restore_script_embeds_selection_as_json_and_writes_both_origin_keys() {
+        let selection = RemoteSelection {
+            server_url: "https://remote.example.test/archive".to_string(),
+            token: "quoted token \"with quotes\"".to_string(),
+        };
+        let script = remote_selection_initialization_script(Some(&selection));
+
+        assert!(script.contains(r#""serverUrl":"https://remote.example.test/archive""#));
+        assert!(script.contains(r#""token":"quoted token \"with quotes\"""#));
+        assert!(script.contains("if (typeof localStorage === 'undefined')"));
+        assert!(script.contains("localStorage.setItem(urlKey, selection.serverUrl)"));
+        assert!(script.contains("localStorage.setItem(key, selection.token)"));
+    }
+
+    #[test]
+    fn empty_desktop_selection_preserves_current_origin_for_one_time_migration() {
+        let script = remote_selection_initialization_script(None);
+
+        assert!(script.contains("value: null"));
+        assert!(script.contains("window.__AGENTSVIEW_REMOTE_SELECTION_TO_PERSIST__ ="));
+        assert!(script.contains("localStorage.getItem(tokenKey(current)) || \"\""));
+    }
+
+    #[test]
+    fn remote_selection_round_trips_through_a_private_atomic_file() {
+        let config = tempfile::tempdir().expect("config dir");
+        let selection = RemoteSelection {
+            server_url: "https://remote.example.test".to_string(),
+            token: "desktop-token".to_string(),
+        };
+
+        save_remote_selection(config.path(), &selection).expect("save selection");
+        assert_eq!(load_remote_selection(Some(config.path())), Some(selection));
+        assert_eq!(
+            fs::metadata(config.path())
+                .expect("directory metadata")
+                .permissions()
+                .mode()
+                & 0o777,
+            0o700
+        );
+        let path = remote_settings_path(Some(config.path())).expect("settings path");
+        assert_eq!(
+            fs::metadata(path).expect("metadata").permissions().mode() & 0o777,
+            0o600
+        );
+
+        remove_remote_selection(config.path()).expect("remove selection");
+        assert_eq!(load_remote_selection(Some(config.path())), None);
+    }
+
+    #[test]
+    fn replacing_and_invalidating_a_selection_updates_the_same_desktop_file() {
+        let config = tempfile::tempdir().expect("config dir");
+        let old = RemoteSelection {
+            server_url: "https://old.example.test".to_string(),
+            token: "old-token".to_string(),
+        };
+        let current = RemoteSelection {
+            server_url: "https://current.example.test".to_string(),
+            token: "current-token".to_string(),
+        };
+        save_remote_selection(config.path(), &old).expect("save old selection");
+        save_remote_selection(config.path(), &current).expect("save current selection");
+
+        assert_eq!(load_remote_selection(Some(config.path())), Some(current));
+        let path = remote_settings_path(Some(config.path())).expect("settings path");
+        fs::write(&path, "not json").expect("corrupt selection");
+        assert_eq!(load_remote_selection(Some(config.path())), None);
+    }
 }
 
 fn finish_deep_link_redirect(handle: &AppHandle) -> Option<String> {
@@ -1062,7 +1188,19 @@ fn combined_preflight_output(stdout: &str, stderr: &str) -> Option<String> {
 }
 
 fn init_navigation_guard_plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
+    navigation_guard_plugin(load_remote_selection)
+}
+
+fn navigation_guard_plugin<R, F>(load_selection: F) -> tauri::plugin::TauriPlugin<R>
+where
+    R: tauri::Runtime,
+    F: Fn(Option<&Path>) -> Option<RemoteSelection> + Send + Sync + 'static,
+{
+    let load_selection = Arc::new(load_selection);
     PluginBuilder::new("navigation-guard")
+        .on_page_load(move |webview, payload| {
+            handle_remote_selection_page_load(load_selection.clone(), webview, payload);
+        })
         .on_navigation(|webview, url| {
             if webview.label() == CLAUDE_AUTH_WINDOW_LABEL {
                 return url.scheme() == "https";
@@ -1091,6 +1229,97 @@ fn init_navigation_guard_plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlug
             false
         })
         .build()
+}
+
+fn handle_remote_selection_page_load<R, F>(
+    load_selection: Arc<F>,
+    webview: &tauri::Webview<R>,
+    payload: &tauri::webview::PageLoadPayload<'_>,
+) where
+    R: tauri::Runtime,
+    F: Fn(Option<&Path>) -> Option<RemoteSelection> + ?Sized,
+{
+    if webview.label() == CLAUDE_AUTH_WINDOW_LABEL
+        || !matches!(payload.url().scheme(), "http" | "https" | "tauri")
+    {
+        return;
+    }
+    let script = match payload.event() {
+        tauri::webview::PageLoadEvent::Started => {
+            let selection =
+                load_selection(webview.app_handle().path().app_config_dir().ok().as_deref());
+            remote_selection_initialization_script(selection.as_ref())
+        }
+        tauri::webview::PageLoadEvent::Finished => REMOTE_SELECTION_PERSIST_SCRIPT.to_string(),
+    };
+    if let Err(err) = webview.eval(script) {
+        eprintln!("[agentsview] failed to update the desktop remote selection: {err}");
+    }
+}
+
+fn remote_selection_initialization_script(selection: Option<&RemoteSelection>) -> String {
+    let selection_json = selection
+        .map(remote_selection_json)
+        .unwrap_or_else(|| "null".to_string());
+    let setter = format!(
+        "Object.defineProperty(window, '__AGENTSVIEW_REMOTE_SELECTION__', {{ value: {selection_json}, configurable: true }});"
+    );
+    let restore = format!("{setter}\n{REMOTE_SELECTION_RESTORE_SCRIPT}");
+    format!("if (typeof localStorage === 'undefined') {{\n{setter}\n}} else {{\n{restore}\n}}")
+}
+
+fn remote_selection_json(selection: &RemoteSelection) -> String {
+    serde_json::to_string(selection).unwrap_or_else(|_| "null".to_string())
+}
+
+fn remote_settings_path(config_dir: Option<&Path>) -> Option<PathBuf> {
+    config_dir.map(|dir| dir.join(REMOTE_SETTINGS_FILE_NAME))
+}
+
+fn load_remote_selection(config_dir: Option<&Path>) -> Option<RemoteSelection> {
+    let path = remote_settings_path(config_dir)?;
+    let content = fs::read_to_string(path).ok()?;
+    let selection: RemoteSelection = serde_json::from_str(&content).ok()?;
+    (!selection.server_url.trim().is_empty()).then_some(selection)
+}
+
+fn save_remote_selection(config_dir: &Path, selection: &RemoteSelection) -> io::Result<()> {
+    if selection.server_url.trim().is_empty() {
+        return remove_remote_selection(config_dir);
+    }
+    fs::create_dir_all(config_dir)?;
+    set_private_directory_permissions(config_dir)?;
+    let content = serde_json::to_vec(selection).map_err(io::Error::other)?;
+    let mut temp = tempfile::NamedTempFile::new_in(config_dir)?;
+    temp.as_file_mut().write_all(&content)?;
+    temp.as_file_mut().sync_all()?;
+    set_private_file_permissions(temp.as_file())?;
+    temp.persist(remote_settings_path(Some(config_dir)).expect("remote settings path"))
+        .map_err(|err| err.error)?;
+    Ok(())
+}
+
+fn remove_remote_selection(config_dir: &Path) -> io::Result<()> {
+    if let Some(path) = remote_settings_path(Some(config_dir)) {
+        match fs::remove_file(path) {
+            Ok(()) => {}
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+            Err(err) => return Err(err),
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn persist_remote_selection(
+    handle: AppHandle,
+    selection: RemoteSelection,
+) -> Result<(), String> {
+    let config_dir = handle
+        .path()
+        .app_config_dir()
+        .map_err(|err| err.to_string())?;
+    save_remote_selection(&config_dir, &selection).map_err(|err| err.to_string())
 }
 
 fn is_allowed_navigation_url(url: &Url, backend_port: Option<u16>) -> bool {
@@ -3617,6 +3846,17 @@ fn tighten_desktop_log_file_permissions(file: &fs::File) -> io::Result<()> {
 #[cfg(not(unix))]
 fn tighten_desktop_log_file_permissions(_file: &fs::File) -> io::Result<()> {
     Ok(())
+}
+
+/// The remote settings file holds a bearer token on every platform. Unix uses
+/// the same owner-only mode as desktop logs; Windows' current user profile
+/// ACL is the platform equivalent for a file created there.
+fn set_private_file_permissions(file: &fs::File) -> io::Result<()> {
+    tighten_desktop_log_file_permissions(file)
+}
+
+fn set_private_directory_permissions(path: &Path) -> io::Result<()> {
+    tighten_desktop_log_dir_permissions(path)
 }
 
 fn write_labeled_log_record(file: &mut fs::File, label: &str, record: &str) -> io::Result<()> {

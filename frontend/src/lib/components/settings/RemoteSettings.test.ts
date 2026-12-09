@@ -80,6 +80,35 @@ describe("RemoteSettings", () => {
     expect(queryByRole("status")).toBeNull();
   });
 
+  it("persists the desktop selection when connecting to a remote", async () => {
+    const originalLocation = window.location;
+    const invoke = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("__TAURI_INTERNALS__", { invoke });
+    const reload = vi.fn();
+    vi.useFakeTimers();
+    try {
+      Object.defineProperty(window, "location", { value: { reload }, writable: true });
+      const view = render(RemoteSettings);
+
+      await fireEvent.input(view.getByLabelText("Server URL"), {
+        target: { value: "https://remote.example.test" },
+      });
+      await fireEvent.input(view.getByLabelText("Auth token"), {
+        target: { value: "remote-token" },
+      });
+      await fireEvent.click(view.getByRole("button", { name: "Connect" }));
+      await vi.runAllTimersAsync();
+
+      expect(invoke).toHaveBeenCalledWith("persist_remote_selection", {
+        selection: { serverUrl: "https://remote.example.test", token: "remote-token" },
+      });
+      expect(reload).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+      Object.defineProperty(window, "location", { value: originalLocation, writable: true });
+    }
+  });
+
   it("shows the requested authentication state while saving", async () => {
     let releaseSave!: () => void;
     const saveSpy = vi.spyOn(settings, "save").mockImplementation(async (patch) => {

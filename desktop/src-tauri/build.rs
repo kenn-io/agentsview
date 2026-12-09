@@ -11,6 +11,7 @@ fn main() {
             "claude_auth_fetch",
             "claude_auth_close",
             "claude_auth_fetch_result",
+            "persist_remote_selection",
         ]),
     ))
     .expect("desktop build failed")

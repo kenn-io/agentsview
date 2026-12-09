@@ -11,6 +11,7 @@
     setAuthToken,
     isRemoteConnection,
   } from "../../api/runtime.js";
+  import { setRemoteSelection } from "../../api/desktopRemote.js";
   import { MetadataService } from "../../api/generated/index.js";
   import { LIVE_SESSION_API_VERSION, supportsLiveSessionUpdates } from "../../api/remoteVersion.js";
   import { LatestRead } from "../../utils/latest-read.js";
@@ -76,8 +77,7 @@
   function handleConnect() {
     if (!serverUrl.trim()) return;
     const url = serverUrl.replace(/\/+$/, "");
-    setServerUrl(url);
-    setAuthToken(tokenInput.trim());
+    setRemoteSelection(url, tokenInput.trim(), setServerUrl, setAuthToken);
     saveMsg = m.settings_remote_connected_reloading();
     setTimeout(() => window.location.reload(), 500);
   }
@@ -85,8 +85,7 @@
   function handleDisconnect() {
     // Clear the remote token before clearing the URL, so the
     // scoped key resolves to the remote server's token.
-    setAuthToken("");
-    setServerUrl("");
+    setRemoteSelection("", "", setServerUrl, setAuthToken);
     saveMsg = m.settings_remote_disconnected_reloading();
     setTimeout(() => window.location.reload(), 500);
   }
