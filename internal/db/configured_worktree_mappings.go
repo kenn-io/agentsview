@@ -2,18 +2,12 @@ package db
 
 import (
 	"context"
-	"crypto/sha256"
-	"database/sql"
-	"encoding/hex"
-	"encoding/json/v2"
 	"fmt"
 	"slices"
 	"strings"
 
 	"go.kenn.io/agentsview/internal/worktree"
 )
-
-const configuredWorktreeMappingsDigestKey = "configured_worktree_mappings_digest"
 
 // configuredWorktreeMappings is an immutable, in-memory view. It is not
 // stored in SQLite or exposed through rule CRUD or publication.
@@ -36,79 +30,21 @@ func WithConfiguredWorktreeMappings(rules []worktree.Rule) OpenOption {
 func (db *DB) BindConfiguredWorktreeMappings(ctx context.Context, rules []worktree.Rule) error {
 	if len(rules) == 0 {
 		db.SetConfiguredWorktreeMappings("", nil)
-		if db.readOnly {
-			return nil
-		}
-		machine, err := db.GetSyncState(ctx, artifactLocalInstallationStateKey)
-		if err != nil {
-			return fmt.Errorf("reading local installation for worktree mappings: %w", err)
-		}
-		return db.reconcileConfiguredWorktreeMappingsChange(ctx, machine)
+		return nil
 	}
 	machine, err := db.GetSyncState(ctx, artifactLocalInstallationStateKey)
 	if err != nil {
 		return fmt.Errorf("reading local installation for worktree mappings: %w", err)
 	}
 	db.SetConfiguredWorktreeMappings(machine, rules)
-	if db.readOnly {
-		return nil
-	}
-	return db.reconcileConfiguredWorktreeMappingsChange(ctx, machine)
-}
-
-func (db *DB) reconcileConfiguredWorktreeMappingsChange(ctx context.Context, machine string) error {
-	machine = strings.TrimSpace(machine)
-	if machine == "" {
-		return nil
-	}
-	nextDigest, err := configuredWorktreeMappingsDigest(machine, db.installedWorktreeMappings())
-	if err != nil {
-		return fmt.Errorf("computing configured worktree mappings digest: %w", err)
-	}
-	prevDigest, err := db.GetSyncState(ctx, configuredWorktreeMappingsDigestKey)
-	if err != nil {
-		return fmt.Errorf("reading configured worktree mappings digest: %w", err)
-	}
-	if prevDigest == nextDigest {
-		return nil
-	}
-	if err := db.Update(ctx, func(tx *sql.Tx) error {
-		if err := db.reconcileInheritedWorktreeIdentitiesForMachineTx(ctx, tx, machine); err != nil {
-			return err
-		}
-		if err := db.republishMappedProjectSessionsTx(ctx, tx, machine, nil, false); err != nil {
-			return err
-		}
-		_, err := tx.ExecContext(ctx, setSyncStateQuery, configuredWorktreeMappingsDigestKey, nextDigest)
-		return err
-	}); err != nil {
-		return fmt.Errorf("reconciling inherited worktree identities for configured worktree mappings: %w", err)
-	}
 	return nil
-}
-
-func configuredWorktreeMappingsDigest(machine string, configured *configuredWorktreeMappings) (string, error) {
-	payload := struct {
-		Machine string                   `json:"machine"`
-		Rules   []WorktreeProjectMapping `json:"rules"`
-	}{
-		Machine: machine,
-	}
-	if configured != nil {
-		payload.Rules = configured.rules
-	}
-	data, err := json.Marshal(payload)
-	if err != nil {
-		return "", err
-	}
-	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:]), nil
 }
 
 // SetConfiguredWorktreeMappings binds validated config rules to machine. An
 // empty machine leaves them unbound.
 func (db *DB) SetConfiguredWorktreeMappings(machine string, rules []worktree.Rule) {
 	db.configuredWorktrees.Store(newConfiguredWorktreeMappings(machine, rules))
+	db.bumpWorktreeMappingVersion()
 }
 
 // ConfiguredWorktreeMappingsBound reports whether config rules are bound to a
@@ -137,6 +73,17 @@ func newConfiguredWorktreeMappings(machine string, rules []worktree.Rule) *confi
 // rules as the original archive, without copying those rules from disk.
 func (db *DB) UseConfiguredWorktreeMappingsFrom(source *DB) {
 	db.configuredWorktrees.Store(source.configuredWorktrees.Load())
+	db.bumpWorktreeMappingVersion()
+}
+
+// WorktreeMappingVersion returns a monotonic counter that increments whenever
+// stored or configured worktree mappings change on this DB handle.
+func (db *DB) WorktreeMappingVersion() uint64 {
+	return db.worktreeMappingVersion.Load()
+}
+
+func (db *DB) bumpWorktreeMappingVersion() {
+	db.worktreeMappingVersion.Add(1)
 }
 
 // installedWorktreeMappings returns the config rules bound to this

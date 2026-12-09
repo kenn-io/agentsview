@@ -7,14 +7,12 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 )
 
 const archiveMachineKeysSQL = `SELECT machine FROM sessions
 	UNION SELECT machine FROM worktree_project_mappings
 	UNION SELECT machine FROM project_identity_observations
 	UNION SELECT machine FROM session_project_identity_snapshots
-	UNION SELECT machine FROM project_identity_checkouts
 	UNION SELECT machine FROM local_session_source_baselines`
 
 type MachineIdentityCandidate struct {
@@ -135,15 +133,6 @@ func (db *DB) adoptMachineIdentity(
 				return err
 			}
 		}
-		if err := db.reconcileInheritedWorktreeIdentitiesForMachineTx(ctx, tx, identity); err != nil {
-			return err
-		}
-		// Ownership adoption runs before Open binds configured worktree rules,
-		// so clear the applied rules digest to force the subsequent bind step
-		// to reconcile inherited identities with those rules.
-		if _, err := tx.ExecContext(ctx, deleteSyncStateQuery, configuredWorktreeMappingsDigestKey); err != nil {
-			return err
-		}
 		// Old hostnames remain filter redirects, not future export authority.
 		if _, err := tx.ExecContext(ctx, `DELETE FROM pg_sync_state WHERE key = 'artifact_local_machine_name'`); err != nil {
 			return err
@@ -189,29 +178,20 @@ func adoptMachineRowsTx(ctx context.Context, tx *sql.Tx, machine, identity strin
 		WHERE machine = ? AND path_prefix IN (SELECT path_prefix FROM worktree_project_mappings WHERE machine = ?)`, machine, identity); err != nil {
 		return err
 	}
-	// Aggregates retain directly observed evidence over inherited evidence,
-	// and compare timestamps only between observations with the same
-	// provenance. Observations are UTC RFC3339Nano; remove Z before sorting
-	// so whole seconds sort before fractional timestamps without losing precision.
+	// Aggregates retain the newest observation of a root. Individual session
+	// snapshots remain intact, including when two former names shared a root.
+	// Observations are UTC RFC3339Nano. Remove Z before sorting so a whole
+	// second sorts before its fractional timestamps without losing precision.
 	for _, pair := range [][2]string{{machine, identity}, {identity, machine}} {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM project_identity_observations AS old
 			WHERE old.machine = ? AND EXISTS (
 				SELECT 1 FROM project_identity_observations target
 				WHERE target.machine = ? AND target.project = old.project
 					AND target.root_path = old.root_path AND target.git_remote = old.git_remote
-					AND (
-						target.remote_inherited < old.remote_inherited
-						OR (
-							target.remote_inherited = old.remote_inherited
-							AND rtrim(target.observed_at, 'Z') >= rtrim(old.observed_at, 'Z')
-						)
-					)
+					AND rtrim(target.observed_at, 'Z') >= rtrim(old.observed_at, 'Z')
 			)`, pair[0], pair[1]); err != nil {
 			return err
 		}
-	}
-	if err := adoptProjectIdentityCheckoutsTx(ctx, tx, machine, identity); err != nil {
-		return err
 	}
 	for _, table := range []string{
 		"worktree_project_mappings", "project_identity_observations",
@@ -239,84 +219,4 @@ func adoptMachineRowsTx(ctx context.Context, tx *sql.Tx, machine, identity strin
 	_, err = tx.ExecContext(ctx, `INSERT INTO pg_sync_state(key, value) VALUES (?, ?)
 		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, MachineAliasKeyPrefix+machine, identity)
 	return err
-}
-
-func adoptProjectIdentityCheckoutsTx(ctx context.Context, tx *sql.Tx, machine, identity string) error {
-	type checkoutRow struct {
-		checkoutPath     string
-		gitRemote        string
-		normalizedRemote string
-		remoteResolution string
-		observedAtStr    string
-		observedAt       time.Time
-		hasTime          bool
-	}
-	rows, err := tx.QueryContext(ctx, `
-		SELECT checkout_path, git_remote, normalized_remote,
-			remote_resolution, observed_at
-		FROM project_identity_checkouts
-		WHERE machine = ?`, machine)
-	if err != nil {
-		return fmt.Errorf("reading project identity checkouts to adopt: %w", err)
-	}
-	defer rows.Close()
-	var oldRows []checkoutRow
-	for rows.Next() {
-		var r checkoutRow
-		if err := rows.Scan(
-			&r.checkoutPath, &r.gitRemote, &r.normalizedRemote,
-			&r.remoteResolution, &r.observedAtStr,
-		); err != nil {
-			return fmt.Errorf("scanning project identity checkout to adopt: %w", err)
-		}
-		if t, parseErr := time.Parse(time.RFC3339Nano, r.observedAtStr); parseErr == nil {
-			r.observedAt = t
-			r.hasTime = true
-		}
-		oldRows = append(oldRows, r)
-	}
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("iterating project identity checkouts to adopt: %w", err)
-	}
-	if err := rows.Close(); err != nil {
-		return fmt.Errorf("closing project identity checkouts to adopt: %w", err)
-	}
-	for _, r := range oldRows {
-		var existingObsStr string
-		err := tx.QueryRowContext(ctx, `
-			SELECT observed_at
-			FROM project_identity_checkouts
-			WHERE machine = ? AND checkout_path = ?`,
-			identity, r.checkoutPath,
-		).Scan(&existingObsStr)
-		if err == nil {
-			existingTime, parseErr := time.Parse(time.RFC3339Nano, existingObsStr)
-			if parseErr == nil && (!r.hasTime || !r.observedAt.After(existingTime)) {
-				continue
-			}
-		} else if !errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("checking target project identity checkout: %w", err)
-		}
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO project_identity_checkouts (
-				machine, checkout_path, git_remote, normalized_remote,
-				remote_resolution, observed_at
-			) VALUES (?, ?, ?, ?, ?, ?)
-			ON CONFLICT(machine, checkout_path) DO UPDATE SET
-				git_remote = excluded.git_remote,
-				normalized_remote = excluded.normalized_remote,
-				remote_resolution = excluded.remote_resolution,
-				observed_at = excluded.observed_at`,
-			identity, r.checkoutPath, r.gitRemote,
-			r.normalizedRemote, r.remoteResolution, r.observedAtStr,
-		); err != nil {
-			return fmt.Errorf("merging adopted project identity checkout: %w", err)
-		}
-	}
-	if _, err := tx.ExecContext(ctx,
-		`DELETE FROM project_identity_checkouts WHERE machine = ?`, machine,
-	); err != nil {
-		return fmt.Errorf("removing adopted project identity checkouts: %w", err)
-	}
-	return nil
 }

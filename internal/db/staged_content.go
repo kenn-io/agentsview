@@ -806,7 +806,7 @@ func (db *DB) publishStagedSessionMetadataTx(ctx context.Context, tx *sql.Tx, se
 		return nil, err
 	}
 	queries := contextTransaction{ctx: ctx, tx: tx}
-	liveIdentityObs, err := db.writeSessionBatchMetadataTx(ctx, tx, queries, *write, result, nil, nil)
+	liveIdentityObs, err := db.writeSessionBatchMetadataTx(ctx, tx, queries, *write, result, nil)
 	if err != nil {
 		return nil, err
 	}

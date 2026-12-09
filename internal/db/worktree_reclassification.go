@@ -193,13 +193,8 @@ func (db *DB) ApplyWorktreeReclassification(
 			}
 		}
 	}
-	if err := db.reconcileInheritedWorktreeIdentitiesForMachineTx(
-		ctx, tx, normalized.Machine,
-	); err != nil {
-		return WorktreeProjectMapping{}, WorktreeReclassificationPreview{}, err
-	}
 	if err := db.republishMappedProjectSessionsTx(
-		ctx, tx, normalized.Machine, beforeMappings, true,
+		ctx, tx, normalized.Machine, beforeMappings,
 	); err != nil {
 		return WorktreeProjectMapping{}, WorktreeReclassificationPreview{}, err
 	}
@@ -214,6 +209,7 @@ func (db *DB) ApplyWorktreeReclassification(
 			"committing worktree reclassification apply: %w", err,
 		)
 	}
+	db.bumpWorktreeMappingVersion()
 
 	preview := worktreeReclassificationPreviewFromEvaluation(
 		acceptedToken,

@@ -215,10 +215,7 @@ func (db *DB) CreateWorktreeProjectMapping(
 	}
 	normalized.ID, _ = res.LastInsertId()
 	if enabled != 0 {
-		if err := db.reconcileInheritedWorktreeIdentitiesForMachineTx(ctx, tx, normalized.Machine); err != nil {
-			return WorktreeProjectMapping{}, err
-		}
-		if err := db.republishMappedProjectSessionsTx(ctx, tx, normalized.Machine, beforeMappings, true); err != nil {
+		if err := db.republishMappedProjectSessionsTx(ctx, tx, normalized.Machine, beforeMappings); err != nil {
 			return WorktreeProjectMapping{}, err
 		}
 	}
@@ -229,6 +226,7 @@ func (db *DB) CreateWorktreeProjectMapping(
 	if err := tx.Commit(); err != nil {
 		return WorktreeProjectMapping{}, fmt.Errorf("committing worktree mapping create: %w", err)
 	}
+	db.bumpWorktreeMappingVersion()
 	return created, nil
 }
 
@@ -293,10 +291,7 @@ func (db *DB) UpdateWorktreeProjectMapping(
 	if changed == 0 {
 		return WorktreeProjectMapping{}, sql.ErrNoRows
 	}
-	if err := db.reconcileInheritedWorktreeIdentitiesForMachineTx(ctx, tx, normalized.Machine); err != nil {
-		return WorktreeProjectMapping{}, err
-	}
-	if err := db.republishMappedProjectSessionsTx(ctx, tx, normalized.Machine, beforeMappings, true); err != nil {
+	if err := db.republishMappedProjectSessionsTx(ctx, tx, normalized.Machine, beforeMappings); err != nil {
 		return WorktreeProjectMapping{}, err
 	}
 	updated, err := getWorktreeProjectMappingTx(ctx, tx, normalized.Machine, id)
@@ -306,6 +301,7 @@ func (db *DB) UpdateWorktreeProjectMapping(
 	if err := tx.Commit(); err != nil {
 		return WorktreeProjectMapping{}, fmt.Errorf("committing worktree mapping update: %w", err)
 	}
+	db.bumpWorktreeMappingVersion()
 	return updated, nil
 }
 
@@ -341,15 +337,13 @@ func (db *DB) DeleteWorktreeProjectMapping(
 	if changed == 0 {
 		return sql.ErrNoRows
 	}
-	if err := db.reconcileInheritedWorktreeIdentitiesForMachineTx(ctx, tx, trimmedMachine); err != nil {
-		return err
-	}
-	if err := db.republishMappedProjectSessionsTx(ctx, tx, trimmedMachine, beforeMappings, true); err != nil {
+	if err := db.republishMappedProjectSessionsTx(ctx, tx, trimmedMachine, beforeMappings); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("committing worktree mapping delete: %w", err)
 	}
+	db.bumpWorktreeMappingVersion()
 	return nil
 }
 
@@ -389,26 +383,21 @@ func publishConversationSessionChangesTx(
 }
 
 // republishMappedProjectSessionsTx records conversation_session_changes entries
-// for sessions whose resolveMappedSnapshotProjects export label changed due to
-// a worktree mapping edit, preserving stored snapshot source labels.
+// for sessions whose read-time mapped project label or fallback eligibility
+// changed due to a worktree mapping edit, preserving stored snapshot labels.
 func (db *DB) republishMappedProjectSessionsTx(
 	ctx context.Context,
 	tx *sql.Tx,
 	machine string,
 	beforeMappings []WorktreeProjectMapping,
-	compareBefore bool,
 ) error {
 	machine = strings.TrimSpace(machine)
 	if machine == "" {
 		return nil
 	}
-	var afterMappings []WorktreeProjectMapping
-	var err error
-	if compareBefore {
-		afterMappings, err = db.loadActiveWorktreeMappings(ctx, tx, machine)
-		if err != nil {
-			return err
-		}
+	afterMappings, err := db.loadActiveWorktreeMappings(ctx, tx, machine)
+	if err != nil {
+		return err
 	}
 	changed, err := func() ([]conversationSessionChangeTarget, error) {
 		rows, qErr := tx.QueryContext(ctx, `
@@ -416,9 +405,10 @@ func (db *DB) republishMappedProjectSessionsTx(
 			FROM sessions s
 			JOIN session_project_identity_snapshots snap ON snap.session_id = s.id
 			WHERE s.machine = ?
-			  AND snap.remote_resolution = 'resolved'
-			  AND snap.git_remote != ''
-			  AND snap.project != s.project
+			  AND (
+				(snap.remote_resolution = 'resolved' AND snap.git_remote != '' AND snap.project != s.project)
+				OR (snap.remote_resolution = 'unknown' AND snap.git_remote = '' AND snap.repository_path = '' AND snap.non_git_present = 0)
+			  )
 			  AND NOT EXISTS (SELECT 1 FROM session_project_assignments a WHERE a.session_id = s.id)
 			  AND (EXISTS (SELECT 1 FROM conversation_messages cm WHERE cm.session_id = s.id AND cm.removed = 0)
 			    OR EXISTS (SELECT 1 FROM conversation_session_changes cc WHERE cc.session_id = s.id))
@@ -435,24 +425,22 @@ func (db *DB) republishMappedProjectSessionsTx(
 			if err := rows.Scan(&id, &sessProj, &cwd, &snapProj, &rootPath, &deleted); err != nil {
 				return nil, fmt.Errorf("scanning mapped session to republish: %w", err)
 			}
-			if compareBefore {
-				effective := strings.TrimSpace(sessProj)
-				matchPath := strings.TrimSpace(cwd)
-				if matchPath == "" {
-					matchPath = strings.TrimSpace(rootPath)
-				}
-				if effective == "" || matchPath == "" {
-					continue
-				}
-				current := strings.TrimSpace(snapProj)
-				if current == "" {
-					current = effective
-				}
-				beforeMapped, beforeOK := ResolveWorktreeProjectFromMappings(beforeMappings, matchPath, current)
-				afterMapped, afterOK := ResolveWorktreeProjectFromMappings(afterMappings, matchPath, current)
-				if (beforeOK && beforeMapped == effective) == (afterOK && afterMapped == effective) {
-					continue
-				}
+			effective := strings.TrimSpace(sessProj)
+			matchPath := strings.TrimSpace(cwd)
+			if matchPath == "" {
+				matchPath = strings.TrimSpace(rootPath)
+			}
+			if effective == "" || matchPath == "" {
+				continue
+			}
+			current := strings.TrimSpace(snapProj)
+			if current == "" {
+				current = effective
+			}
+			beforeMapped, beforeOK := ResolveWorktreeProjectFromMappings(beforeMappings, matchPath, current)
+			afterMapped, afterOK := ResolveWorktreeProjectFromMappings(afterMappings, matchPath, current)
+			if (beforeOK && beforeMapped == effective) == (afterOK && afterMapped == effective) {
+				continue
 			}
 			out = append(out, conversationSessionChangeTarget{id: id, deleted: deleted})
 		}
@@ -650,7 +638,11 @@ func (db *DB) CopyWorktreeProjectMappingsFrom(ctx context.Context, sourcePath st
 		}
 	}
 
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	db.bumpWorktreeMappingVersion()
+	return nil
 }
 
 // ResolveWorktreeProjectFromMappings applies the same longest
@@ -1050,14 +1042,6 @@ func (db *DB) applyWorktreeProjectMappings(
 		)
 	}
 	if len(mappings) == 0 {
-		if err := db.reconcileInheritedWorktreeIdentitiesForMachineTx(
-			ctx, tx, machine,
-		); err != nil {
-			return ApplyWorktreeProjectMappingsResult{}, err
-		}
-		if err := tx.Commit(); err != nil {
-			return ApplyWorktreeProjectMappingsResult{}, fmt.Errorf("committing worktree mapping apply: %w", err)
-		}
 		return ApplyWorktreeProjectMappingsResult{}, nil
 	}
 
@@ -1086,11 +1070,6 @@ func (db *DB) applyWorktreeProjectMappings(
 				return result, err
 			}
 		}
-	}
-	if err := db.reconcileInheritedWorktreeIdentitiesForMachineTx(
-		ctx, tx, machine,
-	); err != nil {
-		return result, err
 	}
 	if err := tx.Commit(); err != nil {
 		return result, fmt.Errorf("committing worktree mapping apply: %w", err)
@@ -1182,11 +1161,6 @@ func (db *DB) applyWorktreeProjectMappingToSession(
 			update.nextProject,
 		}); err != nil {
 			return false, err
-		}
-		for _, proj := range []string{update.currentProject, update.nextProject} {
-			if err := db.reconcileInheritedWorktreeIdentitiesTx(ctx, tx, proj, machine); err != nil {
-				return false, err
-			}
 		}
 	}
 	if err := tx.Commit(); err != nil {
@@ -1310,8 +1284,6 @@ func (db *DB) applyWorktreeProjectMappingsToSessionsByPath(
 	})
 
 	var result ApplyWorktreeProjectMappingsResult
-	type machineProject struct{ machine, project string }
-	reconcilePairs := map[machineProject]struct{}{}
 	for _, session := range sessions {
 		if session.assigned {
 			continue
@@ -1324,7 +1296,6 @@ func (db *DB) applyWorktreeProjectMappingsToSessionsByPath(
 			continue
 		}
 		result.MatchedSessions++
-		reconcilePairs[machineProject{session.machine, session.project}] = struct{}{}
 		if !shouldUpdate {
 			continue
 		}
@@ -1342,15 +1313,6 @@ func (db *DB) applyWorktreeProjectMappingsToSessionsByPath(
 			); err != nil {
 				return result, err
 			}
-			reconcilePairs[machineProject{session.machine, update.currentProject}] = struct{}{}
-			reconcilePairs[machineProject{session.machine, update.nextProject}] = struct{}{}
-		}
-	}
-	for pair := range reconcilePairs {
-		if err := db.reconcileInheritedWorktreeIdentitiesTx(
-			ctx, tx, pair.project, pair.machine,
-		); err != nil {
-			return result, err
 		}
 	}
 	if err := tx.Commit(); err != nil {

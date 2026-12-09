@@ -317,11 +317,11 @@ URLs that an agent wrote into its own transcript stay fixed.
 One narrow exception applies to deleted temporary agent worktrees (such as
 directories under `.claude/worktrees/` or `.roborev/ci-worktrees/`) and deleted
 folders matched by a [worktree mapping rule](/docs/data/#rules) that vanished
-before inspection. Those sessions inherit the Git remote from other checkouts of
-the same project on the same machine when direct observations name exactly one
-remote; AgentsView reevaluates inherited identities as direct observations
-change, so an inherited project key can move to a new remote or return to
-`unknown`.
+before inspection. At export time, those sessions inherit the Git remote from
+other direct checkouts of the same project on the same machine when direct
+observations name exactly one remote, automatically reflecting renamed remotes,
+mapping changes, or conflicting repositories without rewriting historical
+snapshots.
 
 The report-level `projects` catalog uses the same identities, except that
 remote-backed catalog entries omit the session-specific `root_key`. For key

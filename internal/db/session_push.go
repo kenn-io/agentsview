@@ -127,7 +127,7 @@ func (db *DB) ApplySessionPush(
 	var pending recallEvidenceRevocationEvents
 	queries := contextTransaction{ctx: ctx, tx: tx}
 	if _, err := db.writeOneSessionBatchTx(ctx, tx, queries, write, &pending,
-		db.usageOnlyStorage(), nil, nil); err != nil {
+		db.usageOnlyStorage(), nil); err != nil {
 		if errors.Is(err, ErrSessionExcluded) || errors.Is(err, ErrSessionTrashed) {
 			return false, fmt.Errorf("%w: %w", ErrSessionPushConflict, err)
 		}

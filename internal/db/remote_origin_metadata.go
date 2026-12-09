@@ -427,11 +427,15 @@ func (db *DB) ApplyRemoteOriginMetadata(
 			if err != nil {
 				return err
 			}
-			applied, err := db.applyOriginSessionsTx(ctx, tx, scope, mappings, snap.Sessions, host)
-			if err != nil {
-				return err
+			for _, item := range snap.Sessions {
+				changed, err := applyOriginSessionTx(ctx, tx, scope, mappings, item)
+				if err != nil {
+					return err
+				}
+				if changed {
+					updated++
+				}
 			}
-			updated += applied
 		}
 		if advanceCursor && strings.TrimSpace(snap.DatabaseID) != "" {
 			encoded, err := json.Marshal(RemoteOriginMetadataCursor{
@@ -480,44 +484,18 @@ func (db *DB) ApplySourceOriginIdentities(
 		if err != nil {
 			return err
 		}
-		applied, err := db.applyOriginSessionsTx(ctx, tx, scope, mappings, sessions, machine)
-		if err != nil {
-			return err
+		for _, item := range sessions {
+			changed, err := applyOriginSessionTx(ctx, tx, scope, mappings, item)
+			if err != nil {
+				return err
+			}
+			if changed {
+				updated++
+			}
 		}
-		updated += applied
 		return nil
 	})
 	return updated, err
-}
-
-func (db *DB) applyOriginSessionsTx(
-	ctx context.Context,
-	tx *sql.Tx,
-	scope originSessionScope,
-	mappings []WorktreeProjectMapping,
-	sessions []RemoteOriginSessionIdentity,
-	machine string,
-) (int, error) {
-	updated := 0
-	reconcileProjects := map[string]struct{}{}
-	for _, item := range sessions {
-		changed, touchedProjects, err := applyOriginSessionTx(ctx, tx, scope, mappings, item)
-		if err != nil {
-			return updated, err
-		}
-		if changed {
-			updated++
-			for _, proj := range touchedProjects {
-				reconcileProjects[proj] = struct{}{}
-			}
-		}
-	}
-	for proj := range reconcileProjects {
-		if err := db.reconcileInheritedWorktreeIdentitiesTx(ctx, tx, proj, machine); err != nil {
-			return updated, err
-		}
-	}
-	return updated, nil
 }
 
 // originSessionScope names where an origin snapshot's session lives in this
@@ -543,9 +521,6 @@ type storedSnapshotRow struct {
 	gitRemote            string
 	gitRemoteName        string
 	recordedGitRemote    string
-	remoteInherited      int
-	checkoutMissing      int
-	checkoutBoundaryPath string
 	repositoryPath       string
 	worktreeName         string
 	worktreeRootPath     string
@@ -566,25 +541,24 @@ func applyOriginSessionTx(
 	scope originSessionScope,
 	mappings []WorktreeProjectMapping,
 	item RemoteOriginSessionIdentity,
-) (bool, []string, error) {
+) (bool, error) {
 	item.SessionID = strings.TrimSpace(item.SessionID)
 	item.GitRemote = export.SanitizeGitRemoteForStorage(item.GitRemote)
 	item.RecordedGitRemote = export.SanitizeGitRemoteForStorage(item.RecordedGitRemote)
 	if item.SessionID == "" || !item.HasIdentity() {
-		return false, nil, nil
+		return false, nil
 	}
 
 	target, found, err := findOriginSessionTx(ctx, tx, scope, item.SessionID, item.FilePath)
 	if err != nil || !found {
-		return false, nil, err
+		return false, err
 	}
 
 	var existing storedSnapshotRow
 	hasExisting := true
 	err = tx.QueryRowContext(ctx, `
 		SELECT project, machine, root_path, git_remote, git_remote_name,
-			recorded_git_remote, remote_inherited, checkout_missing, checkout_boundary_path,
-			repository_path, worktree_name,
+			recorded_git_remote, repository_path, worktree_name,
 			worktree_root_path, worktree_relationship, checkout_state,
 			git_branch, remote_resolution, remote_candidate_count,
 			observed_at, normalized_remote, key_source, key
@@ -593,8 +567,7 @@ func applyOriginSessionTx(
 	).Scan(
 		&existing.project, &existing.machine, &existing.rootPath,
 		&existing.gitRemote, &existing.gitRemoteName,
-		&existing.recordedGitRemote, &existing.remoteInherited, &existing.checkoutMissing, &existing.checkoutBoundaryPath,
-		&existing.repositoryPath,
+		&existing.recordedGitRemote, &existing.repositoryPath,
 		&existing.worktreeName, &existing.worktreeRootPath,
 		&existing.worktreeRelationship, &existing.checkoutState,
 		&existing.gitBranch, &existing.remoteResolution,
@@ -604,7 +577,7 @@ func applyOriginSessionTx(
 	if errors.Is(err, sql.ErrNoRows) {
 		hasExisting = false
 	} else if err != nil {
-		return false, nil, fmt.Errorf("reading existing origin snapshot for %s: %w", target.id, err)
+		return false, fmt.Errorf("reading existing origin snapshot for %s: %w", target.id, err)
 	}
 
 	snapshotProject := strings.TrimSpace(item.Project)
@@ -612,7 +585,7 @@ func applyOriginSessionTx(
 		snapshotProject = strings.TrimSpace(target.project)
 	}
 	if snapshotProject == "" {
-		return false, nil, nil
+		return false, nil
 	}
 
 	rootPath := strings.TrimSpace(item.RootPath)
@@ -648,7 +621,7 @@ func applyOriginSessionTx(
 	}
 	obs, err = normalizeProjectIdentityObservation(obs)
 	if err != nil {
-		return false, nil, fmt.Errorf("normalizing origin snapshot for %s: %w", target.id, err)
+		return false, fmt.Errorf("normalizing origin snapshot for %s: %w", target.id, err)
 	}
 	observedAtStr := obs.ObservedAt.UTC().Format(time.RFC3339Nano)
 
@@ -659,9 +632,6 @@ func applyOriginSessionTx(
 		existing.gitRemote != obs.GitRemote ||
 		existing.gitRemoteName != obs.GitRemoteName ||
 		existing.recordedGitRemote != recordedRemote ||
-		existing.remoteInherited != 0 ||
-		existing.checkoutMissing != 0 ||
-		existing.checkoutBoundaryPath != "" ||
 		existing.repositoryPath != obs.RepositoryPath ||
 		existing.worktreeName != obs.WorktreeName ||
 		existing.worktreeRootPath != obs.WorktreeRootPath ||
@@ -679,13 +649,11 @@ func applyOriginSessionTx(
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO session_project_identity_snapshots (
 				session_id, project, machine, root_path, git_remote,
-				git_remote_name, recorded_git_remote, remote_inherited,
-				checkout_missing, checkout_boundary_path,
-				repository_path, worktree_name, worktree_root_path,
-				worktree_relationship, checkout_state, git_branch,
-				remote_resolution, remote_candidate_count,
+				git_remote_name, recorded_git_remote, repository_path, worktree_name,
+				worktree_root_path, worktree_relationship, checkout_state,
+				git_branch, remote_resolution, remote_candidate_count,
 				observed_at, normalized_remote, key_source, key
-			) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(session_id) DO UPDATE SET
 				project = excluded.project,
 				machine = excluded.machine,
@@ -694,9 +662,6 @@ func applyOriginSessionTx(
 				git_remote_name = excluded.git_remote_name,
 				recorded_git_remote = COALESCE(NULLIF(excluded.recorded_git_remote, ''),
 					session_project_identity_snapshots.recorded_git_remote),
-				remote_inherited = 0,
-				checkout_missing = 0,
-				checkout_boundary_path = '',
 				repository_path = excluded.repository_path,
 				worktree_name = excluded.worktree_name,
 				worktree_root_path = excluded.worktree_root_path,
@@ -716,7 +681,7 @@ func applyOriginSessionTx(
 			obs.RemoteCandidateCount, observedAtStr,
 			obs.NormalizedRemote, obs.KeySource, obs.Key,
 		); err != nil {
-			return false, nil, fmt.Errorf("upserting origin snapshot for %s: %w", target.id, err)
+			return false, fmt.Errorf("upserting origin snapshot for %s: %w", target.id, err)
 		}
 	}
 
@@ -726,7 +691,7 @@ func applyOriginSessionTx(
 		SELECT EXISTS(SELECT 1 FROM session_project_assignments WHERE session_id = ?)`,
 		target.id,
 	).Scan(&hasAssignment); err != nil {
-		return false, nil, fmt.Errorf("checking session project assignment for %s: %w", target.id, err)
+		return false, fmt.Errorf("checking session project assignment for %s: %w", target.id, err)
 	}
 	if !hasAssignment {
 		effectiveProject = snapshotProject
@@ -749,32 +714,31 @@ func applyOriginSessionTx(
 				local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
 			WHERE id = ?`, effectiveProject, target.id,
 		); err != nil {
-			return false, nil, fmt.Errorf("updating session project for %s: %w", target.id, err)
+			return false, fmt.Errorf("updating session project for %s: %w", target.id, err)
 		}
 	}
 
 	if !snapshotChanged && !projectChanged {
-		return false, nil, nil
+		return false, nil
 	}
 
 	projects := []string{target.project, effectiveProject}
 	if err := reconcileProjectIdentityAggregateKeyExec(
 		ctx, tx, obs.Machine, obs.RootPath, obs.GitRemote, projects,
 	); err != nil {
-		return false, nil, err
+		return false, err
 	}
 	if hasExisting && (existing.machine != obs.Machine ||
 		existing.rootPath != obs.RootPath ||
 		existing.gitRemote != obs.GitRemote) {
-		projects = append(projects, existing.project)
 		if err := reconcileProjectIdentityAggregateKeyExec(
 			ctx, tx, existing.machine, existing.rootPath, existing.gitRemote,
-			projects,
+			append(projects, existing.project),
 		); err != nil {
-			return false, nil, err
+			return false, err
 		}
 	}
-	return true, projects, nil
+	return true, nil
 }
 
 func findOriginSessionTx(

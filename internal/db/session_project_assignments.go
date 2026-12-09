@@ -116,11 +116,6 @@ func (db *DB) AssignSessionProject(
 		); err != nil {
 			return SessionProjectAssignment{}, err
 		}
-		for _, proj := range []string{previousProject, project} {
-			if err := db.reconcileInheritedWorktreeIdentitiesTx(ctx, tx, proj, machine); err != nil {
-				return SessionProjectAssignment{}, err
-			}
-		}
 	} else if !hadAssignment {
 		if err := db.republishMappedSessionIfAlignmentChangedTx(ctx, tx, sessionID); err != nil {
 			return SessionProjectAssignment{}, err
@@ -237,11 +232,6 @@ func (db *DB) ClearSessionProjectAssignment(
 			ctx, tx, sessionID, []string{assignedProject, effectiveProject},
 		); err != nil {
 			return ClearedSessionProjectAssignment{}, err
-		}
-		for _, proj := range []string{assignedProject, effectiveProject} {
-			if err := db.reconcileInheritedWorktreeIdentitiesTx(ctx, tx, proj, machine); err != nil {
-				return ClearedSessionProjectAssignment{}, err
-			}
 		}
 	} else {
 		if err := db.republishMappedSessionIfAlignmentChangedTx(ctx, tx, sessionID); err != nil {

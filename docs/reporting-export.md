@@ -446,12 +446,11 @@ checkout's renamed remote when a tool call in the same session confirms it.
 One narrow exception applies to deleted temporary agent worktrees (such as
 directories under `.claude/worktrees/` or `.roborev/ci-worktrees/`) and deleted
 folders matched by a [worktree mapping rule](/docs/data/#rules) that vanished
-before AgentsView could inspect them. Those sessions inherit the Git remote
-observed in other checkouts of the same project on the same machine when direct
-observations name exactly one remote. AgentsView reevaluates inherited
-identities as direct observations change, so an inherited project key can move
-to a renamed remote or return to `unknown` if a conflicting repository appears
-or the supporting checkout loses its remote.
+before AgentsView could inspect them. At export time, those sessions inherit the
+Git remote observed in other direct checkouts of the same project on the same
+machine when direct observations name exactly one remote. Computing inheritance
+at export time keeps historical snapshots immutable while reflecting renamed
+remotes, mapping changes, and conflicting repositories.
 
 Identities use the existing project identity fields: `key`, `kind`,
 `repository_key`, and, for `git_remote`, a credential-free `normalized_remote`.

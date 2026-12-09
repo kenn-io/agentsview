@@ -219,19 +219,14 @@ type ProjectIdentityObservation struct {
 	// OriginImported marks an authoritative per-session identity loaded from
 	// origin metadata, exempting it from local checkout freshness checks.
 	OriginImported bool `json:"-"`
-	// RemoteInherited reports that GitRemote was inherited from another
-	// checkout of the same project rather than observed directly on this path.
-	RemoteInherited bool `json:"-"`
+	// NonGitPresent reports that permitted local discovery positively observed
+	// the working directory existing on disk without a Git repository (or hit a
+	// conflicting sibling worktree container), blocking read-time remote fallback.
+	NonGitPresent bool `json:"-"`
 	// CheckoutMissing reports that permitted local discovery confirmed the
-	// session's working directory no longer exists on disk (ENOENT).
+	// working directory no longer exists on disk (ENOENT), clearing an earlier
+	// NonGitPresent flag when observed at a newer timestamp. Not stored.
 	CheckoutMissing bool `json:"-"`
-	// CheckoutPresent reports that permitted local discovery confirmed the
-	// session's working directory exists on disk without a Git repository.
-	CheckoutPresent bool `json:"-"`
-	// CheckoutBoundaryPath holds the verified checkout root directory when
-	// CheckoutPresent was observed within a known or mapped worktree boundary.
-	// Stored locally on SQLite snapshots for rebuild restoration, never exported.
-	CheckoutBoundaryPath string `json:"-"`
 }
 
 type SessionExportCursor struct {
