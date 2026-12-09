@@ -428,7 +428,11 @@ async function openAppearance(page: Page, url: string) {
 }
 
 async function expectZoom(page: Page, label: string, css: string, stored: string | null) {
-  await expect(page.getByTitle("Zoom", { exact: true })).toHaveText(`Zoom ${label}`);
+  const trigger = page.getByRole("button", { name: `Zoom ${label}`, exact: true });
+  await expect(trigger).toBeVisible();
+  const valueLabel = trigger.locator(".kit-typeahead__value-label");
+  await expect(valueLabel).toBeVisible();
+  await expect(valueLabel).toHaveText(label);
   await expect.poll(() => readZoom(page)).toBe(css);
   expect(await page.evaluate(() => localStorage.getItem("agentsview-zoom-level"))).toBe(stored);
   expect(await page.evaluate(() => localStorage.getItem("agentsview-font-scale"))).toBeNull();

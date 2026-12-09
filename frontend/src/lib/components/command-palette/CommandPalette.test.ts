@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vite-plus/test";
 import { mount, unmount, tick } from "svelte";
+import { screen } from "@testing-library/svelte";
 import { ApiError } from "../../api/runtime.js";
 import { registerShortcuts } from "../../utils/keyboard.js";
 
@@ -965,10 +966,12 @@ describe("CommandPalette", () => {
     try {
       await enterSearchQuery("configuration");
       expect(mockSearchStore.search).toHaveBeenLastCalledWith("configuration", "proj-a");
-      const trigger = Array.from(
-        document.querySelectorAll<HTMLButtonElement>(".palette-controls button"),
-      ).find((button) => button.textContent?.trim() === "proj-a")!;
-      expect(trigger).toBeDefined();
+      const trigger = screen.getByRole("button", {
+        name: "Filter projects...: proj-a",
+      });
+      expect(trigger.querySelector(".kit-typeahead__value-label")?.textContent?.trim()).toBe(
+        "proj-a",
+      );
       trigger.click();
       await tick();
       const all = Array.from(document.querySelectorAll<HTMLElement>("[role='option']")).find(

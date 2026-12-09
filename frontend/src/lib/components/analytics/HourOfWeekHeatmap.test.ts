@@ -153,10 +153,11 @@ describe("HourOfWeekHeatmap", () => {
       Array.from(
         document.querySelectorAll<HTMLButtonElement>(".how-controls .kit-typeahead__trigger"),
       );
-    expect(triggers().map((button) => button.textContent?.trim())).toEqual([
-      "All days",
-      "All hours",
-    ]);
+    expect(
+      triggers().map((button) =>
+        button.querySelector(".kit-typeahead__value-label")?.textContent?.trim(),
+      ),
+    ).toEqual(["All days", "All hours"]);
 
     async function pickOption(triggerIndex: number, label: string) {
       triggers()[triggerIndex]!.click();
@@ -177,7 +178,11 @@ describe("HourOfWeekHeatmap", () => {
     await pickOption(1, "09:00");
     expect(analytics.selectedDow).toBe(0);
     expect(analytics.selectedHour).toBe(9);
-    expect(triggers().map((button) => button.textContent?.trim())).toEqual(["Mon", "09:00"]);
+    expect(
+      triggers().map((button) =>
+        button.querySelector(".kit-typeahead__value-label")?.textContent?.trim(),
+      ),
+    ).toEqual(["Mon", "09:00"]);
 
     // Re-selecting the active day keeps the combined selection intact instead of toggling it off.
     await pickOption(0, "Mon");
@@ -188,7 +193,11 @@ describe("HourOfWeekHeatmap", () => {
     await pickOption(0, "All days");
     expect(analytics.selectedDow).toBeNull();
     expect(analytics.selectedHour).toBe(9);
-    expect(triggers().map((button) => button.textContent?.trim())).toEqual(["All days", "09:00"]);
+    expect(
+      triggers().map((button) =>
+        button.querySelector(".kit-typeahead__value-label")?.textContent?.trim(),
+      ),
+    ).toEqual(["All days", "09:00"]);
 
     unmount(component);
   });
