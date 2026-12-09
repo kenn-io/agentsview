@@ -24,6 +24,8 @@ func TestMaterializePiConfiguredSources(t *testing.T) {
 			root, dest := t.TempDir(), t.TempDir()
 			cwd := filepath.Join(t.TempDir(), "o'neil checkout")
 			require.NoError(t, os.Mkdir(cwd, 0o700))
+			wantCwd, err := filepath.EvalSymlinks(cwd)
+			require.NoError(t, err)
 			t.Setenv("PI_CODING_AGENT_DIR", "")
 			t.Setenv("PI_CODING_AGENT_SESSION_DIR", dest)
 			cfg := config.Config{DataDir: root, InstallationID: "local", LocalMachineName: "local"}
@@ -49,18 +51,19 @@ func TestMaterializePiConfiguredSources(t *testing.T) {
 			result, err := Materialize(t.Context(), cfg, nil, s, cwd)
 			require.NoError(t, err)
 			require.Equal(t, "installed", result.Status)
+			assert.Equal(t, wantCwd, result.Cwd)
 			require.Equal(t, []string{filepath.Join(dest, basename)}, result.Paths)
 			got, err := os.ReadFile(result.Paths[0])
 			require.NoError(t, err)
 			// All records and header fields except the cwd value must stay byte-identical.
-			assert.Equal(t, `{"type":"session", "id":"abc-session", "cwd" : `+string(mustJSON(t, cwd))+`, "parentSession":"/parent.jsonl"}`+"\n"+`{"type":"message","id":"branch","parentId":"first","message":{"role":"user","content":"hello"}}`+"\n", string(got))
+			assert.Equal(t, `{"type":"session", "id":"abc-session", "cwd" : `+string(mustJSON(t, wantCwd))+`, "parentSession":"/parent.jsonl"}`+"\n"+`{"type":"message","id":"branch","parentId":"first","message":{"role":"user","content":"hello"}}`+"\n", string(got))
 			result, err = Materialize(t.Context(), cfg, nil, s, cwd)
 			require.NoError(t, err)
 			assert.Equal(t, "unchanged", result.Status)
 			// Temporary destination paths need no quoting; the checkout needs it.
-			command := "cd '" + strings.ReplaceAll(cwd, "'", `'\''`) + "' && pi --session " + result.Paths[0]
+			command := "cd '" + strings.ReplaceAll(wantCwd, "'", `'\''`) + "' && pi --session " + result.Paths[0]
 			if runtime.GOOS == "windows" {
-				command = "Set-Location -LiteralPath '" + strings.ReplaceAll(cwd, "'", "''") + "'; if ($?) { pi --session '" + result.Paths[0] + "' }"
+				command = "Set-Location -LiteralPath '" + strings.ReplaceAll(wantCwd, "'", "''") + "'; if ($?) { pi --session '" + result.Paths[0] + "' }"
 			}
 			assert.Equal(t, command, result.Command)
 			// Resuming appends to the copy; a rerun keeps it and points back to it.
@@ -320,6 +323,101 @@ func TestMaterializePiStoredPathHoldsAnotherSession(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, moved, result.Source)
 	assert.Equal(t, []string{filepath.Join(dest, "time_moved.jsonl")}, result.Paths)
+}
+
+func TestMaterializePiSymlinkedCheckout(t *testing.T) {
+	const (
+		native   = "sym-session"
+		basename = "2026-01-01T00-00-00_sym-session.jsonl"
+	)
+	tests := []struct {
+		name             string
+		setup            func(t *testing.T) (linkedCwd, realCwd string)
+		wantFolderSuffix string
+		forbidFolderText string
+	}{
+		{
+			name: "symlinked checkout",
+			setup: func(t *testing.T) (string, string) {
+				t.Helper()
+				target := filepath.Join(t.TempDir(), "real-checkout")
+				require.NoError(t, os.Mkdir(target, 0o700))
+				link := filepath.Join(t.TempDir(), "linked-checkout")
+				if err := os.Symlink(target, link); err != nil {
+					t.Skipf("symlinks unavailable: %v", err)
+				}
+				realTarget, err := filepath.EvalSymlinks(target)
+				require.NoError(t, err)
+				return link, realTarget
+			},
+			wantFolderSuffix: "-real-checkout--",
+			forbidFolderText: "linked-checkout",
+		},
+		{
+			name: "symlinked parent",
+			setup: func(t *testing.T) (string, string) {
+				t.Helper()
+				parentTarget := filepath.Join(t.TempDir(), "real-parent")
+				checkout := filepath.Join(parentTarget, "checkout")
+				require.NoError(t, os.MkdirAll(checkout, 0o700))
+				parentLink := filepath.Join(t.TempDir(), "linked-parent")
+				if err := os.Symlink(parentTarget, parentLink); err != nil {
+					t.Skipf("symlinks unavailable: %v", err)
+				}
+				realCheckout, err := filepath.EvalSymlinks(checkout)
+				require.NoError(t, err)
+				return filepath.Join(parentLink, "checkout"), realCheckout
+			},
+			wantFolderSuffix: "-real-parent-checkout--",
+			forbidFolderText: "linked-parent",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			linkedCwd, realCwd := tc.setup(t)
+			root, agentDir := t.TempDir(), t.TempDir()
+			t.Setenv("PI_CODING_AGENT_DIR", agentDir)
+			t.Setenv("PI_CODING_AGENT_SESSION_DIR", "")
+
+			src := writePiSession(t, filepath.Join(root, "--old--", basename), native)
+			cfg := config.Config{
+				InstallationID:   "local",
+				LocalMachineName: "local",
+				AgentDirs:        map[parser.AgentType][]string{parser.AgentPi: {root}},
+			}
+			s := &db.Session{ID: "pi:" + native, Agent: "pi", Machine: "local", FilePath: &src}
+
+			result, err := Materialize(t.Context(), cfg, nil, s, linkedCwd)
+			require.NoError(t, err)
+			require.Equal(t, "installed", result.Status)
+			assert.Equal(t, realCwd, result.Cwd)
+			require.Len(t, result.Paths, 1)
+
+			folder := filepath.Base(filepath.Dir(result.Paths[0]))
+			assert.True(t, strings.HasPrefix(folder, "--") && strings.HasSuffix(folder, tc.wantFolderSuffix), "unexpected session folder %q", folder)
+			assert.NotContains(t, folder, tc.forbidFolderText)
+			assert.Equal(t, filepath.Join(agentDir, "sessions", folder, basename), result.Paths[0])
+
+			got, err := os.ReadFile(result.Paths[0])
+			require.NoError(t, err)
+			assert.Equal(t, `{"type":"session","id":"`+native+`","cwd":`+string(mustJSON(t, realCwd))+`}`+"\n", string(got))
+
+			wantCommand := "cd " + realCwd + " && pi --session " + result.Paths[0]
+			if runtime.GOOS == "windows" {
+				wantCommand = "Set-Location -LiteralPath '" + strings.ReplaceAll(realCwd, "'", "''") + "'; if ($?) { pi --session '" + strings.ReplaceAll(result.Paths[0], "'", "''") + "' }"
+			}
+			assert.Equal(t, wantCommand, result.Command)
+
+			// Materializing via the resolved path targets the exact same destination.
+			second, err := Materialize(t.Context(), cfg, nil, s, realCwd)
+			require.NoError(t, err)
+			assert.Equal(t, "unchanged", second.Status)
+			assert.Equal(t, result.Paths, second.Paths)
+			assert.Equal(t, realCwd, second.Cwd)
+			assert.Equal(t, result.Command, second.Command)
+		})
+	}
 }
 
 func writePiSession(t *testing.T, name, id string) string {
