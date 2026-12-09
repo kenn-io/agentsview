@@ -155,31 +155,40 @@ func writeGlob(b *strings.Builder, glob string) {
 // its leading directories under the prefix match the pattern; deeper
 // directories inside the worktree match too.
 func ResolveProject(prefix, layout, pattern, cwd string) (string, bool) {
+	project, _, ok := ResolveProjectRoot(prefix, layout, pattern, cwd)
+	return project, ok
+}
+
+// ResolveProjectRoot returns the derived project and the normalized matched
+// worktree root directory for a dynamic rule matching cwd.
+func ResolveProjectRoot(prefix, layout, pattern, cwd string) (string, string, bool) {
 	switch layout {
 	case LayoutRepoDotWorktrees:
 		pattern = repoDotWorktreesPattern
 	case LayoutPattern:
 	default:
-		return "", false
+		return "", "", false
 	}
 	if pattern == "" {
-		return "", false
+		return "", "", false
 	}
 	prefix = NormalizePath(prefix)
 	cwd = NormalizePath(cwd)
-	rel, below := strings.CutPrefix(cwd, strings.TrimSuffix(prefix, "/")+"/")
+	base := strings.TrimSuffix(prefix, "/")
+	rel, below := strings.CutPrefix(cwd, base+"/")
 	if !below || rel == "" {
-		return "", false
+		return "", "", false
 	}
 	match := compilePattern(pattern).FindStringSubmatch(rel)
 	if match == nil {
-		return "", false
+		return "", "", false
 	}
 	repo := strings.TrimSpace(match[1])
 	if repo == "" {
-		return "", false
+		return "", "", false
 	}
-	return parser.NormalizeName(repo), true
+	matchedRel := strings.TrimSuffix(match[0], "/")
+	return parser.NormalizeName(repo), base + "/" + matchedRel, true
 }
 
 // NormalizePath cleans recorded paths lexically, including drive and UNC roots

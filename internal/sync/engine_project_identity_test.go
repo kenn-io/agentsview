@@ -518,7 +518,8 @@ func TestDiscoverDeletedSubdirInsideSurvivingCheckouts(t *testing.T) {
 		assert.Equal(t, "https://example.com/org/inner.git", liveObs.GitRemote)
 
 		// Existing plain non-Git directory under custom mapping inside outer repo
-		// must stop at mapping boundary and record CheckoutPresent (not outer repo).
+		// must stop at mapping boundary and record CheckoutPresent (not outer repo),
+		// including when only a working subfolder inside it was deleted.
 		plainDir := filepath.Join(pool, "run-plain")
 		require.NoError(t, os.MkdirAll(plainDir, 0o755))
 		plainObs, ok := engine.projectIdentityObservation(db.Session{
@@ -529,6 +530,66 @@ func TestDiscoverDeletedSubdirInsideSurvivingCheckouts(t *testing.T) {
 		assert.True(t, plainObs.CheckoutPresent)
 		assert.False(t, plainObs.CheckoutMissing)
 		assert.Empty(t, plainObs.GitRemote)
+
+		plainSubObs, ok := engine.projectIdentityObservation(db.Session{
+			ID: "s-plain-sub", Project: "my_app", Machine: "local",
+			Cwd: filepath.Join(plainDir, "deleted-build"),
+		})
+		require.True(t, ok)
+		assert.True(t, plainSubObs.CheckoutPresent)
+		assert.False(t, plainSubObs.CheckoutMissing)
+		assert.Empty(t, plainSubObs.GitRemote)
+	})
+
+	t.Run("pattern rule rooted on outer git repo stops at matched checkout root", func(t *testing.T) {
+		ctx := t.Context()
+		database := openTestDB(t)
+		engine := NewEngine(ctx, database, EngineConfig{Machine: "local"})
+		t.Cleanup(engine.Close)
+
+		outer := filepath.Join(t.TempDir(), "home")
+		makeRepo(t, outer, "https://example.com/org/dotfiles.git")
+		plainMapped := filepath.Join(outer, "pool", "my_app", "slot-1")
+		require.NoError(t, os.MkdirAll(plainMapped, 0o755))
+
+		_, err := database.CreateWorktreeProjectMapping(ctx, db.WorktreeProjectMapping{
+			Machine:    "local",
+			PathPrefix: outer,
+			Layout:     db.WorktreeMappingLayoutPattern,
+			Pattern:    "pool/{repo}/*",
+			Enabled:    true,
+		})
+		require.NoError(t, err)
+
+		// Existing non-Git matched checkout must stop at slot-1, not inherit dotfiles.git.
+		obs, ok := engine.projectIdentityObservation(db.Session{
+			ID: "s-mapped-plain", Project: "my_app", Machine: "local",
+			Cwd: plainMapped,
+		})
+		require.True(t, ok)
+		assert.True(t, obs.CheckoutPresent)
+		assert.False(t, obs.CheckoutMissing)
+		assert.Empty(t, obs.GitRemote)
+
+		// Deleted subfolder inside surviving non-Git matched checkout stays CheckoutPresent.
+		subObs, ok := engine.projectIdentityObservation(db.Session{
+			ID: "s-mapped-plain-sub", Project: "my_app", Machine: "local",
+			Cwd: filepath.Join(plainMapped, "deleted-sub"),
+		})
+		require.True(t, ok)
+		assert.True(t, subObs.CheckoutPresent)
+		assert.False(t, subObs.CheckoutMissing)
+		assert.Empty(t, subObs.GitRemote)
+
+		// Genuinely deleted matched checkout is CheckoutMissing (does not inherit dotfiles.git).
+		deletedObs, ok := engine.projectIdentityObservation(db.Session{
+			ID: "s-mapped-deleted", Project: "my_app", Machine: "local",
+			Cwd: filepath.Join(outer, "pool", "my_app", "slot-gone"),
+		})
+		require.True(t, ok)
+		assert.True(t, deletedObs.CheckoutMissing)
+		assert.False(t, deletedObs.CheckoutPresent)
+		assert.Empty(t, deletedObs.GitRemote)
 	})
 
 	t.Run("existing plain non-git codex worktree under outer git repo stops at boundary", func(t *testing.T) {
@@ -584,7 +645,7 @@ func TestDiscoverDeletedSubdirInsideSurvivingCheckouts(t *testing.T) {
 		got := discoverLocalGitIdentityWithBoundary(
 			filepath.Join(checkout, "deleted-sub"),
 			allowAll,
-			func(string) string { return rootPrefix },
+			func(string) (string, bool) { return rootPrefix, false },
 		)
 		assert.False(t, got.checkoutMissing)
 		assert.Equal(t, resolvedCheckout, got.rootPath)
@@ -619,5 +680,6 @@ func TestDiscoverDeletedSubdirInsideSurvivingCheckouts(t *testing.T) {
 		assert.Empty(t, got.rootPath)
 		assert.Empty(t, got.remotes)
 		assert.False(t, got.checkoutMissing, "conflicting surviving siblings must block DB inheritance fallback")
+		assert.True(t, got.checkoutPresent, "conflicting surviving siblings must record checkout_missing=-1 so rebuilds preserve the block")
 	})
 }

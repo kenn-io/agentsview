@@ -543,7 +543,8 @@ func (d *DB) CopySyncStateFrom(ctx context.Context, sourcePath string) error {
 			   OR key LIKE 'machine\_label:%' ESCAPE '\'
 			   OR key LIKE 'machine\_alias:%' ESCAPE '\'
 			   OR key LIKE 'machine\_origin:%' ESCAPE '\'
-			   OR key = ?`, subagentParentRepairQueueStateKey); err != nil {
+			   OR key = ?
+			   OR key = ?`, subagentParentRepairQueueStateKey, configuredWorktreeMappingsDigestKey); err != nil {
 			return fmt.Errorf("copying sync state: %w", err)
 		}
 	}

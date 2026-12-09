@@ -833,30 +833,39 @@ func (db *DB) applyMappedSessionProjectTx(
 	return changed, nil
 }
 
-// ActiveWorktreeMappingPrefix returns the longest active worktree mapping
-// path prefix (stored or configured) whose full layout and pattern match path
-// on machine, or "" if no active mapping applies.
-func (db *DB) ActiveWorktreeMappingPrefix(
+// ActiveWorktreeMappingBoundary returns the discovery boundary for the longest
+// active worktree mapping (stored or configured) whose full layout and pattern
+// match path on machine. For dynamic layouts, it returns the exact matched
+// worktree root directory with exactCheckout=true. For explicit prefix rules,
+// it returns the rule's path prefix with exactCheckout=false.
+func (db *DB) ActiveWorktreeMappingBoundary(
 	ctx context.Context,
 	machine, path string,
-) string {
+) (string, bool) {
 	machine = strings.TrimSpace(machine)
 	if machine == "" || strings.TrimSpace(path) == "" {
-		return ""
+		return "", false
 	}
 	mappings, err := db.loadActiveWorktreeMappings(ctx, db.getReader(), machine)
 	if err != nil {
-		return ""
+		return "", false
 	}
 	for _, m := range mappings {
 		if !worktreePathMatches(m.PathPrefix, path) {
 			continue
 		}
-		if _, ok := resolveWorktreeProjectFromMapping(m, path, ""); ok {
-			return filepath.Clean(filepath.FromSlash(m.PathPrefix))
+		switch m.Layout {
+		case "", WorktreeMappingLayoutExplicit:
+			if m.Project != "" {
+				return filepath.Clean(filepath.FromSlash(m.PathPrefix)), false
+			}
+		default:
+			if _, matchedRoot, ok := worktree.ResolveProjectRoot(m.PathPrefix, m.Layout, m.Pattern, path); ok {
+				return filepath.Clean(filepath.FromSlash(matchedRoot)), true
+			}
 		}
 	}
-	return ""
+	return "", false
 }
 
 func (db *DB) ApplyWorktreeProjectMappings(

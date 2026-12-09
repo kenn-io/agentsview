@@ -138,6 +138,12 @@ func (db *DB) adoptMachineIdentity(
 		if err := db.reconcileInheritedWorktreeIdentitiesForMachineTx(ctx, tx, identity); err != nil {
 			return err
 		}
+		// Ownership adoption runs before Open binds configured worktree rules,
+		// so clear the applied rules digest to force the subsequent bind step
+		// to reconcile inherited identities with those rules.
+		if _, err := tx.ExecContext(ctx, deleteSyncStateQuery, configuredWorktreeMappingsDigestKey); err != nil {
+			return err
+		}
 		// Old hostnames remain filter redirects, not future export authority.
 		if _, err := tx.ExecContext(ctx, `DELETE FROM pg_sync_state WHERE key = 'artifact_local_machine_name'`); err != nil {
 			return err

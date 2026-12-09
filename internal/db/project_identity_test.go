@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/worktree"
 )
@@ -5396,4 +5397,133 @@ func TestReassigningInheritedSessionPreservesLegacyDirectAggregateEvidence(t *te
 	require.NoError(t, err)
 	assert.Empty(t, snaps["wt-1"].NormalizedRemote)
 	assert.Equal(t, "example.com/org/my-app", snaps["wt-2"].NormalizedRemote)
+}
+
+func TestConfiguredWorktreeMappingsDigestAcrossResyncAndAdoption(t *testing.T) {
+	ctx := t.Context()
+	now := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
+	rules := []worktree.Rule{{
+		PathPrefix: "/cfg-pool",
+		Layout:     worktree.LayoutExplicit,
+		Project:    "my_app",
+	}}
+
+	t.Run("removing rules after full resync still retracts inherited remote", func(t *testing.T) {
+		dir := t.TempDir()
+		oldPath := filepath.Join(dir, "old.db")
+		oldDB, err := Open(ctx, oldPath)
+		require.NoError(t, err)
+		require.NoError(t, oldDB.SetSyncState(ctx, artifactLocalInstallationStateKey, "workstation"))
+		require.NoError(t, oldDB.UpsertSessionWithProjectIdentity(ctx, Session{
+			ID: "main-1", Project: "my_app", Machine: "workstation", Agent: "claude", Cwd: "/workspace/my-app",
+		}, export.ProjectIdentityObservation{
+			SessionID: "main-1", Project: "my_app", Machine: "workstation",
+			RootPath: "/workspace/my-app", RepositoryPath: "/workspace/my-app",
+			WorktreeRelationship: export.WorktreeMain, GitRemote: "https://example.com/org/my-app.git",
+			GitRemoteName: "origin", RemoteResolution: export.ProjectResolutionResolved, ObservedAt: now,
+		}, "my_app"))
+		require.NoError(t, oldDB.UpsertSessionWithProjectIdentity(ctx, Session{
+			ID: "wt-cfg", Project: "my_app", Machine: "workstation", Agent: "claude", Cwd: "/cfg-pool/run-1",
+		}, export.ProjectIdentityObservation{
+			SessionID: "wt-cfg", Project: "my_app", Machine: "workstation",
+			RootPath: "/cfg-pool/run-1", RemoteResolution: export.ProjectResolutionUnknown,
+			CheckoutMissing: true, ObservedAt: now.Add(time.Second),
+		}, "run-1"))
+		require.NoError(t, oldDB.BindConfiguredWorktreeMappings(ctx, rules))
+		snaps, err := oldDB.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"wt-cfg"})
+		require.NoError(t, err)
+		require.Equal(t, "example.com/org/my-app", snaps["wt-cfg"].NormalizedRemote)
+
+		// Simulate a full rebuild into a fresh archive while configured rules are active.
+		newPath := filepath.Join(dir, "rebuilt.db")
+		rebuilt, err := Open(ctx, newPath)
+		require.NoError(t, err)
+		rebuilt.UseConfiguredWorktreeMappingsFrom(oldDB)
+		require.NoError(t, oldDB.Close())
+		require.NoError(t, rebuilt.CopySyncStateFrom(ctx, oldPath))
+		require.NoError(t, rebuilt.UpsertSessionWithProjectIdentity(ctx, Session{
+			ID: "main-1", Project: "my_app", Machine: "workstation", Agent: "claude", Cwd: "/workspace/my-app",
+		}, export.ProjectIdentityObservation{
+			SessionID: "main-1", Project: "my_app", Machine: "workstation",
+			RootPath: "/workspace/my-app", RepositoryPath: "/workspace/my-app",
+			WorktreeRelationship: export.WorktreeMain, GitRemote: "https://example.com/org/my-app.git",
+			GitRemoteName: "origin", RemoteResolution: export.ProjectResolutionResolved, ObservedAt: now,
+		}, "my_app"))
+		require.NoError(t, rebuilt.UpsertSessionWithProjectIdentity(ctx, Session{
+			ID: "wt-cfg", Project: "my_app", Machine: "workstation", Agent: "claude", Cwd: "/cfg-pool/run-1",
+		}, export.ProjectIdentityObservation{
+			SessionID: "wt-cfg", Project: "my_app", Machine: "workstation",
+			RootPath: "/cfg-pool/run-1", RemoteResolution: export.ProjectResolutionUnknown,
+			CheckoutMissing: true, ObservedAt: now.Add(time.Second),
+		}, "run-1"))
+		require.NoError(t, rebuilt.CopySessionMetadataFrom(ctx, oldPath))
+		require.NoError(t, rebuilt.Close())
+
+		// Reopen without configured rules: reconciliation must retract wt-cfg.
+		reopened, err := OpenWithProgress(ctx, newPath, config.ArchiveContentFull, nil, WithConfiguredWorktreeMappings(nil))
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = reopened.Close() })
+		snaps, err = reopened.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"wt-cfg"})
+		require.NoError(t, err)
+		assert.Empty(t, snaps["wt-cfg"].NormalizedRemote)
+		assert.Equal(t, export.ProjectResolutionUnknown, snaps["wt-cfg"].RemoteResolution)
+
+		// A subsequent bind with unchanged empty rules must skip reconciliation.
+		lookups := 0
+		reopened.onUnambiguousRemoteLookup = func(string, string) { lookups++ }
+		require.NoError(t, reopened.BindConfiguredWorktreeMappings(ctx, nil))
+		reopened.onUnambiguousRemoteLookup = nil
+		assert.Zero(t, lookups)
+	})
+
+	t.Run("ownership adoption during Open preserves unchanged configured rule inheritance", func(t *testing.T) {
+		dbPath := filepath.Join(t.TempDir(), "adopt.db")
+		d, err := Open(ctx, dbPath)
+		require.NoError(t, err)
+		require.NoError(t, d.SetSyncState(ctx, artifactLocalInstallationStateKey, "workstation"))
+		require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, Session{
+			ID: "main-1", Project: "my_app", Machine: "workstation", Agent: "claude", Cwd: "/workspace/my-app",
+		}, export.ProjectIdentityObservation{
+			SessionID: "main-1", Project: "my_app", Machine: "workstation",
+			RootPath: "/workspace/my-app", RepositoryPath: "/workspace/my-app",
+			WorktreeRelationship: export.WorktreeMain, GitRemote: "https://example.com/org/my-app.git",
+			GitRemoteName: "origin", RemoteResolution: export.ProjectResolutionResolved, ObservedAt: now,
+		}, "my_app"))
+		require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, Session{
+			ID: "wt-cfg", Project: "my_app", Machine: "workstation", Agent: "claude", Cwd: "/cfg-pool/run-1",
+		}, export.ProjectIdentityObservation{
+			SessionID: "wt-cfg", Project: "my_app", Machine: "workstation",
+			RootPath: "/cfg-pool/run-1", RemoteResolution: export.ProjectResolutionUnknown,
+			CheckoutMissing: true, ObservedAt: now.Add(time.Second),
+		}, "run-1"))
+		require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, Session{
+			ID: "old-hist", Project: "other_app", Machine: "old-box", Agent: "claude", Cwd: "/workspace/other",
+		}, export.ProjectIdentityObservation{
+			SessionID: "old-hist", Project: "other_app", Machine: "old-box",
+			RootPath: "/workspace/other", RemoteResolution: export.ProjectResolutionUnknown,
+			ObservedAt: now,
+		}, "other_app"))
+		require.NoError(t, d.BindConfiguredWorktreeMappings(ctx, rules))
+		snaps, err := d.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"wt-cfg"})
+		require.NoError(t, err)
+		require.Equal(t, "example.com/org/my-app", snaps["wt-cfg"].NormalizedRemote)
+		require.NoError(t, d.Close())
+
+		// Reopen with archive ownership adoption plus the same unchanged rules.
+		// Adoption runs before BindConfiguredWorktreeMappings, so invalidating
+		// the digest ensures BindConfiguredWorktreeMappings restores wt-cfg.
+		reopened, err := OpenWithProgress(ctx, dbPath, config.ArchiveContentFull, nil,
+			WithArchiveOwnership(func(ctx context.Context, db *DB) error {
+				return db.AdoptMachineIdentity(ctx, "workstation", []string{"old-box"})
+			}),
+			WithConfiguredWorktreeMappings(rules),
+		)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = reopened.Close() })
+
+		snaps, err = reopened.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"wt-cfg"})
+		require.NoError(t, err)
+		assert.Equal(t, "example.com/org/my-app", snaps["wt-cfg"].NormalizedRemote)
+		assert.Equal(t, export.ProjectResolutionResolved, snaps["wt-cfg"].RemoteResolution)
+	})
 }

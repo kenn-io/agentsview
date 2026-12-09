@@ -237,10 +237,10 @@ func (e *Engine) cachedProjectIdentity(machine, rootPath string) projectIdentity
 		if normalized, ok, err := export.NormalizeRootPath(rootPath); err == nil && ok {
 			identity.rootPath = normalized
 		}
-		var customBoundary func(string) string
+		var customBoundary func(string) (string, bool)
 		if e.db != nil {
-			customBoundary = func(cleaned string) string {
-				return e.db.ActiveWorktreeMappingPrefix(context.Background(), machine, cleaned)
+			customBoundary = func(cleaned string) (string, bool) {
+				return e.db.ActiveWorktreeMappingBoundary(context.Background(), machine, cleaned)
 			}
 		}
 		if discovered := discoverLocalGitIdentityWithBoundary(
@@ -382,7 +382,7 @@ func discoverLocalGitIdentity(
 }
 
 func discoverLocalGitIdentityWithBoundary(
-	cwd string, mayProbe func(string) bool, customBoundary func(string) string,
+	cwd string, mayProbe func(string) bool, customBoundary func(string) (string, bool),
 ) localGitIdentity {
 	if !safeLocalAbsolutePath(cwd) {
 		return localGitIdentity{}
@@ -412,22 +412,37 @@ func discoverLocalGitIdentityWithBoundary(
 					return recovered
 				}
 				if recovered.siblingConflict {
-					return localGitIdentity{}
+					// Record checkout_missing = -1 so DB inheritance stays blocked
+					// and full rebuilds do not restore a stale inherited or missing
+					// snapshot over the live sibling conflict.
+					return localGitIdentity{checkoutPresent: true}
 				}
 				return localGitIdentity{checkoutMissing: true}
 			}
 			if customBoundary != nil {
-				if boundary := customBoundary(cleaned); boundary != "" {
+				if boundary, exactCheckout := customBoundary(cleaned); boundary != "" {
 					if surviving, ok := survivingAncestorWithinBoundary(cleaned, boundary, mayProbe); ok {
 						if id := discoverGitIdentityWithinBoundary(surviving, boundary, mayProbe); id.rootPath != "" {
 							return id
+						}
+						if exactCheckout {
+							return localGitIdentity{checkoutPresent: true}
+						}
+						resolvedBound := filepath.Clean(boundary)
+						if mayProbe(resolvedBound) {
+							if evalBound, evalErr := filepath.EvalSymlinks(resolvedBound); evalErr == nil {
+								resolvedBound = evalBound
+							}
+						}
+						if surviving != resolvedBound {
+							return localGitIdentity{checkoutPresent: true}
 						}
 					}
 					return localGitIdentity{checkoutMissing: true}
 				}
 			}
 			if surviving, ok := survivingAncestorPath(cleaned, mayProbe); ok {
-				if id := discoverGitIdentityAtPath(surviving, mayProbe); id.rootPath != "" {
+				if id := discoverGitIdentityWithinBoundary(surviving, "", mayProbe); id.rootPath != "" {
 					return id
 				}
 			}
@@ -437,33 +452,24 @@ func discoverLocalGitIdentityWithBoundary(
 	}
 	boundary := knownWorktreeRootBoundary(cleaned)
 	if boundary == "" && customBoundary != nil {
-		boundary = customBoundary(cleaned)
+		boundary, _ = customBoundary(cleaned)
 	}
-	var id localGitIdentity
-	if boundary != "" {
-		id = discoverGitIdentityWithinBoundary(resolved, boundary, mayProbe)
-	} else {
-		id = discoverGitIdentityAtPath(resolved, mayProbe)
-	}
-	if id.rootPath != "" {
+	if id := discoverGitIdentityWithinBoundary(resolved, boundary, mayProbe); id.rootPath != "" {
 		return id
 	}
 	return localGitIdentity{checkoutPresent: true}
 }
 
-func discoverGitIdentityAtPath(
-	resolved string, mayProbe func(string) bool,
-) localGitIdentity {
-	return discoverGitIdentityFromRoot(findLocalGitRoot(resolved, "", mayProbe), mayProbe)
-}
-
 func discoverGitIdentityWithinBoundary(
 	resolved, boundary string, mayProbe func(string) bool,
 ) localGitIdentity {
-	resolvedBoundary := filepath.Clean(boundary)
-	if mayProbe(resolvedBoundary) {
-		if evalBound, err := filepath.EvalSymlinks(resolvedBoundary); err == nil {
-			resolvedBoundary = evalBound
+	resolvedBoundary := ""
+	if boundary != "" {
+		resolvedBoundary = filepath.Clean(boundary)
+		if mayProbe(resolvedBoundary) {
+			if evalBound, err := filepath.EvalSymlinks(resolvedBoundary); err == nil {
+				resolvedBoundary = evalBound
+			}
 		}
 	}
 	return discoverGitIdentityFromRoot(findLocalGitRoot(resolved, resolvedBoundary, mayProbe), mayProbe)
@@ -539,21 +545,11 @@ func knownWorktreeRootBoundary(cleaned string) string {
 // removed build directory inside a surviving nested repository). When an
 // ancestor at or below the worktree root exists, normal Git discovery runs on
 // that surviving path instead of assuming the worktree was deleted.
-func pathWithinBoundary(p, boundary string) bool {
-	p = filepath.Clean(p)
-	bound := filepath.Clean(boundary)
-	if p == bound {
-		return true
-	}
-	sep := string(filepath.Separator)
-	return strings.HasPrefix(p, strings.TrimRight(bound, sep)+sep)
-}
-
 func survivingAncestorWithinBoundary(
 	cleaned, boundary string, mayProbe func(string) bool,
 ) (string, bool) {
 	cur := filepath.Dir(cleaned)
-	for pathWithinBoundary(cur, boundary) {
+	for pathWithinRoot(cur, boundary) {
 		if mayProbe(cur) {
 			if resolved, err := filepath.EvalSymlinks(cur); err == nil {
 				return resolved, true
@@ -804,7 +800,7 @@ func findLocalGitRoot(start, boundary string, mayProbe func(string) bool) string
 		bound = filepath.Clean(boundary)
 	}
 	for {
-		if bound != "" && !pathWithinBoundary(dir, bound) {
+		if bound != "" && !pathWithinRoot(dir, bound) {
 			return ""
 		}
 		if gitEntryMarksRoot(filepath.Join(dir, ".git"), mayProbe) {

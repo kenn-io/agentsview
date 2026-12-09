@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json/v2"
 	"fmt"
 	"slices"
 	"strings"
@@ -60,7 +61,10 @@ func (db *DB) reconcileConfiguredWorktreeMappingsChange(ctx context.Context, mac
 	if machine == "" {
 		return nil
 	}
-	nextDigest := configuredWorktreeMappingsDigest(machine, db.installedWorktreeMappings())
+	nextDigest, err := configuredWorktreeMappingsDigest(machine, db.installedWorktreeMappings())
+	if err != nil {
+		return fmt.Errorf("computing configured worktree mappings digest: %w", err)
+	}
 	prevDigest, err := db.GetSyncState(ctx, configuredWorktreeMappingsDigestKey)
 	if err != nil {
 		return fmt.Errorf("reading configured worktree mappings digest: %w", err)
@@ -72,11 +76,7 @@ func (db *DB) reconcileConfiguredWorktreeMappingsChange(ctx context.Context, mac
 		if err := db.reconcileInheritedWorktreeIdentitiesForMachineTx(ctx, tx, machine); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `
-			INSERT INTO pg_sync_state (key, value) VALUES (?, ?)
-			ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-			configuredWorktreeMappingsDigestKey, nextDigest,
-		)
+		_, err := tx.ExecContext(ctx, setSyncStateQuery, configuredWorktreeMappingsDigestKey, nextDigest)
 		return err
 	}); err != nil {
 		return fmt.Errorf("reconciling inherited worktree identities for configured worktree mappings: %w", err)
@@ -84,24 +84,22 @@ func (db *DB) reconcileConfiguredWorktreeMappingsChange(ctx context.Context, mac
 	return nil
 }
 
-func configuredWorktreeMappingsDigest(machine string, configured *configuredWorktreeMappings) string {
-	if configured == nil || len(configured.rules) == 0 {
-		return ""
+func configuredWorktreeMappingsDigest(machine string, configured *configuredWorktreeMappings) (string, error) {
+	payload := struct {
+		Machine string                   `json:"machine"`
+		Rules   []WorktreeProjectMapping `json:"rules"`
+	}{
+		Machine: machine,
 	}
-	h := sha256.New()
-	_, _ = h.Write([]byte(machine))
-	_, _ = h.Write([]byte{'\x00'})
-	for _, r := range configured.rules {
-		_, _ = h.Write([]byte(r.PathPrefix))
-		_, _ = h.Write([]byte{'\x00'})
-		_, _ = h.Write([]byte(r.Layout))
-		_, _ = h.Write([]byte{'\x00'})
-		_, _ = h.Write([]byte(r.Project))
-		_, _ = h.Write([]byte{'\x00'})
-		_, _ = h.Write([]byte(r.Pattern))
-		_, _ = h.Write([]byte{'\n'})
+	if configured != nil {
+		payload.Rules = configured.rules
 	}
-	return hex.EncodeToString(h.Sum(nil))
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:]), nil
 }
 
 // SetConfiguredWorktreeMappings binds validated config rules to machine. An
