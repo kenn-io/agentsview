@@ -353,6 +353,41 @@ func (db *DB) DeleteWorktreeProjectMapping(
 	return nil
 }
 
+type conversationSessionChangeTarget struct {
+	id      string
+	deleted bool
+}
+
+func publishConversationSessionChangesTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	changes []conversationSessionChangeTarget,
+) error {
+	for _, c := range changes {
+		var revision int64
+		if err := tx.QueryRowContext(ctx, `
+			INSERT INTO archive_metadata(key, value)
+			VALUES (?, '1')
+			ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1
+			RETURNING CAST(value AS INTEGER)`,
+			conversationRevisionKey,
+		).Scan(&revision); err != nil {
+			return fmt.Errorf("bumping conversation publication revision: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO conversation_session_changes(session_id, revision, deleted)
+			VALUES (?, ?, ?)
+			ON CONFLICT(session_id) DO UPDATE SET
+				revision = excluded.revision,
+				deleted = excluded.deleted`,
+			c.id, revision, c.deleted,
+		); err != nil {
+			return fmt.Errorf("republishing mapped session %s: %w", c.id, err)
+		}
+	}
+	return nil
+}
+
 // republishMappedProjectSessionsTx records conversation_session_changes entries
 // for sessions whose resolveMappedSnapshotProjects export label changed due to
 // a worktree mapping edit, preserving stored snapshot source labels.
@@ -367,26 +402,15 @@ func (db *DB) republishMappedProjectSessionsTx(
 	if machine == "" {
 		return nil
 	}
-	hasChanges, err := txHasTable(ctx, tx, "conversation_session_changes")
-	if err != nil || !hasChanges {
-		return err
-	}
-	hasMessages, err := txHasTable(ctx, tx, "conversation_messages")
-	if err != nil || !hasMessages {
-		return err
-	}
 	var afterMappings []WorktreeProjectMapping
+	var err error
 	if compareBefore {
 		afterMappings, err = db.loadActiveWorktreeMappings(ctx, tx, machine)
 		if err != nil {
 			return err
 		}
 	}
-	type candidate struct {
-		id      string
-		deleted bool
-	}
-	changed, err := func() ([]candidate, error) {
+	changed, err := func() ([]conversationSessionChangeTarget, error) {
 		rows, qErr := tx.QueryContext(ctx, `
 			SELECT s.id, s.project, s.cwd, snap.project, snap.root_path, s.deleted_at IS NOT NULL
 			FROM sessions s
@@ -404,7 +428,7 @@ func (db *DB) republishMappedProjectSessionsTx(
 			return nil, fmt.Errorf("listing mapped sessions to republish: %w", qErr)
 		}
 		defer rows.Close()
-		var out []candidate
+		var out []conversationSessionChangeTarget
 		for rows.Next() {
 			var id, sessProj, cwd, snapProj, rootPath string
 			var deleted bool
@@ -430,41 +454,14 @@ func (db *DB) republishMappedProjectSessionsTx(
 					continue
 				}
 			}
-			out = append(out, candidate{id: id, deleted: deleted})
+			out = append(out, conversationSessionChangeTarget{id: id, deleted: deleted})
 		}
 		return out, rows.Err()
 	}()
 	if err != nil || len(changed) == 0 {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO archive_metadata(key, value)
-		VALUES ('conversation_publication_revision', '0')
-		ON CONFLICT(key) DO NOTHING`); err != nil {
-		return err
-	}
-	for _, c := range changed {
-		if _, err := tx.ExecContext(ctx, `
-			UPDATE archive_metadata
-			SET value = CAST(value AS INTEGER) + 1
-			WHERE key = 'conversation_publication_revision'`); err != nil {
-			return err
-		}
-		deletedInt := 0
-		if c.deleted {
-			deletedInt = 1
-		}
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO conversation_session_changes(session_id, revision, deleted)
-			SELECT ?, CAST(value AS INTEGER), ?
-			FROM archive_metadata WHERE key = 'conversation_publication_revision'
-			ON CONFLICT(session_id) DO UPDATE SET revision = excluded.revision, deleted = excluded.deleted`,
-			c.id, deletedInt,
-		); err != nil {
-			return fmt.Errorf("republishing mapped session %s: %w", c.id, err)
-		}
-	}
-	return nil
+	return publishConversationSessionChangesTx(ctx, tx, changed)
 }
 
 func getWorktreeProjectMappingTx(
@@ -988,6 +985,14 @@ func (db *DB) ActiveWorktreeMappingBoundary(
 	if err != nil {
 		return "", false
 	}
+	boundary, exact := mappingCheckoutBoundary(mappings, path)
+	if boundary == "" {
+		return "", false
+	}
+	return filepath.Clean(filepath.FromSlash(boundary)), exact
+}
+
+func mappingCheckoutBoundary(mappings []WorktreeProjectMapping, path string) (string, bool) {
 	for _, m := range mappings {
 		if !worktreePathMatches(m.PathPrefix, path) {
 			continue
@@ -995,11 +1000,11 @@ func (db *DB) ActiveWorktreeMappingBoundary(
 		switch m.Layout {
 		case "", WorktreeMappingLayoutExplicit:
 			if m.Project != "" {
-				return filepath.Clean(filepath.FromSlash(m.PathPrefix)), false
+				return normalizedMappingPath(m.PathPrefix), false
 			}
 		default:
 			if _, matchedRoot, ok := worktree.ResolveProjectRoot(m.PathPrefix, m.Layout, m.Pattern, path); ok {
-				return filepath.Clean(filepath.FromSlash(matchedRoot)), true
+				return normalizedMappingPath(matchedRoot), true
 			}
 		}
 	}

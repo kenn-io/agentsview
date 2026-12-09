@@ -787,4 +787,100 @@ func TestDiscoverDeletedSubdirInsideSurvivingCheckouts(t *testing.T) {
 		assert.Equal(t, filepath.Join(resolvedOuterWT, ".claude", "worktrees", "inner-wt"), gotNested.rootPath)
 		assert.Equal(t, export.WorktreeLinked, gotNested.worktreeKind)
 	})
+
+	t.Run("bare roborev ci-worktrees path stops discovery without climbing into outer repo", func(t *testing.T) {
+		t.Parallel()
+		workspace := filepath.Join(t.TempDir(), "workspace")
+		makeRepo(t, workspace, "https://example.com/org/outer.git")
+
+		bareDeletedSub := filepath.Join(workspace, ".roborev", "ci-worktrees", "roborev-ci-1-2", "src")
+		got := discoverLocalGitIdentity(bareDeletedSub, allowAll)
+		assert.True(t, got.checkoutMissing, "deleted bare roborev CI worktree must not climb into outer repo")
+		assert.False(t, got.checkoutPresent)
+		assert.Empty(t, got.remotes)
+		assert.Empty(t, got.rootPath)
+
+		bareDeletedRoot := filepath.Join(workspace, ".roborev", "ci-worktrees", "roborev-ci-1-2")
+		gotRoot := discoverLocalGitIdentity(bareDeletedRoot, allowAll)
+		assert.True(t, gotRoot.checkoutMissing)
+		assert.Empty(t, gotRoot.remotes)
+		assert.Empty(t, gotRoot.rootPath)
+
+		// Plain non-Git directory at the bare CI worktree root stays bounded too.
+		require.NoError(t, os.MkdirAll(bareDeletedRoot, 0o755))
+		gotPresent := discoverLocalGitIdentity(bareDeletedRoot, allowAll)
+		assert.True(t, gotPresent.checkoutPresent)
+		assert.False(t, gotPresent.checkoutMissing)
+		assert.Empty(t, gotPresent.remotes)
+		assert.Empty(t, gotPresent.rootPath)
+	})
+
+	t.Run("refreshing missing subdir in recreated non-Git worktree retracts root and siblings while keeping direct history", func(t *testing.T) {
+		t.Parallel()
+		ctx := t.Context()
+		home := t.TempDir()
+		codexRoot := filepath.Join(home, ".codex", "worktrees", "ab12", "my-app")
+		codexSub := filepath.Join(codexRoot, "sub")
+		codexSibling := filepath.Join(codexRoot, "other")
+		codexDirect := filepath.Join(codexRoot, "hist")
+
+		database := openTestDB(t)
+		engine := NewEngine(ctx, database, EngineConfig{Machine: "local"})
+		t.Cleanup(engine.Close)
+		now := time.Now().UTC().Add(-time.Hour)
+		remote := "https://example.com/org/my-app.git"
+
+		require.NoError(t, database.UpsertSessionWithProjectIdentity(ctx, db.Session{
+			ID: "main-1", Project: "my_app", Machine: "local", Agent: "claude", Cwd: filepath.Join(home, "my-app"),
+		}, export.ProjectIdentityObservation{
+			SessionID: "main-1", Project: "my_app", Machine: "local",
+			RootPath: filepath.Join(home, "my-app"), RepositoryPath: filepath.Join(home, "my-app"),
+			WorktreeRelationship: export.WorktreeMain, GitRemote: remote,
+			GitRemoteName: "origin", RemoteResolution: export.ProjectResolutionResolved, ObservedAt: now,
+		}, "my_app"))
+		for _, tc := range []struct {
+			id, cwd string
+		}{
+			{"wt-root", codexRoot},
+			{"wt-sub", codexSub},
+			{"wt-other", codexSibling},
+		} {
+			require.NoError(t, database.UpsertSessionWithProjectIdentity(ctx, db.Session{
+				ID: tc.id, Project: "my_app", Machine: "local", Agent: "claude", Cwd: tc.cwd,
+			}, export.ProjectIdentityObservation{
+				SessionID: tc.id, Project: "my_app", Machine: "local",
+				RootPath: tc.cwd, RemoteResolution: export.ProjectResolutionUnknown,
+				CheckoutMissing: true, ObservedAt: now.Add(time.Minute),
+			}, "my_app"))
+		}
+		// Historical direct Git identity inside the same worktree must stay intact.
+		require.NoError(t, database.UpsertSessionWithProjectIdentity(ctx, db.Session{
+			ID: "wt-direct", Project: "my_app", Machine: "local", Agent: "claude", Cwd: codexDirect,
+		}, export.ProjectIdentityObservation{
+			SessionID: "wt-direct", Project: "my_app", Machine: "local",
+			RootPath: codexRoot, RepositoryPath: filepath.Join(home, "my-app"),
+			WorktreeRelationship: export.WorktreeLinked, GitRemote: remote,
+			GitRemoteName: "origin", RemoteResolution: export.ProjectResolutionResolved,
+			ObservedAt: now.Add(time.Minute),
+		}, "my_app"))
+
+		// Recreate codexRoot as a plain non-Git directory (sub and other stay deleted).
+		require.NoError(t, os.MkdirAll(codexRoot, 0o755))
+		resolvedCodexRoot, err := filepath.EvalSymlinks(codexRoot)
+		require.NoError(t, err)
+
+		subSess := db.Session{ID: "wt-sub", Project: "my_app", Machine: "local", Agent: "claude", Cwd: codexSub}
+		obs, ok := engine.projectIdentityObservation(subSess)
+		require.True(t, ok)
+		assert.True(t, obs.CheckoutPresent)
+		assert.Equal(t, resolvedCodexRoot, obs.CheckoutBoundaryPath)
+		require.NoError(t, engine.writeProjectIdentityObservation(ctx, subSess))
+
+		snaps, err := database.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"wt-root", "wt-sub", "wt-other", "wt-direct"})
+		require.NoError(t, err)
+		assert.Empty(t, snaps["wt-sub"].NormalizedRemote)
+		assert.Empty(t, snaps["wt-root"].NormalizedRemote, "root session must retract via preserved checkout boundary")
+		assert.Empty(t, snaps["wt-other"].NormalizedRemote, "sibling subdir session must retract via preserved checkout boundary")
+		assert.Equal(t, "example.com/org/my-app", snaps["wt-direct"].NormalizedRemote, "historical direct identity must remain intact")
+	})
 }

@@ -167,6 +167,10 @@ func (db *DB) ApplyWorktreeReclassification(
 			ErrWorktreeMappingSetChanged
 	}
 
+	beforeMappings, err := db.loadActiveWorktreeMappings(ctx, tx, normalized.Machine)
+	if err != nil {
+		return WorktreeProjectMapping{}, WorktreeReclassificationPreview{}, err
+	}
 	mapping, err := upsertWorktreeReclassificationMappingTx(
 		ctx, tx, normalized, collision,
 	)
@@ -191,6 +195,11 @@ func (db *DB) ApplyWorktreeReclassification(
 	}
 	if err := db.reconcileInheritedWorktreeIdentitiesForMachineTx(
 		ctx, tx, normalized.Machine,
+	); err != nil {
+		return WorktreeProjectMapping{}, WorktreeReclassificationPreview{}, err
+	}
+	if err := db.republishMappedProjectSessionsTx(
+		ctx, tx, normalized.Machine, beforeMappings, true,
 	); err != nil {
 		return WorktreeProjectMapping{}, WorktreeReclassificationPreview{}, err
 	}

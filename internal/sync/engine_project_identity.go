@@ -17,20 +17,21 @@ import (
 )
 
 type projectIdentityCacheEntry struct {
-	rootPath         string
-	repositoryPath   string
-	gitDir           string
-	gitRemoteName    string
-	gitRemote        string
-	remoteResolution export.ProjectResolution
-	remoteCandidates int
-	worktreeName     string
-	worktreeRootPath string
-	worktreeKind     export.WorktreeRelationship
-	checkoutMissing  bool
-	checkoutPresent  bool
-	discoveredAt     time.Time
-	expiresAt        time.Time
+	rootPath             string
+	repositoryPath       string
+	gitDir               string
+	gitRemoteName        string
+	gitRemote            string
+	remoteResolution     export.ProjectResolution
+	remoteCandidates     int
+	worktreeName         string
+	worktreeRootPath     string
+	worktreeKind         export.WorktreeRelationship
+	checkoutMissing      bool
+	checkoutPresent      bool
+	checkoutBoundaryPath string
+	discoveredAt         time.Time
+	expiresAt            time.Time
 }
 
 type projectIdentityWrittenEntry struct {
@@ -43,14 +44,15 @@ type projectIdentityWrittenEntry struct {
 }
 
 type localGitIdentity struct {
-	rootPath        string
-	repositoryPath  string
-	gitDir          string
-	remotes         map[string]string
-	worktreeKind    export.WorktreeRelationship
-	checkoutMissing bool
-	checkoutPresent bool
-	siblingConflict bool
+	rootPath             string
+	repositoryPath       string
+	gitDir               string
+	remotes              map[string]string
+	worktreeKind         export.WorktreeRelationship
+	checkoutMissing      bool
+	checkoutPresent      bool
+	checkoutBoundaryPath string
+	siblingConflict      bool
 }
 
 func identityObservationOrZero(
@@ -79,13 +81,14 @@ func (e *Engine) projectIdentityObservation(
 		observedAt = time.Now().UTC()
 	}
 	obs := export.ProjectIdentityObservation{
-		SessionID:       s.ID,
-		Project:         project,
-		Machine:         machine,
-		RootPath:        cached.rootPath,
-		ObservedAt:      observedAt,
-		CheckoutMissing: cached.checkoutMissing,
-		CheckoutPresent: cached.checkoutPresent,
+		SessionID:            s.ID,
+		Project:              project,
+		Machine:              machine,
+		RootPath:             cached.rootPath,
+		ObservedAt:           observedAt,
+		CheckoutMissing:      cached.checkoutMissing,
+		CheckoutPresent:      cached.checkoutPresent,
+		CheckoutBoundaryPath: cached.checkoutBoundaryPath,
 	}
 	obs.GitRemoteName = cached.gitRemoteName
 	obs.GitRemote = cached.gitRemote
@@ -266,6 +269,7 @@ func (e *Engine) cachedProjectIdentity(machine, rootPath string) projectIdentity
 		} else {
 			identity.checkoutMissing = discovered.checkoutMissing
 			identity.checkoutPresent = discovered.checkoutPresent
+			identity.checkoutBoundaryPath = discovered.checkoutBoundaryPath
 		}
 	}
 	if identity.worktreeRootPath == "" {
@@ -363,6 +367,7 @@ func projectIdentityObservationFingerprint(
 		strconv.Itoa(obs.RemoteCandidateCount),
 		strconv.FormatBool(obs.CheckoutMissing),
 		strconv.FormatBool(obs.CheckoutPresent),
+		obs.CheckoutBoundaryPath,
 	}, "\x00")
 }
 
@@ -402,12 +407,22 @@ func discoverLocalGitIdentityWithBoundary(
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			if bound := selectWorktreeDiscoveryBoundary(cleaned, customBoundary); bound.path != "" {
+				resolvedBound := resolveBoundaryPath(bound.path, mayProbe)
 				if surviving, ok := survivingAncestorWithinBoundary(cleaned, bound.path, mayProbe); ok {
 					if id := discoverGitIdentityWithinBoundary(surviving, bound.path, mayProbe); id.rootPath != "" {
 						return id
 					}
-					if bound.exactCheckout || surviving != resolveBoundaryPath(bound.path, mayProbe) {
-						return localGitIdentity{checkoutPresent: true}
+					if bound.exactCheckout {
+						return localGitIdentity{
+							checkoutPresent:      true,
+							checkoutBoundaryPath: resolvedBound,
+						}
+					}
+					if surviving != resolvedBound {
+						return localGitIdentity{
+							checkoutPresent:      true,
+							checkoutBoundaryPath: surviving,
+						}
 					}
 				}
 				if bound.isKnown {
@@ -419,7 +434,10 @@ func discoverLocalGitIdentityWithBoundary(
 						// Record checkout_missing = -1 so DB inheritance stays blocked
 						// and full rebuilds do not restore a stale inherited or missing
 						// snapshot over the live sibling conflict.
-						return localGitIdentity{checkoutPresent: true}
+						return localGitIdentity{
+							checkoutPresent:      true,
+							checkoutBoundaryPath: resolvedBound,
+						}
 					}
 				}
 				return localGitIdentity{checkoutMissing: true}
@@ -437,7 +455,14 @@ func discoverLocalGitIdentityWithBoundary(
 	if id := discoverGitIdentityWithinBoundary(resolved, bound.path, mayProbe); id.rootPath != "" {
 		return id
 	}
-	return localGitIdentity{checkoutPresent: true}
+	var boundaryPath string
+	if bound.exactCheckout && bound.path != "" {
+		boundaryPath = resolveBoundaryPath(bound.path, mayProbe)
+	}
+	return localGitIdentity{
+		checkoutPresent:      true,
+		checkoutBoundaryPath: boundaryPath,
+	}
 }
 
 type worktreeDiscoveryBoundary struct {
@@ -604,10 +629,17 @@ func knownWorktreeLayoutMatch(cleaned string) knownWorktreeMatch {
 		marker := sep + relMarker + sep
 		for before, after := range markerSplits(cleaned, marker) {
 			repo, rest, hasLeaf := strings.Cut(after, sep)
-			if !hasLeaf || !validSeg(repo) {
+			if !validSeg(repo) {
 				continue
 			}
 			if relMarker == filepath.Join(".roborev", "ci-worktrees") && parser.IsRoborevCIWorktreeLeaf(repo) {
+				consider(knownWorktreeMatch{
+					kind: knownWorktreeLayoutOpaque,
+					root: filepath.Clean(before + marker + repo),
+				})
+				continue
+			}
+			if !hasLeaf {
 				continue
 			}
 			leaf, _, _ := strings.Cut(rest, sep)

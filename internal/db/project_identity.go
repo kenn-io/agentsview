@@ -1014,6 +1014,21 @@ func (db *DB) upsertProjectIdentityObservationWithSnapshotProjectDeferredTxConte
 		}
 		adopted = true
 	}
+	staleMissing := false
+	if isDeletedWorktreeInheritanceCandidate(normalized) && !normalized.SourceRecorded {
+		newerPresent, presentAt, err := db.hasNewerPresentCheckoutEvidenceTx(
+			ctx, tx, normalized.Machine, normalized.RootPath, normalized.ObservedAt,
+		)
+		if err != nil {
+			return false, nil, err
+		}
+		if newerPresent {
+			normalized.CheckoutMissing = false
+			normalized.CheckoutPresent = true
+			normalized.ObservedAt = presentAt
+			staleMissing = true
+		}
+	}
 	var inherited bool
 	if deferredReconcile != nil {
 		if isDeletedWorktreeInheritanceCandidate(normalized) {
@@ -1063,9 +1078,9 @@ func (db *DB) upsertProjectIdentityObservationWithSnapshotProjectDeferredTxConte
 	if promoted == nil && adopted {
 		promoted = &liveTouchPromotion{obs: normalized}
 	}
-	if !inherited && !checkoutStale && normalized.SourceArchiveID == "" &&
+	if !inherited && !checkoutStale && !staleMissing && normalized.SourceArchiveID == "" &&
 		normalized.CheckoutPresent && normalized.Machine != "" && normalized.RootPath != "" {
-		if err := retractInheritedSiblingsForPresentCheckoutTx(ctx, tx, normalized); err != nil {
+		if err := db.retractInheritedSiblingsForPresentCheckoutTx(ctx, tx, normalized); err != nil {
 			return false, nil, err
 		}
 	}
@@ -1454,32 +1469,53 @@ func (db *DB) reconcileInheritedWorktreeIdentitiesTx(
 	queryRow := func(ctx context.Context, query string, args ...any) rowScanner {
 		return tx.QueryRowContext(ctx, query, args...)
 	}
-	evaluate := func(candidate inheritedWorktreeCandidate) (apply bool, change bool, err error) {
+	evaluate := func(candidate inheritedWorktreeCandidate) (apply bool, change bool, presentAt time.Time, err error) {
+		newerPresent, seenPresentAt, presErr := db.hasNewerPresentCheckoutEvidenceTx(
+			ctx, tx, candidate.obs.Machine, candidate.obs.RootPath, candidate.obs.ObservedAt,
+		)
+		if presErr != nil {
+			return false, false, time.Time{}, presErr
+		}
+		if newerPresent {
+			if !candidate.inherited {
+				return false, false, seenPresentAt, nil
+			}
+			return false, true, seenPresentAt, nil
+		}
 		if hasRemote {
 			eligible, eligErr := db.isInheritedWorktreeEligibleTx(
 				ctx, tx, candidate.obs.Machine, candidate.obs.RootPath, candidate.obs.Project, project,
 			)
 			if eligErr != nil {
-				return false, false, eligErr
+				return false, false, time.Time{}, eligErr
 			}
 			if eligible {
 				if candidate.inherited && candidate.obs.NormalizedRemote == targetNormalized {
-					return false, false, nil
+					return false, false, time.Time{}, nil
 				}
-				return true, true, nil
+				return true, true, time.Time{}, nil
 			}
 		}
 		if !candidate.inherited {
-			return false, false, nil
+			return false, false, time.Time{}, nil
 		}
-		return false, true, nil
+		return false, true, time.Time{}, nil
 	}
 
-	transform := func(obs export.ProjectIdentityObservation, apply bool) (export.ProjectIdentityObservation, error) {
+	transform := func(obs export.ProjectIdentityObservation, apply bool, presentAt time.Time) (export.ProjectIdentityObservation, error) {
 		if apply {
 			return applyInheritedWorktreeRemote(obs, gitRemote)
 		}
-		return retractInheritedWorktreeRemote(obs)
+		next, err := retractInheritedWorktreeRemote(obs)
+		if err != nil {
+			return export.ProjectIdentityObservation{}, err
+		}
+		if !presentAt.IsZero() {
+			next.CheckoutMissing = false
+			next.CheckoutPresent = true
+			next.ObservedAt = presentAt
+		}
+		return next, nil
 	}
 
 	type aggKey struct {
@@ -1488,14 +1524,14 @@ func (db *DB) reconcileInheritedWorktreeIdentitiesTx(
 	}
 	reconcileSet := map[aggKey]struct{}{}
 	for _, candidate := range snapCandidates {
-		apply, change, evalErr := evaluate(candidate)
+		apply, change, presentAt, evalErr := evaluate(candidate)
 		if evalErr != nil {
 			return evalErr
 		}
 		if !change {
 			continue
 		}
-		next, normErr := transform(candidate.obs, apply)
+		next, normErr := transform(candidate.obs, apply, presentAt)
 		if normErr != nil {
 			return normErr
 		}
@@ -1534,7 +1570,7 @@ func (db *DB) reconcileInheritedWorktreeIdentitiesTx(
 	}
 
 	for _, candidate := range aggOnlyCandidates {
-		apply, change, evalErr := evaluate(candidate)
+		apply, change, presentAt, evalErr := evaluate(candidate)
 		if evalErr != nil {
 			return evalErr
 		}
@@ -1553,7 +1589,7 @@ func (db *DB) reconcileInheritedWorktreeIdentitiesTx(
 				return fmt.Errorf("removing superseded inherited observation: %w", err)
 			}
 		}
-		nextAggregate, normErr := transform(candidate.obs, apply)
+		nextAggregate, normErr := transform(candidate.obs, apply, presentAt)
 		if normErr != nil {
 			return normErr
 		}
@@ -1734,18 +1770,199 @@ func snapshotCandidateScanDest(
 	}
 }
 
-func listPresentCheckoutSiblingCandidatesTx(
+func rootOrDescendantFilter(col, rootPath string) (string, []any) {
+	normRoot := normalizedMappingPath(rootPath)
+	if normRoot == "" {
+		return col + ` = ?`, []any{rootPath}
+	}
+	normCol := `replace(rtrim(` + col + `, '/\'), '\', '/')`
+	return `(` + col + ` = ? OR ` + normCol + ` = ? OR substr(` + normCol + `, 1, length(?) + 1) = ? || '/')`,
+		[]any{rootPath, normRoot, normRoot, normRoot}
+}
+
+func pathWithinNormalizedRoot(path, root string) bool {
+	if path == "" || root == "" {
+		return false
+	}
+	if path == root {
+		return true
+	}
+	return strings.HasPrefix(path, strings.TrimSuffix(root, "/")+"/")
+}
+
+func parentNormalizedPath(p string) string {
+	p = strings.TrimSuffix(p, "/")
+	idx := strings.LastIndex(p, "/")
+	if idx <= 0 {
+		return ""
+	}
+	return p[:idx]
+}
+
+func checkoutBoundaryForPath(mappings []WorktreeProjectMapping, normPath string) (string, bool) {
+	if normPath == "" {
+		return "", false
+	}
+	known, _ := knownWorktreeCheckoutRoot(normPath)
+	custom, customExact := mappingCheckoutBoundary(mappings, normPath)
+	if custom != "" && (known == "" || (custom != known && pathWithinNormalizedRoot(custom, known))) {
+		return custom, customExact
+	}
+	if known != "" {
+		return known, true
+	}
+	return "", false
+}
+
+func presentCheckoutScopeRoot(mappings []WorktreeProjectMapping, present export.ProjectIdentityObservation) string {
+	normRoot := normalizedMappingPath(present.RootPath)
+	if normBound := normalizedMappingPath(present.CheckoutBoundaryPath); normBound != "" &&
+		pathWithinNormalizedRoot(normRoot, normBound) {
+		return present.CheckoutBoundaryPath
+	}
+	if bound, exact := checkoutBoundaryForPath(mappings, normRoot); bound != "" && exact {
+		return bound
+	}
+	return present.RootPath
+}
+
+// samePresentCheckoutDescendant reports whether normCand belongs to the same
+// checkout as normScope so presence propagation and aggregate cleanup stay
+// within one checkout and never cross into independent nested worktrees or
+// out of a plain non-Git parent directory or explicit mapping container.
+func samePresentCheckoutDescendant(
+	mappings []WorktreeProjectMapping,
+	normScope string,
+	isGitCheckout bool,
+	normCand string,
+) bool {
+	if normScope == "" || normCand == "" {
+		return false
+	}
+	if normCand == normScope {
+		return true
+	}
+	if !pathWithinNormalizedRoot(normCand, normScope) {
+		return false
+	}
+	scopeBound, scopeExact := checkoutBoundaryForPath(mappings, normScope)
+	candBound, _ := checkoutBoundaryForPath(mappings, normCand)
+	if isGitCheckout {
+		return candBound == scopeBound
+	}
+	if scopeBound == "" {
+		return false
+	}
+	if normScope == scopeBound && !scopeExact {
+		return false
+	}
+	return candBound == scopeBound
+}
+
+func (db *DB) hasNewerPresentCheckoutEvidenceTx(
 	ctx context.Context,
 	tx *sql.Tx,
 	machine, rootPath string,
-) ([]inheritedWorktreeCandidate, error) {
-	normRoot := strings.TrimRight(strings.ReplaceAll(rootPath, `\`, "/"), "/")
-	rootFilter := `snap.root_path = ?`
-	args := []any{machine, rootPath}
-	if normRoot != "" {
-		rootFilter = `(snap.root_path = ? OR substr(replace(rtrim(snap.root_path, '/\'), '\', '/'), 1, length(?) + 1) = ? || '/')`
-		args = append(args, normRoot, normRoot)
+	observedAt time.Time,
+) (bool, time.Time, error) {
+	machine = strings.TrimSpace(machine)
+	normRoot := normalizedMappingPath(rootPath)
+	if machine == "" || normRoot == "" || observedAt.IsZero() {
+		return false, time.Time{}, nil
 	}
+	mappings, err := db.loadActiveWorktreeMappings(ctx, tx, machine)
+	if err != nil {
+		return false, time.Time{}, err
+	}
+	bound, exact := checkoutBoundaryForPath(mappings, normRoot)
+	var rows *sql.Rows
+	if bound != "" && exact {
+		filterSQL, filterArgs := rootOrDescendantFilter("snap.root_path", bound)
+		args := append([]any{machine}, filterArgs...)
+		rows, err = tx.QueryContext(ctx, `
+			SELECT snap.root_path, snap.observed_at
+			FROM session_project_identity_snapshots snap
+			JOIN sessions s ON s.id = snap.session_id
+			WHERE s.deleted_at IS NULL
+			  AND snap.machine = ?
+			  AND snap.remote_inherited = 0
+			  AND snap.checkout_missing < 0
+			  AND `+filterSQL,
+			args...,
+		)
+	} else {
+		matchPaths := []string{normRoot}
+		if bound != "" {
+			for cur := parentNormalizedPath(normRoot); cur != "" && cur != bound && pathWithinNormalizedRoot(cur, bound); cur = parentNormalizedPath(cur) {
+				matchPaths = append(matchPaths, cur)
+			}
+		}
+		placeholders := make([]string, len(matchPaths))
+		args := make([]any, 0, len(matchPaths)+3)
+		args = append(args, machine)
+		for i, p := range matchPaths {
+			placeholders[i] = "?"
+			args = append(args, p)
+		}
+		normCol := `replace(rtrim(snap.root_path, '/\'), '\', '/')`
+		pathClause := normCol + ` IN (` + strings.Join(placeholders, ",") + `)`
+		if bound != "" && normRoot != bound {
+			pathClause = `(` + pathClause + ` OR substr(` + normCol + `, 1, length(?) + 1) = ? || '/')`
+			args = append(args, normRoot, normRoot)
+		}
+		rows, err = tx.QueryContext(ctx, `
+			SELECT snap.root_path, snap.observed_at
+			FROM session_project_identity_snapshots snap
+			JOIN sessions s ON s.id = snap.session_id
+			WHERE s.deleted_at IS NULL
+			  AND snap.machine = ?
+			  AND snap.remote_inherited = 0
+			  AND snap.checkout_missing < 0
+			  AND `+pathClause,
+			args...,
+		)
+	}
+	if err != nil {
+		return false, time.Time{}, fmt.Errorf("checking newer checkout presence: %w", err)
+	}
+	defer rows.Close()
+	var newest time.Time
+	for rows.Next() {
+		var candRoot, obsStr string
+		if err := rows.Scan(&candRoot, &obsStr); err != nil {
+			return false, time.Time{}, fmt.Errorf("scanning checkout presence: %w", err)
+		}
+		t, parseErr := time.Parse(time.RFC3339Nano, obsStr)
+		if parseErr != nil || !t.After(observedAt) {
+			continue
+		}
+		normCand := normalizedMappingPath(candRoot)
+		if bound != "" && exact {
+			if !samePresentCheckoutDescendant(mappings, bound, false, normCand) {
+				continue
+			}
+		} else if bound != "" && normRoot != bound && pathWithinNormalizedRoot(normCand, normRoot) &&
+			!samePresentCheckoutDescendant(mappings, normRoot, false, normCand) {
+			continue
+		}
+		if t.After(newest) {
+			newest = t
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return false, time.Time{}, fmt.Errorf("iterating checkout presence: %w", err)
+	}
+	return !newest.IsZero(), newest, nil
+}
+
+func listPresentCheckoutSiblingCandidatesTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	machine, scopeRoot string,
+	mappings []WorktreeProjectMapping,
+) ([]inheritedWorktreeCandidate, error) {
+	rootFilter, filterArgs := rootOrDescendantFilter("snap.root_path", scopeRoot)
+	args := append([]any{machine}, filterArgs...)
 	rows, err := tx.QueryContext(ctx, `
 		SELECT snap.session_id, s.project, `+inheritedWorktreeSnapshotColumnsSQL+`
 		FROM session_project_identity_snapshots snap
@@ -1760,15 +1977,31 @@ func listPresentCheckoutSiblingCandidatesTx(
 		return nil, fmt.Errorf("listing sibling snapshots for present checkout: %w", err)
 	}
 	defer rows.Close()
-	return scanInheritedWorktreeCandidates(rows, "present checkout sibling candidate", snapshotCandidateScanDest)
+	all, err := scanInheritedWorktreeCandidates(rows, "present checkout sibling candidate", snapshotCandidateScanDest)
+	if err != nil {
+		return nil, err
+	}
+	normScope := normalizedMappingPath(scopeRoot)
+	filtered := all[:0]
+	for _, c := range all {
+		if samePresentCheckoutDescendant(mappings, normScope, false, normalizedMappingPath(c.obs.RootPath)) {
+			filtered = append(filtered, c)
+		}
+	}
+	return filtered, nil
 }
 
-func retractInheritedSiblingsForPresentCheckoutTx(
+func (db *DB) retractInheritedSiblingsForPresentCheckoutTx(
 	ctx context.Context,
 	tx *sql.Tx,
 	present export.ProjectIdentityObservation,
 ) error {
-	candidates, err := listPresentCheckoutSiblingCandidatesTx(ctx, tx, present.Machine, present.RootPath)
+	mappings, err := db.loadActiveWorktreeMappings(ctx, tx, present.Machine)
+	if err != nil {
+		return err
+	}
+	scopeRoot := presentCheckoutScopeRoot(mappings, present)
+	candidates, err := listPresentCheckoutSiblingCandidatesTx(ctx, tx, present.Machine, scopeRoot, mappings)
 	if err != nil {
 		return err
 	}
@@ -1824,28 +2057,27 @@ func retractInheritedSiblingsForPresentCheckoutTx(
 			}
 		}
 	}
-	return deleteUnbackedInheritedAggregatesTx(ctx, tx, present.Machine, present.RootPath, true)
+	return db.deleteUnbackedInheritedAggregatesTx(ctx, tx, present.Machine, scopeRoot, false)
 }
 
-func deleteUnbackedInheritedAggregatesTx(
+func (db *DB) deleteUnbackedInheritedAggregatesTx(
 	ctx context.Context,
 	tx *sql.Tx,
 	machine, rootPath string,
-	includeDescendants bool,
+	isGitCheckout bool,
 ) error {
 	if machine == "" || rootPath == "" {
 		return nil
 	}
-	rootFilter := `root_path = ?`
-	args := []any{machine, rootPath}
-	if includeDescendants {
-		if normRoot := strings.TrimRight(strings.ReplaceAll(rootPath, `\`, "/"), "/"); normRoot != "" {
-			rootFilter = `(root_path = ? OR substr(replace(rtrim(root_path, '/\'), '\', '/'), 1, length(?) + 1) = ? || '/')`
-			args = append(args, normRoot, normRoot)
-		}
+	mappings, err := db.loadActiveWorktreeMappings(ctx, tx, machine)
+	if err != nil {
+		return err
 	}
-	if _, err := tx.ExecContext(ctx, `
-		DELETE FROM project_identity_observations
+	rootFilter, filterArgs := rootOrDescendantFilter("root_path", rootPath)
+	args := append([]any{machine}, filterArgs...)
+	rows, err := tx.QueryContext(ctx, `
+		SELECT rowid, root_path
+		FROM project_identity_observations
 		WHERE machine = ? AND `+rootFilter+` AND remote_inherited = 1
 		  AND NOT EXISTS (
 			SELECT 1 FROM session_project_identity_snapshots snap
@@ -1855,8 +2087,45 @@ func deleteUnbackedInheritedAggregatesTx(
 			  AND snap.root_path = project_identity_observations.root_path
 			  AND snap.remote_inherited = 1
 		  )`, args...,
-	); err != nil {
-		return fmt.Errorf("cleaning stale inherited aggregates for present checkout: %w", err)
+	)
+	if err != nil {
+		return fmt.Errorf("listing stale inherited aggregates for present checkout: %w", err)
+	}
+	defer rows.Close()
+	normScope := normalizedMappingPath(rootPath)
+	var deleteIDs []int64
+	for rows.Next() {
+		var rowID int64
+		var candRoot string
+		if err := rows.Scan(&rowID, &candRoot); err != nil {
+			return fmt.Errorf("scanning stale inherited aggregate: %w", err)
+		}
+		if samePresentCheckoutDescendant(mappings, normScope, isGitCheckout, normalizedMappingPath(candRoot)) {
+			deleteIDs = append(deleteIDs, rowID)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterating stale inherited aggregates: %w", err)
+	}
+	if err := rows.Close(); err != nil {
+		return fmt.Errorf("closing stale inherited aggregates: %w", err)
+	}
+	if len(deleteIDs) == 0 {
+		return nil
+	}
+	for chunk := range slices.Chunk(deleteIDs, 500) {
+		placeholders := make([]string, len(chunk))
+		delArgs := make([]any, len(chunk))
+		for i, id := range chunk {
+			placeholders[i] = "?"
+			delArgs[i] = id
+		}
+		if _, err := tx.ExecContext(ctx,
+			`DELETE FROM project_identity_observations WHERE rowid IN (`+strings.Join(placeholders, ",")+`)`,
+			delArgs...,
+		); err != nil {
+			return fmt.Errorf("cleaning stale inherited aggregates for present checkout: %w", err)
+		}
 	}
 	return nil
 }
@@ -2124,17 +2393,51 @@ func (db *DB) unambiguousRemoteForProjectMachineTx(
 }
 
 func isEphemeralWorktreePath(rootPath string) bool {
+	_, inheritable := knownWorktreeCheckoutRoot(rootPath)
+	return inheritable
+}
+
+// knownWorktreeCheckoutRoot returns the deepest normalized worktree root
+// directory matching a recognized ephemeral worktree layout, and whether that
+// layout is eligible for project-based DB remote inheritance.
+func knownWorktreeCheckoutRoot(rootPath string) (string, bool) {
 	p := normalizedMappingPath(rootPath)
 	if p == "" {
-		return false
+		return "", false
 	}
-	for _, marker := range []string{"/.claude/worktrees/", "/.worktrees/"} {
-		if before, after, ok := strings.Cut(p, marker); ok && before != "" {
-			leaf, _, _ := strings.Cut(after, "/")
-			if leaf != "" && leaf != "." && leaf != ".." {
-				return true
-			}
+	var bestRoot string
+	var bestInheritable bool
+	consider := func(root string, inheritable bool) {
+		if len(root) > len(bestRoot) {
+			bestRoot = root
+			bestInheritable = inheritable
 		}
+	}
+	validSeg := func(s string) bool {
+		return s != "" && s != "." && s != ".."
+	}
+	scanMarker := func(marker string, visit func(before, after string)) {
+		for offset := 0; offset < len(p); {
+			idx := strings.Index(p[offset:], marker)
+			if idx < 0 {
+				return
+			}
+			pos := offset + idx
+			offset = pos + 1
+			visit(p[:pos], p[pos+len(marker):])
+		}
+	}
+
+	for _, marker := range []string{"/.claude/worktrees/", "/.worktrees/"} {
+		scanMarker(marker, func(before, after string) {
+			if before == "" {
+				return
+			}
+			leaf, _, _ := strings.Cut(after, "/")
+			if validSeg(leaf) {
+				consider(before+marker+leaf, true)
+			}
+		})
 	}
 	for _, marker := range []string{
 		"/.roborev/ci-worktrees/",
@@ -2144,41 +2447,46 @@ func isEphemeralWorktreePath(rootPath string) bool {
 		"/.t3/worktrees/",
 		"/.t3code/worktrees/",
 	} {
-		if _, after, ok := strings.Cut(p, marker); ok {
+		scanMarker(marker, func(before, after string) {
 			first, rest, hasSecond := strings.Cut(after, "/")
-			if !hasSecond || first == "" || first == "." || first == ".." {
-				continue
+			if !validSeg(first) {
+				return
 			}
 			if marker == "/.roborev/ci-worktrees/" && parser.IsRoborevCIWorktreeLeaf(first) {
-				continue
+				consider(before+marker+first, false)
+				return
+			}
+			if !hasSecond {
+				return
 			}
 			second, _, _ := strings.Cut(rest, "/")
-			if second != "" && second != "." && second != ".." {
-				return true
+			if validSeg(second) {
+				consider(before+marker+first+"/"+second, true)
 			}
-		}
+		})
 	}
 	for _, marker := range []string{"/worktrees/github/github.com/", "/worktrees/github.com/"} {
-		if _, after, ok := strings.Cut(p, marker); ok {
+		scanMarker(marker, func(before, after string) {
 			parts := strings.Split(after, "/")
-			if len(parts) >= 3 &&
-				parts[0] != "" && parts[0] != "." && parts[0] != ".." &&
-				parts[1] != "" && parts[1] != "." && parts[1] != ".." &&
-				parts[2] != "" && parts[2] != "." && parts[2] != ".." {
-				return true
+			if len(parts) >= 3 && validSeg(parts[0]) && validSeg(parts[1]) && validSeg(parts[2]) {
+				consider(before+marker+parts[0]+"/"+parts[1]+"/"+parts[2], true)
 			}
-		}
+		})
 	}
 	parts := strings.Split(p, "/")
 	for i, part := range parts {
 		if strings.HasSuffix(part, ".worktrees") && part != ".worktrees" && i+1 < len(parts) {
 			leaf := parts[i+1]
-			if leaf != "" && leaf != "." && leaf != ".." {
-				return true
+			if !validSeg(leaf) {
+				continue
+			}
+			container := strings.Join(parts[:i+1], "/")
+			if container != "" {
+				consider(container+"/"+leaf, true)
 			}
 		}
 	}
-	return false
+	return bestRoot, bestInheritable
 }
 
 func writeSessionProjectIdentitySnapshotExec(
@@ -2671,17 +2979,31 @@ func upsertSessionProjectIdentitySnapshotExec(
 				}
 			}
 			// Record missing-checkout state on an existing unknown snapshot
-			// when permitted local discovery updates whether the directory exists.
+			// when permitted local discovery updates whether the directory exists,
+			// without letting stale cached observations overwrite newer presence.
 			if !obs.SourceRecorded &&
 				existing == export.ProjectResolutionUnknown &&
 				obs.RemoteResolution == export.ProjectResolutionUnknown &&
-				existingCheckoutMissing != obsCheckoutMissingInt &&
-				exactCheckout {
-				if _, err := tx.ExecContext(ctx, `
-					UPDATE session_project_identity_snapshots
-					SET checkout_missing = ? WHERE session_id = ?`,
-					obsCheckoutMissingInt, obs.SessionID); err != nil {
-					return nil, fmt.Errorf("updating checkout missing flag: %w", err)
+				exactCheckout && notOlder {
+				if existingCheckoutMissing != obsCheckoutMissingInt {
+					updateAt := existingObservedAtStr
+					if !obs.ObservedAt.IsZero() && (!hasExistingObservedAt || obs.ObservedAt.After(existingObservedAt)) {
+						updateAt = obs.ObservedAt.UTC().Format(time.RFC3339Nano)
+					}
+					if _, err := tx.ExecContext(ctx, `
+						UPDATE session_project_identity_snapshots
+						SET checkout_missing = ?, observed_at = ? WHERE session_id = ?`,
+						obsCheckoutMissingInt, updateAt, obs.SessionID); err != nil {
+						return nil, fmt.Errorf("updating checkout missing flag: %w", err)
+					}
+				} else if obsCheckoutMissingInt < 0 && !obs.ObservedAt.IsZero() &&
+					(!hasExistingObservedAt || obs.ObservedAt.After(existingObservedAt)) {
+					if _, err := tx.ExecContext(ctx, `
+						UPDATE session_project_identity_snapshots
+						SET observed_at = ? WHERE session_id = ?`,
+						obs.ObservedAt.UTC().Format(time.RFC3339Nano), obs.SessionID); err != nil {
+						return nil, fmt.Errorf("refreshing checkout presence timestamp: %w", err)
+					}
 				}
 			}
 			if allowProjectCorrection && existingProject != obs.Project {

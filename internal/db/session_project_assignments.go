@@ -1,6 +1,7 @@
 package db
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -75,6 +76,16 @@ func (db *DB) AssignSessionProject(
 		)
 	}
 
+	var hadAssignment bool
+	if err := tx.QueryRowContext(ctx,
+		`SELECT EXISTS(SELECT 1 FROM session_project_assignments WHERE session_id = ?)`,
+		sessionID,
+	).Scan(&hadAssignment); err != nil {
+		return SessionProjectAssignment{}, fmt.Errorf(
+			"checking existing session project assignment: %w", err,
+		)
+	}
+
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO session_project_assignments (
 			session_id, project, original_project
@@ -109,6 +120,10 @@ func (db *DB) AssignSessionProject(
 			if err := db.reconcileInheritedWorktreeIdentitiesTx(ctx, tx, proj, machine); err != nil {
 				return SessionProjectAssignment{}, err
 			}
+		}
+	} else if !hadAssignment {
+		if err := db.republishMappedSessionIfAlignmentChangedTx(ctx, tx, sessionID); err != nil {
+			return SessionProjectAssignment{}, err
 		}
 	}
 
@@ -228,6 +243,10 @@ func (db *DB) ClearSessionProjectAssignment(
 				return ClearedSessionProjectAssignment{}, err
 			}
 		}
+	} else {
+		if err := db.republishMappedSessionIfAlignmentChangedTx(ctx, tx, sessionID); err != nil {
+			return ClearedSessionProjectAssignment{}, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return ClearedSessionProjectAssignment{}, fmt.Errorf(
@@ -238,4 +257,47 @@ func (db *DB) ClearSessionProjectAssignment(
 		SessionID: sessionID,
 		Project:   effectiveProject,
 	}, nil
+}
+
+func (db *DB) republishMappedSessionIfAlignmentChangedTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	sessionID string,
+) error {
+	var machine, sessProj, cwd, snapProj, rootPath string
+	var deleted bool
+	err := tx.QueryRowContext(ctx, `
+		SELECT s.machine, s.project, s.cwd, snap.project, snap.root_path, s.deleted_at IS NOT NULL
+		FROM sessions s
+		JOIN session_project_identity_snapshots snap ON snap.session_id = s.id
+		WHERE s.id = ?
+		  AND snap.remote_resolution = 'resolved'
+		  AND snap.git_remote != ''
+		  AND snap.project != s.project
+		  AND (EXISTS (SELECT 1 FROM conversation_messages cm WHERE cm.session_id = s.id AND cm.removed = 0)
+		    OR EXISTS (SELECT 1 FROM conversation_session_changes cc WHERE cc.session_id = s.id))`,
+		sessionID,
+	).Scan(&machine, &sessProj, &cwd, &snapProj, &rootPath, &deleted)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("checking mapped session for republish: %w", err)
+	}
+	effective := strings.TrimSpace(sessProj)
+	matchPath := cmp.Or(strings.TrimSpace(cwd), strings.TrimSpace(rootPath))
+	if effective == "" || matchPath == "" {
+		return nil
+	}
+	mappings, err := db.loadActiveWorktreeMappings(ctx, tx, machine)
+	if err != nil {
+		return err
+	}
+	current := cmp.Or(strings.TrimSpace(snapProj), effective)
+	if mapped, ok := ResolveWorktreeProjectFromMappings(mappings, matchPath, current); !ok || mapped != effective {
+		return nil
+	}
+	return publishConversationSessionChangesTx(ctx, tx, []conversationSessionChangeTarget{
+		{id: sessionID, deleted: deleted},
+	})
 }

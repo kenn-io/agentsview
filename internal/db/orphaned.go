@@ -2076,7 +2076,7 @@ func (d *DB) CopySessionMetadataFrom(
 			)`); err != nil {
 			return fmt.Errorf("copying session project identity snapshots: %w", err)
 		}
-		if err := restoreFreshSnapshotPreserveStateTx(ctx, tx, freshVerified, freshMissing); err != nil {
+		if err := d.restoreFreshSnapshotPreserveStateTx(ctx, tx, freshVerified, freshMissing); err != nil {
 			return err
 		}
 	}
@@ -2555,7 +2555,7 @@ func captureFreshSnapshotPreserveStateTx(
 	return verified, presence, nil
 }
 
-func restoreFreshSnapshotPreserveStateTx(
+func (db *DB) restoreFreshSnapshotPreserveStateTx(
 	ctx context.Context,
 	tx *sql.Tx,
 	verified map[string]freshVerifiedSnapshotState,
@@ -2624,7 +2624,7 @@ func restoreFreshSnapshotPreserveStateTx(
 			}
 		} else if fresh.checkoutMissing < 0 && fresh.machine != "" && fresh.rootPath != "" {
 			if fresh.isNonGitPresent {
-				if err := retractInheritedSiblingsForPresentCheckoutTx(ctx, tx, export.ProjectIdentityObservation{
+				if err := db.retractInheritedSiblingsForPresentCheckoutTx(ctx, tx, export.ProjectIdentityObservation{
 					SessionID:       id,
 					Machine:         fresh.machine,
 					RootPath:        fresh.rootPath,
@@ -2633,12 +2633,13 @@ func restoreFreshSnapshotPreserveStateTx(
 				}); err != nil {
 					return err
 				}
+			} else {
+				rebuiltRoots[presentRootKey{machine: fresh.machine, rootPath: fresh.rootPath}] = struct{}{}
 			}
-			rebuiltRoots[presentRootKey{machine: fresh.machine, rootPath: fresh.rootPath}] = struct{}{}
 		}
 	}
 	for key := range rebuiltRoots {
-		if err := deleteUnbackedInheritedAggregatesTx(ctx, tx, key.machine, key.rootPath, true); err != nil {
+		if err := db.deleteUnbackedInheritedAggregatesTx(ctx, tx, key.machine, key.rootPath, true); err != nil {
 			return err
 		}
 	}

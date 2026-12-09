@@ -5841,3 +5841,269 @@ func TestConfiguredWorktreeMappingsDigestAcrossResyncAndAdoption(t *testing.T) {
 		assert.Equal(t, export.ProjectResolutionResolved, snaps["wt-cfg"].RemoteResolution)
 	})
 }
+
+func TestWorktreeReclassificationAndManualAssignmentRepublishUnchangedProject(t *testing.T) {
+	ctx := t.Context()
+	now := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
+
+	seedMappedSession := func(t *testing.T, d *DB) WorktreeProjectMapping {
+		t.Helper()
+		created, err := d.CreateWorktreeProjectMapping(ctx, WorktreeProjectMapping{
+			Machine: "remote-box", PathPrefix: "/custom/pool", Layout: WorktreeMappingLayoutExplicit,
+			Project: "my_app", Enabled: true,
+		})
+		require.NoError(t, err)
+		require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, Session{
+			ID: "imp-1", Project: "my_app", Machine: "remote-box", Agent: "claude", Cwd: "/custom/pool/run-1",
+		}, export.ProjectIdentityObservation{
+			SessionID: "imp-1", Project: "my_app", Machine: "remote-box",
+			RootPath: "/custom/pool/run-1", RepositoryPath: "/workspace/my-app",
+			WorktreeRelationship: export.WorktreeLinked, GitRemote: "https://example.com/org/my-app.git",
+			GitRemoteName: "origin", RemoteResolution: export.ProjectResolutionResolved, ObservedAt: now,
+		}, "run-1"))
+		require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
+			if _, execErr := tx.ExecContext(ctx, `
+				INSERT INTO archive_metadata(key, value)
+				VALUES ('conversation_publication_revision', '1')
+				ON CONFLICT(key) DO UPDATE SET value = '1'`); execErr != nil {
+				return execErr
+			}
+			_, execErr := tx.ExecContext(ctx, `
+				INSERT INTO conversation_session_changes(session_id, revision, deleted)
+				VALUES ('imp-1', 1, 0)
+				ON CONFLICT(session_id) DO UPDATE SET revision = 1, deleted = 0`)
+			return execErr
+		}))
+		return created
+	}
+
+	readRevision := func(t *testing.T, d *DB) int64 {
+		t.Helper()
+		var rev int64
+		require.NoError(t, d.getReader().QueryRowContext(ctx, `
+			SELECT revision FROM conversation_session_changes WHERE session_id = 'imp-1'`,
+		).Scan(&rev))
+		return rev
+	}
+
+	t.Run("disabling mapping via reclassification republishes unchanged session project", func(t *testing.T) {
+		d := testDB(t)
+		created := seedMappedSession(t, d)
+		revBefore := readRevision(t, d)
+
+		draft := WorktreeReclassificationDraft{
+			Machine: "remote-box", PathPrefix: "/custom/pool", Layout: WorktreeMappingLayoutExplicit,
+			Project: "my_app", Enabled: false,
+		}
+		preview, err := d.PreviewWorktreeReclassification(ctx, draft)
+		require.NoError(t, err)
+		require.Zero(t, preview.UpdatedSessions)
+
+		_, applied, err := d.ApplyWorktreeReclassification(ctx, draft, preview.MappingToken, &created.ID)
+		require.NoError(t, err)
+		assert.Zero(t, applied.UpdatedSessions)
+		assert.Greater(t, readRevision(t, d), revBefore, "disabling rule via reclassification must advance change-stream revision")
+	})
+
+	t.Run("manual assign and clear keeping same project string republish mapped session", func(t *testing.T) {
+		d := testDB(t)
+		seedMappedSession(t, d)
+		revInitial := readRevision(t, d)
+
+		_, err := d.AssignSessionProject(ctx, "imp-1", "my_app")
+		require.NoError(t, err)
+		revAfterAssign := readRevision(t, d)
+		assert.Greater(t, revAfterAssign, revInitial, "manual override disabling mapping alignment must advance revision")
+
+		// Assigning again while already manually assigned does not change export alignment.
+		_, err = d.AssignSessionProject(ctx, "imp-1", "my_app")
+		require.NoError(t, err)
+		assert.Equal(t, revAfterAssign, readRevision(t, d))
+
+		_, err = d.ClearSessionProjectAssignment(ctx, "imp-1")
+		require.NoError(t, err)
+		revAfterClear := readRevision(t, d)
+		assert.Greater(t, revAfterClear, revAfterAssign, "clearing manual override restoring mapping alignment must advance revision")
+	})
+}
+
+func TestPresentParentDirectoryPreservesIndependentNestedWorktrees(t *testing.T) {
+	ctx := t.Context()
+	d := testDB(t)
+	now := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
+
+	remote := "https://example.com/org/my-app.git"
+	require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, Session{
+		ID: "main-1", Project: "my_app", Machine: "local", Agent: "claude", Cwd: "/workspace/my-app",
+	}, export.ProjectIdentityObservation{
+		SessionID: "main-1", Project: "my_app", Machine: "local",
+		RootPath: "/workspace/my-app", RepositoryPath: "/workspace/my-app",
+		WorktreeRelationship: export.WorktreeMain, GitRemote: remote,
+		GitRemoteName: "origin", RemoteResolution: export.ProjectResolutionResolved, ObservedAt: now,
+	}, "my_app"))
+
+	_, err := d.CreateWorktreeProjectMapping(ctx, WorktreeProjectMapping{
+		Machine: "local", PathPrefix: "/custom/pool", Layout: WorktreeMappingLayoutExplicit,
+		Project: "my_app", Enabled: true,
+	})
+	require.NoError(t, err)
+
+	codexRoot := "/scratch/.codex/worktrees/ab12/my-app"
+	codexSub := codexRoot + "/sub"
+	innerClaude := codexRoot + "/.claude/worktrees/inner-wt"
+	sessionlessCodex := "/scratch/.codex/worktrees/cd34/my-app"
+	mappedSlot := "/custom/pool/slot-1"
+
+	for _, tc := range []struct {
+		id, root string
+	}{
+		{"wt-codex", codexRoot},
+		{"wt-codex-sub", codexSub},
+		{"wt-inner", innerClaude},
+		{"wt-mapped", mappedSlot},
+	} {
+		require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, Session{
+			ID: tc.id, Project: "my_app", Machine: "local", Agent: "claude", Cwd: tc.root,
+		}, export.ProjectIdentityObservation{
+			SessionID: tc.id, Project: "my_app", Machine: "local",
+			RootPath: tc.root, RemoteResolution: export.ProjectResolutionUnknown,
+			CheckoutMissing: true, ObservedAt: now.Add(time.Minute),
+		}, "my_app"))
+	}
+	// Sessionless inherited aggregate beneath /scratch.
+	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{
+		Project: "my_app", Machine: "local", RootPath: sessionlessCodex,
+		RemoteResolution: export.ProjectResolutionUnknown, CheckoutMissing: true, ObservedAt: now.Add(time.Minute),
+	}))
+
+	// Observing plain non-Git parent /scratch and explicit prefix container /custom/pool
+	// must NOT retract independently deleted worktrees beneath them.
+	require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, Session{
+		ID: "parent-scratch", Project: "scratch", Machine: "local", Agent: "claude", Cwd: "/scratch",
+	}, export.ProjectIdentityObservation{
+		SessionID: "parent-scratch", Project: "scratch", Machine: "local",
+		RootPath: "/scratch", RemoteResolution: export.ProjectResolutionUnknown,
+		CheckoutPresent: true, ObservedAt: now.Add(2 * time.Minute),
+	}, "scratch"))
+	require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, Session{
+		ID: "parent-pool", Project: "my_app", Machine: "local", Agent: "claude", Cwd: "/custom/pool",
+	}, export.ProjectIdentityObservation{
+		SessionID: "parent-pool", Project: "my_app", Machine: "local",
+		RootPath: "/custom/pool", RemoteResolution: export.ProjectResolutionUnknown,
+		CheckoutPresent: true, ObservedAt: now.Add(2 * time.Minute),
+	}, "my_app"))
+
+	snaps, err := d.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"wt-codex", "wt-codex-sub", "wt-inner", "wt-mapped"})
+	require.NoError(t, err)
+	assert.Equal(t, "example.com/org/my-app", snaps["wt-codex"].NormalizedRemote)
+	assert.Equal(t, "example.com/org/my-app", snaps["wt-codex-sub"].NormalizedRemote)
+	assert.Equal(t, "example.com/org/my-app", snaps["wt-inner"].NormalizedRemote)
+	assert.Equal(t, "example.com/org/my-app", snaps["wt-mapped"].NormalizedRemote)
+
+	var aggCount int
+	require.NoError(t, d.getReader().QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM project_identity_observations
+		WHERE machine = 'local' AND root_path = ? AND remote_inherited = 1`,
+		sessionlessCodex,
+	).Scan(&aggCount))
+	assert.Equal(t, 1, aggCount, "sessionless inherited aggregate for nested worktree must survive parent non-Git observation")
+
+	// Recreating codexRoot itself as non-Git retracts codexRoot and its ordinary
+	// subdir codexSub, while preserving the independent inner .claude/worktrees/inner-wt.
+	require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, Session{
+		ID: "wt-codex-recreated", Project: "my_app", Machine: "local", Agent: "claude", Cwd: codexRoot,
+	}, export.ProjectIdentityObservation{
+		SessionID: "wt-codex-recreated", Project: "my_app", Machine: "local",
+		RootPath: codexRoot, RemoteResolution: export.ProjectResolutionUnknown,
+		CheckoutPresent: true, ObservedAt: now.Add(3 * time.Minute),
+	}, "my_app"))
+
+	snaps, err = d.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"wt-codex", "wt-codex-sub", "wt-inner"})
+	require.NoError(t, err)
+	assert.Empty(t, snaps["wt-codex"].NormalizedRemote)
+	assert.Empty(t, snaps["wt-codex-sub"].NormalizedRemote)
+	assert.Equal(t, "example.com/org/my-app", snaps["wt-inner"].NormalizedRemote, "independent nested worktree inside recreated checkout must survive")
+}
+
+func TestStaleMissingObservationDoesNotOverwriteNewerCheckoutPresence(t *testing.T) {
+	ctx := t.Context()
+	d := testDB(t)
+	now := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
+
+	codexRoot := "/home/user/.codex/worktrees/ab12/my-app"
+	codexSub1 := codexRoot + "/sub1"
+	codexSub2 := codexRoot + "/sub2"
+	remote := "https://example.com/org/my-app.git"
+
+	require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, Session{
+		ID: "main-1", Project: "my_app", Machine: "local", Agent: "claude", Cwd: "/workspace/my-app",
+	}, export.ProjectIdentityObservation{
+		SessionID: "main-1", Project: "my_app", Machine: "local",
+		RootPath: "/workspace/my-app", RepositoryPath: "/workspace/my-app",
+		WorktreeRelationship: export.WorktreeMain, GitRemote: remote,
+		GitRemoteName: "origin", RemoteResolution: export.ProjectResolutionResolved, ObservedAt: now,
+	}, "my_app"))
+
+	// Initial missing observation at t1 inherits remote, then newer presence at t2 retracts it.
+	t1 := now.Add(10 * time.Minute)
+	t2 := now.Add(20 * time.Minute)
+	require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, Session{
+		ID: "sub-existing", Project: "my_app", Machine: "local", Agent: "claude", Cwd: codexSub1,
+	}, export.ProjectIdentityObservation{
+		SessionID: "sub-existing", Project: "my_app", Machine: "local",
+		RootPath: codexSub1, RemoteResolution: export.ProjectResolutionUnknown,
+		CheckoutMissing: true, ObservedAt: t1,
+	}, "my_app"))
+	require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, Session{
+		ID: "root-present", Project: "my_app", Machine: "local", Agent: "claude", Cwd: codexRoot,
+	}, export.ProjectIdentityObservation{
+		SessionID: "root-present", Project: "my_app", Machine: "local",
+		RootPath: codexRoot, RemoteResolution: export.ProjectResolutionUnknown,
+		CheckoutPresent: true, ObservedAt: t2,
+	}, "my_app"))
+
+	// A delayed batch with cached missing observations older than t2 must not
+	// overwrite checkout_missing = -1 or re-inherit the remote during deferred reconciliation.
+	_, err := d.WriteSessionBatchContext(ctx, []SessionBatchWrite{
+		{
+			Session: Session{ID: "sub-existing", Project: "my_app", Machine: "local", Agent: "claude", Cwd: codexSub1},
+			IdentityObservation: export.ProjectIdentityObservation{
+				SessionID: "sub-existing", Project: "my_app", Machine: "local",
+				RootPath: codexSub1, RemoteResolution: export.ProjectResolutionUnknown,
+				CheckoutMissing: true, ObservedAt: t1.Add(time.Minute),
+			},
+		},
+		{
+			Session: Session{ID: "sub-new", Project: "my_app", Machine: "local", Agent: "claude", Cwd: codexSub2},
+			IdentityObservation: export.ProjectIdentityObservation{
+				SessionID: "sub-new", Project: "my_app", Machine: "local",
+				RootPath: codexSub2, RemoteResolution: export.ProjectResolutionUnknown,
+				CheckoutMissing: true, ObservedAt: t1.Add(time.Minute),
+			},
+		},
+	})
+	require.NoError(t, err)
+
+	snaps, err := d.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"sub-existing", "sub-new"})
+	require.NoError(t, err)
+	assert.Empty(t, snaps["sub-existing"].NormalizedRemote, "stale missing batch must not re-inherit remote")
+	assert.Equal(t, export.ProjectResolutionUnknown, snaps["sub-existing"].RemoteResolution)
+	assert.Empty(t, snaps["sub-new"].NormalizedRemote, "new session with stale missing timestamp must not inherit over newer root presence")
+	assert.Equal(t, export.ProjectResolutionUnknown, snaps["sub-new"].RemoteResolution)
+
+	// A genuinely newer missing observation (t3 > t2) after the directory is deleted again
+	// is allowed to update checkout_missing = 1 and inherit.
+	t3 := now.Add(30 * time.Minute)
+	require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, Session{
+		ID: "sub-existing", Project: "my_app", Machine: "local", Agent: "claude", Cwd: codexSub1,
+	}, export.ProjectIdentityObservation{
+		SessionID: "sub-existing", Project: "my_app", Machine: "local",
+		RootPath: codexSub1, RemoteResolution: export.ProjectResolutionUnknown,
+		CheckoutMissing: true, ObservedAt: t3,
+	}, "my_app"))
+
+	snaps, err = d.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"sub-existing"})
+	require.NoError(t, err)
+	assert.Equal(t, "example.com/org/my-app", snaps["sub-existing"].NormalizedRemote)
+	assert.Equal(t, export.ProjectResolutionResolved, snaps["sub-existing"].RemoteResolution)
+}
