@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -19,11 +20,10 @@ import (
 )
 
 type searchQueryRecorder struct {
-	driver      driver.Driver
-	dsn         string
-	scans       int
-	windows     int
-	afterWindow func()
+	driver  driver.Driver
+	dsn     string
+	scans   int
+	windows int
 }
 
 func (r *searchQueryRecorder) Driver() driver.Driver { return r.driver }
@@ -48,22 +48,24 @@ func (c *recordedSearchConn) QueryContext(ctx context.Context, query string, arg
 			c.recorder.windows++
 		}
 	}
-	rows, err := c.SQLiteConn.QueryContext(ctx, query, args)
-	if err == nil && strings.Contains(query, "row_number() OVER") && c.recorder.afterWindow != nil {
-		return &windowCallbackRows{Rows: rows, callback: c.recorder.afterWindow}, nil
+	return c.SQLiteConn.QueryContext(ctx, query, args)
+}
+
+func searchWindowEncoder(_ context.Context, texts []string) ([][]float32, error) {
+	out := make([][]float32, len(texts))
+	for i, text := range texts {
+		switch {
+		case strings.Contains(text, "alpha"):
+			out[i] = []float32{1, 0.1, 0}
+		case strings.Contains(text, "beta"):
+			out[i] = []float32{1, 0.5, 0}
+		case strings.Contains(text, "gamma"):
+			out[i] = []float32{1, 1, 0}
+		default:
+			out[i] = []float32{1, 0, 0}
+		}
 	}
-	return rows, err
-}
-
-type windowCallbackRows struct {
-	driver.Rows
-	callback func()
-}
-
-func (r *windowCallbackRows) Close() error {
-	err := r.Rows.Close()
-	r.callback()
-	return err
+	return out, nil
 }
 
 func TestPreparedSearchWindowParity(t *testing.T) {
@@ -73,22 +75,7 @@ func TestPreparedSearchWindowParity(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, writer.Close()) })
 	src := threeDocSearchSource()
-	enc := func(_ context.Context, texts []string) ([][]float32, error) {
-		out := make([][]float32, len(texts))
-		for i, text := range texts {
-			switch {
-			case strings.Contains(text, "alpha"):
-				out[i] = []float32{1, 0.1, 0}
-			case strings.Contains(text, "beta"):
-				out[i] = []float32{1, 0.5, 0}
-			case strings.Contains(text, "gamma"):
-				out[i] = []float32{1, 1, 0}
-			default:
-				out[i] = []float32{1, 0, 0}
-			}
-		}
-		return out, nil
-	}
+	enc := searchWindowEncoder
 	gen := fakeGeneration("fake-model")
 	_, err = writer.Build(ctx, src, enc, gen, BuildOptions{})
 	require.NoError(t, err)
@@ -124,6 +111,8 @@ func TestPreparedSearchWindowParity(t *testing.T) {
 	require.NoError(t, err)
 	_, _, err = kept(ctx, 1)
 	require.NoError(t, err)
+	beforeWrite, beforeExhausted, err := kept(ctx, 3)
+	require.NoError(t, err)
 	recorder.scans, recorder.windows = 0, 0
 
 	src.rows[0].unit.Content = "changed beta document"
@@ -132,12 +121,9 @@ func TestPreparedSearchWindowParity(t *testing.T) {
 	require.NoError(t, err)
 	got, exhausted, err = kept(ctx, 3)
 	require.NoError(t, err)
-	require.Equal(t, 1, recorder.windows)
-	want, wantExhausted, err = reader.SearchPage(ctx, enc, "needle", 3)
-	require.NoError(t, err)
-	require.Equal(t, want, got)
-	require.Equal(t, wantExhausted, exhausted)
-	require.Equal(t, 3, want[0].Ordinal)
+	require.Equal(t, beforeWrite[1:], got)
+	require.Equal(t, beforeExhausted, exhausted)
+	require.Zero(t, recorder.windows)
 	recorder.scans, recorder.windows = 0, 0
 	got, exhausted, err = search(ctx, 3)
 	require.NoError(t, err)
@@ -159,25 +145,6 @@ func TestPreparedSearchWindowParity(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, want, got)
 	require.Equal(t, wantExhausted, exhausted)
-	var writeErr error
-	wrote := false
-	recorder.afterWindow = func() {
-		wrote = true
-		recorder.afterWindow = nil
-		src.rows[1].unit.Content = "rewritten alpha"
-		_, writeErr = writer.Build(ctx, src, enc, gen, BuildOptions{})
-	}
-	boundarySearch, err := reader.PrepareSearch(ctx, enc, "needle", true)
-	require.NoError(t, err)
-	recorder.scans, recorder.windows = 0, 0
-	got, _, err = boundarySearch(ctx, 3)
-	require.NoError(t, err)
-	require.True(t, wrote)
-	require.NoError(t, writeErr)
-	require.Len(t, got, 3)
-	assert.Contains(t, []string{got[0].Snippet, got[1].Snippet, got[2].Snippet}, "rewritten alpha")
-	assert.Equal(t, 2, recorder.windows)
-
 }
 
 func TestPreparedSearchFallsBackWhenChangeCheckFails(t *testing.T) {
@@ -279,4 +246,28 @@ func TestVectorMirrorReusesSQL(t *testing.T) {
 	require.NoError(t, ix.db.QueryRowContext(t.Context(),
 		`SELECT content FROM vector_messages WHERE session_id = 'session' AND ordinal = 21`).Scan(&content))
 	assert.Equal(t, "document 21", content)
+}
+
+func TestPreparedSearchKeepsCandidateCountAfterFailedReindex(t *testing.T) {
+	ctx := t.Context()
+	ix := openTestIndex(t)
+	src := threeDocSearchSource()
+	enc := searchWindowEncoder
+	gen := fakeGeneration("fake-model")
+	_, err := ix.Build(ctx, src, enc, gen, BuildOptions{})
+	require.NoError(t, err)
+	search, err := ix.PrepareSearch(ctx, enc, "needle", true)
+	require.NoError(t, err)
+	_, _, err = search(ctx, 1)
+	require.NoError(t, err)
+	src.rows[0].unit.Content = "rewritten"
+	_, err = ix.Build(ctx, src, func(context.Context, []string) ([][]float32, error) {
+		return nil, errors.New("embedding failed")
+	}, gen, BuildOptions{})
+	require.Error(t, err)
+	hits, exhausted, err := search(ctx, 2)
+	require.NoError(t, err)
+	require.Len(t, hits, 1)
+	assert.Equal(t, 1, hits[0].Ordinal)
+	assert.False(t, exhausted)
 }

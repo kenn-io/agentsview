@@ -118,9 +118,8 @@ func (ix *Index) SearchPage(
 
 // PrepareSearch pins the active generation and encodes once for candidate expansion.
 // Its returned page is for one request and must not be called concurrently.
-// keepWindow retains the candidate window across unrelated index writes. Newly
-// indexed candidates may appear on the next search; a changed or deleted cached
-// candidate triggers a window refresh.
+// keepWindow retains the first candidate window across writes. New matches may
+// appear on the next search; changed or deleted cached matches are dropped.
 func (ix *Index) PrepareSearch(
 	ctx context.Context, enc kitvec.EncodeFunc, query string, keepWindow bool,
 ) (func(context.Context, int) ([]Hit, bool, error), error) {
@@ -157,23 +156,7 @@ func (ix *Index) PrepareSearch(
 				return nil, false, fmt.Errorf("search: %w", err)
 			}
 		}
-		hydrated, count, stale, err := ix.hydrateHitsStatus(ctx, hits)
-		if err != nil || !keepWindow || !ok || !stale {
-			return hydrated, count < limit, err
-		}
-		w.built = false
-		hits, ok = w.prefix(ctx, limit)
-		if ok {
-			hydrated, count, stale, err = ix.hydrateHitsStatus(ctx, hits)
-			if err != nil || !stale {
-				return hydrated, count < limit, err
-			}
-		}
-		hits, err = ix.store.QueryGeneration(ctx, active, queryVector, limit)
-		if err != nil {
-			return nil, false, fmt.Errorf("search: %w", err)
-		}
-		hydrated, count, err = ix.hydrateHits(ctx, hits)
+		hydrated, count, err := ix.hydrateHits(ctx, hits)
 		return hydrated, count < limit, err
 	}, nil
 }
@@ -266,13 +249,8 @@ type mirrorDoc struct {
 // since the search itself still succeeded. The count includes every fetched
 // candidate, including those dropped during hydration.
 func (ix *Index) hydrateHits(ctx context.Context, hits []kitvec.Hit[string]) ([]Hit, int, error) {
-	out, count, _, err := ix.hydrateHitsStatus(ctx, hits)
-	return out, count, err
-}
-
-func (ix *Index) hydrateHitsStatus(ctx context.Context, hits []kitvec.Hit[string]) ([]Hit, int, bool, error) {
 	if len(hits) == 0 {
-		return nil, 0, false, nil
+		return nil, 0, nil
 	}
 
 	docKeys := make([]string, len(hits))
@@ -281,28 +259,27 @@ func (ix *Index) hydrateHitsStatus(ctx context.Context, hits []kitvec.Hit[string
 	}
 	docs, err := ix.lookupMirrorDocs(ctx, docKeys)
 	if err != nil {
-		return nil, 0, false, err
+		return nil, 0, err
 	}
 	count := len(hits)
-	stale := false
 	fresh := hits[:0]
 	for _, h := range hits {
 		doc, ok := docs[h.Doc]
-		if !ok || h.Revision != doc.revision {
-			stale = true
-		} else if doc.ordinal >= 0 {
-			fresh = append(fresh, h)
+		if ok && h.Revision == doc.revision {
+			if doc.ordinal >= 0 {
+				fresh = append(fresh, h)
+			}
 		}
 	}
 	rolled, err := kitvec.RollupByDocument(fresh)
 	if err != nil {
-		return nil, 0, false, fmt.Errorf("search: %w", err)
+		return nil, 0, fmt.Errorf("search: %w", err)
 	}
 	out := make([]Hit, 0, len(rolled))
 	for _, h := range rolled {
 		out = append(out, ix.resolveHit(h, docs[h.Doc]))
 	}
-	return out, count, stale, nil
+	return out, count, nil
 }
 
 // resolveHit builds the Hit for one matched document. A user document
