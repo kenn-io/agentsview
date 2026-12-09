@@ -1,6 +1,8 @@
 package importer
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
 func TestBuildAssetIndex(t *testing.T) {
@@ -40,6 +43,81 @@ func TestBuildAssetIndex(t *testing.T) {
 
 	_, ok = idx.Resolve("file-service://file-unknown")
 	assert.False(t, ok)
+}
+
+func TestImportChatGPTDatImage(t *testing.T) {
+	exportDir := t.TempDir()
+	fixture := testjsonl.ChatGPTImageExport()
+	for name, data := range fixture {
+		if filepath.Ext(name) == ".png" {
+			name = strings.TrimSuffix(name, ".png") + ".dat"
+		}
+		require.NoError(t, os.WriteFile(filepath.Join(exportDir, name), []byte(data), 0o644))
+	}
+	d := testDB(t)
+	assetsDir := t.TempDir()
+	stats, err := ImportChatGPT(t.Context(), d, exportDir, assetsDir, nil)
+	require.NoError(t, err)
+	assert.Equal(t, ImportStats{Imported: 1}, stats)
+
+	messages, err := d.GetAllMessages(t.Context(), "chatgpt:cg-1")
+	require.NoError(t, err)
+	require.Len(t, messages, 1)
+	body := []byte("\x89PNG\r\n\x1a\n")
+	filename := fmt.Sprintf("%x.png", sha256.Sum256(body))
+	assert.Equal(t, "See this:\n![image](asset://"+filename+")", messages[0].Content)
+	stored, err := os.ReadFile(filepath.Join(assetsDir, filename))
+	require.NoError(t, err)
+	assert.Equal(t, body, stored)
+
+	stats, err = ImportChatGPT(t.Context(), d, exportDir, assetsDir, nil)
+	require.NoError(t, err)
+	assert.Equal(t, ImportStats{Skipped: 1}, stats)
+	after, err := d.GetAllMessages(t.Context(), "chatgpt:cg-1")
+	require.NoError(t, err)
+	assert.Equal(t, messages, after)
+}
+
+func TestImportChatGPTReimportDatImageWithReplace(t *testing.T) {
+	exportDir := t.TempDir()
+	fixture := testjsonl.ChatGPTImageExport()
+	require.NoError(t, os.WriteFile(filepath.Join(exportDir, "conversations-000.json"),
+		[]byte(fixture["conversations-000.json"]), 0o644))
+	d := testDB(t)
+	assetsDir := t.TempDir()
+	stats, err := ImportChatGPT(t.Context(), d, exportDir, assetsDir, nil)
+	require.NoError(t, err)
+	require.Equal(t, ImportStats{Imported: 1}, stats)
+	before, err := d.GetAllMessages(t.Context(), "chatgpt:cg-1")
+	require.NoError(t, err)
+	require.Len(t, before, 1)
+	require.Equal(t, "See this:\n[image unavailable]", before[0].Content)
+	_, err = d.PinMessage(t.Context(), "chatgpt:cg-1", before[0].ID, new("Saved image question"))
+	require.NoError(t, err)
+
+	imageName := "file-img1-aaaa1111-bbbb-cccc-dddd-eeeeeeeeeeee"
+	body := []byte(fixture[imageName+".png"])
+	require.NoError(t, os.WriteFile(filepath.Join(exportDir, imageName+".dat"), body, 0o644))
+	stats, err = ImportChatGPTWithOptions(t.Context(), d, exportDir, assetsDir, nil,
+		ImportOptions{Replace: []string{"chatgpt:cg-1"}})
+	require.NoError(t, err)
+	assert.Equal(t, ImportStats{Updated: 1}, stats)
+	after, err := d.GetAllMessages(t.Context(), "chatgpt:cg-1")
+	require.NoError(t, err)
+	require.Len(t, after, 1)
+	filename := fmt.Sprintf("%x.png", sha256.Sum256(body))
+	assert.Equal(t, "See this:\n![image](asset://"+filename+")", after[0].Content)
+	assert.Equal(t, before[0].SourceUUID, after[0].SourceUUID)
+	pins, err := d.ListPinnedMessages(t.Context(), "chatgpt:cg-1", "")
+	require.NoError(t, err)
+	require.Len(t, pins, 1)
+	assert.Equal(t, after[0].ID, pins[0].MessageID)
+	assert.Equal(t, new("Saved image question"), pins[0].Note)
+
+	stats, err = ImportChatGPTWithOptions(t.Context(), d, exportDir, assetsDir, nil,
+		ImportOptions{Replace: []string{"chatgpt:cg-1"}})
+	require.NoError(t, err)
+	assert.Equal(t, ImportStats{Skipped: 1}, stats)
 }
 
 // TestAssetResolverAdapterCopiesThroughParserBoundary drives the production

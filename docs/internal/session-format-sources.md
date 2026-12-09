@@ -4699,6 +4699,17 @@ schemas keep their existing ordering behavior.
   original in Trash. When detail `create_time` is null or absent, Sync keeps
   the stored start time or uses the first dated message
   (`TestSyncChatGPTMissingCreateTime`).
+- **Export image suffixes:** A supplied first-party export checked 2026-12-09
+  contained PNG, JPEG, and WebP images with `.dat` suffixes. These are plain
+  image bytes, not a separate image encoding. `internal/assets.CopyAsset`
+  checks the first 512 bytes of `.dat` files and accepts only the existing
+  passive image formats. It preserves the bytes and uses their canonical
+  asset-store extension. Other attachments remain unsupported as inline
+  images (`TestCopyAssetDetectsDatImages`,
+  `TestCopyAssetRejectsNonImageDat`, `TestImportChatGPTDatImage`). Earlier
+  imports with missing-image placeholders need explicit `--replace`; the
+  previous transcript stays in Trash and matching pins are retained
+  (`TestImportChatGPTReimportDatImageWithReplace`).
 - **ChatGPT Sync errors:** Before streaming, `chrome_host_required` reports a
   disconnected host and `chrome_sync_running` an active Chrome Sync. Stream
   errors use `browser_sync_auth_required` for an HTTP 401 and

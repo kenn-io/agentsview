@@ -503,6 +503,15 @@ message viewer as they appeared in the original conversation.
 
 Supported formats: PNG, JPG, JPEG, WebP, and GIF.
 
+Exports can give images a `.dat` extension. AgentsView identifies these files
+from their bytes and stores them with the matching image extension. Other
+attachments, such as PDFs and archives, do not become inline images.
+
+If an earlier import stored `[image unavailable]`, re-import the export with
+the affected session IDs listed in `--replace`. This restores the images and
+keeps the previous transcript in Trash. See
+[Replacing archived history](#replacing-archived-history).
+
 ### Metadata
 
 Each imported session includes:

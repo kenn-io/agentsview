@@ -43,6 +43,69 @@ func TestCopyAssetNormalizesJPEGExtension(t *testing.T) {
 	t.Logf("1 file for 2 writes (CopyAsset .jpeg and Put image/jpeg): %d on disk", len(entries))
 }
 
+func TestCopyAssetDetectsDatImages(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		body      []byte
+		mediaType string
+		ext       string
+	}{
+		{"png", []byte("\x89PNG\r\n\x1a\nimage bytes"), "image/png", ".png"},
+		{"jpeg", []byte("\xff\xd8\xffimage bytes"), "image/jpeg", ".jpg"},
+		{"webp", []byte("RIFF\x10\x00\x00\x00WEBPVP8 image bytes"), "image/webp", ".webp"},
+		{"gif", []byte("GIF89aimage bytes"), "image/gif", ".gif"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			source := filepath.Join(t.TempDir(), "export.DAT")
+			require.NoError(t, os.WriteFile(source, tt.body, 0o644))
+			assetsDir := t.TempDir()
+
+			ref, err := assets.CopyAsset(source, assetsDir)
+			require.NoError(t, err)
+			assert.Equal(t, tt.ext, filepath.Ext(ref))
+			stored, err := os.ReadFile(filepath.Join(assetsDir, strings.TrimPrefix(ref, "asset://")))
+			require.NoError(t, err)
+			assert.Equal(t, tt.body, stored, "detecting the header must preserve every source byte")
+
+			canonicalRef, created, err := assets.Put(assetsDir, tt.mediaType, tt.body)
+			require.NoError(t, err)
+			assert.Equal(t, canonicalRef, ref)
+			assert.False(t, created, "the detected format must use the existing content-addressed object")
+			repeat, err := assets.CopyAsset(source, assetsDir)
+			require.NoError(t, err)
+			assert.Equal(t, ref, repeat)
+			entries, err := os.ReadDir(assetsDir)
+			require.NoError(t, err)
+			assert.Len(t, entries, 1)
+		})
+	}
+}
+
+func TestCopyAssetRejectsNonImageDat(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		body []byte
+	}{
+		{"svg", []byte("<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>")},
+		{"html", []byte("<!DOCTYPE html><html><script>alert(1)</script></html>")},
+		{"pdf", []byte("%PDF-1.7\n")},
+		{"zip", []byte("PK\x03\x04archive bytes")},
+		{"unknown", []byte{0, 1, 2, 3}},
+		{"empty", nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			source := filepath.Join(t.TempDir(), "export.dat")
+			require.NoError(t, os.WriteFile(source, tt.body, 0o644))
+			assetsDir := t.TempDir()
+			_, err := assets.CopyAsset(source, assetsDir)
+			require.ErrorContains(t, err, "unsupported asset type")
+			entries, err := os.ReadDir(assetsDir)
+			require.NoError(t, err)
+			assert.Empty(t, entries)
+		})
+	}
+}
+
 // TestPutContract verifies the bytes-in Put entry point:
 //   - identical bytes under image/png yield the same asset:// reference
 //   - the first call reports created=true, the second reports created=false

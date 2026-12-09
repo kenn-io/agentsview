@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -163,10 +164,11 @@ func writeObject(assetsDir, destPath string, fill func(*os.File) error) error {
 
 // CopyAsset copies a file to the assets directory using its SHA-256 hash as
 // the filename. Returns the asset:// reference. Only passive image types are
-// accepted; active content is rejected.
+// accepted; active content is rejected. Generic .dat exports are classified
+// from their bytes and stored under the detected image extension.
 func CopyAsset(srcPath, assetsDir string) (string, error) {
 	ext := strings.ToLower(filepath.Ext(srcPath))
-	if !allowedImageExts[ext] {
+	if !allowedImageExts[ext] && ext != ".dat" {
 		return "", fmt.Errorf(
 			"unsupported asset type: %s", ext,
 		)
@@ -182,6 +184,21 @@ func CopyAsset(srcPath, assetsDir string) (string, error) {
 		return "", fmt.Errorf("reading asset: %w", err)
 	}
 	defer f.Close()
+
+	if ext == ".dat" {
+		// ReadAt leaves the file offset at the start for the full-byte hash.
+		var header [512]byte
+		n, err := f.ReadAt(header[:], 0)
+		if err != nil && err != io.EOF {
+			return "", fmt.Errorf("reading asset header: %w", err)
+		}
+		mediaType := http.DetectContentType(header[:n])
+		var ok bool
+		ext, ok = ExtForMediaType(mediaType)
+		if !ok {
+			return "", fmt.Errorf("unsupported asset type: %s in .dat file", mediaType)
+		}
+	}
 
 	h := sha256.New()
 	size, err := io.Copy(h, f)
