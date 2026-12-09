@@ -3877,13 +3877,17 @@ schemas keep their existing ordering behavior.
   plan, or with a directory of one, only by letter case (or that doubles as such
   a directory) cannot be recorded alike on every server: it ends the lineage
   lookup, no lower-priority candidate is captured, and the child still uploads
-  with that parent unresolved in hosted replay. Capture records that omission
-  once, as the manifest's `parent_omitted` (manifest v2), and hosted replay and
-  plan validation honor it: the parentSession reference stays unresolved, so an
-  OMP parent stays empty and Pi and OMO keep the reference's filename identity,
-  with no structural, sibling, or case-folded file standing in for it. A
-  colliding candidate that is the same file as the claimed entry is a case
-  alias of that entry, not an omission. Capture never fails for letter case. The manifest cannot tell a verified case-insensitive alias from a
+  with that parent unresolved in hosted replay. Capture sets the manifest's
+  `parent_omitted` (manifest v2) once, after planning, exactly when the parent
+  file local parsing selects is not a captured entry by filesystem identity,
+  whatever kept it out: a letter-case collision, the configured root, or any
+  other unrecordable path. A collision on another dependency, a case spelling
+  or hard link of a captured entry, and a missing reference that falls back to
+  a captured structural parent leave it unset. Hosted replay and plan
+  validation honor it: the parentSession reference stays unresolved, so an OMP
+  parent stays empty and Pi and OMO keep the reference's filename identity,
+  with no structural, sibling, or case-folded file standing in for it. Capture
+  never fails for letter case. The manifest cannot tell a verified case-insensitive alias from a
   case-sensitive client whose case-different reference names nothing, so
   hosted replay never treats an unresolved case-only reference as the
   structural parent: an OMP parent stays empty and Pi and OMO keep the
@@ -3930,6 +3934,7 @@ schemas keep their existing ordering behavior.
   `TestProviderParserHostedParentMatchesRecordedSpellingOnly`,
   `TestProviderParserHostedUnrecordableParentEndsLookup`,
   `TestProviderParserHostedOmittedParentStaysUnresolved`,
+  `TestProviderParserHostedParentOmissionFollowsLocalSelection`,
   `TestManifestParentOmission`, `TestCapturerPublishesParentOmissionChange`,
   `TestLocalReparseKeepsPiParentLinks`, `TestImporterKeepsPiParentLinks`,
   `TestPiRawCaptureCaseOnlyRootSpelling`,

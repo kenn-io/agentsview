@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -459,15 +460,9 @@ func (p *piProvider) PlanRawCapture(ctx context.Context, source SourceRef) (RawC
 			}
 			// A file whose path collides with a claimed entry or its directories
 			// only by letter case, or that doubles as a claimed directory, cannot
-			// be recorded alike on every server. It ends the lookup. Unless it is
-			// a case spelling of the very file already claimed, the parent it
-			// names is omitted, and the plan says so: replay cannot tell an
-			// omitted parent from a missing one by the files it receives.
+			// be recorded alike on every server. It ends the lookup.
 			if !claimPiEntry(logical, filePaths, directoryPaths, directorySpellings) {
 				unrecordable = true
-				if !piClaimedSameFile(plan.Entries, filePaths[rawpath.PlatformKey(logical)], info) {
-					plan.ParentOmitted = true
-				}
 				return "", false
 			}
 			if needsAlias {
@@ -503,8 +498,15 @@ func (p *piProvider) PlanRawCapture(ctx context.Context, source SourceRef) (RawC
 		return readWith(path, scanPiSessionHeaderStrict)
 	})
 	header, valid := readWith(src.Path, scanPiSessionHeader)
+	selectedParent := ""
 	if valid && gjson.Valid(header) {
 		resolvePiLineage(src.Path, header, p.Def.Type, p.Def.IDPrefix, read, p.Config.StoredPathResolver, p.Config.ParentOmitted)
+		// The parent file local parsing selects decides the omission, whatever
+		// kept it out of the plan: a letter-case collision, the configured root,
+		// or any other unrecordable path. A replayed plan cannot observe it.
+		if p.Config.PathRewriter == nil {
+			_, _, _, selectedParent = resolvePiLineage(src.Path, header, p.Def.Type, p.Def.IDPrefix, p.parentHeaderLookup(nil), nil, false)
+		}
 	}
 	if readErr != nil {
 		return RawCapturePlan{}, readErr
@@ -512,22 +514,39 @@ func (p *piProvider) PlanRawCapture(ctx context.Context, source SourceRef) (RawC
 	if len(plan.Entries) == 0 {
 		return RawCapturePlan{}, invalidRawCapturePlan("pi primary is missing")
 	}
-	// A replayed plan cannot observe the omission; it carries the recorded one.
-	plan.ParentOmitted = plan.ParentOmitted || p.Config.ParentOmitted
+	if p.Config.PathRewriter != nil {
+		plan.ParentOmitted = p.Config.ParentOmitted
+	} else if selectedParent != "" {
+		captured, err := piCapturedFile(ctx, plan.Entries, selectedParent)
+		if err != nil {
+			return RawCapturePlan{}, err
+		}
+		plan.ParentOmitted = !captured
+	}
 	return plan, nil
 }
 
-// piClaimedSameFile reports whether the claimed entry at logical is the file
-// info describes, so a colliding read is that entry spelled with other case.
-func piClaimedSameFile(entries []RawCaptureEntry, logical string, info os.FileInfo) bool {
-	for _, entry := range entries {
-		if entry.Path != logical {
-			continue
-		}
-		claimed, err := os.Stat(entry.LocalPath)
-		return err == nil && os.SameFile(claimed, info)
+// piCapturedFile reports whether a captured entry is the file at path, by
+// filesystem identity, so a case spelling or hard link of a captured entry
+// counts as captured.
+func piCapturedFile(ctx context.Context, entries []RawCaptureEntry, path string) (bool, error) {
+	info, err := os.Stat(path)
+	// The lookup read it a moment ago; a file gone since is not captured.
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
 	}
-	return false
+	if err != nil {
+		return false, fmt.Errorf("stat selected pi parent: %w", err)
+	}
+	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		if claimed, err := os.Stat(entry.LocalPath); err == nil && os.SameFile(claimed, info) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // parentHeaderLookup preserves local parent resolution, while remote imports

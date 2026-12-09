@@ -712,14 +712,16 @@ sessions or write to the normal local SQLite archive, and S3 roots are excluded.
 Pi, Oh My Pi, OMO, StepCode, and Prime Agent support native raw capture and
 hosted parsing on `main`. The client captures the original JSONL and parent
 files inside the configured root. It omits a parent outside that root or one
-whose path would make the primary transcript ambiguous; a parent outside that
-root may leave a dangling link until multi-root capture is supported. It also
-omits a parent whose path, or a directory on that path, differs from an already
-captured file or directory only by letter case, because servers that compare
-case and servers that ignore it would read such a manifest differently. That
-parent ends the lookup: capture records no other candidate in its place and
-marks the parent as omitted in the manifest, so the child uploads without a
-hosted parent link, and multi-root capture does not change it. An ambiguous parent filename that differs only by letter case may
+whose path would make the primary transcript ambiguous. It also omits a parent
+whose path, or a directory on that path, differs from an already captured file
+or directory only by letter case, because servers that compare case and servers
+that ignore it would read such a manifest differently; such a parent ends the
+lookup, and capture records no other candidate in its place. Whenever the
+parent that local parsing selects is not among the captured files, for any of
+these reasons, the manifest marks the parent as omitted, so the child uploads
+without a hosted parent link rather than with another captured file as its
+parent. A parent outside the root stays unlinked until multi-root capture is
+supported. An ambiguous parent filename that differs only by letter case may
 likewise have no hosted parent link. Hosted parsing uses the captured files and
 derives project and skill names without reading the client working directory. It
 finds a captured file only by the exact path the client recorded, whatever the
