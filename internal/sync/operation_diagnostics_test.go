@@ -20,6 +20,11 @@ import (
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
+// reportEveryOperation makes every operation write its finished record. A
+// positive threshold is not enough: a quick operation can measure zero
+// elapsed time where the clock is coarse, as on Windows.
+const reportEveryOperation = -time.Nanosecond
+
 func captureOperationLogs(t *testing.T) *summaryLogBuffer {
 	t.Helper()
 	output, flags := log.Writer(), log.Flags()
@@ -84,7 +89,7 @@ func TestRecoveryDiagnosticsAccumulateAcrossPages(t *testing.T) {
 				Machine:   "local",
 			})
 			t.Cleanup(engine.Close)
-			engine.operationDiagnostics.reportAfter = time.Nanosecond
+			engine.operationDiagnostics.reportAfter = reportEveryOperation
 			logs := captureOperationLogs(t)
 
 			require.NoError(t, engine.ReconcileWatchRootsAfterLostEvents(t.Context(), nil, true))
@@ -137,7 +142,7 @@ func TestReconciliationDiagnosticsIncludeNativeTitleFailures(t *testing.T) {
 			t.Cleanup(engine.Close)
 			require.NoError(t, engine.SyncPathsContext(t.Context(), paths))
 			require.NoError(t, os.WriteFile(store, []byte("not a database"), 0o600))
-			engine.operationDiagnostics.reportAfter = time.Nanosecond
+			engine.operationDiagnostics.reportAfter = reportEveryOperation
 			logs := captureOperationLogs(t)
 
 			if tc.name == "scoped" {
@@ -179,7 +184,7 @@ func TestWatcherDiagnosticsPreservePostSyncError(t *testing.T) {
 		Machine:   "local",
 	})
 	t.Cleanup(engine.Close)
-	engine.operationDiagnostics.reportAfter = time.Nanosecond
+	engine.operationDiagnostics.reportAfter = reportEveryOperation
 	logs := captureOperationLogs(t)
 	sentinel := errors.New("post-sync work failed")
 	_, err := engine.SyncWatchBatchThenRun(t.Context(), WatchBatch{
@@ -357,7 +362,7 @@ func TestSyncOperationCancellationKeepsExclusiveWorkUnchanged(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			logs := captureOperationLogs(t)
 			engine := &Engine{}
-			engine.operationDiagnostics.reportAfter = time.Nanosecond
+			engine.operationDiagnostics.reportAfter = reportEveryOperation
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			if tc.canceled {
@@ -407,7 +412,7 @@ func TestRecoveryDiagnosticCountFailureDoesNotAbortSync(t *testing.T) {
 		Machine:   "local",
 	})
 	t.Cleanup(engine.Close)
-	engine.operationDiagnostics.reportAfter = time.Nanosecond
+	engine.operationDiagnostics.reportAfter = reportEveryOperation
 	factory := engine.reconciliationSpoolFactory
 	engine.reconciliationSpoolFactory = func(ctx context.Context, path string) (reconciliationSpoolStore, error) {
 		spool, err := factory(ctx, path)
@@ -464,7 +469,7 @@ func TestSyncOperationSlowOperationReportsOnlyHeartbeatAndFinish(t *testing.T) {
 
 func TestHandoffLiveReportsLiveWorkToItsOwnOperation(t *testing.T) {
 	var engine Engine
-	engine.operationDiagnostics.reportAfter = time.Nanosecond
+	engine.operationDiagnostics.reportAfter = reportEveryOperation
 	logs := captureOperationLogs(t)
 	pass := engine.beginSyncOperation(t.Context(), syncOperationScope{kind: "full_sync"})
 	engine.syncMu.Lock()
@@ -500,7 +505,7 @@ func TestHandoffLiveDrainKeepsWatcherWorkOutOfPass(t *testing.T) {
 	writeGroupedClaudeFixture(t, root, "drained")
 	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local"})
 	t.Cleanup(engine.Close)
-	engine.operationDiagnostics.reportAfter = time.Nanosecond
+	engine.operationDiagnostics.reportAfter = reportEveryOperation
 	logs := captureOperationLogs(t)
 	sink := newWatchEventSink(32, 4096)
 	done := make(chan error, 1)

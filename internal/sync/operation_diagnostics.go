@@ -31,7 +31,9 @@ type syncOperationDiagnostics struct {
 	active atomic.Pointer[syncOperation]
 	// reportAfter is how long an operation must take before it writes a
 	// finished record. Zero means syncOperationHeartbeatInterval, so quick
-	// operations such as routine watcher batches stay out of the log.
+	// operations such as routine watcher batches stay out of the log. A
+	// negative value reports every operation, even one whose elapsed time
+	// reads as zero on a coarse clock.
 	reportAfter time.Duration
 }
 
