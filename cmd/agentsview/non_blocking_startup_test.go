@@ -570,6 +570,15 @@ func TestDeferredLiveVectorServingRejectsInvalidBackstopInterval(t *testing.T) {
 	_, err := newDeferredLiveVectorServing(t.Context(), cfg, database, nil, nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "backstop_interval")
+
+	for _, valid := range []string{"off", "0s"} {
+		t.Run("accepts_"+valid, func(t *testing.T) {
+			cfg.Vector.Embed.BackstopInterval = valid
+			owner, err := newDeferredLiveVectorServing(t.Context(), cfg, database, nil, nil)
+			require.NoError(t, err)
+			require.NoError(t, owner.Close())
+		})
+	}
 }
 
 func TestDeferredLiveVectorServingCloseBeforeStartAndStartFailure(t *testing.T) {

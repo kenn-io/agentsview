@@ -105,8 +105,18 @@ max_retries = 3                   # attempts on 408/5xx/network errors; other 4x
 run_after_sync = true             # build within ~30s of the first sync on AC
                                    # when no other build runs (default true)
 recall = false                    # default; set true to permit automatic Recall embedding
-backstop_interval = "24h"         # periodic full reconciliation scan; negative disables (default "24h")
+backstop_interval = "24h"         # periodic full reconciliation scan; "off" disables (default "24h")
 ```
+
+`run_after_sync = false` stops only automatic session-message builds after each
+sync. The backstop still runs a full reconciliation every `backstop_interval`,
+which on a large archive can keep a local GPU busy for hours. To stop automatic
+session-message embedding builds on this machine, set both
+`run_after_sync = false` and `backstop_interval = "off"`. Automatic Recall
+embedding builds are controlled separately by `[vector.embed] recall` (default
+`false`); while `recall = true`, daemon startup and Recall entry changes still
+queue builds. Manual runs with `agentsview index embeddings build` (and
+`--store recall`) remain available.
 
 For English and code sessions, the 4,000-character cap usually fits inside
 `nomic-embed-text`'s 2,048-token window in Ollama. If your sessions contain
@@ -1262,10 +1272,11 @@ When a push changes a document's text, its vectors in other generations are
 removed so searches cannot match old embeddings to the updated text. Unchanged
 documents stay searchable. Adding a document also clears other generations'
 session state so they can retry missing embeddings, while preserving their
-existing vectors for unchanged documents. An affected generation recovers on
-its next generation-wide push under its own configuration. For `pg push --watch --embed`,
-that is the [interval push](/docs/pg-sync/#automatic-push-watcher), not a
-change-triggered push.
+existing vectors for unchanged documents. An affected generation recovers on its
+next generation-wide push under its own configuration. For
+`pg push --watch --embed`, that is the
+[interval push](/docs/pg-sync/#automatic-push-watcher), not a change-triggered
+push.
 
 Documents already stale from earlier pushes with different configurations are
 not invalidated retroactively and can still return old matches. To repair them,
