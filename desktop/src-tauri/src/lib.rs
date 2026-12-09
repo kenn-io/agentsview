@@ -971,8 +971,6 @@ fn sidecar_args() -> Vec<String> {
         "--background".to_string(),
         "--host".to_string(),
         HOST.to_string(),
-        "--port".to_string(),
-        "0".to_string(),
     ]
 }
 
@@ -4750,7 +4748,7 @@ mod tests {
     }
 
     #[test]
-    fn sidecar_args_use_cobra_long_flags() {
+    fn sidecar_args_keep_configured_port_and_allow_fallback() {
         assert_eq!(
             sidecar_args(),
             vec![
@@ -4758,8 +4756,6 @@ mod tests {
                 "--background".to_string(),
                 "--host".to_string(),
                 HOST.to_string(),
-                "--port".to_string(),
-                "0".to_string(),
             ]
         );
     }

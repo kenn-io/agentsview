@@ -144,6 +144,10 @@ The latest release is
 
 **Bug fixes**
 
+- AgentsView Desktop now starts its local server on the configured `port`,
+  falling back to another available port when it is busy. Saved remote-server
+  choices and other interface preferences in the desktop window survive a
+  server restart at the same port.
 - PostgreSQL semantic search no longer matches outdated embeddings to changed
   document text when machines use different embedding configurations. See
   [shared generations](/docs/semantic-search/#shared-generations-across-machines)
