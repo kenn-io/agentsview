@@ -909,6 +909,8 @@ func TestVectorConfigTOMLLoad(t *testing.T) {
 			wantConcurrency int
 		}{
 			{"localhost", map[string]any{"endpoint": "http://localhost:11434/v1"}, 8, 1},
+			{"uppercase localhost", map[string]any{"endpoint": "http://LOCALHOST:11434/v1"}, 8, 1},
+			{"localhost trailing dot", map[string]any{"endpoint": "http://localhost.:11434/v1"}, 8, 1},
 			{"ipv4 loopback", map[string]any{"endpoint": "http://127.0.0.1:11434/v1"}, 8, 1},
 			{"ipv6 loopback", map[string]any{"endpoint": "http://[::1]:11434/v1"}, 8, 1},
 			{"batch_size only", map[string]any{"endpoint": "http://localhost:11434/v1", "batch_size": 16}, 16, 4},
