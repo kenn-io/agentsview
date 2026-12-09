@@ -305,7 +305,8 @@ type VectorEmbeddingsServerConfig struct {
 	apiKey string
 
 	// cpuFill marks a config-file server on a loopback host at Ollama's port
-	// whose file sets neither batch_size nor concurrency.
+	// whose file sets neither batch_size, concurrency, nor
+	// ollama_cpu_fallback.
 	cpuFill bool
 }
 
@@ -426,7 +427,7 @@ func normalizedEmbeddingsServers(
 		if !concurrencySet {
 			s.Concurrency = concurrency
 		}
-		s.cpuFill = !batchSet && !concurrencySet &&
+		s.cpuFill = !batchSet && !concurrencySet && !s.OllamaCPUFallback &&
 			meta.IsDefined("vector", "embeddings", "servers", name) &&
 			isLoopbackOllamaEndpoint(s.Endpoint)
 		if s.Timeout == "" {
