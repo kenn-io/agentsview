@@ -113,9 +113,34 @@ func TestCleanChatGPTMarkup(t *testing.T) {
 			want: "<table>\n<colgroup><col span=\"2\"></colgroup>\n<tr><td>a</td><td>b</td></tr>\n</table>\n\nExample:\n\n    keep <Entity value=\"x\"/> literal\n        indented",
 		},
 		{
+			name: "uppercase HTML attributes do not make col a widget",
+			in:   "<table>\n<colgroup><col SPAN=\"2\"></colgroup>\n</table>\n\nExample:\n\n    keep <Entity value=\"x\"/> literal",
+			want: "<table>\n<colgroup><col SPAN=\"2\"></colgroup>\n</table>\n\nExample:\n\n    keep <Entity value=\"x\"/> literal",
+		},
+		{
+			name: "uppercase HTML stays",
+			in:   "<TABLE><TR><TD>a</TD></TR></TABLE>\n<B>bold</B> and <details OPEN><summary>s</summary>body</details>",
+			want: "<TABLE><TR><TD>a</TD></TR></TABLE>\n<B>bold</B> and <details OPEN><summary>s</summary>body</details>",
+		},
+		{
+			name: "component names match in any case",
+			in:   "Use <ENTITY value=\"x\"/> and <entity value=\"y\"/>.\n\n<codeblock language=\"go\">\nfmt.Println(1)\n</CODEBLOCK>",
+			want: "Use x and y.\n\n```go\nfmt.Println(1)\n```",
+		},
+		{
 			name: "col inside a widget or with JSX attributes is a widget",
 			in:   "<row>\n<col>**Plan A**</col>\n<col width={6}>**Plan B**</col>\n</row>",
 			want: "**Plan A**\n**Plan B**",
+		},
+		{
+			name: "col inside a JSX table is a widget",
+			in:   "<table header-row={true}>\n<col>Plan A</col>\n</table>",
+			want: "Plan A",
+		},
+		{
+			name: "col inside a draft is HTML",
+			in:   "<WritingBlock>\n<table><colgroup><col span=\"2\"></colgroup></table>\n</WritingBlock>",
+			want: "<table><colgroup><col span=\"2\"></colgroup></table>",
 		},
 		{
 			name: "HTML link with an unquoted attribute is left alone",

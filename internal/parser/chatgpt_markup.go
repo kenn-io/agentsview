@@ -127,6 +127,9 @@ const (
 	puaSep   = ''
 )
 
+// Tag names are matched case-insensitively: parseChatGPTTag lowercases them,
+// so every name below is lowercase.
+
 // chatGPTLayoutTags are Intelligent UI layout and widget tags that have no
 // HTML meaning in an answer, so they are always component markup.
 var chatGPTLayoutTags = map[string]bool{
@@ -146,14 +149,14 @@ var chatGPTHTMLVoidTags = map[string]bool{"col": true}
 // chatGPTInlineTags are components that stand for text within a line, so
 // whitespace before one is authored, such as a nested list's indentation.
 var chatGPTInlineTags = map[string]bool{
-	"Cite": true, "MemoryCite": true, "FileCite": true, "Entity": true,
-	"Link": true,
+	"cite": true, "memorycite": true, "filecite": true, "entity": true,
+	"link": true,
 }
 
 // chatGPTDroppedTags render a visual with no text equivalent in the export.
 var chatGPTDroppedTags = map[string]bool{
-	"MemoryCite": true, "FileCite": true, "AsyncImage": true,
-	"AsyncImageGroup": true, "Chart": true, "icon": true, "divider": true,
+	"memorycite": true, "filecite": true, "asyncimage": true,
+	"asyncimagegroup": true, "chart": true, "icon": true, "divider": true,
 	"spacer": true,
 }
 
@@ -162,7 +165,7 @@ type chatGPTTag struct {
 	attrs     map[string]string
 	closing   bool
 	selfClose bool
-	jsx       bool // an attribute uses JSX syntax: a {...} value or a camelCase name
+	jsx       bool // an attribute has a JSX {...} value
 	end       int  // index just past '>'
 	// truncated reports that the tag ran to the end of the text before it
 	// closed; valued, that an attribute value had begun.
@@ -184,7 +187,7 @@ func parseChatGPTTag(s string, i int) (chatGPTTag, bool) {
 	for j < len(s) && (isASCIILetter(s[j]) || isASCIIDigit(s[j]) || s[j] == '-' || s[j] == '_') {
 		j++
 	}
-	t.name = s[start:j]
+	t.name = strings.ToLower(s[start:j])
 	for {
 		for j < len(s) && isSpaceByte(s[j]) {
 			j++
@@ -212,9 +215,6 @@ func parseChatGPTTag(s string, i int) (chatGPTTag, bool) {
 			return t, false
 		}
 		name := s[nameStart:j]
-		if strings.ContainsFunc(name, unicode.IsUpper) {
-			t.jsx = true
-		}
 		value := "true"
 		if j < len(s) && s[j] == '=' {
 			t.valued = true
@@ -290,13 +290,40 @@ func skipJSXExpression(s string, i int) int {
 	return -1
 }
 
+// indexTagFold returns the index of the first match of tag in s, ignoring
+// ASCII case, or -1. tag starts with '<'.
+func indexTagFold(s, tag string) int {
+	for i := 0; ; i++ {
+		k := strings.IndexByte(s[i:], '<')
+		if k < 0 {
+			return -1
+		}
+		i += k
+		if hasPrefixFold(s[i:], tag) {
+			return i
+		}
+	}
+}
+
+// hasPrefixFold reports whether s starts with prefix, ignoring ASCII case.
+func hasPrefixFold(s, prefix string) bool {
+	return len(s) >= len(prefix) && strings.EqualFold(s[:len(prefix)], prefix)
+}
+
 func isASCIIDigit(b byte) bool { return b >= '0' && b <= '9' }
 func isSpaceByte(b byte) bool  { return b == ' ' || b == '\t' || b == '\n' || b == '\r' }
 
 // isComponent reports whether t is ChatGPT component markup rather than HTML
-// an answer may legitimately contain.
+// an answer may legitimately contain: a known component name, or a tag with a
+// JSX {...} attribute value.
 func (t chatGPTTag) isComponent() bool {
-	return chatGPTLayoutTags[t.name] || t.jsx || t.name != "" && t.name[0] >= 'A' && t.name[0] <= 'Z' || t.name == "svg"
+	return t.isKnown() || t.jsx
+}
+
+// isKnown reports whether t names a component this cleaner handles.
+func (t chatGPTTag) isKnown() bool {
+	return chatGPTLayoutTags[t.name] || chatGPTDroppedTags[t.name] || chatGPTInlineTags[t.name] ||
+		t.name == chatGPTDraftTag || t.isVerbatim()
 }
 
 // interrupted reports whether t, which failed to parse, is a component tag
@@ -307,9 +334,7 @@ func (t chatGPTTag) interrupted() bool {
 	if !t.truncated || t.name == "" {
 		return false
 	}
-	known := chatGPTLayoutTags[t.name] || chatGPTDroppedTags[t.name] || chatGPTInlineTags[t.name] ||
-		t.name == chatGPTDraftTag || t.isVerbatim()
-	return known || t.valued && t.isComponent()
+	return t.isKnown() || t.valued && t.jsx
 }
 
 // chatGPTMarkupCleaner holds the state of one cleanup pass.
@@ -348,7 +373,7 @@ type chatGPTOpenTag struct {
 	code   *chatGPTCode
 }
 
-const chatGPTDraftTag = "WritingBlock"
+const chatGPTDraftTag = "writingblock"
 
 func cleanChatGPTMarkup(s string, refs []jsontext.Value) string {
 	if !strings.ContainsAny(s, "<\ue200\ue201\ue202") {
@@ -473,7 +498,7 @@ func (c *chatGPTMarkupCleaner) replaceTag(s string, i int) int {
 func (c *chatGPTMarkupCleaner) isComponent(t chatGPTTag) bool {
 	if chatGPTHTMLVoidTags[t.name] && !t.jsx {
 		return slices.ContainsFunc(c.open, func(o chatGPTOpenTag) bool {
-			return chatGPTLayoutTags[o.name]
+			return !chatGPTInlineTags[o.name] && o.name != chatGPTDraftTag
 		})
 	}
 	return t.isComponent()
@@ -508,12 +533,12 @@ func isASCIIPunct(b byte) bool {
 }
 
 func (t chatGPTTag) isVerbatim() bool {
-	return t.name == "CodeBlock" || t.name == "svg"
+	return t.name == "codeblock" || t.name == "svg"
 }
 
 func (t chatGPTTag) verbatimEnd(s string) (bodyEnd, next int) {
 	closeTag := "</" + t.name + ">"
-	if end := strings.Index(s[t.end:], closeTag); end >= 0 {
+	if end := indexTagFold(s[t.end:], closeTag); end >= 0 {
 		return t.end + end, t.end + end + len(closeTag)
 	}
 	return len(s), len(s)
@@ -528,7 +553,7 @@ func (c *chatGPTMarkupCleaner) writeVerbatimElement(s string, start int, tag cha
 		c.answerCode = findChatGPTCode(s[next:], next)
 	}
 	body := s[tag.end:end]
-	if tag.name == "CodeBlock" {
+	if tag.name == "codeblock" {
 		c.flushLine()
 		if c.out.Len() > 0 && !strings.HasSuffix(c.out.String(), "\n") {
 			c.out.WriteByte('\n')
@@ -554,14 +579,14 @@ func codeFenceFor(body string) string {
 
 func (c *chatGPTMarkupCleaner) openTag(t chatGPTTag) {
 	switch {
-	case t.name == "Cite":
+	case t.name == "cite":
 		ref := t.attrs["refs"] + " " + t.attrs["ref"]
 		c.line.WriteString(c.cites.lookup(ref))
 		return
-	case t.name == "Entity":
+	case t.name == "entity":
 		c.line.WriteString(t.attrs["value"])
 		return
-	case t.name == "Link":
+	case t.name == "link":
 		url, title := t.attrs["url"], t.attrs["title"]
 		if t.selfClose {
 			c.line.WriteString(markdownLink(title, url))

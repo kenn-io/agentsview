@@ -134,7 +134,7 @@ func findChatGPTDraftCode(s string, start int, indent string) *chatGPTCode {
 	const closeTag = "</" + chatGPTDraftTag
 	for search := start; ; {
 		end := len(s)
-		if next := strings.Index(s[search:], closeTag); next >= 0 {
+		if next := indexTagFold(s[search:], closeTag); next >= 0 {
 			search += next
 			// A closing backtick can be on any later line of the
 			// paragraph. A blank line ends that Markdown block.
@@ -154,7 +154,7 @@ func findChatGPTDraftCode(s string, start int, indent string) *chatGPTCode {
 			return &code
 		}
 		for {
-			next := strings.Index(s[search:end], closeTag)
+			next := indexTagFold(s[search:end], closeTag)
 			if next < 0 {
 				break
 			}
@@ -327,7 +327,7 @@ func maskVerbatimElements(s string) []byte {
 			break
 		}
 		i += k
-		if !strings.HasPrefix(s[i:], "<CodeBlock") && !strings.HasPrefix(s[i:], "<svg") {
+		if !hasPrefixFold(s[i:], "<codeblock") && !hasPrefixFold(s[i:], "<svg") {
 			i++
 			continue
 		}

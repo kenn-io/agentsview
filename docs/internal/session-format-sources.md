@@ -4979,16 +4979,18 @@ schemas keep their existing ordering behavior.
   indices (the text's turn number differs from the metadata's `turn_index`);
   its `alt` is the markdown link. `<Cite>` tags had no matching entries in the
   exports examined, so they are dropped. Visuals without text in the export
-  are dropped, widgets keep their text, `<col>` (also an HTML void element,
-  with no closing tag) is a widget only with JSX attributes or inside another
-  widget, markdown code (fenced and indented blocks and inline code, as
-  goldmark parses the answer without HTML blocks) is untouched, consecutive
-  text parts are converted together, and user text is not converted
-  (`TestCleanChatGPTMarkup`, `TestAssembleTextPartsCleansAcrossParts`). The
-  parser reports unconverted text as `PriorContent`. A re-import can update a
-  non-empty row whose text matches that source or is a strict prefix of it.
-  The update keeps the row's ID and pins
-  (`TestImportChatGPTReimportConvertsOlderParse`).
+  are dropped, widgets keep their text, tag names match without regard to
+  case, a tag is component markup only when it has a known component name or a
+  JSX `{...}` attribute value (other tags, such as HTML, stay), `<col>` (also
+  an HTML void element, with no closing tag) is a widget only with a JSX
+  attribute value or inside another widget, markdown code (fenced and indented
+  blocks and inline code, as goldmark parses the answer without HTML blocks)
+  is untouched, consecutive text parts are converted together, and user text
+  is not converted (`TestCleanChatGPTMarkup`,
+  `TestAssembleTextPartsCleansAcrossParts`). The parser reports unconverted
+  text as `PriorContent`. A re-import can update a non-empty row whose text
+  matches that source or is a strict prefix of it. The update keeps the row's
+  ID and pins (`TestImportChatGPTReimportConvertsOlderParse`).
 - **Empty replies:** Thinking-model turns in Sync details examined on 2026-12-08
   carried, before each answer, a `reasoning_recap` node and often a `thoughts`
   node with no thought text; both assembled to empty assistant rows in nearly
