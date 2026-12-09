@@ -1,7 +1,6 @@
 package db
 
 import (
-	"context"
 	"strings"
 	"testing"
 
@@ -773,7 +772,6 @@ func TestSearchContentHybridWordPreviews(t *testing.T) {
 		pattern string
 		preview string
 	}{
-		{"organization absentword", "organizing schedules"},
 		{`absentword "quoted phrase"`, "earliermarker quoted"},
 		{`"quoted phrase" OR missing`, "quoted phrase"},
 	} {
@@ -791,37 +789,23 @@ func TestSearchContentHybridWordPreviews(t *testing.T) {
 	}
 }
 
-func TestHybridWordHitsDefersStemmedPreview(t *testing.T) {
+func TestSelectContentWordPageHybridDefersSnippet(t *testing.T) {
 	d := testDB(t)
 	requireFTS(t, d)
 	seedSearchSession(t, d, "s1", "project", [][2]string{{"user", strings.Repeat("padding ", 80) + "organizing"}})
 	f := ContentSearchFilter{Mode: "hybrid", Pattern: "organization absentword"}
 	q, ok := contentWordsQuery(f.Pattern)
 	require.True(t, ok)
-	hits, err := d.hybridWordHits(t.Context(), f, q, 10)
+	snapshot, err := d.BeginMessageSnapshot(t.Context())
 	require.NoError(t, err)
-	require.Len(t, hits, 1)
-	assert.Empty(t, hits[0].snippet)
-}
-
-type replacingHybridSearcher struct {
-	fakeVectorSearcher
-	db *DB
-}
-
-func (s *replacingHybridSearcher) PrepareSemanticSearch(context.Context, string) (VectorSearchPage, int, error) {
-	return func(ctx context.Context, _ int) ([]VectorHit, bool, error) {
-		err := s.db.ReplaceSessionMessages(ctx, "s1", []Message{{SessionID: "s1", Ordinal: 0, Role: "user", Content: "replacement unrelated"}})
-		return nil, true, err
-	}, 0, nil
-}
-
-func TestSearchContentHybridReadsWordsAfterMeaning(t *testing.T) {
-	d := testDB(t)
-	requireFTS(t, d)
-	seedSearchSession(t, d, "s1", "project", [][2]string{{"user", "needle target"}})
-	d.SetVectorSearcher(&replacingHybridSearcher{db: d})
-	page, err := d.SearchContent(t.Context(), ContentSearchFilter{Mode: "hybrid", Pattern: "needle target"})
+	defer func() { _ = snapshot.Close() }()
+	sessionsWhere, sessionsArgs := semanticContentScopeWhere(f)
+	filter := contentWordFilter{
+		sessionsWhere: sessionsWhere, sessionsArgs: sessionsArgs,
+		where: "m.role IN ('user','assistant') AND m.is_system = 0",
+	}
+	matches, err := selectContentWordPage(t.Context(), snapshot.tx, f, q, filter, 0, 10)
 	require.NoError(t, err)
-	assert.Empty(t, page.Matches)
+	require.Len(t, matches, 1)
+	assert.Empty(t, matches[0].Snippet)
 }

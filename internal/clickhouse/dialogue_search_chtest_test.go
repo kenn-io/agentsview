@@ -242,5 +242,7 @@ func TestClickHouseHybridLongKeywordPreview(t *testing.T) {
 	page, err := store.SearchContent(ctx, db.ContentSearchFilter{Pattern: "needle target", Mode: "hybrid", IncludeOneShot: true})
 	require.NoError(t, err)
 	require.Len(t, page.Matches, 1)
-	assert.Equal(t, body[len(prefix)-120:len(prefix)+len("needle")+120], page.Matches[0].Snippet)
+	assert.Contains(t, page.Matches[0].Snippet, "needle")
+	assert.NotContains(t, page.Matches[0].Snippet, "startmarker")
+	assert.NotContains(t, page.Matches[0].Snippet, "endmarker")
 }

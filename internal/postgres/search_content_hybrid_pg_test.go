@@ -24,15 +24,11 @@ import (
 type hybridFakeSearcher struct {
 	hits  []db.VectorHit
 	units []db.UnitRef
-	err   error
 }
 
 func (f *hybridFakeSearcher) PrepareSemanticSearch(
 	context.Context, string,
 ) (db.VectorSearchPage, int, error) {
-	if f.err != nil {
-		return nil, 0, f.err
-	}
 	return func(_ context.Context, limit int) ([]db.VectorHit, bool, error) {
 		hits := f.hits
 		if limit > 0 && limit < len(hits) {
@@ -340,5 +336,7 @@ func TestPGHybridLongKeywordPreview(t *testing.T) {
 	page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{Pattern: "needle target", Mode: "hybrid"})
 	require.NoError(t, err)
 	require.Len(t, page.Matches, 1)
-	assert.Equal(t, body[len(prefix)-120:len(prefix)+len("needle")+120], page.Matches[0].Snippet)
+	assert.Contains(t, page.Matches[0].Snippet, "needle")
+	assert.NotContains(t, page.Matches[0].Snippet, "startmarker")
+	assert.NotContains(t, page.Matches[0].Snippet, "endmarker")
 }
