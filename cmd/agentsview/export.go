@@ -312,8 +312,8 @@ func runExportSessions(cmd *cobra.Command, cfg exportSessionsConfig) error {
 		for _, opt := range []struct{ flag, field string }{
 			{"start-folders", "start_folder"}, {"include-locality", "locality"},
 		} {
-			if flag, field := opt.flag, opt.field; cmd.Flags().Changed(flag) {
-				return fmt.Errorf("--fields cannot be combined with --%s; list %s in --fields instead", flag, field)
+			if cmd.Flags().Changed(opt.flag) {
+				return fmt.Errorf("--fields cannot be combined with --%s; list %s in --fields instead", opt.flag, opt.field)
 			}
 		}
 		var err error
@@ -345,9 +345,14 @@ func runExportSessions(cmd *cobra.Command, cfg exportSessionsConfig) error {
 	defer func() { _ = database.Close() }()
 
 	ctx := cmd.Context()
-	backfill, err := database.ProjectIdentityBackfillStatus(ctx)
-	if err != nil {
-		return fmt.Errorf("checking project identity evidence: %w", err)
+	// Project identity evidence only feeds the project field, so a field
+	// list without it can export before the backfill finishes.
+	needsProjects := cfg.fieldList == nil || slices.Contains(cfg.fieldList, "project")
+	backfill := db.BackgroundMigrationStatus{State: "not_needed"}
+	if needsProjects {
+		if backfill, err = database.ProjectIdentityBackfillStatus(ctx); err != nil {
+			return fmt.Errorf("checking project identity evidence: %w", err)
+		}
 	}
 	if backfill.State != "not_needed" && backfill.State != "completed" {
 		archiveOnly, err := database.IsArchiveOnly(ctx)

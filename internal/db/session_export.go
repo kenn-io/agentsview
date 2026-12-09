@@ -1174,36 +1174,29 @@ func (db *DB) exportSessionSummariesTx(
 			return SessionExportResult{}, err
 		}
 	}
-	if !opts.wants("project") {
-		return SessionExportResult{
-			SchemaVersion: opts.SchemaVersion,
-			ArchiveID:     archiveID,
-			DatabaseID:    databaseID,
-			Rows:          resultRows,
-			NextCursor:    next,
-			Pricing:       pricing,
-		}, nil
-	}
-	if txCache.projectRefMemo == nil {
-		txCache.projectRefMemo = make(map[export.ProjectIdentityObservation]export.ProjectReference, 64)
-	}
-	refs, err := loadExportProjectReferences(
-		ctx, tx, sessionExportIDs(resultRows), archiveScope, txCache.projectRefMemo,
-	)
-	if err != nil {
-		return SessionExportResult{}, err
-	}
-	projects := make(map[string]export.ProjectMapEntry, len(resultRows))
-	for i := range resultRows {
-		reference, ok := refs[resultRows[i].ID]
-		if !ok {
-			reference = resolveExportProjectRef(export.ProjectIdentityObservation{
-				Project: resultRows[i].Project,
-				Machine: resultRows[i].Machine,
-			}, archiveScope, txCache.projectRefMemo)
+	var projects map[string]export.ProjectMapEntry
+	if opts.wants("project") {
+		if txCache.projectRefMemo == nil {
+			txCache.projectRefMemo = make(map[export.ProjectIdentityObservation]export.ProjectReference, 64)
 		}
-		resultRows[i].ProjectReference = reference
-		addSessionExportProjectEntry(projects, reference)
+		refs, err := loadExportProjectReferences(
+			ctx, tx, sessionExportIDs(resultRows), archiveScope, txCache.projectRefMemo,
+		)
+		if err != nil {
+			return SessionExportResult{}, err
+		}
+		projects = make(map[string]export.ProjectMapEntry, len(resultRows))
+		for i := range resultRows {
+			reference, ok := refs[resultRows[i].ID]
+			if !ok {
+				reference = resolveExportProjectRef(export.ProjectIdentityObservation{
+					Project: resultRows[i].Project,
+					Machine: resultRows[i].Machine,
+				}, archiveScope, txCache.projectRefMemo)
+			}
+			resultRows[i].ProjectReference = reference
+			addSessionExportProjectEntry(projects, reference)
+		}
 	}
 	return SessionExportResult{
 		SchemaVersion: opts.SchemaVersion,

@@ -2260,6 +2260,8 @@ Cancel the command to stop waiting. If the backfill fails or the daemon is
 unavailable, the error includes recovery commands. Archive-only databases
 cannot run the backfill; finish it on the writable source and restore an
 archive that already contains the evidence.
+A `--fields` list without `project` does not use this evidence, so it
+exports without waiting.
 
 Because one-shot and automated sessions are excluded by default, token and cost
 totals can be lower than the full archive unless you pass the corresponding

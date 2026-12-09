@@ -769,6 +769,20 @@ func TestExportSessionsArchiveOnlyPending(t *testing.T) {
 	}
 }
 
+func TestExportSessionsFieldsWithoutProjectSkipPendingBackfill(t *testing.T) {
+	pendingExportArchive(t, true)
+	forbidStartBackgroundServeForTransport(t, "field export without project must not start a daemon")
+	stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "sessions",
+		"--format", "ndjson", "--all", "--fields", "id")
+	require.NoError(t, err)
+	assert.Equal(t, []string{`{"id":"alpha-new"}`, `{"id":"alpha-old"}`}, nonEmptyLines(stdout)[1:])
+
+	stdout, _, err = executeExportSessionsCommand(newRootCommand(), "export", "sessions",
+		"--format", "ndjson", "--all", "--fields", "id,project")
+	require.ErrorContains(t, err, "archive-only")
+	assert.Empty(t, stdout)
+}
+
 type exportProgressSignal chan struct{}
 
 func (s exportProgressSignal) Write(p []byte) (int, error) {

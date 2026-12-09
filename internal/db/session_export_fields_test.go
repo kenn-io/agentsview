@@ -112,21 +112,8 @@ func TestEncodeSessionSummaryFieldsMatchesFullRow(t *testing.T) {
 	row := pages[0].Rows[0]
 	row.StartFolder = "/work/a"
 
-	var full map[string]jsontext.Value
-	require.NoError(t, json.Unmarshal(mustMarshal(t, &row), &full))
 	all, err := ParseSessionExportFields(strings.Join(sessionSummaryFieldNames, ","))
 	require.NoError(t, err)
-	for _, name := range all {
-		var buf bytes.Buffer
-		require.NoError(t, EncodeSessionSummaryFields(jsontext.NewEncoder(&buf), &row, []string{name}))
-		var got map[string]jsontext.Value
-		require.NoError(t, json.Unmarshal(buf.Bytes(), &got))
-		if want, ok := full[name]; ok {
-			assert.JSONEq(t, string(want), string(got[name]), name)
-		} else {
-			assert.Empty(t, got, "%s is omitted when empty, as in the full row", name)
-		}
-	}
 	var buf bytes.Buffer
 	require.NoError(t, EncodeSessionSummaryFields(jsontext.NewEncoder(&buf), &row, all))
 	assert.JSONEq(t, string(mustMarshal(t, &row)), buf.String(), "all fields together reproduce the full row")

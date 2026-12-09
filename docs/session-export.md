@@ -450,7 +450,8 @@ snapshots remain authoritative. To check migration progress, run
 completed states. When a migration fails, the status output includes its cause
 and recovery commands, even if the daemon could not save the failure. To start
 the local daemon if needed and wait for this work before exporting, run
-`agentsview export sessions --wait`.
+`agentsview export sessions --wait`. A `--fields` list without `project` does
+not need this evidence and exports without waiting.
 
 ## Versioning
 

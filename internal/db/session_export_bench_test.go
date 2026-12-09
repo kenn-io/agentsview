@@ -191,12 +191,12 @@ func buildSessionExportBenchFixture(b *testing.B, warmCache bool) sessionExportB
 }
 
 func BenchmarkSessionExportLargeArchive(b *testing.B) {
-	runAll := func(b *testing.B, d *DB, activeSince string, want int) {
+	runAll := func(b *testing.B, d *DB, activeSince string, includeChildren bool, want int) {
 		b.Helper()
 		opts := SessionExportOptions{
 			Filter: SessionFilter{
 				ActiveSince:     activeSince,
-				IncludeChildren: true,
+				IncludeChildren: includeChildren,
 			},
 			Limit:  MaxSessionLimit,
 			Format: "ndjson",
@@ -249,39 +249,20 @@ func BenchmarkSessionExportLargeArchive(b *testing.B) {
 		ro, err := OpenReadOnly(b.Context(), f.path)
 		require.NoError(b, err)
 		b.Cleanup(func() { _ = ro.Close() })
-		runAll(b, ro, f.activeSince, f.activeCount)
+		runAll(b, ro, f.activeSince, true, f.activeCount)
 	})
 	b.Run("all_cold_cache", func(b *testing.B) {
 		f := buildSessionExportBenchFixture(b, false)
 		ro, err := OpenReadOnly(b.Context(), f.path)
 		require.NoError(b, err)
 		b.Cleanup(func() { _ = ro.Close() })
-		runAll(b, ro, f.activeSince, f.activeCount)
+		runAll(b, ro, f.activeSince, true, f.activeCount)
 	})
 	// Root-only windows that include one-shot and automated sessions, as
 	// reporting clients request them. The wide window matches more roots
 	// than sessionExportBulkUsageMinRows and preloads the whole cache zone
 	// alongside archive reads; the narrow one cancels that preload and reads
 	// the cache per session.
-	runRoots := func(b *testing.B, d *DB, activeSince string, want int) {
-		b.Helper()
-		opts := SessionExportOptions{
-			Filter: SessionFilter{ActiveSince: activeSince},
-			Limit:  MaxSessionLimit,
-			Format: "ndjson",
-		}
-		b.ReportAllocs()
-		b.ResetTimer()
-		for b.Loop() {
-			pages, err := d.ExportAllSessionSummaries(b.Context(), opts)
-			require.NoError(b, err)
-			total := 0
-			for _, p := range pages {
-				total += len(p.Rows)
-			}
-			require.Equal(b, want, total)
-		}
-	}
 	b.Run("all_warm_cache_roots_wide", func(b *testing.B) {
 		f := buildSessionExportBenchFixture(b, true)
 		ro, err := OpenReadOnly(b.Context(), f.path)
@@ -290,7 +271,7 @@ func BenchmarkSessionExportLargeArchive(b *testing.B) {
 		// Sessions 2000..7999 are active; every fifth one is a child.
 		since := time.Date(2026, 4, 1, 0, 10, 0, 0, time.UTC).
 			Add(2000 * 11 * time.Minute).Format(time.RFC3339)
-		runRoots(b, ro, since, 4800)
+		runAll(b, ro, since, false, 4800)
 	})
 	b.Run("all_warm_cache_roots_tiny", func(b *testing.B) {
 		f := buildSessionExportBenchFixture(b, true)
@@ -301,14 +282,14 @@ func BenchmarkSessionExportLargeArchive(b *testing.B) {
 		// so the export loads their rollups in chunks.
 		since := time.Date(2026, 4, 1, 0, 10, 0, 0, time.UTC).
 			Add(7800 * 11 * time.Minute).Format(time.RFC3339)
-		runRoots(b, ro, since, 160)
+		runAll(b, ro, since, false, 160)
 	})
 	b.Run("all_warm_cache_roots_narrow", func(b *testing.B) {
 		f := buildSessionExportBenchFixture(b, true)
 		ro, err := OpenReadOnly(b.Context(), f.path)
 		require.NoError(b, err)
 		b.Cleanup(func() { _ = ro.Close() })
-		runRoots(b, ro, f.activeSince, f.activeCount*4/5)
+		runAll(b, ro, f.activeSince, false, f.activeCount*4/5)
 	})
 	b.Run("fields_start_folder", func(b *testing.B) {
 		f := buildSessionExportBenchFixture(b, false)
