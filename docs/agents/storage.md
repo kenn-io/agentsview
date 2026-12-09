@@ -1514,9 +1514,10 @@ cannot filter by column; `detail='column'` measured nearly three times larger.
 
 Candidate selection and body checks share one snapshot. The message and thinking
 branches keep candidate lists of up to 16,384 IDs in temporary tables. Tool
-candidate lists can hold up to a quarter of their scoped source rows. The index
-only narrows candidates. A search intersects the listed IDs for the pattern's
-sequences, up to 32 of them. Substring search uses `LIKE` to check
+branches use lists with at most 4 million IDs and at most a quarter of their
+scoped source rows. A fill may include one extra ID to detect overflow. The
+index only narrows candidates. A search intersects the listed IDs for the
+pattern's sequences, up to 32 of them. Substring search uses `LIKE` to check
 each row. Regex search intersects index lists for required literals and filters
 every source with NUL-safe `instr`; Go's regex engine decides the final match.
 The filter folds case only for case-insensitive literals. Alternation branches
@@ -1528,9 +1529,9 @@ branches also scan when their index lists more than a quarter of the messages in
 the scope's sessions. A capped count of the listed IDs makes that choice; it
 stops as soon as the share is passed. Substring search also indexes tool input,
 call result, and result-event text in separate contentless-delete
-trigram tables. It caps each table's global candidate count at a quarter of the
-source rows in scope, then scans if the count exceeds that share. Each field is
-judged separately. Regex search continues to scan tool text.
+trigram tables. Each field scans when its global candidate count exceeds 4
+million or a quarter of the source rows in scope. Regex search continues to scan
+tool text.
 
 Substring, word, and regex search read the scope's sessions in batches, newest
 first in the result order, and stop after the batch that fills the page and its

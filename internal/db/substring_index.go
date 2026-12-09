@@ -3,7 +3,6 @@ package db
 import (
 	"context"
 	"database/sql"
-	"encoding/json/v2"
 	"fmt"
 	"log"
 	"slices"
@@ -655,7 +654,8 @@ const toolSubstringGrowthFactor = 16
 
 // substringCandidates returns conditions for rows that may contain the
 // literals, ignoring case. A branch scans when its index is unavailable, the
-// literal is too short, or candidates exceed a quarter of its scoped rows.
+// literal is too short, candidates exceed a quarter of its scoped rows, or a
+// tool candidate list exceeds toolLimit (4 million in production).
 // Candidate counts use the whole index; tool thresholds use the session scope.
 func (db *DB) substringCandidates(
 	ctx context.Context, tx *sql.Tx, f ContentSearchFilter, literals []string, limit, toolLimit, initialToolLimit int64,
@@ -679,7 +679,7 @@ func (db *DB) substringCandidates(
 		ids = append(ids, session.id)
 		scopeMessages += int64(session.messages)
 	}
-	list, err := json.Marshal(ids)
+	sessionScope, sessionArgs, err := contentSessionScope(ids)
 	if err != nil {
 		return out, err
 	}
@@ -725,24 +725,10 @@ func (db *DB) substringCandidates(
 			field               toolSubstringField
 			source, alias, temp string
 			filter              *substringFilter
-			n                   int64
 		}{
-			{toolSubstringFields[0], "tool_input", "tc", "content_sub_cands_ti", &out.toolInput, 0},
-			{toolSubstringFields[1], "tool_result", "tc", "content_sub_cands_tr", &out.toolResult, 0},
-			{toolSubstringFields[2], "tool_result", "tre", "content_sub_cands_te", &out.toolEvent, 0},
-		}
-		for i := range branches {
-			branch := &branches[i]
-			if !hasSource(f, branch.source) {
-				continue
-			}
-			branch.n, err = materializeSubstringCandidates(ctx, tx, branch.field.index, branch.temp, query, initialLimit)
-			if err != nil {
-				return out, err
-			}
-			if branch.n == 0 {
-				branch.filter.empty = true
-			}
+			{toolSubstringFields[0], "tool_input", "tc", "content_sub_cands_ti", &out.toolInput},
+			{toolSubstringFields[1], "tool_result", "tc", "content_sub_cands_tr", &out.toolResult},
+			{toolSubstringFields[2], "tool_result", "tre", "content_sub_cands_te", &out.toolEvent},
 		}
 		// Reuse either an exact count or a known lower bound across fields.
 		type scopeCount struct {
@@ -751,13 +737,24 @@ func (db *DB) substringCandidates(
 		}
 		counts := make(map[string]scopeCount)
 		for _, branch := range branches {
-			n, candidateLimit := branch.n, initialLimit
+			if !hasSource(f, branch.source) {
+				continue
+			}
+			n, err := materializeSubstringCandidates(ctx, tx, branch.field.index, branch.temp, query, initialLimit)
+			if err != nil {
+				return out, err
+			}
+			if n == 0 {
+				branch.filter.empty = true
+				continue
+			}
+			candidateLimit := initialLimit
 			for n > 0 && n <= toolLimit {
 				required := n * substringIndexMaxShare
 				count := counts[branch.field.source]
 				if count.rows < required && !count.complete {
-					scope := `SELECT 1 FROM ` + branch.field.source + ` WHERE session_id IN (SELECT value FROM json_each(?)) LIMIT ?`
-					err = tx.QueryRowContext(ctx, `SELECT count(*) FROM (`+scope+`)`, string(list), required).Scan(&count.rows)
+					scope := `SELECT 1 FROM ` + branch.field.source + ` WHERE ` + sessionScope + ` LIMIT ?`
+					err = tx.QueryRowContext(ctx, `SELECT count(*) FROM (`+scope+`)`, append(sessionArgs, required)...).Scan(&count.rows)
 					if err != nil {
 						return out, fmt.Errorf("sizing tool substring scope: %w", err)
 					}
@@ -777,6 +774,9 @@ func (db *DB) substringCandidates(
 					break
 				}
 				candidateLimit = min(candidateLimit*toolSubstringGrowthFactor, toolLimit)
+				if count.complete {
+					candidateLimit = min(candidateLimit, count.rows/substringIndexMaxShare)
+				}
 				n, err = materializeSubstringCandidates(ctx, tx, branch.field.index, branch.temp, query, candidateLimit)
 				if err != nil {
 					return out, err
