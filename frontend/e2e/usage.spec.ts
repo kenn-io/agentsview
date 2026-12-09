@@ -426,3 +426,39 @@ test.describe("Usage input cards", () => {
     });
   }
 });
+
+test.describe("Usage filter chips", () => {
+  const agents = [
+    { name: "claude", session_count: 9 },
+    { name: "antigravity-cli", session_count: 4 },
+  ];
+
+  test("the Agent chip is as wide as its widest item and keeps that width", async ({ page }) => {
+    await page.route("**/api/v1/agents*", (route) => route.fulfill({ json: { agents } }));
+    await page.goto("/usage");
+    const button = page.locator(".kit-filter-dropdown__btn[aria-label^=\"Agent:\"]");
+    await expect(button).toBeVisible();
+    const width = () => button.evaluate((el) => el.getBoundingClientRect().width);
+
+    await button.click();
+    const panel = page.locator(".kit-filter-dropdown__panel");
+    await expect(panel.getByText("antigravity-cli")).toBeVisible();
+    const before = await width();
+    // The list fits its items: no 200px floor beyond the chip's own width.
+    const panelWidth = (await panel.boundingBox())!.width;
+    expect(panelWidth).toBeGreaterThanOrEqual(before - 1);
+    expect(panelWidth).toBeLessThanOrEqual(before + 80);
+
+    // Leaving only the longest agent selected shows its whole name
+    // without resizing the chip.
+    await panel.getByRole("button", { name: "Deselect all" }).click();
+    await panel.getByText("antigravity-cli").click();
+    await page.keyboard.press("Escape");
+    await expect(button).toContainText("antigravity-cli");
+    expect(Math.abs((await width()) - before)).toBeLessThanOrEqual(0.5);
+    const clipped = await button
+      .locator(".kit-filter-dropdown__trigger-label")
+      .evaluate((el) => el.scrollWidth > el.clientWidth);
+    expect(clipped).toBe(false);
+  });
+});

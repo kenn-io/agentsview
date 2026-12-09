@@ -101,6 +101,31 @@
     });
   });
 
+  // Every label the button can show. Hidden copies of the widest few keep
+  // the button as wide as its widest item, so a choice never resizes it.
+  const SIZER_CAP = 32;
+  const sizerLabels = $derived.by(() => {
+    const countLabel = formatCount(items.length);
+    const names = items.map((item) =>
+      item.name.length > 20
+        ? `${label}: ${item.name.slice(0, 20)}...`
+        : `${label}: ${item.name}`,
+    );
+    names.sort((a, b) => b.length - a.length);
+    return [
+      buttonLabel,
+      m.usage_filter_all({ label }),
+      m.usage_filter_none({ label }),
+      m.usage_filter_selected({ label, countLabel }),
+      m.usage_filter_hidden({ label, countLabel }),
+      ...names.slice(0, SIZER_CAP),
+    ];
+  });
+
+  // The open list is at least as wide as the button, and otherwise fits
+  // its own items.
+  let buttonWidth = $state(0);
+
   const dropdownItems = $derived.by((): FilterDropdownItem[] => {
     const mapped = items.map((item): FilterDropdownItem => {
       const id = itemId(item);
@@ -135,9 +160,15 @@
   });
 </script>
 
-<div class="filter-chip-dropdown">
+<div class="filter-chip-dropdown" bind:clientWidth={buttonWidth}>
+<span class="sizer" aria-hidden="true">
+  {#each sizerLabels as text, i (i)}
+    <span>{text}</span>
+  {/each}
+</span>
 <FilterDropdown
   label={buttonLabel}
+  minWidth="{buttonWidth}px"
   active={filteredCount > 0 || selectedLabel !== ""}
   showBadge={false}
   sections={[{ items: dropdownItems }]}
@@ -154,8 +185,34 @@
 <style>
   /* Same chip height as the Typeahead filter chips (shared/FilterChip). */
   .filter-chip-dropdown {
-    display: contents;
+    display: inline-grid;
+    min-width: 0;
     --kit-control-height: var(--filter-chip-height);
+  }
+
+  .filter-chip-dropdown > :global(*) {
+    grid-area: 1 / 1;
+  }
+
+  /* Invisible stack of every label the button can show; its widest line
+     sets the button width. The padding matches the button's: 10px each
+     side, the border, and the chevron with its gap. */
+  .sizer {
+    display: grid;
+    height: 0;
+    overflow: hidden;
+    visibility: hidden;
+    white-space: nowrap;
+    box-sizing: content-box;
+    padding-inline: calc(20px + 2px + 16px);
+    font-size: var(--kit-control-font-size, var(--font-size-xs));
+    font-weight: var(--font-weight-medium, 500);
+  }
+
+  /* The button fills the width the sizer sets. */
+  .filter-chip-dropdown :global(.kit-filter-dropdown__btn) {
+    width: 100%;
+    box-sizing: border-box;
   }
 
   /* Like the Typeahead chips, these carry no funnel: the "Project:" label

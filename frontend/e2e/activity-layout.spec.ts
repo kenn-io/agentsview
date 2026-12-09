@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { measureRows } from "./helpers/row-fit";
 
 test("keeps the concurrency overlay selector inside its chart card", async ({ page }) => {
   await page.setViewportSize({ width: 2048, height: 768 });
@@ -161,22 +162,7 @@ for (const route of ["/activity", "/quality"]) {
       const optionCount = await options.count();
       expect(optionCount).toBeGreaterThan(1);
       // Every list row, label and count, fits the list without clipping.
-      const rows = await options.evaluateAll((items) =>
-        items.map((item) => {
-          const text = (el: Element | null) => {
-            if (!el) return 0;
-            const range = document.createRange();
-            range.selectNodeContents(el);
-            return range.getBoundingClientRect().width;
-          };
-          const label = item.querySelector(".kit-typeahead__option-label")!;
-          const meta = item.querySelector(".kit-typeahead__option-meta");
-          return {
-            clipped: label.scrollWidth > label.clientWidth,
-            width: text(label) + (meta ? 6 + text(meta) : 0),
-          };
-        }),
-      );
+      const rows = await measureRows(options);
       expect(rows.filter((row) => row.clipped)).toEqual([]);
       await page.keyboard.press("Escape");
       await expect(panel).toBeHidden();

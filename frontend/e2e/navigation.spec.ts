@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { SessionsPage } from "./pages/sessions-page";
+import { measureRows } from "./helpers/row-fit";
 
 test.describe("Navigation", () => {
   let sp: SessionsPage;
@@ -338,22 +339,7 @@ test.describe("Project picker", () => {
     const panel = (await page.locator(".kit-typeahead__panel").boundingBox())!;
     expect(Math.abs(panel.width - field.width)).toBeLessThanOrEqual(1);
     expect(Math.abs(panel.x - field.x)).toBeLessThanOrEqual(1);
-    const rows = await options.evaluateAll((items) =>
-      items.map((item) => {
-        const text = (el: Element | null) => {
-          if (!el) return 0;
-          const range = document.createRange();
-          range.selectNodeContents(el);
-          return range.getBoundingClientRect().width;
-        };
-        const label = item.querySelector(".kit-typeahead__option-label")!;
-        const meta = item.querySelector(".kit-typeahead__option-meta");
-        return {
-          clipped: label.scrollWidth > label.clientWidth,
-          width: text(label) + (meta ? 6 + text(meta) : 0),
-        };
-      }),
-    );
+    const rows = await measureRows(options);
     return { field, rows };
   }
 
