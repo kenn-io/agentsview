@@ -1536,6 +1536,7 @@ subject to the ordinary 30-second operation timeout.
 | `agent`      | Filter by agent                                            |
 | `machine`    | Exact ID, alias, ID/alias list, or unique whole display label; unknown or ambiguous values return HTTP 400 |
 | `automation` | `all`, `interactive`, or `automated`; default `all`        |
+| `all_sessions` | Return every session without `report_id` or `sessions_next_cursor` when `true`; default `false` |
 
 Project, branch, agent, and machine filters are capped at 1,024 UTF-8 bytes
 each and 3,072 bytes combined. The server also validates the fully encoded

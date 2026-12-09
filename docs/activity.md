@@ -276,10 +276,12 @@ For flags and response shape, see
 ### JSON contract
 
 `agentsview report activity --json` and `/api/v1/activity/report` emit schema
-version 9. The report contains a bounded first page of sessions,
+version 9. By default, the report contains a bounded first page of sessions,
 `sessions_total`, `sessions_next_cursor`, and a signed `report_id` that ties
-later pages to the report. It does not include the old `intervals` array. The
-CLI and HTTP API share the same schema version and change together.
+later pages to the report. HTTP clients can pass `all_sessions=true` to return
+every session without `sessions_next_cursor` or `report_id`. The report does
+not include the old `intervals` array. The CLI and HTTP API share the same
+schema version and change together.
 
 Version 9 counts interactive launchers while their runs work. Version 8
 separated interactive, subagent, and automated sessions in session
