@@ -2223,6 +2223,7 @@ func TestMessageSchedulerAutomaticBuildSettings(t *testing.T) {
 		{name: "after sync only", runAfterSync: true, backstop: "0", wantMarker: true},
 		{name: "backstop only", backstop: "24h", wantMarker: true},
 		{name: "automatic builds disabled", backstop: "0"},
+		{name: "automatic builds disabled with off", backstop: "off"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dataDir := t.TempDir()

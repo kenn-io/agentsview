@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-08
+last_edited: 2026-12-09
 title: Changelog
 description: Release history for AgentsView
 ---
@@ -109,6 +109,13 @@ The latest release is
 
 **Improvements**
 
+- Turn off scheduled full embedding rebuilds with `backstop_interval = "off"` in
+  `[vector.embed]`, or scheduled full Recall scans in `[recall.extract]`.
+  Before, only a negative duration such as `"-1h"` turned them off, and `"0s"`
+  was an error; `"0s"` now also means off, matching a remote host's `interval`.
+  In `[vector.embed]`, `run_after_sync = false` alone leaves the periodic full
+  rebuild on. See [Semantic Search](/docs/semantic-search/) and
+  [Recall](/docs/recall/).
 - Activity and the session page group model names through `[model_aliases]`
   like Usage does. Activity's session table and model breakdown, and a
   session's header badge, off-model message chip, inline subagent badges, and

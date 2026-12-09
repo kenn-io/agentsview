@@ -164,7 +164,7 @@ func newDeferredLiveVectorServing(ctx context.Context, cfg config.Config, databa
 		}, nil
 	}
 	if cfg.Vector.Enabled && !cfg.ArchiveContent.UsageOnly() && !database.ArchiveContent().UsageOnly() {
-		if _, err := time.ParseDuration(cfg.Vector.Embed.BackstopInterval); err != nil {
+		if _, err := config.ParseBackstopInterval(cfg.Vector.Embed.BackstopInterval); err != nil {
 			return nil, fmt.Errorf(
 				"parsing [vector.embed] backstop_interval %q: %w",
 				cfg.Vector.Embed.BackstopInterval, err,
