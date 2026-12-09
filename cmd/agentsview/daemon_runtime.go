@@ -62,8 +62,11 @@ var (
 	startProbeTickNanos int64 = int64(defaultStartProbeTick)
 	// runtimeProbeNanos bounds one runtime ping. Tests lengthen it to show a
 	// stalled daemon is abandoned at the caller's deadline, not this bound.
-	runtimeProbeNanos   int64 = int64(defaultRuntimeProbe)
-	tryAcquireStartLock       = daemon.RuntimeStore.TryAcquireStartLock
+	runtimeProbeNanos      int64 = int64(defaultRuntimeProbe)
+	tryAcquireStartLock          = daemon.RuntimeStore.TryAcquireStartLock
+	runtimeProbeHTTPClient       = func(ep daemon.Endpoint, opts daemon.HTTPClientOptions) *http.Client {
+		return ep.HTTPClient(opts)
+	}
 )
 
 func startProbeTick() time.Duration {
@@ -616,7 +619,7 @@ func probeRuntime(
 	if timeout == 0 {
 		timeout = time.Second
 	}
-	client := ep.HTTPClient(daemon.HTTPClientOptions{
+	client := runtimeProbeHTTPClient(ep, daemon.HTTPClientOptions{
 		Timeout:           timeout,
 		DisableKeepAlives: true,
 	})
