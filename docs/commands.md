@@ -2233,6 +2233,7 @@ agentsview export sessions [flags]
 | `--wait`              | `false` | Wait for project identification                           |
 | `--start-folders`     | `false` | Include known local starting folders                      |
 | `--include-locality`  | `false` | Include each session's locality                          |
+| `--fields`            |         | Comma-separated session fields to write; default is all   |
 | `--project`           |         | Filter by exact project name                              |
 | `--exclude-project`   |         | Exclude sessions from the given project                   |
 | `--machine`           |         | ID, alias, ID/alias list, or unique display name          |
@@ -2259,10 +2260,16 @@ Cancel the command to stop waiting. If the backfill fails or the daemon is
 unavailable, the error includes recovery commands. Archive-only databases
 cannot run the backfill; finish it on the writable source and restore an
 archive that already contains the evidence.
+A `--fields` list without `project` does not use this evidence, so it
+exports without waiting.
 
 Because one-shot and automated sessions are excluded by default, token and cost
 totals can be lower than the full archive unless you pass the corresponding
 include flags.
+
+`--fields` writes only the listed row keys and skips the work behind the rest,
+such as usage and pricing when `model_usage` is not listed. See
+[Field selection](/docs/session-export/#field-selection).
 
 **Examples:**
 
@@ -2270,6 +2277,7 @@ include flags.
 agentsview export sessions --format json
 agentsview export sessions --format ndjson --limit 100
 agentsview export sessions --all --format ndjson --project agentsview
+agentsview export sessions --all --format ndjson --fields id,start_folder,last_activity_at
 ```
 
 The JSON top level includes `schema_version`, `archive_id`, `database_id`,
@@ -2285,7 +2293,7 @@ To profile performance, `export sessions`, `export hour`, `export day`, and
 stdout.
 
 When you pass `--cursor`, you can combine it only with `--format`, `--json`,
-`--limit`, `--wait`, `--start-folders`, `--include-locality`, and the profiling
+`--limit`, `--wait`, `--start-folders`, `--include-locality`, `--fields`, and the profiling
 flags. With a cursor, `--wait`
 suppresses progress output so stderr stays machine-readable. Cursor reset
 errors write structured JSON to stderr, leave stdout empty, and exit with
