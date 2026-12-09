@@ -18,6 +18,7 @@ artifact.
 ```bash
 agentsview export sessions --format json
 agentsview export sessions --format ndjson
+agentsview export start-folders --format ndjson
 ```
 
 The command reads your local SQLite archive directly. You do not need a running
@@ -33,25 +34,6 @@ when resuming with a cursor. After a writable sync reparses older sessions from
 their available sources, run `agentsview export sessions --all --start-folders`
 to collect their folders. `--active-since` filters by session activity time,
 which the reparse does not change.
-
-To list only local starting folders, pass `--start-folders-only` with `--all`.
-Each row has the `id`, `start_folder`, and `last_activity_at` that the same
-`--start-folders` export reports, for sessions with a known local folder, in the
-same order. Sessions without one are omitted. Rows are not collapsed by folder.
-If the archive has no local installation ID yet, no session has a local folder
-and the export returns no rows. The export reads only session rows and machine
-identities, so it skips project, usage, and pricing data and does not wait for
-project identification. The metadata carries only `schema_version`,
-`archive_id`, and `database_id`:
-
-```json
-{"type":"meta","schema_version":7,"archive_id":"...","database_id":"..."}
-{"id":"...","start_folder":"/work/project","last_activity_at":"2026-06-01T10:10:00Z"}
-```
-
-With `--format json`, the document has `schema_version`, `archive_id`,
-`database_id`, and `sessions`. `--start-folders-only` cannot be combined with
-`--cursor`, `--schema-version 8`, `--include-locality`, or `--wait`.
 
 Pass `--include-locality` to add `locality` to each session: `local` for this
 installation, `foreign` for another known installation, or `unknown` when its
@@ -414,6 +396,30 @@ code 4:
 
 Other usage and validation errors follow the standard CLI error path and exit
 with code 1.
+
+## Start folders
+
+`agentsview export start-folders` lists the local starting folder of each
+matching session without the rest of the summary. It takes the same filters as
+`export sessions` and `--format json` or `--format ndjson`, and always writes
+every matching row.
+
+Each row has the `id`, `start_folder`, and `last_activity_at` that
+`export sessions --all --start-folders` reports, for sessions with a known local
+folder, in the same order. Sessions without one are omitted. Rows are not
+collapsed by folder. If the archive has no local installation ID yet, no session
+has a local folder and the export returns no rows. The command reads only
+session rows and machine identities, so it skips project, usage, and pricing
+data and does not wait for project identification. The metadata carries only
+`schema_version`, `archive_id`, and `database_id`:
+
+```json
+{"type":"meta","schema_version":7,"archive_id":"...","database_id":"..."}
+{"id":"...","start_folder":"/work/project","last_activity_at":"2026-06-01T10:10:00Z"}
+```
+
+With `--format json`, the document has `schema_version`, `archive_id`,
+`database_id`, and `sessions`.
 
 ## Daemonless schema eligibility
 

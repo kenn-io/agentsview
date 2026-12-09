@@ -67,7 +67,6 @@ type exportSessionsConfig struct {
 	JSON               bool
 	All                bool
 	StartFolders       bool
-	StartFoldersOnly   bool
 	Locality           bool
 	Wait               bool
 	MinToolFailuresSet bool
@@ -94,7 +93,7 @@ type exportSessionsMetaOutput struct {
 }
 
 // exportSessionStartFoldersMeta and exportSessionStartFoldersOutput carry
-// --start-folders-only results, which load no pricing or projects.
+// `export start-folders` results, which load no pricing or projects.
 type exportSessionStartFoldersMeta struct {
 	Type          string `json:"type"`
 	SchemaVersion int    `json:"schema_version"`
@@ -140,6 +139,7 @@ func newExportCommandWithDeps(deps exportReportingDeps) *cobra.Command {
 		},
 	}
 	cmd.AddCommand(newExportSessionsCommand())
+	cmd.AddCommand(newExportStartFoldersCommand())
 	cmd.AddCommand(newExportConversationsCommand())
 	cmd.AddCommand(newExportStatusCommand())
 	cmd.AddCommand(newExportHourCommand(deps))
@@ -222,11 +222,8 @@ func newExportSessionsCommand() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			defer startSyncProfile(*profile)()
 			cfg.MinToolFailuresSet = cmd.Flags().Changed("min-tool-failures")
-			if cfg.JSON {
-				if cmd.Flags().Changed("format") && cfg.Format != "json" {
-					return fmt.Errorf("--json cannot be combined with --format %s", cfg.Format)
-				}
-				cfg.Format = exportSessionsFormat("json")
+			if err := resolveExportSessionsJSONAlias(cmd.Flags(), &cfg); err != nil {
+				return err
 			}
 			return runExportSessions(cmd, cfg)
 		},
@@ -234,6 +231,41 @@ func newExportSessionsCommand() *cobra.Command {
 	profile = bindExportProfile(cmd)
 
 	flags := cmd.Flags()
+	bindExportSessionFilterFlags(flags, &cfg)
+	flags.IntVar(&cfg.SchemaVersion, "schema-version", export.SessionSummarySchemaVersion, "Session export schema version")
+	flags.StringVar(&cfg.Cursor, "cursor", "",
+		"Pagination cursor from a previous response")
+	flags.IntVar(&cfg.Limit, "limit", db.MaxSessionLimit,
+		fmt.Sprintf(
+			"Maximum sessions to return (default %d, max %d)",
+			db.MaxSessionLimit, db.MaxSessionLimit,
+		))
+	flags.Var(&cfg.Format, "format", "Output format: json or ndjson")
+	flags.BoolVar(&cfg.JSON, "json", false,
+		"Emit JSON output (alias for --format json)")
+	flags.BoolVar(&cfg.Wait, "wait", false, "Wait for project identification")
+	flags.BoolVar(&cfg.StartFolders, "start-folders", false,
+		"Include local Claude Code and Codex starting folders")
+	flags.BoolVar(&cfg.Locality, "include-locality", false, "Include each session's locality")
+	flags.BoolVar(&cfg.All, "all", false,
+		"Export every page as one output stream")
+	return cmd
+}
+
+func resolveExportSessionsJSONAlias(flags *pflag.FlagSet, cfg *exportSessionsConfig) error {
+	if !cfg.JSON {
+		return nil
+	}
+	if flags.Changed("format") && cfg.Format != "json" {
+		return fmt.Errorf("--json cannot be combined with --format %s", cfg.Format)
+	}
+	cfg.Format = exportSessionsFormat("json")
+	return nil
+}
+
+// bindExportSessionFilterFlags registers the session filters shared by
+// `export sessions` and `export start-folders`.
+func bindExportSessionFilterFlags(flags *pflag.FlagSet, cfg *exportSessionsConfig) {
 	flags.StringVar(&cfg.Project, "project", "",
 		"Filter by project name")
 	flags.StringVar(&cfg.ExcludeProject, "exclude-project", "",
@@ -272,26 +304,6 @@ func newExportSessionsCommand() *cobra.Command {
 		"Minimum tool-failure signal count (0 is a valid filter)")
 	flags.BoolVar(&cfg.HasSecret, "has-secret", false,
 		"Only sessions with detected secret leaks")
-	flags.IntVar(&cfg.SchemaVersion, "schema-version", export.SessionSummarySchemaVersion, "Session export schema version")
-	flags.StringVar(&cfg.Cursor, "cursor", "",
-		"Pagination cursor from a previous response")
-	flags.IntVar(&cfg.Limit, "limit", db.MaxSessionLimit,
-		fmt.Sprintf(
-			"Maximum sessions to return (default %d, max %d)",
-			db.MaxSessionLimit, db.MaxSessionLimit,
-		))
-	flags.Var(&cfg.Format, "format", "Output format: json or ndjson")
-	flags.BoolVar(&cfg.JSON, "json", false,
-		"Emit JSON output (alias for --format json)")
-	flags.BoolVar(&cfg.Wait, "wait", false, "Wait for project identification")
-	flags.BoolVar(&cfg.StartFolders, "start-folders", false,
-		"Include local Claude Code and Codex starting folders")
-	flags.BoolVar(&cfg.StartFoldersOnly, "start-folders-only", false,
-		"With --all, export only id, start_folder, and last_activity_at for sessions with a local starting folder")
-	flags.BoolVar(&cfg.Locality, "include-locality", false, "Include each session's locality")
-	flags.BoolVar(&cfg.All, "all", false,
-		"Export every page as one output stream")
-	return cmd
 }
 
 func exportDaemonCompatibilityError(ctx context.Context, cfg *config.Config, cause error) error {
@@ -323,11 +335,6 @@ func startExportDaemon(ctx context.Context, cfg *config.Config) (*DaemonRuntime,
 }
 
 func runExportSessions(cmd *cobra.Command, cfg exportSessionsConfig) error {
-	if cfg.StartFoldersOnly {
-		if err := validateExportStartFoldersOnlyFlags(cmd.Flags(), cfg); err != nil {
-			return err
-		}
-	}
 	if cfg.All && cfg.SchemaVersion == export.SessionSummaryIDOrderSchemaVersion {
 		return errors.New("--all cannot be combined with --schema-version 8")
 	}
@@ -352,12 +359,6 @@ func runExportSessions(cmd *cobra.Command, cfg exportSessionsConfig) error {
 	defer func() { _ = database.Close() }()
 
 	ctx := cmd.Context()
-	if cfg.StartFoldersOnly {
-		// Start folders come from session rows alone, so pending project
-		// identification does not block them.
-		database.SetReportingMachine(appCfg.LocalSessionMachine())
-		return runExportSessionStartFolders(ctx, cmd.OutOrStdout(), database, cfg)
-	}
 	backfill, err := database.ProjectIdentityBackfillStatus(ctx)
 	if err != nil {
 		return fmt.Errorf("checking project identity evidence: %w", err)
@@ -432,26 +433,47 @@ func runExportSessions(cmd *cobra.Command, cfg exportSessionsConfig) error {
 	return bw.Flush()
 }
 
-func validateExportStartFoldersOnlyFlags(flags *pflag.FlagSet, cfg exportSessionsConfig) error {
-	if !cfg.All {
-		return errors.New("--start-folders-only requires --all")
+func newExportStartFoldersCommand() *cobra.Command {
+	cfg := exportSessionsConfig{Format: exportSessionsFormat("json")}
+	cmd := &cobra.Command{
+		Use:   "start-folders",
+		Short: "Export the local starting folder of each matching session",
+		Long: "Export id, start_folder, and last_activity_at for every session that matches the filters and started in a known folder on this machine, " +
+			"newest activity first. Filters match `export sessions`.",
+		Example:      "  agentsview export start-folders --format ndjson --include-one-shot --include-automated --active-since 2026-01-01T00:00:00Z",
+		Args:         cobra.NoArgs,
+		SilenceUsage: true,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			cfg.MinToolFailuresSet = cmd.Flags().Changed("min-tool-failures")
+			if err := resolveExportSessionsJSONAlias(cmd.Flags(), &cfg); err != nil {
+				return err
+			}
+			return runExportStartFolders(cmd, cfg)
+		},
 	}
-	if cfg.SchemaVersion != export.SessionSummarySchemaVersion {
-		return fmt.Errorf("--start-folders-only requires --schema-version %d", export.SessionSummarySchemaVersion)
-	}
-	for _, name := range []string{"cursor", "include-locality", "wait"} {
-		if flags.Changed(name) {
-			return fmt.Errorf("--start-folders-only cannot be combined with --%s", name)
-		}
-	}
-	return nil
+	flags := cmd.Flags()
+	bindExportSessionFilterFlags(flags, &cfg)
+	flags.Var(&cfg.Format, "format", "Output format: json or ndjson")
+	flags.BoolVar(&cfg.JSON, "json", false,
+		"Emit JSON output (alias for --format json)")
+	return cmd
 }
 
-func runExportSessionStartFolders(
-	ctx context.Context, out io.Writer, database *db.DB, cfg exportSessionsConfig,
-) error {
+// runExportStartFolders reads only session rows and machine identities, so
+// pending project identification does not block it.
+func runExportStartFolders(cmd *cobra.Command, cfg exportSessionsConfig) error {
+	appCfg, err := config.LoadPFlagsFor(cmd.Flags(), config.ScopeLocal)
+	if err != nil {
+		return fmt.Errorf("loading config: %w", err)
+	}
+	ctx := cmd.Context()
+	database, err := openExportReadOnlyDB(ctx, appCfg)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = database.Close() }()
+	database.SetReportingMachine(appCfg.LocalSessionMachine())
 	filter := exportSessionsFilter(cfg)
-	var err error
 	if filter.Machine, err = db.ResolveMachineFilter(ctx, database, filter.Machine); err != nil {
 		return err
 	}
@@ -459,7 +481,7 @@ func runExportSessionStartFolders(
 	if err != nil {
 		return err
 	}
-	bw := bufio.NewWriterSize(out, 256*1024)
+	bw := bufio.NewWriterSize(cmd.OutOrStdout(), 256*1024)
 	enc := jsontext.NewEncoder(bw)
 	if cfg.Format == "ndjson" {
 		if err := json.MarshalEncode(enc, exportSessionStartFoldersMeta{

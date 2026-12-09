@@ -1773,7 +1773,7 @@ func TestWriteExportSessionNDJSONRowsParallelOrder(t *testing.T) {
 	require.ErrorIs(t, err, boom)
 }
 
-func TestExportSessionsStartFoldersOnly(t *testing.T) {
+func TestExportStartFolders(t *testing.T) {
 	database := seedExportSessionsArchive(t)
 	const host = "0123456789abcdef0123456789abcdef"
 	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(database.Path()), "telemetry-install-id"), []byte(host), 0o600))
@@ -1786,8 +1786,8 @@ func TestExportSessionsStartFoldersOnly(t *testing.T) {
 		insertExportSessionsTestSession(t, database, session)
 	}
 
-	stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "sessions",
-		"--format", "ndjson", "--all", "--start-folders-only", "--include-one-shot", "--include-automated",
+	stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "start-folders",
+		"--format", "ndjson", "--include-one-shot", "--include-automated",
 		"--active-since", "2026-06-01T00:00:00Z")
 	require.NoError(t, err)
 	lines := nonEmptyLines(stdout)
@@ -1804,8 +1804,7 @@ func TestExportSessionsStartFoldersOnly(t *testing.T) {
 		`{"id":"host-one-shot","start_folder":"/work/one-shot","last_activity_at":"2026-06-01T08:05:00Z"}`,
 	}, lines[1:])
 
-	stdout, _, err = executeExportSessionsCommand(newRootCommand(), "export", "sessions",
-		"--format", "json", "--all", "--start-folders-only")
+	stdout, _, err = executeExportSessionsCommand(newRootCommand(), "export", "start-folders")
 	require.NoError(t, err)
 	var doc struct {
 		SchemaVersion int                        `json:"schema_version"`
@@ -1818,22 +1817,4 @@ func TestExportSessionsStartFoldersOnly(t *testing.T) {
 	assert.Equal(t, []db.SessionStartFolderRow{
 		{ID: "host-new", StartFolder: "/work/new", LastActivityAt: "2026-06-02T10:10:00Z"},
 	}, doc.Sessions, "one-shot sessions stay excluded by default")
-}
-
-func TestExportSessionsStartFoldersOnlyRejectsIncompatibleFlags(t *testing.T) {
-	seedExportSessionsArchive(t)
-	for _, tc := range []struct {
-		args []string
-		want string
-	}{
-		{[]string{"--start-folders-only"}, "--start-folders-only requires --all"},
-		{[]string{"--start-folders-only", "--all", "--schema-version", "8"}, "--start-folders-only requires --schema-version 7"},
-		{[]string{"--start-folders-only", "--all", "--cursor", "abc"}, "--start-folders-only cannot be combined with --cursor"},
-		{[]string{"--start-folders-only", "--all", "--include-locality"}, "--start-folders-only cannot be combined with --include-locality"},
-		{[]string{"--start-folders-only", "--all", "--wait"}, "--start-folders-only cannot be combined with --wait"},
-	} {
-		stdout, _, err := executeExportSessionsCommand(newRootCommand(), append([]string{"export", "sessions"}, tc.args...)...)
-		require.EqualError(t, err, tc.want, tc.args)
-		assert.Empty(t, stdout)
-	}
 }

@@ -58,6 +58,7 @@ var machineOutputCommandPaths = [][]string{
 	{"secrets", "list"},
 	{"secrets", "scan"},
 	{"export", "sessions"},
+	{"export", "start-folders"},
 	{"archive", "diff"},
 	{"session", "list"},
 	{"session", "get"},
