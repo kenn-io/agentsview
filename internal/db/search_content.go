@@ -2347,13 +2347,15 @@ func (db *DB) enrichHybridMatches(
 		if _, fromFTS := ftsDisplay[m.Unit.Key]; fromFTS {
 			content = info.dialogueContent
 			if d.matchedWords > 0 {
+				var fragmentErr error
 				d.snippet = wordPreview(previewFilter, content, targets, func() string {
-					var fragment string
-					_ = db.getReader().QueryRowContext(ctx, `SELECT snippet(messages_fts, 0, '', '', '...', 32)
-						FROM messages_fts JOIN messages m ON m.id = messages_fts.rowid
-						WHERE m.session_id = ? AND m.ordinal = ? AND messages_fts.content MATCH ?`, d.sessionID, d.ordinal, q.snippetTerm()).Scan(&fragment)
+					fragment, err := db.hybridWordFragment(ctx, d.sessionID, d.ordinal, q.snippetTerm())
+					fragmentErr = err
 					return fragment
 				})
+				if fragmentErr != nil {
+					return ContentSearchPage{}, fragmentErr
+				}
 			}
 		}
 		score := m.Score
@@ -2380,6 +2382,34 @@ func (db *DB) enrichHybridMatches(
 		})
 	}
 	return ContentSearchPage{Matches: out}, nil
+}
+
+// hybridWordFragment returns the FTS snippet for one message, or an empty
+// fragment when no row matches. Query, scan, iteration, and close errors,
+// including cancellation and timeout, are returned.
+func (db *DB) hybridWordFragment(
+	ctx context.Context, sessionID string, ordinal int, term string,
+) (fragment string, err error) {
+	rows, err := db.getReader().QueryContext(ctx, `SELECT snippet(messages_fts, 0, '', '', '...', 32)
+		FROM messages_fts JOIN messages m ON m.id = messages_fts.rowid
+		WHERE m.session_id = ? AND m.ordinal = ? AND messages_fts.content MATCH ?`, sessionID, ordinal, term)
+	if err != nil {
+		return "", err
+	}
+	defer func() {
+		if cerr := rows.Close(); err == nil {
+			err = cerr
+		}
+	}()
+	if rows.Next() {
+		if err := rows.Scan(&fragment); err != nil {
+			return "", err
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return "", err
+	}
+	return fragment, nil
 }
 
 // UniqueSessionIDs returns the distinct session IDs referenced by hits.

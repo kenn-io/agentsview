@@ -1,6 +1,7 @@
 package db
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -808,4 +809,31 @@ func TestSelectContentWordPageHybridDefersSnippet(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, matches, 1)
 	assert.Empty(t, matches[0].Snippet)
+}
+
+func TestHybridWordFragmentErrorsAndEmpty(t *testing.T) {
+	d := testDB(t)
+	requireFTS(t, d)
+	seedSearchSession(t, d, "s1", "project", [][2]string{{"user", "organizing schedules"}})
+
+	fragment, err := d.hybridWordFragment(t.Context(), "s1", 0, "organizing")
+	require.NoError(t, err)
+	assert.Contains(t, fragment, "organizing")
+
+	fragment, err = d.hybridWordFragment(t.Context(), "s1", 7, "organizing")
+	require.NoError(t, err)
+	assert.Empty(t, fragment)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err = d.hybridWordFragment(ctx, "s1", 0, "organizing")
+	require.ErrorIs(t, err, context.Canceled)
+
+	ctx, cancel = context.WithTimeout(t.Context(), 0)
+	defer cancel()
+	_, err = d.hybridWordFragment(ctx, "s1", 0, "organizing")
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+
+	_, err = d.hybridWordFragment(t.Context(), "s1", 0, `"unbalanced`)
+	require.Error(t, err)
 }
