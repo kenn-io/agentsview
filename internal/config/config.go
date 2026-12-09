@@ -428,6 +428,7 @@ func normalizedEmbeddingsServers(
 		}
 		s.cpuFill = !batchSet && !concurrencySet &&
 			meta.IsDefined("vector", "embeddings", "servers", name) &&
+			!s.OllamaCPUFallback &&
 			isLoopbackOllamaEndpoint(s.Endpoint)
 		if s.Timeout == "" {
 			s.Timeout = timeout
@@ -440,11 +441,22 @@ func normalizedEmbeddingsServers(
 	return out
 }
 
+// IsOllamaDefaultPort reports whether endpoint names Ollama's default port.
+func IsOllamaDefaultPort(endpoint string) bool {
+	u, err := url.Parse(endpoint)
+	return err == nil && u.Port() == "11434"
+}
+
 // isLoopbackOllamaEndpoint reports whether endpoint names a loopback host on
-// Ollama's default port.
+// Ollama's default port. Hosts match case-insensitively with one optional
+// trailing dot.
 func isLoopbackOllamaEndpoint(endpoint string) bool {
 	u, err := url.Parse(endpoint)
-	return err == nil && isLoopbackHost(u.Hostname()) && u.Port() == "11434"
+	if err != nil || !IsOllamaDefaultPort(endpoint) {
+		return false
+	}
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	return host == "localhost" || isLoopbackHost(host)
 }
 
 // sortedServerNames returns the configured server names in sorted order,

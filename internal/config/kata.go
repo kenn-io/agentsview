@@ -116,7 +116,7 @@ func (c KataConfig) Validate() error {
 }
 
 func isLoopbackHost(host string) bool {
-	if strings.TrimSuffix(strings.ToLower(host), ".") == "localhost" {
+	if host == "localhost" {
 		return true
 	}
 	ip := net.ParseIP(host)
