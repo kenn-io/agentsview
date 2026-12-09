@@ -323,6 +323,18 @@ concurrency = 4
 
 Writing only one of them keeps the endpoint default for the other.
 
+The 8-and-1 fill applies only to an Ollama on `localhost`, `127.0.0.1`, or
+`[::1]` at port 11434. An Ollama on another port or host keeps the endpoint
+defaults (32 and 4). If that Ollama runs on a CPU, set `batch_size = 8` and
+`concurrency = 1` on its server to get the same CPU-sized fill:
+
+```toml
+[vector.embeddings.servers.ollama-cpu]
+endpoint = "http://localhost:11435/v1"
+batch_size = 8
+concurrency = 1
+```
+
 The built-in defaults are sized for Kit's server on a CPU. A request of 8 full
 chunks takes about 20 seconds on a recent laptop, so a 5-minute timeout leaves
 headroom for slower machines. Sending one request at a time with 8 inputs per
