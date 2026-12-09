@@ -1183,8 +1183,10 @@ func TestDetectTerminalWindows(t *testing.T) {
 	assert.Equal(t, "PowerShell", name)
 	assert.Equal(t, path, bin)
 	require.Len(t, args, 8)
-	assert.Equal(t, []string{"/c", "start", "", psPath, "-NoLogo",
-		"-NoExit", "-EncodedCommand"}, args[:7])
+	assert.Equal(t, []string{
+		"/c", "start", "", psPath, "-NoLogo",
+		"-NoExit", "-EncodedCommand",
+	}, args[:7])
 	assert.Equal(t,
 		"Set-Location -LiteralPath 'C:\\work\\O''Brien'; claude --resume 'abc'",
 		decodePowerShellEncodedCommandForTest(t, args[7]))
@@ -1195,11 +1197,11 @@ func TestDetectTerminalWindows(t *testing.T) {
 
 	require.NoError(t, os.Remove(psPath))
 	_, _, _, err = detectTerminalWindows("x", "")
-	assert.EqualError(t, err, "powershell.exe not found")
+	require.EqualError(t, err, "powershell.exe not found")
 
 	require.NoError(t, os.Remove(path))
 	_, _, _, err = detectTerminalWindows("x", "")
-	assert.EqualError(t, err, "cmd.exe not found")
+	require.EqualError(t, err, "cmd.exe not found")
 }
 
 func TestResumeCommandQuotedAppliesQuote(t *testing.T) {

@@ -744,7 +744,7 @@ func isDir(path string) bool {
 // terminals keep the command they were given.
 func windowsDefaultTerminal(goos string, tc config.TerminalConfig) bool {
 	return goos == "windows" &&
-		!(tc.Mode == "custom" && tc.CustomBin != "")
+		(tc.Mode != "custom" || tc.CustomBin == "")
 }
 
 // detectTerminalWindows opens a PowerShell script in a new console through
