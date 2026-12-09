@@ -66,7 +66,8 @@ type chatGPTThought struct {
 }
 
 type chatGPTMeta struct {
-	ModelSlug string `json:"model_slug"`
+	ModelSlug         string           `json:"model_slug"`
+	ContentReferences []jsontext.Value `json:"content_references"`
 }
 
 // ChatGPTExportParser is implemented by the ChatGPT import-only provider to
@@ -188,6 +189,7 @@ func convertChatGPTConversation(
 	nodes := linearizeDAG(conv.Mapping, conv.CurrentNode)
 
 	msgs, model := buildChatGPTMessages(nodes, assets)
+	msgs, omitted := dropEmptyChatGPTReplies(msgs)
 	if len(msgs) == 0 {
 		return ParseResult{}, false
 	}
@@ -228,7 +230,7 @@ func convertChatGPTConversation(
 		UserMessageCount: userCount,
 	}
 
-	return ParseResult{Session: sess, Messages: msgs}, true
+	return ParseResult{Session: sess, Messages: msgs, ChatGPTOmittedReplies: omitted}, true
 }
 
 // linearizeDAG walks parent pointers from currentNode to root,
@@ -283,7 +285,7 @@ func buildChatGPTMessages(
 		}
 		msg := node.Message
 		role := msg.Author.Role
-		content := assembleContent(msg.Content, assets)
+		content, prior := assembleContent(msg.Content, assets, role == "assistant", msg.Metadata.ContentReferences)
 
 		if msg.Metadata.ModelSlug != "" {
 			lastModel = msg.Metadata.ModelSlug
@@ -312,6 +314,7 @@ func buildChatGPTMessages(
 				Ordinal:       ordinal,
 				Role:          RoleAssistant,
 				Content:       content,
+				PriorContent:  prior,
 				Timestamp:     unixFloatToTime(msg.CreateTime),
 				HasThinking:   hasThinking,
 				ContentLength: len(content),
@@ -342,6 +345,26 @@ func buildChatGPTMessages(
 	}
 
 	return msgs, lastModel
+}
+
+// dropEmptyChatGPTReplies removes assistant rows that have nothing to show.
+// Thinking models write a reasoning_recap node and often a thoughts node with
+// no thought text before each answer; both render as empty rows. Filtering
+// runs after the walk so tool nodes still attach to the assistant node they
+// follow, and the remaining rows are renumbered. Empty user turns stay: they
+// are prompts sent with attachments only.
+func dropEmptyChatGPTReplies(msgs []ParsedMessage) ([]ParsedMessage, []ParsedMessage) {
+	kept := msgs[:0]
+	var omitted []ParsedMessage
+	for _, m := range msgs {
+		if m.Role == RoleAssistant && m.Content == "" && !m.HasToolUse {
+			omitted = append(omitted, m)
+			continue
+		}
+		m.Ordinal = len(kept)
+		kept = append(kept, m)
+	}
+	return kept, omitted
 }
 
 // attachToolToAssistant attaches a tool node's content to the
@@ -393,27 +416,30 @@ func attachToolToAssistant(
 			}
 			asst.Content += content
 			asst.ContentLength = len(asst.Content)
+			if asst.PriorContent != "" {
+				asst.PriorContent += "\n\n" + content
+			}
 		}
 	}
 }
 
-// assembleContent converts a chatGPTContent into a plain-text
-// string suitable for display. Unicode normalization is applied
-// only to prose content (text, thoughts, quotes, errors), not
-// to code blocks, execution output, or URLs.
+// assembleContent renders a ChatGPT message and returns the earlier parser's
+// text when markup conversion changes it.
 func assembleContent(
 	c chatGPTContent,
 	assets AssetResolver,
-) string {
+	markup bool,
+	refs []jsontext.Value,
+) (content, prior string) {
 	switch c.ContentType {
 	case "text", "multimodal_text":
-		return assembleTextParts(c.Parts, assets)
+		return assembleTextParts(c.Parts, assets, markup, refs)
 
 	case "code":
-		return "```" + c.Language + "\n" + c.Text + "\n```"
+		return "```" + c.Language + "\n" + c.Text + "\n```", ""
 
 	case "execution_output":
-		return "```\n" + c.Text + "\n```"
+		return "```\n" + c.Text + "\n```", ""
 
 	case "thoughts":
 		var parts []string
@@ -423,44 +449,57 @@ func assembleContent(
 			}
 		}
 		if len(parts) == 0 {
-			return ""
+			return "", ""
 		}
-		return "[Thinking]\n" +
-			strings.Join(parts, "\n") +
-			"\n[/Thinking]"
+		return "[Thinking]\n" + strings.Join(parts, "\n") + "\n[/Thinking]", ""
 
 	case "tether_quote":
 		line := "> " + normalizeUnicode(c.Text)
 		if c.Title != "" || c.URL != "" {
-			line += "\n> -- [" +
-				normalizeUnicode(c.Title) + "](" + c.URL + ")"
+			line += "\n> -- [" + normalizeUnicode(c.Title) + "](" + c.URL + ")"
 		}
-		return line
+		return line, ""
 
 	case "reasoning_recap", "tether_browsing_display":
-		return ""
+		return "", ""
 
 	case "system_error":
-		return normalizeUnicode(c.Text)
+		return normalizeUnicode(c.Text), ""
 
 	default:
-		return assembleFallbackParts(c.Parts)
+		return assembleFallbackParts(c.Parts), ""
 	}
 }
 
-// assembleTextParts joins Parts from text/multimodal_text
-// content. Each part is either a JSON string or an object.
+// assembleTextParts joins text and resolved images. Answer markup is
+// converted across consecutive text parts so code and components can span
+// parts. The original rendering is retained for matching archived rows.
 func assembleTextParts(
 	parts []jsontext.Value,
 	assets AssetResolver,
-) string {
-	var out []string
+	markup bool,
+	refs []jsontext.Value,
+) (content, prior string) {
+	var out, before, run []string
+	flush := func() {
+		if len(run) == 0 {
+			return
+		}
+		if text := cleanChatGPTMarkup(strings.Join(run, "\n"), refs); text != "" {
+			out = append(out, normalizeUnicode(text))
+		}
+		run = run[:0]
+	}
 
 	for _, raw := range parts {
 		var s string
 		if err := json.Unmarshal(raw, &s); err == nil {
-			if s != "" {
-				out = append(out, normalizeUnicode(s))
+			if s == "" {
+				continue
+			}
+			before = append(before, normalizeUnicode(s))
+			if markup {
+				run = append(run, s)
 			}
 			continue
 		}
@@ -475,13 +514,24 @@ func assembleTextParts(
 		}
 
 		if obj.ContentType == "image_asset_pointer" {
-			out = append(out, resolveImageAsset(
-				obj.AssetPointer, assets,
-			))
+			flush()
+			image := resolveImageAsset(obj.AssetPointer, assets)
+			before = append(before, image)
+			if markup {
+				out = append(out, image)
+			}
 		}
 	}
-
-	return strings.Join(out, "\n")
+	prior = strings.Join(before, "\n")
+	if !markup {
+		return prior, ""
+	}
+	flush()
+	content = strings.Join(out, "\n")
+	if prior == content {
+		prior = ""
+	}
+	return content, prior
 }
 
 // assembleFallbackParts tries to join parts as strings for

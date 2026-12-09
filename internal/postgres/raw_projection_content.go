@@ -282,8 +282,9 @@ func rawCanonicalValue(v reflect.Value, field string) (any, error) {
 			// Omit empty GroupKey, PlanUsage and SessionTotal values so existing revisions stay stable. Derived tool
 			// observation fields preserve the historical normalized-content-v1 representation.
 			// DialogueText is a derived search projection; reparses refresh it in place.
+			// PriorContent only lets a re-import recognize an earlier parse and is never stored.
 			if !f.IsExported() || f.Name == "UsageAutomationProjected" || f.Name == "TrashIncludesCodexPages" ||
-				(v.Type() == reflect.TypeFor[db.Message]() && f.Name == "DialogueText") ||
+				(v.Type() == reflect.TypeFor[db.Message]() && (f.Name == "DialogueText" || f.Name == "PriorContent")) ||
 				(v.Type() == reflect.TypeFor[db.ToolCall]() && f.Name == "RepositoryTouches") ||
 				(v.Type() == rawSessionType && (f.Name == "SourceMachines" || f.Name == "RecordedProject" || f.Name == "LaunchedRuns" || f.Name == "StartCwd")) ||
 				f.Name == "ToolObservations" || f.Name == "ObservedOutcome" || f.Name == "ObservedRepeat" || f.Name == "SequenceEnding" ||
