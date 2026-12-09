@@ -2385,28 +2385,19 @@ func (db *DB) enrichHybridMatches(
 }
 
 // hybridWordFragment returns the FTS snippet for one message, or an empty
-// fragment when no row matches. Query, scan, iteration, and close errors,
-// including cancellation and timeout, are returned.
+// fragment when no row matches. Other errors, including cancellation and
+// timeout, are returned.
 func (db *DB) hybridWordFragment(
 	ctx context.Context, sessionID string, ordinal int, term string,
-) (fragment string, err error) {
-	rows, err := db.getReader().QueryContext(ctx, `SELECT snippet(messages_fts, 0, '', '', '...', 32)
+) (string, error) {
+	var fragment string
+	err := db.getReader().QueryRowContext(ctx, `SELECT snippet(messages_fts, 0, '', '', '...', 32)
 		FROM messages_fts JOIN messages m ON m.id = messages_fts.rowid
-		WHERE m.session_id = ? AND m.ordinal = ? AND messages_fts.content MATCH ?`, sessionID, ordinal, term)
+		WHERE m.session_id = ? AND m.ordinal = ? AND messages_fts.content MATCH ?`, sessionID, ordinal, term).Scan(&fragment)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
 	if err != nil {
-		return "", err
-	}
-	defer func() {
-		if cerr := rows.Close(); err == nil {
-			err = cerr
-		}
-	}()
-	if rows.Next() {
-		if err := rows.Scan(&fragment); err != nil {
-			return "", err
-		}
-	}
-	if err := rows.Err(); err != nil {
 		return "", err
 	}
 	return fragment, nil
