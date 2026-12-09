@@ -762,7 +762,9 @@ func TestAgentSetupRewritesBareSessionStartHook(t *testing.T) {
 			require.NoError(t, err)
 			data := setup()
 
-			require.Contains(t, string(data), link)
+			var decoded any
+			require.NoError(t, json.Unmarshal(data, &decoded))
+			require.Contains(t, hookCommands(decoded), link)
 			require.NotContains(t, string(data), `"agentsview memory session-start`)
 			require.Equal(t, 1, strings.Count(string(data), `"timeout"`), string(data))
 
@@ -770,4 +772,28 @@ func TestAgentSetupRewritesBareSessionStartHook(t *testing.T) {
 			require.Equal(t, string(data), string(setup()))
 		})
 	}
+}
+
+// hookCommands joins every "command" string in decoded hook JSON, so
+// assertions compare real paths instead of JSON-escaped ones.
+func hookCommands(v any) string {
+	var out []string
+	var walk func(any)
+	walk = func(v any) {
+		switch x := v.(type) {
+		case map[string]any:
+			for k, e := range x {
+				if c, ok := e.(string); ok && k == "command" {
+					out = append(out, c)
+				}
+				walk(e)
+			}
+		case []any:
+			for _, e := range x {
+				walk(e)
+			}
+		}
+	}
+	walk(v)
+	return strings.Join(out, "\n")
 }
