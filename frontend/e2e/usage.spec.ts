@@ -461,4 +461,42 @@ test.describe("Usage filter chips", () => {
       .evaluate((el) => el.scrollWidth > el.clientWidth);
     expect(clipped).toBe(false);
   });
+
+  test("each chip fits its widest label and left-aligns its text", async ({ page }) => {
+    await page.route("**/api/v1/agents*", (route) => route.fulfill({ json: { agents } }));
+    await page.goto("/usage");
+    const chips = page.locator(".usage-toolbar .filter-chip-dropdown");
+    await expect(chips).toHaveCount(3);
+    await expect(page.locator('.kit-filter-dropdown__btn[aria-label^="Agent:"]')).toBeVisible();
+
+    const measured = await chips.evaluateAll((wrappers) =>
+      wrappers.map((wrapper) => {
+        const button = wrapper.querySelector(".kit-filter-dropdown__btn")!;
+        const label = button.querySelector(".kit-filter-dropdown__trigger-label")!;
+        const widest = Math.max(
+          ...[...wrapper.querySelectorAll(".sizer > span")].map((span) => {
+            const range = document.createRange();
+            range.selectNodeContents(span);
+            return range.getBoundingClientRect().width;
+          }),
+        );
+        const text = document.createRange();
+        text.selectNodeContents(label);
+        return {
+          name: button.getAttribute("aria-label"),
+          width: button.getBoundingClientRect().width,
+          widest,
+          textGap: text.getBoundingClientRect().left - label.getBoundingClientRect().left,
+        };
+      }),
+    );
+    // Chrome beside the label: 10px padding each side, 1px borders, the
+    // 5px gap, and the 12px chevron.
+    const chrome = 20 + 2 + 5 + 12;
+    for (const chip of measured) {
+      expect(chip.width, chip.name!).toBeLessThanOrEqual(chip.widest + chrome + 1);
+      expect(chip.width, chip.name!).toBeGreaterThanOrEqual(chip.widest + chrome - 2);
+      expect(chip.textGap, chip.name!).toBeLessThanOrEqual(1);
+    }
+  });
 });

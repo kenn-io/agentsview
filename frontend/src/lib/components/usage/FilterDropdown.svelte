@@ -195,8 +195,9 @@
   }
 
   /* Invisible stack of every label the button can show; its widest line
-     sets the button width. The padding matches the button's: 10px each
-     side, the border, and the chevron with its gap. */
+     sets the button width. The one-sided padding is the button's chrome
+     beside the label: 10px each side, the border, and the chevron with its
+     gap (less its 1px pull-in). */
   .sizer {
     display: grid;
     height: 0;
@@ -204,7 +205,7 @@
     visibility: hidden;
     white-space: nowrap;
     box-sizing: content-box;
-    padding-inline: calc(20px + 2px + 16px);
+    padding-inline-end: calc(20px + 2px + 5px + 12px - 1px);
     font-size: var(--kit-control-font-size, var(--font-size-xs));
     font-weight: var(--font-weight-medium, 500);
   }
@@ -213,6 +214,7 @@
   .filter-chip-dropdown :global(.kit-filter-dropdown__btn) {
     width: 100%;
     box-sizing: border-box;
+    text-align: start;
   }
 
   /* Like the Typeahead chips, these carry no funnel: the "Project:" label
