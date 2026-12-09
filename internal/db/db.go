@@ -775,9 +775,12 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (214: mark the Antigravity CLI no-tool-call runner nudge as a system row so
 // it no longer counts as a user turn. Re-parse Antigravity CLI sources in
 // place; source and session identities are unchanged.)
+// (215: keep the cost OpenCode v2 assistant rows record and the usage of
+// completed v2 compactions. Re-parse OpenCode-family sources in place; source
+// and session identities are unchanged.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 214
+	dataVersion                         = 215
 )
 
 const archiveOnlyVersionBase = 1 << 20

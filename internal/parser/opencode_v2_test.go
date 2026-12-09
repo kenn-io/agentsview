@@ -770,3 +770,100 @@ func TestOpenCodeV2SessionPartFreshness(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotEqual(t, rewritten.ChildDigest, metaByID("ses_parts").ChildDigest)
 }
+
+func TestOpenCodeV2RecordedCost(t *testing.T) {
+	const tokens = `"tokens":{"input":1000,"output":200,"reasoning":0,"cache":{"read":0,"write":0}}`
+	for _, tc := range []struct {
+		name, data string
+		want       *int64
+	}{
+		{
+			name: "streamed step keeps its cost",
+			data: `{"model":{"id":"gpt-5.4","providerID":"openai"},"content":[{"type":"text","text":"Done"}],` + tokens + `,"cost":0.0123,"time":{"created":1700000000000,"streamed":1700000000500,"completed":1700000001000}}`,
+			want: new(int64(12300)),
+		},
+		{
+			// ChatGPT subscription models and reported zero charges.
+			name: "streamed step keeps a zero cost",
+			data: `{"model":{"id":"gpt-5.4","providerID":"openai"},"content":[{"type":"text","text":"Done"}],` + tokens + `,"cost":0,"time":{"created":1700000000000,"streamed":1700000000500,"completed":1700000001000}}`,
+			want: new(int64(0)),
+		},
+		{
+			// Writers before v2.0.27 and Kilo's v2 writer hardcode 0.
+			name: "zero cost without streamed time is a placeholder",
+			data: `{"model":{"id":"gpt-5.4","providerID":"openai"},"content":[{"type":"text","text":"Done"}],` + tokens + `,"cost":0,"time":{"created":1700000000000,"completed":1700000001000}}`,
+		},
+		{
+			// The v1 migration copies the legacy message cost without streamed time.
+			name: "migrated message keeps a positive cost",
+			data: `{"model":{"id":"gpt-5.4","providerID":"openai"},"content":[{"type":"text","text":"Done"}],` + tokens + `,"cost":0.5,"time":{"created":1700000000000,"completed":1700000001000}}`,
+			want: new(int64(500000)),
+		},
+		{
+			name: "missing cost",
+			data: `{"model":{"id":"gpt-5.4","providerID":"openai"},"content":[{"type":"text","text":"Done"}],` + tokens + `,"time":{"created":1700000000000,"streamed":1700000000500,"completed":1700000001000}}`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path, seed, writer := newTestDB(t)
+			seed.AddProject("project-a", "/workspace/project-a")
+			seed.AddSession("ses_a", "project-a", "", "", 1700000000000, 1700000001000)
+			_, err := writer.ExecContext(t.Context(), openCodeV2TestSchema)
+			require.NoError(t, err)
+			_, err = writer.ExecContext(t.Context(), `INSERT INTO session_message VALUES ('msg_a', 'ses_a', 'assistant', 1, 1700000000000, 1700000001000, ?)`, tc.data)
+			require.NoError(t, err)
+			_, msgs, err := parseOpenCodeDBSession(path, "ses_a", "host-a")
+			require.NoError(t, err)
+			require.Len(t, msgs, 1)
+			assert.Equal(t, 1200, msgs[0].ContextTokens+msgs[0].OutputTokens)
+			cost, ok := msgs[0].RecordedCost()
+			if tc.want == nil {
+				assert.False(t, ok, "recorded cost %v", cost)
+				return
+			}
+			require.True(t, ok)
+			assert.Equal(t, *tc.want, cost.Microdollars)
+		})
+	}
+}
+
+func TestOpenCodeV2CompactionUsage(t *testing.T) {
+	path, seed, writer := newTestDB(t)
+	seed.AddProject("project-a", "/workspace/project-a")
+	seed.AddSession("ses_a", "project-a", "", "", 1700000000000, 1700000004000)
+	_, err := writer.ExecContext(t.Context(), openCodeV2TestSchema)
+	require.NoError(t, err)
+	_, err = writer.ExecContext(t.Context(), `INSERT INTO session_message VALUES
+ ('msg_user', 'ses_a', 'user', 1, 1700000000000, 1700000000000, '{"text":"Summarize the plan","files":[],"time":{"created":1700000000000}}'),
+ ('msg_done', 'ses_a', 'compaction', 2, 1700000001000, 1700000002000,
+ '{"status":"completed","reason":"auto","summary":"Earlier work summary","model":{"id":"gpt-5.4","providerID":"openai"},"cost":0.042,"tokens":{"input":9000,"output":300,"reasoning":100,"cache":{"read":1000,"write":0}},"time":{"created":1700000001000}}'),
+ ('msg_failed', 'ses_a', 'compaction', 3, 1700000003000, 1700000004000,
+ '{"status":"failed","reason":"manual","error":{"type":"unknown","message":"overloaded"},"cost":0.01,"tokens":{"input":500,"output":0,"reasoning":0,"cache":{"read":0,"write":0}},"time":{"created":1700000003000}}')`)
+	require.NoError(t, err)
+	sess, msgs, err := parseOpenCodeDBSession(path, "ses_a", "host-a")
+	require.NoError(t, err)
+	require.NotNil(t, sess)
+	// The failed compaction has no summary and names no model, so it adds no row.
+	require.Len(t, msgs, 3)
+	assert.Equal(t, 1, sess.UserMessageCount)
+
+	usage, boundary := msgs[1], msgs[2]
+	assert.Equal(t, RoleAssistant, usage.Role)
+	assert.True(t, usage.IsSystem)
+	assert.Empty(t, usage.Content)
+	assert.Equal(t, "gpt-5.4", usage.Model)
+	assert.Equal(t, 1, usage.Ordinal)
+	assert.JSONEq(t, `{"input_tokens":9000,"output_tokens":400,"reasoning_tokens":100,"cache_read_input_tokens":1000,"cache_creation_input_tokens":0,"recorded_cost_microdollars":42000}`, string(usage.TokenUsage))
+	cost, ok := usage.RecordedCost()
+	require.True(t, ok)
+	assert.Equal(t, int64(42000), cost.Microdollars)
+
+	assert.Equal(t, 2, boundary.Ordinal)
+	assert.True(t, boundary.IsCompactBoundary)
+	assert.Equal(t, "Earlier work summary", boundary.Content)
+	assert.Empty(t, boundary.TokenUsage)
+	assert.Empty(t, boundary.Model)
+
+	assert.Equal(t, 9000+1000, sess.PeakContextTokens)
+	assert.Equal(t, 400, sess.TotalOutputTokens)
+}

@@ -2708,6 +2708,53 @@ fixtures retain this field; missing identities remain source-local.
 
 ## OpenCode (`opencode`)
 
+**V2 cost check (2026-12-08, issue #3686):** Cloned upstream at `0afceeb6baa0a3fce32a61ab2f961b4351d5fd13`.
+Each v2 assistant row holds one model request. When the step ends, the
+[message updater](https://github.com/anomalyco/opencode/blob/0afceeb6baa0a3fce32a61ab2f961b4351d5fd13/packages/core/src/session/message-updater.ts#L276)
+copies the step's `cost` and `tokens` onto the row.
+[`SessionUsage.record`](https://github.com/anomalyco/opencode/blob/0afceeb6baa0a3fce32a61ab2f961b4351d5fd13/packages/core/src/session/usage.ts#L57)
+uses the endpoint's reported charge when there is one, a reported $0 included.
+GitHub Copilot's charge comes from its `total_nano_aiu`
+([billing](https://github.com/anomalyco/opencode/blob/0afceeb6baa0a3fce32a61ab2f961b4351d5fd13/packages/ai/src/protocols/shared.ts#L74)). Other endpoints
+get the catalog estimate. ChatGPT subscription models have no rates
+([chatgpt.ts](https://github.com/anomalyco/opencode/blob/0afceeb6baa0a3fce32a61ab2f961b4351d5fd13/packages/core/src/plugin/provider/chatgpt.ts#L344)), so
+they record $0. Completed and failed compaction rows store the summary
+request's `cost` and `tokens` in
+[`CompactionUsage`](https://github.com/anomalyco/opencode/blob/0afceeb6baa0a3fce32a61ab2f961b4351d5fd13/packages/schema/src/session-message.ts#L259).
+Completed ones also store its `model`
+([compaction.ts](https://github.com/anomalyco/opencode/blob/0afceeb6baa0a3fce32a61ab2f961b4351d5fd13/packages/core/src/session/compaction.ts#L976)).
+OpenCode adds compaction usage only to session totals, never to an assistant
+row.
+
+Older v2 rows can hold a placeholder `0`. Before v2.0.27, the dev branch
+publishes
+[`cost: 0`](https://github.com/anomalyco/opencode/blob/dff8fbc149fb7492e4f07b713ac31ea70d9a541c/packages/core/src/session/runner/llm.ts#L338)
+for every step. Builds from v2.0.27 (`5caf1f9f6f5f30e13fc50a788ad953d97ae3748f`,
+"promote v2 to dev") compute the catalog cost. Builds from v2.2.0
+(`4cba1b7f5ded9b9fb3a3336baa1510b1ed3378aa`) prefer the reported charge.
+Kilo's current v2 writer still
+[hardcodes 0](https://github.com/Kilo-Org/kilocode/blob/1f7d26fa15a776228f1e51668d606bae74b56790/packages/core/src/session/runner/llm.ts#L344).
+`time.streamed` separates the two kinds of row. The
+[updater](https://github.com/anomalyco/opencode/blob/0afceeb6baa0a3fce32a61ab2f961b4351d5fd13/packages/core/src/session/message-updater.ts#L268) stamps
+it when a step streams. It first appears at
+`91028a690be4ae763141878b6c3f57b43c585d80` on the v2 branch, where the step
+cost is
+[already calculated](https://github.com/anomalyco/opencode/blob/91028a690be4ae763141878b6c3f57b43c585d80/packages/core/src/session/runner/llm.ts#L397).
+Neither the hardcoding writers nor Kilo ever set it. Agentsview therefore keeps
+an assistant row's `cost` as a recorded cost when it is above zero, or when it
+is zero on a row with `time.streamed`. Rows the
+[v1 migration](https://github.com/anomalyco/opencode/blob/0afceeb6baa0a3fce32a61ab2f961b4351d5fd13/packages/core/src/database/v1-migration.bun.ts#L430)
+copied carry the legacy message cost and no `time.streamed`, so their positive
+costs are kept and their zeros are not. A completed compaction with a model
+becomes a hidden usage-only assistant row placed before its boundary, carrying
+that request's tokens and recorded cost. A failed compaction names no model,
+so its usage is left out. As for v1, a recorded cost prices a row only when the
+catalog has no rate. Data version 215 reparses the four OpenCode-family
+providers in place. `TestOpenCodeV2RecordedCost`,
+`TestOpenCodeV2CompactionUsage`, and `TestOpenCodeV2RecordedCostsReachUsage`
+cover parsing through pricing. The synthetic corpus input
+`opencode-v2-cost.db` guards the stored output.
+
 **Part rows check (2026-12-01):** OpenCode
 [v2.4.0](https://github.com/anomalyco/opencode/releases/tag/v2.4.0) saves each
 assistant text, reasoning, and tool item as its own `session_part` row and
@@ -2970,8 +3017,7 @@ preservation of archived messages for OpenCode, Kilo, MiMoCode, and Icodemate.
   costs as a recorded cost (data version 176), which prices the message only
   when the catalog has no rate for its model. The message `cost` is not used,
   because Kilo and MiMo Code add costs that belong to other requests to it.
-  The experimental `session_message` table always stores `cost: 0`, so the v2
-  path records none. Reverified 2026-09-07: the pinned `message-v2.ts`
+  The v2 path's recorded costs are described in the V2 cost check above. Reverified 2026-09-07: the pinned `message-v2.ts`
   hydrates message data independently of its part rows. Agentsview retains
   model identity even when no recognized token fields are available;
   usage-only resync guards check model loss before checking token counts.
@@ -3196,7 +3242,9 @@ preservation of archived messages for OpenCode, Kilo, MiMoCode, and Icodemate.
   [session.ts](https://github.com/Kilo-Org/kilocode/blob/938919ab72e3977d1512e0363417270e3337c7b1/packages/opencode/src/session/session.ts#L443)
   subtracts reasoning, and its v2 writer stores `visibleOutputTokens`. Kilo
   had no `session_message` writer before v7.2.6. The `opencode` entry's
-  reasoning rule applies.
+  reasoning rule applies. Kilo's v2 writer stores `cost: 0` and no
+  `time.streamed`, so its v2 rows record no cost (see the `opencode` V2 cost
+  check).
 - **Agentsview:** `internal/parser/kilo.go` uses the OpenCode family parser.
   Kilo migrations mean the pinned current source must be compared with legacy
   fixtures when changing compatibility.
