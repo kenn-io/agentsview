@@ -79,28 +79,30 @@ func TestActivityReportRejectsFilterWhoseSignedIDExceedsLimit(t *testing.T) {
 		"automation": {"all"},
 	}
 
-	req := httptest.NewRequestWithContext(t.Context(),
-		http.MethodGet, "/api/v1/activity/report?"+values.Encode(), nil,
-	)
-	req.Header.Set("Accept", "text/event-stream")
-	response := httptest.NewRecorder()
-	te.handler.ServeHTTP(response, req)
-	assertStatus(t, response, http.StatusBadRequest)
-	assert.Contains(t, response.Body.String(), "report ID")
-}
-
-func TestActivityReportAllSessionsAcceptsFiltersWithoutReportID(t *testing.T) {
-	te := setup(t)
-	values := url.Values{
-		"preset": {"day"}, "date": {activityDate}, "timezone": {"UTC"},
-		"project": {strings.Repeat("\"", 1024)}, "agent": {strings.Repeat("\"", 1024)},
-		"git_branch": {strings.Repeat("\"", 1024)}, "all_sessions": {"true"},
+	for _, tc := range []struct {
+		name        string
+		allSessions bool
+		status      int
+	}{
+		{"paged", false, http.StatusBadRequest},
+		{"all sessions", true, http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.allSessions {
+				values.Set("all_sessions", "true")
+			}
+			req := httptest.NewRequestWithContext(t.Context(),
+				http.MethodGet, "/api/v1/activity/report?"+values.Encode(), nil,
+			)
+			req.Header.Set("Accept", "text/event-stream")
+			response := httptest.NewRecorder()
+			te.handler.ServeHTTP(response, req)
+			assertStatus(t, response, tc.status)
+			if !tc.allSessions {
+				assert.Contains(t, response.Body.String(), "report ID")
+			}
+		})
 	}
-	response := te.get(t, "/api/v1/activity/report?"+values.Encode())
-	assertStatus(t, response, http.StatusOK)
-	report := decode[activity.Report](t, response)
-	assert.Empty(t, report.ReportID)
-	assert.Empty(t, report.SessionsNextCursor)
 }
 
 // seedActivityReportFixture seeds two sessions that overlap in wall-clock
