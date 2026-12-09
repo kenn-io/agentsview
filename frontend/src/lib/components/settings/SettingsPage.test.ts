@@ -730,7 +730,13 @@ describe("SettingsPage authentication prompt", () => {
     const setAuthToken = vi.mocked(runtime.setAuthToken);
     const reload = vi.fn();
     const originalLocation = window.location;
-    const invoke = vi.fn().mockResolvedValue(undefined);
+    let finishWrite!: () => void;
+    const invoke = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finishWrite = resolve;
+        }),
+    );
     vi.stubGlobal("__TAURI__", { core: { invoke } });
     Object.defineProperty(window, "location", {
       value: { reload },
@@ -745,10 +751,17 @@ describe("SettingsPage authentication prompt", () => {
       await tick();
       document.querySelector<HTMLButtonElement>(".auth-btn")!.click();
 
-      await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+      await vi.waitFor(() => expect(invoke).toHaveBeenCalledOnce());
       expect(invoke).toHaveBeenCalledWith("persist_remote_selection", {
         selection: { serverUrl: "https://remote.example.test", token: "fresh-token" },
       });
+      await tick();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(reload).not.toHaveBeenCalled();
+      expect(setAuthToken).not.toHaveBeenCalled();
+
+      finishWrite();
+      await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
       expect(setAuthToken).toHaveBeenCalledWith("fresh-token");
     } finally {
       unmount(component);
