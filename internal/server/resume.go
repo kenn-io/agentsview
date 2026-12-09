@@ -253,6 +253,8 @@ func claudeMessagePointWindowsScript(
 	promptPath string, skipPermissions bool, cwd string,
 ) string {
 	var b strings.Builder
+	// Windows PowerShell 5.1 pipes native-command input as ASCII.
+	b.WriteString("$OutputEncoding = [System.Text.UTF8Encoding]::new($false); ")
 	b.WriteString("try { ")
 	if cwd != "" {
 		b.WriteString("Set-Location -LiteralPath ")
@@ -737,38 +739,27 @@ func isDir(path string) bool {
 }
 
 // windowsDefaultTerminal reports whether a launch uses the built-in
-// Windows PowerShell terminal, which needs PowerShell syntax and its own
-// visible console. Custom terminals keep the command they were given.
-func windowsDefaultTerminal(tc config.TerminalConfig) bool {
-	return runtime.GOOS == "windows" &&
+// Windows PowerShell terminal, which needs PowerShell syntax. Custom
+// terminals keep the command they were given.
+func windowsDefaultTerminal(goos string, tc config.TerminalConfig) bool {
+	return goos == "windows" &&
 		!(tc.Mode == "custom" && tc.CustomBin != "")
 }
 
-// detectTerminalWindows opens a PowerShell script in a new PowerShell
-// console. The script is passed encoded so quoting never depends on
-// argument parsing; the caller starts it with a visible console.
+// detectTerminalWindows opens a PowerShell script in a new console through
+// `cmd /c start`, so the console owns real standard handles. The script is
+// passed encoded so quoting never depends on argument parsing.
 func detectTerminalWindows(
 	script string,
 ) (string, []string, string, error) {
-	ps, err := exec.LookPath("powershell.exe")
+	cmdExe, err := exec.LookPath("cmd.exe")
 	if err != nil {
-		return "", nil, "", errors.New("powershell.exe not found")
+		return "", nil, "", errors.New("cmd.exe not found")
 	}
-	return ps, []string{
-		"-NoLogo", "-NoExit",
+	return cmdExe, []string{
+		"/c", "start", "", "powershell.exe", "-NoLogo", "-NoExit",
 		"-EncodedCommand", powerShellEncodedCommand(script),
 	}, "PowerShell", nil
-}
-
-// terminalCommand creates the terminal process. The Windows default
-// terminal gets its own visible console; everything else stays hidden.
-func terminalCommand(
-	ctx context.Context, tc config.TerminalConfig, bin string, args []string,
-) *exec.Cmd {
-	if windowsDefaultTerminal(tc) {
-		return newConsoleCommand(ctx, bin, args...)
-	}
-	return consolewindow.CommandContext(ctx, bin, args...)
 }
 
 func detectTerminalLinux(cmd string) (string, []string, string, error) {

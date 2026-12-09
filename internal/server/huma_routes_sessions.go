@@ -28,6 +28,7 @@ import (
 	"go.kenn.io/agentsview/internal/signals"
 	"go.kenn.io/agentsview/internal/stringutil"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/kit/consolewindow"
 )
 
 func (s *Server) registerSessionRoutes() {
@@ -1895,7 +1896,7 @@ func (s *Server) humaResumeSession(
 			)
 		}
 		termCmd := launchCmd
-		if windowsDefaultTerminal(termCfg) {
+		if windowsDefaultTerminal(runtime.GOOS, termCfg) {
 			termCmd = claudeMessagePointWindowsScript(
 				promptPath, req.SkipPermissions, launchDir,
 			)
@@ -1918,7 +1919,7 @@ func (s *Server) humaResumeSession(
 			return nil, err
 		}
 		// A resumed terminal belongs to the user and outlives this request.
-		proc := terminalCommand(context.WithoutCancel(ctx), termCfg, termBin, termArgs)
+		proc := consolewindow.CommandContext(context.WithoutCancel(ctx), termBin, termArgs...)
 		proc.Stdout = nil
 		proc.Stderr = nil
 		proc.Stdin = nil
@@ -1977,24 +1978,28 @@ func (s *Server) humaResumeSession(
 			resumeTarget = strings.TrimPrefix(resumeTarget, host+":")
 		}
 	}
-	cmd := resumeCommand(session.Agent, tmpl, resumeTarget, model)
-	if session.Agent == "claude" {
-		if req.SkipPermissions {
-			cmd += " --dangerously-skip-permissions"
-		}
-		if req.ForkSession {
-			cmd += " --fork-session"
-		}
-	}
 	var launchDir, workspaceDir string
 	if host != "" {
 		launchDir = session.Cwd
 	} else {
 		launchDir, workspaceDir = resolveResumePaths(session)
 	}
-	if session.Agent == "cursor" && workspaceDir != "" {
-		cmd += " --workspace " + shellQuote(workspaceDir)
+	buildCmd := func(quote func(string) string) string {
+		c := resumeCommandQuoted(session.Agent, tmpl, resumeTarget, model, quote)
+		if session.Agent == "claude" {
+			if req.SkipPermissions {
+				c += " --dangerously-skip-permissions"
+			}
+			if req.ForkSession {
+				c += " --fork-session"
+			}
+		}
+		if session.Agent == "cursor" && workspaceDir != "" {
+			c += " --workspace " + quote(workspaceDir)
+		}
+		return c
 	}
+	cmd := buildCmd(shellQuote)
 	responseCmd := cmd
 	switch session.Agent {
 	case "antigravity-cli":
@@ -2037,21 +2042,8 @@ func (s *Server) humaResumeSession(
 		)
 	}
 	termCmd := cmd
-	if windowsDefaultTerminal(termCfg) {
-		termCmd = resumeCommandQuoted(
-			session.Agent, tmpl, resumeTarget, model, shellquote.PowerShell,
-		)
-		if session.Agent == "claude" {
-			if req.SkipPermissions {
-				termCmd += " --dangerously-skip-permissions"
-			}
-			if req.ForkSession {
-				termCmd += " --fork-session"
-			}
-		}
-		if session.Agent == "cursor" && workspaceDir != "" {
-			termCmd += " --workspace " + shellquote.PowerShell(workspaceDir)
-		}
+	if windowsDefaultTerminal(runtime.GOOS, termCfg) {
+		termCmd = buildCmd(shellquote.PowerShell)
 	}
 	termBin, termArgs, termName, termErr := detectTerminal(termCmd, detectCwd, termCfg)
 	if termErr != nil {
@@ -2069,7 +2061,7 @@ func (s *Server) humaResumeSession(
 		return nil, err
 	}
 	// A resumed terminal belongs to the user and outlives this request.
-	proc := terminalCommand(context.WithoutCancel(ctx), termCfg, termBin, termArgs)
+	proc := consolewindow.CommandContext(context.WithoutCancel(ctx), termBin, termArgs...)
 	proc.Stdout = nil
 	proc.Stderr = nil
 	proc.Stdin = nil

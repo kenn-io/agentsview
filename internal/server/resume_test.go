@@ -1177,7 +1177,7 @@ func decodePowerShellScript(t *testing.T, enc string) string {
 
 func TestDetectTerminalWindows(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, "powershell.exe")
+	path := filepath.Join(dir, "cmd.exe")
 	require.NoError(t, os.WriteFile(path, []byte("x"), 0o755))
 	t.Setenv("PATH", dir)
 	t.Setenv("PATHEXT", ".EXE")
@@ -1186,8 +1186,11 @@ func TestDetectTerminalWindows(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "PowerShell", name)
 	assert.Equal(t, path, bin)
-	assert.Equal(t, []string{"-NoLogo", "-NoExit", "-EncodedCommand",
-		powerShellEncodedCommand("claude --resume 'abc'")}, args)
+	require.Len(t, args, 8)
+	assert.Equal(t, []string{"/c", "start", "", "powershell.exe", "-NoLogo",
+		"-NoExit", "-EncodedCommand"}, args[:7])
+	assert.Equal(t, "claude --resume 'abc'",
+		decodePowerShellScript(t, args[7]))
 }
 
 func TestWindowsResumeCommandUsesPowerShellQuoting(t *testing.T) {
@@ -1201,28 +1204,20 @@ func TestWindowsResumeCommandUsesPowerShellQuoting(t *testing.T) {
 		resumeCommandQuoted("claude", "claude --resume %s", "abc", "m", shellquote.PowerShell))
 }
 
-func TestWindowsForkTerminalScriptUsesPowerShell(t *testing.T) {
-	dir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "powershell.exe"), []byte("x"), 0o755))
-	t.Setenv("PATH", dir)
-
-	script := claudeMessagePointWindowsScript(`C:\tmp\O'Brien\p.txt`, true, `C:\work`)
-	_, args, _, err := detectTerminalWindows(script)
-	require.NoError(t, err)
-	got := decodePowerShellScript(t, args[len(args)-1])
-	assert.Equal(t, script, got)
+func TestClaudeMessagePointWindowsScript(t *testing.T) {
+	got := claudeMessagePointWindowsScript(`C:\tmp\O'Brien\p.txt`, true, `C:\work`)
+	assert.True(t, strings.HasPrefix(got,
+		"$OutputEncoding = [System.Text.UTF8Encoding]::new($false); "))
 	assert.NotContains(t, got, " < ")
 	assert.Contains(t, got, `'C:\tmp\O''Brien\p.txt'`)
 	assert.Contains(t, got, "--dangerously-skip-permissions")
 	assert.True(t, strings.HasSuffix(got, "-ErrorAction SilentlyContinue }"))
-	assert.Contains(t, got, "Remove-Item")
 }
 
-func TestWindowsDefaultTerminalExcludesCustom(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		assert.False(t, windowsDefaultTerminal(config.TerminalConfig{Mode: "auto"}))
-		return
-	}
-	assert.True(t, windowsDefaultTerminal(config.TerminalConfig{Mode: "auto"}))
-	assert.False(t, windowsDefaultTerminal(config.TerminalConfig{Mode: "custom", CustomBin: "x"}))
+func TestWindowsDefaultTerminal(t *testing.T) {
+	auto := config.TerminalConfig{Mode: "auto"}
+	custom := config.TerminalConfig{Mode: "custom", CustomBin: "x"}
+	assert.True(t, windowsDefaultTerminal("windows", auto))
+	assert.False(t, windowsDefaultTerminal("windows", custom))
+	assert.False(t, windowsDefaultTerminal("linux", auto))
 }
