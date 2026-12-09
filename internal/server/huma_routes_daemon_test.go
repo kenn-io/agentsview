@@ -180,4 +180,26 @@ func TestDaemonRawSyncStatusRoute(t *testing.T) {
 		assert.Equal(t, 5, got.PendingGenerations)
 		assert.Equal(t, "HTTP 503 (internal_error)", got.LastError)
 	})
+
+	t.Run("skips archive freshness catch-up", func(t *testing.T) {
+		called := false
+		freshness := ingestionFreshnessFunc(func(context.Context) bool {
+			called = true
+			return false
+		})
+		s := New(config.Config{Host: "127.0.0.1"}, nil, nil, WithIngestionFreshness(freshness))
+		res := serveJSON(t, s.Handler(), http.MethodGet, "/api/v1/daemon/raw-sync", nil)
+		require.Equal(t, http.StatusOK, res.Code, res.Body.String())
+		assert.False(t, called)
+	})
 }
+
+type ingestionFreshnessFunc func(context.Context) bool
+
+func (f ingestionFreshnessFunc) EnsureFresh(ctx context.Context) bool { return f(ctx) }
+
+func (ingestionFreshnessFunc) RefreshSessionDuringStartupCatchup(context.Context, string) {}
+
+func (ingestionFreshnessFunc) Pending() bool { return true }
+
+func (ingestionFreshnessFunc) FlushChanges(context.Context) (bool, error) { return false, nil }

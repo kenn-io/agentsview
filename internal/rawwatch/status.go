@@ -57,8 +57,7 @@ type UploadStatus struct {
 	Message            string                    `json:"message,omitempty"`
 }
 
-// RetryablePending returns the number of queued generations that remain
-// eligible for retry (excluding permanent rejections).
+// RetryablePending returns queued generations still eligible for retry.
 func (s UploadStatus) RetryablePending() int {
 	return max(s.PendingGenerations-s.PermanentFailures, 0)
 }
@@ -67,29 +66,17 @@ func (s UploadStatus) RetryablePending() int {
 type StatusBoard struct {
 	mu                      sync.Mutex
 	now                     func() time.Time
-	enabled                 bool
-	state                   UploadState
-	message                 string
-	deviceID                string
-	lastCaptureAt           *time.Time
-	lastAcceptedAt          *time.Time
+	status                  UploadStatus
 	oldestPendingCapturedAt *time.Time
-	pendingGenerations      int
-	outbox                  rawcheckpoint.OutboxUsage
 	retryAt                 *time.Time
-	permanentFailures       int
-	lastError               string
-	lastErrorAt             *time.Time
 	degradedReason          string
 	degradedAt              *time.Time
 }
 
-// NewStatusBoard constructs a status board for daemon raw capture.
 func NewStatusBoard(enabled bool) *StatusBoard {
 	return NewStatusBoardWithClock(enabled, time.Now)
 }
 
-// NewStatusBoardWithClock constructs a status board using now as its clock.
 func NewStatusBoardWithClock(enabled bool, now func() time.Time) *StatusBoard {
 	if now == nil {
 		now = time.Now
@@ -98,29 +85,21 @@ func NewStatusBoardWithClock(enabled bool, now func() time.Time) *StatusBoard {
 	if enabled {
 		state = StateStarting
 	}
-	return &StatusBoard{
-		now:     now,
-		enabled: enabled,
-		state:   state,
-	}
+	return &StatusBoard{now: now, status: UploadStatus{Enabled: enabled, State: state}}
 }
 
-// SetState updates the lifecycle state and optional human-readable message.
 func (b *StatusBoard) SetState(state UploadState, message string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.state = state
-	b.message = message
+	b.status.State, b.status.Message = state, message
 }
 
-// SetDeviceID records the configured device identifier.
 func (b *StatusBoard) SetDeviceID(deviceID string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.deviceID = deviceID
+	b.status.DeviceID = deviceID
 }
 
-// RecordError saves a classified, path-free operational failure reason.
 func (b *StatusBoard) RecordError(reason string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -128,50 +107,51 @@ func (b *StatusBoard) RecordError(reason string) {
 		reason = "upload failed"
 	}
 	now := b.now().UTC()
-	b.lastError = reason
-	b.lastErrorAt = &now
+	b.status.LastError, b.status.LastErrorAt = reason, &now
 }
 
-// ClearError clears the last operational failure after work recovers.
 func (b *StatusBoard) ClearError() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.lastError = ""
-	b.lastErrorAt = nil
+	b.status.LastError, b.status.LastErrorAt = "", nil
 }
 
 // UpdateCheckpoint refreshes durable outbox, timestamp, and degraded-coverage
 // metrics from the local checkpoint snapshot.
-func (b *StatusBoard) UpdateCheckpoint(status rawcheckpoint.ClientStatus) {
+func (b *StatusBoard) UpdateCheckpoint(cs rawcheckpoint.ClientStatus) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if status.DeviceID != "" {
-		b.deviceID = status.DeviceID
+	if cs.DeviceID != "" {
+		b.status.DeviceID = cs.DeviceID
 	}
-	b.lastCaptureAt = cloneTimePtr(status.LastCaptureAt)
-	b.lastAcceptedAt = cloneTimePtr(status.LastAcceptedAt)
-	b.oldestPendingCapturedAt = cloneTimePtr(status.OldestPendingCapturedAt)
-	b.pendingGenerations = status.PendingGenerations
-	b.outbox = status.Outbox
-	b.retryAt = cloneTimePtr(status.RetryAt)
-	b.permanentFailures = status.PermanentFailures
-	b.degradedReason = ""
-	b.degradedAt = nil
-	for _, cov := range status.Coverage {
+	b.status.LastCaptureAt = cloneTimePtr(cs.LastCaptureAt)
+	b.status.LastAcceptedAt = cloneTimePtr(cs.LastAcceptedAt)
+	b.status.PendingGenerations = cs.PendingGenerations
+	b.status.Outbox = cs.Outbox
+	b.status.PermanentFailures = cs.PermanentFailures
+	b.oldestPendingCapturedAt = cloneTimePtr(cs.OldestPendingCapturedAt)
+	b.retryAt = cloneTimePtr(cs.RetryAt)
+	b.degradedReason, b.degradedAt = latestDegradedCoverage(cs.Coverage)
+}
+
+func latestDegradedCoverage(coverage []rawcheckpoint.CoverageState) (string, *time.Time) {
+	var reason string
+	var at *time.Time
+	for _, cov := range coverage {
 		if cov.State != rawcheckpoint.CoverageDegraded {
 			continue
 		}
-		reason := classifyCoverageReason(cov.Reason)
-		at := cov.DegradedAt
-		if at == nil && !cov.UpdatedAt.IsZero() {
+		curAt := cov.DegradedAt
+		if curAt == nil && !cov.UpdatedAt.IsZero() {
 			t := cov.UpdatedAt.UTC()
-			at = &t
+			curAt = &t
 		}
-		if b.degradedReason == "" || (at != nil && (b.degradedAt == nil || at.After(*b.degradedAt))) {
-			b.degradedReason = reason
-			b.degradedAt = cloneTimePtr(at)
+		if reason == "" || (curAt != nil && (at == nil || curAt.After(*at))) {
+			reason = classifyCoverageReason(cov.Reason)
+			at = cloneTimePtr(curAt)
 		}
 	}
+	return reason, at
 }
 
 func classifyCoverageReason(reason string) string {
@@ -193,117 +173,85 @@ func classifyCoverageReason(reason string) string {
 func (b *StatusBoard) Snapshot() UploadStatus {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	now := b.now().UTC()
-	out := UploadStatus{
-		Enabled:            b.enabled,
-		State:              b.state,
-		DeviceID:           b.deviceID,
-		LastCaptureAt:      cloneTimePtr(b.lastCaptureAt),
-		LastAcceptedAt:     cloneTimePtr(b.lastAcceptedAt),
-		PendingGenerations: b.pendingGenerations,
-		Outbox:             b.outbox,
-		PermanentFailures:  b.permanentFailures,
-		LastError:          b.lastError,
-		LastErrorAt:        cloneTimePtr(b.lastErrorAt),
-		Message:            b.message,
+	if !b.status.Enabled {
+		return UploadStatus{Enabled: false, State: StateDisabled}
 	}
+	now := b.now().UTC()
+	out := b.status
+	out.LastCaptureAt = cloneTimePtr(b.status.LastCaptureAt)
+	out.LastAcceptedAt = cloneTimePtr(b.status.LastAcceptedAt)
+	out.LastErrorAt = cloneTimePtr(b.status.LastErrorAt)
 	if b.retryAt != nil && b.retryAt.After(now) {
 		out.RetryAt = cloneTimePtr(b.retryAt)
 	}
-	if !out.Enabled {
-		out.State = StateDisabled
+	if out.State != StateRunning && out.State != StateRetrying && out.State != StateError {
 		return out
 	}
 
-	retryablePending := out.RetryablePending()
-	if out.State == StateRunning || out.State == StateRetrying || out.State == StateError {
-		if retryablePending > 0 && b.oldestPendingCapturedAt != nil {
-			ref := *b.oldestPendingCapturedAt
-			if out.LastAcceptedAt != nil && out.LastAcceptedAt.After(ref) {
-				ref = *out.LastAcceptedAt
-			}
-			if elapsed := now.Sub(ref); elapsed >= StallThreshold {
-				out.Stalled = true
-				out.StalledHours = int(elapsed / time.Hour)
-				if out.State == StateRunning || out.State == StateRetrying {
-					out.State = StateStalled
-				}
-			}
+	retryable := out.RetryablePending()
+	if b.degradedReason != "" && (out.LastError == "" ||
+		(b.degradedAt != nil && (out.LastErrorAt == nil || b.degradedAt.After(*out.LastErrorAt)))) {
+		out.LastError, out.LastErrorAt = b.degradedReason, cloneTimePtr(b.degradedAt)
+	}
+	if retryable > 0 && b.oldestPendingCapturedAt != nil {
+		ref := *b.oldestPendingCapturedAt
+		if out.LastAcceptedAt != nil && out.LastAcceptedAt.After(ref) {
+			ref = *out.LastAcceptedAt
 		}
-		if !out.Stalled && out.State == StateRunning && retryablePending > 0 &&
-			(b.retryAt != nil || b.lastError != "") {
+		if elapsed := now.Sub(ref); elapsed >= StallThreshold {
+			out.Stalled, out.StalledHours = true, int(elapsed/time.Hour)
+			if out.State != StateError {
+				out.State = StateStalled
+			}
+			return out
+		}
+	}
+	if out.State == StateRunning {
+		switch {
+		case retryable > 0 && (b.retryAt != nil || out.LastError != ""):
 			out.State = StateRetrying
-		}
-		if b.degradedReason != "" {
-			if out.LastError == "" ||
-				(b.degradedAt != nil && (out.LastErrorAt == nil || b.degradedAt.After(*out.LastErrorAt))) {
-				out.LastError = b.degradedReason
-				out.LastErrorAt = cloneTimePtr(b.degradedAt)
-			}
-			if out.State == StateRunning {
-				out.State = StateError
-			}
-		}
-		if out.State == StateRunning && out.LastError != "" && retryablePending == 0 {
+		case out.LastError != "":
 			out.State = StateError
 		}
 	}
 	return out
 }
 
+var classifiedErrors = []struct {
+	target error
+	reason string
+}{
+	{rawcheckpoint.ErrOutboxFull, "local outbox is full"},
+	{rawcheckpoint.ErrStoreLocked, "checkpoint or spool is already in use"},
+	{rawcheckpoint.ErrDeviceMismatch, "checkpoint device does not match"},
+	{rawcheckpoint.ErrDeviceNotConfigured, "checkpoint device is not configured"},
+	{rawcheckpoint.ErrDestinationMismatch, "server URL does not match checkpoint destination"},
+	{rawcheckpoint.ErrDestinationUnknown, "checkpoint has uploads with no recorded destination"},
+	{rawcheckpoint.ErrSpoolMismatch, "checkpoint spool does not match"},
+	{rawcheckpoint.ErrHeadConflict, "source head conflict"},
+	{rawupload.ErrPermanentFailure, "upload permanently rejected by server"},
+	{ErrFullSyncIncomplete, "full audit incomplete"},
+	{context.DeadlineExceeded, "request timed out"},
+	{syscall.ECONNREFUSED, "connection refused"},
+	{syscall.ECONNRESET, "connection reset"},
+	{os.ErrPermission, "permission denied"},
+	{os.ErrNotExist, "file not found"},
+	{syscall.ENOSPC, "no space left on device"},
+}
+
 // ClassifyError maps an operational error to a safe, path-free, secret-free
-// reason suitable for logs, daemon status, and UI tooltips. Unrecognized plain
-// errors return "" so arbitrary local paths or payloads are never leaked.
+// reason suitable for logs, daemon status, and API responses. Unrecognized
+// plain errors return "" so local paths or payloads are never leaked.
 func ClassifyError(err error) string {
 	if err == nil || errors.Is(err, context.Canceled) {
 		return ""
 	}
 	var apiErr rawclient.APIError
 	if rawclient.AsAPIError(err, &apiErr) {
-		code := sanitizeErrorCode(apiErr.Code)
-		if code != "" {
+		if code := sanitizeErrorCode(apiErr.Code); code != "" {
 			return fmt.Sprintf("HTTP %d (%s)", apiErr.Status, code)
 		}
 		return fmt.Sprintf("HTTP %d", apiErr.Status)
-	}
-	switch {
-	case errors.Is(err, rawcheckpoint.ErrOutboxFull):
-		return "local outbox is full"
-	case errors.Is(err, rawcheckpoint.ErrStoreLocked):
-		return "checkpoint or spool is already in use"
-	case errors.Is(err, rawcheckpoint.ErrDeviceMismatch):
-		return "checkpoint device does not match"
-	case errors.Is(err, rawcheckpoint.ErrDeviceNotConfigured):
-		return "checkpoint device is not configured"
-	case errors.Is(err, rawcheckpoint.ErrDestinationMismatch):
-		return "server URL does not match checkpoint destination"
-	case errors.Is(err, rawcheckpoint.ErrDestinationUnknown):
-		return "checkpoint has uploads with no recorded destination"
-	case errors.Is(err, rawcheckpoint.ErrSpoolMismatch):
-		return "checkpoint spool does not match"
-	case errors.Is(err, rawcheckpoint.ErrHeadConflict):
-		return "source head conflict"
-	case errors.Is(err, rawupload.ErrPermanentFailure):
-		return "upload permanently rejected by server"
-	case errors.Is(err, ErrFullSyncIncomplete):
-		return "full audit incomplete"
-	case errors.Is(err, context.DeadlineExceeded):
-		return "request timed out"
-	}
-	if _, ok := errors.AsType[*net.DNSError](err); ok {
-		return "DNS lookup failed"
-	}
-	if netErr, ok := errors.AsType[net.Error](err); ok && netErr.Timeout() {
-		return "request timed out"
-	}
-	if errors.Is(err, syscall.ECONNREFUSED) {
-		return "connection refused"
-	}
-	if errors.Is(err, syscall.ECONNRESET) {
-		return "connection reset"
-	}
-	if isTLSError(err) {
-		return "TLS verification failed"
 	}
 	if urlErr, ok := errors.AsType[*url.Error](err); ok {
 		if inner := ClassifyError(urlErr.Err); inner != "" {
@@ -311,34 +259,33 @@ func ClassifyError(err error) string {
 		}
 		return "network request failed"
 	}
-	switch {
-	case errors.Is(err, os.ErrPermission):
-		return "permission denied"
-	case errors.Is(err, os.ErrNotExist):
-		return "file not found"
-	case errors.Is(err, syscall.ENOSPC):
-		return "no space left on device"
+	for _, entry := range classifiedErrors {
+		if errors.Is(err, entry.target) {
+			return entry.reason
+		}
+	}
+	if _, ok := errors.AsType[*net.DNSError](err); ok {
+		return "DNS lookup failed"
+	}
+	if netErr, ok := errors.AsType[net.Error](err); ok && netErr.Timeout() {
+		return "request timed out"
+	}
+	if _, ok := errors.AsType[x509.UnknownAuthorityError](err); ok {
+		return "TLS verification failed"
+	}
+	if _, ok := errors.AsType[x509.CertificateInvalidError](err); ok {
+		return "TLS verification failed"
+	}
+	if _, ok := errors.AsType[x509.HostnameError](err); ok {
+		return "TLS verification failed"
+	}
+	if _, ok := errors.AsType[tls.RecordHeaderError](err); ok {
+		return "TLS verification failed"
 	}
 	if _, ok := errors.AsType[*os.PathError](err); ok {
 		return "local filesystem error"
 	}
 	return ""
-}
-
-func isTLSError(err error) bool {
-	if _, ok := errors.AsType[x509.UnknownAuthorityError](err); ok {
-		return true
-	}
-	if _, ok := errors.AsType[x509.CertificateInvalidError](err); ok {
-		return true
-	}
-	if _, ok := errors.AsType[x509.HostnameError](err); ok {
-		return true
-	}
-	if _, ok := errors.AsType[tls.RecordHeaderError](err); ok {
-		return true
-	}
-	return false
 }
 
 func sanitizeErrorCode(code string) string {
@@ -360,33 +307,18 @@ func StatusLines(status UploadStatus) []string {
 	if !status.Enabled {
 		return nil
 	}
-	var lines []string
-	lines = append(lines, "raw-sync: "+formatStateLine(status))
-	isSetupRetry := status.State == StateRetrying &&
-		status.PendingGenerations == 0 &&
-		status.LastCaptureAt == nil &&
-		status.LastAcceptedAt == nil &&
-		status.Message != ""
-	if status.State != StateOffNoSync && status.State != StateOffArchive &&
-		status.State != StateConfigError && !isSetupRetry {
-		lines = append(lines, fmt.Sprintf(
-			"  capture: last capture %s, last accepted %s",
-			formatLocalTime(status.LastCaptureAt),
-			formatLocalTime(status.LastAcceptedAt),
-		))
-		if status.Outbox.LimitBytes > 0 || status.PendingGenerations > 0 ||
-			status.PermanentFailures > 0 {
-			outbox := fmt.Sprintf(
-				"  outbox:  %s / %s (%d pending",
-				formatBytes(status.Outbox.UsedBytes),
-				formatBytes(status.Outbox.LimitBytes),
-				status.PendingGenerations,
-			)
+	lines := []string{"raw-sync: " + formatStateLine(status)}
+	if status.State == StateRunning || status.State == StateStalled ||
+		status.State == StateError || (status.State == StateRetrying && status.PendingGenerations > 0) {
+		lines = append(lines, fmt.Sprintf("  capture: last capture %s, last accepted %s",
+			formatLocalTime(status.LastCaptureAt), formatLocalTime(status.LastAcceptedAt)))
+		if status.Outbox.LimitBytes > 0 || status.PendingGenerations > 0 || status.PermanentFailures > 0 {
+			outbox := fmt.Sprintf("  outbox:  %s / %s (%d pending",
+				formatBytes(status.Outbox.UsedBytes), formatBytes(status.Outbox.LimitBytes), status.PendingGenerations)
 			if status.PermanentFailures > 0 {
 				outbox += fmt.Sprintf(", %d permanent failures", status.PermanentFailures)
 			}
-			outbox += ")"
-			lines = append(lines, outbox)
+			lines = append(lines, outbox+")")
 		}
 	}
 	if status.LastError != "" {
@@ -408,26 +340,21 @@ func formatStateLine(status UploadStatus) string {
 			return "retrying setup: " + status.Message
 		}
 		if status.RetryAt != nil {
-			return fmt.Sprintf("retrying (%d pending, next retry %s)",
-				status.PendingGenerations, formatLocalTime(status.RetryAt))
+			return fmt.Sprintf("retrying (%d pending, next retry %s)", status.PendingGenerations, formatLocalTime(status.RetryAt))
 		}
 		return fmt.Sprintf("retrying (%d pending)", status.PendingGenerations)
 	case StateRunning:
-		retryablePending := status.RetryablePending()
-		if status.PermanentFailures > 0 {
-			if retryablePending > 0 {
-				return fmt.Sprintf("uploading (%d pending, %d permanent failures)",
-					retryablePending, status.PermanentFailures)
-			}
+		retryable := status.RetryablePending()
+		switch {
+		case status.PermanentFailures > 0 && retryable > 0:
+			return fmt.Sprintf("uploading (%d pending, %d permanent failures)", retryable, status.PermanentFailures)
+		case status.PermanentFailures > 0:
 			return fmt.Sprintf("running (%d permanent failures)", status.PermanentFailures)
+		case retryable > 0:
+			return fmt.Sprintf("uploading (%d pending)", retryable)
+		default:
+			return "no queued uploads"
 		}
-		if retryablePending > 0 {
-			return fmt.Sprintf("uploading (%d pending)", retryablePending)
-		}
-		if status.LastError != "" {
-			return "error: " + status.LastError
-		}
-		return "no queued uploads"
 	case StateStarting:
 		return "starting"
 	case StateConfigError:
@@ -457,11 +384,7 @@ func formatLocalTime(t *time.Time) string {
 }
 
 func formatBytes(n int64) string {
-	const (
-		kib = 1024
-		mib = 1024 * kib
-		gib = 1024 * mib
-	)
+	const kib, mib, gib = 1024, 1024 * 1024, 1024 * 1024 * 1024
 	switch {
 	case n >= gib:
 		return fmt.Sprintf("%.1f GiB", float64(n)/gib)

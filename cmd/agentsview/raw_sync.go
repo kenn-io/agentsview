@@ -37,16 +37,7 @@ const (
 	defaultRawSyncAuditLimit = 128
 )
 
-var (
-	errNoRawCaptureProviders     = errors.New("no configured provider supports raw capture")
-	errRawSyncServerRequired     = errors.New("--server or AGENTSVIEW_RAW_SYNC_URL is required")
-	errRawSyncServerInvalid      = errors.New("raw-sync server URL is invalid")
-	errRawSyncServerCredentials  = errors.New("raw-sync server URL must not contain credentials")
-	errRawSyncServerHTTPS        = errors.New("raw-sync server URL must use HTTPS")
-	errRawSyncServerLoopback     = errors.New("insecure raw-sync HTTP is limited to loopback")
-	errRawSyncDeviceIDRequired   = errors.New("--device-id or AGENTSVIEW_RAW_SYNC_DEVICE_ID is required")
-	errRawSyncCredentialRequired = errors.New("AGENTSVIEW_RAW_SYNC_CREDENTIAL or [raw_sync] credential_file is required")
-)
+var errNoRawCaptureProviders = errors.New("no configured provider supports raw capture")
 
 type rawSyncWatchConfig struct {
 	Server            string
@@ -237,29 +228,12 @@ func openRawSyncRuntime(
 }
 
 // classifyDaemonRawSyncConfigError maps connection/credential config errors to
-// fixed, path-free, flag-free messages safe for daemon status, HTTP API, UI,
-// and logs.
+// safe, path-free messages for daemon status, HTTP API, and logs.
 func classifyDaemonRawSyncConfigError(err error) string {
-	switch {
-	case errors.Is(err, config.ErrRawSyncCredentialFile):
+	if errors.Is(err, config.ErrRawSyncCredentialFile) {
 		return "credential_file is unreadable or not owner-only (0600)"
-	case errors.Is(err, errRawSyncServerRequired):
-		return "[raw_sync] server is required"
-	case errors.Is(err, errRawSyncServerInvalid):
-		return "raw-sync server URL is invalid"
-	case errors.Is(err, errRawSyncServerCredentials):
-		return "raw-sync server URL must not contain credentials"
-	case errors.Is(err, errRawSyncServerHTTPS):
-		return "raw-sync server URL must use HTTPS"
-	case errors.Is(err, errRawSyncServerLoopback):
-		return "insecure raw-sync HTTP is limited to loopback"
-	case errors.Is(err, errRawSyncDeviceIDRequired):
-		return "[raw_sync] device_id is required"
-	case errors.Is(err, errRawSyncCredentialRequired):
-		return "[raw_sync] credential_file or AGENTSVIEW_RAW_SYNC_CREDENTIAL is required"
-	default:
-		return "raw-sync configuration is invalid"
 	}
+	return err.Error()
 }
 
 func rawSyncStoreLockedError() error {
@@ -438,29 +412,29 @@ func validateRawSyncConnection(
 	allowInsecureHTTP bool,
 ) error {
 	if strings.TrimSpace(server) == "" {
-		return errRawSyncServerRequired
+		return errors.New("[raw_sync] server, --server or AGENTSVIEW_RAW_SYNC_URL is required")
 	}
 	parsed, err := url.Parse(server)
 	if err != nil || parsed.Host == "" ||
 		(parsed.Scheme != "http" && parsed.Scheme != "https") {
-		return errRawSyncServerInvalid
+		return errors.New("raw-sync server URL is invalid")
 	}
 	if parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
-		return errRawSyncServerCredentials
+		return errors.New("raw-sync server URL must not contain credentials")
 	}
 	if parsed.Scheme == "http" {
 		if !allowInsecureHTTP {
-			return errRawSyncServerHTTPS
+			return errors.New("raw-sync server URL must use HTTPS")
 		}
 		if !rawSyncLoopbackHost(parsed.Hostname()) {
-			return errRawSyncServerLoopback
+			return errors.New("insecure raw-sync HTTP is limited to loopback")
 		}
 	}
 	if strings.TrimSpace(deviceID) == "" {
-		return errRawSyncDeviceIDRequired
+		return errors.New("[raw_sync] device_id, --device-id or AGENTSVIEW_RAW_SYNC_DEVICE_ID is required")
 	}
 	if credential == "" {
-		return errRawSyncCredentialRequired
+		return errors.New("[raw_sync] credential_file or AGENTSVIEW_RAW_SYNC_CREDENTIAL is required")
 	}
 	return nil
 }

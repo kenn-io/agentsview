@@ -9,7 +9,6 @@ import (
 
 	"github.com/cenkalti/backoff/v7"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/rawcheckpoint"
 	"go.kenn.io/agentsview/internal/rawwatch"
 	"go.kenn.io/agentsview/internal/server"
@@ -21,16 +20,6 @@ const (
 	defaultDaemonRawSyncSetupMaxBackoff     = 5 * time.Minute
 )
 
-type daemonRawSyncOptions struct {
-	IdleTracker         *server.IdleTracker
-	Debounce            time.Duration
-	AuditInterval       time.Duration
-	RetryInterval       time.Duration
-	AuditLimit          int
-	SetupInitialBackoff time.Duration
-	SetupMaxBackoff     time.Duration
-}
-
 // daemonRawSync runs hosted raw capture and upload inside the writable daemon
 // using the same runtime, watcher callback, and periodic loop as standalone
 // `agentsview source raw watch`.
@@ -39,52 +28,20 @@ type daemonRawSync struct {
 	board       *rawwatch.StatusBoard
 	idleTracker *server.IdleTracker
 
-	debounce            time.Duration
-	auditInterval       time.Duration
-	retryInterval       time.Duration
-	auditLimit          int
-	setupInitialBackoff time.Duration
-	setupMaxBackoff     time.Duration
-
-	mu      sync.Mutex
-	started bool
-	cancel  context.CancelFunc
-	done    chan struct{}
+	mu     sync.Mutex
+	cancel context.CancelFunc
+	done   chan struct{}
 }
 
 func newDaemonRawSync(
 	cfg config.Config,
 	board *rawwatch.StatusBoard,
-	opts daemonRawSyncOptions,
+	idleTracker *server.IdleTracker,
 ) *daemonRawSync {
-	if opts.Debounce <= 0 {
-		opts.Debounce = defaultRawSyncDebounce
-	}
-	if opts.AuditInterval <= 0 {
-		opts.AuditInterval = defaultRawSyncAudit
-	}
-	if opts.RetryInterval <= 0 {
-		opts.RetryInterval = defaultRawSyncRetry
-	}
-	if opts.AuditLimit <= 0 {
-		opts.AuditLimit = defaultRawSyncAuditLimit
-	}
-	if opts.SetupInitialBackoff <= 0 {
-		opts.SetupInitialBackoff = defaultDaemonRawSyncSetupInitialBackoff
-	}
-	if opts.SetupMaxBackoff <= 0 {
-		opts.SetupMaxBackoff = defaultDaemonRawSyncSetupMaxBackoff
-	}
 	return &daemonRawSync{
-		cfg:                 cfg,
-		board:               board,
-		idleTracker:         opts.IdleTracker,
-		debounce:            opts.Debounce,
-		auditInterval:       opts.AuditInterval,
-		retryInterval:       opts.RetryInterval,
-		auditLimit:          opts.AuditLimit,
-		setupInitialBackoff: opts.SetupInitialBackoff,
-		setupMaxBackoff:     opts.SetupMaxBackoff,
+		cfg:         cfg,
+		board:       board,
+		idleTracker: idleTracker,
 	}
 }
 
@@ -94,13 +51,12 @@ func (d *daemonRawSync) Start(ctx context.Context) {
 		return
 	}
 	d.mu.Lock()
-	if d.started {
+	if d.done != nil {
 		d.mu.Unlock()
 		return
 	}
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
-	d.started = true
 	d.cancel = cancel
 	d.done = done
 	d.mu.Unlock()
@@ -128,20 +84,6 @@ func (d *daemonRawSync) Stop() {
 	}
 }
 
-func (d *daemonRawSync) withWork(fn func()) bool {
-	if d.idleTracker == nil {
-		fn()
-		return true
-	}
-	done, ok := d.idleTracker.BeginWork()
-	if !ok {
-		return false
-	}
-	defer done()
-	fn()
-	return true
-}
-
 func (d *daemonRawSync) run(ctx context.Context) {
 	rt, conn, err := d.openWithBackoff(ctx)
 	if err != nil {
@@ -159,34 +101,38 @@ func (d *daemonRawSync) openWithBackoff(
 	ctx context.Context,
 ) (*rawSyncRuntime, rawSyncConnection, error) {
 	policy := backoff.NewExponentialBackOff()
-	policy.InitialInterval = d.setupInitialBackoff
-	policy.MaxInterval = d.setupMaxBackoff
+	policy.InitialInterval = defaultDaemonRawSyncSetupInitialBackoff
+	policy.MaxInterval = defaultDaemonRawSyncSetupMaxBackoff
 	policy.Reset()
 
 	var lastLogged string
+	recordPermanent := func(prefix, reason string, err error) (*rawSyncRuntime, rawSyncConnection, error) {
+		d.board.SetState(rawwatch.StateConfigError, reason)
+		d.board.RecordError(reason)
+		log.Printf("warning: %s: %s", prefix, reason)
+		return nil, rawSyncConnection{}, err
+	}
+	recordRetryable := func(state rawwatch.UploadState, prefix, reason string) {
+		d.board.SetState(state, reason)
+		d.board.RecordError(reason)
+		if reason != lastLogged {
+			log.Printf("warning: %s: %s", prefix, reason)
+			lastLogged = reason
+		}
+	}
 	for {
 		if ctx.Err() != nil {
 			return nil, rawSyncConnection{}, ctx.Err()
 		}
-
-		resolved, err := resolveRawSyncConnection(d.cfg, "", "", false)
-		if err != nil {
+		if resolved, err := resolveRawSyncConnection(d.cfg, "", "", false); err != nil {
 			reason := classifyDaemonRawSyncConfigError(err)
 			if !errors.Is(err, config.ErrRawSyncCredentialFile) {
-				d.board.SetState(rawwatch.StateConfigError, reason)
-				d.board.RecordError(reason)
-				log.Printf("warning: daemon raw-sync disabled due to invalid configuration: %s", reason)
-				return nil, rawSyncConnection{}, err
+				return recordPermanent("daemon raw-sync disabled due to invalid configuration", reason, err)
 			}
-			d.board.SetState(rawwatch.StateRetrying, reason)
-			d.board.RecordError(reason)
-			if reason != lastLogged {
-				log.Printf("warning: daemon raw-sync credential file invalid: %s (retrying)", reason)
-				lastLogged = reason
-			}
+			recordRetryable(rawwatch.StateRetrying, "daemon raw-sync credential file invalid (retrying)", reason)
 		} else {
 			d.board.SetDeviceID(resolved.DeviceID)
-			rt, openErr := openRawSyncRuntime(ctx, d.cfg, resolved, d.auditLimit)
+			rt, openErr := openRawSyncRuntime(ctx, d.cfg, resolved, defaultRawSyncAuditLimit)
 			if openErr == nil {
 				return rt, resolved, nil
 			}
@@ -197,42 +143,23 @@ func (d *daemonRawSync) openWithBackoff(
 			case errors.Is(openErr, rawcheckpoint.ErrDeviceMismatch),
 				errors.Is(openErr, rawcheckpoint.ErrDestinationMismatch),
 				errors.Is(openErr, rawcheckpoint.ErrDestinationUnknown):
-				reason := rawwatch.ClassifyError(openErr)
-				d.board.SetState(rawwatch.StateConfigError, reason)
-				d.board.RecordError(reason)
-				log.Printf("warning: daemon raw-sync disabled due to checkpoint conflict: %s", reason)
-				return nil, rawSyncConnection{}, openErr
-			case errors.Is(openErr, rawcheckpoint.ErrStoreLocked):
-				reason := rawwatch.ClassifyError(openErr)
-				d.board.SetState(rawwatch.StateError, reason)
-				d.board.RecordError(reason)
-				if reason != lastLogged {
-					log.Printf("warning: daemon raw-sync waiting for checkpoint lock: %s", reason)
-					lastLogged = reason
-				}
+				return recordPermanent("daemon raw-sync disabled due to checkpoint conflict", rawwatch.ClassifyError(openErr), openErr)
 			case errors.Is(openErr, errNoRawCaptureProviders):
-				reason := errNoRawCaptureProviders.Error()
-				d.board.SetState(rawwatch.StateConfigError, reason)
-				d.board.RecordError(reason)
-				log.Printf("warning: daemon raw-sync disabled: %s", reason)
-				return nil, rawSyncConnection{}, openErr
+				return recordPermanent("daemon raw-sync disabled", errNoRawCaptureProviders.Error(), openErr)
+			case errors.Is(openErr, rawcheckpoint.ErrStoreLocked):
+				recordRetryable(rawwatch.StateError, "daemon raw-sync waiting for checkpoint lock", rawwatch.ClassifyError(openErr))
 			default:
 				reason := rawwatch.ClassifyError(openErr)
 				if reason == "" {
 					reason = "failed to open raw-sync checkpoint"
 				}
-				d.board.SetState(rawwatch.StateError, reason)
-				d.board.RecordError(reason)
-				if reason != lastLogged {
-					log.Printf("warning: daemon raw-sync startup failed: %s (retrying)", reason)
-					lastLogged = reason
-				}
+				recordRetryable(rawwatch.StateError, "daemon raw-sync startup failed (retrying)", reason)
 			}
 		}
 
 		wait := policy.NextBackOff()
 		if wait == backoff.Stop {
-			wait = d.setupMaxBackoff
+			wait = defaultDaemonRawSyncSetupMaxBackoff
 		}
 		timer := time.NewTimer(wait)
 		select {
@@ -244,17 +171,53 @@ func (d *daemonRawSync) openWithBackoff(
 	}
 }
 
-type daemonRawSyncLoopWorker struct {
-	runAudit func(context.Context) error
-	runDrain func(context.Context) error
+type daemonRawSyncWorker struct {
+	d      *daemonRawSync
+	rt     *rawSyncRuntime
+	stepMu sync.Mutex
 }
 
-func (w daemonRawSyncLoopWorker) AuditAll(ctx context.Context) error {
-	return w.runAudit(ctx)
+func (w *daemonRawSyncWorker) runStep(
+	ctx context.Context,
+	op string,
+	fn func(context.Context) error,
+) error {
+	done, ok := w.d.idleTracker.BeginWork()
+	if !ok {
+		return ctx.Err()
+	}
+	defer done()
+
+	w.stepMu.Lock()
+	defer w.stepMu.Unlock()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	err := fn(ctx)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err != nil {
+		reason := rawwatch.ClassifyError(err)
+		if reason == "" {
+			reason = op + " failed"
+		}
+		w.d.board.RecordError(reason)
+	} else {
+		w.d.board.ClearError()
+	}
+	if cs, sumErr := w.rt.store.ClientSummary(ctx); sumErr == nil {
+		w.d.board.UpdateCheckpoint(cs)
+	}
+	return err
 }
 
-func (w daemonRawSyncLoopWorker) Drain(ctx context.Context) error {
-	return w.runDrain(ctx)
+func (w *daemonRawSyncWorker) AuditAll(ctx context.Context) error {
+	return w.runStep(ctx, "audit", w.rt.worker.AuditAll)
+}
+
+func (w *daemonRawSyncWorker) Drain(ctx context.Context) error {
+	return w.runStep(ctx, "upload retry", w.rt.worker.Drain)
 }
 
 func (d *daemonRawSync) runActive(
@@ -265,129 +228,18 @@ func (d *daemonRawSync) runActive(
 	d.board.SetDeviceID(conn.DeviceID)
 	d.board.SetState(rawwatch.StateRunning, "")
 	d.board.ClearError()
-
-	var statusMu sync.Mutex
-	var lastAccepted *time.Time
-	var captureErr string
-	failedAuditProviders := make(map[parser.AgentType]struct{})
-	incompleteProviders := make(map[parser.AgentType]string)
-	var uploadErr string
-	var boardErr string
 	if cs, err := rt.store.ClientSummary(ctx); err == nil {
 		d.board.UpdateCheckpoint(cs)
-		lastAccepted = cs.LastAcceptedAt
 	}
 
-	runStep := func(
-		op string,
-		fn func(context.Context) (rawwatch.WorkReport, error),
-	) error {
-		var stepErr error
-		ran := d.withWork(func() {
-			statusMu.Lock()
-			defer statusMu.Unlock()
-
-			if ctx.Err() != nil {
-				stepErr = ctx.Err()
-				return
-			}
-			var report rawwatch.WorkReport
-			report, stepErr = fn(ctx)
-			if ctx.Err() != nil {
-				stepErr = ctx.Err()
-				return
-			}
-
-			isDrain := op == "upload retry"
-			for _, provider := range report.CompletedProviders {
-				delete(failedAuditProviders, provider)
-				delete(incompleteProviders, provider)
-			}
-			for provider, reason := range report.IncompleteProviders {
-				if reason == "" {
-					delete(incompleteProviders, provider)
-				} else {
-					incompleteProviders[provider] = reason
-				}
-			}
-			if len(failedAuditProviders) == 0 && len(report.CompletedProviders) > 0 {
-				captureErr = ""
-			}
-			var stepReason string
-			if stepErr != nil {
-				stepReason = rawwatch.ClassifyError(stepErr)
-				if stepReason == "" {
-					stepReason = op + " failed"
-				}
-				isCaptureFailure := !isDrain &&
-					(report.FailedProvider != "" || errors.Is(stepErr, rawwatch.ErrFullSyncIncomplete))
-				if isCaptureFailure {
-					captureErr = stepReason
-					if report.FailedProvider != "" {
-						failedAuditProviders[report.FailedProvider] = struct{}{}
-					} else {
-						for _, provider := range rt.providers {
-							if provider.Capabilities().RawCapture.Support == parser.CapabilitySupported {
-								failedAuditProviders[provider.Definition().Type] = struct{}{}
-							}
-						}
-						for _, provider := range report.CompletedProviders {
-							delete(failedAuditProviders, provider)
-						}
-					}
-				} else {
-					uploadErr = stepReason
-				}
-			}
-			if cs, err := rt.store.ClientSummary(ctx); err == nil {
-				d.board.UpdateCheckpoint(cs)
-				if stepErr == nil {
-					retryablePending := max(cs.PendingGenerations-cs.PermanentFailures, 0)
-					acceptedAdvanced := cs.LastAcceptedAt != nil &&
-						(lastAccepted == nil || cs.LastAcceptedAt.After(*lastAccepted))
-					if retryablePending == 0 || acceptedAdvanced {
-						uploadErr = ""
-					}
-				}
-				if cs.LastAcceptedAt != nil {
-					lastAccepted = cs.LastAcceptedAt
-				}
-			}
-			effectiveErr := stepReason
-			if effectiveErr == "" {
-				switch {
-				case uploadErr != "":
-					effectiveErr = uploadErr
-				case captureErr != "":
-					effectiveErr = captureErr
-				default:
-					effectiveErr = firstIncompleteWarning(incompleteProviders)
-				}
-			}
-			switch {
-			case effectiveErr == "":
-				if boardErr != "" {
-					d.board.ClearError()
-					boardErr = ""
-				}
-			case stepErr != nil || effectiveErr != boardErr:
-				d.board.RecordError(effectiveErr)
-				boardErr = effectiveErr
-			}
-		})
-		if !ran {
-			return ctx.Err()
-		}
-		return stepErr
-	}
-
+	worker := &daemonRawSyncWorker{d: d, rt: rt}
 	var refreshRoots func() error
 	watcher, err := syncpkg.NewWatcherWithCallback(
-		d.debounce,
-		d.debounce,
+		defaultRawSyncDebounce,
+		defaultRawSyncDebounce,
 		rawSyncWatchCallback(func(_ context.Context, batch syncpkg.WatchBatch) error {
-			return runStep("watch batch", func(workCtx context.Context) (rawwatch.WorkReport, error) {
-				return rt.worker.HandleBatchReport(workCtx, batch)
+			return worker.runStep(ctx, "watch batch", func(workCtx context.Context) error {
+				return rt.worker.HandleBatch(workCtx, batch)
 			})
 		}),
 		d.cfg.WatchExcludePatterns,
@@ -414,7 +266,7 @@ func (d *daemonRawSync) runActive(
 		}
 	}
 
-	if err := runStep("initial audit", rt.worker.AuditAllReport); err != nil && ctx.Err() == nil {
+	if err := worker.runStep(ctx, "initial audit", rt.worker.AuditAll); err != nil && ctx.Err() == nil {
 		log.Printf("warning: initial daemon raw-sync audit failed%s; periodic repair remains active", rawSyncErrorSuffix(err))
 	}
 	if ctx.Err() != nil {
@@ -424,30 +276,5 @@ func (d *daemonRawSync) runActive(
 		watcher.OpenDispatch()
 	}
 
-	loopWorker := daemonRawSyncLoopWorker{
-		runAudit: func(context.Context) error {
-			return runStep("audit", rt.worker.AuditAllReport)
-		},
-		runDrain: func(context.Context) error {
-			return runStep("upload retry", func(workCtx context.Context) (rawwatch.WorkReport, error) {
-				return rawwatch.WorkReport{}, rt.worker.Drain(workCtx)
-			})
-		},
-	}
-	_ = runRawSyncLoop(ctx, loopWorker, d.auditInterval, d.retryInterval, refreshRoots)
-}
-
-func firstIncompleteWarning(warnings map[parser.AgentType]string) string {
-	var selected parser.AgentType
-	var reason string
-	for provider, msg := range warnings {
-		if msg == "" {
-			continue
-		}
-		if reason == "" || provider < selected {
-			selected = provider
-			reason = msg
-		}
-	}
-	return reason
+	_ = runRawSyncLoop(ctx, worker, defaultRawSyncAudit, defaultRawSyncRetry, refreshRoots)
 }
