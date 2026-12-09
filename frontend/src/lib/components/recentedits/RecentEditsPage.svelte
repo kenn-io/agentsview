@@ -130,9 +130,7 @@
   }
 
   function shortPath(p: string) {
-    // Backslashes separate only in Windows-shaped paths: a drive or UNC root, or no "/" at all.
-    const windows = /^([A-Za-z]:|\\\\)/.test(p) || !p.includes("/");
-    return p.split(windows ? /([\\/])/ : /(\/)/).slice(-3).join("");
+    return p.split(/([\\/])/).slice(-3).join("");
   }
 
   async function load(reset = false) {
