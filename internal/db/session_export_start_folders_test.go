@@ -40,7 +40,7 @@ func TestExportSessionStartFolders(t *testing.T) {
 		{ID: "tie-b", StartFolder: "/work/tie-b", LastActivityAt: "2026-02-10T10:00:00Z"},
 		{ID: "one-shot", StartFolder: "/work/one-shot", LastActivityAt: "2026-02-05T09:01:00Z"},
 		{ID: "old", StartFolder: "/work/old", LastActivityAt: "2026-01-05T10:00:00Z"},
-	}, stripStartFolderSort(got.Rows))
+	}, got.Rows)
 
 	// Every filter must select the same sessions and folders as the full
 	// export with StartFolders set.
@@ -66,15 +66,7 @@ func TestExportSessionStartFolders(t *testing.T) {
 			got, err := d.ExportSessionStartFolders(ctx, filter)
 			require.NoError(t, err)
 			assert.NotEmpty(t, want)
-			assert.Equal(t, want, stripStartFolderSort(got.Rows))
+			assert.Equal(t, want, got.Rows)
 		})
 	}
-}
-
-func stripStartFolderSort(rows []SessionStartFolderRow) []SessionStartFolderRow {
-	out := make([]SessionStartFolderRow, len(rows))
-	for i, row := range rows {
-		out[i] = SessionStartFolderRow{ID: row.ID, StartFolder: row.StartFolder, LastActivityAt: row.LastActivityAt}
-	}
-	return out
 }

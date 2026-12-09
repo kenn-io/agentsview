@@ -38,9 +38,11 @@ To list only local starting folders, pass `--start-folders-only` with `--all`.
 Each row has the `id`, `start_folder`, and `last_activity_at` that the same
 `--start-folders` export reports, for sessions with a known local folder, in the
 same order. Sessions without one are omitted. Rows are not collapsed by folder.
-The export reads only session rows and machine identities, so it skips project,
-usage, and pricing data and does not wait for project identification. The
-metadata carries only `schema_version`, `archive_id`, and `database_id`:
+If the archive has no local installation ID yet, no session has a local folder
+and the export returns no rows. The export reads only session rows and machine
+identities, so it skips project, usage, and pricing data and does not wait for
+project identification. The metadata carries only `schema_version`,
+`archive_id`, and `database_id`:
 
 ```json
 {"type":"meta","schema_version":7,"archive_id":"...","database_id":"..."}

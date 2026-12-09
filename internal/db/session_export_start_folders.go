@@ -1,19 +1,16 @@
 package db
 
 import (
-	"cmp"
 	"context"
 	"database/sql"
 	"fmt"
-	"slices"
 )
 
 // SessionStartFolderRow is one session's local starting folder.
 type SessionStartFolderRow struct {
-	ID               string  `json:"id"`
-	StartFolder      string  `json:"start_folder"`
-	LastActivityAt   string  `json:"last_activity_at"`
-	lastActivitySort float64 // orders rows like the full session export
+	ID             string `json:"id"`
+	StartFolder    string `json:"start_folder"`
+	LastActivityAt string `json:"last_activity_at"`
 }
 
 // SessionStartFoldersResult lists the sessions matching a session export
@@ -64,9 +61,10 @@ SELECT
 	sessions.machine,
 	sessions.start_cwd,
 	`+sessionExportLastActivityExprFor("sessions")+`,
-	`+sessionExportLastActivitySortExprFor("sessions")+`
+	`+sessionExportLastActivitySortExprFor("sessions")+` AS last_activity_sort
 FROM sessions
-WHERE `+where+` AND sessions.start_cwd != ''`, args...)
+WHERE `+where+` AND sessions.start_cwd != ''
+ORDER BY last_activity_sort DESC, sessions.id ASC`, args...)
 	if err != nil {
 		return SessionStartFoldersResult{}, fmt.Errorf(
 			"querying session start folders: %w", err)
@@ -85,19 +83,12 @@ WHERE `+where+` AND sessions.start_cwd != ''`, args...)
 		if !activitySort.Valid || ids.origin(machine, result.ArchiveID) != local {
 			continue
 		}
-		row.lastActivitySort = activitySort.Float64
 		result.Rows = append(result.Rows, row)
 	}
 	if err := sqlRows.Err(); err != nil {
 		return SessionStartFoldersResult{}, fmt.Errorf(
 			"iterating session start folders: %w", err)
 	}
-	slices.SortFunc(result.Rows, func(a, b SessionStartFolderRow) int {
-		if d := cmp.Compare(b.lastActivitySort, a.lastActivitySort); d != 0 {
-			return d
-		}
-		return cmp.Compare(a.ID, b.ID)
-	})
 	if err := tx.Commit(); err != nil {
 		return SessionStartFoldersResult{}, fmt.Errorf(
 			"committing session start folder export snapshot: %w", err)
