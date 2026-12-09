@@ -134,7 +134,7 @@ has not linked it in `filing`. Both tools report
 truth.
 
 With `list_sessions`, you can filter by `labels` (every listed label must match),
-`model` (an exact model name recorded on a session's messages or usage events; matched over the whole session, while date filters select by session activity; each row lists its `models`), `include_children` (also return subagent and fork sessions, each matched on its own models),
+`model` (an exact model name recorded on a session's messages or usage events; use must fall inside any date range given, and a record with no timestamp counts when its session is in range; each row lists its `models`), `include_children` (also return subagent and fork sessions, each matched on its own models),
 and `pr` (`owner/repo`, `owner/repo#123`, or `github.com::owner/repo#123`). Each
 returned row includes the session's labels, pull request links, and parent
 session. For details, see [labels](/docs/session-api/#agentsview-session-label)

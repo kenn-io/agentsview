@@ -219,7 +219,7 @@ func newSessionListCommand() *cobra.Command {
 	flags.BoolVar(&hasSecret, "has-secret", false,
 		"Only sessions with detected secret leaks")
 	flags.StringVar(&model, "model", "",
-		"Only sessions with a message or usage event recorded under this exact model name (any time in the session; date filters select by session activity)")
+		"Only sessions with a message or usage event recorded under this exact model name (use must fall inside any date range given)")
 	flags.StringArrayVar(&labels, "label", nil,
 		"Only sessions carrying this exact label (repeat to require several)")
 	flags.StringVar(&pr, "pr", "",

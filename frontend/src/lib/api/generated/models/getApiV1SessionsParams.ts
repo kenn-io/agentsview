@@ -133,7 +133,7 @@ export type GetApiV1SessionsParams = {
    */
   descending?: boolean;
   /**
-   * Keep sessions with a message or usage event recorded under this exact model name at any time in the session; date filters select sessions by activity, not by when the model was used; applies to /api/v1/sessions, not /api/v1/sessions/sidebar-index
+   * Keep sessions with a message or usage event recorded under this exact model name within the requested date range (a record with no timestamp counts when its session is in range); applies to /api/v1/sessions, not /api/v1/sessions/sidebar-index
    */
   model?: string;
   /**
