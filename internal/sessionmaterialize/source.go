@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/agentsview/internal/ctxio"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/pathutil"
 	"go.kenn.io/agentsview/internal/remotesync"
 )
 
@@ -81,8 +82,8 @@ func Materialize(ctx context.Context, cfg config.Config, args ...any) (Result, e
 // MaterializeWithDB also recognizes sessions imported from an attached raw
 // archive and reconstructs their selected transcript snapshot before install.
 func MaterializeWithDB(ctx context.Context, cfg config.Config, database *db.DB, session *db.Session, cwd string) (Result, error) {
-	if session == nil || session.Agent != "claude" {
-		return Result{}, errors.New("only Claude sessions can currently be installed")
+	if session == nil || (session.Agent != "claude" && session.Agent != "pi") {
+		return Result{}, errors.New("only Claude and Pi sessions can currently be installed")
 	}
 	cwd, err := filepath.Abs(cwd)
 	if err != nil {
@@ -90,6 +91,9 @@ func MaterializeWithDB(ctx context.Context, cfg config.Config, database *db.DB, 
 	}
 	if info, err := os.Stat(cwd); err != nil || !info.IsDir() {
 		return Result{}, fmt.Errorf("cwd must be an existing directory: %s", cwd)
+	}
+	if session.Agent == "pi" {
+		return materializePi(ctx, cfg, session, cwd)
 	}
 	host, id := parser.StripHostPrefix(session.ID)
 	if !capture.ValidUUID(id) {
@@ -217,9 +221,9 @@ func readMirrorSource(ctx context.Context, root, remotePath, id string) (files [
 	return readLocalSource(ctx, root, name, id, maxSourceBytes)
 }
 
-// rootMachine returns the machine that owns a configured Claude root.
-func rootMachine(cfg config.Config, root string) string {
-	if machine := cfg.SourceMachines[parser.AgentClaude][root]; machine != "" {
+// rootMachine returns the machine that owns a configured root.
+func rootMachine(cfg config.Config, agent parser.AgentType, root string) string {
+	if machine := cfg.SourceMachines[agent][root]; machine != "" {
 		return machine
 	}
 	return cfg.LocalSessionMachine()
@@ -237,49 +241,101 @@ func storedSource(session *db.Session, host string) (string, error) {
 	return "", sourceReadError(errSourceUnavailable)
 }
 
+// pathMachine returns the machine ingestion attributes a source path to: the
+// longest labeled root containing the path as discovered, compared without
+// resolving symlinks (sync's Engine.configuredMachineForPath), else the local
+// machine. A project linked into another machine's root stays this root's.
+func pathMachine(cfg config.Config, agent parser.AgentType, name string) string {
+	machine := cfg.LocalSessionMachine()
+	key, err := pathutil.LocalComparisonKey(name)
+	if err != nil {
+		return machine
+	}
+	best := ""
+	for root, candidate := range cfg.SourceMachines[agent] {
+		rootKey, err := pathutil.LocalComparisonKey(root)
+		if err != nil || len(rootKey) <= len(best) {
+			continue
+		}
+		if rel, err := filepath.Rel(rootKey, key); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			continue
+		}
+		best, machine = rootKey, candidate
+	}
+	return machine
+}
+
 func isLocalSessionMachine(cfg config.Config, machine string) bool {
 	return machine == "" || machine == "local" || machine == cfg.LocalSessionMachine() || (cfg.LocalMachineName != "" && machine == cfg.LocalMachineName)
 }
 
-func readConfiguredLocal(ctx context.Context, cfg config.Config, session *db.Session, stored, id string) ([]sourceFile, string, error) {
+// findLocalSource selects the session's transcript under the local roots its
+// machine owns, using the same ownership rules as ingestion, and returns the
+// directory reads must stay within.
+func findLocalSource(ctx context.Context, cfg config.Config, session *db.Session, agent parser.AgentType, stored string, match func(string) (bool, error)) (name, boundary string, err error) {
 	localMachine := cfg.LocalSessionMachine()
+	owns := func(machine string) bool {
+		return machine == session.Machine || (machine == localMachine && isLocalSessionMachine(cfg, session.Machine))
+	}
 	var roots []string
-	for _, root := range cfg.ResolveDirs(parser.AgentClaude) {
-		if strings.HasPrefix(root, "s3://") {
-			continue
-		}
-		if machine := rootMachine(cfg, root); machine == session.Machine || (machine == localMachine && isLocalSessionMachine(cfg, session.Machine)) {
+	for _, root := range cfg.ResolveDirs(agent) {
+		if !strings.HasPrefix(root, "s3://") && owns(rootMachine(cfg, agent, root)) {
 			roots = append(roots, root)
 		}
 	}
-	provider, ok := parser.NewProvider(parser.AgentClaude, parser.ProviderConfig{Roots: roots, Machine: localMachine, SourceMachines: cfg.SourceMachines[parser.AgentClaude]})
+	provider, ok := parser.NewProvider(agent, parser.ProviderConfig{Roots: roots, Machine: localMachine, SourceMachines: cfg.SourceMachines[agent]})
 	if !ok {
-		return nil, "", errors.New("native source provider unavailable")
+		return "", "", errors.New("native source provider unavailable")
 	}
-	name, err := uniqueLocalSource(ctx, provider, stored, id)
+	// A nested root labeled for another machine keeps its files out of this
+	// session even under a root this machine owns, as in ingestion.
+	name, err = uniqueLocalSource(ctx, provider, stored, func(name string) (bool, error) {
+		if !owns(pathMachine(cfg, agent, name)) {
+			return false, nil
+		}
+		return match(name)
+	})
 	if err != nil {
-		return nil, "", err
+		return "", "", err
 	}
 	// Preserve the configured-root boundary for sources inside it. External
 	// linked projects are confined to the provider-selected project instead.
-	boundary := filepath.Dir(name)
+	boundary = filepath.Dir(name)
 	for _, root := range roots {
 		if within(root, name) {
 			boundary = root
 			break
 		}
 	}
+	return name, boundary, nil
+}
+
+func readConfiguredLocal(ctx context.Context, cfg config.Config, session *db.Session, stored, id string) ([]sourceFile, string, error) {
+	name, boundary, err := findLocalSource(ctx, cfg, session, parser.AgentClaude, stored, func(name string) (bool, error) {
+		return filepath.Base(name) == id+".jsonl", nil
+	})
+	if err != nil {
+		return nil, "", err
+	}
 	files, err := readLocalSource(ctx, boundary, name, id, maxSourceBytes)
 	return files, name, err
 }
 
-// uniqueLocalSource keeps an archived path that still resolves exactly.
-// Otherwise it discovers id's transcript under the provider's roots;
-// incomplete discovery or a second physical file fails instead of guessing,
-// and aliases of one file, such as overlapping roots or symlinks, count once.
-func uniqueLocalSource(ctx context.Context, provider parser.Provider, stored, id string) (string, error) {
-	if ref, found, err := provider.FindSource(ctx, parser.FindSourceRequest{StoredFilePath: stored}); err != nil || found {
-		return ref.DisplayPath, err
+// uniqueLocalSource returns the transcript accept admits: the archived path
+// when it still resolves and passes, otherwise the one discovered under the
+// provider's roots. Every candidate passes the same accept; incomplete
+// discovery or a second physical file fails instead of guessing, and aliases
+// of one file, such as overlapping roots or symlinks, count once.
+func uniqueLocalSource(ctx context.Context, provider parser.Provider, stored string, accept func(string) (bool, error)) (string, error) {
+	ref, found, err := provider.FindSource(ctx, parser.FindSourceRequest{StoredFilePath: stored})
+	if err != nil {
+		return "", err
+	}
+	if found {
+		name := filepath.Clean(ref.DisplayPath)
+		if ok, err := accept(name); err != nil || ok {
+			return name, err
+		}
 	}
 	discoverer, ok := provider.(parser.StreamingDiscoverer)
 	if !ok {
@@ -287,10 +343,10 @@ func uniqueLocalSource(ctx context.Context, provider parser.Provider, stored, id
 	}
 	var match string
 	var matchInfo os.FileInfo
-	err := discoverer.DiscoverEach(ctx, func(ref parser.SourceRef) error {
+	err = discoverer.DiscoverEach(ctx, func(ref parser.SourceRef) error {
 		name := filepath.Clean(ref.DisplayPath)
-		if filepath.Base(name) != id+".jsonl" {
-			return nil
+		if ok, err := accept(name); err != nil || !ok {
+			return err
 		}
 		info, err := os.Stat(name)
 		if err != nil {
@@ -432,7 +488,7 @@ func readS3Source(ctx context.Context, cfg config.Config, machine, uri, id strin
 		}
 		m := parser.S3MachineFromRoot(root, parser.AgentClaude)
 		if m == "" {
-			m = rootMachine(cfg, root)
+			m = rootMachine(cfg, parser.AgentClaude, root)
 		}
 		return m == machine && path.Clean(rel) == rel && scan.Keep(rel, strings.Split(rel, "/"))
 	})
