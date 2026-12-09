@@ -49,8 +49,10 @@ project.
 - Sync saves repository identity with each tool call while the checkout exists,
   so a later export still includes a deleted worktree. On reparse, a verified
   checkout adopts its current remote, and a newly discovered nested checkout
-  replaces its parent. A checkout deleted before sync first saw it cannot be
-  identified.
+  replaces its parent. A deleted worktree keeps its saved identity; if it
+  disappeared before sync first saw it, AgentsView recovers it from a
+  surviving parent repository or agreeing sibling worktree on disk, and
+  otherwise exports it as `unknown`.
 - The upgrade reparses affected Claude, Codex, and Antigravity CLI sessions in
   place. Sessions whose source or checkout is gone stay under the starting
   repository.
@@ -434,7 +436,7 @@ evidence, as explained in [Project contributions](#project-contributions). A
 under that key in the hour has a matching source-label snapshot and the same
 resolved project identity. Missing snapshots or mismatched labels yield
 `unknown`, and ambiguous snapshots yield `ambiguous`, with no `identity` in
-either case. A known repository never lends its identity to another session that
+either case. Another repository's identity is never copied to a session that
 lacks evidence. Resolution applies to the whole project key for that hour, even
 across different models or buckets.
 

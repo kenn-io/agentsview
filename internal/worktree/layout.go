@@ -66,6 +66,17 @@ func (m PathLayoutMatch) NativeContainerDir() string {
 // MatchKnownLayout returns the deepest recognized ephemeral worktree layout
 // matching rawPath, using canonical slash normalization.
 func MatchKnownLayout(rawPath string) PathLayoutMatch {
+	return matchKnownLayout(rawPath, true)
+}
+
+// MatchToolLayout returns the deepest tool-specific ephemeral worktree layout
+// matching rawPath, excluding generic hosting-style paths such as
+// worktrees/github.com/<owner>/<repo>/<leaf>.
+func MatchToolLayout(rawPath string) PathLayoutMatch {
+	return matchKnownLayout(rawPath, false)
+}
+
+func matchKnownLayout(rawPath string, includeGenericHost bool) PathLayoutMatch {
 	p := NormalizePath(rawPath)
 	if p == "" {
 		return PathLayoutMatch{}
@@ -176,19 +187,21 @@ func MatchKnownLayout(rawPath string) PathLayoutMatch {
 		})
 	}
 
-	for _, relMarker := range []string{
-		"worktrees/github/github.com",
-		"worktrees/github.com",
-	} {
-		marker := "/" + relMarker + "/"
-		for before, after := range slashMarkerSplits(p, marker) {
-			seg := strings.Split(after, "/")
-			if len(seg) >= 3 && validSeg(seg[0]) && validSeg(seg[1]) && validSeg(seg[2]) {
-				consider(PathLayoutMatch{
-					Kind: PathLayoutOpaque,
-					Root: before + marker + seg[0] + "/" + seg[1] + "/" + seg[2],
-					Leaf: seg[2],
-				})
+	if includeGenericHost {
+		for _, relMarker := range []string{
+			"worktrees/github/github.com",
+			"worktrees/github.com",
+		} {
+			marker := "/" + relMarker + "/"
+			for before, after := range slashMarkerSplits(p, marker) {
+				seg := strings.Split(after, "/")
+				if len(seg) >= 3 && validSeg(seg[0]) && validSeg(seg[1]) && validSeg(seg[2]) {
+					consider(PathLayoutMatch{
+						Kind: PathLayoutOpaque,
+						Root: before + marker + seg[0] + "/" + seg[1] + "/" + seg[2],
+						Leaf: seg[2],
+					})
+				}
 			}
 		}
 	}

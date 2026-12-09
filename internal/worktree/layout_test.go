@@ -137,6 +137,17 @@ func TestMatchKnownLayout(t *testing.T) {
 	}
 }
 
+func TestMatchToolLayoutExcludesGenericHostingPaths(t *testing.T) {
+	assert.Equal(t, PathLayoutMatch{}, MatchToolLayout("/work/worktrees/github.com/acme/app/branch-1/pkg"))
+	assert.Equal(t, PathLayoutMatch{
+		Kind:      PathLayoutNested,
+		Root:      "/work/app/.claude/worktrees/wt-1",
+		RepoRoot:  "/work/app",
+		MarkerDir: ".claude/worktrees",
+		Leaf:      "wt-1",
+	}, MatchToolLayout("/work/app/.claude/worktrees/wt-1/worktrees/github.com/acme/sample/fixture"))
+}
+
 func TestPathWithinRoot(t *testing.T) {
 	assert.True(t, PathWithinRoot("/work/app", "/work/app"))
 	assert.True(t, PathWithinRoot("/work/app/sub/dir", "/work/app"))

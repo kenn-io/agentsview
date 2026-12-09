@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -2171,4 +2172,104 @@ func TestWriteSessionBatchPromotesCarriedStaleTouchesToLiveRemote(t *testing.T) 
 		require.Len(t, stored, 1, "session %s", id)
 		assert.Equal(t, "example.com/org/wt-new", stored[0].Identity.NormalizedRemote, "session %s", id)
 	}
+}
+
+func TestCopySessionMetadataFromPreservesRecoveredRemoteOverUnknown(t *testing.T) {
+	ctx := t.Context()
+	now := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
+
+	oldPath := filepath.Join(t.TempDir(), "old.db")
+	oldDB, err := Open(ctx, oldPath)
+	require.NoError(t, err)
+	require.NoError(t, oldDB.SetSyncState(ctx, "data_version", strconv.Itoa(projectIdentitySourceSnapshotDataVersion)))
+
+	insertSession(t, oldDB, "wt-recovered", "app", func(s *Session) {
+		s.Machine = "local"
+		s.Cwd = "/work/app/.claude/worktrees/gone"
+		s.StartedAt = Ptr("2026-07-28T10:00:00Z")
+		s.EndedAt = Ptr("2026-07-28T10:01:00Z")
+	})
+	require.NoError(t, oldDB.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{
+		SessionID:        "wt-recovered",
+		Project:          "app",
+		Machine:          "local",
+		RootPath:         "/work/app/.claude/worktrees/gone",
+		RemoteResolution: export.ProjectResolutionUnknown,
+		ObservedAt:       now,
+	}))
+	insertSession(t, oldDB, "hist-resolved", "legacy", func(s *Session) {
+		s.Machine = "local"
+		s.Cwd = "/work/legacy-gone"
+		s.StartedAt = Ptr("2026-07-28T10:02:00Z")
+		s.EndedAt = Ptr("2026-07-28T10:03:00Z")
+	})
+	require.NoError(t, oldDB.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{
+		SessionID:            "hist-resolved",
+		Project:              "legacy",
+		Machine:              "local",
+		RootPath:             "/work/legacy-gone",
+		RepositoryPath:       "/work/legacy-gone",
+		WorktreeRelationship: export.WorktreeMain,
+		GitRemote:            "https://example.com/acme/legacy.git",
+		GitRemoteName:        "origin",
+		RemoteResolution:     export.ProjectResolutionResolved,
+		ObservedAt:           now,
+	}))
+	require.NoError(t, oldDB.Close())
+
+	newDB := testSessionExportDB(t)
+	insertSession(t, newDB, "wt-recovered", "app", func(s *Session) {
+		s.Machine = "local"
+		s.Cwd = "/work/app/.claude/worktrees/gone"
+		s.StartedAt = Ptr("2026-07-28T10:00:00Z")
+		s.EndedAt = Ptr("2026-07-28T10:01:00Z")
+	})
+	seedMessage(t, newDB, "wt-recovered", 0, "user", "2026-07-28T10:00:00Z", "")
+	require.NoError(t, newDB.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{
+		SessionID:            "wt-recovered",
+		Project:              "app",
+		Machine:              "local",
+		RootPath:             "/work/app/.claude/worktrees/gone",
+		RepositoryPath:       "/work/app",
+		WorktreeRelationship: export.WorktreeLinked,
+		GitRemote:            "https://example.com/acme/app.git",
+		GitRemoteName:        "origin",
+		RemoteResolution:     export.ProjectResolutionResolved,
+		ObservedAt:           now.Add(time.Minute),
+	}))
+	insertSession(t, newDB, "hist-resolved", "legacy", func(s *Session) {
+		s.Machine = "local"
+		s.Cwd = "/work/legacy-gone"
+		s.StartedAt = Ptr("2026-07-28T10:02:00Z")
+		s.EndedAt = Ptr("2026-07-28T10:03:00Z")
+	})
+	seedMessage(t, newDB, "hist-resolved", 0, "user", "2026-07-28T10:02:00Z", "")
+	require.NoError(t, newDB.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{
+		SessionID:        "hist-resolved",
+		Project:          "legacy",
+		Machine:          "local",
+		RootPath:         "/work/legacy-gone",
+		RemoteResolution: export.ProjectResolutionUnknown,
+		ObservedAt:       now.Add(time.Minute),
+	}))
+
+	require.NoError(t, newDB.CopySessionMetadataFrom(ctx, oldPath))
+
+	snaps, err := newDB.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"wt-recovered", "hist-resolved"})
+	require.NoError(t, err)
+	assert.Equal(t, export.ProjectResolutionResolved, snaps["wt-recovered"].RemoteResolution)
+	assert.Equal(t, "example.com/acme/app", snaps["wt-recovered"].NormalizedRemote)
+	assert.Equal(t, export.ProjectResolutionResolved, snaps["hist-resolved"].RemoteResolution)
+	assert.Equal(t, "example.com/acme/legacy", snaps["hist-resolved"].NormalizedRemote)
+
+	exported, err := newDB.ExportSessionSummaries(ctx, SessionExportOptions{Limit: 10})
+	require.NoError(t, err)
+	byID := make(map[string]SessionSummaryRow, len(exported.Rows))
+	for _, row := range exported.Rows {
+		byID[row.ID] = row
+	}
+	require.NotNil(t, byID["wt-recovered"].ProjectReference.Identity)
+	assert.Equal(t, "example.com/acme/app", byID["wt-recovered"].ProjectReference.Identity.NormalizedRemote)
+	require.NotNil(t, byID["hist-resolved"].ProjectReference.Identity)
+	assert.Equal(t, "example.com/acme/legacy", byID["hist-resolved"].ProjectReference.Identity.NormalizedRemote)
 }

@@ -37,6 +37,7 @@ type projectIdentityWrittenEntry struct {
 	rootPath       string
 	repositoryPath string
 	gitRemote      string
+	observedAt     time.Time
 }
 
 type localGitIdentity struct {
@@ -301,7 +302,7 @@ func (e *Engine) writeProjectIdentityObservationWithSnapshotProject(
 		e.projectIdentityWritten = make(map[string]projectIdentityWrittenEntry)
 	}
 	prev, hadPrev := e.projectIdentityWritten[sessionKey]
-	if hadPrev && prev.fingerprint == fingerprint {
+	if hadPrev && prev.fingerprint == fingerprint && !obs.ObservedAt.After(prev.observedAt) {
 		e.projectIdentityMu.Unlock()
 		return nil
 	}
@@ -324,6 +325,7 @@ func (e *Engine) writeProjectIdentityObservationWithSnapshotProject(
 		rootPath:       obs.RootPath,
 		repositoryPath: obs.RepositoryPath,
 		gitRemote:      obs.GitRemote,
+		observedAt:     obs.ObservedAt,
 	}
 	e.recordCheckoutRemoteLocked(sessionKey, obs)
 	e.projectIdentityMu.Unlock()
@@ -385,38 +387,37 @@ func discoverLocalGitIdentityWithBoundary(
 		if !errors.Is(err, os.ErrNotExist) {
 			return localGitIdentity{}
 		}
-		if bound := selectWorktreeDiscoveryBoundary(cleaned, customBoundary); bound.path != "" {
+		if bound := selectWorktreeDiscoveryBoundary(cleaned, customBoundary, true); bound.path != "" {
 			if surviving, ok := survivingAncestorWithinBoundary(cleaned, bound.path, mayProbe); ok {
-				if id := discoverGitIdentityWithinBoundary(surviving, bound.path, mayProbe); id.rootPath != "" {
-					return id
-				}
-				return localGitIdentity{}
+				return discoverGitIdentityWithinBoundary(surviving, bound.path, mayProbe)
 			}
-			if bound.isKnown {
-				return discoverDeletedWorktreeGitIdentity(bound.match, mayProbe)
-			}
-			return localGitIdentity{}
+			return discoverDeletedWorktreeGitIdentity(bound.match, mayProbe)
 		}
 		if surviving, ok := survivingAncestorPath(cleaned, mayProbe); ok {
 			return discoverGitIdentityWithinBoundary(surviving, "", mayProbe)
 		}
 		return localGitIdentity{}
 	}
-	bound := selectWorktreeDiscoveryBoundary(cleaned, customBoundary)
+	bound := selectWorktreeDiscoveryBoundary(cleaned, customBoundary, false)
 	return discoverGitIdentityWithinBoundary(resolved, bound.path, mayProbe)
 }
 
 type worktreeDiscoveryBoundary struct {
-	path    string
-	isKnown bool
-	match   worktree.PathLayoutMatch
+	path  string
+	match worktree.PathLayoutMatch
 }
 
 func selectWorktreeDiscoveryBoundary(
 	cleaned string,
 	customBoundary func(string) string,
+	missing bool,
 ) worktreeDiscoveryBoundary {
-	match := worktree.MatchKnownLayout(cleaned)
+	var match worktree.PathLayoutMatch
+	if missing {
+		match = worktree.MatchKnownLayout(cleaned)
+	} else {
+		match = worktree.MatchToolLayout(cleaned)
+	}
 	known := match.NativeRoot()
 	var custom string
 	if customBoundary != nil {
@@ -428,7 +429,7 @@ func selectWorktreeDiscoveryBoundary(
 	if known == "" {
 		return worktreeDiscoveryBoundary{}
 	}
-	return worktreeDiscoveryBoundary{path: known, isKnown: true, match: match}
+	return worktreeDiscoveryBoundary{path: known, match: match}
 }
 
 func resolveBoundaryPath(boundary string, mayProbe func(string) bool) string {

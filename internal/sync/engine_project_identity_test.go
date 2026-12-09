@@ -215,6 +215,99 @@ func TestDiscoverDeletedWorktreeIdentity(t *testing.T) {
 		assert.Equal(t, export.WorktreeMain, id.worktreeKind)
 		assert.Equal(t, "https://example.com/acme/app.git", id.remotes["origin"])
 	})
+
+	t.Run("existing generic github.com worktree path uses enclosing git repo", func(t *testing.T) {
+		base := t.TempDir()
+		repo := filepath.Join(base, "myrepo")
+		require.NoError(t, os.MkdirAll(filepath.Join(repo, ".git"), 0o755))
+		require.NoError(t, os.WriteFile(
+			filepath.Join(repo, ".git", "config"),
+			[]byte("[remote \"origin\"]\n\turl = https://example.com/acme/myrepo.git\n"),
+			0o644,
+		))
+		resolvedRepo, err := filepath.EvalSymlinks(repo)
+		require.NoError(t, err)
+
+		fixtureDir := filepath.Join(repo, "worktrees", "github.com", "acme", "sample", "fixture")
+		require.NoError(t, os.MkdirAll(fixtureDir, 0o755))
+
+		id := discoverLocalGitIdentity(fixtureDir, allowAll)
+		assert.Equal(t, resolvedRepo, id.rootPath)
+		assert.Equal(t, export.WorktreeMain, id.worktreeKind)
+		assert.Equal(t, "https://example.com/acme/myrepo.git", id.remotes["origin"])
+
+		// A missing directory under the same generic hosting path still stops at the boundary.
+		gone := filepath.Join(repo, "worktrees", "github.com", "acme", "sample", "gone", "pkg")
+		missingID := discoverLocalGitIdentity(gone, allowAll)
+		assert.Empty(t, missingID.rootPath)
+	})
+}
+
+func TestWriteProjectIdentityObservationAdvancesTimestampOnSameRemote(t *testing.T) {
+	ctx := t.Context()
+	database := openTestDB(t)
+	engine := NewEngine(ctx, database, EngineConfig{Machine: "local"})
+	t.Cleanup(engine.Close)
+
+	repo := filepath.Join(t.TempDir(), "repo")
+	subDir := filepath.Join(repo, "sub")
+	require.NoError(t, os.MkdirAll(filepath.Join(repo, ".git"), 0o755))
+	require.NoError(t, os.MkdirAll(subDir, 0o755))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(repo, ".git", "config"),
+		[]byte("[remote \"origin\"]\nurl = https://example.com/org/repo-a.git\n"),
+		0o644,
+	))
+	resolvedRepo, err := filepath.EvalSymlinks(repo)
+	require.NoError(t, err)
+
+	sessA := db.Session{ID: "sess-a", Project: "repo", Machine: "local", Agent: "claude", Cwd: repo}
+	sessB := db.Session{ID: "sess-b", Project: "repo", Machine: "local", Agent: "claude", Cwd: subDir}
+	require.NoError(t, database.UpsertSession(ctx, sessA))
+	require.NoError(t, database.UpsertSession(ctx, sessB))
+
+	t1 := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
+	t2 := t1.Add(10 * time.Second)
+	t3 := t1.Add(20 * time.Second)
+	future := time.Now().Add(time.Hour)
+
+	// Write remote A at T1.
+	engine.projectIdentityMu.Lock()
+	engine.projectIdentityCache = map[string]projectIdentityCacheEntry{
+		"local\x00" + repo: {
+			rootPath: resolvedRepo, repositoryPath: resolvedRepo,
+			worktreeRootPath: resolvedRepo, worktreeName: filepath.Base(resolvedRepo),
+			worktreeKind: export.WorktreeMain, gitRemoteName: "origin",
+			gitRemote: "https://example.com/org/repo-a.git", remoteResolution: export.ProjectResolutionResolved,
+			remoteCandidates: 1, discoveredAt: t1, expiresAt: future,
+		},
+		// Staggered subdir cache observed a transient remote B at T2.
+		"local\x00" + subDir: {
+			rootPath: resolvedRepo, repositoryPath: resolvedRepo,
+			worktreeRootPath: resolvedRepo, worktreeName: filepath.Base(resolvedRepo),
+			worktreeKind: export.WorktreeMain, gitRemoteName: "origin",
+			gitRemote: "https://example.com/org/repo-b.git", remoteResolution: export.ProjectResolutionResolved,
+			remoteCandidates: 1, discoveredAt: t2, expiresAt: future,
+		},
+	}
+	engine.projectIdentityMu.Unlock()
+	require.NoError(t, engine.writeProjectIdentityObservation(ctx, sessA))
+
+	// Rediscover remote A at T3; this must advance stored observed_at past T2.
+	engine.projectIdentityMu.Lock()
+	entry := engine.projectIdentityCache["local\x00"+repo]
+	entry.discoveredAt = t3
+	engine.projectIdentityCache["local\x00"+repo] = entry
+	engine.projectIdentityMu.Unlock()
+	require.NoError(t, engine.writeProjectIdentityObservation(ctx, sessA))
+
+	// Writing the stale T2 cached B from subDir must be rejected against T3.
+	require.NoError(t, engine.writeProjectIdentityObservation(ctx, sessB))
+
+	snaps, err := database.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"sess-a", "sess-b"})
+	require.NoError(t, err)
+	assert.Equal(t, "example.com/org/repo-a", snaps["sess-a"].NormalizedRemote)
+	assert.Equal(t, "example.com/org/repo-a", snaps["sess-b"].NormalizedRemote)
 }
 
 func TestProjectIdentityCacheInvalidatesOnWorktreeMappingChange(t *testing.T) {
