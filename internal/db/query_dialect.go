@@ -869,56 +869,17 @@ func sessionModelPredicate(
 		msgModel := b.Add(f.Model)
 		useScope := scope()
 		return "(" + id + " IN (SELECT session_id FROM messages m WHERE " + msgScope +
-			"model = " + msgModel + " AND " + messageModelEvidence + modelUseWindow(f, b, "m.timestamp") +
+			"model = " + msgModel + " AND " + messageModelEvidence +
 			") OR " + id + " IN (SELECT session_id FROM usage_events ue WHERE " + useScope +
-			"model = " + b.Add(f.Model) + " AND " + usageModelEvidence + modelUseWindow(f, b, "ue.occurred_at") + "))"
+			"model = " + b.Add(f.Model) + " AND " + usageModelEvidence + "))"
 	}
 	// The derived tables expose only sid, so an unqualified id resolves to
 	// the outer session row instead of messages.id or usage_events.id.
 	model := b.Add(f.Model)
 	return "(EXISTS (SELECT 1 FROM (SELECT session_id AS sid FROM messages m WHERE model = " +
-		model + " AND " + messageModelEvidence + modelUseWindow(f, b, "m.timestamp") + ") m WHERE m.sid = " + id + ")" +
+		model + " AND " + messageModelEvidence + ") m WHERE m.sid = " + id + ")" +
 		" OR EXISTS (SELECT 1 FROM (SELECT session_id AS sid FROM usage_events ue WHERE model = " +
-		b.Add(f.Model) + " AND " + usageModelEvidence + modelUseWindow(f, b, "ue.occurred_at") + ") u WHERE u.sid = " + id + "))"
-}
-
-// modelUseWindow bounds a model's use to the requested date range, so a
-// session active in the range does not match a model it used only outside it.
-// Evidence with no timestamp takes its session's started_at, as usage rows do.
-func modelUseWindow(f SessionFilter, b *QueryBuilder, col string) string {
-	ts := func(c string) string {
-		if b.dialect.name == "sqlite" {
-			return "julianday(" + c + ")"
-		}
-		return c
-	}
-	within := func(c string) string {
-		var bounds []string
-		add := func(op, bound string) {
-			bounds = append(bounds, ts(c)+" "+op+" "+b.dialect.dateParam(b.Add(bound)))
-		}
-		if f.Date != "" {
-			add(">=", sessionDateBoundary(f.Date, f.Timezone, false))
-			add("<", sessionDateBoundary(f.Date, f.Timezone, true))
-		}
-		if f.DateFrom != "" {
-			add(">=", sessionDateBoundary(f.DateFrom, f.Timezone, false))
-		}
-		if f.DateTo != "" {
-			add("<", sessionDateBoundary(f.DateTo, f.Timezone, true))
-		}
-		if f.ActiveSince != "" {
-			add(">=", f.ActiveSince)
-		}
-		return strings.Join(bounds, " AND ")
-	}
-	timed := within(col)
-	if timed == "" {
-		return ""
-	}
-	sid := strings.Split(col, ".")[0] + ".session_id"
-	return " AND ((" + timed + ") OR (" + ts(col) + " IS NULL AND " + sid +
-		" IN (SELECT id FROM sessions WHERE " + within("started_at") + ")))"
+		b.Add(f.Model) + " AND " + usageModelEvidence + ") u WHERE u.sid = " + id + "))"
 }
 
 // SessionTreeMemberPredicate is the visibility every descendant in a session
