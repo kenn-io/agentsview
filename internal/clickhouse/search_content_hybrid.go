@@ -12,14 +12,15 @@ import (
 // ordinal span and subordinate flag, plus the vector leg's approximate
 // snippet or the keyword leg's dialogue and snippet window.
 type hybridDisplay struct {
-	sessionID    string
-	ordinal      int
-	ordinalStart int
-	ordinalEnd   int
-	subordinate  bool
-	snippet      string
-	content      string
-	matchedWords int
+	sessionID          string
+	ordinal            int
+	ordinalStart       int
+	ordinalEnd         int
+	subordinate        bool
+	snippet            string
+	content            string
+	transcriptRevision string
+	matchedWords       int
 }
 
 // hybridLeg is one rank-ordered fusion leg: entries for db.RRFMerge plus
@@ -144,7 +145,7 @@ func (s *Store) fetchHybridKeywordBatch(
 	args = append(args, scopeArgs...)
 	args = append(args, k, offset)
 	query := `
-		SELECT m.session_id, m.ordinal, COALESCE(m.dialogue_text, m.content), 0
+		SELECT m.session_id, m.ordinal, COALESCE(m.dialogue_text, m.content), 0, s.transcript_revision
 		FROM messages m
 		JOIN sessions s ON s.id = m.session_id
 		WHERE ` + contentPred + `
@@ -160,7 +161,7 @@ func (s *Store) fetchHybridKeywordBatch(
 		filter := db.NewQueryBuilder(db.ClickHouseQueryDialect(), 0)
 		count := db.NewQueryBuilder(db.ClickHouseQueryDialect(), 0)
 		query = `WITH candidates AS MATERIALIZED (
-			SELECT m.session_id, m.ordinal, ` + column + ` AS body,
+			SELECT m.session_id, m.ordinal, ` + column + ` AS body, s.transcript_revision,
 				COALESCE(s.ended_at, s.started_at, s.created_at) AS activity
 			FROM messages m
 			JOIN sessions s ON s.id = m.session_id
@@ -171,7 +172,7 @@ func (s *Store) fetchHybridKeywordBatch(
 		), ranked AS MATERIALIZED (
 			SELECT candidates.*, ` + db.WordCountSQL(count, "body", words) + ` AS n FROM candidates
 		)
-		SELECT session_id, ordinal, body, n FROM ranked WHERE n >= 1
+		SELECT session_id, ordinal, body, n, transcript_revision FROM ranked WHERE n >= 1
 		ORDER BY n DESC, activity DESC NULLS LAST, session_id ASC, ordinal ASC
 		LIMIT ? OFFSET ?` + systemPrefixSettings + ", enable_materialized_cte = 1"
 		args = append(append(append(filter.Args(), scopeArgs...), count.Args()...), k, offset)
@@ -186,7 +187,7 @@ func (s *Store) fetchHybridKeywordBatch(
 		var hit hybridDisplay
 		var ordinal int64
 		var content string
-		if err := rows.Scan(&hit.sessionID, &ordinal, &content, &hit.matchedWords); err != nil {
+		if err := rows.Scan(&hit.sessionID, &ordinal, &content, &hit.matchedWords, &hit.transcriptRevision); err != nil {
 			return nil, fmt.Errorf("scanning clickhouse hybrid keyword hit: %w", err)
 		}
 		hit.ordinal = int(ordinal)
@@ -323,8 +324,10 @@ func (s *Store) enrichHybridMatches(
 			continue
 		}
 		content := info.content
+		var revision string
 		if _, keyword := kwDisplay[m.Unit.Key]; keyword {
 			content = d.content
+			revision = d.transcriptRevision
 			start, end := db.FTSSnippetRange(f.Pattern, content)
 			if ranked {
 				start, end = db.WordSnippetRange(content, f.Pattern, words)
@@ -335,24 +338,25 @@ func (s *Store) enrichHybridMatches(
 		snippet := f.SemanticSnippet(content, d.snippet)
 		score := m.Score
 		out = append(out, db.ContentMatch{
-			SessionID:       d.sessionID,
-			Project:         info.project,
-			Agent:           info.agent,
-			Machine:         info.machine,
-			DisplayName:     info.displayName,
-			Location:        "message",
-			Role:            info.role,
-			Ordinal:         d.ordinal,
-			OrdinalRange:    [2]int{d.ordinalStart, d.ordinalEnd},
-			Subordinate:     d.subordinate,
-			Relationship:    info.relationshipType,
-			ParentSessionID: info.parentSessionID,
-			Sidechain:       info.isSidechain,
-			System:          info.isSystem,
-			Timestamp:       info.timestamp,
-			Snippet:         snippet,
-			Score:           &score,
-			MatchedWords:    d.matchedWords,
+			TranscriptRevision: revision,
+			SessionID:          d.sessionID,
+			Project:            info.project,
+			Agent:              info.agent,
+			Machine:            info.machine,
+			DisplayName:        info.displayName,
+			Location:           "message",
+			Role:               info.role,
+			Ordinal:            d.ordinal,
+			OrdinalRange:       [2]int{d.ordinalStart, d.ordinalEnd},
+			Subordinate:        d.subordinate,
+			Relationship:       info.relationshipType,
+			ParentSessionID:    info.parentSessionID,
+			Sidechain:          info.isSidechain,
+			System:             info.isSystem,
+			Timestamp:          info.timestamp,
+			Snippet:            snippet,
+			Score:              &score,
+			MatchedWords:       d.matchedWords,
 		})
 	}
 	return db.ContentSearchPage{Matches: out}, nil

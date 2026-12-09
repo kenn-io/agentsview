@@ -844,6 +844,7 @@ func TestSearchContentHybridWordPreviews(t *testing.T) {
 	}{
 		{"organization absentword", "organizing schedules"},
 		{`absentword "quoted phrase"`, "earliermarker quoted"},
+		{`"quoted phrase" OR missing`, "quoted phrase"},
 	} {
 		t.Run(tc.pattern, func(t *testing.T) {
 			page, err := d.SearchContent(t.Context(), ContentSearchFilter{Mode: "hybrid", Pattern: tc.pattern})
@@ -1004,4 +1005,54 @@ func TestSearchContentHybridExpiredSharedBudgetWithEmptyLegs(t *testing.T) {
 	SetContentScanDeadline(ctx, time.Now().Add(-time.Second))
 	_, err := d.SearchContent(ctx, ContentSearchFilter{Mode: "hybrid", Pattern: "needle", Scope: "top"})
 	require.ErrorIs(t, err, context.DeadlineExceeded)
+}
+
+type rewritingHybridSearcher struct {
+	resolved chan struct{}
+	rewrite  func(context.Context) error
+}
+
+func (s *rewritingHybridSearcher) PrepareSemanticSearch(context.Context, string) (VectorSearchPage, int, error) {
+	return func(ctx context.Context, _ int) ([]VectorHit, bool, error) {
+		select {
+		case <-s.resolved:
+		case <-ctx.Done():
+			return nil, false, ctx.Err()
+		}
+		return nil, true, s.rewrite(ctx)
+	}, 0, nil
+}
+
+func (s *rewritingHybridSearcher) ResolveMessageUnits(_ context.Context, refs []MessageRef) ([]UnitRef, error) {
+	close(s.resolved)
+	return make([]UnitRef, len(refs)), nil
+}
+
+func TestSearchContentHybridKeepsMatchedRevision(t *testing.T) {
+	for _, pattern := range []string{"needle target", `"needle target"`} {
+		t.Run(pattern, func(t *testing.T) {
+			d := testDB(t)
+			requireFTS(t, d)
+			body := strings.Repeat("padding ", 80) + "needle target" + strings.Repeat(" padding", 80)
+			seedSearchSession(t, d, "s1", "project", [][2]string{{"user", body}})
+			var revision string
+			require.NoError(t, d.getReader().QueryRowContext(t.Context(), `SELECT transcript_revision FROM sessions WHERE id = 's1'`).Scan(&revision))
+			d.SetVectorSearcher(&rewritingHybridSearcher{resolved: make(chan struct{}), rewrite: func(ctx context.Context) error {
+				return d.ReplaceSessionMessages(ctx, "s1", []Message{{SessionID: "s1", Ordinal: 0, Role: "user", Content: "replacement unrelated"}})
+			}})
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			page, err := d.SearchContent(ctx, ContentSearchFilter{Mode: "hybrid", Pattern: pattern})
+			require.NoError(t, err)
+			require.Len(t, page.Matches, 1)
+			assert.Contains(t, page.Matches[0].Snippet, "needle target")
+			assert.Equal(t, revision, page.Matches[0].TranscriptRevision)
+			var currentRevision string
+			require.NoError(t, d.getReader().QueryRowContext(t.Context(), `SELECT transcript_revision FROM sessions WHERE id = 's1'`).Scan(&currentRevision))
+			assert.NotEqual(t, revision, currentRevision)
+			if pattern == "needle target" {
+				assert.Equal(t, 2, page.Matches[0].MatchedWords)
+			}
+		})
+	}
 }

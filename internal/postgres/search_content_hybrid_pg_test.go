@@ -4,6 +4,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -337,4 +338,61 @@ func TestPGHybridLongKeywordPreview(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, page.Matches, 1)
 	assert.Equal(t, body[len(prefix)-120:len(prefix)+len("needle")+120], page.Matches[0].Snippet)
+}
+
+func TestPGHybridKeepsMatchedRevision(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	store := wireHybrid(t, &hybridFakeSearcher{})
+	insertCSSession(t, store, "rewrite", "proj", "claude", hybridStart, hybridEnd)
+	body := strings.Repeat("padding ", 80) + "needle target" + strings.Repeat(" padding", 80)
+	insertCSUnitMessage(t, store, "rewrite", 0, "user", body, false, false)
+	_, err := store.DB().ExecContext(ctx, `UPDATE sessions SET transcript_revision = 'before' WHERE id = 'rewrite'`)
+	require.NoError(t, err)
+	f := db.ContentSearchFilter{Pattern: "needle target", Mode: "hybrid", Limit: 10}
+	kf := f
+	kf.Mode = "fts"
+	_, words, ranked := db.RouteContentWords(kf)
+	leg, err := store.hybridKeywordLegPG(ctx, f, nil, words, ranked, 10)
+	require.NoError(t, err)
+	require.Len(t, leg.ranked, 1)
+	_, err = store.DB().ExecContext(ctx, `UPDATE messages SET content = 'replacement unrelated', dialogue_text = NULL WHERE session_id = 'rewrite'`)
+	require.NoError(t, err)
+	_, err = store.DB().ExecContext(ctx, `UPDATE sessions SET transcript_revision = 'after' WHERE id = 'rewrite'`)
+	require.NoError(t, err)
+	page, err := store.enrichHybridMatchesPG(ctx, f, words, db.RRFMerge([][]db.RankedUnit{leg.ranked}, 10), nil, leg.display)
+	require.NoError(t, err)
+	require.Len(t, page.Matches, 1)
+	assert.Contains(t, page.Matches[0].Snippet, "needle target")
+	assert.Equal(t, "before", page.Matches[0].TranscriptRevision)
+	assert.Equal(t, 2, page.Matches[0].MatchedWords)
+}
+
+type failingHybridSearcher struct{ err error }
+
+func (s failingHybridSearcher) PrepareSemanticSearch(context.Context, string) (db.VectorSearchPage, int, error) {
+	return nil, 0, s.err
+}
+
+func (s failingHybridSearcher) ResolveMessageUnits(_ context.Context, refs []db.MessageRef) ([]db.UnitRef, error) {
+	return make([]db.UnitRef, len(refs)), nil
+}
+
+func TestPGHybridSharedTransactionSkipsKeywordOnMeaningError(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	store := setupContentSearch(t)
+	vectorErr := errors.New("meaning search failed")
+	store.SetVectorSearcher(failingHybridSearcher{err: vectorErr})
+	tx, err := store.DB().BeginTx(ctx, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = tx.Rollback() })
+	_, err = tx.ExecContext(ctx, `ALTER TABLE messages RENAME TO hidden_messages`)
+	require.NoError(t, err)
+	view := store.readView(tx)
+	_, err = view.searchContentHybridPG(ctx, db.ContentSearchFilter{Pattern: "needle", Mode: "hybrid", Limit: 10})
+	assert.ErrorIs(t, err, vectorErr)
+	var one int
+	require.NoError(t, tx.QueryRowContext(ctx, `SELECT 1`).Scan(&one))
+	assert.Equal(t, 1, one)
 }

@@ -164,6 +164,7 @@ type VectorCandidates struct {
 // span overlapping the window masked (including secrets that extend past the
 // window). The CLI sanitizes it for terminal display.
 type ContentMatch struct {
+	wordBody string
 	// WebURL is a client-derived browser link, never persisted.
 	WebURL         string   `json:"web_url,omitempty"`
 	SessionID      string   `json:"session_id"`
@@ -1985,13 +1986,15 @@ func ApplySubordinatePenalty(hits []VectorHit) []VectorHit {
 // leg's raw (unredacted) approximate snippet text used only to center the
 // redacted window.
 type hybridDisplay struct {
-	sessionID    string
-	ordinal      int
-	ordinalStart int
-	ordinalEnd   int
-	subordinate  bool
-	snippet      string
-	matchedWords int
+	sessionID          string
+	ordinal            int
+	ordinalStart       int
+	ordinalEnd         int
+	subordinate        bool
+	snippet            string
+	matchedWords       int
+	body               string
+	transcriptRevision string
 }
 
 // hybridLeg is one rank-ordered fusion leg: entries for RRFMerge plus each
@@ -2235,7 +2238,7 @@ func (db *DB) hybridWordHits(
 	}
 	hits := make([]hybridDisplay, len(matches))
 	for i, m := range matches {
-		hits[i] = hybridDisplay{sessionID: m.SessionID, ordinal: m.Ordinal, snippet: m.Snippet, matchedWords: m.MatchedWords}
+		hits[i] = hybridDisplay{sessionID: m.SessionID, ordinal: m.Ordinal, body: m.wordBody, transcriptRevision: m.TranscriptRevision, matchedWords: m.MatchedWords}
 	}
 	return hits, nil
 }
@@ -2253,9 +2256,9 @@ func (db *DB) fetchHybridFTSBatch(
 	}
 	scope, scopeArgs := semanticSessionScopeSubquery(f)
 	query := fmt.Sprintf(`
-		SELECT m.session_id, m.ordinal,
-		       snippet(messages_fts, 0, '', '', '...', 32) AS snip
+		SELECT m.session_id, m.ordinal, COALESCE(m.dialogue_text, m.content), s.transcript_revision
 		FROM messages_fts f JOIN messages m ON m.id = f.rowid
+		JOIN sessions s ON s.id = m.session_id
 		WHERE f.content MATCH ? AND m.role IN ('user','assistant')
 		  AND m.is_system = 0 AND %s
 		  AND m.%s
@@ -2276,7 +2279,7 @@ func (db *DB) fetchHybridFTSBatch(
 	var hits []hybridDisplay
 	for rows.Next() {
 		var hit hybridDisplay
-		if err := rows.Scan(&hit.sessionID, &hit.ordinal, &hit.snippet); err != nil {
+		if err := rows.Scan(&hit.sessionID, &hit.ordinal, &hit.body, &hit.transcriptRevision); err != nil {
 			return nil, fmt.Errorf("scan hybrid fts hit: %w", err)
 		}
 		hits = append(hits, hit)
@@ -2394,30 +2397,36 @@ func (db *DB) enrichHybridMatches(
 			continue
 		}
 		content := info.content
+		revision := info.transcriptRevision
 		if _, fromFTS := ftsDisplay[m.Unit.Key]; fromFTS {
-			content = info.dialogueContent
+			content = d.body
+			revision = d.transcriptRevision
 			if d.matchedWords > 0 {
 				var snippetErr error
 				d.snippet = wordPreview(previewFilter, targets, content, func() string {
-					rows, err := db.getReader().Query(ctx, wordSnippetSQL+`(SELECT id FROM messages WHERE session_id = ? AND ordinal = ?)`+wordSnippetMatchSQL, d.sessionID, d.ordinal, q.snippetTerm())
-					if err != nil {
-						snippetErr = err
-						return ""
-					}
 					var fragment string
-					if rows.Next() {
-						snippetErr = rows.Scan(&fragment)
-					}
-					if snippetErr == nil {
-						snippetErr = rows.Err()
-					}
-					if err := rows.Close(); snippetErr == nil {
+					err := db.getReader().QueryRowContext(ctx, wordSnippetSQL+`(SELECT id FROM messages WHERE session_id = ? AND ordinal = ? AND COALESCE(dialogue_text, content) = ?)`+wordSnippetMatchSQL, d.sessionID, d.ordinal, d.body, q.snippetTerm()).Scan(&fragment)
+					if err != nil && !errors.Is(err, sql.ErrNoRows) {
 						snippetErr = err
 					}
 					return fragment
 				})
 				if snippetErr != nil {
 					return ContentSearchPage{}, fmt.Errorf("reading word snippet: %w", snippetErr)
+				}
+			} else {
+				ftsQuery, err := db.prepareMessageFTSQuery(ctx, f.Pattern)
+				if err != nil {
+					return ContentSearchPage{}, err
+				}
+				query := strings.ReplaceAll(wordSnippetSQL+`(SELECT id FROM messages WHERE session_id = ? AND ordinal = ? AND COALESCE(dialogue_text, content) = ?)`+wordSnippetMatchSQL, "messages_fts", ftsQuery.table)
+				err = db.getReader().QueryRowContext(ctx, query, d.sessionID, d.ordinal, d.body, ftsQuery.match).Scan(&d.snippet)
+				if errors.Is(err, sql.ErrNoRows) {
+					start, end := FTSSnippetRange(f.Pattern, content)
+					lo, hi := SnippetBounds(content, start, end, ContentSnippetRadius)
+					d.snippet = content[lo:hi]
+				} else if err != nil {
+					return ContentSearchPage{}, fmt.Errorf("reading fts snippet: %w", err)
 				}
 			}
 		}
@@ -2428,7 +2437,7 @@ func (db *DB) enrichHybridMatches(
 			Agent:              info.agent,
 			Machine:            info.machine,
 			DisplayName:        info.displayName,
-			TranscriptRevision: info.transcriptRevision,
+			TranscriptRevision: revision,
 			Location:           "message",
 			Role:               info.role,
 			Ordinal:            d.ordinal,
@@ -2531,8 +2540,7 @@ type semanticHitKey struct {
 }
 
 // semanticHitInfo is the session/message metadata enrichSemanticHits attaches
-// to a surviving hit. content is the message's full, un-truncated content;
-// dialogueContent is its full dialogue projection for FTS-contributed hits.
+// to a surviving hit. content is the message's full, un-truncated content.
 // Snippets use these bodies rather than pre-truncated searcher text, so secret
 // redaction sees the same whole-body context the substring/regex/fts paths
 // give it instead of a fragment that can split a secret at the truncation
@@ -2541,7 +2549,6 @@ type semanticHitKey struct {
 // store lineage per hit); isSidechain is the ANCHOR ordinal's message flag.
 type semanticHitInfo struct {
 	project, agent, role, timestamp, content string
-	dialogueContent                          string
 	machine                                  string
 	displayName                              *string
 	transcriptRevision                       string
@@ -2578,7 +2585,7 @@ func (db *DB) enrichSemanticHits(
 			query := "WITH hits(session_id, ordinal) AS (VALUES " +
 				strings.Join(values, ", ") + ") " +
 				"SELECT m.session_id, s.project, s.agent, s.machine, COALESCE(s.display_name, s.session_name), m.role, m.ordinal, " +
-				"COALESCE(m.timestamp, ''), m.content, COALESCE(m.dialogue_text, m.content), " +
+				"COALESCE(m.timestamp, ''), m.content, " +
 				"s.transcript_revision, " +
 				"s.relationship_type, " +
 				"COALESCE(s.parent_session_id, ''), m.is_sidechain, m.is_system " +
@@ -2595,7 +2602,7 @@ func (db *DB) enrichSemanticHits(
 				var key semanticHitKey
 				var info semanticHitInfo
 				if err := rows.Scan(&key.sessionID, &info.project, &info.agent, &info.machine, &info.displayName,
-					&info.role, &key.ordinal, &info.timestamp, &info.content, &info.dialogueContent,
+					&info.role, &key.ordinal, &info.timestamp, &info.content,
 					&info.transcriptRevision,
 					&info.relationshipType, &info.parentSessionID,
 					&info.isSidechain, &info.isSystem); err != nil {

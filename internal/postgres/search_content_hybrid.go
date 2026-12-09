@@ -14,13 +14,15 @@ import (
 // leg's raw (unredacted) approximate snippet text used only to center the
 // redacted window. It is the PG twin of internal/db's hybridDisplay.
 type pgHybridDisplay struct {
-	sessionID    string
-	ordinal      int
-	ordinalStart int
-	ordinalEnd   int
-	subordinate  bool
-	snippet      string
-	matchedWords int
+	sessionID          string
+	ordinal            int
+	ordinalStart       int
+	ordinalEnd         int
+	subordinate        bool
+	snippet            string
+	matchedWords       int
+	body               string
+	transcriptRevision string
 }
 
 // pgHybridLeg is one rank-ordered fusion leg: entries for db.RRFMerge plus each
@@ -182,8 +184,9 @@ func (s *Store) fetchHybridKeywordBatchPG(
 			pb := &paramBuilder{n: len(scopeArgs), args: append([]any{}, scopeArgs...)}
 			matches := pgWordMatches(kf, words, all, from, pb)
 			query := pgSelectedWordsSQL(scopeWhere, matches, pb, k, offset, all) + `
-				SELECT selected.session_id, selected.ordinal, selected.n
-				FROM selected
+				SELECT selected.session_id, selected.ordinal, selected.n, COALESCE(m.dialogue_text, m.content), s.transcript_revision
+				FROM selected JOIN messages m ON m.session_id = selected.session_id AND m.ordinal = selected.ordinal
+				JOIN sessions s ON s.id = selected.session_id
 				ORDER BY selected.n DESC, selected.sort_ts DESC NULLS LAST, selected.session_id ASC, selected.ordinal ASC`
 			if hits, err = s.scanHybridKeywordPG(ctx, query, pb.args); err != nil || len(hits) == k {
 				break
@@ -199,7 +202,7 @@ func (s *Store) fetchHybridKeywordBatchPG(
 	offsetP := pb.add(offset)
 
 	query := fmt.Sprintf(`
-		SELECT m.session_id, m.ordinal, 0
+		SELECT m.session_id, m.ordinal, 0, COALESCE(m.dialogue_text, m.content), s.transcript_revision
 		FROM messages m
 		JOIN sessions s ON s.id = m.session_id
 		WHERE %s
@@ -226,7 +229,7 @@ func (s *Store) scanHybridKeywordPG(
 	var hits []pgHybridDisplay
 	for rows.Next() {
 		var hit pgHybridDisplay
-		if err := rows.Scan(&hit.sessionID, &hit.ordinal, &hit.matchedWords); err != nil {
+		if err := rows.Scan(&hit.sessionID, &hit.ordinal, &hit.matchedWords, &hit.body, &hit.transcriptRevision); err != nil {
 			return nil, fmt.Errorf("scan hybrid keyword hit: %w", err)
 		}
 		hits = append(hits, hit)
@@ -390,8 +393,10 @@ func (s *Store) enrichHybridMatchesPG(
 			continue
 		}
 		content := info.content
+		revision := info.transcriptRevision
 		if _, keyword := kwDisplay[m.Unit.Key]; keyword {
-			content = info.dialogueContent
+			content = d.body
+			revision = d.transcriptRevision
 			d.snippet = pgKeywordApproxSnippet(content, f.Pattern, words)
 		}
 		score := m.Score
@@ -401,7 +406,7 @@ func (s *Store) enrichHybridMatchesPG(
 			Agent:              info.agent,
 			Machine:            info.machine,
 			DisplayName:        info.displayName,
-			TranscriptRevision: info.transcriptRevision,
+			TranscriptRevision: revision,
 			Location:           "message",
 			Role:               info.role,
 			Ordinal:            d.ordinal,

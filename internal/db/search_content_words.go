@@ -1780,9 +1780,6 @@ func hydrateContentWordPage(
 		return nil, err
 	}
 	bodyColumn := "COALESCE(m.dialogue_text, m.content)"
-	if f.Mode == "hybrid" {
-		bodyColumn = "''"
-	}
 	rows, err := tx.QueryContext(ctx,
 		`SELECT m.id, m.session_id, s.project, s.agent, s.transcript_revision,
 			m.role, m.ordinal, COALESCE(m.timestamp,''), `+bodyColumn+`
@@ -1838,7 +1835,9 @@ func hydrateContentWordPage(
 		}
 		m := fr.match
 		m.MatchedWords = c.n
-		if f.Mode != "hybrid" {
+		if f.Mode == "hybrid" {
+			m.wordBody = fr.body
+		} else {
 			var snippetErr error
 			m.Snippet = wordPreview(f, targets, fr.body, func() string {
 				if ftsSnippetStmt == nil {
