@@ -436,7 +436,7 @@ test.describe("Usage filter chips", () => {
   test("the Agent chip is as wide as its widest item and keeps that width", async ({ page }) => {
     await page.route("**/api/v1/agents*", (route) => route.fulfill({ json: { agents } }));
     await page.goto("/usage");
-    const button = page.locator(".kit-filter-dropdown__btn[aria-label^=\"Agent:\"]");
+    const button = page.locator('.kit-filter-dropdown__btn[aria-label^="Agent:"]');
     await expect(button).toBeVisible();
     const width = () => button.evaluate((el) => el.getBoundingClientRect().width);
 
