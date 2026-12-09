@@ -118,7 +118,9 @@ func (ix *Index) SearchPage(
 
 // PrepareSearch pins the active generation and encodes once for candidate expansion.
 // Its returned page is for one request and must not be called concurrently.
-// keepWindow retains the first candidate window across unrelated index writes.
+// keepWindow retains the candidate window across unrelated index writes. Newly
+// indexed candidates may appear on the next search; a changed or deleted cached
+// candidate triggers a window refresh.
 func (ix *Index) PrepareSearch(
 	ctx context.Context, enc kitvec.EncodeFunc, query string, keepWindow bool,
 ) (func(context.Context, int) ([]Hit, bool, error), error) {
