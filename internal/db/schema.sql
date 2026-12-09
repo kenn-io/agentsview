@@ -1028,6 +1028,7 @@ CREATE TABLE IF NOT EXISTS session_project_identity_snapshots (
     recorded_git_remote TEXT NOT NULL DEFAULT '',
     remote_inherited   INTEGER NOT NULL DEFAULT 0,
     checkout_missing   INTEGER NOT NULL DEFAULT 0,
+    checkout_boundary_path TEXT NOT NULL DEFAULT '',
     repository_path    TEXT NOT NULL DEFAULT '',
     worktree_name      TEXT NOT NULL DEFAULT '',
     worktree_root_path TEXT NOT NULL DEFAULT '',

@@ -228,9 +228,9 @@ type ProjectIdentityObservation struct {
 	// CheckoutPresent reports that permitted local discovery confirmed the
 	// session's working directory exists on disk without a Git repository.
 	CheckoutPresent bool `json:"-"`
-	// CheckoutBoundaryPath holds the matched checkout root directory when
+	// CheckoutBoundaryPath holds the verified checkout root directory when
 	// CheckoutPresent was observed within a known or mapped worktree boundary.
-	// It is transient discovery metadata and is not stored.
+	// Stored locally on SQLite snapshots for rebuild restoration, never exported.
 	CheckoutBoundaryPath string `json:"-"`
 }
 

@@ -544,6 +544,8 @@ type storedSnapshotRow struct {
 	gitRemoteName        string
 	recordedGitRemote    string
 	remoteInherited      int
+	checkoutMissing      int
+	checkoutBoundaryPath string
 	repositoryPath       string
 	worktreeName         string
 	worktreeRootPath     string
@@ -581,7 +583,8 @@ func applyOriginSessionTx(
 	hasExisting := true
 	err = tx.QueryRowContext(ctx, `
 		SELECT project, machine, root_path, git_remote, git_remote_name,
-			recorded_git_remote, remote_inherited, repository_path, worktree_name,
+			recorded_git_remote, remote_inherited, checkout_missing, checkout_boundary_path,
+			repository_path, worktree_name,
 			worktree_root_path, worktree_relationship, checkout_state,
 			git_branch, remote_resolution, remote_candidate_count,
 			observed_at, normalized_remote, key_source, key
@@ -590,7 +593,8 @@ func applyOriginSessionTx(
 	).Scan(
 		&existing.project, &existing.machine, &existing.rootPath,
 		&existing.gitRemote, &existing.gitRemoteName,
-		&existing.recordedGitRemote, &existing.remoteInherited, &existing.repositoryPath,
+		&existing.recordedGitRemote, &existing.remoteInherited, &existing.checkoutMissing, &existing.checkoutBoundaryPath,
+		&existing.repositoryPath,
 		&existing.worktreeName, &existing.worktreeRootPath,
 		&existing.worktreeRelationship, &existing.checkoutState,
 		&existing.gitBranch, &existing.remoteResolution,
@@ -656,6 +660,8 @@ func applyOriginSessionTx(
 		existing.gitRemoteName != obs.GitRemoteName ||
 		existing.recordedGitRemote != recordedRemote ||
 		existing.remoteInherited != 0 ||
+		existing.checkoutMissing != 0 ||
+		existing.checkoutBoundaryPath != "" ||
 		existing.repositoryPath != obs.RepositoryPath ||
 		existing.worktreeName != obs.WorktreeName ||
 		existing.worktreeRootPath != obs.WorktreeRootPath ||
@@ -674,11 +680,12 @@ func applyOriginSessionTx(
 			INSERT INTO session_project_identity_snapshots (
 				session_id, project, machine, root_path, git_remote,
 				git_remote_name, recorded_git_remote, remote_inherited,
+				checkout_missing, checkout_boundary_path,
 				repository_path, worktree_name, worktree_root_path,
 				worktree_relationship, checkout_state, git_branch,
 				remote_resolution, remote_candidate_count,
 				observed_at, normalized_remote, key_source, key
-			) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(session_id) DO UPDATE SET
 				project = excluded.project,
 				machine = excluded.machine,
@@ -688,6 +695,8 @@ func applyOriginSessionTx(
 				recorded_git_remote = COALESCE(NULLIF(excluded.recorded_git_remote, ''),
 					session_project_identity_snapshots.recorded_git_remote),
 				remote_inherited = 0,
+				checkout_missing = 0,
+				checkout_boundary_path = '',
 				repository_path = excluded.repository_path,
 				worktree_name = excluded.worktree_name,
 				worktree_root_path = excluded.worktree_root_path,

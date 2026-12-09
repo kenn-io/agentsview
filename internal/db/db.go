@@ -2268,6 +2268,7 @@ CREATE TABLE IF NOT EXISTS session_project_identity_snapshots (
     recorded_git_remote TEXT NOT NULL DEFAULT '',
     remote_inherited   INTEGER NOT NULL DEFAULT 0,
     checkout_missing   INTEGER NOT NULL DEFAULT 0,
+    checkout_boundary_path TEXT NOT NULL DEFAULT '',
     repository_path    TEXT NOT NULL DEFAULT '',
     worktree_name      TEXT NOT NULL DEFAULT '',
     worktree_root_path TEXT NOT NULL DEFAULT '',
@@ -2349,6 +2350,7 @@ var exportIdentityColumnMigrations = []schemaColumnMigration{
 	{"project_identity_observations", "checkout_missing", "ALTER TABLE project_identity_observations ADD COLUMN checkout_missing INTEGER NOT NULL DEFAULT 0"},
 	{"session_project_identity_snapshots", "remote_inherited", "ALTER TABLE session_project_identity_snapshots ADD COLUMN remote_inherited INTEGER NOT NULL DEFAULT 0"},
 	{"session_project_identity_snapshots", "checkout_missing", "ALTER TABLE session_project_identity_snapshots ADD COLUMN checkout_missing INTEGER NOT NULL DEFAULT 0"},
+	{"session_project_identity_snapshots", "checkout_boundary_path", "ALTER TABLE session_project_identity_snapshots ADD COLUMN checkout_boundary_path TEXT NOT NULL DEFAULT ''"},
 }
 
 var exportIdentityUpgradeTables = map[string]struct{}{
@@ -3616,6 +3618,10 @@ func schemaColumnMigrations() []schemaColumnMigration {
 			"ALTER TABLE session_project_identity_snapshots ADD COLUMN checkout_missing INTEGER NOT NULL DEFAULT 0",
 		},
 		{
+			"session_project_identity_snapshots", "checkout_boundary_path",
+			"ALTER TABLE session_project_identity_snapshots ADD COLUMN checkout_boundary_path TEXT NOT NULL DEFAULT ''",
+		},
+		{
 			// These follow the columns their backfills read. Backfill once
 			// when the column is added; later writes compute it.
 			"sessions", "relationship_inferred",
@@ -4262,6 +4268,7 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 			recorded_git_remote TEXT NOT NULL DEFAULT '',
 			remote_inherited   INTEGER NOT NULL DEFAULT 0,
 			checkout_missing   INTEGER NOT NULL DEFAULT 0,
+			checkout_boundary_path TEXT NOT NULL DEFAULT '',
 			repository_path    TEXT NOT NULL DEFAULT '',
 			worktree_name      TEXT NOT NULL DEFAULT '',
 			worktree_root_path TEXT NOT NULL DEFAULT '',

@@ -502,3 +502,57 @@ func TestApplySourceOriginIdentitiesClearsRemoteInheritedFlag(t *testing.T) {
 	assert.Equal(t, "example.com/org/my-app", snaps["wt-1"].NormalizedRemote)
 	assert.Equal(t, export.ProjectResolutionResolved, snaps["wt-1"].RemoteResolution)
 }
+
+func TestApplySourceOriginIdentitiesUnknownClearsLocalCheckoutMissing(t *testing.T) {
+	ctx := t.Context()
+	d := testDB(t)
+	now := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
+	wtPath := "/home/user/.roborev/ci-worktrees/my_app/run-2"
+
+	require.NoError(t, d.UpsertSession(ctx, Session{
+		ID: "main-1", Project: "my_app", Machine: "devbox",
+		Agent: "claude", Cwd: "/workspace/my-app",
+	}))
+	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{
+		SessionID: "main-1", Project: "my_app", Machine: "devbox",
+		RootPath: "/workspace/my-app", RepositoryPath: "/workspace/my-app",
+		WorktreeRelationship: export.WorktreeMain,
+		GitRemote:            "https://example.com/org/my-app.git",
+		GitRemoteName:        "origin",
+		RemoteResolution:     export.ProjectResolutionResolved,
+		ObservedAt:           now,
+	}))
+	require.NoError(t, d.UpsertSession(ctx, Session{
+		ID: "wt-2", Project: "my_app", Machine: "devbox",
+		Agent: "codex", Cwd: wtPath,
+	}))
+	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{
+		SessionID: "wt-2", Project: "my_app", Machine: "devbox",
+		RootPath: wtPath, RemoteResolution: export.ProjectResolutionUnknown,
+		CheckoutMissing: true, ObservedAt: now.Add(time.Minute),
+	}))
+
+	// Source machine authoritatively reports wt-2 as unknown (no remote).
+	// Importing it must clear checkout_missing so reconciliation does not re-borrow.
+	updated, err := d.ApplySourceOriginIdentities(ctx, "devbox", []RemoteOriginSessionIdentity{{
+		SessionID:        "wt-2",
+		Project:          "my_app",
+		RootPath:         wtPath,
+		WorktreeRootPath: wtPath,
+		RemoteResolution: export.ProjectResolutionUnknown,
+		ObservedAt:       now.Add(2 * time.Minute).UTC().Format(time.RFC3339Nano),
+	}})
+	require.NoError(t, err)
+	assert.Equal(t, 1, updated)
+
+	var checkoutMissing int
+	require.NoError(t, d.getReader().QueryRowContext(ctx,
+		`SELECT checkout_missing FROM session_project_identity_snapshots WHERE session_id = 'wt-2'`,
+	).Scan(&checkoutMissing))
+	assert.Zero(t, checkoutMissing)
+
+	snaps, err := d.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"wt-2"})
+	require.NoError(t, err)
+	assert.Empty(t, snaps["wt-2"].NormalizedRemote, "imported authoritative unknown must not re-inherit remote")
+	assert.Equal(t, export.ProjectResolutionUnknown, snaps["wt-2"].RemoteResolution)
+}

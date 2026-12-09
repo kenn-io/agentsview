@@ -6107,3 +6107,135 @@ func TestStaleMissingObservationDoesNotOverwriteNewerCheckoutPresence(t *testing
 	assert.Equal(t, "example.com/org/my-app", snaps["sub-existing"].NormalizedRemote)
 	assert.Equal(t, export.ProjectResolutionResolved, snaps["sub-existing"].RemoteResolution)
 }
+
+func TestCopySessionMetadataFromRestoresNewerMissingTimestampAndCheckoutBoundary(t *testing.T) {
+	ctx := t.Context()
+	now := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
+
+	t.Run("rebuilt missing snapshot restores newer timestamp over intervening presence", func(t *testing.T) {
+		dir := t.TempDir()
+		oldPath := filepath.Join(dir, "old.db")
+		oldDB, err := Open(ctx, oldPath)
+		require.NoError(t, err)
+
+		codexRoot := "/home/user/.codex/worktrees/ab12/my-app"
+		remote := "https://example.com/org/my-app.git"
+		t1 := now
+		t2 := now.Add(time.Hour)
+		t3 := now.Add(2 * time.Hour)
+
+		require.NoError(t, oldDB.UpsertSessionWithProjectIdentity(ctx, Session{
+			ID: "main-1", Project: "my_app", Machine: "local", Agent: "claude", Cwd: "/workspace/my-app",
+		}, export.ProjectIdentityObservation{
+			SessionID: "main-1", Project: "my_app", Machine: "local",
+			RootPath: "/workspace/my-app", RepositoryPath: "/workspace/my-app",
+			WorktreeRelationship: export.WorktreeMain, GitRemote: remote,
+			GitRemoteName: "origin", RemoteResolution: export.ProjectResolutionResolved, ObservedAt: t1,
+		}, "my_app"))
+		// Older missing snapshot s1 at t1, followed by intervening presence s2 at t2.
+		require.NoError(t, oldDB.UpsertSessionWithProjectIdentity(ctx, Session{
+			ID: "s1", Project: "my_app", Machine: "local", Agent: "claude", Cwd: codexRoot,
+		}, export.ProjectIdentityObservation{
+			SessionID: "s1", Project: "my_app", Machine: "local",
+			RootPath: codexRoot, RemoteResolution: export.ProjectResolutionUnknown,
+			CheckoutMissing: true, ObservedAt: t1,
+		}, "my_app"))
+		require.NoError(t, oldDB.UpsertSessionWithProjectIdentity(ctx, Session{
+			ID: "s2", Project: "my_app", Machine: "local", Agent: "claude", Cwd: codexRoot,
+		}, export.ProjectIdentityObservation{
+			SessionID: "s2", Project: "my_app", Machine: "local",
+			RootPath: codexRoot, RemoteResolution: export.ProjectResolutionUnknown,
+			CheckoutPresent: true, ObservedAt: t2,
+		}, "my_app"))
+		// Keep s1's old row with checkout_missing = 1 at t1 to simulate an earlier missing record.
+		require.NoError(t, oldDB.Update(ctx, func(tx *sql.Tx) error {
+			_, execErr := tx.ExecContext(ctx, `
+				UPDATE session_project_identity_snapshots
+				SET checkout_missing = 1, observed_at = ?
+				WHERE session_id = 's1'`, t1.UTC().Format(time.RFC3339Nano))
+			return execErr
+		}))
+		require.NoError(t, oldDB.Close())
+
+		// Full rebuild re-observes s1 as missing at t3 > t2 after the folder disappeared again.
+		fresh := testDB(t)
+		require.NoError(t, fresh.UpsertSessionWithProjectIdentity(ctx, Session{
+			ID: "s1", Project: "my_app", Machine: "local", Agent: "claude", Cwd: codexRoot,
+		}, export.ProjectIdentityObservation{
+			SessionID: "s1", Project: "my_app", Machine: "local",
+			RootPath: codexRoot, RemoteResolution: export.ProjectResolutionUnknown,
+			CheckoutMissing: true, ObservedAt: t3,
+		}, "my_app"))
+
+		_, err = fresh.CopyOrphanedDataFrom(ctx, oldPath)
+		require.NoError(t, err)
+		require.NoError(t, fresh.CopySessionMetadataFrom(ctx, oldPath))
+
+		snaps, err := fresh.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"s1"})
+		require.NoError(t, err)
+		assert.Equal(t, "example.com/org/my-app", snaps["s1"].NormalizedRemote, "newer confirmed-missing timestamp t3 must beat intervening presence t2")
+		assert.Equal(t, export.ProjectResolutionResolved, snaps["s1"].RemoteResolution)
+	})
+
+	t.Run("explicit mapping rebuild persists checkout boundary to retract orphaned root sibling", func(t *testing.T) {
+		dir := t.TempDir()
+		oldPath := filepath.Join(dir, "old-boundary.db")
+		oldDB, err := Open(ctx, oldPath)
+		require.NoError(t, err)
+
+		remote := "https://example.com/org/my-app.git"
+		_, err = oldDB.CreateWorktreeProjectMapping(ctx, WorktreeProjectMapping{
+			Machine: "local", PathPrefix: "/custom/pool", Layout: WorktreeMappingLayoutExplicit,
+			Project: "my_app", Enabled: true,
+		})
+		require.NoError(t, err)
+		require.NoError(t, oldDB.UpsertSessionWithProjectIdentity(ctx, Session{
+			ID: "main-1", Project: "my_app", Machine: "local", Agent: "claude", Cwd: "/workspace/my-app",
+		}, export.ProjectIdentityObservation{
+			SessionID: "main-1", Project: "my_app", Machine: "local",
+			RootPath: "/workspace/my-app", RepositoryPath: "/workspace/my-app",
+			WorktreeRelationship: export.WorktreeMain, GitRemote: remote,
+			GitRemoteName: "origin", RemoteResolution: export.ProjectResolutionResolved, ObservedAt: now,
+		}, "my_app"))
+		for _, tc := range []struct {
+			id, cwd string
+		}{
+			{"wt-orphan-root", "/custom/pool/wt1"},
+			{"wt-live-sub", "/custom/pool/wt1/sub"},
+			{"wt-other-slot", "/custom/pool/wt2"},
+		} {
+			require.NoError(t, oldDB.UpsertSessionWithProjectIdentity(ctx, Session{
+				ID: tc.id, Project: "my_app", Machine: "local", Agent: "claude", Cwd: tc.cwd,
+			}, export.ProjectIdentityObservation{
+				SessionID: tc.id, Project: "my_app", Machine: "local",
+				RootPath: tc.cwd, RemoteResolution: export.ProjectResolutionUnknown,
+				CheckoutMissing: true, ObservedAt: now.Add(time.Minute),
+			}, "my_app"))
+		}
+		require.NoError(t, oldDB.Close())
+
+		// Rebuild sees wt-live-sub with surviving non-Git parent /custom/pool/wt1,
+		// while wt-orphan-root and wt-other-slot arrive via orphan copy.
+		fresh := testDB(t)
+		require.NoError(t, fresh.CopyWorktreeProjectMappingsFrom(ctx, oldPath))
+		require.NoError(t, fresh.UpsertSessionWithProjectIdentity(ctx, Session{
+			ID: "wt-live-sub", Project: "my_app", Machine: "local", Agent: "claude", Cwd: "/custom/pool/wt1/sub",
+		}, export.ProjectIdentityObservation{
+			SessionID: "wt-live-sub", Project: "my_app", Machine: "local",
+			RootPath: "/custom/pool/wt1/sub", RemoteResolution: export.ProjectResolutionUnknown,
+			CheckoutPresent: true, CheckoutBoundaryPath: "/custom/pool/wt1",
+			ObservedAt: now.Add(time.Hour),
+		}, "my_app"))
+
+		_, err = fresh.CopyOrphanedDataFrom(ctx, oldPath)
+		require.NoError(t, err)
+		require.NoError(t, fresh.CopySessionMetadataFrom(ctx, oldPath))
+
+		snaps, err := fresh.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"wt-live-sub", "wt-orphan-root", "wt-other-slot"})
+		require.NoError(t, err)
+		assert.Empty(t, snaps["wt-live-sub"].NormalizedRemote)
+		assert.Empty(t, snaps["wt-orphan-root"].NormalizedRemote, "orphaned root sibling must retract via persisted checkout_boundary_path")
+		assert.Equal(t, export.ProjectResolutionUnknown, snaps["wt-orphan-root"].RemoteResolution)
+		assert.Equal(t, "example.com/org/my-app", snaps["wt-other-slot"].NormalizedRemote, "independent sibling slot under explicit prefix must survive")
+	})
+}

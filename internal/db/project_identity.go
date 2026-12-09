@@ -1905,13 +1905,18 @@ func (db *DB) hasNewerPresentCheckoutEvidenceTx(
 			args = append(args, p)
 		}
 		normCol := `replace(rtrim(snap.root_path, '/\'), '\', '/')`
-		pathClause := normCol + ` IN (` + strings.Join(placeholders, ",") + `)`
+		normBoundCol := `replace(rtrim(snap.checkout_boundary_path, '/\'), '\', '/')`
+		pathClause := `(` + normCol + ` IN (` + strings.Join(placeholders, ",") + `)` +
+			` OR (snap.checkout_boundary_path != '' AND ` + normBoundCol + ` IN (` + strings.Join(placeholders, ",") + `)))`
+		for _, p := range matchPaths {
+			args = append(args, p)
+		}
 		if bound != "" && normRoot != bound {
 			pathClause = `(` + pathClause + ` OR substr(` + normCol + `, 1, length(?) + 1) = ? || '/')`
 			args = append(args, normRoot, normRoot)
 		}
 		rows, err = tx.QueryContext(ctx, `
-			SELECT snap.root_path, snap.observed_at
+			SELECT snap.root_path, snap.checkout_boundary_path, snap.observed_at
 			FROM session_project_identity_snapshots snap
 			JOIN sessions s ON s.id = snap.session_id
 			WHERE s.deleted_at IS NULL
@@ -1928,9 +1933,15 @@ func (db *DB) hasNewerPresentCheckoutEvidenceTx(
 	defer rows.Close()
 	var newest time.Time
 	for rows.Next() {
-		var candRoot, obsStr string
-		if err := rows.Scan(&candRoot, &obsStr); err != nil {
-			return false, time.Time{}, fmt.Errorf("scanning checkout presence: %w", err)
+		var candRoot, candBound, obsStr string
+		if bound != "" && exact {
+			if err := rows.Scan(&candRoot, &obsStr); err != nil {
+				return false, time.Time{}, fmt.Errorf("scanning checkout presence: %w", err)
+			}
+		} else {
+			if err := rows.Scan(&candRoot, &candBound, &obsStr); err != nil {
+				return false, time.Time{}, fmt.Errorf("scanning checkout presence: %w", err)
+			}
 		}
 		t, parseErr := time.Parse(time.RFC3339Nano, obsStr)
 		if parseErr != nil || !t.After(observedAt) {
@@ -1939,6 +1950,11 @@ func (db *DB) hasNewerPresentCheckoutEvidenceTx(
 		normCand := normalizedMappingPath(candRoot)
 		if bound != "" && exact {
 			if !samePresentCheckoutDescendant(mappings, bound, false, normCand) {
+				continue
+			}
+		} else if normCandBound := normalizedMappingPath(candBound); normCandBound != "" &&
+			pathWithinNormalizedRoot(normRoot, normCandBound) {
+			if !samePresentCheckoutDescendant(mappings, normCandBound, false, normRoot) {
 				continue
 			}
 		} else if bound != "" && normRoot != bound && pathWithinNormalizedRoot(normCand, normRoot) &&
@@ -2026,6 +2042,7 @@ func (db *DB) retractInheritedSiblingsForPresentCheckoutTx(
 			}
 			next.CheckoutMissing = false
 			next.CheckoutPresent = true
+			next.CheckoutBoundaryPath = scopeRoot
 			next.ObservedAt = present.ObservedAt
 			if _, err := upsertSessionProjectIdentitySnapshotExec(
 				ctx, tx, queryRow, next, false, false, false,
@@ -2038,9 +2055,9 @@ func (db *DB) retractInheritedSiblingsForPresentCheckoutTx(
 		}
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE session_project_identity_snapshots
-			SET checkout_missing = -1, observed_at = ?
+			SET checkout_missing = -1, checkout_boundary_path = ?, observed_at = ?
 			WHERE session_id = ?`,
-			presentAtStr, c.obs.SessionID,
+			scopeRoot, presentAtStr, c.obs.SessionID,
 		); err != nil {
 			return fmt.Errorf("marking sibling checkout present: %w", err)
 		}
@@ -2897,21 +2914,26 @@ func upsertSessionProjectIdentitySnapshotExec(
 	var existingRemote string
 	var existingRecordedRemote string
 	var existingInherited, existingCheckoutMissing int
+	var existingCheckoutBoundary string
 	var existingMachine, existingRoot, existingRepoPath, existingNormalizedRemote, existingObservedAtStr string
 	err := queryRow(ctx, `
 		SELECT remote_resolution, key, project, git_remote, recorded_git_remote,
-			remote_inherited, checkout_missing, machine, root_path, repository_path, normalized_remote,
+			remote_inherited, checkout_missing, checkout_boundary_path, machine, root_path, repository_path, normalized_remote,
 			observed_at
 		FROM session_project_identity_snapshots
 		WHERE session_id = ?`, obs.SessionID).Scan(
 		&existing, &existingKey, &existingProject, &existingRemote,
-		&existingRecordedRemote, &existingInherited, &existingCheckoutMissing,
+		&existingRecordedRemote, &existingInherited, &existingCheckoutMissing, &existingCheckoutBoundary,
 		&existingMachine, &existingRoot, &existingRepoPath,
 		&existingNormalizedRemote, &existingObservedAtStr,
 	)
 	liveRemoteUpdate := false
 	exactCheckout := false
 	obsCheckoutMissingInt := checkoutMissingColumnValue(obs)
+	obsCheckoutBoundary := ""
+	if obsCheckoutMissingInt < 0 {
+		obsCheckoutBoundary = strings.TrimSpace(obs.CheckoutBoundaryPath)
+	}
 	if err == nil {
 		existingObservedAt, parseErr := time.Parse(time.RFC3339Nano, existingObservedAtStr)
 		hasExistingObservedAt := parseErr == nil
@@ -2985,15 +3007,16 @@ func upsertSessionProjectIdentitySnapshotExec(
 				existing == export.ProjectResolutionUnknown &&
 				obs.RemoteResolution == export.ProjectResolutionUnknown &&
 				exactCheckout && notOlder {
-				if existingCheckoutMissing != obsCheckoutMissingInt {
+				if existingCheckoutMissing != obsCheckoutMissingInt ||
+					(obsCheckoutMissingInt < 0 && existingCheckoutBoundary != obsCheckoutBoundary) {
 					updateAt := existingObservedAtStr
 					if !obs.ObservedAt.IsZero() && (!hasExistingObservedAt || obs.ObservedAt.After(existingObservedAt)) {
 						updateAt = obs.ObservedAt.UTC().Format(time.RFC3339Nano)
 					}
 					if _, err := tx.ExecContext(ctx, `
 						UPDATE session_project_identity_snapshots
-						SET checkout_missing = ?, observed_at = ? WHERE session_id = ?`,
-						obsCheckoutMissingInt, updateAt, obs.SessionID); err != nil {
+						SET checkout_missing = ?, checkout_boundary_path = ?, observed_at = ? WHERE session_id = ?`,
+						obsCheckoutMissingInt, obsCheckoutBoundary, updateAt, obs.SessionID); err != nil {
 						return nil, fmt.Errorf("updating checkout missing flag: %w", err)
 					}
 				} else if obsCheckoutMissingInt < 0 && !obs.ObservedAt.IsZero() &&
@@ -3040,11 +3063,11 @@ func upsertSessionProjectIdentitySnapshotExec(
 		INSERT INTO session_project_identity_snapshots (
 			session_id, project, machine, root_path, git_remote,
 			git_remote_name, recorded_git_remote, remote_inherited,
-			checkout_missing, repository_path, worktree_name, worktree_root_path,
+			checkout_missing, checkout_boundary_path, repository_path, worktree_name, worktree_root_path,
 			worktree_relationship, checkout_state, git_branch,
 			remote_resolution, remote_candidate_count, observed_at,
 			normalized_remote, key_source, key
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(session_id) DO UPDATE SET
 			project = excluded.project,
 			machine = excluded.machine,
@@ -3055,6 +3078,7 @@ func upsertSessionProjectIdentitySnapshotExec(
 				session_project_identity_snapshots.recorded_git_remote),
 			remote_inherited = excluded.remote_inherited,
 			checkout_missing = excluded.checkout_missing,
+			checkout_boundary_path = excluded.checkout_boundary_path,
 			repository_path = excluded.repository_path,
 			worktree_name = excluded.worktree_name,
 			worktree_root_path = excluded.worktree_root_path,
@@ -3069,7 +3093,7 @@ func upsertSessionProjectIdentitySnapshotExec(
 			key = excluded.key`,
 		obs.SessionID, obs.Project, obs.Machine, obs.RootPath,
 		obs.GitRemote, obs.GitRemoteName, recordedRemote, inheritedInt,
-		obsCheckoutMissingInt, obs.RepositoryPath, obs.WorktreeName, obs.WorktreeRootPath,
+		obsCheckoutMissingInt, obsCheckoutBoundary, obs.RepositoryPath, obs.WorktreeName, obs.WorktreeRootPath,
 		obs.WorktreeRelationship, obs.CheckoutState, obs.GitBranch,
 		obs.RemoteResolution, obs.RemoteCandidateCount,
 		obs.ObservedAt.UTC().Format(time.RFC3339Nano),
