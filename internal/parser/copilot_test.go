@@ -1400,4 +1400,46 @@ func TestCopilotSubagentChildReceiptBeforeParentShutdownAndFirstParentReceipt(t 
 		assert.Equal(t, 45, parent.UsageEvents[2].OutputTokens)
 		assert.Equal(t, 70, parent.Session.TotalOutputTokens)
 	})
+
+	t.Run("preserves uncovered parent shutdown when only an unidentified child emits a receipt", func(t *testing.T) {
+		path := writeCopilotJSONL(t,
+			`{"type":"session.start","timestamp":"2026-11-01T10:00:00Z","data":{"sessionId":"mixed-unidentified-receipt"}}`,
+			`{"type":"user.message","timestamp":"2026-11-01T10:00:01Z","data":{"content":"Start"}}`,
+			`{"type":"assistant.message","timestamp":"2026-11-01T10:00:02Z","data":{"content":"Spawning both","model":"gpt-5.4","outputTokens":50,"toolRequests":[{"toolCallId":"call-a","name":"task"},{"toolCallId":"call-u","name":"task"}]}}`,
+			`{"type":"subagent.started","timestamp":"2026-11-01T10:00:03Z","agentId":"child-a","data":{"toolCallId":"call-a","agentName":"explore","model":"claude-sonnet-4.6"}}`,
+			`{"type":"session.usage_record","timestamp":"2026-11-01T10:00:04Z","agentId":"child-a","data":{"usage":{"model":"claude-sonnet-4.6","inputTokens":300,"outputTokens":40}}}`,
+			`{"type":"session.usage_record","timestamp":"2026-11-01T10:00:05Z","data":{"parentToolCallId":"call-u","usage":{"model":"gpt-5.4","inputTokens":120,"outputTokens":10}}}`,
+			`{"type":"assistant.message","timestamp":"2026-11-01T10:00:05.5Z","data":{"parentToolCallId":"call-u","content":"Unidentified child answer","model":"gpt-5.4","outputTokens":10}}`,
+			`{"type":"session.shutdown","timestamp":"2026-11-01T10:00:06Z","data":{"totalNanoAiu":1000000000,"modelMetrics":{"gpt-5.4":{"usage":{"inputTokens":1620,"cacheReadTokens":300,"cacheWriteTokens":200,"reasoningTokens":60,"outputTokens":60}},"claude-sonnet-4.6":{"usage":{"inputTokens":300,"outputTokens":40}}},"agentMetrics":{"main":{"totalNanoAiu":700000000,"modelMetrics":{"gpt-5.4":{"usage":{"inputTokens":1500,"cacheReadTokens":300,"cacheWriteTokens":200,"reasoningTokens":60,"outputTokens":50}}}}}}}`,
+			`{"type":"session.shutdown","timestamp":"2026-11-01T10:01:06Z","data":{"totalNanoAiu":1100000000,"modelMetrics":{"gpt-5.4":{"usage":{"inputTokens":1620,"cacheReadTokens":300,"cacheWriteTokens":200,"reasoningTokens":60,"outputTokens":60}},"claude-sonnet-4.6":{"usage":{"inputTokens":300,"outputTokens":40}}},"agentMetrics":{"main":{"totalNanoAiu":800000000,"modelMetrics":{"gpt-5.4":{"usage":{"inputTokens":1500,"cacheReadTokens":300,"cacheWriteTokens":200,"reasoningTokens":60,"outputTokens":50}}}}}}}`,
+		)
+
+		results, err := newCopilotTestProvider(t).parseSessionsWithStore(t.Context(), path, "local", "")
+		require.NoError(t, err)
+		require.Len(t, results, 2)
+
+		parent := results[0]
+		child := results[1]
+		assert.Equal(t, "copilot:mixed-unidentified-receipt", parent.Session.ID)
+		assert.Equal(t, "copilot:mixed-unidentified-receipt:agent:child-a", child.Session.ID)
+
+		require.Len(t, parent.UsageEvents, 3, "expected unidentified child receipt + single cumulative main shutdown + main reported cost")
+		assert.Equal(t, "usage-record", parent.UsageEvents[0].Source)
+		assert.Equal(t, 120, parent.UsageEvents[0].InputTokens)
+		assert.Equal(t, 10, parent.UsageEvents[0].OutputTokens)
+
+		assert.Equal(t, "shutdown", parent.UsageEvents[1].Source)
+		assert.Equal(t, 1000, parent.UsageEvents[1].InputTokens)
+		assert.Equal(t, 300, parent.UsageEvents[1].CacheReadInputTokens)
+		assert.Equal(t, 200, parent.UsageEvents[1].CacheCreationInputTokens)
+		assert.Equal(t, 60, parent.UsageEvents[1].ReasoningTokens)
+		assert.Equal(t, 50, parent.UsageEvents[1].OutputTokens)
+
+		require.NotNil(t, parent.UsageEvents[2].Cost)
+		assert.Equal(t, int64(8000), parent.UsageEvents[2].Cost.Microdollars)
+		assert.Equal(t, 60, parent.Session.TotalOutputTokens)
+
+		require.Len(t, child.UsageEvents, 1)
+		assert.Equal(t, 40, child.Session.TotalOutputTokens)
+	})
 }

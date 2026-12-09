@@ -18,6 +18,7 @@ type copilotShutdown struct {
 	data                 gjson.Result
 	timestamp            time.Time
 	messages, receipts   int
+	parentReceipts       int
 	conversationReceipts int
 }
 
@@ -83,7 +84,11 @@ func (b *copilotSessionBuilder) applyShutdowns(splitRoot bool) *ParsedSessionTot
 				continue
 			}
 		}
-		b.handleShutdown(data, shutdown.timestamp, shutdown.messages, shutdown.receipts, shutdown.conversationReceipts)
+		receipts, totalReceipts := shutdown.receipts, len(b.usageRecords)
+		if splitRoot {
+			receipts, totalReceipts = shutdown.parentReceipts, b.parentUsageRecords
+		}
+		b.handleShutdown(data, shutdown.timestamp, shutdown.messages, receipts, totalReceipts, shutdown.conversationReceipts)
 	}
 	if !splitRoot {
 		return nil
@@ -257,8 +262,12 @@ func (c *copilotConversation) processLine(ctx context.Context, line string) {
 			}
 		}
 		beforeMsgs := len(c.main.messages)
+		beforeRecords := len(c.main.usageRecords)
 		beforeShutdowns := len(c.main.shutdowns)
 		c.main.processLine(ctx, line)
+		if len(c.main.usageRecords) > beforeRecords && parentCallID == "" {
+			c.main.parentUsageRecords += len(c.main.usageRecords) - beforeRecords
+		}
 		if len(c.main.messages) > beforeMsgs && parentCallID != "" {
 			if c.main.subagentMessageIdx == nil {
 				c.main.subagentMessageIdx = make(map[int]bool)
@@ -272,7 +281,9 @@ func (c *copilotConversation) processLine(ctx context.Context, line string) {
 			}
 		}
 		if len(c.main.shutdowns) > beforeShutdowns {
-			c.main.shutdowns[len(c.main.shutdowns)-1].conversationReceipts = c.conversationReceipts
+			last := &c.main.shutdowns[len(c.main.shutdowns)-1]
+			last.parentReceipts = c.main.parentUsageRecords
+			last.conversationReceipts = c.conversationReceipts
 		}
 		return
 	}

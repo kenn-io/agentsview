@@ -71,8 +71,9 @@ type copilotStoreMember struct {
 }
 
 type copilotStoreFingerprint struct {
-	state   SQLiteContainerState
-	members map[string]copilotStoreMember
+	state         SQLiteContainerState
+	ownershipCols string
+	members       map[string]copilotStoreMember
 }
 
 func newCopilotSourceCache() *copilotSourceCache {
@@ -201,6 +202,7 @@ func (c *copilotSourceCache) usageHash(ctx context.Context, path, sessionID stri
 	var ownershipCols string
 	if hasUsage {
 		ownershipCols, _, err = copilotStoreOwnershipColumns(ctx, tx.QueryRowContext)
+		full = full || ownershipCols != prior.ownershipCols
 	}
 	if err == nil && hasUsage && (full || !valid) {
 		members, err = c.readUsageHashes(ctx, tx, ownershipCols, "", nil)
@@ -251,7 +253,7 @@ func (c *copilotSourceCache) usageHash(ctx context.Context, path, sessionID stri
 	}
 	// A failed or unreadable state is never trusted for an idle skip.
 	if valid {
-		c.stores[path] = copilotStoreFingerprint{state, members}
+		c.stores[path] = copilotStoreFingerprint{state, ownershipCols, members}
 	}
 	return members[sessionID].hash, nil
 }

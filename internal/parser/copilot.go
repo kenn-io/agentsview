@@ -42,6 +42,7 @@ type copilotSessionBuilder struct {
 	messages                  []ParsedMessage
 	usageEvents               []ParsedUsageEvent
 	usageRecords              []ParsedUsageEvent
+	parentUsageRecords        int
 	shutdowns                 []copilotShutdown
 	uncoveredShutdownUsage    []ParsedUsageEvent
 	uncoveredPostReceiptStart int
@@ -105,7 +106,6 @@ func (b *copilotSessionBuilder) processLine(ctx context.Context, line string) {
 			event.Model = normalizeCopilotModel(data.Get("usage.model").Str)
 			event.OccurredAt = timeString(ts, b.startedAt)
 			b.usageRecords = append(b.usageRecords, event)
-			b.receiptAfterReportedCost = true
 		}
 	case copilotEventSessionShutdown:
 		b.shutdowns = append(b.shutdowns, copilotShutdown{
@@ -348,7 +348,7 @@ func (b *copilotSessionBuilder) clearReportedCost() {
 // handleShutdown extracts per-model token usage from the
 // session.shutdown event's modelMetrics field.
 func (b *copilotSessionBuilder) handleShutdown(
-	data gjson.Result, ts time.Time, messages, receipts, conversationReceipts int,
+	data gjson.Result, ts time.Time, messages, receipts, totalReceipts, conversationReceipts int,
 ) {
 	useReportedCost := !b.startedAt.IsZero() &&
 		!b.startedAt.Before(copilotUsageBasedPricingStartedAt)
@@ -360,7 +360,7 @@ func (b *copilotSessionBuilder) handleShutdown(
 	// latest shutdown, including when that final value is zero.
 	if hasReportedCost {
 		b.clearReportedCost()
-		b.receiptAfterReportedCost = len(b.usageRecords) > receipts
+		b.receiptAfterReportedCost = totalReceipts > receipts
 	}
 
 	occurredAt := timeString(ts, b.startedAt)

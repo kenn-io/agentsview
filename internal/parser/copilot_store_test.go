@@ -573,3 +573,29 @@ func TestCopilotFingerprintRejectsUnreadableStoreState(t *testing.T) {
 		})
 	}
 }
+
+func TestCopilotStoreFingerprintRefreshesOnOwnershipSchemaUpgrade(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "session-state", "schema-upgrade.jsonl")
+	writeSourceFile(t, path, `{"type":"session.start","timestamp":"2026-11-01T10:00:00Z","data":{"sessionId":"schema-upgrade"}}`)
+	store := createCopilotUsageStore(t, root)
+	_, err := store.ExecContext(t.Context(), `INSERT INTO sessions VALUES ('schema-upgrade');
+INSERT INTO assistant_usage_events(id,session_id,model,input_tokens,output_tokens,created_at)
+VALUES (1,'schema-upgrade','gpt-5.4',100,5,'2026-11-01T10:00:01Z');`)
+	require.NoError(t, err)
+
+	provider := newCopilotTestProvider(t, root)
+	sources, err := provider.Discover(t.Context())
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+	before, err := provider.Fingerprint(t.Context(), sources[0])
+	require.NoError(t, err)
+
+	_, err = store.ExecContext(t.Context(), `ALTER TABLE assistant_usage_events ADD COLUMN agent_id TEXT;
+UPDATE assistant_usage_events SET agent_id = 'child-a' WHERE id = 1;`)
+	require.NoError(t, err)
+
+	after, err := provider.Fingerprint(t.Context(), sources[0])
+	require.NoError(t, err)
+	assert.NotEqual(t, before.Hash, after.Hash, "adding ownership columns in place must invalidate cached store hashes")
+}
