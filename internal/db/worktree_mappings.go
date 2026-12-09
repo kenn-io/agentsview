@@ -593,7 +593,7 @@ func resolveWorktreeProjectFromMapping(
 		}
 		return mapping.Project, true
 	default:
-		if project, ok := worktree.ResolveProject(mapping.PathPrefix, mapping.Layout, mapping.Pattern, cwd); ok {
+		if project, _, ok := worktree.ResolveProjectRoot(mapping.PathPrefix, mapping.Layout, mapping.Pattern, cwd); ok {
 			return project, true
 		}
 	}

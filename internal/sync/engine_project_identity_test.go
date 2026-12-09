@@ -682,4 +682,79 @@ func TestDiscoverDeletedSubdirInsideSurvivingCheckouts(t *testing.T) {
 		assert.False(t, got.checkoutMissing, "conflicting surviving siblings must block DB inheritance fallback")
 		assert.True(t, got.checkoutPresent, "conflicting surviving siblings must record checkout_missing=-1 so rebuilds preserve the block")
 	})
+
+	t.Run("innermost boundary wins when known worktree and custom mapping nest", func(t *testing.T) {
+		ctx := t.Context()
+		database := openTestDB(t)
+		engine := NewEngine(ctx, database, EngineConfig{Machine: "local"})
+		t.Cleanup(engine.Close)
+
+		home := t.TempDir()
+		outerKnown := filepath.Join(home, ".codex", "worktrees", "ab12", "outer-repo")
+		makeRepo(t, outerKnown, "https://example.com/org/outer-repo.git")
+		nestedMapped := filepath.Join(outerKnown, "pool", "inner_app", "slot-1")
+		require.NoError(t, os.MkdirAll(nestedMapped, 0o755))
+
+		// Custom pattern rule strictly narrower than the enclosing Codex worktree.
+		_, err := database.CreateWorktreeProjectMapping(ctx, db.WorktreeProjectMapping{
+			Machine:    "local",
+			PathPrefix: outerKnown,
+			Layout:     db.WorktreeMappingLayoutPattern,
+			Pattern:    "pool/{repo}/*",
+			Enabled:    true,
+		})
+		require.NoError(t, err)
+
+		// Existing non-Git folder inside the nested custom mapping stops at slot-1.
+		existingObs, ok := engine.projectIdentityObservation(db.Session{
+			ID: "s-nested-existing", Project: "inner_app", Machine: "local",
+			Cwd: nestedMapped,
+		})
+		require.True(t, ok)
+		assert.True(t, existingObs.CheckoutPresent)
+		assert.False(t, existingObs.CheckoutMissing)
+		assert.Empty(t, existingObs.GitRemote)
+
+		// Deleted subfolder inside the surviving non-Git nested folder stays CheckoutPresent.
+		missingSubObs, ok := engine.projectIdentityObservation(db.Session{
+			ID: "s-nested-sub", Project: "inner_app", Machine: "local",
+			Cwd: filepath.Join(nestedMapped, "deleted-sub"),
+		})
+		require.True(t, ok)
+		assert.True(t, missingSubObs.CheckoutPresent)
+		assert.False(t, missingSubObs.CheckoutMissing)
+		assert.Empty(t, missingSubObs.GitRemote)
+
+		// Deleted custom checkout inside the surviving Codex worktree stays CheckoutMissing.
+		deletedSlotObs, ok := engine.projectIdentityObservation(db.Session{
+			ID: "s-nested-deleted", Project: "inner_app", Machine: "local",
+			Cwd: filepath.Join(outerKnown, "pool", "inner_app", "slot-gone"),
+		})
+		require.True(t, ok)
+		assert.True(t, deletedSlotObs.CheckoutMissing)
+		assert.False(t, deletedSlotObs.CheckoutPresent)
+		assert.Empty(t, deletedSlotObs.GitRemote)
+
+		// Wider custom mapping wrapping a recognized nested worktree still
+		// honors the narrower known worktree boundary and parent recovery.
+		parentRepo := filepath.Join(home, "wide-pool", "parent-app")
+		makeRepo(t, parentRepo, "https://example.com/org/parent-app.git")
+		_, err = database.CreateWorktreeProjectMapping(ctx, db.WorktreeProjectMapping{
+			Machine:    "local",
+			PathPrefix: filepath.Join(home, "wide-pool"),
+			Layout:     db.WorktreeMappingLayoutExplicit,
+			Project:    "parent_app",
+			Enabled:    true,
+		})
+		require.NoError(t, err)
+
+		deletedNestedWT := filepath.Join(parentRepo, ".claude", "worktrees", "gone-wt")
+		recoveredObs, ok := engine.projectIdentityObservation(db.Session{
+			ID: "s-wide-recovered", Project: "parent_app", Machine: "local",
+			Cwd: deletedNestedWT,
+		})
+		require.True(t, ok)
+		assert.Equal(t, "https://example.com/org/parent-app.git", recoveredObs.GitRemote)
+		assert.False(t, recoveredObs.CheckoutMissing)
+	})
 }

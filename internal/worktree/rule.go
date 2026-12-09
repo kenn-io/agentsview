@@ -150,17 +150,10 @@ func writeGlob(b *strings.Builder, glob string) {
 	}
 }
 
-// ResolveProject returns the project a dynamic rule derives for cwd. The
-// caller has already checked that cwd is below the prefix. A cwd matches when
-// its leading directories under the prefix match the pattern; deeper
-// directories inside the worktree match too.
-func ResolveProject(prefix, layout, pattern, cwd string) (string, bool) {
-	project, _, ok := ResolveProjectRoot(prefix, layout, pattern, cwd)
-	return project, ok
-}
-
 // ResolveProjectRoot returns the derived project and the normalized matched
-// worktree root directory for a dynamic rule matching cwd.
+// worktree root directory for a dynamic rule matching cwd. The caller has
+// already checked that cwd is below the prefix; deeper directories inside the
+// matched worktree match too.
 func ResolveProjectRoot(prefix, layout, pattern, cwd string) (string, string, bool) {
 	switch layout {
 	case LayoutRepoDotWorktrees:

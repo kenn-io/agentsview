@@ -5407,14 +5407,9 @@ func TestConfiguredWorktreeMappingsDigestAcrossResyncAndAdoption(t *testing.T) {
 		Layout:     worktree.LayoutExplicit,
 		Project:    "my_app",
 	}}
-
-	t.Run("removing rules after full resync still retracts inherited remote", func(t *testing.T) {
-		dir := t.TempDir()
-		oldPath := filepath.Join(dir, "old.db")
-		oldDB, err := Open(ctx, oldPath)
-		require.NoError(t, err)
-		require.NoError(t, oldDB.SetSyncState(ctx, artifactLocalInstallationStateKey, "workstation"))
-		require.NoError(t, oldDB.UpsertSessionWithProjectIdentity(ctx, Session{
+	seed := func(t *testing.T, d *DB) {
+		t.Helper()
+		require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, Session{
 			ID: "main-1", Project: "my_app", Machine: "workstation", Agent: "claude", Cwd: "/workspace/my-app",
 		}, export.ProjectIdentityObservation{
 			SessionID: "main-1", Project: "my_app", Machine: "workstation",
@@ -5422,13 +5417,22 @@ func TestConfiguredWorktreeMappingsDigestAcrossResyncAndAdoption(t *testing.T) {
 			WorktreeRelationship: export.WorktreeMain, GitRemote: "https://example.com/org/my-app.git",
 			GitRemoteName: "origin", RemoteResolution: export.ProjectResolutionResolved, ObservedAt: now,
 		}, "my_app"))
-		require.NoError(t, oldDB.UpsertSessionWithProjectIdentity(ctx, Session{
+		require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, Session{
 			ID: "wt-cfg", Project: "my_app", Machine: "workstation", Agent: "claude", Cwd: "/cfg-pool/run-1",
 		}, export.ProjectIdentityObservation{
 			SessionID: "wt-cfg", Project: "my_app", Machine: "workstation",
 			RootPath: "/cfg-pool/run-1", RemoteResolution: export.ProjectResolutionUnknown,
 			CheckoutMissing: true, ObservedAt: now.Add(time.Second),
 		}, "run-1"))
+	}
+
+	t.Run("removing rules after full resync still retracts inherited remote", func(t *testing.T) {
+		dir := t.TempDir()
+		oldPath := filepath.Join(dir, "old.db")
+		oldDB, err := Open(ctx, oldPath)
+		require.NoError(t, err)
+		require.NoError(t, oldDB.SetSyncState(ctx, artifactLocalInstallationStateKey, "workstation"))
+		seed(t, oldDB)
 		require.NoError(t, oldDB.BindConfiguredWorktreeMappings(ctx, rules))
 		snaps, err := oldDB.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"wt-cfg"})
 		require.NoError(t, err)
@@ -5441,21 +5445,7 @@ func TestConfiguredWorktreeMappingsDigestAcrossResyncAndAdoption(t *testing.T) {
 		rebuilt.UseConfiguredWorktreeMappingsFrom(oldDB)
 		require.NoError(t, oldDB.Close())
 		require.NoError(t, rebuilt.CopySyncStateFrom(ctx, oldPath))
-		require.NoError(t, rebuilt.UpsertSessionWithProjectIdentity(ctx, Session{
-			ID: "main-1", Project: "my_app", Machine: "workstation", Agent: "claude", Cwd: "/workspace/my-app",
-		}, export.ProjectIdentityObservation{
-			SessionID: "main-1", Project: "my_app", Machine: "workstation",
-			RootPath: "/workspace/my-app", RepositoryPath: "/workspace/my-app",
-			WorktreeRelationship: export.WorktreeMain, GitRemote: "https://example.com/org/my-app.git",
-			GitRemoteName: "origin", RemoteResolution: export.ProjectResolutionResolved, ObservedAt: now,
-		}, "my_app"))
-		require.NoError(t, rebuilt.UpsertSessionWithProjectIdentity(ctx, Session{
-			ID: "wt-cfg", Project: "my_app", Machine: "workstation", Agent: "claude", Cwd: "/cfg-pool/run-1",
-		}, export.ProjectIdentityObservation{
-			SessionID: "wt-cfg", Project: "my_app", Machine: "workstation",
-			RootPath: "/cfg-pool/run-1", RemoteResolution: export.ProjectResolutionUnknown,
-			CheckoutMissing: true, ObservedAt: now.Add(time.Second),
-		}, "run-1"))
+		seed(t, rebuilt)
 		require.NoError(t, rebuilt.CopySessionMetadataFrom(ctx, oldPath))
 		require.NoError(t, rebuilt.Close())
 
@@ -5481,21 +5471,7 @@ func TestConfiguredWorktreeMappingsDigestAcrossResyncAndAdoption(t *testing.T) {
 		d, err := Open(ctx, dbPath)
 		require.NoError(t, err)
 		require.NoError(t, d.SetSyncState(ctx, artifactLocalInstallationStateKey, "workstation"))
-		require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, Session{
-			ID: "main-1", Project: "my_app", Machine: "workstation", Agent: "claude", Cwd: "/workspace/my-app",
-		}, export.ProjectIdentityObservation{
-			SessionID: "main-1", Project: "my_app", Machine: "workstation",
-			RootPath: "/workspace/my-app", RepositoryPath: "/workspace/my-app",
-			WorktreeRelationship: export.WorktreeMain, GitRemote: "https://example.com/org/my-app.git",
-			GitRemoteName: "origin", RemoteResolution: export.ProjectResolutionResolved, ObservedAt: now,
-		}, "my_app"))
-		require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, Session{
-			ID: "wt-cfg", Project: "my_app", Machine: "workstation", Agent: "claude", Cwd: "/cfg-pool/run-1",
-		}, export.ProjectIdentityObservation{
-			SessionID: "wt-cfg", Project: "my_app", Machine: "workstation",
-			RootPath: "/cfg-pool/run-1", RemoteResolution: export.ProjectResolutionUnknown,
-			CheckoutMissing: true, ObservedAt: now.Add(time.Second),
-		}, "run-1"))
+		seed(t, d)
 		require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, Session{
 			ID: "old-hist", Project: "other_app", Machine: "old-box", Agent: "claude", Cwd: "/workspace/other",
 		}, export.ProjectIdentityObservation{
