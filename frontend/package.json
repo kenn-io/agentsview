@@ -21,7 +21,7 @@
     "e2e": "playwright test"
   },
   "dependencies": {
-    "@kenn-io/kit-ui": "git+https://github.com/kenn-io/kit-ui.git#e832c321a70502a2d37c1b1d4e5a7d926f5ed459",
+    "@kenn-io/kit-ui": "git+https://github.com/kenn-io/kit-ui.git#ec160a21c8dadf436d72d5da2bf990e6f9aa2451",
     "@lucide/svelte": "1.64.0",
     "@tanstack/virtual-core": "3.19.9",
     "d3-hierarchy": "3.1.2",
@@ -33,7 +33,7 @@
     "eventsource-parser": "^4.0.0",
     "layerchart": "2.9.1",
     "marked": "18.1.2",
-    "mermaid": "12.2.0",
+    "mermaid": "12.3.0",
     "shiki": "4.5.0"
   },
   "devDependencies": {
