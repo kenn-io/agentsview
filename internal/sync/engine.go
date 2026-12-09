@@ -11613,9 +11613,10 @@ func (e *Engine) BackfillSignalComputer() func(context.Context, string) error {
 }
 
 // BackfillProjectIdentitySnapshots reconstructs immutable export evidence from
-// stored session metadata. Candidate selection and progress are durable, while
-// filesystem and Git discovery happen here so database startup remains cheap.
-func (e *Engine) BackfillProjectIdentitySnapshots(ctx context.Context) (resultErr error) {
+// stored session metadata and runs bounded local checkout-presence rediscovery
+// for existing unknown snapshots. Candidate selection and progress are durable,
+// while filesystem and Git discovery happen here so database startup stays cheap.
+func (e *Engine) BackfillProjectIdentitySnapshots(ctx context.Context) error {
 	if errors.Is(e.sourceSyncErr, db.ErrArchiveOnly) {
 		return e.sourceSyncErr
 	}
@@ -11624,6 +11625,13 @@ func (e *Engine) BackfillProjectIdentitySnapshots(ctx context.Context) (resultEr
 			"BackfillProjectIdentitySnapshots refused on report-only parse-diff engine",
 		)
 	}
+	if err := e.backfillMissingProjectIdentitySnapshots(ctx); err != nil {
+		return err
+	}
+	return e.backfillProjectIdentityCheckoutStates(ctx)
+}
+
+func (e *Engine) backfillMissingProjectIdentitySnapshots(ctx context.Context) (resultErr error) {
 	defer func() {
 		if resultErr != nil && ctx.Err() == nil {
 			resultErr = e.failProjectIdentityBackfill(ctx, resultErr)
@@ -11676,6 +11684,53 @@ func (e *Engine) BackfillProjectIdentitySnapshots(ctx context.Context) (resultEr
 			return err
 		}
 		afterID = candidates[len(candidates)-1].ID
+	}
+}
+
+func (e *Engine) backfillProjectIdentityCheckoutStates(ctx context.Context) (resultErr error) {
+	needed, err := e.db.EnsureProjectIdentityCheckoutBackfillQueued(ctx)
+	if err != nil || !needed {
+		return err
+	}
+	defer func() {
+		if resultErr != nil && ctx.Err() == nil {
+			_ = e.db.FailProjectIdentityCheckoutBackfill(ctx, resultErr)
+		}
+	}()
+	afterID, err := e.db.StartProjectIdentityCheckoutBackfill(ctx)
+	if err != nil {
+		return err
+	}
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		candidates, err := e.db.ProjectIdentityCheckoutBackfillCandidatesAfter(ctx, afterID)
+		if err != nil {
+			return err
+		}
+		if len(candidates) == 0 {
+			return e.db.CompleteProjectIdentityCheckoutBackfill(ctx)
+		}
+		observations := make([]export.ProjectIdentityObservation, 0, len(candidates))
+		for _, session := range candidates {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if !e.mayDiscoverLocalProject(session.Machine, session.Cwd) {
+				continue
+			}
+			if obs, ok := e.projectIdentityObservation(session); ok {
+				observations = append(observations, obs)
+			}
+		}
+		lastID := candidates[len(candidates)-1].ID
+		if err := e.db.ApplyProjectIdentityCheckoutBackfillBatch(
+			ctx, observations, len(candidates), lastID,
+		); err != nil {
+			return err
+		}
+		afterID = lastID
 	}
 }
 

@@ -473,3 +473,272 @@ func (db *DB) updateProjectIdentityBackfill(
 	}
 	return nil
 }
+
+// ProjectIdentityCheckoutBackfillName tracks resumable local rediscovery for
+// pre-upgrade sessions whose saved snapshot is unknown and lacks confirmed
+// checkout presence in project_identity_checkout_states.
+const ProjectIdentityCheckoutBackfillName = "project_identity_checkout_states_v1"
+
+const projectIdentityCheckoutBackfillCursorKey = "project_identity_checkout_states_v1_cursor"
+
+// EnsureProjectIdentityCheckoutBackfillQueued queues the bounded local
+// checkout-presence rediscovery pass once when an archive contains existing
+// unknown snapshots with stored working directories.
+func (db *DB) EnsureProjectIdentityCheckoutBackfillQueued(ctx context.Context) (bool, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := db.requireWritable(); err != nil {
+		return false, err
+	}
+	db.mu.Lock()
+	defer db.mu.Unlock()
+	tx, err := db.getWriter().BeginTx(ctx, nil)
+	if err != nil {
+		return false, fmt.Errorf("beginning checkout backfill queue: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var state string
+	err = tx.QueryRowContext(ctx, `
+		SELECT state FROM background_migrations WHERE name = ?`,
+		ProjectIdentityCheckoutBackfillName,
+	).Scan(&state)
+	if err == nil {
+		if state == "completed" || state == "failed" {
+			return false, nil
+		}
+		if err := tx.Commit(); err != nil {
+			return false, fmt.Errorf("committing checkout backfill check: %w", err)
+		}
+		return true, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return false, fmt.Errorf("checking checkout backfill status: %w", err)
+	}
+
+	var total int
+	if err := tx.QueryRowContext(ctx, `
+		SELECT count(*)
+		FROM sessions s
+		JOIN session_project_identity_snapshots snap ON snap.session_id = s.id
+		WHERE s.deleted_at IS NULL
+		  AND snap.remote_resolution = 'unknown'
+		  AND snap.git_remote = ''
+		  AND snap.repository_path = ''
+		  AND (trim(s.cwd) != '' OR trim(snap.root_path) != '')`,
+	).Scan(&total); err != nil {
+		return false, fmt.Errorf("counting checkout backfill candidates: %w", err)
+	}
+	if total == 0 {
+		return false, nil
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO background_migrations (name, state, total_items, completed_items)
+		VALUES (?, 'pending', ?, 0)
+		ON CONFLICT(name) DO UPDATE SET
+			state = 'pending',
+			total_items = excluded.total_items,
+			last_error = '',
+			completed_at = NULL,
+			updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`,
+		ProjectIdentityCheckoutBackfillName, total,
+	); err != nil {
+		return false, fmt.Errorf("queueing checkout backfill: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("committing checkout backfill queue: %w", err)
+	}
+	return true, nil
+}
+
+// StartProjectIdentityCheckoutBackfill marks the checkout rediscovery job as
+// running and returns the last persisted keyset session ID cursor.
+func (db *DB) StartProjectIdentityCheckoutBackfill(ctx context.Context) (string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := db.requireWritable(); err != nil {
+		return "", err
+	}
+	db.mu.Lock()
+	defer db.mu.Unlock()
+	tx, err := db.getWriter().BeginTx(ctx, nil)
+	if err != nil {
+		return "", fmt.Errorf("beginning checkout backfill start: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE background_migrations SET
+			state = 'running',
+			started_at = COALESCE(started_at, strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+			updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+		WHERE name = ?`, ProjectIdentityCheckoutBackfillName,
+	); err != nil {
+		return "", fmt.Errorf("starting checkout backfill: %w", err)
+	}
+	var cursor string
+	err = tx.QueryRowContext(ctx,
+		`SELECT value FROM stats WHERE key = ?`,
+		projectIdentityCheckoutBackfillCursorKey,
+	).Scan(&cursor)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", fmt.Errorf("reading checkout backfill cursor: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return "", fmt.Errorf("committing checkout backfill start: %w", err)
+	}
+	return cursor, nil
+}
+
+// ProjectIdentityCheckoutBackfillCandidatesAfter returns the next bounded
+// keyset of active sessions whose saved snapshot is unknown so the background
+// worker can probe their stored working directories locally.
+func (db *DB) ProjectIdentityCheckoutBackfillCandidatesAfter(
+	ctx context.Context, afterID string,
+) ([]Session, error) {
+	rows, err := db.getReader().QueryContext(ctx, `
+		SELECT s.id, s.project, s.machine, s.agent,
+			COALESCE(NULLIF(trim(s.cwd), ''), snap.root_path),
+			s.git_branch, s.started_at
+		FROM sessions s
+		JOIN session_project_identity_snapshots snap ON snap.session_id = s.id
+		WHERE s.id > ?
+		  AND s.deleted_at IS NULL
+		  AND snap.remote_resolution = 'unknown'
+		  AND snap.git_remote = ''
+		  AND snap.repository_path = ''
+		  AND (trim(s.cwd) != '' OR trim(snap.root_path) != '')
+		ORDER BY s.id
+		LIMIT ?`, afterID, projectIdentityBackfillBatchSize)
+	if err != nil {
+		return nil, fmt.Errorf("querying checkout backfill candidates: %w", err)
+	}
+	defer rows.Close()
+	var sessions []Session
+	for rows.Next() {
+		var session Session
+		if err := rows.Scan(
+			&session.ID, &session.Project, &session.Machine, &session.Agent,
+			&session.Cwd, &session.GitBranch, &session.StartedAt,
+		); err != nil {
+			return nil, fmt.Errorf("scanning checkout backfill candidate: %w", err)
+		}
+		sessions = append(sessions, session)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterating checkout backfill candidates: %w", err)
+	}
+	return sessions, nil
+}
+
+// ApplyProjectIdentityCheckoutBackfillBatch records confirmed repository and
+// checkout-presence observations in the catalog while leaving existing saved
+// session snapshots untouched, and advances the resumable keyset cursor.
+func (db *DB) ApplyProjectIdentityCheckoutBackfillBatch(
+	ctx context.Context,
+	observations []export.ProjectIdentityObservation,
+	processedCount int,
+	lastID string,
+) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := db.requireWritable(); err != nil {
+		return err
+	}
+	db.mu.Lock()
+	defer db.mu.Unlock()
+	tx, err := db.getWriter().BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("beginning checkout backfill batch: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	for _, obs := range observations {
+		normalized, err := normalizeProjectIdentityObservation(obs)
+		if err != nil {
+			continue
+		}
+		if err := db.recordProjectIdentityCatalogTx(ctx, tx, normalized); err != nil {
+			return fmt.Errorf("recording checkout backfill catalog observation: %w", err)
+		}
+	}
+	if lastID != "" {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO stats (key, value) VALUES (?, ?)
+			ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+			projectIdentityCheckoutBackfillCursorKey, lastID,
+		); err != nil {
+			return fmt.Errorf("saving checkout backfill cursor: %w", err)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE background_migrations SET
+			completed_items = completed_items + ?,
+			updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+		WHERE name = ?`, processedCount, ProjectIdentityCheckoutBackfillName,
+	); err != nil {
+		return fmt.Errorf("advancing checkout backfill progress: %w", err)
+	}
+	return tx.Commit()
+}
+
+// CompleteProjectIdentityCheckoutBackfill marks the checkout rediscovery job
+// completed and clears its temporary cursor.
+func (db *DB) CompleteProjectIdentityCheckoutBackfill(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := db.requireWritable(); err != nil {
+		return err
+	}
+	db.mu.Lock()
+	defer db.mu.Unlock()
+	tx, err := db.getWriter().BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("beginning checkout backfill completion: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE background_migrations SET
+			state = 'completed',
+			completed_items = total_items,
+			last_error = '',
+			updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
+			completed_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+		WHERE name = ?`, ProjectIdentityCheckoutBackfillName,
+	); err != nil {
+		return fmt.Errorf("completing checkout backfill: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM stats WHERE key = ?`,
+		projectIdentityCheckoutBackfillCursorKey); err != nil {
+		return fmt.Errorf("clearing checkout backfill cursor: %w", err)
+	}
+	return tx.Commit()
+}
+
+// FailProjectIdentityCheckoutBackfill records a terminal failure for the
+// checkout rediscovery job.
+func (db *DB) FailProjectIdentityCheckoutBackfill(ctx context.Context, cause error) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	msg := ""
+	if cause != nil {
+		msg = cause.Error()
+	}
+	db.mu.Lock()
+	defer db.mu.Unlock()
+	_, err := db.getWriter().ExecContext(ctx, `
+		INSERT INTO background_migrations (name, state, last_error)
+		VALUES (?, 'failed', ?)
+		ON CONFLICT(name) DO UPDATE SET
+			state = 'failed',
+			last_error = excluded.last_error,
+			updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`,
+		ProjectIdentityCheckoutBackfillName, msg,
+	)
+	return err
+}

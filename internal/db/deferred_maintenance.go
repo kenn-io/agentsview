@@ -334,6 +334,11 @@ func (db *DB) RunDeferredMaintenance(ctx context.Context) error {
 		return err
 	}
 	if err := db.runDeferredWriterStep(ctx, func(w *writerHandle) error {
+		return ensureProjectIdentityCatalogSeededLocked(ctx, w)
+	}); err != nil {
+		return err
+	}
+	if err := db.runDeferredWriterStep(ctx, func(w *writerHandle) error {
 		return requeueInvalidArtifactPublicationsLocked(ctx, w)
 	}); err != nil {
 		return err

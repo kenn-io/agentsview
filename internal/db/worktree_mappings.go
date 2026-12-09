@@ -383,8 +383,9 @@ func publishConversationSessionChangesTx(
 }
 
 // republishMappedProjectSessionsTx records conversation_session_changes entries
-// for sessions whose read-time mapped project label or fallback eligibility
-// changed due to a worktree mapping edit, preserving stored snapshot labels.
+// for sessions whose read-time mapped project label, fallback eligibility, or
+// checkout lookup boundary changed due to a worktree mapping edit, preserving
+// stored snapshot labels.
 func (db *DB) republishMappedProjectSessionsTx(
 	ctx context.Context,
 	tx *sql.Tx,
@@ -399,9 +400,26 @@ func (db *DB) republishMappedProjectSessionsTx(
 	if err != nil {
 		return err
 	}
+	return republishMappedProjectSessionsBetweenTx(ctx, tx, machine, beforeMappings, afterMappings)
+}
+
+func republishMappedProjectSessionsBetweenTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	machine string,
+	beforeMappings, afterMappings []WorktreeProjectMapping,
+) error {
+	machine = strings.TrimSpace(machine)
+	if machine == "" {
+		return nil
+	}
+	active, err := conversationExportActiveTx(contextTransaction{ctx: ctx, tx: tx})
+	if err != nil || !active {
+		return err
+	}
 	changed, err := func() ([]conversationSessionChangeTarget, error) {
 		rows, qErr := tx.QueryContext(ctx, `
-			SELECT s.id, s.project, s.cwd, snap.project, snap.root_path, s.deleted_at IS NOT NULL
+			SELECT s.id, s.project, s.cwd, snap.project, snap.root_path, snap.remote_resolution, s.deleted_at IS NOT NULL
 			FROM sessions s
 			JOIN session_project_identity_snapshots snap ON snap.session_id = s.id
 			WHERE s.machine = ?
@@ -420,9 +438,9 @@ func (db *DB) republishMappedProjectSessionsTx(
 		defer rows.Close()
 		var out []conversationSessionChangeTarget
 		for rows.Next() {
-			var id, sessProj, cwd, snapProj, rootPath string
+			var id, sessProj, cwd, snapProj, rootPath, resolution string
 			var deleted bool
-			if err := rows.Scan(&id, &sessProj, &cwd, &snapProj, &rootPath, &deleted); err != nil {
+			if err := rows.Scan(&id, &sessProj, &cwd, &snapProj, &rootPath, &resolution, &deleted); err != nil {
 				return nil, fmt.Errorf("scanning mapped session to republish: %w", err)
 			}
 			effective := strings.TrimSpace(sessProj)
@@ -439,7 +457,13 @@ func (db *DB) republishMappedProjectSessionsTx(
 			}
 			beforeMapped, beforeOK := ResolveWorktreeProjectFromMappings(beforeMappings, matchPath, current)
 			afterMapped, afterOK := ResolveWorktreeProjectFromMappings(afterMappings, matchPath, current)
-			if (beforeOK && beforeMapped == effective) == (afterOK && afterMapped == effective) {
+			sameMapping := (beforeOK && beforeMapped == effective) == (afterOK && afterMapped == effective)
+			if sameMapping && resolution == "unknown" {
+				beforeBound, beforeExact := mappingCheckoutBoundary(beforeMappings, matchPath)
+				afterBound, afterExact := mappingCheckoutBoundary(afterMappings, matchPath)
+				sameMapping = beforeBound == afterBound && beforeExact == afterExact
+			}
+			if sameMapping {
 				continue
 			}
 			out = append(out, conversationSessionChangeTarget{id: id, deleted: deleted})

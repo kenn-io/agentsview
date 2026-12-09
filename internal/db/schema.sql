@@ -1078,6 +1078,7 @@ CREATE TABLE IF NOT EXISTS project_identity_checkout_states (
     checkout_root   TEXT NOT NULL,
     state           TEXT NOT NULL,
     repository_path TEXT NOT NULL DEFAULT '',
+    invalidated_at  TEXT NOT NULL DEFAULT '',
     observed_at     TEXT NOT NULL,
     PRIMARY KEY (machine, checkout_root)
 ) WITHOUT ROWID;

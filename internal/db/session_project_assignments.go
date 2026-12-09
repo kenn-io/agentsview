@@ -116,6 +116,11 @@ func (db *DB) AssignSessionProject(
 		); err != nil {
 			return SessionProjectAssignment{}, err
 		}
+		if err := republishUnknownSessionsForDonorMoveTx(
+			ctx, tx, sessionID, machine, []string{previousProject, project},
+		); err != nil {
+			return SessionProjectAssignment{}, err
+		}
 	} else if !hadAssignment {
 		if err := db.republishMappedSessionIfAlignmentChangedTx(ctx, tx, sessionID); err != nil {
 			return SessionProjectAssignment{}, err
@@ -233,6 +238,11 @@ func (db *DB) ClearSessionProjectAssignment(
 		); err != nil {
 			return ClearedSessionProjectAssignment{}, err
 		}
+		if err := republishUnknownSessionsForDonorMoveTx(
+			ctx, tx, sessionID, machine, []string{assignedProject, effectiveProject},
+		); err != nil {
+			return ClearedSessionProjectAssignment{}, err
+		}
 	} else {
 		if err := db.republishMappedSessionIfAlignmentChangedTx(ctx, tx, sessionID); err != nil {
 			return ClearedSessionProjectAssignment{}, err
@@ -249,25 +259,51 @@ func (db *DB) ClearSessionProjectAssignment(
 	}, nil
 }
 
+func republishUnknownSessionsForDonorMoveTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	sessionID, machine string,
+	projects []string,
+) error {
+	var isDonor bool
+	if err := tx.QueryRowContext(ctx, `
+		SELECT EXISTS(
+			SELECT 1 FROM session_project_identity_snapshots
+			WHERE session_id = ? AND remote_resolution != 'unknown'
+		)`, sessionID,
+	).Scan(&isDonor); err != nil {
+		return fmt.Errorf("checking donor snapshot for assignment republish: %w", err)
+	}
+	if !isDonor {
+		return nil
+	}
+	return republishUnknownSessionsForProjectsTx(ctx, tx, machine, projects)
+}
+
 func (db *DB) republishMappedSessionIfAlignmentChangedTx(
 	ctx context.Context,
 	tx *sql.Tx,
 	sessionID string,
 ) error {
-	var machine, sessProj, cwd, snapProj, rootPath string
+	active, err := conversationExportActiveTx(contextTransaction{ctx: ctx, tx: tx})
+	if err != nil || !active {
+		return err
+	}
+	var machine, sessProj, cwd, snapProj, rootPath, resolution string
 	var deleted bool
-	err := tx.QueryRowContext(ctx, `
-		SELECT s.machine, s.project, s.cwd, snap.project, snap.root_path, s.deleted_at IS NOT NULL
+	err = tx.QueryRowContext(ctx, `
+		SELECT s.machine, s.project, s.cwd, snap.project, snap.root_path, snap.remote_resolution, s.deleted_at IS NOT NULL
 		FROM sessions s
 		JOIN session_project_identity_snapshots snap ON snap.session_id = s.id
 		WHERE s.id = ?
-		  AND snap.remote_resolution = 'resolved'
-		  AND snap.git_remote != ''
-		  AND snap.project != s.project
+		  AND (
+			(snap.remote_resolution = 'resolved' AND snap.git_remote != '' AND snap.project != s.project)
+			OR (snap.remote_resolution = 'unknown' AND snap.git_remote = '' AND snap.repository_path = '')
+		  )
 		  AND (EXISTS (SELECT 1 FROM conversation_messages cm WHERE cm.session_id = s.id AND cm.removed = 0)
 		    OR EXISTS (SELECT 1 FROM conversation_session_changes cc WHERE cc.session_id = s.id))`,
 		sessionID,
-	).Scan(&machine, &sessProj, &cwd, &snapProj, &rootPath, &deleted)
+	).Scan(&machine, &sessProj, &cwd, &snapProj, &rootPath, &resolution, &deleted)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -284,7 +320,12 @@ func (db *DB) republishMappedSessionIfAlignmentChangedTx(
 		return err
 	}
 	current := cmp.Or(strings.TrimSpace(snapProj), effective)
-	if mapped, ok := ResolveWorktreeProjectFromMappings(mappings, matchPath, current); !ok || mapped != effective {
+	mapped, ok := ResolveWorktreeProjectFromMappings(mappings, matchPath, current)
+	if resolution == "unknown" {
+		if (!ok || mapped != effective) && strings.TrimSpace(snapProj) == effective {
+			return nil
+		}
+	} else if !ok || mapped != effective {
 		return nil
 	}
 	return publishConversationSessionChangesTx(ctx, tx, []conversationSessionChangeTarget{

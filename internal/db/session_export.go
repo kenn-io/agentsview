@@ -748,7 +748,8 @@ SELECT
 	COALESCE(p.worktree_relationship, ''),
 	COALESCE(p.checkout_state, ''),
 	COALESCE(p.git_branch, ''),
-	COALESCE(p.remote_resolution, '')
+	COALESCE(p.remote_resolution, ''),
+	COALESCE(p.observed_at, '')
 FROM sessions
 LEFT JOIN session_project_identity_snapshots p ON p.session_id = sessions.id
 WHERE ` + where
@@ -760,6 +761,9 @@ WHERE ` + where
 
 	hasCursorBound := cursor.LastActivityAt != "" || cursor.LastID != ""
 	out := make([]SessionSummaryRow, 0, initCap)
+	snapshots := make(map[string]export.ProjectIdentityObservation)
+	sessionProjects := make(map[string]string)
+	sessionCwds := make(map[string]string)
 	for sqlRows.Next() {
 		var row SessionSummaryRow
 		var startedAt, endedAt sql.NullString
@@ -769,6 +773,7 @@ WHERE ` + where
 		var activitySort sql.NullFloat64
 		var hasSnapshot bool
 		var obs export.ProjectIdentityObservation
+		var observedAtStr string
 		if err := sqlRows.Scan(
 			&row.ID,
 			&row.TranscriptRevision,
@@ -806,6 +811,7 @@ WHERE ` + where
 			&obs.CheckoutState,
 			&obs.GitBranch,
 			&obs.RemoteResolution,
+			&observedAtStr,
 		); err != nil {
 			return nil, nil, fmt.Errorf("scanning all session summary export rows: %w", err)
 		}
@@ -821,19 +827,46 @@ WHERE ` + where
 			continue
 		}
 		finishSessionSummaryRow(&row, startedAt, localModifiedAt, endedAt, parentID, relationship, automated)
-		if !hasSnapshot {
-			obs = export.ProjectIdentityObservation{
-				Project: row.Project,
-				Machine: row.Machine,
-			}
-		} else {
+		if hasSnapshot {
 			obs.SessionID = row.ID
+			if t, parseErr := time.Parse(time.RFC3339Nano, observedAtStr); parseErr == nil {
+				obs.ObservedAt = t
+			}
+			snapshots[row.ID] = obs
+			sessionProjects[row.ID] = row.Project
+			sessionCwds[row.ID] = row.Cwd
 		}
-		row.ProjectReference = resolveExportProjectRef(obs, archiveScope, projectRefMemo)
 		out = append(out, row)
 	}
 	if err := sqlRows.Err(); err != nil {
 		return nil, nil, fmt.Errorf("iterating all session summary export rows: %w", err)
+	}
+	if err := sqlRows.Close(); err != nil {
+		return nil, nil, fmt.Errorf("closing all session summary export rows: %w", err)
+	}
+	if len(snapshots) > 0 {
+		if err := db.resolveExportFallbackAndMappedSnapshots(
+			ctx, q, snapshots, sessionProjects, sessionCwds,
+			make(map[string][]WorktreeProjectMapping),
+			make(map[projectMachineKey]resolvedProjectRemote),
+			make(map[presentCheckoutKey]cachedCheckoutState),
+			make(map[presentCheckoutKey]cachedProjectRepository),
+		); err != nil {
+			return nil, nil, err
+		}
+	}
+	for i := range out {
+		obs, hasSnapshot := snapshots[out[i].ID]
+		if !hasSnapshot {
+			obs = export.ProjectIdentityObservation{
+				Project: out[i].Project,
+				Machine: out[i].Machine,
+			}
+		} else {
+			obs.NonGitPresent = false
+			obs.ObservedAt = time.Time{}
+		}
+		out[i].ProjectReference = resolveExportProjectRef(obs, archiveScope, projectRefMemo)
 	}
 	slices.SortFunc(out, func(a, b SessionSummaryRow) int {
 		if d := cmp.Compare(b.lastActivitySort, a.lastActivitySort); d != 0 {

@@ -2320,6 +2320,7 @@ var exportIdentityColumnMigrations = []schemaColumnMigration{
 	{"project_identity_observations", "remote_resolution", "ALTER TABLE project_identity_observations ADD COLUMN remote_resolution TEXT NOT NULL DEFAULT 'unknown'"},
 	{"project_identity_observations", "remote_candidate_count", "ALTER TABLE project_identity_observations ADD COLUMN remote_candidate_count INTEGER NOT NULL DEFAULT 0"},
 	{"session_project_identity_snapshots", "recorded_git_remote", "ALTER TABLE session_project_identity_snapshots ADD COLUMN recorded_git_remote TEXT NOT NULL DEFAULT ''"},
+	{"project_identity_checkout_states", "invalidated_at", "ALTER TABLE project_identity_checkout_states ADD COLUMN invalidated_at TEXT NOT NULL DEFAULT ''"},
 }
 
 var exportIdentityUpgradeTables = map[string]struct{}{
@@ -2426,6 +2427,9 @@ func UpgradeExportSchemaInPlace(ctx context.Context, path string, cause error) (
 		return err
 	}
 	if err := seedProjectIdentityCatalogTx(ctx, tx); err != nil {
+		return err
+	}
+	if err := markProjectIdentityCatalogSeededTx(ctx, tx); err != nil {
 		return err
 	}
 	if err := ensureProjectIdentityBackfillQueuedTx(
@@ -3574,6 +3578,10 @@ func schemaColumnMigrations() []schemaColumnMigration {
 			"ALTER TABLE session_project_identity_snapshots ADD COLUMN recorded_git_remote TEXT NOT NULL DEFAULT ''",
 		},
 		{
+			"project_identity_checkout_states", "invalidated_at",
+			"ALTER TABLE project_identity_checkout_states ADD COLUMN invalidated_at TEXT NOT NULL DEFAULT ''",
+		},
+		{
 			// These follow the columns their backfills read. Backfill once
 			// when the column is added; later writes compute it.
 			"sessions", "relationship_inferred",
@@ -4263,7 +4271,7 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 		if err := db.scrubProjectIdentityGitRemoteCredentialsLocked(ctx, w); err != nil {
 			return err
 		}
-		if err := seedProjectIdentityCatalogIfEmptyLocked(ctx, w); err != nil {
+		if err := ensureProjectIdentityCatalogSeededLocked(ctx, w); err != nil {
 			return err
 		}
 	}
@@ -5311,8 +5319,8 @@ func loadAutomatedSignalRefreshesTx(
 
 func (db *DB) deferredMaintenanceNeededLocked(ctx context.Context, w *writerHandle) (bool, error) {
 	var needed bool
-	if err := w.QueryRow(ctx, `SELECT NOT EXISTS (SELECT 1 FROM stats WHERE key = ? AND value = 1) OR EXISTS (SELECT 1 FROM stats WHERE key = ?) OR EXISTS (SELECT 1 FROM archive_metadata WHERE key IN (?, ?)) OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_cursor_usage_events_account_time') OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_cursor_usage_events_cache_source')`,
-		deferredMaintenanceStatsKey, dialogueDedupeCursorKey, conversationVisibleBackfillPendingKey, conversationUsageKeyBackfillPendingKey).Scan(&needed); err != nil {
+	if err := w.QueryRow(ctx, `SELECT NOT EXISTS (SELECT 1 FROM stats WHERE key = ? AND value = 1) OR EXISTS (SELECT 1 FROM stats WHERE key = ?) OR EXISTS (SELECT 1 FROM archive_metadata WHERE key IN (?, ?)) OR NOT EXISTS (SELECT 1 FROM archive_metadata WHERE key = ?) OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_cursor_usage_events_account_time') OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_cursor_usage_events_cache_source')`,
+		deferredMaintenanceStatsKey, dialogueDedupeCursorKey, conversationVisibleBackfillPendingKey, conversationUsageKeyBackfillPendingKey, projectIdentityCatalogSeededKey).Scan(&needed); err != nil {
 		return false, fmt.Errorf("probing deferred maintenance: %w", err)
 	}
 	return needed, nil

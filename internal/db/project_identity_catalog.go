@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -13,6 +14,8 @@ import (
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/worktree"
 )
+
+const projectIdentityCatalogSeededKey = "project_identity_catalog_seeded_v1"
 
 const projectIdentityCatalogSchemaSQL = `
 CREATE TABLE IF NOT EXISTS project_identity_repositories (
@@ -32,6 +35,7 @@ CREATE TABLE IF NOT EXISTS project_identity_checkout_states (
     checkout_root   TEXT NOT NULL,
     state           TEXT NOT NULL,
     repository_path TEXT NOT NULL DEFAULT '',
+    invalidated_at  TEXT NOT NULL DEFAULT '',
     observed_at     TEXT NOT NULL,
     PRIMARY KEY (machine, checkout_root)
 ) WITHOUT ROWID;
@@ -67,6 +71,7 @@ type CheckoutState struct {
 	CheckoutRoot   string
 	State          CheckoutStateKind
 	RepositoryPath string
+	InvalidatedAt  time.Time
 	ObservedAt     time.Time
 }
 
@@ -268,19 +273,20 @@ func (db *DB) recordProjectIdentityCatalogTx(
 
 func liveGitCheckoutRoots(rootPath, sessionCwd string) []string {
 	var roots []string
-	add := func(p string) {
-		p = canonicalCatalogPath(p)
-		if p == "" {
-			return
-		}
-		if slices.Contains(roots, p) {
-			return
-		}
-		roots = append(roots, p)
+	canonicalRoot := canonicalCatalogPath(rootPath)
+	if canonicalRoot != "" {
+		roots = append(roots, canonicalRoot)
 	}
-	add(rootPath)
-	if known := worktree.MatchKnownLayout(sessionCwd); known.Root != "" {
-		add(known.Root)
+	// Only record the known layout root as a symlink alias (e.g. macOS
+	// /var/... vs /private/var/...) when canonicalRoot is not nested beneath
+	// that layout root and shares the same leaf directory name. This avoids
+	// binding an enclosing temporary worktree to an independent nested repo.
+	if known := worktree.MatchKnownLayout(sessionCwd); known.Root != "" &&
+		known.Root != canonicalRoot &&
+		(canonicalRoot == "" ||
+			(!worktree.PathWithinRoot(canonicalRoot, known.Root) &&
+				path.Base(known.Root) == path.Base(canonicalRoot))) {
+		roots = append(roots, known.Root)
 	}
 	return roots
 }
@@ -374,26 +380,34 @@ func upsertCheckoutStateTx(
 	if state.Machine == "" || state.CheckoutRoot == "" {
 		return false, nil
 	}
-	var existingStateStr, existingRepo, existingObsStr string
+	var existingStateStr, existingRepo, existingInvStr, existingObsStr string
 	existed := false
 	err := tx.QueryRowContext(ctx, `
-		SELECT state, repository_path, observed_at
+		SELECT state, repository_path, invalidated_at, observed_at
 		FROM project_identity_checkout_states
 		WHERE machine = ? AND checkout_root = ?`,
 		state.Machine, state.CheckoutRoot,
-	).Scan(&existingStateStr, &existingRepo, &existingObsStr)
+	).Scan(&existingStateStr, &existingRepo, &existingInvStr, &existingObsStr)
 	var existingState CheckoutStateKind
+	var existingInvTime time.Time
+	if existingInvStr != "" {
+		if t, parseErr := time.Parse(time.RFC3339Nano, existingInvStr); parseErr == nil {
+			existingInvTime = t
+		}
+	}
 	if err == nil {
 		existed = true
 		existingState = CheckoutStateKind(existingStateStr)
 		existingTime, parseErr := time.Parse(time.RFC3339Nano, existingObsStr)
 		if parseErr == nil && !state.ObservedAt.IsZero() {
 			if state.ObservedAt.Before(existingTime) {
-				// Preserve an earlier checkout -> repository binding when the
-				// newer observation only confirmed the checkout is missing.
+				// Preserve an earlier checkout -> repository binding only when
+				// the newer observation confirmed missing and no non-Git
+				// invalidation intervened at or after the historical Git time.
 				if existingState == CheckoutStateMissing && existingRepo == "" &&
 					state.RepositoryPath != "" &&
-					(state.State == CheckoutStateGit || state.State == CheckoutStateMissing) {
+					(state.State == CheckoutStateGit || state.State == CheckoutStateMissing) &&
+					(existingInvTime.IsZero() || state.ObservedAt.After(existingInvTime)) {
 					if _, err := tx.ExecContext(ctx, `
 						UPDATE project_identity_checkout_states
 						SET repository_path = ?
@@ -424,20 +438,32 @@ func upsertCheckoutStateTx(
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return false, fmt.Errorf("checking project identity checkout state: %w", err)
 	}
+	invTime := existingInvTime
+	if !state.InvalidatedAt.IsZero() && state.InvalidatedAt.After(invTime) {
+		invTime = state.InvalidatedAt
+	}
 	if state.State == CheckoutStateNonGit {
 		state.RepositoryPath = ""
+		if !state.ObservedAt.IsZero() && state.ObservedAt.After(invTime) {
+			invTime = state.ObservedAt
+		}
+	}
+	invStr := ""
+	if !invTime.IsZero() {
+		invStr = invTime.UTC().Format(time.RFC3339Nano)
 	}
 	changed := !existed || existingState != state.State || existingRepo != state.RepositoryPath
 	obsAt := state.ObservedAt.UTC().Format(time.RFC3339Nano)
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO project_identity_checkout_states (
-			machine, checkout_root, state, repository_path, observed_at
-		) VALUES (?, ?, ?, ?, ?)
+			machine, checkout_root, state, repository_path, invalidated_at, observed_at
+		) VALUES (?, ?, ?, ?, ?, ?)
 		ON CONFLICT(machine, checkout_root) DO UPDATE SET
 			state = excluded.state,
 			repository_path = excluded.repository_path,
+			invalidated_at = excluded.invalidated_at,
 			observed_at = excluded.observed_at`,
-		state.Machine, state.CheckoutRoot, string(state.State), state.RepositoryPath, obsAt,
+		state.Machine, state.CheckoutRoot, string(state.State), state.RepositoryPath, invStr, obsAt,
 	); err != nil {
 		return false, fmt.Errorf("upserting project identity checkout state: %w", err)
 	}
@@ -453,6 +479,10 @@ func republishUnknownSessionsForRepositoryChangeTx(
 	machine, repoPath string,
 	seedProjects ...string,
 ) error {
+	active, err := conversationExportActiveTx(contextTransaction{ctx: ctx, tx: tx})
+	if err != nil || !active {
+		return err
+	}
 	affectedProjects := make(map[string]bool)
 	for _, p := range seedProjects {
 		if p = strings.TrimSpace(p); p != "" {
@@ -467,6 +497,32 @@ func republishUnknownSessionsForRepositoryChangeTx(
 		return nil
 	}
 	targets, err := listUnknownConversationSessionsForRepoScopeTx(ctx, tx, machine, affectedProjects, boundRoots)
+	if err != nil || len(targets) == 0 {
+		return err
+	}
+	return publishConversationSessionChangesTx(ctx, tx, targets)
+}
+
+func republishUnknownSessionsForProjectsTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	machine string,
+	projects []string,
+) error {
+	active, err := conversationExportActiveTx(contextTransaction{ctx: ctx, tx: tx})
+	if err != nil || !active {
+		return err
+	}
+	affected := make(map[string]bool, len(projects))
+	for _, p := range projects {
+		if p = strings.TrimSpace(p); p != "" {
+			affected[p] = true
+		}
+	}
+	if len(affected) == 0 {
+		return nil
+	}
+	targets, err := listUnknownConversationSessionsForRepoScopeTx(ctx, tx, machine, affected, nil)
 	if err != nil || len(targets) == 0 {
 		return err
 	}
@@ -588,6 +644,10 @@ func republishUnknownSessionsForCheckoutStateChangeTx(
 	machine, checkoutRoot string,
 	mappings []WorktreeProjectMapping,
 ) error {
+	active, err := conversationExportActiveTx(contextTransaction{ctx: ctx, tx: tx})
+	if err != nil || !active {
+		return err
+	}
 	targets, err := listUnknownConversationSessionsForCheckoutRootTx(ctx, tx, machine, checkoutRoot, mappings)
 	if err != nil || len(targets) == 0 {
 		return err
@@ -738,24 +798,32 @@ func lookupProjectRepository(
 	return repo, true, nil
 }
 
-// seedProjectIdentityCatalogIfEmptyLocked populates the repository and checkout
-// state catalogs once from existing session snapshots when upgrading an archive.
-func seedProjectIdentityCatalogIfEmptyLocked(ctx context.Context, w *writerHandle) error {
-	var hasCatalogRows bool
-	if err := w.QueryRowContext(ctx, `
-		SELECT EXISTS(SELECT 1 FROM project_identity_repositories LIMIT 1)
-		    OR EXISTS(SELECT 1 FROM project_identity_checkout_states LIMIT 1)`).Scan(&hasCatalogRows); err != nil {
-		return fmt.Errorf("checking project identity catalog rows: %w", err)
+func markProjectIdentityCatalogSeededTx(ctx context.Context, tx *sql.Tx) error {
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO archive_metadata (key, value)
+		VALUES (?, '1')
+		ON CONFLICT(key) DO UPDATE SET
+			value = '1',
+			updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`,
+		projectIdentityCatalogSeededKey,
+	); err != nil {
+		return fmt.Errorf("marking project identity catalog seeded: %w", err)
 	}
-	if hasCatalogRows {
-		return nil
+	return nil
+}
+
+// ensureProjectIdentityCatalogSeededLocked populates the repository and
+// checkout state catalogs once from existing session snapshots, tracked by a
+// durable archive_metadata marker so deferred daemon startup runs it reliably.
+func ensureProjectIdentityCatalogSeededLocked(ctx context.Context, w *writerHandle) error {
+	var seeded bool
+	if err := w.QueryRowContext(ctx,
+		`SELECT EXISTS(SELECT 1 FROM archive_metadata WHERE key = ?)`,
+		projectIdentityCatalogSeededKey,
+	).Scan(&seeded); err != nil {
+		return fmt.Errorf("checking project identity catalog seed marker: %w", err)
 	}
-	var hasSnapshots bool
-	if err := w.QueryRowContext(ctx, `
-		SELECT EXISTS(SELECT 1 FROM session_project_identity_snapshots LIMIT 1)`).Scan(&hasSnapshots); err != nil {
-		return fmt.Errorf("checking snapshots for catalog seed: %w", err)
-	}
-	if !hasSnapshots {
+	if seeded {
 		return nil
 	}
 	tx, err := w.BeginTx(ctx, nil)
@@ -764,6 +832,9 @@ func seedProjectIdentityCatalogIfEmptyLocked(ctx context.Context, w *writerHandl
 	}
 	defer func() { _ = tx.Rollback() }()
 	if err := seedProjectIdentityCatalogTx(ctx, tx); err != nil {
+		return err
+	}
+	if err := markProjectIdentityCatalogSeededTx(ctx, tx); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -908,7 +979,7 @@ func copyProjectIdentityCatalogTx(ctx context.Context, tx *sql.Tx) error {
 			return err
 		}
 	}
-	return nil
+	return markProjectIdentityCatalogSeededTx(ctx, tx)
 }
 
 func readOldProjectRepositoriesTx(ctx context.Context, tx *sql.Tx) ([]ProjectRepository, error) {
@@ -942,8 +1013,12 @@ func readOldProjectRepositoriesTx(ctx context.Context, tx *sql.Tx) ([]ProjectRep
 }
 
 func readOldProjectCheckoutStatesTx(ctx context.Context, tx *sql.Tx) ([]CheckoutState, error) {
+	invSelect := "''"
+	if oldDBHasColumn(ctx, tx, "project_identity_checkout_states", "invalidated_at") {
+		invSelect = "invalidated_at"
+	}
 	rows, err := tx.QueryContext(ctx, `
-		SELECT machine, checkout_root, state, repository_path, observed_at
+		SELECT machine, checkout_root, state, repository_path, `+invSelect+`, observed_at
 		FROM old_db.project_identity_checkout_states`)
 	if err != nil {
 		return nil, fmt.Errorf("reading old project identity checkout states: %w", err)
@@ -952,13 +1027,18 @@ func readOldProjectCheckoutStatesTx(ctx context.Context, tx *sql.Tx) ([]Checkout
 	var oldStates []CheckoutState
 	for rows.Next() {
 		var state CheckoutState
-		var stateStr, obsStr string
+		var stateStr, invStr, obsStr string
 		if err := rows.Scan(
-			&state.Machine, &state.CheckoutRoot, &stateStr, &state.RepositoryPath, &obsStr,
+			&state.Machine, &state.CheckoutRoot, &stateStr, &state.RepositoryPath, &invStr, &obsStr,
 		); err != nil {
 			return nil, fmt.Errorf("scanning old project identity checkout state: %w", err)
 		}
 		state.State = CheckoutStateKind(stateStr)
+		if invStr != "" {
+			if t, parseErr := time.Parse(time.RFC3339Nano, invStr); parseErr == nil {
+				state.InvalidatedAt = t
+			}
+		}
 		if t, parseErr := time.Parse(time.RFC3339Nano, obsStr); parseErr == nil {
 			state.ObservedAt = t
 		}
