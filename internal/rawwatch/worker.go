@@ -76,7 +76,7 @@ func (w *Worker) HandleBatch(
 		return nil
 	}
 	if len(batch.ReconcileRoots) != 0 || len(batch.Renames) != 0 {
-		if err := w.auditAllLocked(ctx); err != nil {
+		if _, err := w.auditAllLocked(ctx); err != nil {
 			return err
 		}
 		return w.drainLocked(ctx)
@@ -152,15 +152,34 @@ func rawWatchPathMissing(path string) bool {
 	return errors.Is(err, os.ErrNotExist)
 }
 
+// AuditAllResult summarizes one bounded periodic audit pass across all
+// supported providers.
+type AuditAllResult struct {
+	// CompletedProviders lists each supported provider whose bounded scan
+	// finished a complete discovery pass cleanly during this call.
+	CompletedProviders []parser.AgentType
+	// FailedProvider names the provider whose audit returned an error, if any.
+	FailedProvider parser.AgentType
+}
+
 // AuditAll runs one bounded repair pass per supported provider and drains any
 // newly ready generations.
 func (w *Worker) AuditAll(ctx context.Context) error {
+	_, err := w.AuditAllReport(ctx)
+	return err
+}
+
+// AuditAllReport runs one bounded repair pass per supported provider, reports
+// which providers finished a complete pass or failed during audit, and drains
+// any newly ready generations.
+func (w *Worker) AuditAllReport(ctx context.Context) (AuditAllResult, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if err := w.auditAllLocked(ctx); err != nil {
-		return err
+	report, err := w.auditAllLocked(ctx)
+	if err != nil {
+		return report, err
 	}
-	return w.drainLocked(ctx)
+	return report, w.drainLocked(ctx)
 }
 
 // Drain uploads all currently ready generations until the durable retry fence
@@ -171,16 +190,23 @@ func (w *Worker) Drain(ctx context.Context) error {
 	return w.drainLocked(ctx)
 }
 
-func (w *Worker) auditAllLocked(ctx context.Context) error {
+func (w *Worker) auditAllLocked(ctx context.Context) (AuditAllResult, error) {
+	var report AuditAllResult
 	for _, provider := range w.providers {
 		if provider.Capabilities().RawCapture.Support != parser.CapabilitySupported {
 			continue
 		}
-		if _, err := w.auditor.AuditProvider(ctx, provider); err != nil {
-			return fmt.Errorf("rawwatch: audit %s: %w", provider.Definition().Type, err)
+		providerType := provider.Definition().Type
+		result, err := w.auditor.AuditProvider(ctx, provider)
+		if err != nil {
+			report.FailedProvider = providerType
+			return report, fmt.Errorf("rawwatch: audit %s: %w", providerType, err)
+		}
+		if result.PassFinished && result.Complete {
+			report.CompletedProviders = append(report.CompletedProviders, providerType)
 		}
 	}
-	return nil
+	return report, nil
 }
 
 func (w *Worker) auditAllFullLocked(ctx context.Context) (fullAuditStatus, error) {

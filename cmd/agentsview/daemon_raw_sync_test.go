@@ -499,6 +499,84 @@ func TestDaemonRawSyncCaptureErrorPersistsAcrossEmptyUploadRetryUntilAuditRecove
 	}, 10*time.Second, 20*time.Millisecond)
 }
 
+func TestDaemonRawSyncCaptureErrorPersistsAcrossBoundedPartialAuditPasses(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("chmod 0000 does not block owner reads on Windows")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses file permission restrictions")
+	}
+
+	clearRawSyncEnv(t)
+	dataDir := t.TempDir()
+	credPath := writePrivateRawSyncCredential(t, dataDir, "avdc_partial_audit_secret")
+	claudeDir := filepath.Join(t.TempDir(), "claude-projects")
+	projDir := filepath.Join(claudeDir, "-tmp-partial-audit")
+	require.NoError(t, os.MkdirAll(projDir, 0o700))
+
+	for i, name := range []string{"01-ok.jsonl", "02-ok.jsonl", "03-ok.jsonl"} {
+		require.NoError(t, os.WriteFile(
+			filepath.Join(projDir, name),
+			[]byte(fmt.Sprintf(`{"type":"user","uuid":"u%d","timestamp":"2026-12-06T10:00:0%dZ","message":{"role":"user","content":"ok"}}`+"\n", i+1, i)),
+			0o600,
+		))
+	}
+	unreadable := filepath.Join(projDir, "04-unreadable.jsonl")
+	require.NoError(t, os.WriteFile(
+		unreadable,
+		[]byte(`{"type":"user","uuid":"u4","timestamp":"2026-12-06T10:00:04Z","message":{"role":"user","content":"blocked"}}`+"\n"),
+		0o000,
+	))
+	t.Cleanup(func() { _ = os.Chmod(unreadable, 0o600) })
+
+	hubServer, hub := newStubRawSyncHub(t, "dev-partial-audit", "avdc_partial_audit_secret")
+	cfg := config.Config{
+		DataDir:   dataDir,
+		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {claudeDir}},
+		RawSync: config.RawSyncConfig{
+			Upload:            true,
+			Server:            hubServer.URL,
+			DeviceID:          "dev-partial-audit",
+			CredentialFile:    credPath,
+			AllowInsecureHTTP: true,
+		},
+	}
+	board := rawwatch.NewStatusBoard(true)
+	runner := newDaemonRawSync(cfg, board, daemonRawSyncOptions{
+		Debounce:      time.Second,
+		AuditInterval: 100 * time.Millisecond,
+		RetryInterval: 100 * time.Millisecond,
+		AuditLimit:    1,
+	})
+	runner.Start(t.Context())
+	t.Cleanup(runner.Stop)
+
+	require.Eventually(t, func() bool {
+		snap := board.Snapshot()
+		return snap.State == rawwatch.StateError && snap.LastError == "permission denied"
+	}, 10*time.Second, 20*time.Millisecond)
+
+	// Multiple subsequent bounded audit ticks restart at 01-ok.jsonl and
+	// succeed partially without reaching 04-unreadable.jsonl; none of them
+	// may clear the capture error.
+	assert.Never(t, func() bool {
+		snap := board.Snapshot()
+		return snap.State != rawwatch.StateError || snap.LastError != "permission denied"
+	}, 600*time.Millisecond, 20*time.Millisecond)
+
+	// Restore permissions; once a full bounded audit pass finishes cleanly,
+	// all 4 sources are uploaded and the error clears.
+	require.NoError(t, os.Chmod(unreadable, 0o600))
+	require.Eventually(t, func() bool {
+		snap := board.Snapshot()
+		return snap.State == rawwatch.StateRunning && snap.LastError == "" && snap.LastAcceptedAt != nil
+	}, 15*time.Second, 20*time.Millisecond)
+	hub.mu.Lock()
+	committedCount := len(hub.manifests)
+	hub.mu.Unlock()
+	assert.Equal(t, 4, committedCount)
+}
+
 func TestDaemonHostedRawCaptureEndToEndAndCleanShutdown(t *testing.T) {
 	isolateServeTestHome(t)
 	clearRawSyncEnv(t)

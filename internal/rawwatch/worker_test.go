@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -547,4 +549,78 @@ func TestWorkerAuditSkipsMissingProviderRootAndContinues(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.True(t, ok)
+}
+
+func TestWorkerAuditAllReportTracksBoundedCompletionAndFailure(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("chmod 0000 does not block owner reads on Windows")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses file permission restrictions")
+	}
+
+	base := t.TempDir()
+	store, err := rawcheckpoint.OpenWithOptions(
+		t.Context(), filepath.Join(base, "checkpoint.db"),
+		rawcheckpoint.Options{
+			SpoolDir: filepath.Join(base, "spool"), MaxOutboxBytes: 1 << 20,
+		},
+	)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+
+	root := t.TempDir()
+	for _, name := range []string{"01-ok.jsonl", "02-ok.jsonl"} {
+		require.NoError(t, os.WriteFile(filepath.Join(root, name), []byte("ok\n"), 0o600))
+	}
+	blocked := filepath.Join(root, "03-blocked.jsonl")
+	require.NoError(t, os.WriteFile(blocked, []byte("blocked\n"), 0o000))
+	t.Cleanup(func() { _ = os.Chmod(blocked, 0o600) })
+
+	provider := newAuditProvider(root)
+	capturer := rawcapture.New(store)
+	worker := NewWorker(
+		[]parser.Provider{provider}, capturer,
+		NewAuditor(store, capturer, 1), nil,
+	)
+
+	var failedReport AuditAllResult
+	var failedErr error
+	var partialCount int
+	for range 20 {
+		report, err := worker.AuditAllReport(t.Context())
+		if err != nil {
+			failedReport = report
+			failedErr = err
+			break
+		}
+		assert.Empty(t, report.CompletedProviders)
+		assert.Empty(t, report.FailedProvider)
+		partialCount++
+	}
+	require.Error(t, failedErr)
+	assert.Positive(t, partialCount, "bounded audit should take at least one error-free partial pass before hitting the blocked file")
+	assert.Equal(t, parser.AgentClaude, failedReport.FailedProvider)
+	assert.Empty(t, failedReport.CompletedProviders)
+
+	// Next call restarts the discovery scan from the beginning and returns an
+	// error-free partial pass; it must not report provider completion.
+	restarted, err := worker.AuditAllReport(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, restarted.CompletedProviders)
+	assert.Empty(t, restarted.FailedProvider)
+
+	// Once the blocked file becomes readable, bounded passes finish cleanly
+	// and report provider completion.
+	require.NoError(t, os.Chmod(blocked, 0o600))
+	var completed bool
+	for range 20 {
+		report, err := worker.AuditAllReport(t.Context())
+		require.NoError(t, err)
+		if slices.Contains(report.CompletedProviders, parser.AgentClaude) {
+			completed = true
+			break
+		}
+	}
+	assert.True(t, completed, "provider should report completion after a full clean pass")
 }
