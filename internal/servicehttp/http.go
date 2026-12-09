@@ -388,7 +388,7 @@ func (b *httpBackend) List(
 	if f.IDs != nil && len(f.IDs) == 0 {
 		// Empty IDs selects no sessions at the service layer. Keep it local so
 		// the HTTP endpoint's non-empty CSV validation remains unchanged.
-		return &service.SessionList{Sessions: []db.Session{}}, nil
+		return &service.SessionList{Sessions: []db.Session{}, ModelsAvailable: true}, nil
 	}
 	api, err := b.apiClient(b.client)
 	if err != nil {
@@ -406,7 +406,6 @@ func (b *httpBackend) List(
 	for i := range out.Sessions {
 		out.Sessions[i].WebURL = b.sessionWebURL(out.Sessions[i].ID)
 	}
-	out.ModelsUnavailable = b.apiVersion > 0 && b.apiVersion < service.SessionModelFilterAPIVersion
 	return out, nil
 }
 

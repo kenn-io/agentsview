@@ -182,19 +182,27 @@ func TestListModelAndLabelFilterProbesVersionOnce(t *testing.T) {
 	assert.Equal(t, []string{"/api/v1/version"}, paths)
 }
 
-func TestListMarksModelsUnavailableOnOlderServer(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"sessions":[{"id":"s1"}],"total":1}`))
-	}))
-	t.Cleanup(srv.Close)
+func TestUnfilteredListReportsModelAvailability(t *testing.T) {
 	for _, tc := range []struct {
-		version     int
-		unavailable bool
-	}{{57, true}, {service.SessionModelFilterAPIVersion, false}} {
-		backend := NewHTTPBackendForServer(srv.URL, "", HTTPServerCapabilities{APIVersion: tc.version})
-		list, err := backend.List(t.Context(), service.ListFilter{})
-		require.NoError(t, err)
-		assert.Equal(t, tc.unavailable, list.ModelsUnavailable, "API %d", tc.version)
+		name, body string
+		available  bool
+	}{
+		{"API 57", `{"sessions":[{"id":"s1"}],"total":1}`, false},
+		{"current", `{"sessions":[{"id":"s1"}],"total":1,"models_available":true}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var paths []string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				paths = append(paths, r.URL.Path)
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			t.Cleanup(srv.Close)
+			backend := NewHTTPBackend(srv.URL, "", false, "")
+			list, err := backend.List(t.Context(), service.ListFilter{})
+			require.NoError(t, err)
+			assert.Equal(t, tc.available, list.ModelsAvailable)
+			assert.Equal(t, []string{"/api/v1/sessions"}, paths)
+		})
 	}
 }

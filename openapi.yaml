@@ -8095,6 +8095,8 @@ components:
       properties:
         exclusion_counts:
           $ref: "#/components/schemas/DbSessionExclusionCounts"
+        models_available:
+          type: boolean
         next_cursor:
           type: string
         sessions:

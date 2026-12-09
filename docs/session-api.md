@@ -290,6 +290,10 @@ omit it. Other API callers leave this parameter unset to avoid the extra work.
 If a server omits the summary, it still returns a usable page and the CLI skips
 the exclusion notice.
 
+Servers that report session models set `models_available` to `true` on the list
+response. When it is absent, the server predates model reporting: the CLI shows
+`n/a` in the models column and `list_sessions` returns `models_available: false`.
+
 Machine filters accept exact IDs, aliases, comma-separated ID or alias lists,
 or a unique whole display label. Exact ID and alias lists take precedence over
 a label with the same spelling; otherwise, the CLI matches the complete input

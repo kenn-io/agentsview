@@ -384,8 +384,8 @@ type listSessionsOut struct {
 	Sessions   []sessionRow `json:"sessions"`
 	Total      int          `json:"total"`
 	NextCursor string       `json:"next_cursor,omitempty"`
-	// ModelsUnavailable is true when the server is too old to report models.
-	ModelsUnavailable bool `json:"models_unavailable,omitempty"`
+	// ModelsAvailable is false when the server is too old to report models.
+	ModelsAvailable bool `json:"models_available"`
 }
 
 func (t *toolset) listSessions(
@@ -413,11 +413,10 @@ func (t *toolset) listSessions(
 		return nil, listSessionsOut{}, err
 	}
 	out := listSessionsOut{
-		Sessions:   make([]sessionRow, 0, len(res.Sessions)),
-		Total:      res.Total,
-		NextCursor: res.NextCursor,
-
-		ModelsUnavailable: res.ModelsUnavailable,
+		Sessions:        make([]sessionRow, 0, len(res.Sessions)),
+		Total:           res.Total,
+		NextCursor:      res.NextCursor,
+		ModelsAvailable: res.ModelsAvailable,
 	}
 	for _, s := range res.Sessions {
 		out.Sessions = append(out.Sessions, toSessionRow(s))

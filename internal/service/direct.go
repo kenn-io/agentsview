@@ -345,6 +345,7 @@ func (b *directBackend) List(
 		Sessions:        page.Sessions,
 		NextCursor:      page.NextCursor,
 		Total:           page.Total,
+		ModelsAvailable: true,
 	}, nil
 }
 

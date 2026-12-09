@@ -6,6 +6,7 @@ import type { DbSessionExclusionCounts } from "./dbSessionExclusionCounts.ts";
 
 export interface ServiceSessionList {
   exclusion_counts?: DbSessionExclusionCounts;
+  models_available?: boolean;
   next_cursor?: string;
   sessions: DbSession[];
   total: number;
