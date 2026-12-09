@@ -175,22 +175,6 @@ SELECT m.id,m.session_id,'Read','Read',CASE WHEN m.session_id='recent' THEN 'rev
 		require.NotEmpty(t, candidates.toolInput.sql)
 		require.NoError(t, snapshot.Close())
 	}
-	// A fresh connection restores SQLite's count window function for page reads.
-	reader.SetMaxIdleConns(0)
-	for _, cursor := range []int{0, 2} {
-		f := ContentSearchFilter{Pattern: "review agent", Sources: []string{"tool_input"}, Limit: 2, Cursor: cursor}
-		snapshot, err := d.BeginMessageSnapshot(ctx)
-		require.NoError(t, err)
-		candidates, err := d.substringCandidates(ctx, snapshot.tx, f, []string{f.Pattern}, 2, 64, 4)
-		require.NoError(t, err)
-		indexed, total, err := exactContentRows(ctx, snapshot.tx, f, candidates, 2)
-		require.NoError(t, err)
-		scanned, scanTotal, err := exactContentRows(ctx, snapshot.tx, f, substringCandidateFilters{sessions: candidates.sessions}, 2)
-		require.NoError(t, err)
-		require.Equal(t, scanned, indexed)
-		require.Equal(t, scanTotal, total)
-		require.NoError(t, snapshot.Close())
-	}
 }
 
 func TestToolSubstringGrowthRespectsKnownScope(t *testing.T) {

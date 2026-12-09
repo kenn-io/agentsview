@@ -77,7 +77,7 @@ func listContentSessions(
 		return nil, fmt.Errorf("listing search sessions: %w", err)
 	}
 	defer rows.Close()
-	sessions := make([]contentSession, 0)
+	var sessions []contentSession
 	for rows.Next() {
 		var s contentSession
 		if err := rows.Scan(&s.id, &s.messages); err != nil {
