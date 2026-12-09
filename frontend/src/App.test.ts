@@ -21,6 +21,7 @@ import { codexCloudStatus } from "./lib/stores/codexCloud.svelte.js";
 import { ui } from "./lib/stores/ui.svelte.js";
 import { usage } from "./lib/stores/usage.svelte.js";
 import { yokedDates } from "./lib/stores/yokedDates.svelte.js";
+import { remoteChange } from "./lib/stores/remoteChange.svelte.js";
 import type { DbMessage as Message } from "./lib/api/generated/index.js";
 import { hasVisibleSegments } from "./lib/utils/content-parser.js";
 import { SessionsService } from "./lib/api/generated/index.js";
@@ -167,6 +168,7 @@ afterEach(() => {
     unmount(component);
     component = undefined;
   }
+  remoteChange.end();
   sync.serverVersion = null;
   sessions.sessions = [];
   events.setAvailable(false);
@@ -2473,4 +2475,54 @@ it("ignores authentication while a disconnect is saving", async () => {
   await vi.waitFor(() => expect(localStorage.getItem("agentsview-server-url")).toBeNull());
   expect(invoke).toHaveBeenCalledOnce();
   expect(reload).not.toHaveBeenCalled();
+});
+
+it("keeps a Settings token save from being undone after leaving Settings", async () => {
+  stubAppDependencies();
+  router.route = "settings";
+  settings.needsAuth = true;
+  settings.loaded = true;
+  localStorage.setItem("agentsview-server-url", "https://remote.example.test");
+  const reload = vi.fn();
+  const originalLocation = window.location;
+  let finishWrite!: () => void;
+  const invoke = vi.fn(
+    () =>
+      new Promise<void>((resolve) => {
+        finishWrite = resolve;
+      }),
+  );
+  vi.stubGlobal("__TAURI__", { core: { invoke } });
+  Object.defineProperty(window, "location", {
+    value: { reload },
+    writable: true,
+  });
+  onTestFinished(() => {
+    Object.defineProperty(window, "location", { value: originalLocation, writable: true });
+  });
+  component = mount(App, { target: document.body });
+  await flushEffects();
+
+  const input = document.querySelector<HTMLInputElement>(".auth-field input")!;
+  input.value = "fresh-token";
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  await flushEffects();
+  document.querySelector<HTMLButtonElement>(".auth-btn")!.click();
+  await flushEffects();
+  expect(invoke).toHaveBeenCalledOnce();
+
+  router.route = "sessions";
+  await flushEffects();
+  const disconnect = document.querySelector<HTMLButtonElement>(".auth-card-disconnect")!;
+  expect(disconnect.disabled).toBe(true);
+  disconnect.click();
+  await flushEffects();
+  expect(invoke).toHaveBeenCalledOnce();
+
+  finishWrite();
+  await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+  expect(localStorage.getItem("agentsview-server-url")).toBe("https://remote.example.test");
+  expect(localStorage.getItem("agentsview-auth-token::https://remote.example.test")).toBe(
+    "fresh-token",
+  );
 });

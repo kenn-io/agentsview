@@ -53,6 +53,7 @@
   import { documentTitle } from "./lib/utils/documentTitle.js";
   import { getAuthToken } from "./lib/api/runtime.js";
   import { commitAuthToken, commitRemoteSelection } from "./lib/api/desktopRemote.js";
+  import { remoteChange } from "./lib/stores/remoteChange.svelte.js";
   import { setupVisibilityHealthCheck } from "./lib/utils/health.js";
   import { LIVE_SESSION_API_VERSION } from "./lib/api/remoteVersion.js";
   import { reportTelemetry, setupTelemetryReporting } from "./lib/utils/telemetry.js";
@@ -76,19 +77,15 @@
     sessionId: router.sessionId,
   }));
   let globalAuthError: string | null = $state(null);
-  // Authentication and disconnect both rewrite the remote choice, so only one
-  // may run at a time; otherwise a slower save could undo the other.
-  let globalAuthPending = $state(false);
   async function handleGlobalAuth() {
     const token = globalAuthToken.trim();
-    if (!token || globalAuthPending) return;
-    globalAuthPending = true;
+    if (!token || !remoteChange.begin()) return;
     globalAuthError = null;
     try {
       await commitAuthToken(token);
     } catch {
       globalAuthError = m.app_auth_save_failed();
-      globalAuthPending = false;
+      remoteChange.end();
       return;
     }
     // Full reload ensures all stores (settings, sessions, starred,
@@ -96,18 +93,17 @@
     window.location.reload();
   }
   async function handleGlobalDisconnect() {
-    if (globalAuthPending) return;
-    globalAuthPending = true;
+    if (!remoteChange.begin()) return;
     globalAuthError = null;
     try {
       await commitRemoteSelection({ serverUrl: "", token: "" });
     } catch {
       globalAuthError = m.app_auth_save_failed();
-      globalAuthPending = false;
+      remoteChange.end();
       return;
     }
     settings.needsAuth = false;
-    globalAuthPending = false;
+    remoteChange.end();
     settings.load();
   }
   import {
@@ -865,7 +861,7 @@
         />
         <button
           class="auth-card-btn"
-          disabled={globalAuthPending || !globalAuthToken.trim()}
+          disabled={remoteChange.pending || !globalAuthToken.trim()}
           onclick={handleGlobalAuth}
         >
           {m.app_auth_authenticate()}
@@ -876,7 +872,7 @@
       {/if}
       <button
         class="auth-card-disconnect"
-        disabled={globalAuthPending}
+        disabled={remoteChange.pending}
         onclick={handleGlobalDisconnect}
       >
         {m.app_auth_disconnect_reset()}

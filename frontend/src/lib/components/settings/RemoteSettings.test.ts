@@ -5,10 +5,12 @@ import { tick } from "svelte";
 
 import { initI18n } from "../../i18n/index.js";
 import { settings } from "../../stores/settings.svelte.js";
+import { remoteChange } from "../../stores/remoteChange.svelte.js";
 import RemoteSettings from "./RemoteSettings.svelte";
 
 beforeEach(() => {
   localStorage.clear();
+  remoteChange.end();
   initI18n();
   settings.requireAuth = false;
   settings.authToken = "";

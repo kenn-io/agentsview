@@ -10,6 +10,7 @@
     isRemoteConnection,
   } from "../../api/runtime.js";
   import { commitRemoteSelection } from "../../api/desktopRemote.js";
+  import { remoteChange } from "../../stores/remoteChange.svelte.js";
   import { MetadataService } from "../../api/generated/index.js";
   import { LIVE_SESSION_API_VERSION, supportsLiveSessionUpdates } from "../../api/remoteVersion.js";
   import { LatestRead } from "../../utils/latest-read.js";
@@ -17,7 +18,6 @@
   let serverUrl: string = $state(getServerUrl());
   let tokenInput: string = $state(getAuthToken());
   let testing: boolean = $state(false);
-  let saving: boolean = $state(false);
   let testResults: { tone: "success" | "warning" | "error"; message: string }[] = $state([]);
   let saveMsg: string | null = $state(null);
   let authError: string | null = $state(null);
@@ -76,17 +76,17 @@
 
   /**
    * Saves the choice before announcing it and reloading into it. The actions
-   * stay disabled until the reload, so a second choice cannot race the first.
+   * hold the remote-change lock until the reload, so a second choice cannot
+   * race the first.
    */
   async function applySelection(serverUrl: string, token: string, message: string) {
-    if (saving) return;
-    saving = true;
+    if (!remoteChange.begin()) return;
     selectionError = null;
     try {
       await commitRemoteSelection({ serverUrl, token });
     } catch {
       selectionError = m.app_auth_save_failed();
-      saving = false;
+      remoteChange.end();
       return;
     }
     saveMsg = message;
@@ -183,7 +183,12 @@
         <code class="info-value">{getServerUrl()}</code>
       </div>
       <div class="actions control-offset">
-        <Button tone="danger" surface="solid" disabled={saving} onclick={handleDisconnect}>
+        <Button
+          tone="danger"
+          surface="solid"
+          disabled={remoteChange.pending}
+          onclick={handleDisconnect}
+        >
           {m.settings_remote_disconnect()}
         </Button>
       </div>
@@ -230,7 +235,7 @@
         <Button
           tone="info"
           surface="solid"
-          disabled={saving || !serverUrl.trim()}
+          disabled={remoteChange.pending || !serverUrl.trim()}
           onclick={handleConnect}
         >
           {m.settings_remote_connect()}

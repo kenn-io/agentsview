@@ -15,6 +15,7 @@
   import { router } from "../../stores/router.svelte.js";
   import { getAuthToken, isRemoteConnection } from "../../api/runtime.js";
   import { commitAuthToken, commitRemoteSelection } from "../../api/desktopRemote.js";
+  import { remoteChange } from "../../stores/remoteChange.svelte.js";
   import { m } from "../../i18n/index.js";
   import AppearanceSettings from "./AppearanceSettings.svelte";
   import AgentDirSettings from "./AgentDirSettings.svelte";
@@ -105,20 +106,16 @@
   });
 
   let remoteSaveError: string | null = $state(null);
-  // Authentication and disconnect both rewrite the remote choice, so only one
-  // may run at a time; otherwise a slower save could undo the other.
-  let remoteActionPending = $state(false);
 
   async function handleAuthSubmit() {
     const token = authTokenInput.trim();
-    if (!token || remoteActionPending) return;
-    remoteActionPending = true;
+    if (!token || !remoteChange.begin()) return;
     remoteSaveError = null;
     try {
       await commitAuthToken(token);
     } catch {
       remoteSaveError = m.app_auth_save_failed();
-      remoteActionPending = false;
+      remoteChange.end();
       return;
     }
     window.location.reload();
@@ -126,19 +123,18 @@
 
   /**
    * Returns to the local backend; false when another action is running or the
-   * choice could not be saved. On success the action stays pending until the
-   * caller leaves the authentication prompt.
+   * choice could not be saved. On success the caller still holds the
+   * remote-change lock and releases it when it leaves the authentication prompt.
    */
   async function disconnectRemote(): Promise<boolean> {
-    if (remoteActionPending) return false;
-    remoteActionPending = true;
+    if (!remoteChange.begin()) return false;
     remoteSaveError = null;
     try {
       await commitRemoteSelection({ serverUrl: "", token: "" });
       return true;
     } catch {
       remoteSaveError = m.app_auth_save_failed();
-      remoteActionPending = false;
+      remoteChange.end();
       return false;
     }
   }
@@ -161,7 +157,7 @@
           {#if isRemoteConnection()}
             <button
               class="auth-disconnect"
-              disabled={remoteActionPending}
+              disabled={remoteChange.pending}
               onclick={async () => {
                 if (await disconnectRemote()) window.location.reload();
               }}
@@ -192,7 +188,7 @@
             />
             <button
               class="auth-btn"
-              disabled={remoteActionPending || !authTokenInput.trim()}
+              disabled={remoteChange.pending || !authTokenInput.trim()}
               onclick={handleAuthSubmit}
             >
               {m.app_auth_authenticate()}
@@ -203,11 +199,11 @@
           {/if}
           <button
             class="auth-disconnect"
-            disabled={remoteActionPending}
+            disabled={remoteChange.pending}
             onclick={async () => {
               if (!(await disconnectRemote())) return;
               settings.needsAuth = false;
-              remoteActionPending = false;
+              remoteChange.end();
               settings.load();
             }}
           >

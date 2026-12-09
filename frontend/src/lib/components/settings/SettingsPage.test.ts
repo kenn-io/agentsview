@@ -8,6 +8,7 @@ import { SettingsService } from "../../api/generated/index";
 import { settings } from "../../stores/settings.svelte.js";
 import { sync } from "../../stores/sync.svelte.js";
 import { router } from "../../stores/router.svelte.js";
+import { remoteChange } from "../../stores/remoteChange.svelte.js";
 import { initI18n, LOCALE_STORAGE_KEY, setLocale } from "../../i18n/index.js";
 import { ApiError } from "../../api/runtime.js";
 
@@ -41,6 +42,7 @@ const settingsService = SettingsService as unknown as {
 beforeEach(() => {
   vi.clearAllMocks();
   localStorage.clear();
+  remoteChange.end();
   initI18n();
   settings.loading = false;
   settings.loaded = false;
