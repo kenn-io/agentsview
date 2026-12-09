@@ -424,13 +424,13 @@ func TestProviderParserHostedOmittedParentStaysUnresolved(t *testing.T) {
 		{
 			name: "Pi Windows reference folds onto a different file", agent: parser.AgentPi,
 			sourceKey: `C:\captures\project\child.jsonl`, primary: "project/child.jsonl",
-			reference: `C:\captures\other\PARENT.jsonl`, other: "other/parent.jsonl",
+			reference: `C:\captures\sibling\PARENT.jsonl`, other: "sibling/parent.jsonl",
 			omitted: true, want: "pi:PARENT", rel: parser.RelFork,
 		},
 		{
 			name: "Pi Windows verified case alias", agent: parser.AgentPi,
 			sourceKey: `C:\captures\project\child.jsonl`, primary: "project/child.jsonl",
-			reference: `C:\captures\other\PARENT.jsonl`, other: "other/parent.jsonl",
+			reference: `C:\captures\sibling\PARENT.jsonl`, other: "sibling/parent.jsonl",
 			want: "pi:structural-header", rel: parser.RelFork,
 		},
 	} {
