@@ -957,3 +957,51 @@ func TestSearchContentHybridWordBudgetStartsAfterMeaning(t *testing.T) {
 	close(searcher.release)
 	require.ErrorIs(t, <-result, context.DeadlineExceeded)
 }
+
+type expiredBudgetSearcher struct {
+	db       *DB
+	resolved chan struct{}
+}
+
+func (s *expiredBudgetSearcher) PrepareSemanticSearch(context.Context, string) (VectorSearchPage, int, error) {
+	return func(ctx context.Context, _ int) ([]VectorHit, bool, error) {
+		select {
+		case <-s.resolved:
+		case <-ctx.Done():
+			return nil, false, ctx.Err()
+		}
+		release, err := s.db.acquireFTSLane(ctx)
+		if err != nil {
+			return nil, false, err
+		}
+		defer release()
+		return nil, true, nil
+	}, 0, nil
+}
+
+func (s *expiredBudgetSearcher) ResolveMessageUnits(_ context.Context, refs []MessageRef) ([]UnitRef, error) {
+	units := make([]UnitRef, len(refs))
+	for i, ref := range refs {
+		units[i] = UnitRef{DocKey: "unit", SessionID: ref.SessionID, OrdinalStart: ref.Ordinal, OrdinalEnd: ref.Ordinal, Subordinate: true}
+	}
+	close(s.resolved)
+	return units, nil
+}
+
+func TestSearchContentHybridExpiredSharedBudgetWithEmptyLegs(t *testing.T) {
+	d := testDB(t)
+	requireFTS(t, d)
+	seedSearchSession(t, d, "s1", "project", [][2]string{{"user", "needle"}})
+	for range 2 {
+		release, err := d.acquireFTSLane(t.Context())
+		require.NoError(t, err)
+		t.Cleanup(release)
+	}
+	d.SetVectorSearcher(&expiredBudgetSearcher{db: d, resolved: make(chan struct{})})
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	ctx = WithContentScanBudget(ctx)
+	SetContentScanDeadline(ctx, time.Now().Add(-time.Second))
+	_, err := d.SearchContent(ctx, ContentSearchFilter{Mode: "hybrid", Pattern: "needle", Scope: "top"})
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+}

@@ -2079,6 +2079,9 @@ func (db *DB) searchContentHybrid(
 	if followup != nil {
 		ctx = followup
 	}
+	if err := ctx.Err(); err != nil {
+		return ContentSearchPage{}, err
+	}
 	if len(vecLeg.ranked) == 0 && len(ftsLeg.ranked) == 0 {
 		return ContentSearchPage{}, nil
 	}
