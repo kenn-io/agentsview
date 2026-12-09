@@ -1177,11 +1177,11 @@ func TestDetectTerminalWindows(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "PowerShell", name)
 	assert.Equal(t, path, bin)
-	require.Len(t, args, 8)
+	require.Len(t, args, 9)
 	assert.Equal(t, []string{"/c", "start", "", psPath, "-NoLogo",
-		"-NoExit", "-EncodedCommand"}, args[:7])
+		"-NoProfile", "-NoExit", "-EncodedCommand"}, args[:8])
 	assert.Equal(t, "claude --resume 'abc'",
-		decodePowerShellEncodedCommandForTest(t, args[7]))
+		decodePowerShellEncodedCommandForTest(t, args[8]))
 
 	t.Setenv("PATH", t.TempDir())
 	_, _, _, err = detectTerminalWindows("x")

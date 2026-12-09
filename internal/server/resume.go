@@ -761,7 +761,7 @@ func detectTerminalWindows(
 		return "", nil, "", errors.New("powershell.exe not found")
 	}
 	return cmdExe, []string{
-		"/c", "start", "", ps, "-NoLogo", "-NoExit",
+		"/c", "start", "", ps, "-NoLogo", "-NoProfile", "-NoExit",
 		"-EncodedCommand", powerShellEncodedCommand(script),
 	}, "PowerShell", nil
 }
