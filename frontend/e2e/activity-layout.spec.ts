@@ -162,11 +162,29 @@ for (const route of ["/activity", "/quality"]) {
       expect(Math.abs((await input.boundingBox())!.width - chipWidth)).toBeLessThanOrEqual(1);
       const optionCount = await options.count();
       expect(optionCount).toBeGreaterThan(1);
+      // Every list row, label and count, fits the list without clipping.
+      const rows = await options.evaluateAll((items) =>
+        items.map((item) => {
+          const text = (el: Element | null) => {
+            if (!el) return 0;
+            const range = document.createRange();
+            range.selectNodeContents(el);
+            return range.getBoundingClientRect().width;
+          };
+          const label = item.querySelector(".kit-typeahead__option-label")!;
+          const meta = item.querySelector(".kit-typeahead__option-meta");
+          return {
+            clipped: label.scrollWidth > label.clientWidth,
+            width: text(label) + (meta ? 6 + text(meta) : 0),
+          };
+        }),
+      );
+      expect(rows.filter((row) => row.clipped)).toEqual([]);
       await page.keyboard.press("Escape");
       await expect(panel).toBeHidden();
 
       // Choosing any item shows it whole and leaves the chip's width alone.
-      let widest = 0;
+      let widest = Math.max(...rows.map((row) => row.width));
       for (let j = 0; j < optionCount; j++) {
         await trigger.click();
         await options.nth(j).click();
@@ -181,7 +199,7 @@ for (const route of ["/activity", "/quality"]) {
         widest = Math.max(widest, shown.text);
       }
 
-      // The chip is as wide as its widest item, without room to spare.
+      // The chip is as wide as its widest item or list row, without room to spare.
       const column = (await chip.locator(".kit-typeahead__value-text").boundingBox())!.width;
       expect(column).toBeLessThanOrEqual(widest + 16);
     }
