@@ -91,9 +91,10 @@ default_server = "local"          # server used for query encoding and unnamed b
 endpoint = "http://localhost:11434/v1"  # OpenAI-compatible base URL; "/embeddings" is appended
 api_key_env = "OPENAI_API_KEY"    # name of an env var holding the key; omit for anonymous access
 # api_key_file = "~/.config/agentsview/embeddings-key" # or a private file holding it
-batch_size = 32                   # inputs per HTTP call (default 32; 8 for a built-in server or a loopback Ollama)
+# batch_size = 32                 # inputs per HTTP call (default 32; 8 for a built-in server or a loopback Ollama)
 max_batch_tokens = 120000         # optional provider cap across all inputs in one call
-concurrency = 4                   # documents embedded in parallel during a build (default 4; 1 for a built-in server or a loopback Ollama)
+# concurrency = 4                 # documents embedded in parallel during a build (default 4; 1 for a built-in server or a loopback Ollama)
+                                   # leave both unset to keep these defaults; see "Built-in defaults" to tune a GPU Ollama
 timeout = "30s"                   # per-HTTP-call timeout (default "30s"; "5m" for a built-in server)
 max_retries = 3                   # attempts on 408/5xx/network errors; other 4xx fail fast (default 3)
                                    # document builds retry a 429 until it clears (or the daemon
