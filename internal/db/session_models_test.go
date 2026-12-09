@@ -142,7 +142,9 @@ func TestSessionModelsRequireEvidenceOfUse(t *testing.T) {
 	prompt.Model = "target"
 	insertMessages(t, d, reply, prev, prompt)
 	_, err := d.getWriter().Exec(t.Context(), `INSERT INTO usage_events(session_id,source,model,input_tokens,cost_microdollars)
-		VALUES ('cloud','session','`+usagefacts.UnknownModel+`',1,500000), ('cloud','session','real-cloud',1,500000)`)
+		VALUES ('cloud','session','`+usagefacts.UnknownModel+`',1,500000),
+			('cloud','session','unknown',1,500000),
+			('cloud','session','real-cloud',1,500000)`)
 	require.NoError(t, err)
 
 	match := func(model string) []string {
@@ -156,6 +158,7 @@ func TestSessionModelsRequireEvidenceOfUse(t *testing.T) {
 	}
 	require.Equal(t, []string{"answered"}, match("target"))
 	require.Empty(t, match(usagefacts.UnknownModel))
+	require.Empty(t, match("unknown"))
 	require.Equal(t, []string{"cloud"}, match("real-cloud"))
 
 	page, err := d.ListSessions(t.Context(), SessionFilter{})

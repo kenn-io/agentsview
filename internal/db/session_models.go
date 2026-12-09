@@ -59,7 +59,8 @@ const SyntheticModel = "<synthetic>"
 // modelIdentifiedPredicate excludes empty, synthetic, and placeholder models.
 func modelIdentifiedPredicate(col string) string {
 	return col + " != '' AND " + col + " != '" + SyntheticModel +
-		"' AND " + col + " != '" + usagefacts.UnknownModel + "'"
+		"' AND " + col + " != '" + usagefacts.UnknownModel +
+		"' AND " + col + " != '" + usagefacts.CodexCloudUnknownModel + "'"
 }
 
 // messageModelEvidence keeps messages a model answered. A user message

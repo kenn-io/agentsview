@@ -36,6 +36,10 @@ const RecordedCostKey = "recorded_cost_microdollars"
 // catalog has no rate for it, so such rows are priced only by their own cost.
 const UnknownModel = "<unknown>"
 
+// CodexCloudUnknownModel labels usage events when neither the token record nor
+// the thread metadata names a model.
+const CodexCloudUnknownModel = "unknown"
+
 // ReportedCostIsPrice reports whether a usage row's reported cost replaces the
 // catalog price. catalogPriced is whether the pricing catalog resolved a rate
 // for the row's model. Every status except CostStatusRecorded keeps the
