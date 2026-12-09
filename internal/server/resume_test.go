@@ -14,7 +14,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/shellquote"
 )
 
 func canonicalTestDir(path string) string {
@@ -1160,4 +1162,67 @@ func encodeCursorProjectPathForTest(path string) string {
 		})...)
 	}
 	return strings.Join(tokens, "-")
+}
+
+func decodePowerShellScript(t *testing.T, enc string) string {
+	t.Helper()
+	raw, err := base64.StdEncoding.DecodeString(enc)
+	require.NoError(t, err)
+	units := make([]uint16, len(raw)/2)
+	for i := range units {
+		units[i] = binary.LittleEndian.Uint16(raw[i*2:])
+	}
+	return string(utf16.Decode(units))
+}
+
+func TestDetectTerminalWindows(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "powershell.exe")
+	require.NoError(t, os.WriteFile(path, []byte("x"), 0o755))
+	t.Setenv("PATH", dir)
+	t.Setenv("PATHEXT", ".EXE")
+
+	bin, args, name, err := detectTerminalWindows("claude --resume 'abc'")
+	require.NoError(t, err)
+	assert.Equal(t, "PowerShell", name)
+	assert.Equal(t, path, bin)
+	assert.Equal(t, []string{"-NoLogo", "-NoExit", "-EncodedCommand",
+		powerShellEncodedCommand("claude --resume 'abc'")}, args)
+}
+
+func TestWindowsResumeCommandUsesPowerShellQuoting(t *testing.T) {
+	path := `C:\Users\O'Brien\session.jsonl`
+	cmd := resumeCommandQuoted(
+		"pi", "pi --session %s", path, "", shellquote.PowerShell,
+	)
+	assert.Equal(t, `pi --session 'C:\Users\O''Brien\session.jsonl'`, cmd)
+	assert.NotContains(t, cmd, `'"'"'`)
+	assert.Equal(t, "claude --resume 'abc' --model 'm'",
+		resumeCommandQuoted("claude", "claude --resume %s", "abc", "m", shellquote.PowerShell))
+}
+
+func TestWindowsForkTerminalScriptUsesPowerShell(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "powershell.exe"), []byte("x"), 0o755))
+	t.Setenv("PATH", dir)
+
+	script := claudeMessagePointWindowsScript(`C:\tmp\O'Brien\p.txt`, true, `C:\work`)
+	_, args, _, err := detectTerminalWindows(script)
+	require.NoError(t, err)
+	got := decodePowerShellScript(t, args[len(args)-1])
+	assert.Equal(t, script, got)
+	assert.NotContains(t, got, " < ")
+	assert.Contains(t, got, `'C:\tmp\O''Brien\p.txt'`)
+	assert.Contains(t, got, "--dangerously-skip-permissions")
+	assert.True(t, strings.HasSuffix(got, "-ErrorAction SilentlyContinue }"))
+	assert.Contains(t, got, "Remove-Item")
+}
+
+func TestWindowsDefaultTerminalExcludesCustom(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		assert.False(t, windowsDefaultTerminal(config.TerminalConfig{Mode: "auto"}))
+		return
+	}
+	assert.True(t, windowsDefaultTerminal(config.TerminalConfig{Mode: "auto"}))
+	assert.False(t, windowsDefaultTerminal(config.TerminalConfig{Mode: "custom", CustomBin: "x"}))
 }

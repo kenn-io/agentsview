@@ -24,10 +24,10 @@ import (
 	"go.kenn.io/agentsview/internal/secrets"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/sessionwatch"
+	"go.kenn.io/agentsview/internal/shellquote"
 	"go.kenn.io/agentsview/internal/signals"
 	"go.kenn.io/agentsview/internal/stringutil"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
-	"go.kenn.io/kit/consolewindow"
 )
 
 func (s *Server) registerSessionRoutes() {
@@ -1894,8 +1894,14 @@ func (s *Server) humaResumeSession(
 				session.Agent, "auto", runtime.GOOS, launchDir,
 			)
 		}
+		termCmd := launchCmd
+		if windowsDefaultTerminal(termCfg) {
+			termCmd = claudeMessagePointWindowsScript(
+				promptPath, req.SkipPermissions, launchDir,
+			)
+		}
 		termBin, termArgs, termName, termErr := detectTerminal(
-			launchCmd, detectCwd, termCfg,
+			termCmd, detectCwd, termCfg,
 		)
 		if termErr != nil {
 			log.Printf("resume: terminal detection failed: %v", termErr)
@@ -1912,7 +1918,7 @@ func (s *Server) humaResumeSession(
 			return nil, err
 		}
 		// A resumed terminal belongs to the user and outlives this request.
-		proc := consolewindow.CommandContext(context.WithoutCancel(ctx), termBin, termArgs...)
+		proc := terminalCommand(context.WithoutCancel(ctx), termCfg, termBin, termArgs)
 		proc.Stdout = nil
 		proc.Stderr = nil
 		proc.Stdin = nil
@@ -2030,7 +2036,24 @@ func (s *Server) humaResumeSession(
 			session.Agent, "auto", runtime.GOOS, launchDir,
 		)
 	}
-	termBin, termArgs, termName, termErr := detectTerminal(cmd, detectCwd, termCfg)
+	termCmd := cmd
+	if windowsDefaultTerminal(termCfg) {
+		termCmd = resumeCommandQuoted(
+			session.Agent, tmpl, resumeTarget, model, shellquote.PowerShell,
+		)
+		if session.Agent == "claude" {
+			if req.SkipPermissions {
+				termCmd += " --dangerously-skip-permissions"
+			}
+			if req.ForkSession {
+				termCmd += " --fork-session"
+			}
+		}
+		if session.Agent == "cursor" && workspaceDir != "" {
+			termCmd += " --workspace " + shellquote.PowerShell(workspaceDir)
+		}
+	}
+	termBin, termArgs, termName, termErr := detectTerminal(termCmd, detectCwd, termCfg)
 	if termErr != nil {
 		log.Printf("resume: terminal detection failed: %v", termErr)
 		return &jsonOutput[resumeResponse]{
@@ -2046,7 +2069,7 @@ func (s *Server) humaResumeSession(
 		return nil, err
 	}
 	// A resumed terminal belongs to the user and outlives this request.
-	proc := consolewindow.CommandContext(context.WithoutCancel(ctx), termBin, termArgs...)
+	proc := terminalCommand(context.WithoutCancel(ctx), termCfg, termBin, termArgs)
 	proc.Stdout = nil
 	proc.Stderr = nil
 	proc.Stdin = nil

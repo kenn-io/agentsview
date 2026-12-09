@@ -80,9 +80,17 @@ func resumeCLISessionID(agent, rawID string) string {
 }
 
 func resumeCommand(agent, tmpl, rawID, model string) string {
+	return resumeCommandQuoted(agent, tmpl, rawID, model, shellQuote)
+}
+
+// resumeCommandQuoted builds the resume command with quote applied to
+// every argument value, so the result matches the target shell's syntax.
+func resumeCommandQuoted(
+	agent, tmpl, rawID, model string, quote func(string) string,
+) string {
 	rawID = resumeCLISessionID(agent, rawID)
 	codexFormat := parser.IsCodexFormatAgent(parser.AgentType(agent))
-	cmd := fmt.Sprintf(tmpl, shellQuote(rawID))
+	cmd := fmt.Sprintf(tmpl, quote(rawID))
 	if !resumeAgentNeedsModel(agent) {
 		return cmd
 	}
@@ -91,9 +99,9 @@ func resumeCommand(agent, tmpl, rawID, model string) string {
 	}
 	switch {
 	case agent == "claude":
-		cmd += " --model " + shellQuote(model)
+		cmd += " --model " + quote(model)
 	case codexFormat:
-		cmd += " -m " + shellQuote(model)
+		cmd += " -m " + quote(model)
 	}
 	return cmd
 }
@@ -419,6 +427,8 @@ func detectTerminal(
 		return detectTerminalDarwin(cmd, cwd)
 	case "linux":
 		return detectTerminalLinux(cmd)
+	case "windows":
+		return detectTerminalWindows(cmd)
 	default:
 		return "", nil, "", fmt.Errorf(
 			"unsupported OS %q for terminal launch", runtime.GOOS,
@@ -724,6 +734,41 @@ func isDir(path string) bool {
 		return false
 	}
 	return info.IsDir()
+}
+
+// windowsDefaultTerminal reports whether a launch uses the built-in
+// Windows PowerShell terminal, which needs PowerShell syntax and its own
+// visible console. Custom terminals keep the command they were given.
+func windowsDefaultTerminal(tc config.TerminalConfig) bool {
+	return runtime.GOOS == "windows" &&
+		!(tc.Mode == "custom" && tc.CustomBin != "")
+}
+
+// detectTerminalWindows opens a PowerShell script in a new PowerShell
+// console. The script is passed encoded so quoting never depends on
+// argument parsing; the caller starts it with a visible console.
+func detectTerminalWindows(
+	script string,
+) (string, []string, string, error) {
+	ps, err := exec.LookPath("powershell.exe")
+	if err != nil {
+		return "", nil, "", errors.New("powershell.exe not found")
+	}
+	return ps, []string{
+		"-NoLogo", "-NoExit",
+		"-EncodedCommand", powerShellEncodedCommand(script),
+	}, "PowerShell", nil
+}
+
+// terminalCommand creates the terminal process. The Windows default
+// terminal gets its own visible console; everything else stays hidden.
+func terminalCommand(
+	ctx context.Context, tc config.TerminalConfig, bin string, args []string,
+) *exec.Cmd {
+	if windowsDefaultTerminal(tc) {
+		return newConsoleCommand(ctx, bin, args...)
+	}
+	return consolewindow.CommandContext(ctx, bin, args...)
 }
 
 func detectTerminalLinux(cmd string) (string, []string, string, error) {
