@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 
 	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/agentsview/internal/usagefacts"
 )
 
 type usageFactsGroup struct {
@@ -65,14 +67,24 @@ func (cache *usageCache) usageRollupQuery(
 	ctx context.Context, prepared usagePreparedWindow, filter UsageFilter,
 	resolver *export.PricingResolver, topSessionsLimit int,
 ) (usageFactsResult, error) {
+	_, result, _, err := cache.usageRollupQueryWithSnapshot(
+		ctx, prepared, filter, resolver, topSessionsLimit,
+	)
+	return result, err
+}
+
+func (cache *usageCache) usageRollupQueryWithSnapshot(
+	ctx context.Context, prepared usagePreparedWindow, filter UsageFilter,
+	resolver *export.PricingResolver, topSessionsLimit int,
+) (usageQuerySnapshot, usageFactsResult, bool, error) {
 	snapshot := prepared.snapshot
 	conn, err := cache.db.Conn(ctx)
 	if err != nil {
-		return usageFactsResult{}, err
+		return usageQuerySnapshot{}, usageFactsResult{}, false, err
 	}
 	defer conn.Close()
 	if _, err := conn.ExecContext(ctx, `BEGIN`); err != nil {
-		return usageFactsResult{}, err
+		return usageQuerySnapshot{}, usageFactsResult{}, false, err
 	}
 	committed := false
 	defer func() {
@@ -82,20 +94,22 @@ func (cache *usageCache) usageRollupQuery(
 		}
 	}()
 	if err := verifyUsageResetEpoch(ctx, conn, snapshot.resetEpoch); err != nil {
-		return usageFactsResult{}, err
+		return usageQuerySnapshot{}, usageFactsResult{}, false, err
 	}
 	if !prepared.journaled && len(snapshot.Sessions) == 0 && snapshot.CursorHighWater == 0 {
-		return usageFactsResult{MatchingSessions: make(map[string]UsageSessionInfo)}, nil
+		return snapshot, usageFactsResult{MatchingSessions: make(map[string]UsageSessionInfo)}, false, nil
 	}
 	identity := usageTimezoneIdentityFor(snapshot.location, snapshot.Intervals)
-	timezoneID, err := verifyPreparedUsageRollup(ctx, conn, identity.Key, prepared)
+	timezoneID, usedForward, err := verifyPreparedUsageRollupWithOptions(
+		ctx, conn, identity.Key, prepared, &snapshot, filter, resolver,
+	)
 	if err != nil {
-		return usageFactsResult{}, err
+		return usageQuerySnapshot{}, usageFactsResult{}, false, err
 	}
 	if prepared.snapshot.catchingUp && usageCursorIncluded(filter) {
 		snapshot.CursorHighWater, _, err = readInstalledUsageCursor(ctx, conn, timezoneID)
 		if err != nil {
-			return usageFactsResult{}, err
+			return usageQuerySnapshot{}, usageFactsResult{}, false, err
 		}
 	}
 	var result usageFactsResult
@@ -107,7 +121,7 @@ func (cache *usageCache) usageRollupQuery(
 		result, err = readUsageDailyRollups(ctx, conn, timezoneID, snapshot, filter, "")
 	}
 	if err != nil {
-		return usageFactsResult{}, err
+		return usageQuerySnapshot{}, usageFactsResult{}, false, err
 	}
 	if filter.PairwiseSides {
 		result.PairwiseEvidence = NewUsagePairwiseSides()
@@ -115,16 +129,16 @@ func (cache *usageCache) usageRollupQuery(
 	exceptions, err := readUsageRollupExceptions(
 		ctx, conn, timezoneID, snapshot, filter)
 	if err != nil {
-		return usageFactsResult{}, err
+		return usageQuerySnapshot{}, usageFactsResult{}, false, err
 	}
 	accounts, err := readUsageAccountTotals(ctx, conn, timezoneID, snapshot, filter)
 	if err != nil {
-		return usageFactsResult{}, err
+		return usageQuerySnapshot{}, usageFactsResult{}, false, err
 	}
 	exceptionGroups, err := aggregateUsageRollupExceptions(
 		exceptions, accounts, snapshot, filter, resolver, &result)
 	if err != nil {
-		return usageFactsResult{}, err
+		return usageQuerySnapshot{}, usageFactsResult{}, false, err
 	}
 	result.Groups = append(result.Groups, exceptionGroups...)
 	slices.SortFunc(result.Groups, compareUsageFactsGroup)
@@ -138,24 +152,35 @@ func (cache *usageCache) usageRollupQuery(
 	if prepared.journaled && prepared.kind == usageQueryKindTopSessions {
 		result.TopSessions, err = readUsageTopSessions(ctx, conn, timezoneID, snapshot, result, filter, topSessionsLimit)
 		if err != nil {
-			return usageFactsResult{}, err
+			return usageQuerySnapshot{}, usageFactsResult{}, false, err
 		}
 	}
 	if _, err := conn.ExecContext(ctx, `COMMIT`); err != nil {
-		return usageFactsResult{}, err
+		return usageQuerySnapshot{}, usageFactsResult{}, false, err
 	}
 	committed = true
-	return result, nil
+	return snapshot, result, usedForward, nil
 }
 
 func verifyUsageRollupQuery(
 	ctx context.Context, conn *sql.Conn, timezoneKey string,
 	snapshot usageQuerySnapshot, installs map[string]usageRollupInstall,
 ) (int64, error) {
+	timezoneID, _, err := verifyUsageRollupQueryWithOptions(
+		ctx, conn, timezoneKey, &snapshot, installs, UsageFilter{}, nil, false,
+	)
+	return timezoneID, err
+}
+
+func verifyUsageRollupQueryWithOptions(
+	ctx context.Context, conn *sql.Conn, timezoneKey string,
+	snapshot *usageQuerySnapshot, installs map[string]usageRollupInstall,
+	filter UsageFilter, resolver *export.PricingResolver, allowForward bool,
+) (int64, bool, error) {
 	var timezoneID int64
 	if err := conn.QueryRowContext(ctx, `SELECT id FROM usage_rollup_timezones
 		WHERE timezone_key = ?`, timezoneKey).Scan(&timezoneID); err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	sessionIDs := make([]string, 0, len(snapshot.Sessions)+1)
 	for _, session := range snapshot.Sessions {
@@ -194,14 +219,174 @@ func verifyUsageRollupQuery(
 		return rows.Err()
 	})
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
+	var changedIDs []string
 	for _, sessionID := range sessionIDs {
 		if err := verifyUsageRollupInstall(sessionID, installs, current); err != nil {
-			return 0, err
+			if !allowForward || sessionID == usageRollupCursorSessionID || resolver == nil {
+				return 0, false, err
+			}
+			changedIDs = append(changedIDs, sessionID)
 		}
 	}
-	return timezoneID, nil
+	if len(changedIDs) == 0 {
+		return timezoneID, false, nil
+	}
+	if err := verifyForwardUsageRollupSessions(
+		ctx, conn, timezoneID, snapshot, installs, changedIDs, filter, resolver,
+	); err != nil {
+		return 0, false, err
+	}
+	return timezoneID, true, nil
+}
+
+// verifyForwardUsageRollupSessions validates sessions whose rollup row moved
+// between preparation and the read's pinned SQLite snapshot. A moved install is
+// accepted only when it is strictly at or ahead of the snapshot's archive
+// revision under the exact same pricing catalog and rates, no session in the
+// timezone has a pending dedup invalidation, and session metadata stays
+// consistent with the filter.
+func verifyForwardUsageRollupSessions(
+	ctx context.Context, conn *sql.Conn, timezoneID int64,
+	snapshot *usageQuerySnapshot, installs map[string]usageRollupInstall,
+	changedIDs []string, filter UsageFilter, resolver *export.PricingResolver,
+) error {
+	lost, err := usageSessionsWithoutRollup(ctx, conn, timezoneID, 1)
+	if err != nil {
+		return err
+	}
+	if len(lost) > 0 {
+		return &usageCacheMissingSessionError{SessionID: lost[0]}
+	}
+	type forwardInstall struct {
+		sourceChangeRevision int64
+		sourcePricing        string
+		pricingInputs        string
+		pricingHash          string
+		baked                usageBakedSession
+		passesFilter         bool
+	}
+	canRefreshFilter := filter.ActiveSince == "" && filter.Termination == ""
+	filterArgCount := 0
+	if canRefreshFilter {
+		b := NewQueryBuilder(SQLiteQueryDialect(), 0)
+		BuildUsageSessionFilter(filter, b, "")
+		filterArgCount = len(b.Args())
+	}
+	chunkSize := max(1, maxSQLVars-filterArgCount-1)
+	found := make(map[string]forwardInstall, len(changedIDs))
+	err = QueryChunkedSize(changedIDs, chunkSize, func(chunk []string) error {
+		b := NewQueryBuilder(SQLiteQueryDialect(), 0)
+		passingExpr := "0"
+		if canRefreshFilter {
+			passingExpr = strings.Join(BuildUsageSessionFilter(filter, b, ""), " AND ")
+			if passingExpr == "" {
+				passingExpr = "1=1"
+			}
+		}
+		tzArg := b.Add(timezoneID)
+		idArgs := make([]string, len(chunk))
+		for i, id := range chunk {
+			idArgs[i] = b.Add(id)
+		}
+		query := `SELECT s.session_id, s.source_change_revision, s.source_pricing,
+			s.pricing_inputs, s.pricing_hash,
+			s.baked_agent, s.baked_started_at, s.project, s.machine, s.git_branch,
+			s.is_automated, s.user_message_count, s.group_key, s.group_label, (` + passingExpr + `)
+			FROM (SELECT *, baked_agent AS agent FROM usage_rollup_installs) s
+			WHERE s.timezone_id = ` + tzArg + ` AND s.session_id IN (` + strings.Join(idArgs, ",") + `)`
+		rows, err := conn.QueryContext(ctx, query, b.Args()...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var sessionID string
+			var item forwardInstall
+			var isAutomated int
+			if err := rows.Scan(
+				&sessionID, &item.sourceChangeRevision, &item.sourcePricing,
+				&item.pricingInputs, &item.pricingHash,
+				&item.baked.Agent, &item.baked.StartedAt, &item.baked.Project,
+				&item.baked.Machine, &item.baked.GitBranch, &isAutomated,
+				&item.baked.UserMessageCount, &item.baked.GroupKey,
+				&item.baked.GroupLabel, &item.passesFilter,
+			); err != nil {
+				return err
+			}
+			item.baked.IsAutomated = isAutomated != 0
+			found[sessionID] = item
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return err
+	}
+	pricing := newUsagePricingIdentities(resolver)
+	sessionIndex := make(map[string]int, len(snapshot.Sessions))
+	for i, session := range snapshot.Sessions {
+		sessionIndex[session.ID] = i
+	}
+	cloned := false
+	for _, sessionID := range changedIDs {
+		item, ok := found[sessionID]
+		if !ok {
+			return &usageCacheMissingSessionError{SessionID: sessionID}
+		}
+		required := installs[sessionID]
+		if item.sourceChangeRevision < snapshot.ChangeRevision ||
+			item.sourceChangeRevision < required.SourceChangeRevision ||
+			item.sourcePricing != snapshot.PricingIdentity {
+			return fmt.Errorf("%w: usage rollup session %s changed before read",
+				errUsageCacheSourceChanged, sessionID)
+		}
+		expectedHash, err := pricing.forEncoded(item.pricingInputs)
+		if err != nil {
+			return err
+		}
+		if item.pricingHash != expectedHash {
+			return fmt.Errorf("%w: usage rollup session %s changed before read",
+				errUsageCacheSourceChanged, sessionID)
+		}
+		idx, hasSession := sessionIndex[sessionID]
+		if !hasSession {
+			continue
+		}
+		if canRefreshFilter {
+			if !cloned {
+				snapshot.Sessions = slices.Clone(snapshot.Sessions)
+				cloned = true
+			}
+			session := &snapshot.Sessions[idx]
+			session.Agent = item.baked.Agent
+			session.StartedAt = item.baked.StartedAt
+			session.Project = item.baked.Project
+			session.Machine = item.baked.Machine
+			session.GitBranch = item.baked.GitBranch
+			session.IsAutomated = item.baked.IsAutomated
+			session.UserMessageCount = item.baked.UserMessageCount
+			session.GroupKey = item.baked.GroupKey
+			session.PassesFilter = item.passesFilter
+			session.StartedAtMillis = nil
+			session.StartedAtNanos = nil
+			if millis, _, _ := usagefacts.ParseTimestamp(session.StartedAt); millis != nil {
+				session.StartedAtMillis = millis
+				session.StartedAtNanos = usagefacts.ParseTimestampNanos(session.StartedAt)
+			}
+			continue
+		}
+		want := bakedUsageSession(snapshot.Sessions[idx])
+		got := item.baked
+		if filter.MinUserMessages == 0 && !filter.ExcludeOneShot {
+			want.UserMessageCount = got.UserMessageCount
+		}
+		if want != got {
+			return fmt.Errorf("%w: usage rollup session %s changed before read",
+				errUsageCacheSourceChanged, sessionID)
+		}
+	}
+	return nil
 }
 
 func verifyUsageRollupInstall(
@@ -409,16 +594,17 @@ func readUsageRollupExceptions(
 }
 
 func (cache *usageCache) usageRollupActivityQuery(
-	ctx context.Context, snapshot usageQuerySnapshot, filter UsageFilter,
-	installs map[string]usageRollupInstall,
-) (map[string]UsageSessionInfo, error) {
+	ctx context.Context, prepared usagePreparedWindow, filter UsageFilter,
+	resolver *export.PricingResolver,
+) (map[string]UsageSessionInfo, bool, error) {
+	snapshot := prepared.snapshot
 	conn, err := cache.db.Conn(ctx)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer conn.Close()
 	if _, err := conn.ExecContext(ctx, `BEGIN`); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	committed := false
 	defer func() {
@@ -428,15 +614,18 @@ func (cache *usageCache) usageRollupActivityQuery(
 		}
 	}()
 	if err := verifyUsageResetEpoch(ctx, conn, snapshot.resetEpoch); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if len(snapshot.Sessions) == 0 {
-		return make(map[string]UsageSessionInfo), nil
+		return make(map[string]UsageSessionInfo), false, nil
 	}
 	identity := usageTimezoneIdentityFor(snapshot.location, snapshot.Intervals)
-	timezoneID, err := verifyUsageRollupQuery(ctx, conn, identity.Key, snapshot, installs)
+	timezoneID, usedForward, err := verifyUsageRollupQueryWithOptions(
+		ctx, conn, identity.Key, &snapshot, prepared.installs, filter, resolver,
+		prepared.allowForwardInstalls,
+	)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	from, to := usageRollupDateBounds(snapshot)
 	rows, err := conn.QueryContext(ctx, `SELECT i.session_id, a.model
@@ -446,7 +635,7 @@ func (cache *usageCache) usageRollupActivityQuery(
 		  AND (? = '' OR a.local_date <= ?)
 		GROUP BY i.session_id, a.model`, timezoneID, from, from, to, to)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer rows.Close()
 	sessions := usageRollupSessionMap(snapshot)
@@ -455,7 +644,7 @@ func (cache *usageCache) usageRollupActivityQuery(
 		var sessionID, model string
 		if err := rows.Scan(&sessionID, &model); err != nil {
 			_ = rows.Close()
-			return nil, err
+			return nil, false, err
 		}
 		session, ok := sessions[sessionID]
 		if ok && session.PassesFilter && usageRollupModelPasses(filter, model) {
@@ -465,16 +654,16 @@ func (cache *usageCache) usageRollupActivityQuery(
 		}
 	}
 	if err := rows.Close(); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if _, err := conn.ExecContext(ctx, `COMMIT`); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	committed = true
-	return result, nil
+	return result, usedForward, nil
 }
 
 // readUsageAccountTotals reads the priced account rows that pass the

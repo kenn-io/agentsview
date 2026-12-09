@@ -36,8 +36,8 @@ type usageTimezoneIdentity struct {
 }
 
 type usageRollupInstall struct {
-	ID, FactRevision, InstallRevision int64
-	SessionID, CachedAt, PricingHash  string
+	ID, FactRevision, InstallRevision, SourceChangeRevision int64
+	SessionID, CachedAt, PricingHash                        string
 }
 
 type usageRollupMetrics struct {
@@ -601,8 +601,12 @@ func (c *usageRollupCoordinator) ensureAttempt(
 	if c.observer.beforeInstall != nil {
 		c.observer.beforeInstall(slices.Clone(builds))
 	}
-	err = installUsageRollupBuilds(
-		ctx, conn, identity, snapshot.location, builds, cross, snapshot.resetEpoch)
+	writeConn, err := c.cache.writeDB().Conn(ctx)
+	if err == nil {
+		err = installUsageRollupBuilds(
+			ctx, writeConn, identity, snapshot.location, builds, cross, snapshot.resetEpoch)
+		err = errors.Join(err, writeConn.Close())
+	}
 	metrics.InstallDuration = time.Since(installStarted)
 	if err != nil {
 		if snapshot.deferAccountBuild && errors.Is(err, errUsageCacheSourceChanged) {
@@ -661,7 +665,7 @@ func readUsageRollupInstalls(
 	pricing *usagePricingIdentities,
 ) (map[string]usageRollupInstall, map[string]bool, error) {
 	query := `SELECT i.id, i.session_id,
-		i.fact_install_revision, i.install_revision, i.cached_at,
+		i.fact_install_revision, i.install_revision, i.source_change_revision, i.cached_at,
 		i.source_sync_marker, i.source_transcript_rev, i.usage_event_fingerprint,
 		i.baked_agent, i.baked_started_at, i.project, i.machine, i.git_branch, i.is_automated, i.user_message_count, i.group_key, i.group_label, i.pricing_inputs, i.pricing_hash
 		FROM usage_rollup_timezones tz JOIN usage_rollup_installs i
@@ -698,7 +702,7 @@ func readUsageRollupInstalls(
 		var installed usageBakedSession
 		var installedInputs string
 		if err := rows.Scan(&item.ID, &item.SessionID, &item.FactRevision,
-			&item.InstallRevision, &item.CachedAt, &source.SyncMarker,
+			&item.InstallRevision, &item.SourceChangeRevision, &item.CachedAt, &source.SyncMarker,
 			&source.TranscriptRevision, &source.UsageEventFingerprint,
 			&installed.Agent, &installed.StartedAt, &installed.Project, &installed.Machine, &installed.GitBranch, &installed.IsAutomated, &installed.UserMessageCount, &installed.GroupKey, &installed.GroupLabel, &installedInputs, &item.PricingHash); err != nil {
 			_ = rows.Close()
@@ -779,23 +783,28 @@ func installUsageRollupBuilds(
 	if err := verifyUsageResetEpoch(ctx, conn, epoch); err != nil {
 		return err
 	}
-	// A fill committing between classification and this install can add a
-	// sibling for an identity that was finalized into a daily row. Abort on
-	// new crossness; crossness that disappeared keeps the conservative
-	// exception rows exact.
-	currentCross, err := loadUsageRollupCrossIdentities(ctx, conn)
-	if err != nil {
-		return err
-	}
-	if !currentCross.subsetOf(buildCross) {
-		return fmt.Errorf(
-			"%w: dedup identities gained members during rollup build",
-			errUsageCacheSourceChanged)
-	}
 	sessionIDs := make([]string, 0, len(builds))
 	for _, build := range builds {
 		if build.SessionID != usageRollupCursorSessionID {
 			sessionIDs = append(sessionIDs, build.SessionID)
+		}
+	}
+	// A fill committing between classification and this install can add a
+	// sibling for an identity that was finalized into a daily row. Abort on
+	// new crossness; crossness that disappeared keeps the conservative
+	// exception rows exact.
+	if len(sessionIDs) > 0 {
+		if err := populateUsageRollupBuildSessions(ctx, conn, sessionIDs); err != nil {
+			return err
+		}
+		currentCross, err := loadUsageRollupCrossIdentities(ctx, conn)
+		if err != nil {
+			return err
+		}
+		if !currentCross.subsetOf(buildCross) {
+			return fmt.Errorf(
+				"%w: dedup identities gained members during rollup build",
+				errUsageCacheSourceChanged)
 		}
 	}
 	cachedSessions, err := readUsageCachedSessions(ctx, conn, sessionIDs)

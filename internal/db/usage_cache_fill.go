@@ -315,15 +315,8 @@ func (c *usageFillCoordinator) fillSessionsDetached(
 		if c.observer.beforeInstall != nil {
 			c.observer.beforeInstall(slices.Clone(stable))
 		}
-		var installed map[string]usageFillResult
-		var lost []string
-		for installAttempt := 1; installAttempt <= usageFillMaxAttempts; installAttempt++ {
-			installed, lost, err = c.installSpool(
-				ctx, spool, stable, deleted, expected, epoch)
-			if err == nil || !isUsageCacheBusy(err) {
-				break
-			}
-		}
+		installed, lost, err := c.installSpool(
+			ctx, spool, stable, deleted, expected, epoch)
 		closeErr := spool.Close()
 		if err != nil {
 			return nil, errors.Join(err, closeErr)
@@ -1034,9 +1027,17 @@ func (c *usageFillCoordinator) installSpool(
 		if start > 0 {
 			batchDeleted = nil
 		}
-		batchInstalled, batchLost, err := c.installSpoolBatch(
-			ctx, spool, stable[start:end], batchDeleted, expected, epoch,
-		)
+		var batchInstalled map[string]usageFillResult
+		var batchLost []string
+		var err error
+		for installAttempt := 1; installAttempt <= usageFillMaxAttempts; installAttempt++ {
+			batchInstalled, batchLost, err = c.installSpoolBatch(
+				ctx, spool, stable[start:end], batchDeleted, expected, epoch,
+			)
+			if err == nil || !isUsageCacheBusy(err) || ctx.Err() != nil {
+				break
+			}
+		}
 		if err != nil {
 			return nil, nil, err
 		}
@@ -1053,7 +1054,7 @@ func (c *usageFillCoordinator) installSpoolBatch(
 	ctx context.Context, spool *usageFactSpool, stable []usageSourceVersion,
 	deleted []string, expected map[string]usageFillInstallExpectation, epoch int64,
 ) (map[string]usageFillResult, []string, error) {
-	conn, err := c.cache.db.Conn(ctx)
+	conn, err := c.cache.writeDB().Conn(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1656,7 +1657,7 @@ func (c *usageFillCoordinator) readCursorBatch(
 func (c *usageFillCoordinator) installCursorBatch(
 	ctx context.Context, installs []usageCursorInstall, committedThrough int64,
 ) error {
-	tx, err := c.cache.db.BeginTx(ctx, nil)
+	tx, err := c.cache.writeDB().BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
@@ -1967,7 +1968,7 @@ func (c *usageFillCoordinator) processNotificationBatch(
 }
 
 func (c *usageFillCoordinator) deleteNotificationSessions(ids []string, revision, epoch int64) error {
-	conn, err := c.cache.db.Conn(c.ctx)
+	conn, err := c.cache.writeDB().Conn(c.ctx)
 	if err != nil {
 		return err
 	}

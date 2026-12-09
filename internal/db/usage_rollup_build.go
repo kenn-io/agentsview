@@ -376,19 +376,14 @@ func addUsageFactToDailyContribution(
 	return nil
 }
 
-func loadUsageRollupFacts(
-	ctx context.Context, conn *sql.Conn, sessions map[string]usageQuerySession,
-) ([]usageRollupFact, error) {
+func populateUsageRollupBuildSessions(
+	ctx context.Context, conn *sql.Conn, ids []string,
+) error {
 	if _, err := conn.ExecContext(ctx, `CREATE TEMP TABLE IF NOT EXISTS
 		usage_rollup_build_sessions(session_id TEXT PRIMARY KEY) WITHOUT ROWID;
 		DELETE FROM usage_rollup_build_sessions`); err != nil {
-		return nil, fmt.Errorf("preparing rollup build sessions: %w", err)
+		return fmt.Errorf("preparing rollup build sessions: %w", err)
 	}
-	ids := make([]string, 0, len(sessions))
-	for id := range sessions {
-		ids = append(ids, id)
-	}
-	slices.Sort(ids)
 	for start := 0; start < len(ids); start += usageFillInstallBatchSize {
 		end := min(start+usageFillInstallBatchSize, len(ids))
 		query := `INSERT INTO usage_rollup_build_sessions(session_id) VALUES ` +
@@ -398,8 +393,22 @@ func loadUsageRollupFacts(
 			args = append(args, id)
 		}
 		if _, err := conn.ExecContext(ctx, query, args...); err != nil {
-			return nil, err
+			return err
 		}
+	}
+	return nil
+}
+
+func loadUsageRollupFacts(
+	ctx context.Context, conn *sql.Conn, sessions map[string]usageQuerySession,
+) ([]usageRollupFact, error) {
+	ids := make([]string, 0, len(sessions))
+	for id := range sessions {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	if err := populateUsageRollupBuildSessions(ctx, conn, ids); err != nil {
+		return nil, err
 	}
 	rows, err := conn.QueryContext(ctx, `SELECT f.cached_session_id, f.fact_index,
 		cs.session_id, f.source, f.message_ordinal, f.timestamp_ms, f.timestamp_ns,
