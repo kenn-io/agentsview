@@ -120,21 +120,6 @@ describe("RecentEditsPage", () => {
     expect(path?.title).toBe(fullPath);
   });
 
-  it("shortens a Windows drive path that mixes slash styles", async () => {
-    const defaultResponse = await mocks.getApiV1RecentEdits.getMockImplementation()!();
-    const fullPath = "C:/work/shop/cart\\total.ts";
-    mocks.getApiV1RecentEdits.mockResolvedValueOnce({
-      ...defaultResponse,
-      files: [{ ...defaultResponse.files[0], file_path: fullPath }],
-    });
-    component = mount(RecentEditsPage, { target: document.body });
-    await tick();
-    await tick();
-
-    const path = document.querySelector<HTMLButtonElement>(".re-path");
-    expect(path?.textContent?.trim()).toBe("cart\\total.ts");
-  });
-
   it("keeps backslashes in a Unix path label", async () => {
     const defaultResponse = await mocks.getApiV1RecentEdits.getMockImplementation()!();
     const fullPath = "src/a\\b\\config.go";

@@ -131,7 +131,6 @@
   }
 
   function shortPath(p: string) {
-    // A drive ("C:\" or "C:/") or UNC ("\\") root marks a Windows path; Unix names may contain ":" and "\".
     const sep = isAbsolutePath(p) && !p.startsWith("/") ? /([\\/])/ : /(\/)/;
     return p.split(sep).slice(-3).join("");
   }
