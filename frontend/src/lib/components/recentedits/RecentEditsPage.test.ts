@@ -67,6 +67,32 @@ vi.mock("../../stores/sessions.svelte.js", () => ({
 // @ts-ignore
 import RecentEditsPage from "./RecentEditsPage.svelte";
 
+function responseForPath(filePath: string) {
+  return {
+    files: [
+      {
+        project: "agentsview",
+        file_path: filePath,
+        edit_count: 3,
+        last_edited_at: "2026-06-24T12:00:00Z",
+        last_session_id: "s1",
+        edits_truncated: true,
+        edits: [
+          {
+            session_id: "s1",
+            ordinal: 12,
+            call_index: 0,
+            tool_name: "Edit",
+            category: "Edit",
+            timestamp: "2026-06-24T12:00:00Z",
+          },
+        ],
+      },
+    ],
+    has_more: false,
+  };
+}
+
 describe("RecentEditsPage", () => {
   let component: ReturnType<typeof mount> | undefined;
 
@@ -105,12 +131,8 @@ describe("RecentEditsPage", () => {
   });
 
   it("shortens a Windows path to its last two segments and keeps the full path in the title", async () => {
-    const defaultResponse = await mocks.getApiV1RecentEdits.getMockImplementation()!();
     const fullPath = "C:\\work\\shop\\cart\\total.ts";
-    mocks.getApiV1RecentEdits.mockResolvedValueOnce({
-      ...defaultResponse,
-      files: [{ ...defaultResponse.files[0], file_path: fullPath }],
-    });
+    mocks.getApiV1RecentEdits.mockResolvedValueOnce(responseForPath(fullPath));
     component = mount(RecentEditsPage, { target: document.body });
     await tick();
     await tick();
@@ -121,12 +143,8 @@ describe("RecentEditsPage", () => {
   });
 
   it("keeps backslashes in a Unix path label", async () => {
-    const defaultResponse = await mocks.getApiV1RecentEdits.getMockImplementation()!();
     const fullPath = "/src/a\\b\\config.go";
-    mocks.getApiV1RecentEdits.mockResolvedValueOnce({
-      ...defaultResponse,
-      files: [{ ...defaultResponse.files[0], file_path: fullPath }],
-    });
+    mocks.getApiV1RecentEdits.mockResolvedValueOnce(responseForPath(fullPath));
     component = mount(RecentEditsPage, { target: document.body });
     await tick();
     await tick();
@@ -136,12 +154,8 @@ describe("RecentEditsPage", () => {
   });
 
   it("keeps a Unix name with a colon but no drive backslash whole", async () => {
-    const defaultResponse = await mocks.getApiV1RecentEdits.getMockImplementation()!();
     const fullPath = "a:b\\cart\\total.ts";
-    mocks.getApiV1RecentEdits.mockResolvedValueOnce({
-      ...defaultResponse,
-      files: [{ ...defaultResponse.files[0], file_path: fullPath }],
-    });
+    mocks.getApiV1RecentEdits.mockResolvedValueOnce(responseForPath(fullPath));
     component = mount(RecentEditsPage, { target: document.body });
     await tick();
     await tick();
