@@ -94,7 +94,7 @@ api_key_env = "OPENAI_API_KEY"    # name of an env var holding the key; omit for
 # batch_size = 32                 # inputs per HTTP call (default 32; 8 for a built-in server or a loopback Ollama)
 max_batch_tokens = 120000         # optional provider cap across all inputs in one call
 # concurrency = 4                 # documents embedded in parallel during a build (default 4; 1 for a built-in server or a loopback Ollama)
-                                   # leave both unset to keep these defaults; see "Built-in defaults" to tune a GPU Ollama
+                                   # see "Built-in defaults" for a GPU Ollama and ollama_cpu_fallback
 timeout = "30s"                   # per-HTTP-call timeout (default "30s"; "5m" for a built-in server)
 max_retries = 3                   # attempts on 408/5xx/network errors; other 4xx fail fast (default 3)
                                    # document builds retry a 429 until it clears (or the daemon
@@ -309,14 +309,17 @@ A built-in server defaults to `batch_size = 8`, `concurrency = 1`, and
 `timeout = "5m"`. A server with an `endpoint` defaults to 32, 4, and `"30s"`.
 
 A loopback Ollama endpoint (`localhost` or a loopback IP address such as
-`127.0.0.1` or `[::1]`, on port 11434) that sets neither `batch_size` nor `concurrency` also fills 8 inputs per call,
+`127.0.0.1` or `[::1]`, on port 11434) that sets none of `batch_size`,
+`concurrency`, or `ollama_cpu_fallback` also fills 8 inputs per call,
 one request at a time. On a CPU, that keeps a search question from waiting
 behind a queue of large requests. With automatic Recall embedding on, the
 Recall fill runs on its own and may send another 8-input request to the same
 Ollama while the message index fills, so a search question can also wait
 behind one Recall batch. On a GPU, it makes builds slower, because
-Ollama can embed bigger batches together. If your Ollama uses a GPU, write both
-values on its server to restore the endpoint defaults:
+Ollama can embed bigger batches together. `ollama_cpu_fallback` exists only for
+Ollama on Apple Metal, so a server with `ollama_cpu_fallback = true` keeps the
+endpoint defaults of 32 and 4. If your Ollama uses a GPU without that option,
+write both values on its server to restore the endpoint defaults:
 
 ```toml
 [vector.embeddings.servers.ollama]
