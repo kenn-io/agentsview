@@ -309,7 +309,7 @@ A built-in server defaults to `batch_size = 8`, `concurrency = 1`, and
 `timeout = "5m"`. A server with an `endpoint` defaults to 32, 4, and `"30s"`.
 
 A loopback Ollama endpoint (`localhost` or a loopback IP address such as
-`127.0.0.1` or `[::1]`, on port 11434) that sets neither `batch_size` nor `concurrency`, and leaves `ollama_cpu_fallback` off, also fills 8 inputs per call,
+`127.0.0.1` or `[::1]`, on port 11434) that sets neither `batch_size` nor `concurrency` also fills 8 inputs per call,
 one request at a time. On a CPU, that keeps a search question from waiting
 behind a queue of large requests. With automatic Recall embedding on, the
 Recall fill runs on its own and may send another 8-input request to the same
@@ -327,9 +327,9 @@ concurrency = 4
 
 Writing only one of them keeps the endpoint default for the other.
 
-`ollama_cpu_fallback = true` also keeps the endpoint defaults. That option
-retries invalid Metal vectors on the CPU, so it marks an Ollama that runs on a
-GPU.
+`ollama_cpu_fallback = true` only turns on recovery from invalid Metal vectors,
+described below. It leaves the fill defaults unchanged, so a GPU Ollama still
+needs `batch_size = 32` and `concurrency = 4` as shown above.
 
 The 8-and-1 fill applies only to an Ollama on `localhost` or a loopback IP
 address, such as `127.0.0.1` or `[::1]`, at port 11434. An Ollama on another port or host keeps the endpoint
