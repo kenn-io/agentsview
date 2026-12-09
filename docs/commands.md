@@ -2233,6 +2233,7 @@ agentsview export sessions [flags]
 | `--wait`              | `false` | Wait for project identification                           |
 | `--start-folders`     | `false` | Include known local starting folders                      |
 | `--include-locality`  | `false` | Include each session's locality                          |
+| `--fields`            |         | Comma-separated session fields to write; default is all   |
 | `--project`           |         | Filter by exact project name                              |
 | `--exclude-project`   |         | Exclude sessions from the given project                   |
 | `--machine`           |         | ID, alias, ID/alias list, or unique display name          |
@@ -2264,12 +2265,17 @@ Because one-shot and automated sessions are excluded by default, token and cost
 totals can be lower than the full archive unless you pass the corresponding
 include flags.
 
+`--fields` writes only the listed row keys and skips the work behind the rest,
+such as usage and pricing when `model_usage` is not listed. See
+[Field selection](/docs/session-export/#field-selection).
+
 **Examples:**
 
 ```bash
 agentsview export sessions --format json
 agentsview export sessions --format ndjson --limit 100
 agentsview export sessions --all --format ndjson --project agentsview
+agentsview export sessions --all --format ndjson --fields id,start_folder,last_activity_at
 ```
 
 The JSON top level includes `schema_version`, `archive_id`, `database_id`,
@@ -2285,7 +2291,7 @@ To profile performance, `export sessions`, `export hour`, `export day`, and
 stdout.
 
 When you pass `--cursor`, you can combine it only with `--format`, `--json`,
-`--limit`, `--wait`, `--start-folders`, `--include-locality`, and the profiling
+`--limit`, `--wait`, `--start-folders`, `--include-locality`, `--fields`, and the profiling
 flags. With a cursor, `--wait`
 suppresses progress output so stderr stays machine-readable. Cursor reset
 errors write structured JSON to stderr, leave stdout empty, and exit with
@@ -2293,50 +2299,6 @@ code 4:
 
 ```json
 {"error":"cursor_reset","message":"session export cursor is no longer valid; restart the export","database_id":"..."}
-```
-
-______________________________________________________________________
-
-### `agentsview export start-folders`
-
-Export the local starting folder of every matching session: one `id`,
-`start_folder`, and `last_activity_at` per session that started in a known
-folder on this machine, newest activity first. See
-[Session Export](/docs/session-export/#start-folders) for the output contract.
-It reads only session rows, so it does not wait for project identification.
-
-```bash
-agentsview export start-folders [flags]
-```
-
-| Flag                  | Default | Description                                               |
-| --------------------- | ------- | --------------------------------------------------------- |
-| `--format`            | `json`  | Output format: `json` or `ndjson`                         |
-| `--json`              | `false` | Alias for `--format json`                                 |
-| `--project`           |         | Filter by exact project name                              |
-| `--exclude-project`   |         | Exclude sessions from the given project                   |
-| `--machine`           |         | ID, alias, ID/alias list, or unique display name          |
-| `--git-branch`        |         | Filter by project/branch token                            |
-| `--agent`             |         | Filter by agent name                                      |
-| `--date`              |         | Include sessions active on `YYYY-MM-DD`                   |
-| `--date-from`         |         | Include sessions active on or after `YYYY-MM-DD`          |
-| `--date-to`           |         | Include sessions active on or before `YYYY-MM-DD`         |
-| `--active-since`      |         | Include sessions active since an RFC3339 timestamp        |
-| `--min-messages`      | `0`     | Minimum total message count                               |
-| `--max-messages`      | `0`     | Maximum total message count                               |
-| `--min-user-messages` | `0`     | Minimum user message count                                |
-| `--include-one-shot`  | `false` | Include one-shot sessions, which are excluded by default  |
-| `--include-automated` | `false` | Include automated sessions, which are excluded by default |
-| `--include-children`  | `false` | Include subagent/child sessions                           |
-| `--outcome`           |         | Comma-separated outcome filter                            |
-| `--health-grade`      |         | Comma-separated health grade filter                       |
-| `--min-tool-failures` |         | Minimum tool-failure signal count                         |
-| `--has-secret`        | `false` | Only sessions with detected secret leaks                  |
-
-**Example:**
-
-```bash
-agentsview export start-folders --format ndjson --include-one-shot --include-automated --active-since 2026-01-01T00:00:00Z
 ```
 
 ______________________________________________________________________

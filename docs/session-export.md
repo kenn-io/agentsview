@@ -18,7 +18,6 @@ artifact.
 ```bash
 agentsview export sessions --format json
 agentsview export sessions --format ndjson
-agentsview export start-folders --format ndjson
 ```
 
 The command reads your local SQLite archive directly. You do not need a running
@@ -43,6 +42,33 @@ identities recorded when it is read. If the reporting identity changes, discard
 the saved cursor and restart from the beginning to refresh locality. In
 conversation exports, trashed and deleted sessions and sessions no longer held
 by the archive are `unknown`.
+
+### Field selection
+
+Pass `--fields` with a comma-separated list of session row keys to write only
+those keys, in their usual order. The export also skips the work behind fields
+you leave out: usage and pricing for `model_usage`, project identity for
+`project`, assistant message counts for `assistant_message_count`, and plan
+usage for `plan_usage` and `capture_coverage`. The metadata keeps
+`schema_version`, `archive_id`, `database_id`, and `cursor`; it includes
+`pricing` only when you request `model_usage` and `projects` only when you
+request `project`. Paging, cursors, and `--all` work as without `--fields`.
+
+To list local starting folders without the rest of each summary:
+
+```bash
+agentsview export sessions --all --format ndjson --fields id,start_folder,last_activity_at
+```
+
+```json
+{"type":"meta","schema_version":7,"archive_id":"...","database_id":"...","cursor":{"next":""}}
+{"id":"...","start_folder":"/work/project","last_activity_at":"2026-06-01T10:10:00Z"}
+{"id":"...","last_activity_at":"2026-06-01T09:10:00Z"}
+```
+
+Listing `start_folder` or `locality` in `--fields` includes those fields, so
+`--fields` cannot be combined with `--start-folders` or `--include-locality`. An
+unknown field name is an error that lists the valid names.
 
 ## Output shapes
 
@@ -380,11 +406,12 @@ Each cursor embeds the archive `database_id`, filter parameters, ordering,
 watermark, last keyset position, and limit. Version 7 cursors also carry
 snapshot and prefix digests. Combining `--cursor` with any query-affecting flag
 is an error. You can pair `--cursor` only with `--format`, `--json`, `--limit`,
-`--start-folders`, `--include-locality`, and `--wait`. You cannot pair it with
-`--project`, `--exclude-project`, `--machine`, `--git-branch`, `--agent`, date
-filters, `--active-since`, message-count filters, `--include-one-shot`,
-`--include-automated`, `--include-children`, `--outcome`, `--health-grade`,
-`--min-tool-failures`, `--has-secret`, `--schema-version`, or `--all`.
+`--start-folders`, `--include-locality`, `--fields`, and `--wait`. You cannot
+pair it with `--project`, `--exclude-project`, `--machine`, `--git-branch`,
+`--agent`, date filters, `--active-since`, message-count filters,
+`--include-one-shot`, `--include-automated`, `--include-children`, `--outcome`,
+`--health-grade`, `--min-tool-failures`, `--has-secret`, `--schema-version`, or
+`--all`.
 
 If a cursor belongs to another archive or requires a reset for any other reason,
 stdout stays empty, stderr receives one JSON object, and the command exits with
@@ -396,30 +423,6 @@ code 4:
 
 Other usage and validation errors follow the standard CLI error path and exit
 with code 1.
-
-## Start folders
-
-`agentsview export start-folders` lists the local starting folder of each
-matching session without the rest of the summary. It takes the same filters as
-`export sessions` and `--format json` or `--format ndjson`, and always writes
-every matching row.
-
-Each row has the `id`, `start_folder`, and `last_activity_at` that
-`export sessions --all --start-folders` reports, for sessions with a known local
-folder, in the same order. Sessions without one are omitted. Rows are not
-collapsed by folder. If the archive has no local installation ID yet, no session
-has a local folder and the export returns no rows. The command reads only
-session rows and machine identities, so it skips project, usage, and pricing
-data and does not wait for project identification. The metadata carries only
-`schema_version`, `archive_id`, and `database_id`:
-
-```json
-{"type":"meta","schema_version":7,"archive_id":"...","database_id":"..."}
-{"id":"...","start_folder":"/work/project","last_activity_at":"2026-06-01T10:10:00Z"}
-```
-
-With `--format json`, the document has `schema_version`, `archive_id`,
-`database_id`, and `sessions`.
 
 ## Daemonless schema eligibility
 

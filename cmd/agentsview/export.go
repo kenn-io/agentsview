@@ -68,6 +68,8 @@ type exportSessionsConfig struct {
 	All                bool
 	StartFolders       bool
 	Locality           bool
+	Fields             string
+	fieldList          []string
 	Wait               bool
 	MinToolFailuresSet bool
 }
@@ -90,22 +92,6 @@ type exportSessionsMetaOutput struct {
 	Cursor        exportSessionsOutputCursor        `json:"cursor"`
 	Pricing       any                               `json:"pricing"`
 	Projects      map[string]export.ProjectMapEntry `json:"projects"`
-}
-
-// exportSessionStartFoldersMeta and exportSessionStartFoldersOutput carry
-// `export start-folders` results, which load no pricing or projects.
-type exportSessionStartFoldersMeta struct {
-	Type          string `json:"type"`
-	SchemaVersion int    `json:"schema_version"`
-	ArchiveID     string `json:"archive_id"`
-	DatabaseID    string `json:"database_id"`
-}
-
-type exportSessionStartFoldersOutput struct {
-	SchemaVersion int                        `json:"schema_version"`
-	ArchiveID     string                     `json:"archive_id"`
-	DatabaseID    string                     `json:"database_id"`
-	Sessions      []db.SessionStartFolderRow `json:"sessions"`
 }
 
 type exportSessionsOutputCursor struct {
@@ -139,7 +125,6 @@ func newExportCommandWithDeps(deps exportReportingDeps) *cobra.Command {
 		},
 	}
 	cmd.AddCommand(newExportSessionsCommand())
-	cmd.AddCommand(newExportStartFoldersCommand())
 	cmd.AddCommand(newExportConversationsCommand())
 	cmd.AddCommand(newExportStatusCommand())
 	cmd.AddCommand(newExportHourCommand(deps))
@@ -222,8 +207,11 @@ func newExportSessionsCommand() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			defer startSyncProfile(*profile)()
 			cfg.MinToolFailuresSet = cmd.Flags().Changed("min-tool-failures")
-			if err := resolveExportSessionsJSONAlias(cmd.Flags(), &cfg); err != nil {
-				return err
+			if cfg.JSON {
+				if cmd.Flags().Changed("format") && cfg.Format != "json" {
+					return fmt.Errorf("--json cannot be combined with --format %s", cfg.Format)
+				}
+				cfg.Format = exportSessionsFormat("json")
 			}
 			return runExportSessions(cmd, cfg)
 		},
@@ -231,41 +219,6 @@ func newExportSessionsCommand() *cobra.Command {
 	profile = bindExportProfile(cmd)
 
 	flags := cmd.Flags()
-	bindExportSessionFilterFlags(flags, &cfg)
-	flags.IntVar(&cfg.SchemaVersion, "schema-version", export.SessionSummarySchemaVersion, "Session export schema version")
-	flags.StringVar(&cfg.Cursor, "cursor", "",
-		"Pagination cursor from a previous response")
-	flags.IntVar(&cfg.Limit, "limit", db.MaxSessionLimit,
-		fmt.Sprintf(
-			"Maximum sessions to return (default %d, max %d)",
-			db.MaxSessionLimit, db.MaxSessionLimit,
-		))
-	flags.Var(&cfg.Format, "format", "Output format: json or ndjson")
-	flags.BoolVar(&cfg.JSON, "json", false,
-		"Emit JSON output (alias for --format json)")
-	flags.BoolVar(&cfg.Wait, "wait", false, "Wait for project identification")
-	flags.BoolVar(&cfg.StartFolders, "start-folders", false,
-		"Include local Claude Code and Codex starting folders")
-	flags.BoolVar(&cfg.Locality, "include-locality", false, "Include each session's locality")
-	flags.BoolVar(&cfg.All, "all", false,
-		"Export every page as one output stream")
-	return cmd
-}
-
-func resolveExportSessionsJSONAlias(flags *pflag.FlagSet, cfg *exportSessionsConfig) error {
-	if !cfg.JSON {
-		return nil
-	}
-	if flags.Changed("format") && cfg.Format != "json" {
-		return fmt.Errorf("--json cannot be combined with --format %s", cfg.Format)
-	}
-	cfg.Format = exportSessionsFormat("json")
-	return nil
-}
-
-// bindExportSessionFilterFlags registers the session filters shared by
-// `export sessions` and `export start-folders`.
-func bindExportSessionFilterFlags(flags *pflag.FlagSet, cfg *exportSessionsConfig) {
 	flags.StringVar(&cfg.Project, "project", "",
 		"Filter by project name")
 	flags.StringVar(&cfg.ExcludeProject, "exclude-project", "",
@@ -304,6 +257,26 @@ func bindExportSessionFilterFlags(flags *pflag.FlagSet, cfg *exportSessionsConfi
 		"Minimum tool-failure signal count (0 is a valid filter)")
 	flags.BoolVar(&cfg.HasSecret, "has-secret", false,
 		"Only sessions with detected secret leaks")
+	flags.IntVar(&cfg.SchemaVersion, "schema-version", export.SessionSummarySchemaVersion, "Session export schema version")
+	flags.StringVar(&cfg.Cursor, "cursor", "",
+		"Pagination cursor from a previous response")
+	flags.IntVar(&cfg.Limit, "limit", db.MaxSessionLimit,
+		fmt.Sprintf(
+			"Maximum sessions to return (default %d, max %d)",
+			db.MaxSessionLimit, db.MaxSessionLimit,
+		))
+	flags.Var(&cfg.Format, "format", "Output format: json or ndjson")
+	flags.BoolVar(&cfg.JSON, "json", false,
+		"Emit JSON output (alias for --format json)")
+	flags.BoolVar(&cfg.Wait, "wait", false, "Wait for project identification")
+	flags.BoolVar(&cfg.StartFolders, "start-folders", false,
+		"Include local Claude Code and Codex starting folders")
+	flags.BoolVar(&cfg.Locality, "include-locality", false, "Include each session's locality")
+	flags.StringVar(&cfg.Fields, "fields", "",
+		"Comma-separated session fields to write, such as id,start_folder,last_activity_at (default: every field)")
+	flags.BoolVar(&cfg.All, "all", false,
+		"Export every page as one output stream")
+	return cmd
 }
 
 func exportDaemonCompatibilityError(ctx context.Context, cfg *config.Config, cause error) error {
@@ -335,6 +308,19 @@ func startExportDaemon(ctx context.Context, cfg *config.Config) (*DaemonRuntime,
 }
 
 func runExportSessions(cmd *cobra.Command, cfg exportSessionsConfig) error {
+	if cmd.Flags().Changed("fields") {
+		for _, opt := range []struct{ flag, field string }{
+			{"start-folders", "start_folder"}, {"include-locality", "locality"},
+		} {
+			if flag, field := opt.flag, opt.field; cmd.Flags().Changed(flag) {
+				return fmt.Errorf("--fields cannot be combined with --%s; list %s in --fields instead", flag, field)
+			}
+		}
+		var err error
+		if cfg.fieldList, err = db.ParseSessionExportFields(cfg.Fields); err != nil {
+			return err
+		}
+	}
 	if cfg.All && cfg.SchemaVersion == export.SessionSummaryIDOrderSchemaVersion {
 		return errors.New("--all cannot be combined with --schema-version 8")
 	}
@@ -417,94 +403,23 @@ func runExportSessions(cmd *cobra.Command, cfg exportSessionsConfig) error {
 
 	bw := bufio.NewWriterSize(cmd.OutOrStdout(), 256*1024)
 	enc := jsontext.NewEncoder(bw)
+	if cfg.fieldList != nil {
+		if err := writeExportSessionsFields(bw, enc, pages, cfg); err != nil {
+			return err
+		}
+		return bw.Flush()
+	}
 	if cfg.Format == "ndjson" {
 		if err := json.MarshalEncode(enc, buildExportSessionsMeta(pages)); err != nil {
 			return err
 		}
-		if err := writeExportSessionNDJSONPages(bw, enc, pages); err != nil {
+		if err := writeExportSessionNDJSONPages(bw, enc, pages, encodeExportSessionRow); err != nil {
 			return err
 		}
 		return bw.Flush()
 	}
 	output := buildExportSessionsOutput(pages)
 	if err := json.MarshalEncode(enc, output); err != nil {
-		return err
-	}
-	return bw.Flush()
-}
-
-func newExportStartFoldersCommand() *cobra.Command {
-	cfg := exportSessionsConfig{Format: exportSessionsFormat("json")}
-	cmd := &cobra.Command{
-		Use:   "start-folders",
-		Short: "Export the local starting folder of each matching session",
-		Long: "Export id, start_folder, and last_activity_at for every session that matches the filters and started in a known folder on this machine, " +
-			"newest activity first. Filters match `export sessions`.",
-		Example:      "  agentsview export start-folders --format ndjson --include-one-shot --include-automated --active-since 2026-01-01T00:00:00Z",
-		Args:         cobra.NoArgs,
-		SilenceUsage: true,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			cfg.MinToolFailuresSet = cmd.Flags().Changed("min-tool-failures")
-			if err := resolveExportSessionsJSONAlias(cmd.Flags(), &cfg); err != nil {
-				return err
-			}
-			return runExportStartFolders(cmd, cfg)
-		},
-	}
-	flags := cmd.Flags()
-	bindExportSessionFilterFlags(flags, &cfg)
-	flags.Var(&cfg.Format, "format", "Output format: json or ndjson")
-	flags.BoolVar(&cfg.JSON, "json", false,
-		"Emit JSON output (alias for --format json)")
-	return cmd
-}
-
-// runExportStartFolders reads only session rows and machine identities, so
-// pending project identification does not block it.
-func runExportStartFolders(cmd *cobra.Command, cfg exportSessionsConfig) error {
-	appCfg, err := config.LoadPFlagsFor(cmd.Flags(), config.ScopeLocal)
-	if err != nil {
-		return fmt.Errorf("loading config: %w", err)
-	}
-	ctx := cmd.Context()
-	database, err := openExportReadOnlyDB(ctx, appCfg)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = database.Close() }()
-	database.SetReportingMachine(appCfg.LocalSessionMachine())
-	filter := exportSessionsFilter(cfg)
-	if filter.Machine, err = db.ResolveMachineFilter(ctx, database, filter.Machine); err != nil {
-		return err
-	}
-	result, err := database.ExportSessionStartFolders(ctx, filter)
-	if err != nil {
-		return err
-	}
-	bw := bufio.NewWriterSize(cmd.OutOrStdout(), 256*1024)
-	enc := jsontext.NewEncoder(bw)
-	if cfg.Format == "ndjson" {
-		if err := json.MarshalEncode(enc, exportSessionStartFoldersMeta{
-			Type:          "meta",
-			SchemaVersion: export.SessionSummarySchemaVersion,
-			ArchiveID:     result.ArchiveID,
-			DatabaseID:    result.DatabaseID,
-		}); err != nil {
-			return err
-		}
-		for i := range result.Rows {
-			if err := json.MarshalEncode(enc, &result.Rows[i]); err != nil {
-				return err
-			}
-		}
-		return bw.Flush()
-	}
-	if err := json.MarshalEncode(enc, exportSessionStartFoldersOutput{
-		SchemaVersion: export.SessionSummarySchemaVersion,
-		ArchiveID:     result.ArchiveID,
-		DatabaseID:    result.DatabaseID,
-		Sessions:      result.Rows,
-	}); err != nil {
 		return err
 	}
 	return bw.Flush()
@@ -517,10 +432,118 @@ const exportNDJSONBatchRows = 256
 // exports stay parallel without copying rows or holding the full output in RAM.
 func writeExportSessionNDJSONPages(
 	bw *bufio.Writer, enc *jsontext.Encoder, pages []db.SessionExportResult,
+	encodeRow exportSessionRowEncoder,
 ) error {
 	return writeExportSessionNDJSONPagesWith(
-		bw, enc, pages, 1000, min(runtime.GOMAXPROCS(0), 8), exportNDJSONBatchRows,
+		bw, enc, pages, 1000, min(runtime.GOMAXPROCS(0), 8), exportNDJSONBatchRows, encodeRow,
 	)
+}
+
+type exportSessionRowEncoder func(*jsontext.Encoder, *db.SessionSummaryRow) error
+
+func encodeExportSessionRow(enc *jsontext.Encoder, row *db.SessionSummaryRow) error {
+	return json.MarshalEncode(enc, row)
+}
+
+// writeExportSessionsFields writes only the requested row fields. The pricing
+// and projects metadata describe model_usage and project, so they appear only
+// when those fields are requested.
+func writeExportSessionsFields(
+	bw *bufio.Writer, enc *jsontext.Encoder, pages []db.SessionExportResult, cfg exportSessionsConfig,
+) error {
+	meta, err := json.Marshal(buildExportSessionsMeta(pages))
+	if err != nil {
+		return err
+	}
+	keepMeta := func(name string) bool {
+		switch name {
+		case "pricing":
+			return slices.Contains(cfg.fieldList, "model_usage")
+		case "projects":
+			return slices.Contains(cfg.fieldList, "project")
+		case "type":
+			return cfg.Format == "ndjson"
+		}
+		return true
+	}
+	encodeRow := func(enc *jsontext.Encoder, row *db.SessionSummaryRow) error {
+		return db.EncodeSessionSummaryFields(enc, row, cfg.fieldList)
+	}
+	if cfg.Format == "ndjson" {
+		if err := writeJSONObjectMembers(enc, meta, keepMeta); err != nil {
+			return err
+		}
+		return writeExportSessionNDJSONPages(bw, enc, pages, encodeRow)
+	}
+	if err := enc.WriteToken(jsontext.BeginObject); err != nil {
+		return err
+	}
+	if err := copyJSONObjectMembers(enc, meta, keepMeta); err != nil {
+		return err
+	}
+	if err := enc.WriteToken(jsontext.String("sessions")); err != nil {
+		return err
+	}
+	if err := enc.WriteToken(jsontext.BeginArray); err != nil {
+		return err
+	}
+	for i := range pages {
+		for j := range pages[i].Rows {
+			if err := encodeRow(enc, &pages[i].Rows[j]); err != nil {
+				return err
+			}
+		}
+	}
+	if err := enc.WriteToken(jsontext.EndArray); err != nil {
+		return err
+	}
+	return enc.WriteToken(jsontext.EndObject)
+}
+
+// writeJSONObjectMembers writes object as a JSON object holding only the
+// members keep accepts.
+func writeJSONObjectMembers(enc *jsontext.Encoder, object []byte, keep func(string) bool) error {
+	if err := enc.WriteToken(jsontext.BeginObject); err != nil {
+		return err
+	}
+	if err := copyJSONObjectMembers(enc, object, keep); err != nil {
+		return err
+	}
+	return enc.WriteToken(jsontext.EndObject)
+}
+
+// copyJSONObjectMembers copies the members of object that keep accepts into
+// the object enc is writing.
+func copyJSONObjectMembers(enc *jsontext.Encoder, object []byte, keep func(string) bool) error {
+	dec := jsontext.NewDecoder(bytes.NewReader(object))
+	if _, err := dec.ReadToken(); err != nil {
+		return err
+	}
+	for dec.PeekKind() != '}' {
+		token, err := dec.ReadToken()
+		if err != nil {
+			return err
+		}
+		// The token is only valid until the next read.
+		name := token.String()
+		if !keep(name) {
+			if err := dec.SkipValue(); err != nil {
+				return err
+			}
+			continue
+		}
+		value, err := dec.ReadValue()
+		if err != nil {
+			return err
+		}
+		if err := enc.WriteToken(jsontext.String(name)); err != nil {
+			return err
+		}
+		if err := enc.WriteValue(value); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func writeExportSessionNDJSONPagesWith(
@@ -528,6 +551,7 @@ func writeExportSessionNDJSONPagesWith(
 	enc *jsontext.Encoder,
 	pages []db.SessionExportResult,
 	parallelThreshold, workers, batchRows int,
+	encodeRow exportSessionRowEncoder,
 ) error {
 	totalRows := 0
 	for i := range pages {
@@ -536,7 +560,7 @@ func writeExportSessionNDJSONPagesWith(
 	if totalRows < parallelThreshold || workers <= 1 {
 		for i := range pages {
 			for j := range pages[i].Rows {
-				if err := json.MarshalEncode(enc, &pages[i].Rows[j]); err != nil {
+				if err := encodeRow(enc, &pages[i].Rows[j]); err != nil {
 					return err
 				}
 			}
@@ -574,7 +598,7 @@ func writeExportSessionNDJSONPagesWith(
 				batchEnc := jsontext.NewEncoder(buf)
 				var encodeErr error
 				for j := range job.rows {
-					if err := json.MarshalEncode(batchEnc, &job.rows[j]); err != nil {
+					if err := encodeRow(batchEnc, &job.rows[j]); err != nil {
 						encodeErr = err
 						break
 					}
@@ -773,6 +797,7 @@ func collectExportSessionPages(
 		Filter:          exportSessionsFilter(cfg),
 		StartFolders:    cfg.StartFolders,
 		Locality:        cfg.Locality,
+		Fields:          cfg.fieldList,
 		Cursor:          cfg.Cursor,
 		UseCursorFilter: cfg.Cursor != "",
 		Limit:           cfg.Limit,

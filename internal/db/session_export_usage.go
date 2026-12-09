@@ -96,13 +96,13 @@ func (p *sessionExportUsageCachePin) close() {
 
 // beginSessionExportSnapshot pins the usage cache, then starts the archive
 // read transaction, so a live daemon advancing the cache between the two
-// cannot push the cache ahead of the archive snapshot. The pin is nil when no
-// compatible cache exists.
+// cannot push the cache ahead of the archive snapshot. The pin is nil when the
+// export reports no usage or no compatible cache exists.
 func (db *DB) beginSessionExportSnapshot(
-	ctx context.Context,
+	ctx context.Context, withUsage bool,
 ) (*sql.Tx, *sessionExportUsageCachePin, error) {
 	var pin *sessionExportUsageCachePin
-	if db.path != "" {
+	if withUsage && db.path != "" {
 		// A missing id fails the export inside the archive transaction; here
 		// it only means there is no cache to pin.
 		if id, err := sessionExportMetadataValue(

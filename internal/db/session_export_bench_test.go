@@ -310,7 +310,7 @@ func BenchmarkSessionExportLargeArchive(b *testing.B) {
 		b.Cleanup(func() { _ = ro.Close() })
 		runRoots(b, ro, f.activeSince, f.activeCount*4/5)
 	})
-	b.Run("start_folders_only", func(b *testing.B) {
+	b.Run("fields_start_folder", func(b *testing.B) {
 		f := buildSessionExportBenchFixture(b, false)
 		_, err := f.db.getWriter().Exec(b.Context(),
 			`INSERT OR REPLACE INTO pg_sync_state (key, value) VALUES ('artifact_local_installation_id', 'bench-machine')`)
@@ -319,13 +319,20 @@ func BenchmarkSessionExportLargeArchive(b *testing.B) {
 		require.NoError(b, err)
 		b.Cleanup(func() { _ = ro.Close() })
 		ro.SetReportingMachine("bench-machine")
-		filter := SessionFilter{ActiveSince: f.activeSince, IncludeChildren: true}
+		opts := SessionExportOptions{
+			Filter: SessionFilter{ActiveSince: f.activeSince, IncludeChildren: true},
+			Fields: []string{"id", "start_folder", "last_activity_at"},
+		}
 		b.ReportAllocs()
 		b.ResetTimer()
 		for b.Loop() {
-			res, err := ro.ExportSessionStartFolders(b.Context(), filter)
+			pages, err := ro.ExportAllSessionSummaries(b.Context(), opts)
 			require.NoError(b, err)
-			require.Len(b, res.Rows, f.activeCount)
+			total := 0
+			for _, p := range pages {
+				total += len(p.Rows)
+			}
+			require.Equal(b, f.activeCount, total)
 		}
 	})
 	b.Run("v7_paginated_warm_cache", func(b *testing.B) {

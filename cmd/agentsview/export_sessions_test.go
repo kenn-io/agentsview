@@ -10,11 +10,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -1748,7 +1750,7 @@ func TestWriteExportSessionNDJSONRowsParallelOrder(t *testing.T) {
 	var out bytes.Buffer
 	bw := bufio.NewWriter(&out)
 	enc := jsontext.NewEncoder(bw)
-	require.NoError(t, writeExportSessionNDJSONPagesWith(bw, enc, pages, 2, 3, 2))
+	require.NoError(t, writeExportSessionNDJSONPagesWith(bw, enc, pages, 2, 3, 2, encodeExportSessionRow))
 	require.NoError(t, bw.Flush())
 
 	lines := nonEmptyLines(out.String())
@@ -1769,52 +1771,74 @@ func TestWriteExportSessionNDJSONRowsParallelOrder(t *testing.T) {
 	boom := errors.New("broken pipe")
 	errBW := bufio.NewWriterSize(cliSearchFailWriter{err: boom}, 16)
 	errEnc := jsontext.NewEncoder(errBW)
-	err := writeExportSessionNDJSONPagesWith(errBW, errEnc, pages, 2, 3, 2)
+	err := writeExportSessionNDJSONPagesWith(errBW, errEnc, pages, 2, 3, 2, encodeExportSessionRow)
 	require.ErrorIs(t, err, boom)
 }
 
-func TestExportStartFolders(t *testing.T) {
+func TestExportSessionsFields(t *testing.T) {
 	database := seedExportSessionsArchive(t)
 	const host = "0123456789abcdef0123456789abcdef"
 	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(database.Path()), "telemetry-install-id"), []byte(host), 0o600))
 	require.NoError(t, database.SetSyncState(t.Context(), "artifact_local_installation_id", host))
 	for _, session := range []db.Session{
 		{ID: "host-new", Project: "alpha", Machine: host, Agent: "claude", StartCwd: "/work/new", StartedAt: dbtest.Ptr("2026-06-02T10:00:00Z"), EndedAt: dbtest.Ptr("2026-06-02T10:10:00Z"), MessageCount: 2, UserMessageCount: 2},
-		{ID: "host-one-shot", Project: "alpha", Machine: host, Agent: "codex", StartCwd: "/work/one-shot", StartedAt: dbtest.Ptr("2026-06-01T08:00:00Z"), EndedAt: dbtest.Ptr("2026-06-01T08:05:00Z"), MessageCount: 2, UserMessageCount: 1},
 		{ID: "foreign", Project: "alpha", Machine: "fedcba9876543210fedcba9876543210", Agent: "codex", StartCwd: "/elsewhere", StartedAt: dbtest.Ptr("2026-06-02T11:00:00Z"), EndedAt: dbtest.Ptr("2026-06-02T11:10:00Z"), MessageCount: 2, UserMessageCount: 2},
 	} {
 		insertExportSessionsTestSession(t, database, session)
 	}
 
-	stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "start-folders",
-		"--format", "ndjson", "--include-one-shot", "--include-automated",
+	stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "sessions",
+		"--format", "ndjson", "--all", "--fields", "last_activity_at,id,start_folder",
 		"--active-since", "2026-06-01T00:00:00Z")
 	require.NoError(t, err)
 	lines := nonEmptyLines(stdout)
-	require.Len(t, lines, 3)
+	require.Len(t, lines, 5)
 	var meta map[string]any
 	require.NoError(t, json.Unmarshal([]byte(lines[0]), &meta))
 	assert.Equal(t, "meta", meta["type"])
-	assert.InDelta(t, 7, meta["schema_version"], 0)
 	assert.Equal(t, "export-sessions-test-db", meta["database_id"])
-	assert.NotEmpty(t, meta["archive_id"])
-	assert.Len(t, meta, 4, "meta carries no pricing, projects, or cursor")
+	assert.NotContains(t, meta, "pricing", "pricing describes model_usage, which was not requested")
+	assert.NotContains(t, meta, "projects", "projects describe project, which was not requested")
+	assert.Contains(t, meta, "cursor")
 	assert.Equal(t, []string{
+		`{"id":"foreign","last_activity_at":"2026-06-02T11:10:00Z"}`,
 		`{"id":"host-new","start_folder":"/work/new","last_activity_at":"2026-06-02T10:10:00Z"}`,
-		`{"id":"host-one-shot","start_folder":"/work/one-shot","last_activity_at":"2026-06-01T08:05:00Z"}`,
+		`{"id":"alpha-new","last_activity_at":"2026-06-01T10:10:00Z"}`,
+		`{"id":"alpha-old","last_activity_at":"2026-06-01T09:10:00Z"}`,
 	}, lines[1:])
 
-	stdout, _, err = executeExportSessionsCommand(newRootCommand(), "export", "start-folders")
+	stdout, _, err = executeExportSessionsCommand(newRootCommand(), "export", "sessions",
+		"--json", "--limit", "1", "--fields", "id,project")
 	require.NoError(t, err)
-	var doc struct {
-		SchemaVersion int                        `json:"schema_version"`
-		DatabaseID    string                     `json:"database_id"`
-		Sessions      []db.SessionStartFolderRow `json:"sessions"`
-	}
+	var doc map[string]jsontext.Value
 	require.NoError(t, json.Unmarshal([]byte(stdout), &doc))
-	assert.Equal(t, 7, doc.SchemaVersion)
-	assert.Equal(t, "export-sessions-test-db", doc.DatabaseID)
-	assert.Equal(t, []db.SessionStartFolderRow{
-		{ID: "host-new", StartFolder: "/work/new", LastActivityAt: "2026-06-02T10:10:00Z"},
-	}, doc.Sessions, "one-shot sessions stay excluded by default")
+	assert.Contains(t, doc, "projects", "project was requested")
+	assert.NotContains(t, doc, "pricing")
+	assert.NotContains(t, doc, "type")
+	var page struct {
+		Cursor struct {
+			Next string `json:"next"`
+		} `json:"cursor"`
+		Sessions []map[string]any `json:"sessions"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(stdout), &page))
+	require.Len(t, page.Sessions, 1)
+	assert.ElementsMatch(t, []string{"id", "project"}, slices.Collect(maps.Keys(page.Sessions[0])))
+	assert.NotEmpty(t, page.Cursor.Next, "paging works with --fields")
+}
+
+func TestExportSessionsFieldsRejectsConflicts(t *testing.T) {
+	seedExportSessionsArchive(t)
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--fields", "id", "--start-folders"}, "--fields cannot be combined with --start-folders; list start_folder in --fields instead"},
+		{[]string{"--fields", "id", "--include-locality"}, "--fields cannot be combined with --include-locality; list locality in --fields instead"},
+		{[]string{"--fields", "id,cwd"}, `unknown session export field "cwd"`},
+	} {
+		stdout, _, err := executeExportSessionsCommand(newRootCommand(), append([]string{"export", "sessions"}, tc.args...)...)
+		require.ErrorContains(t, err, tc.want, tc.args)
+		assert.Empty(t, stdout)
+	}
 }

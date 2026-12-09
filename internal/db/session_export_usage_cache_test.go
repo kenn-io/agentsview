@@ -1272,7 +1272,7 @@ func TestSessionExportUsageCacheSurvivesWritesDuringOpen(t *testing.T) {
 			dbID, err := ro.GetDatabaseID(ctx)
 			require.NoError(t, err)
 
-			tx, pin, err := ro.beginSessionExportSnapshot(ctx)
+			tx, pin, err := ro.beginSessionExportSnapshot(ctx, true)
 			require.NoError(t, err)
 			defer func() { _ = tx.Rollback() }()
 			require.NotNil(t, pin, "a warmed cache must be pinned")
