@@ -123,6 +123,16 @@ func TestCleanChatGPTMarkup(t *testing.T) {
 			want: "<TABLE><TR><TD>a</TD></TR></TABLE>\n<B>bold</B> and <details OPEN><summary>s</summary>body</details>",
 		},
 		{
+			name: "HTML link does not hold later code inside a component",
+			in:   "<link rel=\"stylesheet\" href=\"a.css\">\n<LINK REL=\"icon\" HREF=\"b.png\">\n\nExample:\n\n    keep <Entity value=\"x\"/> literal",
+			want: "<link rel=\"stylesheet\" href=\"a.css\">\n<LINK REL=\"icon\" HREF=\"b.png\">\n\nExample:\n\n    keep <Entity value=\"x\"/> literal",
+		},
+		{
+			name: "Link component with a url in any case",
+			in:   "See <LINK URL=\"https://example.com/v\" TITLE=\"the video\"/>.",
+			want: "See [the video](https://example.com/v).",
+		},
+		{
 			name: "component names match in any case",
 			in:   "Use <ENTITY value=\"x\"/> and <entity value=\"y\"/>.\n\n<codeblock language=\"go\">\nfmt.Println(1)\n</CODEBLOCK>",
 			want: "Use x and y.\n\n```go\nfmt.Println(1)\n```",

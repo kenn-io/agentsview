@@ -127,8 +127,8 @@ const (
 	puaSep   = ''
 )
 
-// Tag names are matched case-insensitively: parseChatGPTTag lowercases them,
-// so every name below is lowercase.
+// Tag and attribute names are matched case-insensitively: parseChatGPTTag
+// lowercases them, so every name below is lowercase.
 
 // chatGPTLayoutTags are Intelligent UI layout and widget tags that have no
 // HTML meaning in an answer, so they are always component markup.
@@ -214,7 +214,7 @@ func parseChatGPTTag(s string, i int) (chatGPTTag, bool) {
 		if j == nameStart {
 			return t, false
 		}
-		name := s[nameStart:j]
+		name := strings.ToLower(s[nameStart:j])
 		value := "true"
 		if j < len(s) && s[j] == '=' {
 			t.valued = true
@@ -317,6 +317,11 @@ func isSpaceByte(b byte) bool  { return b == ' ' || b == '\t' || b == '\n' || b 
 // an answer may legitimately contain: a known component name, or a tag with a
 // JSX {...} attribute value.
 func (t chatGPTTag) isComponent() bool {
+	if t.name == "link" {
+		// HTML <link> is a void element with an href; the component has a url.
+		_, url := t.attrs["url"]
+		return url || t.jsx
+	}
 	return t.isKnown() || t.jsx
 }
 
