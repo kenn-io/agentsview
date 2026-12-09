@@ -1455,7 +1455,7 @@ func TestServer_SearchContentIncludeOneShot(t *testing.T) {
 	defer server.Close()
 
 	srv := newServer(ServeOptions{
-		Service: servicehttp.NewHTTPBackendForServer(server.URL, "", servicehttp.HTTPServerCapabilities{APIVersion: service.SessionModelFilterAPIVersion}),
+		Service: servicehttp.NewHTTPBackend(server.URL, "", false, ""),
 		Now:     func() time.Time { return fixedNow },
 	})
 	st, ct := newInMemoryPair(t, srv)
@@ -2260,7 +2260,7 @@ func TestListSessionsIncludesBrowserLink(t *testing.T) {
 		fmt.Fprint(w, `{"sessions":[{"id":"codex:session-42"}]}`)
 	}))
 	defer server.Close()
-	tools := &toolset{svc: servicehttp.NewHTTPBackendForServer(server.URL, "", servicehttp.HTTPServerCapabilities{APIVersion: service.SessionModelFilterAPIVersion})}
+	tools := &toolset{svc: servicehttp.NewHTTPBackend(server.URL, "", false, "")}
 	_, out, err := tools.listSessions(t.Context(), nil, listSessionsIn{})
 	require.NoError(t, err)
 	require.Len(t, out.Sessions, 1)
@@ -2353,7 +2353,7 @@ func TestListSessionsOneShotHTTPPresence(t *testing.T) {
 				}))
 				t.Cleanup(srv.Close)
 				ts := &toolset{svc: servicehttp.NewHTTPBackendForServer(srv.URL, "",
-					servicehttp.HTTPServerCapabilities{APIVersion: service.SessionModelFilterAPIVersion})}
+					servicehttp.HTTPServerCapabilities{APIVersion: service.SessionAnnotationsAPIVersion})}
 				in := selection.in
 				require.NoError(t, json.Unmarshal([]byte(tc.args), &in))
 				_, _, err := ts.listSessions(t.Context(), nil, in)
@@ -2892,26 +2892,4 @@ func TestSearchContentTimeoutAdvice(t *testing.T) {
 	_, _, err := ts.searchContent(t.Context(), nil, searchContentIn{Pattern: "needle", IncludeActive: true})
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	assert.ErrorContains(t, err, "date_from, project, or session_id")
-}
-
-func TestListSessions_ModelFilterAndModels(t *testing.T) {
-	ts, d := newTestToolset(t)
-	for _, id := range []string{"sol", "other"} {
-		dbtest.SeedSession(t, d, id, "proj", dbtest.WithMessageCounts(4, 2))
-	}
-	asst := func(sid string, ord int, model string) db.Message {
-		m := dbtest.AsstMsg(sid, ord, "reply")
-		m.Model = model
-		return m
-	}
-	dbtest.SeedMessages(t, d,
-		asst("sol", 0, "gpt-6.1-sol"),
-		asst("other", 0, "claude-opus-5-5"),
-	)
-
-	_, out, err := ts.listSessions(t.Context(), nil, listSessionsIn{Model: "gpt-6.1-sol"})
-	require.NoError(t, err)
-	require.Len(t, out.Sessions, 1)
-	assert.Equal(t, "sol", out.Sessions[0].SessionID)
-	assert.Equal(t, []string{"gpt-6.1-sol"}, out.Sessions[0].Models)
 }

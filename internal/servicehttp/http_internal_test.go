@@ -82,8 +82,7 @@ func TestListForwardsListOptions(t *testing.T) {
 		_, _ = w.Write([]byte(`{"sessions":[]}`))
 	}))
 	t.Cleanup(srv.Close)
-	backend := NewHTTPBackendForServer(srv.URL, "", HTTPServerCapabilities{APIVersion: service.SessionModelFilterAPIVersion})
-	_, err := backend.List(t.Context(), service.ListFilter{Timezone: "America/New_York", Cursor: "next-page", IncludeSource: true})
+	_, err := NewHTTPBackend(srv.URL, "", false, "").List(t.Context(), service.ListFilter{Timezone: "America/New_York", Cursor: "next-page", IncludeSource: true})
 	require.NoError(t, err)
 }
 
@@ -289,8 +288,7 @@ func TestListForwardsSessionIDs(t *testing.T) {
 				_, _ = w.Write([]byte(`{"sessions":[]}`))
 			}))
 			t.Cleanup(srv.Close)
-			backend := NewHTTPBackendForServer(srv.URL, "", HTTPServerCapabilities{APIVersion: service.SessionModelFilterAPIVersion})
-			_, err := backend.List(t.Context(), service.ListFilter{IDs: tt.ids})
+			_, err := NewHTTPBackend(srv.URL, "", false, "").List(t.Context(), service.ListFilter{IDs: tt.ids})
 			require.NoError(t, err)
 		})
 	}

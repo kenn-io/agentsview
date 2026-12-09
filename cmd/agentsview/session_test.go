@@ -665,9 +665,6 @@ func TestSessionList_ServerFlagUsesHTTP(t *testing.T) {
 	var gotPath, gotProject string
 	ts := httptest.NewServer(http.HandlerFunc(
 		func(w http.ResponseWriter, r *http.Request) {
-			if answerSessionListVersion(w, r) {
-				return
-			}
 			assert.Equal(t, http.MethodGet, r.Method)
 			w.Header().Set("Content-Type", "application/json")
 			if r.URL.Path == "/api/v1/machines" {
@@ -754,9 +751,6 @@ func TestSessionList_ServerFlagDoesNotSendConfigAuthToken(t *testing.T) {
 
 	ts := httptest.NewServer(http.HandlerFunc(
 		func(w http.ResponseWriter, r *http.Request) {
-			if answerSessionListVersion(w, r) {
-				return
-			}
 			assert.Empty(t, r.Header.Get("Authorization"))
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"sessions":[],"total":0}`))
@@ -774,9 +768,6 @@ func TestSessionList_ServerFlagDoesNotLoadLocalConfig(t *testing.T) {
 
 	ts := httptest.NewServer(http.HandlerFunc(
 		func(w http.ResponseWriter, r *http.Request) {
-			if answerSessionListVersion(w, r) {
-				return
-			}
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"sessions":[],"total":0}`))
 		}))
@@ -793,9 +784,6 @@ func TestSessionList_ServerTokenSendsBearer(t *testing.T) {
 
 	ts := httptest.NewServer(http.HandlerFunc(
 		func(w http.ResponseWriter, r *http.Request) {
-			if answerSessionListVersion(w, r) {
-				return
-			}
 			assert.Equal(t, "Bearer remote-secret",
 				r.Header.Get("Authorization"))
 			w.Header().Set("Content-Type", "application/json")
@@ -3636,15 +3624,4 @@ func TestSessionUsageWaitCapsStartedRefresh(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		require.FailNow(t, "server did not observe refresh cancellation")
 	}
-}
-
-// answerSessionListVersion serves the API version probe that remote session
-// lists make before listing; it reports whether it handled the request.
-func answerSessionListVersion(w http.ResponseWriter, r *http.Request) bool {
-	if r.URL.Path != "/api/v1/version" {
-		return false
-	}
-	writeJSONResponse(w, fmt.Sprintf(
-		`{"api_version":%d}`, service.SessionModelFilterAPIVersion))
-	return true
 }

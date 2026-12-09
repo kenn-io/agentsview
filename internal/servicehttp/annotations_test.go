@@ -72,7 +72,7 @@ func TestAnnotationListPreservesExplicitExclusions(t *testing.T) {
 			_, _ = w.Write([]byte(`{"sessions":[],"total":0}`))
 		}))
 		t.Cleanup(srv.Close)
-		backend := NewHTTPBackendForServer(srv.URL, "", HTTPServerCapabilities{APIVersion: service.SessionModelFilterAPIVersion})
+		backend := NewHTTPBackendForServer(srv.URL, "", HTTPServerCapabilities{APIVersion: service.SessionAnnotationsAPIVersion})
 		_, err := backend.List(t.Context(), filter)
 		require.NoError(t, err)
 	}
@@ -100,6 +100,10 @@ func TestSessionAnnotationsRefuseOlderServer(t *testing.T) {
 				_, err := b.UpdateSessionLabels(t.Context(), "worker", []string{"nightly"}, nil, false)
 				return err
 			}},
+			{"plain list", func(b *httpBackend) error {
+				_, err := b.List(t.Context(), service.ListFilter{Project: "p"})
+				return err
+			}},
 		} {
 			t.Run(versionSource+"/"+tt.name, func(t *testing.T) {
 				paths := []string{}
@@ -119,6 +123,11 @@ func TestSessionAnnotationsRefuseOlderServer(t *testing.T) {
 					backend = NewHTTPBackendForServer(srv.URL, "", HTTPServerCapabilities{APIVersion: 10}).(*httpBackend)
 				}
 				err := tt.call(backend)
+				if tt.name == "plain list" {
+					require.NoError(t, err)
+					assert.Equal(t, []string{"/api/v1/sessions"}, paths)
+					return
+				}
 				require.ErrorContains(t, err, "restart or upgrade the server")
 				if versionSource == "probed" {
 					assert.Equal(t, []string{"/api/v1/version"}, paths)
@@ -130,17 +139,26 @@ func TestSessionAnnotationsRefuseOlderServer(t *testing.T) {
 	}
 }
 
-func TestListRefusesServerWithoutSessionModels(t *testing.T) {
-	requests := 0
+func TestListModelFilterRefusesOlderServer(t *testing.T) {
+	paths := []string{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requests++
-		assert.Equal(t, "/api/v1/version", r.URL.Path)
+		paths = append(paths, r.URL.Path)
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"api_version":57}`))
+		if r.URL.Path == "/api/v1/version" {
+			_, _ = w.Write([]byte(`{"api_version":57}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"sessions":[],"total":0}`))
 	}))
 	t.Cleanup(srv.Close)
 	backend := NewHTTPBackend(srv.URL, "", false, "").(*httpBackend)
-	_, err := backend.List(t.Context(), service.ListFilter{})
+
+	_, err := backend.List(t.Context(), service.ListFilter{Model: "gpt-6.1-sol"})
 	require.ErrorContains(t, err, "server API version 57")
-	assert.Equal(t, 1, requests)
+	assert.Equal(t, []string{"/api/v1/version"}, paths)
+
+	paths = nil
+	_, err = backend.List(t.Context(), service.ListFilter{Project: "p"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"/api/v1/sessions"}, paths)
 }

@@ -30,16 +30,10 @@ func TestCompactionSummariesDaemonReplacement(t *testing.T) {
 	defer srv.Close()
 	backend := servicehttp.NewHTTPBackend(srv.URL, "", false, "")
 	req := service.CompactionSummariesRequest{ActiveSince: "2024-06-01T00:00:00Z"}
-	// A supported daemon is probed for compaction and again for the session list.
-	wantProbes := 0
-	for _, v := range []int32{service.SessionModelFilterAPIVersion, 19, service.SessionModelFilterAPIVersion, service.SessionModelFilterAPIVersion + 1} {
+	for i, v := range []int32{20, 19, 20, 21} {
 		version.Store(v)
-		wantProbes++
-		if v >= service.SessionModelFilterAPIVersion {
-			wantProbes++
-		}
 		out, err := service.CompactionSummaries(t.Context(), backend, req)
-		if v >= service.SessionModelFilterAPIVersion {
+		if v >= 20 {
 			require.NoError(t, err)
 			require.Len(t, out.Summaries, 2)
 			assert.Equal(t, "summary", out.Summaries[0].Content)
@@ -47,6 +41,6 @@ func TestCompactionSummariesDaemonReplacement(t *testing.T) {
 			require.ErrorContains(t, err, fmt.Sprintf("API version %d", v))
 			assert.Empty(t, out.Summaries)
 		}
-		assert.EqualValues(t, wantProbes, probes.Load())
+		assert.EqualValues(t, i+1, probes.Load())
 	}
 }
