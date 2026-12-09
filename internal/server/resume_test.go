@@ -114,6 +114,26 @@ func TestResumeCommandCodexRevertPage(t *testing.T) {
 	}
 }
 
+func TestResumeCommandCopilotSubagent(t *testing.T) {
+	const conv = "a108ddbe-acdb-42f4-a35e-6c2938bf038b"
+	tests := []struct {
+		name  string
+		agent string
+		rawID string
+		want  string
+	}{
+		{"copilot parent conversation", "copilot", conv, "copilot --resume=" + conv},
+		{"copilot subagent resumes owning conversation", "copilot", conv + ":agent:child-a", "copilot --resume=" + conv},
+		{"copilot nested subagent resumes owning conversation", "copilot", conv + ":agent:nested-child-1", "copilot --resume=" + conv},
+		{"other agent keeps :agent: suffix", "claude", conv + ":agent:child-a", "claude --resume '" + conv + ":agent:child-a'"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, resumeCommand(tt.agent, resumeAgents[tt.agent], tt.rawID, ""))
+		})
+	}
+}
+
 func TestCommandInWorkspace(t *testing.T) {
 	for _, tc := range []struct{ dir, want string }{
 		{"/work/it's", `cd '/work/it'"'"'s' && agy`},

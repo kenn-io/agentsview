@@ -192,6 +192,22 @@ describe("buildResumeCommand", () => {
     );
   });
 
+  it("resumes the owning conversation for copilot subagent sessions", () => {
+    const conv = "a108ddbe-acdb-42f4-a35e-6c2938bf038b";
+    expect(buildResumeCommand("copilot", `copilot:${conv}:agent:child-a`)).toBe(
+      `copilot --resume=${conv}`,
+    );
+    expect(buildResumeCommand("copilot", `copilot:${conv}:agent:nested-child-1`)).toBe(
+      `copilot --resume=${conv}`,
+    );
+    expect(buildResumeCommand("copilot", `devbox1~copilot:${conv}:agent:child-a`)).toBe(
+      `copilot --resume=${conv}`,
+    );
+    expect(buildResumeCommand("claude", `${conv}:agent:child-a`)).toBe(
+      `claude --resume '${conv}:agent:child-a'`,
+    );
+  });
+
   describe("claude flags", () => {
     const id = "test-session";
 

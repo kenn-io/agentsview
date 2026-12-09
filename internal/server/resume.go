@@ -76,6 +76,11 @@ func resumeCLISessionID(agent, rawID string) string {
 		// Codex stores a revert page as <thread>_<rollout>; the CLI resumes the thread.
 		rawID = parser.CodexThreadIDFromSessionKey(rawID)
 	}
+	if agent == string(parser.AgentCopilot) {
+		// Copilot subagent sessions are stored as <conversation>:agent:<agent>;
+		// the CLI resumes the owning conversation.
+		rawID = parser.CopilotConversationID(rawID)
+	}
 	return rawID
 }
 

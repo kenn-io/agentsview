@@ -2075,7 +2075,8 @@ fixtures retain this field; missing identities remain source-local.
 ## GitHub Copilot CLI (`copilot`)
 
 - **Format:** Flat session JSONL or a session directory containing
-  `events.jsonl`.
+  `events.jsonl`. One file can contain the main conversation and interleaved
+  subagent conversations.
 
 - **Evidence:** `documentation`.
 
@@ -2106,7 +2107,41 @@ fixtures retain this field; missing identities remain source-local.
   tokens. Without per-call usage, shutdown metrics supply totals, then known
   per-message output is the fallback. Known-model tokens use catalog
   estimates. A usable receipt after the latest reported-cost shutdown clears
-  that stale cost only when receipts supply the per-call usage.
+  that stale cost only when receipts supply the per-call usage. Request rows
+  and assistant output are overlapping observations: only the positive
+  per-model difference becomes additional output usage. Receipt timestamps
+  cannot determine message coverage because a receipt can precede its own
+  assistant messages.
+
+- **Subagents (reverified 2026-12-05):** Local Copilot CLI 1.0.118 through
+  1.0.121 transcripts carry a top-level `agentId` on subagent lifecycle,
+  message, tool, and `session.usage_record` events. `subagent.started` carries
+  the spawning `data.toolCallId`, `agentName`, `agentDisplayName`, and
+  `model`; `subagent.configured` can supply the selected model. Forwarded
+  events can carry `occurredAt` separately from their persistence `timestamp`.
+  The local index's `assistant_usage_events.agent_id` matches the transcript's
+  `agentId`; `parent_tool_call_id` is also an optional ownership column. These
+  are observed artifacts, not a public persistence schema.
+
+    AgentsView emits one linked child session per agent ID, scoped to the
+    containing session. It separates messages, tools, and usage, links the
+    spawning task call, and keeps subsequent turns under the same child.
+    `data.parentToolCallId` also routes events to a spawn whose agent ID is
+    known from transcript or index ownership; subagent events without any
+    observed agent ID remain on the parent session. Missing lifecycle records do
+    not discard explicitly owned messages or index usage. Stores without
+    ownership columns cannot safely split usage; these sessions use owned
+    transcript receipts instead.
+
+    Shutdown `modelMetrics` and `totalNanoAiu` include children. The observed
+    `agentMetrics.main` bucket supplies parent-only shutdown accounting, but
+    other buckets group agent types rather than individual runs. The inclusive
+    total is retained separately with `subagent_scope: included`, never added to
+    the parent's own usage. Child request tokens use catalog estimates;
+    agent-type costs are not prorated between children. Without parent-only
+    shutdown metrics, owned requests and message output remain the additive
+    usage sources. Data version 216 reparses available Copilot sources in place
+    and retains existing parent/source identities and source-missing history.
 
 - **Receipt schema:** Reverified 2026-10-31 against the published
   [Copilot CLI 1.0.105 Linux x64 package](https://registry.npmjs.org/@github/copilot-linux-x64/-/copilot-linux-x64-1.0.105.tgz)
@@ -2708,8 +2743,9 @@ fixtures retain this field; missing identities remain source-local.
 
 ## OpenCode (`opencode`)
 
-**V2 cost check (2026-12-08, issue #3686):** Cloned upstream at `0afceeb6baa0a3fce32a61ab2f961b4351d5fd13`.
-Each v2 assistant row holds one model request. When the step ends, the
+**V2 cost check (2026-12-08, issue #3686):** Cloned upstream at
+`0afceeb6baa0a3fce32a61ab2f961b4351d5fd13`. Each v2 assistant row holds one
+model request. When the step ends, the
 [message updater](https://github.com/anomalyco/opencode/blob/0afceeb6baa0a3fce32a61ab2f961b4351d5fd13/packages/core/src/session/message-updater.ts#L276)
 copies the step's `cost` and `tokens` onto the row.
 [`SessionUsage.record`](https://github.com/anomalyco/opencode/blob/0afceeb6baa0a3fce32a61ab2f961b4351d5fd13/packages/core/src/session/usage.ts#L57)
@@ -2718,8 +2754,8 @@ GitHub Copilot's charge comes from its `total_nano_aiu`
 ([billing](https://github.com/anomalyco/opencode/blob/0afceeb6baa0a3fce32a61ab2f961b4351d5fd13/packages/ai/src/protocols/shared.ts#L74)). Other endpoints
 get the catalog estimate. ChatGPT subscription models have no rates
 ([chatgpt.ts](https://github.com/anomalyco/opencode/blob/0afceeb6baa0a3fce32a61ab2f961b4351d5fd13/packages/core/src/plugin/provider/chatgpt.ts#L344)), so
-they record $0. Completed and failed compaction rows store the summary
-request's `cost` and `tokens` in
+they record $0. Completed and failed compaction rows store the summary request's
+`cost` and `tokens` in
 [`CompactionUsage`](https://github.com/anomalyco/opencode/blob/0afceeb6baa0a3fce32a61ab2f961b4351d5fd13/packages/schema/src/session-message.ts#L259).
 Completed ones also store its `model`
 ([compaction.ts](https://github.com/anomalyco/opencode/blob/0afceeb6baa0a3fce32a61ab2f961b4351d5fd13/packages/core/src/session/compaction.ts#L976)).
@@ -2731,14 +2767,14 @@ publishes
 [`cost: 0`](https://github.com/anomalyco/opencode/blob/dff8fbc149fb7492e4f07b713ac31ea70d9a541c/packages/core/src/session/runner/llm.ts#L338)
 for every step. Builds from v2.0.27 (`5caf1f9f6f5f30e13fc50a788ad953d97ae3748f`,
 "promote v2 to dev") compute the catalog cost. Builds from v2.2.0
-(`4cba1b7f5ded9b9fb3a3336baa1510b1ed3378aa`) prefer the reported charge.
-Kilo's current v2 writer still
+(`4cba1b7f5ded9b9fb3a3336baa1510b1ed3378aa`) prefer the reported charge. Kilo's
+current v2 writer still
 [hardcodes 0](https://github.com/Kilo-Org/kilocode/blob/1f7d26fa15a776228f1e51668d606bae74b56790/packages/core/src/session/runner/llm.ts#L344).
 `time.streamed` separates the two kinds of row. The
-[updater](https://github.com/anomalyco/opencode/blob/0afceeb6baa0a3fce32a61ab2f961b4351d5fd13/packages/core/src/session/message-updater.ts#L268) stamps
-it when a step streams. It first appears at
-`91028a690be4ae763141878b6c3f57b43c585d80` on the v2 branch, where the step
-cost is
+[updater](https://github.com/anomalyco/opencode/blob/0afceeb6baa0a3fce32a61ab2f961b4351d5fd13/packages/core/src/session/message-updater.ts#L268)
+stamps it when a step streams. It first appears at
+`91028a690be4ae763141878b6c3f57b43c585d80` on the v2 branch, where the step cost
+is
 [already calculated](https://github.com/anomalyco/opencode/blob/91028a690be4ae763141878b6c3f57b43c585d80/packages/core/src/session/runner/llm.ts#L397).
 Neither the hardcoding writers nor Kilo ever set it. Agentsview therefore keeps
 an assistant row's `cost` as a recorded cost when it is above zero, or when it
@@ -2747,13 +2783,13 @@ is zero on a row with `time.streamed`. Rows the
 copied carry the legacy message cost and no `time.streamed`, so their positive
 costs are kept and their zeros are not. A completed compaction with a model
 becomes a hidden usage-only assistant row placed before its boundary, carrying
-that request's tokens and recorded cost. A failed compaction names no model,
-so its usage is left out. As for v1, a recorded cost prices a row only when the
+that request's tokens and recorded cost. A failed compaction names no model, so
+its usage is left out. As for v1, a recorded cost prices a row only when the
 catalog has no rate. Data version 215 reparses the four OpenCode-family
 providers in place. `TestOpenCodeV2RecordedCost`,
 `TestOpenCodeV2CompactionUsage`, and `TestOpenCodeV2RecordedCostsReachUsage`
-cover parsing through pricing. The synthetic corpus input
-`opencode-v2-cost.db` guards the stored output.
+cover parsing through pricing. The synthetic corpus input `opencode-v2-cost.db`
+guards the stored output.
 
 **Part rows check (2026-12-01):** OpenCode
 [v2.4.0](https://github.com/anomalyco/opencode/releases/tag/v2.4.0) saves each
@@ -3017,10 +3053,11 @@ preservation of archived messages for OpenCode, Kilo, MiMoCode, and Icodemate.
   costs as a recorded cost (data version 176), which prices the message only
   when the catalog has no rate for its model. The message `cost` is not used,
   because Kilo and MiMo Code add costs that belong to other requests to it.
-  The v2 path's recorded costs are described in the V2 cost check above. Reverified 2026-09-07: the pinned `message-v2.ts`
-  hydrates message data independently of its part rows. Agentsview retains
-  model identity even when no recognized token fields are available;
-  usage-only resync guards check model loss before checking token counts.
+  The v2 path's recorded costs are described in the V2 cost check above.
+  Reverified 2026-09-07: the pinned `message-v2.ts` hydrates message data
+  independently of its part rows. Agentsview retains model identity even when
+  no recognized token fields are available; usage-only resync guards check
+  model loss before checking token counts.
 
 - **Usage-only records (checked 2026-11-11 at `v1.19.5`, the last release that
   writes the v1 tables):** On every `step-finish`,
