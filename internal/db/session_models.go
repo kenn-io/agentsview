@@ -3,8 +3,9 @@ package db
 import (
 	"context"
 	"fmt"
-	"go.kenn.io/agentsview/internal/usagefacts"
 	"slices"
+
+	"go.kenn.io/agentsview/internal/usagefacts"
 )
 
 // LoadSessionModels fills Models on each session from its messages and usage events, with one
@@ -25,9 +26,9 @@ func LoadSessionModels(
 	b := NewQueryBuilder(dialect, 0)
 	// UNION ALL inside DISTINCT: bare UNION is rejected by ClickHouse's default mode.
 	query := "SELECT DISTINCT session_id, model FROM (" +
-		"SELECT session_id, model FROM messages WHERE " +
+		"SELECT session_id, model FROM messages m WHERE " +
 		inPredicate("session_id", ids, b) + " AND " + messageModelEvidence +
-		" UNION ALL SELECT session_id, model FROM usage_events WHERE " +
+		" UNION ALL SELECT session_id, model FROM usage_events ue WHERE " +
 		inPredicate("session_id", ids, b) + " AND " + usageModelEvidence +
 		") session_models"
 	rows, err := q.QueryContext(ctx, query, b.Args()...)
@@ -62,12 +63,14 @@ func modelIdentifiedPredicate(col string) string {
 		"' AND " + col + " != '" + usagefacts.UnknownModel + "' AND " + col + " != 'unknown'"
 }
 
-// messageModelEvidence keeps messages a model answered. A user message
-// carries the turn's selected model, which proves nothing about use, so only
-// assistant replies and messages with token usage count, as in usage
-// accounting.
-var messageModelEvidence = "(role = 'assistant' OR token_usage != '') AND " +
-	modelIdentifiedPredicate("model")
+// messageModelEvidence keeps messages (aliased m) a model answered. A user
+// message carries the turn's selected model, which proves nothing about use,
+// so only messages usage accounting counts, by tokens or by assistant role,
+// qualify; unknown placeholders are excluded on top.
+var messageModelEvidence = "((" + usageMessageSourceEligibility + ") OR (" +
+	usageMatchingMessageSourceEligibility + ")) AND " + modelIdentifiedPredicate("m.model")
 
-// usageModelEvidence keeps usage events recorded under an identified model.
-var usageModelEvidence = modelIdentifiedPredicate("model")
+// usageModelEvidence keeps usage events (aliased ue) as usage accounting
+// counts them, under an identified model.
+var usageModelEvidence = "(" + usageEventSourceEligibility + ") AND " +
+	modelIdentifiedPredicate("ue.model")

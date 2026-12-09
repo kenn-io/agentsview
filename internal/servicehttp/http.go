@@ -406,6 +406,7 @@ func (b *httpBackend) List(
 	for i := range out.Sessions {
 		out.Sessions[i].WebURL = b.sessionWebURL(out.Sessions[i].ID)
 	}
+	out.ModelsUnavailable = b.apiVersion > 0 && b.apiVersion < service.SessionModelFilterAPIVersion
 	return out, nil
 }
 

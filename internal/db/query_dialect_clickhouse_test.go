@@ -70,12 +70,12 @@ func TestClickHouseTreeModelLookupIsBoundedByTreeCandidates(t *testing.T) {
 		SessionFilter{Model: "m", Project: "p", IncludeChildren: true}, ClickHouseQueryDialect())
 	normalized := normalizeSQL(got)
 
-	for _, table := range []string{"messages", "usage_events"} {
+	for _, table := range []string{"messages m", "usage_events ue"} {
 		assert.Contains(t, normalized, "SELECT session_id FROM "+table+" WHERE session_id IN (WITH RECURSIVE tree(id)")
 	}
 	// Placeholders are positional: each tree copy carries the project, and
 	// each model lookup its own model, in text order.
-	assert.Equal(t, strings.Count(normalized, "?"), len(args))
+	assert.Len(t, args, strings.Count(normalized, "?"))
 	assert.Equal(t, []any{"p", "p", "m", "p", "m"}, args)
 }
 
@@ -85,7 +85,7 @@ func TestClickHouseFlatModelLookupIsBoundedByLabelCandidates(t *testing.T) {
 		ClickHouseQueryDialect())
 	normalized := normalizeSQL(got)
 
-	for _, table := range []string{"messages", "usage_events"} {
+	for _, table := range []string{"messages m", "usage_events ue"} {
 		assert.Contains(t, normalized, "FROM "+table+
 			" WHERE session_id IN (SELECT cand.id FROM sessions cand WHERE 1 = 1 AND has(cand.labels, ?)) AND model = ?")
 	}

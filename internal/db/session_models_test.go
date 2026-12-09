@@ -117,9 +117,9 @@ func TestSessionModelsRequireEvidenceOfUse(t *testing.T) {
 	syn.Model = SyntheticModel
 	unk := asstMsg("placeholders", 1, "unknown reply")
 	unk.Model = usagefacts.UnknownModel
-	real := asstMsg("placeholders", 2, "reply")
-	real.Model = "gpt-6.1-sol"
-	insertMessages(t, d, reply, prev, prompt, syn, unk, real)
+	named := asstMsg("placeholders", 2, "reply")
+	named.Model = "gpt-6.1-sol"
+	insertMessages(t, d, reply, prev, prompt, syn, unk, named)
 	_, err := d.getWriter().Exec(t.Context(), `INSERT INTO usage_events(session_id,source,model,input_tokens,cost_microdollars)
 		VALUES ('cloud','session','`+usagefacts.UnknownModel+`',1,500000),
 			('cloud','session','unknown',1,500000),
@@ -151,4 +151,44 @@ func TestSessionModelsRequireEvidenceOfUse(t *testing.T) {
 	require.Equal(t, []string{"previous"}, got["interrupted"])
 	require.Equal(t, []string{"real-cloud"}, got["cloud"])
 	require.Equal(t, []string{"gpt-6.1-sol"}, got["placeholders"])
+}
+
+// A message names a session model exactly when usage accounting counts it,
+// apart from placeholder models.
+func TestSessionModelsMatchUsageFactEligibility(t *testing.T) {
+	d := testDB(t)
+	insertSession(t, d, "s", "p")
+	type row struct {
+		role, usage, model string
+	}
+	var rows []row
+	for _, role := range []string{"user", "assistant"} {
+		for _, usage := range []string{"", `{"input_tokens":1}`} {
+			for _, model := range []string{"", SyntheticModel, "m"} {
+				rows = append(rows, row{role, usage, model})
+			}
+		}
+	}
+	wantModel := false
+	for i, r := range rows {
+		m := asstMsg("s", i, "x")
+		m.Role = r.role
+		m.TokenUsage = []byte(r.usage)
+		m.Model = r.model
+		insertMessages(t, d, m)
+		// Only model "m" can appear in the list, so compare the rows using it.
+		if _, ok := usagefacts.FromMessage(usagefacts.MessageInput{
+			Role: r.role, TokenUsage: r.usage, Model: r.model, Ordinal: i,
+		}); ok && r.model == "m" {
+			wantModel = true
+		}
+	}
+	page, err := d.ListSessions(t.Context(), SessionFilter{})
+	require.NoError(t, err)
+	require.Len(t, page.Sessions, 1)
+	if wantModel {
+		require.Equal(t, []string{"m"}, page.Sessions[0].Models)
+	} else {
+		require.Empty(t, page.Sessions[0].Models)
+	}
 }

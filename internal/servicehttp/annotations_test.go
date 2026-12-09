@@ -181,3 +181,20 @@ func TestListModelAndLabelFilterProbesVersionOnce(t *testing.T) {
 	require.ErrorContains(t, err, "server API version 57")
 	assert.Equal(t, []string{"/api/v1/version"}, paths)
 }
+
+func TestListMarksModelsUnavailableOnOlderServer(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"sessions":[{"id":"s1"}],"total":1}`))
+	}))
+	t.Cleanup(srv.Close)
+	for _, tc := range []struct {
+		version     int
+		unavailable bool
+	}{{57, true}, {service.SessionModelFilterAPIVersion, false}} {
+		backend := NewHTTPBackendForServer(srv.URL, "", HTTPServerCapabilities{APIVersion: tc.version})
+		list, err := backend.List(t.Context(), service.ListFilter{})
+		require.NoError(t, err)
+		assert.Equal(t, tc.unavailable, list.ModelsUnavailable, "API %d", tc.version)
+	}
+}

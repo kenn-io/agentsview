@@ -121,6 +121,15 @@ func sessionDisplayName(s db.Session) string {
 const emDash = "—"
 
 // orEmDash returns s, or an em dash when s is blank.
+// sessionModelsCell shows "n/a" when the server cannot report models, so a
+// session that used models is not shown as having none.
+func sessionModelsCell(models []string, unavailable bool) string {
+	if unavailable {
+		return "n/a"
+	}
+	return orEmDash(strings.Join(models, ","))
+}
+
 func orEmDash(s string) string {
 	if strings.TrimSpace(s) == "" {
 		return emDash

@@ -868,17 +868,17 @@ func sessionModelPredicate(
 		msgScope := scope()
 		msgModel := b.Add(f.Model)
 		useScope := scope()
-		return "(" + id + " IN (SELECT session_id FROM messages WHERE " + msgScope +
+		return "(" + id + " IN (SELECT session_id FROM messages m WHERE " + msgScope +
 			"model = " + msgModel + " AND " + messageModelEvidence +
-			") OR " + id + " IN (SELECT session_id FROM usage_events WHERE " + useScope +
+			") OR " + id + " IN (SELECT session_id FROM usage_events ue WHERE " + useScope +
 			"model = " + b.Add(f.Model) + " AND " + usageModelEvidence + "))"
 	}
 	// The derived tables expose only sid, so an unqualified id resolves to
 	// the outer session row instead of messages.id or usage_events.id.
 	model := b.Add(f.Model)
-	return "(EXISTS (SELECT 1 FROM (SELECT session_id AS sid FROM messages WHERE model = " +
+	return "(EXISTS (SELECT 1 FROM (SELECT session_id AS sid FROM messages m WHERE model = " +
 		model + " AND " + messageModelEvidence + ") m WHERE m.sid = " + id + ")" +
-		" OR EXISTS (SELECT 1 FROM (SELECT session_id AS sid FROM usage_events WHERE model = " +
+		" OR EXISTS (SELECT 1 FROM (SELECT session_id AS sid FROM usage_events ue WHERE model = " +
 		b.Add(f.Model) + " AND " + usageModelEvidence + ") u WHERE u.sid = " + id + "))"
 }
 

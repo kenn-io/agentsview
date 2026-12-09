@@ -348,7 +348,7 @@ func printSessionListHuman(
 			sanitizeTerminal(orEmDash(s.Project)),
 			sanitizeTerminal(orEmDash(s.GitBranch)),
 			s.MessageCount,
-			sanitizeTerminal(orEmDash(strings.Join(s.Models, ","))),
+			sanitizeTerminal(sessionModelsCell(s.Models, list.ModelsUnavailable)),
 			sanitizeTerminal(name),
 			sanitizeTerminal(collapseHome(s.Cwd, home)),
 		)

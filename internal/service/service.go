@@ -438,6 +438,10 @@ type SessionList struct {
 	Sessions        []db.Session               `json:"sessions"`
 	NextCursor      string                     `json:"next_cursor,omitempty"`
 	Total           int                        `json:"total"`
+	// ModelsUnavailable marks a list from a daemon older than
+	// SessionModelFilterAPIVersion, which never reports session models, so an
+	// empty Models means unknown rather than none. Set by the HTTP backend.
+	ModelsUnavailable bool `json:"-"`
 }
 
 // SessionAnnotationsAPIVersion is the first daemon API that applies label
