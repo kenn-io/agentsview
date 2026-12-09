@@ -120,6 +120,19 @@ describe("RecentEditsPage", () => {
     expect(path?.title).toBe(fullPath);
   });
 
+  it("keeps backslashes in a Unix filename", async () => {
+    const defaultResponse = await mocks.getApiV1RecentEdits.getMockImplementation()!();
+    mocks.getApiV1RecentEdits.mockResolvedValueOnce({
+      ...defaultResponse,
+      files: [{ ...defaultResponse.files[0], file_path: "/repo/src/a\\b\\config.go" }],
+    });
+    component = mount(RecentEditsPage, { target: document.body });
+    await tick();
+    await tick();
+
+    expect(document.querySelector(".re-path")?.textContent?.trim()).toBe("src/a\\b\\config.go");
+  });
+
   it("labels the columns above the file rows", async () => {
     component = mount(RecentEditsPage, { target: document.body });
     await tick();

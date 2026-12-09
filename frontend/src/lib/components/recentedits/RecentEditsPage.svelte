@@ -130,7 +130,8 @@
   }
 
   function shortPath(p: string) {
-    return p.split(/([\\/])/).slice(-3).join("");
+    // A leading "/" marks a Unix path, where a backslash is a filename character.
+    return p.split(p.startsWith("/") ? /(\/)/ : /([\\/])/).slice(-3).join("");
   }
 
   async function load(reset = false) {
