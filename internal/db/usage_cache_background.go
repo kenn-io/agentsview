@@ -320,7 +320,7 @@ func (db *DB) runUsageCacheBackfillWithCoverage(
 	localIdentity := usageTimezoneIdentityFor(snapshot.location, nil)
 	// Unnamed sets left behind by an earlier local zone resolution are never
 	// read again; the foreign keys cascade to their days and installs.
-	if _, err := cache.db.ExecContext(ctx, `DELETE FROM usage_rollup_timezones
+	if _, err := cache.writeDB().ExecContext(ctx, `DELETE FROM usage_rollup_timezones
 		WHERE timezone_name IN ('', 'Local') AND timezone_key != ?`,
 		localIdentity.Key); err != nil {
 		return fmt.Errorf("pruning stale local usage timezones: %w", err)
@@ -368,7 +368,7 @@ func (db *DB) runUsageCacheBackfillWithCoverage(
 		dailyRows += metrics.DailyRows
 		exceptionGroups += metrics.ExceptionGroups
 		exceptionRows += metrics.ExceptionRows
-		if _, err := cache.db.ExecContext(ctx, `PRAGMA optimize`); err != nil {
+		if _, err := cache.writeDB().ExecContext(ctx, `PRAGMA optimize`); err != nil {
 			return fmt.Errorf("optimizing usage cache during backfill: %w", err)
 		}
 		if end < len(snapshot.Versions) {
@@ -427,11 +427,11 @@ func (db *DB) runUsageCacheBackfillWithCoverage(
 		); err != nil {
 			return err
 		}
-		if _, err := cache.db.ExecContext(ctx, `ANALYZE`); err != nil {
+		if _, err := cache.writeDB().ExecContext(ctx, `ANALYZE`); err != nil {
 			return fmt.Errorf("analyzing completed usage cache: %w", err)
 		}
 	}
-	if _, err := cache.db.ExecContext(ctx, `
+	if _, err := cache.writeDB().ExecContext(ctx, `
 		UPDATE usage_cache_metadata SET value = ? WHERE key = ?`,
 		time.Now().UTC().Format(time.RFC3339Nano),
 		usageCacheMetadataBackfillCompletedAt,
@@ -475,8 +475,7 @@ func (cache *usageCache) recordUsageTimezoneRequestAt(
 		if parseErr == nil && requestedAt.Sub(requested) < usageTimezoneRequestResolution {
 			return nil
 		}
-		//nolint:nilaway // Callers hold a successfully acquired cache.
-		_, err = cache.db.ExecContext(ctx, `UPDATE usage_rollup_timezones
+		_, err = cache.writeDB().ExecContext(ctx, `UPDATE usage_rollup_timezones
 			SET last_requested_at = ? WHERE timezone_key = ?`,
 			requestedAt.UTC().Format(time.RFC3339Nano), identity.Key)
 	}
@@ -642,7 +641,7 @@ func (cache *usageCache) sweepDeletionJournal(ctx context.Context, archive *DB) 
 	if cache.fill.observer.beforeDeletionSweep != nil {
 		cache.fill.observer.beforeDeletionSweep()
 	}
-	conn, err := cache.db.Conn(ctx)
+	conn, err := cache.writeDB().Conn(ctx)
 	if err != nil {
 		return err
 	}
@@ -709,7 +708,7 @@ func (cache *usageCache) incrementalVacuum(
 	if freelist <= threshold {
 		return false, nil
 	}
-	if _, err := cache.db.ExecContext(ctx,
+	if _, err := cache.writeDB().ExecContext(ctx,
 		fmt.Sprintf("PRAGMA incremental_vacuum(%d)", pages)); err != nil {
 		return false, err
 	}

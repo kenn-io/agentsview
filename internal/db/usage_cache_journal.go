@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"go.kenn.io/agentsview/internal/export"
 )
 
 type usageZoneCoverage struct {
@@ -77,7 +79,7 @@ func verifyUsageResetEpoch(ctx context.Context, q sessionExportQuerier, expected
 }
 
 func (cache *usageCache) resetRewoundUsage(ctx context.Context, expected int64) error {
-	tx, err := cache.db.BeginTx(ctx, nil)
+	tx, err := cache.writeDB().BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
@@ -123,7 +125,7 @@ func (cache *usageCache) claimUsageZone(ctx context.Context, identity usageTimez
 	if err != nil {
 		return err
 	}
-	_, err = cache.db.ExecContext(ctx, `
+	_, err = cache.writeDB().ExecContext(ctx, `
 		-- A completed pass can establish this timezone's first claim.
 		INSERT INTO usage_rollup_timezones (
 			timezone_key, timezone_name, interval_fingerprint, last_requested_at,
@@ -456,26 +458,39 @@ func usageRollupWindowSessions(ctx context.Context, q sessionExportQuerier, time
 }
 
 func verifyPreparedUsageRollup(ctx context.Context, conn *sql.Conn, key string, prepared usagePreparedWindow) (int64, error) {
+	timezoneID, _, err := verifyPreparedUsageRollupWithOptions(
+		ctx, conn, key, prepared, &prepared.snapshot, UsageFilter{}, nil,
+	)
+	return timezoneID, err
+}
+
+func verifyPreparedUsageRollupWithOptions(
+	ctx context.Context, conn *sql.Conn, key string, prepared usagePreparedWindow,
+	snapshot *usageQuerySnapshot, filter UsageFilter, resolver *export.PricingResolver,
+) (int64, bool, error) {
 	if prepared.snapshot.catchingUp {
 		// Provisional totals can mix pricing catalogs; exact reads verify them.
 		zone, err := readUsageZoneClaim(ctx, conn, key)
 		if err != nil {
-			return 0, err
+			return 0, false, err
 		}
 		if !usageZoneTrusted(zone, &prepared.snapshot) {
-			return 0, errUsageCacheSourceChanged
+			return 0, false, errUsageCacheSourceChanged
 		}
-		return zone.id, nil
+		return zone.id, false, nil
 	}
 	if prepared.snapshot.exactAccountRevision && prepared.snapshot.CursorHighWater > 0 {
 		if err := verifyUsageAccountRevision(ctx, conn, prepared.snapshot.CursorHighWater); err != nil {
-			return 0, err
+			return 0, false, err
 		}
 	}
 	if prepared.journaled {
 		return verifyJournaledUsageRollup(ctx, conn, prepared, key)
 	}
-	return verifyUsageRollupQuery(ctx, conn, key, prepared.snapshot, prepared.installs)
+	return verifyUsageRollupQueryWithOptions(
+		ctx, conn, key, snapshot, prepared.installs, filter, resolver,
+		prepared.allowForwardInstalls,
+	)
 }
 
 func readInstalledUsageCursor(ctx context.Context, q sessionExportQuerier, timezoneID int64) (int64, bool, error) {
@@ -487,22 +502,22 @@ func readInstalledUsageCursor(ctx context.Context, q sessionExportQuerier, timez
 	return revision, err == nil, err
 }
 
-func verifyJournaledUsageRollup(ctx context.Context, conn *sql.Conn, prepared usagePreparedWindow, key string) (int64, error) {
+func verifyJournaledUsageRollup(ctx context.Context, conn *sql.Conn, prepared usagePreparedWindow, key string) (int64, bool, error) {
 	var zone usageZoneCoverage
 	err := conn.QueryRowContext(ctx, `
 		SELECT id, change_revision, change_pricing
 		FROM usage_rollup_timezones WHERE timezone_key = ?`, key,
 	).Scan(&zone.id, &zone.revision, &zone.pricing)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, errUsageCacheSourceChanged
+		return 0, false, errUsageCacheSourceChanged
 	}
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	snapshot := prepared.snapshot
 	catalog := snapshot.PricingIdentity
 	if !zone.revision.Valid || zone.revision.Int64 < snapshot.ChangeRevision || zone.pricing != catalog {
-		return 0, errUsageCacheSourceChanged
+		return 0, false, errUsageCacheSourceChanged
 	}
 	// Only installs written since preparation can mix newer facts with this
 	// snapshot's metadata. The indexed range stays bounded by concurrent work.
@@ -514,39 +529,49 @@ func verifyJournaledUsageRollup(ctx context.Context, conn *sql.Conn, prepared us
 		FROM usage_rollup_installs
 		WHERE timezone_id = ? AND install_revision >= ?`, zone.id, prepared.installSeq)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	defer rows.Close()
 	var sessions map[string]*usageQuerySession
+	var usedForward bool
 	for rows.Next() {
 		var id, pricing, agent, startedAt string
 		var revision int64
 		if err := rows.Scan(&id, &revision, &pricing, &agent, &startedAt); err != nil {
 			_ = rows.Close()
-			return 0, err
+			return 0, false, err
 		}
-		if prepared.kind.readsJournaledTotals() && (revision != snapshot.ChangeRevision || pricing != catalog) {
-			_ = rows.Close()
-			return 0, errUsageCacheSourceChanged
+		if prepared.kind.readsJournaledTotals() {
+			if pricing != catalog {
+				_ = rows.Close()
+				return 0, false, errUsageCacheSourceChanged
+			}
+			if revision != snapshot.ChangeRevision {
+				if !prepared.allowForwardInstalls || revision < snapshot.ChangeRevision {
+					_ = rows.Close()
+					return 0, false, errUsageCacheSourceChanged
+				}
+				usedForward = true
+			}
 		}
 		if sessions == nil {
 			sessions = usageRollupSessionMap(snapshot)
 		}
 		if session, ok := sessions[id]; ok && (revision != snapshot.ChangeRevision || pricing != catalog || agent != session.Agent || startedAt != session.StartedAt) {
 			_ = rows.Close()
-			return 0, errUsageCacheSourceChanged
+			return 0, false, errUsageCacheSourceChanged
 		}
 	}
 	err = errors.Join(rows.Err(), rows.Close())
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	lost, err := usageSessionsWithoutRollup(ctx, conn, zone.id, 1)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	if len(lost) > 0 {
-		return 0, &usageCacheMissingSessionError{SessionID: lost[0]}
+		return 0, false, &usageCacheMissingSessionError{SessionID: lost[0]}
 	}
 	if snapshot.CursorHighWater > 0 {
 		var install usageRollupInstall
@@ -555,16 +580,16 @@ func verifyJournaledUsageRollup(ctx context.Context, conn *sql.Conn, prepared us
 			WHERE timezone_id = ? AND session_id = ?`, zone.id, usageRollupCursorSessionID,
 		).Scan(&install.ID, &install.InstallRevision, &install.PricingHash)
 		if errors.Is(err, sql.ErrNoRows) {
-			return 0, errUsageCacheSourceChanged
+			return 0, false, errUsageCacheSourceChanged
 		}
 		if err != nil {
-			return 0, err
+			return 0, false, err
 		}
 		if err := verifyUsageRollupInstall(usageRollupCursorSessionID, prepared.installs, map[int64]usageRollupInstall{install.ID: install}); err != nil {
-			return 0, err
+			return 0, false, err
 		}
 	}
-	return zone.id, nil
+	return zone.id, usedForward, nil
 }
 
 func verifyUsageAccountRevision(ctx context.Context, conn *sql.Conn, expected int64) error {
