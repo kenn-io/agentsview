@@ -1819,11 +1819,6 @@ func hydrateContentWordPage(
 	targets := wordSnippetTargets(q)
 	out := make([]ContentMatch, 0, len(picked))
 	var ftsSnippetStmt *sql.Stmt
-	defer func() {
-		if ftsSnippetStmt != nil {
-			_ = ftsSnippetStmt.Close()
-		}
-	}()
 	for _, c := range picked {
 		fr, ok := byID[c.id]
 		if !ok {
@@ -1835,23 +1830,22 @@ func hydrateContentWordPage(
 			out = append(out, m)
 			continue
 		}
-		var snippetErr error
-		m.Snippet = wordPreview(f, fr.body, targets, func() string {
+		if start, end, found := wordSnippetSpan(fr.body, f.Pattern, targets); found {
+			m.Snippet = f.BuildSnippet(fr.body, start, end)
+		} else {
 			if ftsSnippetStmt == nil {
-				ftsSnippetStmt, snippetErr = tx.PrepareContext(ctx,
+				ftsSnippetStmt, err = tx.PrepareContext(ctx,
 					`SELECT snippet(messages_fts, 0, '', '', '...', 32)
 					FROM messages_fts WHERE rowid = ? AND messages_fts.content MATCH ?`,
 				)
-				if snippetErr != nil {
-					return ""
+				if err != nil {
+					return nil, fmt.Errorf("preparing word snippet: %w", err)
 				}
+				defer ftsSnippetStmt.Close()
 			}
 			var fragment string
 			_ = ftsSnippetStmt.QueryRowContext(ctx, c.id, q.snippetTerm()).Scan(&fragment)
-			return fragment
-		})
-		if snippetErr != nil {
-			return nil, fmt.Errorf("preparing word snippet: %w", snippetErr)
+			m.Snippet = f.SemanticSnippet(fr.body, fragment)
 		}
 		out = append(out, m)
 	}
