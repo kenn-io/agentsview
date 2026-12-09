@@ -25,6 +25,7 @@ import (
 	"go.kenn.io/agentsview/internal/storage"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testjsonl"
+	"go.kenn.io/kit/stacktest"
 )
 
 func TestDaemonArchiveNotificationsReconnectToCurrentOwner(t *testing.T) {
@@ -85,7 +86,9 @@ func testDaemonArchivePublication(t *testing.T, lifecycle bool) {
 	cfg.Host = "127.0.0.1"
 	cfg.AuthToken = "test-token"
 	cfg.NoSync = lifecycle
-	wake := make(chan struct{}, 1)
+	// Unbuffered so sending a lifecycle wake waits until pushLoop.run receives
+	// it and upgrades any pending archive_change task before fire is sent.
+	wake := make(chan struct{})
 	database := dbtest.OpenTestDBAt(t, cfg.DBPath)
 	broadcaster := server.NewBroadcaster(0)
 	engineConfig := localSyncEngineConfig(cfg)
@@ -177,7 +180,12 @@ func testDaemonArchivePublication(t *testing.T, lifecycle bool) {
 
 	write("committed second")
 	if lifecycle {
-		wake <- struct{}{}
+		select {
+		case wake <- struct{}{}:
+		case <-time.After(30 * time.Second):
+			stacktest.Dump(t)
+			require.FailNow(t, "timed out delivering lifecycle wake")
+		}
 		fire <- time.Now()
 		published := receiveArchiveTest(t, copies)
 		assert.Equal(t, read(t.Context(), database), published)
