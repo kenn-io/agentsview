@@ -375,6 +375,11 @@ func (b *httpBackend) List(
 			return nil, err
 		}
 	}
+	// Older servers omit each session's models, so every list needs the check,
+	// not only filtered ones, or missing models would read as empty.
+	if err := b.requireAPIVersion(ctx, service.SessionModelFilterAPIVersion, "session models and model filter"); err != nil {
+		return nil, err
+	}
 	q, err := filterToQuery(f)
 	if err != nil {
 		return nil, err
@@ -506,6 +511,9 @@ func filterToQuery(f service.ListFilter) (*apiclient.GetAPIV1SessionsQuery, erro
 	}
 	if len(f.Labels) > 0 {
 		q.Label = f.Labels
+	}
+	if f.Model != "" {
+		q.Model = new(f.Model)
 	}
 	if f.PR != "" {
 		q.Pr = new(f.PR)

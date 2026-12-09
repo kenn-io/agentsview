@@ -78,3 +78,33 @@ func TestListSessionsIDsHTTP(t *testing.T) {
 		assert.Equal(t, `openclaw:main:part,"quoted"`, page.Sessions[0].ID)
 	})
 }
+
+func TestSessionsModelFilterOnListNotSidebarIndex(t *testing.T) {
+	te := setup(t)
+	te.seedSession(t, "root", "proj", 4)
+	te.seedSession(t, "child", "proj", 4, func(s *db.Session) {
+		s.ParentSessionID = new("root")
+		s.RelationshipType = "subagent"
+	})
+	te.seedMessages(t, "child", 2, func(i int, m *db.Message) {
+		if m.Role == "assistant" {
+			m.Model = "gpt-6.1-sol"
+		}
+	})
+	// A prompt that selected the model without a reply is not use.
+	te.seedMessages(t, "root", 1, func(i int, m *db.Message) {
+		m.Model = "gpt-6.1-sol"
+	})
+
+	w := te.get(t, "/api/v1/sessions?model=gpt-6.1-sol&include_children=true")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var page db.SessionPage
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &page))
+	require.Len(t, page.Sessions, 1)
+	assert.Equal(t, "child", page.Sessions[0].ID)
+	assert.Equal(t, []string{"gpt-6.1-sol"}, page.Sessions[0].Models)
+
+	w = te.get(t, "/api/v1/sessions/sidebar-index?model=gpt-6.1-sol")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.NotContains(t, w.Body.String(), "model")
+}

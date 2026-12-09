@@ -1,6 +1,7 @@
 package db
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -62,4 +63,18 @@ func TestRegexLiteralFilter(t *testing.T) {
 	assert.Empty(t, b.RegexLiteralFilter("body", nil))
 	assert.Equal(t, "AND body ILIKE ? AND body ILIKE ?", normalizeSQL(b.RegexLiteralFilter("body", []RegexText{{Text: `a%_\b`}, {Text: "fold", Fold: true}})))
 	assert.Equal(t, []any{`%a\%\_\\b%`, "%fold%"}, b.Args())
+}
+
+func TestClickHouseTreeModelLookupIsBoundedByTreeCandidates(t *testing.T) {
+	got, args := BuildSessionFilterSQL(
+		SessionFilter{Model: "m", Project: "p", IncludeChildren: true}, ClickHouseQueryDialect())
+	normalized := normalizeSQL(got)
+
+	for _, table := range []string{"messages", "usage_events"} {
+		assert.Contains(t, normalized, "SELECT session_id FROM "+table+" WHERE session_id IN (WITH RECURSIVE tree(id)")
+	}
+	// Placeholders are positional: each tree copy carries the project, and
+	// each model lookup its own model, in text order.
+	assert.Equal(t, strings.Count(normalized, "?"), len(args))
+	assert.Equal(t, []any{"p", "p", "m", "p", "m"}, args)
 }

@@ -133,6 +133,10 @@ export type GetApiV1SessionsParams = {
    */
   descending?: boolean;
   /**
+   * Keep sessions with a message or usage event recorded under this exact model name
+   */
+  model?: string;
+  /**
    * Comma-separated list of 1 to 100 session IDs. Quote IDs containing commas or line breaks with RFC 4180 CSV quoting; IDs containing CRLF are rejected. Raw IDs include host copies; tilde-qualified IDs match exactly. Explicit filters intersect the selection; discovery exclusions do not apply.
    */
   ids?: string;

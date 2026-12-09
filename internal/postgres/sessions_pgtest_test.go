@@ -639,3 +639,63 @@ func TestGetMatchingMachineIDs(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"machine-a"}, ids)
 }
+
+func TestListSessionsModelFilterAndModels(t *testing.T) {
+	t.Parallel()
+	pgURL := testPGStoreURL(t)
+	ensureStoreSchema(t, pgURL)
+	store, err := NewStore(t.Context(), pgURL, testSchema, true)
+	require.NoError(t, err)
+	t.Cleanup(func() { store.Close() })
+	ctx := t.Context()
+	_, err = store.DB().ExecContext(ctx, `
+		INSERT INTO sessions (id, machine, project, agent, message_count, user_message_count)
+		VALUES
+			('mixed', 'm', 'model-project', 'claude', 3, 1),
+			('usage-only', 'm', 'model-project', 'claude', 1, 1),
+			('other', 'm', 'model-project', 'claude', 1, 1)`)
+	require.NoError(t, err)
+	_, err = store.DB().ExecContext(ctx, `
+		INSERT INTO messages (session_id, ordinal, role, content, content_length, model, token_usage)
+		VALUES
+			('mixed', 0, 'user', 'hi', 2, 'user-selected', ''),
+			('mixed', 1, 'assistant', 'a', 1, 'model-a', ''),
+			('mixed', 2, 'assistant', 'b', 1, 'model-b', ''),
+			('usage-only', 0, 'user', 'hi', 2, '', ''),
+			('other', 0, 'assistant', 'c', 1, 'model-c', '')`)
+	require.NoError(t, err)
+	_, err = store.DB().ExecContext(ctx, `
+		INSERT INTO usage_events (session_id, source, model, input_tokens)
+		VALUES
+			('mixed', 'session', 'model-usage', 1),
+			('usage-only', 'session', 'model-usage', 1),
+			('usage-only', 'session', '<synthetic>', 1)`)
+	require.NoError(t, err)
+
+	list := func(f db.SessionFilter) map[string][]string {
+		t.Helper()
+		f.Project = "model-project"
+		page, err := store.ListSessions(ctx, f)
+		require.NoError(t, err)
+		got := map[string][]string{}
+		for _, s := range page.Sessions {
+			got[s.ID] = s.Models
+		}
+		return got
+	}
+
+	assert.Equal(t, map[string][]string{
+		"mixed":      {"model-a", "model-b", "model-usage"},
+		"usage-only": {"model-usage"},
+		"other":      {"model-c"},
+	}, list(db.SessionFilter{}))
+	assert.Equal(t, map[string][]string{
+		"mixed":      {"model-a", "model-b", "model-usage"},
+		"usage-only": {"model-usage"},
+	}, list(db.SessionFilter{Model: "model-usage"}))
+	assert.Equal(t, map[string][]string{
+		"mixed": {"model-a", "model-b", "model-usage"},
+	}, list(db.SessionFilter{Model: "model-b"}))
+	assert.Empty(t, list(db.SessionFilter{Model: "user-selected"}), "a user message's selected model is not use")
+	assert.Empty(t, list(db.SessionFilter{Model: "<synthetic>"}))
+}

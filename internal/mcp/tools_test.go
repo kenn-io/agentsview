@@ -22,6 +22,7 @@ import (
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/servicehttp"
+	"go.kenn.io/agentsview/internal/usagefacts"
 )
 
 // fixedNow is the deterministic clock used in tests so the 10-minute
@@ -2892,4 +2893,29 @@ func TestSearchContentTimeoutAdvice(t *testing.T) {
 	_, _, err := ts.searchContent(t.Context(), nil, searchContentIn{Pattern: "needle", IncludeActive: true})
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	assert.ErrorContains(t, err, "date_from, project, or session_id")
+}
+
+func TestListSessions_ModelFilterAndModels(t *testing.T) {
+	ts, d := newTestToolset(t)
+	for _, id := range []string{"sol", "other"} {
+		dbtest.SeedSession(t, d, id, "proj", dbtest.WithMessageCounts(4, 2))
+	}
+	asst := func(sid string, ord int, model string) db.Message {
+		m := dbtest.AsstMsg(sid, ord, "reply")
+		m.Model = model
+		return m
+	}
+	dbtest.SeedMessages(t, d,
+		asst("sol", 0, "gpt-6.1-sol"), asst("sol", 1, db.SyntheticModel),
+		asst("other", 0, "claude-opus-5-5"), asst("other", 2, usagefacts.UnknownModel),
+	)
+	prompt := dbtest.UserMsg("other", 1, "interrupted before reply")
+	prompt.Model = "gpt-6.1-sol"
+	dbtest.SeedMessages(t, d, prompt)
+
+	_, out, err := ts.listSessions(t.Context(), nil, listSessionsIn{Model: "gpt-6.1-sol"})
+	require.NoError(t, err)
+	require.Len(t, out.Sessions, 1)
+	assert.Equal(t, "sol", out.Sessions[0].SessionID)
+	assert.Equal(t, []string{"gpt-6.1-sol"}, out.Sessions[0].Models)
 }

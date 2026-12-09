@@ -807,31 +807,79 @@ func buildSessionFilterWithBuilder(
 	}
 
 	baseWhere := strings.Join(basePreds, " AND ")
-	rootFilter, oneShotPred := sessionFilterPredicates(f, b, func(col string) string {
-		return "root_session." + col
-	})
-	rootMatchParts := append([]string{}, rootFilter...)
-	if oneShotPred != "" {
-		rootMatchParts = append(rootMatchParts, oneShotPred)
+	// The model applies to each returned session, not to the tree root.
+	rootF := f
+	rootF.Model = ""
+	// buildTree renders the tree CTE. It runs once per use because ClickHouse
+	// placeholders are positional, so each copy needs its own arguments.
+	buildTree := func() string {
+		rootFilter, oneShotPred := sessionFilterPredicates(rootF, b, func(col string) string {
+			return "root_session." + col
+		})
+		rootMatchParts := append([]string{}, rootFilter...)
+		if oneShotPred != "" {
+			rootMatchParts = append(rootMatchParts, oneShotPred)
+		}
+		if pred := annotationTreePredicate(f, b, "root_session.id"); pred != "" {
+			rootMatchParts = append(rootMatchParts, pred)
+		}
+		rootMatchParts = append(rootMatchParts,
+			BuildCanonicalRootWhere(b.dialect, "root_session", f.IncludeOrphans))
+		rootMatch := strings.Join(rootMatchParts, " AND ")
+		return "WITH RECURSIVE tree(id) AS (" +
+			"SELECT root_session.id FROM sessions root_session" +
+			" WHERE " + b.dialect.nonEmptyPredicateSQL("root_session.message_count") +
+			" AND root_session.deleted_at IS NULL AND " +
+			rootMatch +
+			" " + b.dialect.RecursiveUnionSQL() + " " +
+			"SELECT s.id " + b.dialect.recursiveChildJoinSQL() + b.dialect.ParentRelation("s", "t") +
+			" WHERE " + SessionTreeMemberPredicate(f, b.dialect, "s") +
+			") SELECT id FROM tree"
 	}
-	if pred := annotationTreePredicate(f, b, "root_session.id"); pred != "" {
-		rootMatchParts = append(rootMatchParts, pred)
+
+	where := baseWhere + " AND " + q("id") + " IN (" + buildTree() + ")"
+	if pred := sessionModelPredicate(f, b, q, buildTree); pred != "" {
+		where += " AND " + pred
 	}
-	rootMatchParts = append(rootMatchParts,
-		BuildCanonicalRootWhere(b.dialect, "root_session", f.IncludeOrphans))
-	rootMatch := strings.Join(rootMatchParts, " AND ")
+	return where
+}
 
-	cte := "WITH RECURSIVE tree(id) AS (" +
-		"SELECT root_session.id FROM sessions root_session" +
-		" WHERE " + b.dialect.nonEmptyPredicateSQL("root_session.message_count") +
-		" AND root_session.deleted_at IS NULL AND " +
-		rootMatch +
-		" " + b.dialect.RecursiveUnionSQL() + " " +
-		"SELECT s.id " + b.dialect.recursiveChildJoinSQL() + b.dialect.ParentRelation("s", "t") +
-		" WHERE " + SessionTreeMemberPredicate(f, b.dialect, "s") +
-		") SELECT id FROM tree"
-
-	return baseWhere + " AND " + q("id") + " IN (" + cte + ")"
+// sessionModelPredicate matches a session by its own messages or usage
+// events recorded under the model, correlated to the session row so the
+// lookup stays bounded by the sessions the other filters select.
+//
+// On ClickHouse the message and usage tables are ordered by session, not
+// model, so candidates (when given) narrows the read to the selected sessions.
+func sessionModelPredicate(
+	f SessionFilter, b *QueryBuilder, q func(string) string,
+	candidates func() string,
+) string {
+	if f.Model == "" {
+		return ""
+	}
+	id := q("id")
+	if b.dialect.name == "clickhouse" {
+		scope := func() string {
+			if candidates == nil {
+				return ""
+			}
+			return "session_id IN (" + candidates() + ") AND "
+		}
+		msgScope := scope()
+		msgModel := b.Add(f.Model)
+		useScope := scope()
+		return "(" + id + " IN (SELECT session_id FROM messages WHERE " + msgScope +
+			"model = " + msgModel + " AND " + messageModelEvidence +
+			") OR " + id + " IN (SELECT session_id FROM usage_events WHERE " + useScope +
+			"model = " + b.Add(f.Model) + " AND " + usageModelEvidence + "))"
+	}
+	// The derived tables expose only sid, so an unqualified id resolves to
+	// the outer session row instead of messages.id or usage_events.id.
+	model := b.Add(f.Model)
+	return "(EXISTS (SELECT 1 FROM (SELECT session_id AS sid FROM messages WHERE model = " +
+		model + " AND " + messageModelEvidence + ") m WHERE m.sid = " + id + ")" +
+		" OR EXISTS (SELECT 1 FROM (SELECT session_id AS sid FROM usage_events WHERE model = " +
+		b.Add(f.Model) + " AND " + usageModelEvidence + ") u WHERE u.sid = " + id + "))"
 }
 
 // SessionTreeMemberPredicate is the visibility every descendant in a session
@@ -971,6 +1019,22 @@ func sessionFilterPredicates(
 	}
 	if f.Starred {
 		preds = append(preds, b.dialect.starredPredicateSQL(q("id")))
+	}
+	// Last, so ClickHouse can restrict the model lookup to the sessions the
+	// other filters already select.
+	candidates := func() string {
+		nf := f
+		nf.Model = ""
+		candQ := func(col string) string { return "cand." + col }
+		cp, _ := sessionFilterPredicates(nf, b, candQ)
+		// Label and pull request filters select sessions on the outer
+		// query, so narrow the model lookup by them too.
+		cp = append(cp, annotationPredicates(nf, b, candQ)...)
+		return "SELECT cand.id FROM sessions cand WHERE " +
+			strings.Join(append([]string{"1 = 1"}, cp...), " AND ")
+	}
+	if pred := sessionModelPredicate(f, b, q, candidates); pred != "" {
+		preds = append(preds, pred)
 	}
 	return preds, oneShotPred
 }
