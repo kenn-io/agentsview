@@ -36,6 +36,7 @@ type contentScanBudgetKey struct{}
 type contentScanBudget struct {
 	mu       sync.Mutex
 	deadline time.Time
+	wait     time.Duration
 }
 
 // WithContentScanBudget shares the first keyword deadline across searches.
@@ -44,6 +45,17 @@ func WithContentScanBudget(ctx context.Context) context.Context {
 		return ctx
 	}
 	return context.WithValue(ctx, contentScanBudgetKey{}, &contentScanBudget{})
+}
+
+// ContentScanWait reports time spent waiting for reader slots.
+func ContentScanWait(ctx context.Context) time.Duration {
+	budget, _ := ctx.Value(contentScanBudgetKey{}).(*contentScanBudget)
+	if budget == nil {
+		return 0
+	}
+	budget.mu.Lock()
+	defer budget.mu.Unlock()
+	return budget.wait
 }
 
 // ContentScanDeadline reports the keyword deadline once a scan has started.
