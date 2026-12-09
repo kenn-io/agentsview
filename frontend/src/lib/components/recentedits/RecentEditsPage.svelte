@@ -130,8 +130,9 @@
   }
 
   function shortPath(p: string) {
-    // A leading "/" marks a Unix path, where a backslash is a filename character.
-    return p.split(p.startsWith("/") ? /(\/)/ : /([\\/])/).slice(-3).join("");
+    // Backslashes separate only in Windows-shaped paths: a drive or UNC root, or no "/" at all.
+    const windows = /^([A-Za-z]:|\\\\)/.test(p) || !p.includes("/");
+    return p.split(windows ? /([\\/])/ : /(\/)/).slice(-3).join("");
   }
 
   async function load(reset = false) {

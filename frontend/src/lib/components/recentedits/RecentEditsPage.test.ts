@@ -124,7 +124,7 @@ describe("RecentEditsPage", () => {
     const defaultResponse = await mocks.getApiV1RecentEdits.getMockImplementation()!();
     mocks.getApiV1RecentEdits.mockResolvedValueOnce({
       ...defaultResponse,
-      files: [{ ...defaultResponse.files[0], file_path: "/repo/src/a\\b\\config.go" }],
+      files: [{ ...defaultResponse.files[0], file_path: "src/a\\b\\config.go" }],
     });
     component = mount(RecentEditsPage, { target: document.body });
     await tick();
