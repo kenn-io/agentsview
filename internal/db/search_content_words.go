@@ -1931,7 +1931,7 @@ func exactContentRows(
 	var out []ContentMatch
 	total := 0
 	want := f.Cursor + f.Limit + 1
-	err := walkContentSessions(ctx, tx, f, func(scope string, scopeArgs []any) (bool, error) {
+	err := walkContentSessions(candidates.sessions, func(scope string, scopeArgs []any) (bool, error) {
 		union, args := substringUnion(f, scope, scopeArgs, candidates)
 		if union == "" {
 			return true, nil
