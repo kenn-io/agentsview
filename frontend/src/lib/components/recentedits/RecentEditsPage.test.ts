@@ -122,7 +122,7 @@ describe("RecentEditsPage", () => {
 
   it("keeps backslashes in a Unix path label", async () => {
     const defaultResponse = await mocks.getApiV1RecentEdits.getMockImplementation()!();
-    const fullPath = "src/a\\b\\config.go";
+    const fullPath = "/src/a\\b\\config.go";
     mocks.getApiV1RecentEdits.mockResolvedValueOnce({
       ...defaultResponse,
       files: [{ ...defaultResponse.files[0], file_path: fullPath }],
@@ -132,7 +132,7 @@ describe("RecentEditsPage", () => {
     await tick();
 
     const path = document.querySelector<HTMLButtonElement>(".re-path");
-    expect(path?.textContent?.trim()).toBe(fullPath);
+    expect(path?.textContent?.trim()).toBe("src/a\\b\\config.go");
   });
 
   it("keeps a Unix name with a colon but no drive backslash whole", async () => {
