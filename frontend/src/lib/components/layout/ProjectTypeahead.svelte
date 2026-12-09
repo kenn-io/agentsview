@@ -32,7 +32,7 @@
     allowCustom = false,
     customLabel = m.data_reclassify_use_custom_project({ query: "{query}" }),
     placeholder = m.shared_project_filter_placeholder(),
-    title: titleProp = m.shared_select_project(),
+    title = m.shared_select_project(),
     emptyLabel = m.shared_no_matching_projects(),
     disabled = false,
     triggerPrefix = "",
@@ -62,20 +62,12 @@
     return includeAll ? [allOption, ...items] : items;
   });
 
-  // The closed text when nothing is chosen. A chosen project shows from its
-  // option row, so only a name no row carries needs the fallback; passing
-  // every chosen name would widen the chip when the longest is chosen.
-  const fallback = $derived(
-    value && !projects.some((p) => p.name === value)
-      ? value
+  const displayValue = $derived(
+    value
+      ? projects.find((p) => p.name === value)?.name ?? value
       : includeAll
         ? allLabel
         : placeholder,
-  );
-
-  // A truncated chip's hover text names the full chosen project.
-  const title = $derived(
-    triggerPrefix && value ? `${triggerPrefix} ${value}` : titleProp,
   );
 </script>
 
@@ -83,7 +75,7 @@
   {disabled}
   {options}
   {value}
-  fallbackLabel={fallback}
+  fallbackLabel={displayValue}
   {placeholder}
   {title}
   {emptyLabel}

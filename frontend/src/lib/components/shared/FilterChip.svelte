@@ -6,8 +6,9 @@
      mark without telling them apart. Callers pass the dimension through
      the Typeahead's `triggerPrefix` ("Agent:") and give the unfiltered
      option a short `displayLabel` ("All"). The chip keeps kit-ui's width,
-     which is as wide as its widest option, so choosing a value never
-     resizes it and the open list hangs under it at the same width. -->
+     which fits the prefix and its widest option, so any choice shows whole
+     and never resizes it. Open, the search box and list drop the prefix's
+     room. -->
 <script lang="ts">
   import type { Snippet } from "svelte";
 
