@@ -465,6 +465,7 @@ func TestListSessions_ReturnsRows(t *testing.T) {
 	require.Len(t, out.Sessions, 1)
 	assert.Equal(t, "a-1", out.Sessions[0].SessionID)
 	assert.Equal(t, "proj-a", out.Sessions[0].Project)
+	assert.True(t, out.ModelsAvailable)
 
 	_, out, err = ts.listSessions(t.Context(), nil, listSessionsIn{
 		Project:        "proj-a",

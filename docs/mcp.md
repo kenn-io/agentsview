@@ -138,7 +138,9 @@ With `list_sessions`, you can filter by `labels` (every listed label must match)
 and `pr` (`owner/repo`, `owner/repo#123`, or `github.com::owner/repo#123`). Each
 returned row includes the session's labels, pull request links, and parent
 session. For details, see [labels](/docs/session-api/#agentsview-session-label)
-and [pull request links](/docs/session-api/#pull-request-links). Connection
+and [pull request links](/docs/session-api/#pull-request-links). The response
+sets `models_available` to `false` when the upstream server predates model
+reporting, so an empty `models` list there means unknown. Connection
 instructions use the `pr` filter before `search_content` finds references in
 tool results.
 
