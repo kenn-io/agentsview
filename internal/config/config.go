@@ -428,7 +428,6 @@ func normalizedEmbeddingsServers(
 		}
 		s.cpuFill = !batchSet && !concurrencySet &&
 			meta.IsDefined("vector", "embeddings", "servers", name) &&
-			!s.OllamaCPUFallback &&
 			isLoopbackOllamaEndpoint(s.Endpoint)
 		if s.Timeout == "" {
 			s.Timeout = timeout
