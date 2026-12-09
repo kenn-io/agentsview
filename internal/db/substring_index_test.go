@@ -170,7 +170,8 @@ SELECT m.id,m.session_id,'Read','Read',CASE WHEN m.session_id='recent' THEN 'rev
 		steps.Store(0)
 		candidates, err := d.substringCandidates(ctx, snapshot.tx, f, []string{f.Pattern}, 2, 64, 4)
 		require.NoError(t, err)
-		require.LessOrEqual(t, steps.Load(), int64(20))
+		// The count includes five index candidates and at most 20 scoped rows.
+		require.LessOrEqual(t, steps.Load(), int64(25))
 		require.NotEmpty(t, candidates.toolInput.sql)
 		require.NoError(t, snapshot.Close())
 	}
@@ -184,7 +185,7 @@ SELECT m.id,m.session_id,'Read','Read',CASE WHEN m.session_id='recent' THEN 'rev
 		require.NoError(t, err)
 		indexed, total, err := exactContentRows(ctx, snapshot.tx, f, candidates, 2)
 		require.NoError(t, err)
-		scanned, scanTotal, err := exactContentRows(ctx, snapshot.tx, f, substringCandidateFilters{}, 2)
+		scanned, scanTotal, err := exactContentRows(ctx, snapshot.tx, f, substringCandidateFilters{sessions: candidates.sessions}, 2)
 		require.NoError(t, err)
 		require.Equal(t, scanned, indexed)
 		require.Equal(t, scanTotal, total)
@@ -214,10 +215,40 @@ SELECT m.id,m.session_id,'Read','Read',CASE WHEN m.session_id='local' AND i<=6 T
 		f.Cursor = cursor
 		indexed, total, err := exactContentRows(ctx, snapshot.tx, f, candidates, 2)
 		require.NoError(t, err)
-		scanned, scanTotal, err := exactContentRows(ctx, snapshot.tx, f, substringCandidateFilters{}, 2)
+		scanned, scanTotal, err := exactContentRows(ctx, snapshot.tx, f, substringCandidateFilters{sessions: candidates.sessions}, 2)
 		require.NoError(t, err)
 		require.Equal(t, scanned, indexed)
 		require.Equal(t, scanTotal, total)
+	}
+}
+
+func TestToolSubstringGrowthCountsScopeBeforeFill(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	seedSearchSession(t, d, "local", "local", [][2]string{{"assistant", "running"}})
+	seedSearchSession(t, d, "remote", "remote", [][2]string{{"assistant", "running"}})
+	_, err := d.getWriter().ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<20)
+INSERT INTO tool_calls(message_id,session_id,tool_name,category,input_json)
+SELECT m.id,m.session_id,'Read','Read',CASE WHEN m.session_id='remote' OR i<=2 THEN 'needle' ELSE 'other' END FROM messages m,n WHERE m.session_id='remote' OR i<=10`)
+	require.NoError(t, err)
+	f := ContentSearchFilter{Pattern: "needle", Project: "local", Sources: []string{"tool_input"}, Limit: 1}
+	snapshot, err := d.BeginMessageSnapshot(ctx)
+	require.NoError(t, err)
+	defer snapshot.Close()
+	candidates, err := d.substringCandidates(ctx, snapshot.tx, f, []string{f.Pattern}, 1, 64, 1)
+	require.NoError(t, err)
+	var cached int
+	require.NoError(t, snapshot.tx.QueryRowContext(ctx, "SELECT count(*) FROM content_sub_cands_ti").Scan(&cached))
+	require.Equal(t, 3, cached)
+	for _, cursor := range []int{0, 1} {
+		f.Cursor = cursor
+		indexed, total, err := exactContentRows(ctx, snapshot.tx, f, candidates, 0)
+		require.NoError(t, err)
+		scanned, scanTotal, err := exactContentRows(ctx, snapshot.tx, f, substringCandidateFilters{sessions: candidates.sessions}, 0)
+		require.NoError(t, err)
+		require.Equal(t, scanned, indexed)
+		require.Equal(t, scanTotal, total)
+		require.NotEmpty(t, indexed)
 	}
 }
 
@@ -901,8 +932,10 @@ func TestRegexRequiredLiteralPrefiltersToolSources(t *testing.T) {
 	assert.Equal(t, map[string]int{"message": 1, "thinking": 1, "tool_input": 1, "tool_result": 4}, locations)
 	snapshot, err = d.BeginMessageSnapshot(ctx)
 	require.NoError(t, err)
+	sessions, err := listContentSessions(ctx, snapshot.tx, f)
+	require.NoError(t, err)
 	toolOnly, err := d.regexSearchRows(ctx, snapshot.tx, f, re, literals, substringCandidateFilters{
-		message: substringFilter{empty: true}, thinking: substringFilter{empty: true},
+		message: substringFilter{empty: true}, thinking: substringFilter{empty: true}, sessions: sessions,
 	})
 	require.NoError(t, snapshot.Close())
 	require.NoError(t, err)
@@ -923,7 +956,9 @@ func TestRegexRequiredLiteralPrefiltersToolSources(t *testing.T) {
 		f.Pattern = pattern
 		snapshot, err := d.BeginMessageSnapshot(ctx)
 		require.NoError(t, err)
-		fullScan, err := d.regexSearchRows(ctx, snapshot.tx, f, regexp.MustCompile(pattern), nil, substringCandidateFilters{})
+		sessions, err := listContentSessions(ctx, snapshot.tx, f)
+		require.NoError(t, err)
+		fullScan, err := d.regexSearchRows(ctx, snapshot.tx, f, regexp.MustCompile(pattern), nil, substringCandidateFilters{sessions: sessions})
 		require.NoError(t, snapshot.Close())
 		require.NoError(t, err)
 		scanPage := f.Page(fullScan)
@@ -1623,7 +1658,7 @@ func TestSubstringCandidatesShareSearchSnapshot(t *testing.T) {
 		require.NoError(t, err)
 		indexed, _, err := exactContentRows(ctx, tx, f, candidates, 0)
 		require.NoError(t, err)
-		scanned, _, err := exactContentRows(ctx, tx, f, substringCandidateFilters{}, 0)
+		scanned, _, err := exactContentRows(ctx, tx, f, substringCandidateFilters{sessions: candidates.sessions}, 0)
 		require.NoError(t, err)
 		assert.Equal(t, scanned, indexed)
 		return indexed, nil
@@ -1667,7 +1702,7 @@ func TestToolSubstringCandidateCapMatchesScan(t *testing.T) {
 					require.NoError(t, err)
 					indexed, total, err := exactContentRows(ctx, snapshot.tx, f, candidates, 2)
 					require.NoError(t, err)
-					scanned, scanTotal, err := exactContentRows(ctx, snapshot.tx, f, substringCandidateFilters{}, 2)
+					scanned, scanTotal, err := exactContentRows(ctx, snapshot.tx, f, substringCandidateFilters{sessions: candidates.sessions}, 2)
 					require.NoError(t, err)
 					require.Equal(t, scanned, indexed)
 					require.Equal(t, scanTotal, total)
@@ -1730,7 +1765,7 @@ func TestToolSubstringCandidateLimitFallsBackToScan(t *testing.T) {
 					}
 					indexed, total, err := exactContentRows(ctx, snapshot.tx, f, candidates, 2)
 					require.NoError(t, err)
-					scanned, scanTotal, err := exactContentRows(ctx, snapshot.tx, f, substringCandidateFilters{}, 2)
+					scanned, scanTotal, err := exactContentRows(ctx, snapshot.tx, f, substringCandidateFilters{sessions: candidates.sessions}, 2)
 					require.NoError(t, err)
 					require.Equal(t, scanned, indexed)
 					require.Equal(t, scanTotal, total)
@@ -1791,7 +1826,7 @@ SELECT s.id,0,'','stdout','errored',CASE WHEN s.id='local' AND i<=2 THEN 'review
 			}
 			indexed, total, err := exactContentRows(ctx, snapshot.tx, f, candidates, 2)
 			require.NoError(t, err)
-			scanned, scanTotal, err := exactContentRows(ctx, snapshot.tx, f, substringCandidateFilters{}, 2)
+			scanned, scanTotal, err := exactContentRows(ctx, snapshot.tx, f, substringCandidateFilters{sessions: candidates.sessions}, 2)
 			require.NoError(t, err)
 			require.Equal(t, scanned, indexed)
 			require.Equal(t, scanTotal, total)

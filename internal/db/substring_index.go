@@ -657,10 +657,16 @@ const toolSubstringGrowthFactor = 16
 // literal is too short, candidates exceed a quarter of its scoped rows, or a
 // tool candidate list exceeds toolLimit (4 million in production).
 // Candidate counts use the whole index; tool thresholds use the session scope.
+// The limits are parameters so tests can exercise sizing with small fixtures.
 func (db *DB) substringCandidates(
 	ctx context.Context, tx *sql.Tx, f ContentSearchFilter, literals []string, limit, toolLimit, initialToolLimit int64,
 ) (substringCandidateFilters, error) {
 	var out substringCandidateFilters
+	sessions, err := listContentSessions(ctx, tx, f)
+	if err != nil {
+		return out, err
+	}
+	out.sessions = sessions
 	if f.SessionID != "" {
 		return out, nil
 	}
@@ -668,11 +674,6 @@ func (db *DB) substringCandidates(
 	if !ok {
 		return out, nil
 	}
-	sessions, err := listContentSessions(ctx, tx, f)
-	if err != nil {
-		return out, err
-	}
-	out.sessions = sessions
 	ids := make([]string, 0, len(sessions))
 	var scopeMessages int64
 	for _, session := range sessions {
@@ -749,9 +750,25 @@ func (db *DB) substringCandidates(
 				continue
 			}
 			candidateLimit := initialLimit
-			for n > 0 && n <= toolLimit {
+			// Larger fills share the snapshot and cannot lose the first candidate.
+			for n <= toolLimit {
 				required := n * substringIndexMaxShare
 				count := counts[branch.field.source]
+				if count.complete && count.rows < required {
+					break
+				}
+				growing := n > candidateLimit
+				if growing {
+					candidateLimit = min(candidateLimit*toolSubstringGrowthFactor, toolLimit)
+					if !count.complete && count.rows < (candidateLimit+1)*substringIndexMaxShare {
+						var listed int64
+						err = tx.QueryRowContext(ctx, `SELECT count(*) FROM (SELECT 1 FROM `+branch.field.index+` WHERE `+branch.field.index+` MATCH ? LIMIT ?)`, query, candidateLimit+1).Scan(&listed)
+						if err != nil {
+							return out, fmt.Errorf("counting substring candidates: %w", err)
+						}
+						required = listed * substringIndexMaxShare
+					}
+				}
 				if count.rows < required && !count.complete {
 					scope := `SELECT 1 FROM ` + branch.field.source + ` WHERE ` + sessionScope + ` LIMIT ?`
 					err = tx.QueryRowContext(ctx, `SELECT count(*) FROM (`+scope+`)`, append(sessionArgs, required)...).Scan(&count.rows)
@@ -761,10 +778,10 @@ func (db *DB) substringCandidates(
 					count.complete = count.rows < required
 					counts[branch.field.source] = count
 				}
-				if count.rows < required {
+				if count.rows < n*substringIndexMaxShare {
 					break
 				}
-				if n <= candidateLimit {
+				if !growing {
 					prefix := ""
 					if n > limit {
 						// Read each session batch first when the candidate list is large.
@@ -773,7 +790,6 @@ func (db *DB) substringCandidates(
 					*branch.filter = substringFilter{sql: " AND " + prefix + branch.alias + ".id IN (SELECT id FROM " + branch.temp + ")"}
 					break
 				}
-				candidateLimit = min(candidateLimit*toolSubstringGrowthFactor, toolLimit)
 				if count.complete {
 					candidateLimit = min(candidateLimit, count.rows/substringIndexMaxShare)
 				}
@@ -784,7 +800,6 @@ func (db *DB) substringCandidates(
 			}
 		}
 	}
-
 	return out, nil
 }
 
