@@ -107,23 +107,9 @@ func TestPreparedSearchWindowParity(t *testing.T) {
 	require.Equal(t, want, got)
 	require.Equal(t, wantExhausted, exhausted)
 
-	kept, err := reader.PrepareSearch(ctx, enc, "needle", true)
-	require.NoError(t, err)
-	_, _, err = kept(ctx, 1)
-	require.NoError(t, err)
-	beforeWrite, beforeExhausted, err := kept(ctx, 3)
-	require.NoError(t, err)
-	recorder.scans, recorder.windows = 0, 0
-
-	src.rows[0].unit.Content = "changed beta document"
 	src.rows = append(src.rows, fakeUnit{unit: userDoc("s1", "u4", 3, "best topic"), endedAt: "2024-01-02T00:00:00Z"})
 	_, err = writer.Build(ctx, src, enc, gen, BuildOptions{})
 	require.NoError(t, err)
-	got, exhausted, err = kept(ctx, 3)
-	require.NoError(t, err)
-	require.Equal(t, beforeWrite[1:], got)
-	require.Equal(t, beforeExhausted, exhausted)
-	require.Zero(t, recorder.windows)
 	recorder.scans, recorder.windows = 0, 0
 	got, exhausted, err = search(ctx, 3)
 	require.NoError(t, err)

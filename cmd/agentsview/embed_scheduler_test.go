@@ -971,17 +971,11 @@ func TestSearcherAdapterProjectConceptKeepsWindowAcrossWrites(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, ix.Close()) })
 	gen := kitvec.Generation{Model: "fake-model", Dimensions: 4}
+	vectors := map[string][]float32{"query": {1, 0, 0, 0}, "best": {1, 0, 0, 0}, "first": {1, 0.2, 0, 0}, "second": {1, 0.5, 0, 0}}
 	enc := func(_ context.Context, texts []string) ([][]float32, error) {
 		out := make([][]float32, len(texts))
 		for i, text := range texts {
-			switch text {
-			case "first":
-				out[i] = []float32{1, 0.2, 0, 0}
-			case "second":
-				out[i] = []float32{1, 0.5, 0, 0}
-			default:
-				out[i] = []float32{1, 0, 0, 0}
-			}
+			out[i] = vectors[text]
 		}
 		return out, nil
 	}
@@ -1005,8 +999,7 @@ func TestSearcherAdapterProjectConceptKeepsWindowAcrossWrites(t *testing.T) {
 	kept, _, err := search(ctx, 2)
 	require.NoError(t, err)
 	require.Len(t, kept, 2)
-	assert.Equal(t, "first", kept[0].SessionID)
-	assert.Equal(t, "second", kept[1].SessionID)
+	assert.Equal(t, []string{"first", "second"}, []string{kept[0].SessionID, kept[1].SessionID})
 
 	fresh, _, err := adapter.PrepareProjectConceptSearch(ctx, "query")
 	require.NoError(t, err)
