@@ -4898,9 +4898,6 @@ schemas keep their existing ordering behavior.
   writes are capped at that amount; the input field is uncached input minus
   those cache writes. Cached input becomes cache-read tokens, and reasoning
   stays inside output. That entry holds the upstream evidence for the mapping.
-  The parser takes an event's model from its token record, then the thread
-  metadata, then records `unknown`; `TestUsageEventFieldsAndModel` covers this
-  fallback.
   The hosted-only behavior (`total` as a chat-wide running total, `last` as
   one call, and whole-number counters written as JSON floats such as
   `4603049.0`; a true fraction is rejected) is `no-public-source`: it comes

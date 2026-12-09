@@ -43,7 +43,7 @@ func codexCloudUsageEvents(
 		events = append(events, ParsedUsageEvent{
 			SessionID:                codexCloudSessionPrefix + threadID,
 			Source:                   source,
-			Model:                    cmp.Or(rec.Model, fallbackModel, usagefacts.CodexCloudUnknownModel),
+			Model:                    cmp.Or(rec.Model, fallbackModel, "unknown"),
 			InputTokens:              int(fields.input),
 			OutputTokens:             int(fields.output),
 			CacheCreationInputTokens: int(fields.cacheWrite),
