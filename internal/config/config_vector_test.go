@@ -901,6 +901,43 @@ func TestVectorConfigTOMLLoad(t *testing.T) {
 		}
 	})
 
+	t.Run("loopback Ollama endpoint fills CPU-sized", func(t *testing.T) {
+		tests := []struct {
+			name            string
+			server          map[string]any
+			wantBatchSize   int
+			wantConcurrency int
+		}{
+			{"localhost", map[string]any{"endpoint": "http://localhost:11434/v1"}, 8, 1},
+			{"ipv4 loopback", map[string]any{"endpoint": "http://127.0.0.1:11434/v1"}, 8, 1},
+			{"ipv6 loopback", map[string]any{"endpoint": "http://[::1]:11434/v1"}, 8, 1},
+			{"batch_size only", map[string]any{"endpoint": "http://localhost:11434/v1", "batch_size": 16}, 16, 4},
+			{"concurrency only", map[string]any{"endpoint": "http://localhost:11434/v1", "concurrency": 2}, 32, 2},
+			{"other loopback port", map[string]any{"endpoint": "http://localhost:8080/v1"}, 32, 4},
+			{"remote host", map[string]any{"endpoint": "https://ollama.example:11434/v1"}, 32, 4},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				cfg := loadMinimalWithConfig(t, map[string]any{"vector": map[string]any{
+					"enabled": true,
+					"embeddings": map[string]any{
+						"model": "nomic-embed-text", "dimension": 768,
+						"servers": map[string]any{"s": tt.server},
+					},
+				}})
+				_, server, err := cfg.Vector.Embeddings.Server("s")
+				require.NoError(t, err)
+				batchSize, concurrency := server.FillShape()
+				assert.Equal(t, tt.wantBatchSize, batchSize)
+				assert.Equal(t, tt.wantConcurrency, concurrency)
+				if tt.server["batch_size"] == nil && tt.server["concurrency"] == nil {
+					assert.Equal(t, 32, server.BatchSize)
+					assert.Equal(t, 4, server.Concurrency)
+				}
+			})
+		}
+	})
+
 	t.Run("automatic untagged Nomic preserves its recipe", func(t *testing.T) {
 		cfg := loadMinimalWithConfig(t, map[string]any{"vector": map[string]any{
 			"enabled": true, "embeddings": map[string]any{"model": "nomic-embed-text", "dimension": 768},

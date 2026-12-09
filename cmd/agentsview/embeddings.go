@@ -667,13 +667,14 @@ func vectorDocumentEncoderSet(c config.VectorEmbeddingsConfig) (vector.EncoderSe
 		if err != nil {
 			return vector.EncoderSet{}, err
 		}
+		batchSize, concurrency := server.FillShape()
 		set.ByName[name] = vector.ManagedEncoder{
 			Encode: enc,
 			Settings: vector.EncodeSettings{
-				BatchSize:          server.BatchSize,
+				BatchSize:          batchSize,
 				ModelContextTokens: c.ModelContextTokens,
 				MaxBatchTokens:     server.MaxBatchTokens,
-				Concurrency:        server.Concurrency,
+				Concurrency:        concurrency,
 			},
 		}
 	}

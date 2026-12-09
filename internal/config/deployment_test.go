@@ -397,6 +397,19 @@ func TestDeploymentEmbeddings(t *testing.T) {
 		}
 	})
 
+	t.Run("loopback Ollama endpoint keeps owner fill shape", func(t *testing.T) {
+		unsetDeploymentEnv(t)
+		setupTestEnv(t)
+		t.Setenv("AGENTSVIEW_MODE", "serve")
+		t.Setenv("AGENTSVIEW_EMBEDDINGS_ENDPOINT", "http://localhost:11434/v1")
+		cfg, err := LoadMinimal()
+		require.NoError(t, err)
+		require.NotNil(t, cfg.DeploymentEmbeddings)
+		batchSize, concurrency := cfg.DeploymentEmbeddings.FillShape()
+		assert.Equal(t, 32, batchSize)
+		assert.Equal(t, 4, concurrency)
+	})
+
 	t.Run("key file expands home", func(t *testing.T) {
 		unsetDeploymentEnv(t)
 		setupTestEnv(t)
