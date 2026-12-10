@@ -132,25 +132,31 @@ func TestFindOpenersMacEditorBundles(t *testing.T) {
 		{"zed", "Zed.app"},
 		{"sublime", "Sublime Text.app"},
 	}
+	// shipped returns the table's entry for id, looking for apps
+	// under root instead of /Applications.
+	shipped := func(t *testing.T, id, root string) openerCandidate {
+		t.Helper()
+		var cand openerCandidate
+		for _, c := range darwinOpenerCandidates {
+			if c.id == id {
+				cand = c
+			}
+		}
+		require.NotEmpty(t, cand.id)
+		bins := make([]string, len(cand.bins))
+		for i, b := range cand.bins {
+			bins[i] = strings.Replace(b, "/Applications", root, 1)
+		}
+		cand.bins = bins
+		return cand
+	}
 	for _, w := range want {
 		t.Run(w.id+"/"+w.bundle, func(t *testing.T) {
 			root := t.TempDir()
 			t.Setenv("PATH", t.TempDir())
 			bundle := filepath.Join(root, w.bundle)
 			require.NoError(t, os.MkdirAll(bundle, 0o755))
-			var cand openerCandidate
-			for _, c := range darwinOpenerCandidates {
-				if c.id == w.id {
-					cand = c
-				}
-			}
-			require.NotEmpty(t, cand.id)
-			bins := make([]string, len(cand.bins))
-			for i, b := range cand.bins {
-				bins[i] = strings.Replace(b, "/Applications", root, 1)
-			}
-			cand.bins = bins
-			got := findOpeners([]openerCandidate{cand})
+			got := findOpeners([]openerCandidate{shipped(t, w.id, root)})
 			require.Len(t, got, 1)
 			assert.Equal(t, root+"/"+w.bundle, got[0].Bin)
 		})
@@ -164,11 +170,8 @@ func TestFindOpenersMacEditorBundles(t *testing.T) {
 		t.Setenv("PATH", bindir)
 		subl := filepath.Join(bindir, "subl")
 		require.NoError(t, os.WriteFile(subl, []byte("#!/bin/sh\n"), 0o755))
-		bundle := filepath.Join(root, "Sublime Text.app")
-		require.NoError(t, os.MkdirAll(bundle, 0o755))
-		got := findOpeners([]openerCandidate{
-			{"sublime", "Sublime Text", "editor", []string{"subl", bundle}, ""},
-		})
+		require.NoError(t, os.MkdirAll(filepath.Join(root, "Sublime Text.app"), 0o755))
+		got := findOpeners([]openerCandidate{shipped(t, "sublime", root)})
 		require.Len(t, got, 1)
 		assert.Equal(t, subl, got[0].Bin)
 	})
