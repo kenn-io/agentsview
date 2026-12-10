@@ -79,7 +79,9 @@ type VersionInfo struct {
 // Bump it when a client-visible contract cannot be decoded safely by an older
 // CLI or daemon.
 const (
-	APIVersion = 59
+	// APIVersion 60 is the first daemon that resolves T3 thread IDs in
+	// session lookups.
+	APIVersion = 60
 	// SyncPendingAPIVersion reports catch-up in sync status.
 	SyncPendingAPIVersion = 15
 	// UsageWaitAPIVersion supports bounded usage waits and safe refresh retries.
