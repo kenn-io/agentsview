@@ -127,6 +127,13 @@ func waitForRestartRuntime(t *testing.T, dataDir string, token ...string) *Daemo
 
 func restartTestRequest(t *testing.T, method, url, body, token string) (*http.Response, error) {
 	t.Helper()
+	return restartRequest(t, 10*time.Second, method, url, body, token)
+}
+
+// restartRequest sends a request with the given client timeout; zero means the
+// request ends only with the test's context.
+func restartRequest(t *testing.T, timeout time.Duration, method, url, body, token string) (*http.Response, error) {
+	t.Helper()
 	req, err := http.NewRequestWithContext(t.Context(), method, url, strings.NewReader(body))
 	require.NoError(t, err)
 	req.Header.Set("Origin", strings.Join(strings.SplitN(url, "/", 4)[:3], "/"))
@@ -135,7 +142,7 @@ func restartTestRequest(t *testing.T, method, url, body, token string) (*http.Re
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	// Never reuse a connection to a server that may have just shut down.
-	return (&http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}).Do(req)
+	return (&http.Client{Timeout: timeout, Transport: &http.Transport{DisableKeepAlives: true}}).Do(req)
 }
 
 // restartTestSend sends a request that must succeed with the given status.

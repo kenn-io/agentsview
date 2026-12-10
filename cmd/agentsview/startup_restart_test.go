@@ -96,15 +96,21 @@ func startRestartServeOnEvents(t *testing.T, cfg config.Config, opts serveOption
 	return "", nil
 }
 
+// waitRestartEvent waits for an event, failing at once if the server exits first.
+func waitRestartEvent(t *testing.T, event <-chan struct{}, exited <-chan struct{}, what string) {
+	t.Helper()
+	select {
+	case <-event:
+	case <-exited:
+		require.FailNow(t, "server exited before "+what)
+	}
+}
+
 // restartUntimedRequest sends a request with no client timeout, so only the
 // test's context and the server's own behavior end it.
 func restartUntimedRequest(t *testing.T, method, url, body string) *http.Response {
 	t.Helper()
-	req, err := http.NewRequestWithContext(t.Context(), method, url, strings.NewReader(body))
-	require.NoError(t, err)
-	req.Header.Set("Origin", strings.Join(strings.SplitN(url, "/", 4)[:3], "/"))
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := (&http.Client{Transport: &http.Transport{DisableKeepAlives: true}}).Do(req)
+	resp, err := restartRequest(t, 0, method, url, body, "")
 	require.NoError(t, err)
 	return resp
 }
@@ -318,7 +324,7 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 			}
 			if tc.fail {
 				close(release)
-				<-startupDone
+				waitRestartEvent(t, startupDone, exited, "startup reconciliation")
 				status := restartUntimedGet(t, base+"/api/v1/sync/status")
 				require.Contains(t, status, `"startup_pending":true`)
 				require.Contains(t, status, `"aborted":true`)
@@ -335,7 +341,7 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 			}
 			close(release)
 			require.True(t, readSyncEvent(), "committed sessions should emit an event: %v", scanner.Err())
-			<-startupDone
+			waitRestartEvent(t, startupDone, exited, "startup reconciliation")
 			stale, _, _, err := db.ArchiveResyncState(t.Context(), cfg.DBPath)
 			require.NoError(t, err)
 			require.False(t, stale)
@@ -343,7 +349,7 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 			require.Contains(t, status, `"startup_pending":false`)
 			require.Contains(t, status, `"writes_paused":false`)
 			if tc.scoped {
-				<-repairReturned
+				waitRestartEvent(t, repairReturned, exited, "search index repair")
 				conn, err := sql.Open("sqlite3", cfg.DBPath)
 				require.NoError(t, err)
 				defer conn.Close()
