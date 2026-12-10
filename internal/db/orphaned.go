@@ -1977,15 +1977,26 @@ func (d *DB) CopySessionMetadataFrom(
 					)
 				)
 			) AND NOT (
-				-- Preserve a freshly recovered resolved Git remote (such as
-				-- from a surviving parent repository or sibling worktree) over
-				-- an old unknown snapshot with no remote.
+				-- Preserve a freshly recovered resolved Git remote for the same
+				-- checkout (such as from a surviving parent repository or sibling
+				-- worktree) over an old unknown snapshot with no remote.
 				trim(excluded.recorded_git_remote) = ''
 				AND excluded.remote_resolution = 'unknown'
 				AND trim(excluded.git_remote) = ''
 				AND session_project_identity_snapshots.remote_resolution = 'resolved'
 				AND trim(session_project_identity_snapshots.git_remote) != ''
 				AND excluded.machine = session_project_identity_snapshots.machine
+				AND trim(excluded.root_path) != ''
+				AND trim(session_project_identity_snapshots.root_path) != ''
+				AND (
+					replace(rtrim(excluded.root_path, '/\'), '\', '/')
+						= replace(rtrim(session_project_identity_snapshots.root_path, '/\'), '\', '/')
+					OR substr(
+						replace(rtrim(excluded.root_path, '/\'), '\', '/'),
+						1,
+						length(replace(rtrim(session_project_identity_snapshots.root_path, '/\'), '\', '/')) + 1
+					) = replace(rtrim(session_project_identity_snapshots.root_path, '/\'), '\', '/') || '/'
+				)
 			) AND NOT (
 				-- An old placeholder with no identity key and no recorded root
 				-- carries no historical evidence, so it never replaces a
