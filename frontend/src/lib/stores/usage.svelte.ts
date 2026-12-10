@@ -12,6 +12,7 @@ import {
 import { ApiError, isAbortError, responseTimingOf } from "../api/runtime.js";
 import { sessions } from "./sessions.svelte.js";
 import { perf, type PerfEntryStatus } from "./perf.svelte.js";
+import { moneyFromMicrodollars, type Money } from "../money.js";
 import { rollingRange, today } from "../utils/dates.js";
 import { ALL_TOKEN_TYPES, canonicalTokenTypes, type UsageTokenType } from "./usageTokenTypes.js";
 import type { TreemapScale } from "../components/usage/treemapScale.js";
@@ -30,7 +31,7 @@ import { DEFAULT_WINDOW_DAYS, joinCsvParts } from "./usageUrl.js";
 
 type UsageParams = NonNullable<Parameters<typeof UsageService.getApiV1UsageSummary>[0]>;
 type UsagePairwiseParams = Parameters<typeof UsageService.getApiV1UsagePairwiseComparison>[0];
-type UsagePanel = "summary" | "comparison" | "pairwise" | "topSessions" | "zoom";
+type UsagePanel = "summary" | "comparison" | "pairwise" | "topSessions" | "zoom" | "hidden";
 // Steps of a full refresh in execution order; the breakdown follows it. The
 // window summary is the second summary request made while a time range is
 // selected on the chart.
@@ -176,6 +177,7 @@ class UsageStore {
     pairwise: false,
     topSessions: false,
     zoom: false,
+    hidden: false,
   });
   errors = $state<Record<Endpoint, string | null>>({
     summary: null,
@@ -193,6 +195,113 @@ class UsageStore {
     zoom: 0,
   };
   private fetchAllVersion = 0;
+
+  /** Cost of sessions the list's hide switches leave out of Usage, or, once
+   * the user has revealed them, the cost they add. Null when it is zero. */
+  hiddenCost = $state<Money | null>(null);
+  private hiddenScope = "";
+  /** What the user's click on the hidden line switched on, and the automated
+   * marker from before it, so Hide restores that state. Null otherwise. */
+  private revealed: { automated: boolean; oneShot: boolean; automatedFilterSet: boolean } | null =
+    $state(null);
+
+  /** The reveal's switches (both on) are unchanged, so the line offers Hide. */
+  get hiddenCounted(): boolean {
+    const f = sessions.filters;
+    const r = this.revealed;
+    return !!r && f.includeAutomated && f.includeOneShot;
+  }
+
+  /** The kinds the line is about: the revealed ones once counted, else the
+   * ones the switches hide. */
+  get hiddenKinds(): { automated: boolean; oneShot: boolean } {
+    const f = sessions.filters;
+    if (this.revealed && this.hiddenCounted) {
+      return { automated: this.revealed.automated, oneShot: this.revealed.oneShot };
+    }
+    return { automated: !f.includeAutomated, oneShot: !f.includeOneShot };
+  }
+
+  countHiddenSessions(): void {
+    const f = sessions.filters;
+    const kinds = { automated: !f.includeAutomated, oneShot: !f.includeOneShot };
+    this.revealed = { ...kinds, automatedFilterSet: f.automatedFilterSet };
+    sessions.setSessionKindFilters({
+      includeOneShot: true,
+      includeAutomated: true,
+      automatedFilterSet: f.automatedFilterSet || kinds.automated,
+    });
+  }
+
+  hideHiddenSessions(): void {
+    const r = this.revealed;
+    if (!r) return;
+    const f = sessions.filters;
+    this.revealed = null;
+    sessions.setSessionKindFilters({
+      includeOneShot: r.oneShot ? false : f.includeOneShot,
+      includeAutomated: r.automated ? false : f.includeAutomated,
+      automatedFilterSet: r.automated ? r.automatedFilterSet : f.automatedFilterSet,
+    });
+  }
+
+  /** The request that gives the other side of the comparison, or null when
+   * no note is shown: in token mode, or with both kinds on and nothing revealed. */
+  private hiddenComparison(params: UsageParams): UsageParams | null {
+    const f = sessions.filters;
+    if (this.revealed && !this.hiddenCounted) this.revealed = null;
+    const r = this.revealed;
+    if (this.mode === "token" || (!r && f.includeOneShot && f.includeAutomated)) return null;
+    // Compare against the same scope with the revealed kinds hidden again, or
+    // with every kind counted.
+    return r
+      ? {
+          ...params,
+          include_one_shot: r.oneShot ? false : f.includeOneShot,
+          include_automated: r.automated ? undefined : f.includeAutomated || undefined,
+        }
+      : { ...params, include_one_shot: true, include_automated: true };
+  }
+
+  private async fetchHiddenCost(params: UsageParams, shown: Money, fetchVersion: number) {
+    const other = this.hiddenComparison(params);
+    if (!other) {
+      this.hiddenCost = null;
+      return;
+    }
+    const r = this.revealed;
+    // Only the total matters, so skip the rest.
+    const signal = this.nextAbortSignal("hidden");
+    try {
+      const data = await UsageService.getApiV1UsageSummary(
+        { ...other, breakdowns: false, session_counts: false },
+        { signal },
+      );
+      if (fetchVersion !== this.fetchAllVersion) return;
+      const total = data.totals.totalCost.microdollars;
+      const diff = r ? shown.microdollars - total : total - shown.microdollars;
+      this.hiddenCost = diff > 0 ? moneyFromMicrodollars(diff) : null;
+    } catch {
+      // Hide stays usable beside the last amount while counted.
+      if (fetchVersion === this.fetchAllVersion && !this.hiddenCounted) this.hiddenCost = null;
+    } finally {
+      this.clearAbortSignal("hidden", signal);
+    }
+  }
+
+  private resetHiddenCostForScope(params: UsageParams): void {
+    // Counting or hiding changes only the include switches, so they stay out of the scope.
+    const scoped = { ...params };
+    delete scoped.include_one_shot;
+    delete scoped.include_automated;
+    const scope = refreshScopeKey(scoped);
+    if (scope === this.hiddenScope) return;
+    this.hiddenScope = scope;
+    this.abortPanel("hidden");
+    // The reveal is about the switches and stays; the amount belongs to the old scope.
+    this.hiddenCost = null;
+  }
+
   private currentPairwisePromise: Promise<FetchResult> = Promise.resolve("ok");
   private pairwiseScope = "";
   private pairwiseNeedsValidation = false;
@@ -652,12 +761,21 @@ class UsageStore {
   }
 
   get isQuerying(): boolean {
-    return Object.values(this.querying).some(Boolean);
+    // The hidden-spend read is a side note and never gates the page.
+    return Object.entries(this.querying).some(([panel, busy]) => busy && panel !== "hidden");
   }
 
   setMode(mode: UsageMode): boolean {
     if (this.mode === mode) return false;
     this.mode = mode;
+    this.hiddenCost = null;
+    if (mode === "cost" && this.summary) {
+      void this.fetchHiddenCost(
+        this.baseParams(),
+        this.summary.totals.totalCost,
+        this.fetchAllVersion,
+      );
+    }
     if (this.zoomedProject?.key) void this.fetchZoom();
     this.invalidatePanel("topSessions");
     this.topSessions = null;
@@ -761,6 +879,7 @@ class UsageStore {
     this.rollDates();
     saveUsageFilters(this);
     const params = this.baseParams();
+    this.resetHiddenCostForScope(params);
     const contextParams =
       options.preserveTimeRange && options.refreshTimeSeriesContext !== false && hadSelectedRange
         ? { ...params, from: this.from, to: this.to }
@@ -818,6 +937,11 @@ class UsageStore {
       await this.awaitPairwise();
       return "error";
     }
+    void this.fetchHiddenCost(
+      loadedSummary.params,
+      loadedSummary.summary.totals.totalCost,
+      fetchVersion,
+    );
     const currentTopSessionsPromise = loadedSummary.projectScopeRecovered
       ? topSessionsPromise.then(() => {
           if (fetchVersion !== this.fetchAllVersion) return "aborted";

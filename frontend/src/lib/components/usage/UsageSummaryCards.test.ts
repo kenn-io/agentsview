@@ -6,6 +6,7 @@ vi.mock("../../utils/telemetry.js", () => ({
 }));
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { mount, tick, unmount } from "svelte";
+import { sessions } from "../../stores/sessions.svelte.js";
 import { usage } from "../../stores/usage.svelte.js";
 import { testMoney } from "../../test/money.js";
 import type { UsageSummaryResponse } from "../../api/generated/index";
@@ -96,6 +97,11 @@ function cardSub(label: string): string | undefined {
 }
 
 afterEach(() => {
+  // Undo a reveal through the still-mocked list load, then the filters.
+  usage.hideHiddenSessions();
+  sessions.filters.includeOneShot = true;
+  sessions.filters.includeAutomated = false;
+  sessions.filters.automatedFilterSet = false;
   vi.restoreAllMocks();
   if (component) {
     unmount(component);
@@ -109,6 +115,7 @@ afterEach(() => {
   usage.referenceSummary = null;
   usage.selectedProjectKey = "";
   usage.errors.summary = null;
+  usage.hiddenCost = null;
   usage.mode = "cost";
   usage.setSelectedTokenTypes(["input", "cache_write", "cache_read", "output"]);
   document.body.innerHTML = "";
@@ -164,6 +171,54 @@ describe("UsageSummaryCards", () => {
     expect(cardValue("Total Input")).toBe("990");
     expect(cardValue("Uncached Input")).toBe("150");
     expect(document.body.textContent).toContain("Couldn't refresh totals");
+  });
+
+  it("shows hidden spend under Total Cost and swaps it for the counted line", async () => {
+    usage.summary = summary();
+    usage.hiddenCost = testMoney(158.86);
+    vi.spyOn(sessions, "load").mockResolvedValue(undefined);
+    component = mount(UsageSummaryCards, { target: document.body });
+    await tick();
+
+    const note = () => cardFor("Total Cost")?.querySelector(".card-note");
+    expect(note()?.textContent?.trim()).toBe("+$158.86 hidden");
+    note()?.querySelector("button")?.click();
+    await tick();
+    expect(note()?.textContent?.replace(/\s+/g, " ").trim()).toBe("incl. $158.86 hidden · Hide");
+    note()?.querySelector("button")?.click();
+    await tick();
+    expect(note()?.textContent?.trim()).toBe("+$158.86 hidden");
+  });
+
+  it.each([
+    { oneShot: true, automated: false, kind: "Automated" },
+    { oneShot: false, automated: true, kind: "One-shot" },
+    { oneShot: false, automated: false, kind: "Automated and one-shot" },
+  ])("names only the hidden kinds in hover text ($kind)", async ({ oneShot, automated, kind }) => {
+    vi.spyOn(sessions, "load").mockResolvedValue(undefined);
+    sessions.filters.includeOneShot = oneShot;
+    sessions.filters.includeAutomated = automated;
+    usage.summary = summary();
+    usage.hiddenCost = testMoney(5);
+    component = mount(UsageSummaryCards, { target: document.body });
+    await tick();
+
+    const button = () => document.querySelector<HTMLButtonElement>(".card-note button");
+    expect(button()?.title).toBe(
+      `${kind} sessions hidden by the session filters. Click to count them.`,
+    );
+    button()?.click();
+    await tick();
+    // Hide names the kinds the click revealed.
+    expect(button()?.title).toBe(`Hide ${kind.toLowerCase()} sessions again.`);
+  });
+
+  it("shows no hidden line when nothing hidden costs anything", async () => {
+    usage.summary = summary();
+    usage.hiddenCost = null;
+    component = mount(UsageSummaryCards, { target: document.body });
+    await tick();
+    expect(document.querySelector(".card-note")).toBeNull();
   });
 
   it("uses the selected token types for aggregate token cards", async () => {

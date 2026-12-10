@@ -1212,6 +1212,20 @@ class SessionsStore {
     void this.load();
   }
 
+  /** Sets the session-kind switches in one list load. */
+  setSessionKindFilters(next: {
+    includeOneShot: boolean;
+    includeAutomated: boolean;
+    automatedFilterSet: boolean;
+  }) {
+    this.filters.includeOneShot = next.includeOneShot;
+    this.filters.includeAutomated = next.includeAutomated;
+    this.filters.automatedFilterSet = next.automatedFilterSet;
+    this.setActiveSession(null);
+    this.invalidateFilterCaches();
+    void this.load();
+  }
+
   setTerminationFilter(termination: string) {
     this.filters.termination = termination;
     this.setActiveSession(null);
