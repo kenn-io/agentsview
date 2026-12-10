@@ -70,10 +70,22 @@ def preview(prepared, assets, output, reference_now):
     }
 
 
+def differing_keys(first, second):
+    """Name the entries of two mappings that are missing from one or differ."""
+    if not isinstance(first, dict) or not isinstance(second, dict):
+        return []
+    return sorted(key for key in first.keys() | second.keys()
+                  if first.get(key) != second.get(key))
+
+
 def compare(first, second):
     for field in ("build", "images", "runtime", "capture_files"):
         if first[field] != second[field]:
-            raise ValueError(f"independent captures differ: {field}")
+            # Name what differs: a failed job keeps logs but not either run's
+            # files, so this message is the only record of which ones changed.
+            names = differing_keys(first[field], second[field])
+            detail = f" ({', '.join(names)})" if names else ""
+            raise ValueError(f"independent captures differ: {field}{detail}")
     if first["preview"]["generated_asset_commit"] != second["preview"]["generated_asset_commit"]:
         raise ValueError("independent generated asset commits differ")
 
