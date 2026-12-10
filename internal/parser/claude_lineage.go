@@ -48,7 +48,10 @@ import (
 // session with via:"fork". That record replaces the sibling election:
 // the named session is the parent, and the trim runs against that one
 // transcript, which can sit in another project directory when the fork
-// runs from a different working directory.
+// runs from a different working directory. A fork whose own entries carry
+// forkedFrom markers needs no comparison: the leading marked run, up to
+// the first unmarked user entry, is a copy, and the trim drops it from
+// that transcript alone.
 
 const (
 	// claudeLineageSniffMaxLines bounds how many leading lines are
@@ -77,6 +80,54 @@ type claudeHeadSniff struct {
 	// forkParentID is the session a derived-from record ahead of the
 	// first chain entry names with via:"fork", independent of ok.
 	forkParentID string
+	markedReplay bool
+}
+
+// claudeHeadLineage decodes lineage records and leading fork markers.
+type claudeHeadLineage struct {
+	parent         string
+	recorded       bool
+	seenChainEntry bool
+	replayEnded    bool
+	markerSeen     bool
+	uuidLines      int
+	// markedThrough counts the uuid-bearing lines through the last marked
+	// line ahead of the first own prompt: the copied run.
+	markedThrough int
+}
+
+// add reads one transcript line: a derived-from record ahead of the chain, or a
+// chain entry that extends the leading run of copied entries.
+func (h *claudeHeadLineage) add(line []byte) {
+	if gjson.GetBytes(line, "uuid").Str != "" {
+		marker := gjson.GetBytes(line, "forkedFrom.sessionId").Str
+		// A copied tool result or hidden metadata row can lack the marker;
+		// only a real prompt of the fork's own ends the copy.
+		ownPrompt := marker == "" && gjson.GetBytes(line, "type").Str == "user" &&
+			gjson.GetBytes(line, "message.content.0.type").Str != "tool_result" &&
+			!isHiddenClaudeMeta(string(line))
+		h.seenChainEntry, h.replayEnded = true, h.replayEnded || ownPrompt
+		h.uuidLines++
+		h.markerSeen = h.markerSeen || marker != ""
+		if marker != "" && !h.replayEnded {
+			h.markedThrough = h.uuidLines
+			if !h.recorded {
+				h.parent = strings.Clone(marker)
+			}
+		}
+		return
+	}
+	// The fork's queued prompts are never copied, so one ends the copied run.
+	if h.markerSeen && gjson.GetBytes(line, "attachment.type").Str == "queued_command" {
+		h.replayEnded = true
+		return
+	}
+	if h.seenChainEntry || gjson.GetBytes(line, "type").Str != "derived-from" {
+		return
+	}
+	if id, found := claudeDerivedFromForkParent(line); found {
+		h.parent, h.recorded = id, true
+	}
 }
 
 type claudeSniffCacheEntry struct {
@@ -101,6 +152,9 @@ type claudeParseOptions struct {
 	// siblingLineage enables background-fork lineage resolution
 	// against sibling transcripts in the same directory.
 	siblingLineage bool
+	// recordedLineage enables the lineage a transcript records itself, the
+	// marked-fork trim and the launcher link, for sources with no sibling files.
+	recordedLineage bool
 	// uploadIdentity enables adoption of explicit rooted transcript IDs.
 	uploadIdentity bool
 	// compatibleTitleEvents enables the sessionName and ai-title fields
@@ -118,12 +172,12 @@ type claudeParseOptions struct {
 }
 
 // claudeLineagePlan describes an established fork lineage: the leading
-// dropCount uuid-bearing lines of the fork transcript are a replay of
-// the parent transcript and are dropped from the parse.
+// dropCount uuid-bearing lines of the fork transcript are a copy of
+// earlier history and are dropped from the parse.
 type claudeLineagePlan struct {
 	parentSessionID string
 	dropCount       int
-	// dropUUIDs holds the replayed uuids so retained entries whose
+	// dropUUIDs holds the dropped uuids so retained entries whose
 	// parentUuid points into the dropped region can be re-rooted.
 	dropUUIDs map[string]struct{}
 }
@@ -231,7 +285,7 @@ func claudeSniffHeadUncached(
 func claudeSniffHeadLines(
 	ctx context.Context, lr *lineReader,
 ) (claudeHeadSniff, int64, error) {
-	var forkParentID string
+	var head claudeHeadLineage
 	for range claudeLineageSniffMaxLines {
 		if err := ctx.Err(); err != nil {
 			return claudeHeadSniff{}, lr.bytesRead, err
@@ -243,37 +297,35 @@ func claudeSniffHeadLines(
 					return claudeHeadSniff{}, lr.bytesRead, err
 				}
 			}
-			return claudeHeadSniff{forkParentID: forkParentID}, lr.bytesRead, nil
+			return claudeHeadSniff{forkParentID: head.parent}, lr.bytesRead, nil
 		}
 		if !gjson.ValidBytes(lineBytes) {
 			continue
 		}
-		uuid := gjson.GetBytes(lineBytes, "uuid").Str
-		if uuid == "" {
-			if gjson.GetBytes(lineBytes, "type").Str == "derived-from" {
-				if id := claudeDerivedFromForkParent(lineBytes); id != "" {
-					forkParentID = id
-				}
-			}
+		head.add(lineBytes) // Unsupported metadata does not hide the chain.
+		if !head.seenChainEntry {
 			continue
 		}
+		uuid := gjson.GetBytes(lineBytes, "uuid").Str
+		marker := gjson.GetBytes(lineBytes, "forkedFrom.sessionId").Str
 		// The first chain entry of a well-formed transcript (or of a
 		// replayed copy, which starts at the conversation root) has no
 		// parentUuid. Any other head shape is unexpected: fail open.
 		if gjson.GetBytes(lineBytes, "parentUuid").Str != "" {
-			return claudeHeadSniff{forkParentID: forkParentID}, lr.bytesRead, nil
+			return claudeHeadSniff{forkParentID: head.parent, markedReplay: marker != ""}, lr.bytesRead, nil
 		}
 		return claudeHeadSniff{
+			markedReplay: marker != "",
 			rootUUID:     uuid,
 			rootIsBG:     gjson.GetBytes(lineBytes, "sessionKind").Str == "bg",
 			ok:           true,
-			forkParentID: forkParentID,
+			forkParentID: head.parent,
 		}, lr.bytesRead, nil
 	}
 	if err := ctx.Err(); err != nil {
 		return claudeHeadSniff{}, lr.bytesRead, err
 	}
-	return claudeHeadSniff{forkParentID: forkParentID}, lr.bytesRead, nil
+	return claudeHeadSniff{forkParentID: head.parent}, lr.bytesRead, nil
 }
 
 // claudeDerivedFromForkParent returns the session a version 1
@@ -282,17 +334,33 @@ func claudeSniffHeadLines(
 // ancestor, unless a later via:"clear" entry started unrelated work.
 // Other via values (compact, resume, subprocess) are not transitions
 // between conversations.
-func claudeDerivedFromForkParent(line []byte) string {
+func claudeDerivedFromForkParent(line []byte) (string, bool) {
+	if gjson.GetBytes(line, "v").Raw != "1" {
+		return "", false
+	}
+	var parent string
+	var found bool
+	gjson.GetBytes(line, "sessions").ForEach(func(_, s gjson.Result) bool {
+		switch s.Get("via").Str {
+		case "fork":
+			parent, found = strings.Clone(s.Get("id").Str), true
+		case "clear":
+			parent, found = "", true
+		}
+		return true
+	})
+	return parent, found
+}
+
+// claudeDerivedFromLauncher returns the launcher recorded for this session.
+func claudeDerivedFromLauncher(line []byte, sessionID string) string {
 	if gjson.GetBytes(line, "v").Raw != "1" {
 		return ""
 	}
 	var parent string
 	gjson.GetBytes(line, "sessions").ForEach(func(_, s gjson.Result) bool {
-		switch s.Get("via").Str {
-		case "fork":
-			parent = s.Get("id").Str
-		case "clear":
-			parent = ""
+		if s.Get("via").Str == "subprocess" && s.Get("started").Str == sessionID && s.Get("id").Str != sessionID {
+			parent = strings.Clone(s.Get("id").Str)
 		}
 		return true
 	})
@@ -377,6 +445,9 @@ func claudeLineageCaptureSiblings(ctx context.Context, path string) ([]string, e
 		return nil, err
 	}
 	if parentID := claudeRecordedForkParent(path, self); parentID != "" {
+		if self.markedReplay {
+			return nil, nil
+		}
 		if parentPath := claudeFindForkParentTranscript(path, parentID); parentPath != "" {
 			return []string{parentPath}, nil
 		}
@@ -431,6 +502,9 @@ func claudeResolveSiblingLineage(
 	self, err := claudeSniffHead(ctx, path)
 	if err != nil {
 		return nil, err
+	}
+	if plan, err := claudeResolveMarkedForkLineage(ctx, path, self); plan != nil || err != nil {
+		return plan, err
 	}
 	if parentID := claudeRecordedForkParent(path, self); parentID != "" {
 		return claudeResolveRecordedForkLineage(ctx, path, parentID)
@@ -605,6 +679,65 @@ func claudeResolveRecordedForkLineage(
 	}
 	if dropUUIDs, ok := claudeReplayTrim(forkSeq, run); ok {
 		plan.dropCount = run
+		plan.dropUUIDs = dropUUIDs
+	}
+	return plan, nil
+}
+
+// claudeResolveMarkedForkLineage plans the trim of a fork whose own entries
+// carry forkedFrom markers, or returns nil when the head shows none. The
+// copied run is the leading uuid-bearing lines through the last marked one
+// ahead of the fork's first own prompt or queued command, so it needs no
+// parent transcript. A branched boundary keeps the copies, as the other
+// trims do.
+func claudeResolveMarkedForkLineage(
+	ctx context.Context, path string, self claudeHeadSniff,
+) (*claudeLineagePlan, error) {
+	parentID := claudeRecordedForkParent(path, self)
+	if !self.markedReplay || parentID == "" {
+		return nil, nil
+	}
+	plan := &claudeLineagePlan{parentSessionID: parentID}
+	f, err := os.Open(path)
+	if err != nil {
+		return plan, nil //nolint:nilerr // Unreadable transcripts yield a link without a trim.
+	}
+	defer f.Close()
+	lr := newLineReaderContext(ctx, f, maxLineSize)
+	defer releaseLineReader(lr)
+	var head claudeHeadLineage
+	for !head.replayEnded {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		lineBytes, ok := lr.nextBytes()
+		if !ok {
+			break
+		}
+		if gjson.ValidBytes(lineBytes) {
+			head.add(lineBytes)
+		}
+	}
+	// The last marker names the nearest ancestor: a fork of a fork copies
+	// the markers of the rows its own parent copied.
+	if head.parent != "" && head.parent != strings.TrimSuffix(filepath.Base(path), ".jsonl") {
+		plan.parentSessionID = head.parent
+	}
+	if lr.Err() != nil || head.markedThrough == 0 {
+		return plan, nil
+	}
+	var forkSeq []claudeForkLine
+	complete, err := claudeScanUUIDs(ctx, path, func(line claudeForkLine) {
+		forkSeq = append(forkSeq, line)
+	})
+	if err != nil {
+		return nil, err
+	}
+	if !complete || len(forkSeq) < head.markedThrough {
+		return plan, nil
+	}
+	if dropUUIDs, ok := claudeReplayTrim(forkSeq, head.markedThrough); ok {
+		plan.dropCount = head.markedThrough
 		plan.dropUUIDs = dropUUIDs
 	}
 	return plan, nil

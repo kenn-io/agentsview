@@ -789,9 +789,11 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // parsers so legacy remote imports link cross-directory parents by header ID.
 // Re-parse Pi, OMP, OMO, StepCode, and Prime Agent sources in place; source
 // and session identities are unchanged.)
+// (219: drop a marked Claude fork's copied lead-in and link subprocess
+// launchers; reparse Claude in place.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 218
+	dataVersion                         = 219
 )
 
 const archiveOnlyVersionBase = 1 << 20

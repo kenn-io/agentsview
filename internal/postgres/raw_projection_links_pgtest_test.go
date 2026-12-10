@@ -501,3 +501,24 @@ func TestHostedRawSpawnLinkReconcilesAutomatedWorker(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, got.RelationshipType, "permanently deleting launcher via EmptyTrash returns worker to Automated")
 }
+
+func TestHostedRawClaudeLauncherHint(t *testing.T) {
+	f := newProjectionFixture(t)
+	parent, _ := f.acceptScoped(t, "device-a", "parent", "", parser.AgentClaude, "root-a", "parent.jsonl")
+	p := projectionOutcome("parent")
+	p.Outcome.Results[0].Result.Session.ID, p.Outcome.Results[0].Result.Session.SourceSessionID = "parent", "parent"
+	p.Outcome.Results[0].Result.Session.Agent = parser.AgentClaude
+	require.NoError(t, f.sink.Project(t.Context(), f.lease(t, parent), parent, p))
+	child, _ := f.acceptScoped(t, "device-a", "child", "", parser.AgentClaude, "root-a", "child.jsonl")
+	c := projectionOutcome("child")
+	session := &c.Outcome.Results[0].Result.Session
+	session.ID, session.SourceSessionID, session.Agent = "child", "child", parser.AgentClaude
+	session.RelationshipType, session.LauncherSessionID = parser.RelSubagent, "parent"
+	require.NoError(t, f.sink.Project(t.Context(), f.lease(t, child), child, c))
+	h, err := newHostedAdapter(t.Context(), f.runtime, f.tenant)
+	require.NoError(t, err)
+	got, err := h.GetSessionFull(t.Context(), "child")
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	assert.Equal(t, new("parent"), got.ParentSessionID)
+}

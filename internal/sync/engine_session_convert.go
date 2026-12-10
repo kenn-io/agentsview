@@ -50,6 +50,7 @@ func (e *Engine) applyRemoteRewritesContext(
 		s.ParserParentSessionID = &p
 	}
 	s.LaunchedRuns = applyIDPrefixToIDs(e.idPrefix, s.LaunchedRuns)
+	s.LauncherSessionID = applyIDPrefixToID(e.idPrefix, s.LauncherSessionID)
 	for i := range msgs {
 		if err := ctx.Err(); err != nil {
 			return err

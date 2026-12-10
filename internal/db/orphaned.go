@@ -1536,6 +1536,8 @@ func (d *DB) CopySessionMetadataFrom(
 		}
 	}
 	if oldDBHasTable(ctx, tx, "session_external_parents") {
+		// Transcript hints have an empty updated_at; an older hint must not
+		// replace a parent freshly parsed into the rebuilt database.
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO main.session_external_parents (
 				session_id, parent_session_id, created_at, updated_at
@@ -1548,7 +1550,8 @@ func (d *DB) CopySessionMetadataFrom(
 			ON CONFLICT(session_id) DO UPDATE SET
 				parent_session_id = excluded.parent_session_id,
 				created_at = excluded.created_at,
-				updated_at = excluded.updated_at`); err != nil {
+				updated_at = excluded.updated_at
+			WHERE excluded.updated_at <> ''`); err != nil {
 			return fmt.Errorf("copying session parents: %w", err)
 		}
 		if _, err := applySessionExternalParents(ctx, tx); err != nil {

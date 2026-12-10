@@ -678,6 +678,11 @@ func TestCopySessionMetadataFromPreservesLabelsAndExternalParents(t *testing.T) 
 	require.NoError(t, err)
 	_, err = source.SetSessionExternalParent(ctx, "worker", "manager")
 	require.NoError(t, err)
+	_, err = source.getWriter().ExecContext(ctx, `
+		INSERT INTO session_external_parents (session_id, parent_session_id, updated_at) VALUES
+			('relinked-worker', 'old-fork', ''),
+			('unparsed-worker', 'old-fork', '')`)
+	require.NoError(t, err)
 
 	destinationPath := filepath.Join(dir, "destination.db")
 	destination, err := Open(ctx, destinationPath)
@@ -685,6 +690,13 @@ func TestCopySessionMetadataFromPreservesLabelsAndExternalParents(t *testing.T) 
 	t.Cleanup(func() { _ = destination.Close() })
 	insertSession(t, destination, "manager", "proj")
 	insertSession(t, destination, "worker", "proj")
+	for _, id := range []string{"unparsed-worker", "old-fork", "actual-launcher"} {
+		insertSession(t, destination, id, "proj")
+	}
+	insertSession(t, destination, "relinked-worker", "proj", func(s *Session) {
+		s.LauncherHintKnown = true
+		s.LauncherSessionID = "actual-launcher"
+	})
 
 	require.NoError(t, destination.CopySessionMetadataFrom(t.Context(), sourcePath))
 
@@ -696,6 +708,16 @@ func TestCopySessionMetadataFromPreservesLabelsAndExternalParents(t *testing.T) 
 	pending, err := querySessionLabels(ctx, destination.getReader(), "not-synced-yet")
 	require.NoError(t, err)
 	assert.Equal(t, []string{"queued"}, pending)
+	for id, want := range map[string]string{
+		"relinked-worker": "actual-launcher", // the fresh link beats the old hint
+		"unparsed-worker": "old-fork",        // a hint with no fresh link is copied
+	} {
+		got, err := destination.GetSession(ctx, id)
+		require.NoError(t, err)
+		require.NotNil(t, got, id)
+		require.NotNil(t, got.ParentSessionID, id)
+		assert.Equal(t, want, *got.ParentSessionID, id)
+	}
 }
 
 func TestRebuildLauncherRelationshipProvenance(t *testing.T) {

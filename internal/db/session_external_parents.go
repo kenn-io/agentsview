@@ -180,7 +180,7 @@ func setSessionExternalParentTx(ctx context.Context, tx *sql.Tx, sessionID, pare
 	queryRow := func(ctx context.Context, query string, args ...any) rowScanner {
 		return tx.QueryRowContext(ctx, query, args...)
 	}
-	if _, err := storeExternalParent(ctx, tx.ExecContext, queryRow, sessionID, parentID, true); err != nil {
+	if _, err := storeExternalParent(ctx, tx.ExecContext, queryRow, sessionID, parentID, true, false); err != nil {
 		return SessionExternalParent{}, err
 	}
 	moved, err := applySessionExternalParentsFor(ctx, tx.ExecContext, queryRow, []string{sessionID})
@@ -521,9 +521,6 @@ func execSessionExternalParents(
 	return int(n), nil
 }
 
-// storeExternalParent saves a launcher link after rejecting one whose parent
-// chain already leads back to the session. Unless replace is set, an existing
-// link stays. It reports whether it wrote the link.
 // rejectExternalParentCycle refuses a parent that already descends from the
 // session.
 func rejectExternalParentCycle(
@@ -544,11 +541,13 @@ func rejectExternalParentCycle(
 	return nil
 }
 
+// storeExternalParent saves a link unless its parent chain reaches the session.
+// Direct links replace transcript hints; explicit links replace any link.
 func storeExternalParent(
 	ctx context.Context,
 	exec func(context.Context, string, ...any) (sql.Result, error),
 	queryRow func(context.Context, string, ...any) rowScanner,
-	sessionID, parentID string, replace bool,
+	sessionID, parentID string, replace, hint bool,
 ) (bool, error) {
 	if err := rejectExternalParentCycle(ctx, queryRow, sessionID, parentID); err != nil {
 		return false, err
@@ -560,20 +559,45 @@ func storeExternalParent(
 		WHERE id = ? AND parser_relationship_type IS NULL`, sessionID); err != nil {
 		return false, fmt.Errorf("initializing parser relationship: %w", err)
 	}
-	conflict := "DO NOTHING"
-	if replace {
+	conflict := `DO UPDATE SET parent_session_id = excluded.parent_session_id,
+		updated_at = excluded.updated_at WHERE session_external_parents.updated_at = ''`
+	if hint {
+		conflict = `DO UPDATE SET parent_session_id = excluded.parent_session_id
+			WHERE session_external_parents.updated_at = '' AND session_external_parents.parent_session_id <> excluded.parent_session_id`
+	} else if replace {
 		conflict = `DO UPDATE SET
 			parent_session_id = excluded.parent_session_id,
 			updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`
 	}
+	updatedAt := "strftime('%Y-%m-%dT%H:%M:%fZ','now')"
+	if hint {
+		updatedAt = "''"
+	}
 	res, err := exec(ctx, `
-		INSERT INTO session_external_parents (session_id, parent_session_id)
-		VALUES (?, ?) ON CONFLICT(session_id) `+conflict, sessionID, parentID)
+		INSERT INTO session_external_parents (session_id, parent_session_id, updated_at)
+		VALUES (?, ?, `+updatedAt+`) ON CONFLICT(session_id) `+conflict, sessionID, parentID)
 	if err != nil {
 		return false, fmt.Errorf("saving session parent: %w", err)
 	}
 	n, err := res.RowsAffected()
 	return n > 0, err
+}
+
+// removeTranscriptParentHint drops only a transcript-derived guess.
+func removeTranscriptParentHint(
+	ctx context.Context, exec func(context.Context, string, ...any) (sql.Result, error), sessionID string,
+) (bool, error) {
+	res, err := exec(ctx, `DELETE FROM session_external_parents WHERE session_id = ? AND updated_at = ''`, sessionID)
+	if err != nil {
+		return false, fmt.Errorf("removing transcript parent hint: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil || n == 0 {
+		return false, err
+	}
+	_, err = exec(ctx, `UPDATE sessions SET spawn_linked = 0
+		WHERE id = ? AND NOT `+spawnEdgeExistsSQL("sessions"), sessionID)
+	return true, err
 }
 
 // saveLaunchedRuns links each run the session launched to it, keeping any
@@ -586,7 +610,7 @@ func saveLaunchedRuns(
 ) error {
 	var saved []string
 	for _, run := range runs {
-		stored, err := storeExternalParent(ctx, exec, queryRow, run, parentID, false)
+		stored, err := storeExternalParent(ctx, exec, queryRow, run, parentID, false, false)
 		if errors.Is(err, ErrSessionExternalParentInvalid) {
 			continue
 		}

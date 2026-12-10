@@ -66,7 +66,7 @@ sessions, so **Total Cost** lines up with `agentsview report usage daily` for
 the same day and timezone. Usage rows that recur across related sessions are
 deduplicated before totaling, following the same rule the Usage page applies.
 
-Subagents include native child sessions, externally linked runs, and
+Subagents include native child sessions, Claude sessions recorded as subprocesses, externally linked runs, and
 non-automated parentless `claude -p`, `codex exec`, or Grok headless runs. Muse
 Personal delegated runs and subagent runs are Subagents too. Delegated runs are
 `runtime.browser_input`, or plain `runtime` whose first user message has
@@ -144,8 +144,10 @@ own scale, so high assistant volume cannot hide sparse user prompts. The label
 above the chart shows the bucket size and the total for the selected range.
 
 User messages count only interactive conversations, excluding automated runs and
-subagent instructions. Assistant messages include all sessions selected by the
-page filters. Both counts exclude system entries and tool results. Assistant
+subagent instructions. A Claude fork marked with `forkedFrom` shows only what it
+wrote itself, so its copied prompts never count. Assistant messages include all
+sessions selected by the page filters. Both counts exclude system entries and
+tool results. Assistant
 messages can contain tool calls or thinking; they represent transcript messages,
 not completed turns. Messages without timestamps cannot appear on the chart.
 Hover over a bucket in either message view to compare both counts.
