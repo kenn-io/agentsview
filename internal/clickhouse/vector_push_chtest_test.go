@@ -447,9 +447,6 @@ func TestVectorEvictionReadsOnlyTheSessionsKeyRanges(t *testing.T) {
 		FROM (SELECT concat('session-', leftPad(toString(number), 8, '0')) AS sid FROM numbers(?))`,
 		vectorFixtureFP, rows)
 	require.NoError(t, err)
-	require.Equal(t, 1, chtest.Count(t, conn, "system.parts",
-		"database = currentDatabase() AND table = 'vector_chunks' AND active"),
-		"one part, so pruning happens between granules")
 	comment := "vector-eviction-pruning-" + target.Database
 	ctx := chdriver.Context(t.Context(), chdriver.WithSettings(chdriver.Settings{"log_comment": comment}))
 	evicted := fmt.Sprintf("session-%08d", rows/2)

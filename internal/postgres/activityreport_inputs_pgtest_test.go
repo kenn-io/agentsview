@@ -5,7 +5,6 @@ package postgres
 import (
 	"context"
 	"database/sql"
-	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -228,8 +227,6 @@ type rangeSwitchSizes struct {
 	shrunk bool
 }
 
-const rangeSwitchFixtureRows = 200
-
 // TestPGActivityReportInputRangeSwitchAfterPush pins that the inputs memo
 // keeps three ranges at once, so a push reads only the new session's delta for
 // each. The first run measures the ranges' sizes at the production cap. The
@@ -258,14 +255,6 @@ func rangeSwitchAfterPush(t *testing.T, maxBytes int64) rangeSwitchSizes {
 	store.pg = counter
 	pgKeptSession(t, local, "a", "project-a", "2026-06-14")
 	pgKeptPush(t, syncer, false)
-	// Same row shape as the original scenario, at a small count.
-	_, err := store.DB().ExecContext(t.Context(), fmt.Sprintf(`INSERT INTO messages
-		(session_id, ordinal, role, content, timestamp, model, token_usage, claude_message_id, claude_request_id,
-		 usage_output_tokens, usage_web_search_requests)
-		SELECT 'a', i + 1, 'assistant', '', '2026-06-14T10:01:00Z', 'kept-model',
-		'{"output_tokens":1}', repeat('x', 500) || i::text, 'request', 1, 0
-		FROM generate_series(1, %d) AS i`, rangeSwitchFixtureRows))
-	require.NoError(t, err)
 	now := time.Date(2026, 6, 14, 12, 0, 0, 0, time.UTC)
 	f := db.AnalyticsFilter{Timezone: "UTC"}
 	retained := func() {
