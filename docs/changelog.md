@@ -19,6 +19,16 @@ The latest release is
 
 **New features**
 
+- The Docker image can sync [SSH remote hosts](/docs/remote-access/#ssh-remote-sync)
+  without a custom build, because it now includes an SSH client. See
+  [SSH hosts from a container](/docs/configuration/#ssh-hosts-from-a-container)
+  for mounting a dedicated key.
+- Save a default remote server for session, recall, insight, MCP and report
+  reads, with `--local` available for workstation reads. An explicit
+  `memory session-start --mode hosted-reader` also takes its read target,
+  including a named PostgreSQL target, from the memory environment variables.
+- A PostgreSQL push watcher that owns the archive now collects scheduled remote
+  hosts before its first push and on their intervals. Manual hosts remain manual.
 - The writable `agentsview` daemon can now run hosted raw capture and upload
   when `[raw_sync] upload = true`, `server`, `device_id`, and a `0600`
   `credential_file` are configured in `config.toml`, removing the need for a

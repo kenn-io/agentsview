@@ -141,12 +141,21 @@ func resolveSessionUsageBackend(cmd *cobra.Command, noSync bool) (*sessionUsageB
 	ctx := cmd.Context()
 	if ctx == nil {
 		ctx = context.Background()
+		cmd.SetContext(ctx)
 	}
+	if err := applySavedRemote(cmd); err != nil {
+		return nil, err
+	}
+	ctx = cmd.Context()
 
 	ownOnly, _ := cmd.Flags().GetBool("own-only")
 	wait, _ := cmd.Flags().GetBool("wait")
 	query := sessionUsageQuery{
 		OwnOnly: ownOnly, NoSync: noSync, Wait: wait,
+	}
+	if savedRemoteSelected(cmd) {
+		query.NoSync = true
+		fmt.Fprintln(cmd.ErrOrStderr(), "usage read from the remote archive; not synced, results may lag")
 	}
 
 	remote, _ := cmd.Flags().GetString("server")
