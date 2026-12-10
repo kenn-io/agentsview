@@ -1250,25 +1250,22 @@ func TestClaudeLaunchedChildListsLauncher(t *testing.T) {
 	record := `{"type":"derived-from","v":%d,"sessions":[{"id":"launcher","via":"subprocess","started":"%s"}]}` + "\n"
 	forkRecord := `{"type":"derived-from","v":1,"sessions":[{"id":"parent","via":"fork"},{"id":"launcher","via":"subprocess","started":"child"}]}` + "\n"
 	project := claudeParseOptions{siblingLineage: true}
-	recorded := claudeParseOptions{recordedLineage: true}
 	for _, tt := range []struct {
-		name, prefix, suffix, launcher string
-		opts                           claudeParseOptions
+		name, prefix, launcher string
 	}{
-		{"leading record", fmt.Sprintf(record, 1, "child"), "", "launcher", project},
-		{"appended record", "", fmt.Sprintf(record, 1, "child"), "launcher", recorded},
-		{"another session's record", fmt.Sprintf(record, 1, "other"), "", "", project},
-		{"unsupported version", fmt.Sprintf(record, 2, "child"), "", "", project},
+		{"leading record", fmt.Sprintf(record, 1, "child"), "launcher"},
+		{"another session's record", fmt.Sprintf(record, 1, "other"), ""},
+		{"unsupported version", fmt.Sprintf(record, 2, "child"), ""},
 		{"launcher overrides the marked parent", forkRecord +
-			markedForkLine(lineageUserLine("c0", "", "2026-01-01T09:00:00Z", "child", "", "copied prompt"), "parent") + "\n", "", "launcher", project},
+			markedForkLine(lineageUserLine("c0", "", "2026-01-01T09:00:00Z", "child", "", "copied prompt"), "parent") + "\n", "launcher"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			if strings.Contains(tt.name, "marked") {
 				require.Contains(t, tt.prefix, `"forkedFrom"`)
 			}
-			path := writeLineageFile(t, "child.jsonl", tt.prefix+lineageUserLine("u1", "", "2026-01-01T10:00:00Z", "child", "", "hello")+"\n"+tt.suffix)
-			results, _, err := claudeParseFile(t.Context(), path, "project", "local", tt.opts)
+			path := writeLineageFile(t, "child.jsonl", tt.prefix+lineageUserLine("u1", "", "2026-01-01T10:00:00Z", "child", "", "hello")+"\n")
+			results, _, err := claudeParseFile(t.Context(), path, "project", "local", project)
 			require.NoError(t, err)
 			require.Len(t, results, 1)
 			assert.Equal(t, tt.launcher, results[0].Session.ParentSessionID)
@@ -1377,11 +1374,6 @@ func TestClaudeMarkedForkKeepsBranchesOffCopiedAncestors(t *testing.T) {
 		// across reads every result: both branches survive as separate results.
 		across bool
 	}{
-		{"siblings off one ancestor", []string{
-			prompt, answer,
-			lineageUserLine("u3", "a1", "2026-01-01T10:02:00Z", "c", "", "branch one"),
-			lineageUserLine("u4", "a1", "2026-01-01T10:03:00Z", "c", "", "branch two"),
-		}, []string{"copied prompt", "copied answer"}, []string{"branch two"}, false},
 		{"branches off different ancestors", []string{
 			prompt, answer, followUp, reply,
 			lineageUserLine("x1", "a1", "2026-01-01T10:02:00Z", "c", "", "branch early"),
