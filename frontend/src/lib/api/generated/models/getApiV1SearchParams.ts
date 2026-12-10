@@ -21,6 +21,10 @@ export type GetApiV1SearchParams = {
    */
   project?: string;
   /**
+   * Filter by an opaque project key from /api/v1/projects/resolve; cannot be combined with project
+   */
+  project_key?: string;
+  /**
    * Sort order
    */
   sort?: GetApiV1SearchSort;

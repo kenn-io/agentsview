@@ -63,7 +63,7 @@ func TestNewServer_RegistersReadOnlyTools(t *testing.T) {
 	require.NotNil(t, srv)
 
 	tools := listCatalog(t, srv)
-	require.Len(t, tools.Tools, 24)
+	require.Len(t, tools.Tools, 25)
 	for _, tl := range tools.Tools {
 		require.NotNil(t, tl.Annotations, "tool %s missing annotations", tl.Name)
 		require.True(t, tl.Annotations.ReadOnlyHint,
@@ -222,11 +222,11 @@ func TestServer_GetMemoryStatus(t *testing.T) {
 	assert.Equal(t, service.MemoryPartial, status.Status)
 }
 
-// Measured catalogs: full 97,159 bytes, memory 24,307 bytes.
+// Measured catalogs: full 98,973 bytes, memory 25,032 bytes.
 // Increases need review and matching docs/mcp.md updates.
 const (
-	fullCatalogBudget   = 98_000
-	memoryCatalogBudget = 25_000
+	fullCatalogBudget   = 100_000
+	memoryCatalogBudget = 25_500
 )
 
 func listCatalog(t *testing.T, srv *mcp.Server) *mcp.ListToolsResult {

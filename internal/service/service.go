@@ -174,9 +174,11 @@ type SearchRequest struct {
 	DateTo   string `json:"date_to,omitempty"`
 	Query    string `json:"query"`
 	Project  string `json:"project,omitempty"`
-	Sort     string `json:"sort,omitempty"` // "relevance" (default) or "recency"
-	Cursor   int    `json:"cursor,omitempty"`
-	Limit    int    `json:"limit,omitempty"`
+	// ProjectKey selects one project by its opaque key instead of Project.
+	ProjectKey string `json:"project_key,omitempty"`
+	Sort       string `json:"sort,omitempty"` // "relevance" (default) or "recency"
+	Cursor     int    `json:"cursor,omitempty"`
+	Limit      int    `json:"limit,omitempty"`
 }
 
 // SessionSearchResult mirrors db.SearchPage for transport: ranked
@@ -205,7 +207,9 @@ type ContentSearchRequest struct {
 	FailedOnly bool   `json:"failed_only,omitempty"`
 	Tool       string `json:"tool,omitempty"`
 
-	Project, ExcludeProject, Machine, Agent           string
+	Project, ExcludeProject, Machine, Agent string
+	// ProjectKey selects one project by its opaque key instead of Project.
+	ProjectKey                                        string
 	SessionID, GitBranchExact                         string
 	Date, DateFrom, DateTo, Timezone, ActiveSince     string
 	ExcludeActiveSince                                string
@@ -472,7 +476,9 @@ type ListFilter struct {
 	// Flat matches child sessions individually when IncludeChildren is set.
 	Flat bool `json:"flat,omitempty"`
 
-	Project            string `json:"project,omitempty"`
+	Project string `json:"project,omitempty"`
+	// ProjectKey selects one project by its opaque key instead of Project.
+	ProjectKey         string `json:"project_key,omitempty"`
 	ExcludeProject     string `json:"exclude_project,omitempty"`
 	Machine            string `json:"machine,omitempty"`
 	GitBranch          string `json:"git_branch,omitempty"`

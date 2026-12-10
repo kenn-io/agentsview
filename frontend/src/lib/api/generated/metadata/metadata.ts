@@ -10,11 +10,13 @@ import type {
   GetApiV1BranchesParams,
   GetApiV1MachinesParams,
   GetApiV1ProjectsParams,
+  GetApiV1ProjectsResolveParams,
   GetApiV1SessionStatsParams,
   GetApiV1StatsParams,
   MachinesResponse,
   ProjectsResponse,
   ServiceMemoryStatus,
+  ServiceProjectResolution,
   UpdateCheckResponse,
   VersionInfo,
 } from "../models";
@@ -146,6 +148,35 @@ export const getApiV1Projects = async (
   options?: Parameters<typeof orvalFetch>[1],
 ): Promise<ProjectsResponse> => {
   return orvalFetch<ProjectsResponse>(getGetApiV1ProjectsUrl(params), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getGetApiV1ProjectsResolveUrl = (params: GetApiV1ProjectsResolveParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/api/v1/projects/resolve?${stringifiedParams}`
+    : `/api/v1/projects/resolve`;
+};
+
+/**
+ * @summary Resolve a directory to its project
+ */
+export const getApiV1ProjectsResolve = async (
+  params: GetApiV1ProjectsResolveParams,
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<ServiceProjectResolution> => {
+  return orvalFetch<ServiceProjectResolution>(getGetApiV1ProjectsResolveUrl(params), {
     ...options,
     method: "GET",
   });

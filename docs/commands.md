@@ -2012,6 +2012,40 @@ agentsview project identities --out FILE
 
 ______________________________________________________________________
 
+<a id="agentsview-project-resolve"></a>
+
+### `agentsview project resolve`
+
+Print the project that sessions started in a directory are recorded under,
+along with its project key. Without a path, the command resolves the current
+directory. A linked Git worktree resolves to its repository's project, and a
+project mapping rule on this machine takes precedence over the repository. Pass
+the key to `session list` or `session search` with `--project-key`. The command
+fails when the selected archive is a read-only mirror, or when `--server` names
+a daemon on another machine, because the path belongs to this machine.
+
+```bash
+agentsview project resolve [path] [flags]
+```
+
+| Flag                  | Default | Description                                                   |
+| --------------------- | ------- | ------------------------------------------------------------- |
+| `--format`            | `human` | Output format: `human` or `json`                              |
+| `--json`              | `false` | Alias for `--format json`                                     |
+| `--local`             | `false` | Read the local archive instead of the saved remote            |
+| `--server`            |         | Remote daemon URL                                             |
+| `--server-token-file` |         | File containing bearer token for explicit `--server` requests |
+
+**Examples:**
+
+```bash
+agentsview project resolve
+key=$(agentsview project resolve --json | jq -r .project_key)
+agentsview session search "flaky test" --project-key "$key" --json
+```
+
+______________________________________________________________________
+
 <a id="agentsview-health"></a>
 
 ### `agentsview session health`

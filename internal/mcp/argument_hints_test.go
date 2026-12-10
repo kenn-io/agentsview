@@ -14,7 +14,7 @@ import (
 )
 
 func TestToolArgumentHints(t *testing.T) {
-	const searchHint = "Accepted arguments: cursor, date_from, date_to, include_active, limit, project, query, session_id, sort."
+	const searchHint = "Accepted arguments: cursor, date_from, date_to, include_active, limit, project, project_key, query, session_id, sort."
 	for _, profile := range []Profile{ProfileFull, ProfileMemory} {
 		t.Run(string(profile), func(t *testing.T) {
 			d := dbtest.OpenTestDB(t)

@@ -376,6 +376,9 @@ func (b *httpBackend) List(
 			return nil, err
 		}
 	}
+	if err := b.requireProjectKey(ctx, f.ProjectKey); err != nil {
+		return nil, err
+	}
 	q, err := filterToQuery(f)
 	if err != nil {
 		return nil, err
@@ -419,6 +422,9 @@ func filterToQuery(f service.ListFilter) (*apiclient.GetAPIV1SessionsQuery, erro
 	}
 	if f.Project != "" {
 		q.Project = new(f.Project)
+	}
+	if f.ProjectKey != "" {
+		q.ProjectKey = new(f.ProjectKey)
 	}
 	if f.ExcludeProject != "" {
 		q.ExcludeProject = new(f.ExcludeProject)
@@ -826,10 +832,16 @@ func (b *httpBackend) Stats(
 func (b *httpBackend) Search(
 	ctx context.Context, req service.SearchRequest,
 ) (*service.SessionSearchResult, error) {
+	if err := b.requireProjectKey(ctx, req.ProjectKey); err != nil {
+		return nil, err
+	}
 	q := &apiclient.GetAPIV1SearchQuery{}
 	q.Q = req.Query
 	if req.Project != "" {
 		q.Project = new(req.Project)
+	}
+	if req.ProjectKey != "" {
+		q.ProjectKey = new(req.ProjectKey)
 	}
 	if req.DateFrom != "" {
 		parsedDateFrom, err := time.Parse(time.DateOnly, req.DateFrom)
@@ -918,6 +930,12 @@ func (b *httpBackend) SearchContent(
 	}
 	if req.Project != "" {
 		q.Project = new(req.Project)
+	}
+	if req.ProjectKey != "" {
+		if err := b.requireProjectKey(ctx, req.ProjectKey); err != nil {
+			return nil, err
+		}
+		q.ProjectKey = new(req.ProjectKey)
 	}
 	if req.ExcludeProject != "" {
 		q.ExcludeProject = new(req.ExcludeProject)

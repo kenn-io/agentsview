@@ -1378,6 +1378,50 @@ func (o *GetAPIV1ProjectsRequestOptions) GetHeader() (map[string]string, error) 
 	return nil, nil
 }
 
+// GetAPIV1ProjectsResolveRequestOptions is the options needed to make a request to GetAPIV1ProjectsResolve.
+type GetAPIV1ProjectsResolveRequestOptions struct {
+	Query *GetAPIV1ProjectsResolveQuery
+}
+
+// Validate validates all the fields in the options.
+// Use it if fields validation was not run.
+func (o *GetAPIV1ProjectsResolveRequestOptions) Validate() error {
+	var errors runtime.ValidationErrors
+
+	if o.Query != nil {
+		if v, ok := any(o.Query).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Query", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+
+	return errors
+}
+
+// GetPathParams returns the path params as a map.
+func (o *GetAPIV1ProjectsResolveRequestOptions) GetPathParams() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetQuery returns the query params as a map.
+func (o *GetAPIV1ProjectsResolveRequestOptions) GetQuery() (map[string]any, error) {
+	return runtime.AsMap[any](o.Query)
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *GetAPIV1ProjectsResolveRequestOptions) GetBody() any {
+	return nil
+}
+
+// GetHeader returns the headers as a map.
+func (o *GetAPIV1ProjectsResolveRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
 // PostAPIV1PushClickhouseRequestOptions is the options needed to make a request to PostAPIV1PushClickhouse.
 type PostAPIV1PushClickhouseRequestOptions struct {
 	Body *PostAPIV1PushClickhouseBody
@@ -6436,6 +6480,7 @@ type ClientInterface interface {
 	GetAPIV1MachinesWithResponse(ctx context.Context, options *GetAPIV1MachinesRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1MachinesResp, error)
 	GetAPIV1MemoryStatusWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1MemoryStatusResp, error)
 	GetAPIV1ProjectsWithResponse(ctx context.Context, options *GetAPIV1ProjectsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1ProjectsResp, error)
+	GetAPIV1ProjectsResolveWithResponse(ctx context.Context, options *GetAPIV1ProjectsResolveRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1ProjectsResolveResp, error)
 	PostAPIV1PushClickhouseWithResponse(ctx context.Context, options *PostAPIV1PushClickhouseRequestOptions, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1PushClickhouseResp, error)
 	PostAPIV1PushClickhouseStreamWithResponse(ctx context.Context, options *PostAPIV1PushClickhouseRequestOptions, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1PushClickhouseResp, error)
 	PostAPIV1PushPgWithResponse(ctx context.Context, options *PostAPIV1PushPgRequestOptions, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1PushPgResp, error)
@@ -13991,6 +14036,229 @@ func (c *Client) GetAPIV1ProjectsWithResponse(ctx context.Context, options *GetA
 					ContentType:   resp.Headers.Get("Content-Type"),
 					ContentLength: len(bodyBytes),
 					TargetType:    "GetAPIV1ProjectsErrorResponseJSON504",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	default:
+		return out, runtime.NewClientAPIError(fmt.Errorf("unexpected status code: %d", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
+}
+
+// GetAPIV1ProjectsResolve Resolve a directory to its project
+func (c *Client) GetAPIV1ProjectsResolveWithResponse(ctx context.Context, options *GetAPIV1ProjectsResolveRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1ProjectsResolveResp, error) {
+	var err error
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/api/v1/projects/resolve",
+		Method:     "GET",
+		Options:    options,
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/api/v1/projects/resolve")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &GetAPIV1ProjectsResolveResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+
+	switch resp.StatusCode {
+	case 200:
+		out.JSON200 = new(GetAPIV1ProjectsResolveResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON200); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1ProjectsResolveResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, nil
+	case 400:
+		out.JSON400 = new(GetAPIV1ProjectsResolveErrorResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON400); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1ProjectsResolveErrorResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 401:
+		out.JSON401 = new(GetAPIV1ProjectsResolveErrorResponseJSON)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON401); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1ProjectsResolveErrorResponseJSON",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 403:
+		out.JSON403 = new(GetAPIV1ProjectsResolveErrorResponseJSON403)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON403); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1ProjectsResolveErrorResponseJSON403",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 404:
+		out.JSON404 = new(GetAPIV1ProjectsResolveErrorResponseJSON404)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON404); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1ProjectsResolveErrorResponseJSON404",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 409:
+		out.JSON409 = new(GetAPIV1ProjectsResolveErrorResponseJSON409)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON409); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1ProjectsResolveErrorResponseJSON409",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 422:
+		out.JSON422 = new(GetAPIV1ProjectsResolveErrorResponseJSON422)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON422); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1ProjectsResolveErrorResponseJSON422",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 500:
+		out.JSON500 = new(GetAPIV1ProjectsResolveErrorResponseJSON500)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON500); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1ProjectsResolveErrorResponseJSON500",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 501:
+		out.JSON501 = new(GetAPIV1ProjectsResolveErrorResponseJSON501)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON501); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1ProjectsResolveErrorResponseJSON501",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 502:
+		out.JSON502 = new(GetAPIV1ProjectsResolveErrorResponseJSON502)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON502); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1ProjectsResolveErrorResponseJSON502",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 503:
+		out.JSON503 = new(GetAPIV1ProjectsResolveErrorResponseJSON503)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON503); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1ProjectsResolveErrorResponseJSON503",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 504:
+		out.JSON504 = new(GetAPIV1ProjectsResolveErrorResponseJSON504)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON504); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1ProjectsResolveErrorResponseJSON504",
 					Body:          bodyBytes,
 					Err:           err,
 				}
@@ -25061,6 +25329,15 @@ type GetAPIV1ProjectsQuery struct {
 	IncludeAutomated *bool `json:"include_automated,omitempty"`
 }
 
+type GetAPIV1ProjectsResolveQuery struct {
+	// Cwd Absolute directory on the server's machine
+	Cwd string `json:"cwd" validate:"required"`
+}
+
+func (g GetAPIV1ProjectsResolveQuery) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(g))
+}
+
 type GetAPIV1RecallEntriesQuery struct {
 	Q                   *string `json:"q,omitempty"`
 	Project             *string `json:"project,omitempty"`
@@ -25121,6 +25398,9 @@ type GetAPIV1SearchQuery struct {
 
 	// Project Filter by project
 	Project *string `json:"project,omitempty"`
+
+	// ProjectKey Filter by an opaque project key from /api/v1/projects/resolve; cannot be combined with project
+	ProjectKey *string `json:"project_key,omitempty"`
 
 	// Sort Sort order
 	Sort *GetAPIV1SearchQuerySort `json:"sort,omitempty"`
@@ -25207,6 +25487,9 @@ type GetAPIV1SearchContentQuery struct {
 
 	// Project Filter by project
 	Project *string `json:"project,omitempty"`
+
+	// ProjectKey Filter by an opaque project key from /api/v1/projects/resolve; cannot be combined with project
+	ProjectKey *string `json:"project_key,omitempty"`
 
 	// ExcludeProject Exclude a project
 	ExcludeProject *string `json:"exclude_project,omitempty"`
@@ -25562,6 +25845,9 @@ type GetAPIV1SessionsQuery struct {
 
 	// Descending Default sort direction for keys in order_by that carry no explicit :asc/:desc suffix
 	Descending *bool `json:"descending,omitempty"`
+
+	// ProjectKey Filter by an opaque project key from /api/v1/projects/resolve; cannot be combined with project
+	ProjectKey *string `json:"project_key,omitempty"`
 
 	// Ids Comma-separated list of 1 to 100 session IDs. Quote IDs containing commas or line breaks with RFC 4180 CSV quoting; IDs containing CRLF are rejected. Raw IDs include host copies; tilde-qualified IDs match exactly. Explicit filters intersect the selection; discovery exclusions do not apply.
 	Ids *string `json:"ids,omitempty"`
@@ -26949,6 +27235,30 @@ type GetAPIV1ProjectsErrorResponseJSON502 = APIErrorResponse
 type GetAPIV1ProjectsErrorResponseJSON503 = APIErrorResponse
 
 type GetAPIV1ProjectsErrorResponseJSON504 = APIErrorResponse
+
+type GetAPIV1ProjectsResolveResponse = service.ProjectResolution
+
+type GetAPIV1ProjectsResolveErrorResponse = APIErrorResponse
+
+type GetAPIV1ProjectsResolveErrorResponseJSON = APIErrorResponse
+
+type GetAPIV1ProjectsResolveErrorResponseJSON403 = APIErrorResponse
+
+type GetAPIV1ProjectsResolveErrorResponseJSON404 = APIErrorResponse
+
+type GetAPIV1ProjectsResolveErrorResponseJSON409 = APIErrorResponse
+
+type GetAPIV1ProjectsResolveErrorResponseJSON422 = APIErrorResponse
+
+type GetAPIV1ProjectsResolveErrorResponseJSON500 = APIErrorResponse
+
+type GetAPIV1ProjectsResolveErrorResponseJSON501 = APIErrorResponse
+
+type GetAPIV1ProjectsResolveErrorResponseJSON502 = APIErrorResponse
+
+type GetAPIV1ProjectsResolveErrorResponseJSON503 = APIErrorResponse
+
+type GetAPIV1ProjectsResolveErrorResponseJSON504 = APIErrorResponse
 
 type PostAPIV1PushClickhouseResponse = map[string]any
 
@@ -28708,6 +29018,24 @@ type GetAPIV1ProjectsResp struct {
 	JSON502      *GetAPIV1ProjectsErrorResponseJSON502
 	JSON503      *GetAPIV1ProjectsErrorResponseJSON503
 	JSON504      *GetAPIV1ProjectsErrorResponseJSON504
+}
+
+type GetAPIV1ProjectsResolveResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *GetAPIV1ProjectsResolveResponse
+	JSON400      *GetAPIV1ProjectsResolveErrorResponse
+	JSON401      *GetAPIV1ProjectsResolveErrorResponseJSON
+	JSON403      *GetAPIV1ProjectsResolveErrorResponseJSON403
+	JSON404      *GetAPIV1ProjectsResolveErrorResponseJSON404
+	JSON409      *GetAPIV1ProjectsResolveErrorResponseJSON409
+	JSON422      *GetAPIV1ProjectsResolveErrorResponseJSON422
+	JSON500      *GetAPIV1ProjectsResolveErrorResponseJSON500
+	JSON501      *GetAPIV1ProjectsResolveErrorResponseJSON501
+	JSON502      *GetAPIV1ProjectsResolveErrorResponseJSON502
+	JSON503      *GetAPIV1ProjectsResolveErrorResponseJSON503
+	JSON504      *GetAPIV1ProjectsResolveErrorResponseJSON504
 }
 
 type PostAPIV1PushClickhouseResp struct {
@@ -33014,6 +33342,8 @@ func (s ServiceMemoryVectorStatus) Validate() error {
 }
 
 type ServiceMessageList = service.MessageList
+
+type ServiceProjectResolution = service.ProjectResolution
 
 type ServiceRecallContextMeta struct {
 	EntryCount                        int64               `json:"entry_count"`

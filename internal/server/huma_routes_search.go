@@ -35,13 +35,14 @@ type contentSearchOutput struct {
 }
 
 type searchInput struct {
-	DateFrom string     `query:"date_from" format:"date" doc:"Filter sessions active on or after this date"`
-	DateTo   string     `query:"date_to" format:"date" doc:"Filter sessions active on or before this date"`
-	Query    string     `query:"q" required:"true" doc:"Search query"`
-	Project  string     `query:"project" doc:"Filter by project"`
-	Sort     searchSort `query:"sort" enum:"relevance,recency" default:"relevance" doc:"Sort order"`
-	Limit    int        `query:"limit" minimum:"0" doc:"Maximum number of results"`
-	Cursor   int        `query:"cursor" minimum:"0" doc:"Pagination cursor"`
+	DateFrom   string     `query:"date_from" format:"date" doc:"Filter sessions active on or after this date"`
+	DateTo     string     `query:"date_to" format:"date" doc:"Filter sessions active on or before this date"`
+	Query      string     `query:"q" required:"true" doc:"Search query"`
+	Project    string     `query:"project" doc:"Filter by project"`
+	ProjectKey string     `query:"project_key" doc:"Filter by an opaque project key from /api/v1/projects/resolve; cannot be combined with project"`
+	Sort       searchSort `query:"sort" enum:"relevance,recency" default:"relevance" doc:"Sort order"`
+	Limit      int        `query:"limit" minimum:"0" doc:"Maximum number of results"`
+	Cursor     int        `query:"cursor" minimum:"0" doc:"Pagination cursor"`
 }
 
 type contentSearchInput struct {
@@ -57,6 +58,7 @@ type contentSearchInput struct {
 	Tool               string             `query:"tool" doc:"Search only tool inputs and results of calls with this exact tool name"`
 	Reveal             bool               `query:"reveal" doc:"Return unredacted secret matches for localhost callers"`
 	Project            string             `query:"project" doc:"Filter by project"`
+	ProjectKey         string             `query:"project_key" doc:"Filter by an opaque project key from /api/v1/projects/resolve; cannot be combined with project"`
 	ExcludeProject     string             `query:"exclude_project" doc:"Exclude a project"`
 	Machine            string             `query:"machine" doc:"Exact machine ID or alias, comma-separated IDs or aliases, or a unique whole display label (case-sensitive). Blank means all machines; unknown or ambiguous values return HTTP 400."`
 	GitBranch          string             `query:"git_branch" doc:"Filter by git branch; opaque (project, branch) tokens from the /branches endpoint"`
@@ -87,19 +89,23 @@ func (s *Server) humaSearch(
 		return nil, apiError(http.StatusBadRequest, "query required")
 	}
 	res, err := s.sessions.Search(ctx, service.SearchRequest{
-		DateFrom: in.DateFrom,
-		DateTo:   in.DateTo,
-		Query:    query,
-		Project:  in.Project,
-		Sort:     string(in.Sort),
-		Cursor:   in.Cursor,
-		Limit:    in.Limit,
+		DateFrom:   in.DateFrom,
+		DateTo:     in.DateTo,
+		Query:      query,
+		Project:    in.Project,
+		ProjectKey: in.ProjectKey,
+		Sort:       string(in.Sort),
+		Cursor:     in.Cursor,
+		Limit:      in.Limit,
 	})
 	if err != nil {
 		if errors.Is(err, service.ErrSearchUnavailable) {
 			return nil, apiError(http.StatusNotImplemented, "search not available")
 		}
 		if _, ok := errors.AsType[*db.SearchInputError](err); ok {
+			return nil, apiError(http.StatusBadRequest, err.Error())
+		}
+		if _, ok := errors.AsType[*service.ProjectFilterError](err); ok {
 			return nil, apiError(http.StatusBadRequest, err.Error())
 		}
 		return nil, serverError(err)
@@ -184,6 +190,7 @@ func (s *Server) humaSearchContent(
 		Tool:               in.Tool,
 		Reveal:             in.Reveal,
 		Project:            in.Project,
+		ProjectKey:         in.ProjectKey,
 		ExcludeProject:     in.ExcludeProject,
 		Machine:            in.Machine,
 		GitBranch:          in.GitBranch,
@@ -226,6 +233,9 @@ func (s *Server) humaSearchContent(
 			return nil, handled
 		}
 		if _, ok := errors.AsType[*db.SearchInputError](err); ok {
+			return nil, apiError(http.StatusBadRequest, err.Error())
+		}
+		if _, ok := errors.AsType[*service.ProjectFilterError](err); ok {
 			return nil, apiError(http.StatusBadRequest, err.Error())
 		}
 		return nil, apiError(http.StatusInternalServerError, err.Error())

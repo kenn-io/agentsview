@@ -30,6 +30,7 @@ func newSessionSearchCommand() *cobra.Command {
 		excludeSystem, reveal, failed            bool
 		project, excludeProject, agent, tool     string
 		machine, date, dateFrom, dateTo          string
+		projectKey                               string
 		activeSince, since                       string
 		includeChildren, includeAutomated        bool
 		includeOneShot                           bool
@@ -88,6 +89,7 @@ func newSessionSearchCommand() *cobra.Command {
 				Tool:              tool,
 				Reveal:            reveal,
 				Project:           project,
+				ProjectKey:        projectKey,
 				ExcludeProject:    excludeProject,
 				Machine:           machine,
 				Agent:             agent,
@@ -153,6 +155,7 @@ func newSessionSearchCommand() *cobra.Command {
 		"Search only tool inputs and results of calls with this exact tool name (substring or regex)")
 	flags.BoolVar(&reveal, "reveal", false, "Show full secret values (unredacted)")
 	flags.StringVar(&project, "project", "", "Filter by project name")
+	flags.StringVar(&projectKey, "project-key", "", "Filter by project key from 'agentsview project resolve' (cannot be combined with --project)")
 	flags.StringVar(&excludeProject, "exclude-project", "", "Exclude project")
 	flags.StringVar(&machine, "machine", "", machineFilterHelp)
 	flags.StringVar(&agent, "agent", "", "Filter by agent")

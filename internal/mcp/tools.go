@@ -142,6 +142,7 @@ type searchSessionsIn struct {
 	Query         string `json:"query,omitempty" jsonschema:"Search terms; required unless session_id is set. Every term must appear (AND); quote the whole query for an exact phrase. Punctuation is handled safely."`
 	SessionID     string `json:"session_id,omitempty" jsonschema:"Look up one session by its raw UUID or full stored session ID. Returns one metadata row, includes active sessions, and takes precedence over the other search arguments. Missing IDs and ambiguous raw UUIDs return errors."`
 	Project       string `json:"project,omitempty" jsonschema:"Restrict to one project (repo/directory name)."`
+	ProjectKey    string `json:"project_key,omitempty" jsonschema:"Key from resolve_project; replaces project."`
 	Sort          string `json:"sort,omitempty" jsonschema:"relevance (default) or recency."`
 	Limit         int    `json:"limit,omitempty" jsonschema:"Max results, default 10, max 30."`
 	Cursor        int    `json:"cursor,omitempty" jsonschema:"Pagination cursor from a previous next_cursor."`
@@ -189,13 +190,14 @@ func (t *toolset) searchSessions(
 		}}}, nil
 	}
 	res, err := t.svc.Search(ctx, service.SearchRequest{
-		DateFrom: in.DateFrom,
-		DateTo:   in.DateTo,
-		Query:    in.Query,
-		Project:  in.Project,
-		Sort:     in.Sort,
-		Cursor:   in.Cursor,
-		Limit:    clampLimit(in.Limit, defaultSearchLimit, maxSearchLimit),
+		DateFrom:   in.DateFrom,
+		DateTo:     in.DateTo,
+		Query:      in.Query,
+		Project:    in.Project,
+		ProjectKey: in.ProjectKey,
+		Sort:       in.Sort,
+		Cursor:     in.Cursor,
+		Limit:      clampLimit(in.Limit, defaultSearchLimit, maxSearchLimit),
 	})
 	if err != nil {
 		return nil, searchSessionsOut{}, err
@@ -344,6 +346,7 @@ func (t *toolset) listRecall(ctx context.Context, _ *mcp.CallToolRequest, in lis
 
 type listSessionsIn struct {
 	Project          string   `json:"project,omitempty" jsonschema:"Filter by project name."`
+	ProjectKey       string   `json:"project_key,omitempty" jsonschema:"Key from resolve_project; replaces project."`
 	Agent            string   `json:"agent,omitempty" jsonschema:"Filter by agent (e.g. claude, codex, gemini, antigravity)."`
 	Machine          string   `json:"machine,omitempty" jsonschema:"Exact ID or alias, comma-separated IDs or aliases, or one unique whole display name. IDs and aliases take precedence; unknown or ambiguous selectors return an error."`
 	DateFrom         string   `json:"date_from,omitempty" jsonschema:"Only sessions on or after this date (YYYY-MM-DD)."`
@@ -388,6 +391,7 @@ func (t *toolset) listSessions(
 ) (*mcp.CallToolResult, listSessionsOut, error) {
 	res, err := t.svc.List(ctx, service.ListFilter{
 		Project:            in.Project,
+		ProjectKey:         in.ProjectKey,
 		Agent:              in.Agent,
 		Machine:            in.Machine,
 		DateFrom:           in.DateFrom,
@@ -984,6 +988,7 @@ type searchContentIn struct {
 	Mode             string   `json:"mode,omitempty" jsonschema:"substring (default), regex, terms, semantic, or hybrid. Prefer hybrid for contextual questions. Hybrid returns keyword matches with a note when search by meaning is unavailable; semantic requires a ready index."`
 	Scope            string   `json:"scope,omitempty" jsonschema:"Substring/regex/terms/semantic/hybrid result scope: top, all (default), or subordinate."`
 	Project          string   `json:"project,omitempty" jsonschema:"Restrict to one project."`
+	ProjectKey       string   `json:"project_key,omitempty" jsonschema:"Key from resolve_project; replaces project."`
 	Agent            string   `json:"agent,omitempty" jsonschema:"Restrict to one agent."`
 	SessionID        string   `json:"session_id,omitempty" jsonschema:"Full stored session ID or raw UUID matching one session. Without pattern or concepts, list its messages, ignoring mode and include flags and including active, one-shot, and automated sessions."`
 	GitBranch        string   `json:"git_branch,omitempty" jsonschema:"Restrict to one exact git branch."`
@@ -1212,6 +1217,7 @@ func (t *toolset) searchContent(
 		KeywordFallback:    mode == "hybrid",
 		Scope:              scope,
 		Project:            in.Project,
+		ProjectKey:         in.ProjectKey,
 		Agent:              in.Agent,
 		SessionID:          in.SessionID,
 		GitBranchExact:     in.GitBranch,
@@ -1404,6 +1410,30 @@ func (t *toolset) fileReferences(ctx context.Context, _ *mcp.CallToolRequest, in
 	}
 	result, err := service.FileReferences(ctx, t.svc, detail.ID)
 	return nil, result, err
+}
+
+type resolveProjectIn struct {
+	Cwd string `json:"cwd" jsonschema:"Absolute directory path."`
+}
+
+// resolveProjectOut keeps what an agent needs to scope its searches; the HTTP
+// API and CLI also report the cwd and the project's durable identity.
+type resolveProjectOut struct {
+	Project     string `json:"project"`
+	ProjectKey  string `json:"project_key"`
+	Source      string `json:"source"`
+	HasSessions bool   `json:"has_sessions"`
+}
+
+func (t *toolset) resolveProject(ctx context.Context, _ *mcp.CallToolRequest, in resolveProjectIn) (*mcp.CallToolResult, resolveProjectOut, error) {
+	result, err := service.ResolveProject(ctx, t.svc, in.Cwd)
+	if err != nil {
+		return nil, resolveProjectOut{}, err
+	}
+	return nil, resolveProjectOut{
+		Project: result.Project, ProjectKey: result.ProjectKey,
+		Source: result.Source, HasSessions: result.HasSessions,
+	}, nil
 }
 
 type compactionSummariesIn struct {

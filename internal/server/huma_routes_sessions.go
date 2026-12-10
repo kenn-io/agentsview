@@ -119,8 +119,9 @@ type listSessionsInput struct {
 	Flat            bool              `query:"flat" doc:"Match child sessions individually when include_children is true"`
 	ExclusionCounts optionalBoolParam `query:"exclusion_counts" doc:"Include default-exclusion counts; true also samples hidden children, false counts only one-shot and automated sessions. First page only."`
 	SessionListFilters
-	IDs    string `query:"ids" doc:"Comma-separated list of 1 to 100 session IDs. Quote IDs containing commas or line breaks with RFC 4180 CSV quoting; IDs containing CRLF are rejected. Raw IDs include host copies; tilde-qualified IDs match exactly. Explicit filters intersect the selection; discovery exclusions do not apply."`
-	IDsSet bool
+	ProjectKey string `query:"project_key" doc:"Filter by an opaque project key from /api/v1/projects/resolve; cannot be combined with project"`
+	IDs        string `query:"ids" doc:"Comma-separated list of 1 to 100 session IDs. Quote IDs containing commas or line breaks with RFC 4180 CSV quoting; IDs containing CRLF are rejected. Raw IDs include host copies; tilde-qualified IDs match exactly. Explicit filters intersect the selection; discovery exclusions do not apply."`
+	IDsSet     bool
 }
 
 func (in *listSessionsInput) Resolve(ctx huma.Context) []error {
@@ -307,6 +308,7 @@ func (s *Server) humaListSessions(
 		return nil, err
 	}
 	filter.Flat = in.Flat
+	filter.ProjectKey = in.ProjectKey
 	filter.ExclusionCounts = optionalBoolValue(in.ExclusionCounts)
 	if in.IDsSet {
 		filter.IDs, err = parseSessionIDs(in.IDs)
@@ -320,6 +322,9 @@ func (s *Server) humaListSessions(
 			return nil, apiError(http.StatusBadRequest, "invalid cursor")
 		}
 		if errors.Is(err, db.ErrInvalidPRFilter) || errors.Is(err, db.ErrSessionLabelsInvalid) {
+			return nil, apiError(http.StatusBadRequest, err.Error())
+		}
+		if _, ok := errors.AsType[*service.ProjectFilterError](err); ok {
 			return nil, apiError(http.StatusBadRequest, err.Error())
 		}
 		return nil, serverError(err)

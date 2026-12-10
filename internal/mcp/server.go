@@ -45,6 +45,7 @@ const (
 	ToolGetQualitySignals    = "get_quality_signals"
 	ToolGetTermTrends        = "get_term_trends"
 	ToolSearchDocs           = "search_docs"
+	ToolResolveProject       = "resolve_project"
 	ToolGetFrictionDigest    = "get_friction_digest"
 	ToolListFrictionPatterns = "list_friction_patterns"
 )
@@ -235,6 +236,15 @@ func newServer(opts ServeOptions) *mcp.Server {
 				"set include_one_shot or include_automated to include them.",
 			Annotations: readOnly,
 		}, t.listSessions)
+
+		mcp.AddTool(s, &mcp.Tool{
+			Name: ToolResolveProject,
+			Description: "Resolve an absolute working directory to the project AgentsView records for sessions " +
+				"started there, following linked Git worktrees and this machine's project mapping rules. Pass the " +
+				"returned project_key to list_sessions, search_sessions, or search_content. has_sessions is false " +
+				"when none are recorded yet.",
+			Annotations: readOnly,
+		}, t.resolveProject)
 
 		mcp.AddTool(s, &mcp.Tool{
 			Name: ToolGetSessionOverview,

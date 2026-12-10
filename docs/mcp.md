@@ -90,6 +90,7 @@ client sees these tools:
 | ----------------------------- | --------------------------------------------------------------------------------------------------------- |
 | `search_sessions`             | Full-text search across recorded sessions                                                                 |
 | `list_sessions`               | List recent or filtered sessions                                                                          |
+| `resolve_project`             | Resolve a working directory to its project and the `project_key` that scopes other tools                  |
 | `get_session_overview`        | Fetch metadata and a compact message preview                                                              |
 | `get_compaction_summaries`    | Read compaction summaries for one or more sessions                                                        |
 | `get_messages`                | Read paginated message bodies from one session                                                            |
@@ -141,8 +142,17 @@ and [pull request links](/docs/session-api/#pull-request-links). Connection
 instructions use the `pr` filter before `search_content` finds references in
 tool results.
 
-With Docbank and every optional tool enabled, the full tool list is about 97 KB.
-`TestNewServer_CatalogFitsBudget` fails if it grows past 98 KB.
+`resolve_project` takes an absolute `cwd`, usually the agent's working
+directory, and returns `project`, `project_key`, `source`, and `has_sessions`. A
+linked Git worktree resolves to its repository's project, and a project mapping
+rule on this machine takes precedence. Pass `project_key` to `list_sessions`,
+`search_sessions`, or `search_content` instead of guessing a `project` name from
+a directory; the two cannot be combined. The path is read on the machine that
+owns the archive, so a server on another machine or a read-only mirror refuses
+the call. The tool is not part of the `memory` profile.
+
+With Docbank and every optional tool enabled, the full tool list is about 99 KB.
+`TestNewServer_CatalogFitsBudget` fails if it grows past 100 KB.
 
 Call `agentsview_skills` with `{}` to list the bundled guides, or with
 `{"name":"agentsview-finding-history"}` to read the conversation-history
@@ -176,8 +186,8 @@ on every successful `search_content` response, while older remote servers report
 backend selection as the full profile over both stdio and StreamableHTTP. If you
 omit `--profile` or pass `--profile full`, you get the complete tool list above.
 
-The memory profile's tool list is about 24 KB, and the same test holds it under
-25 KB.
+The memory profile's tool list is about 25 KB, and the same test holds it under
+25.5 KB.
 
 ### Choose an installation route
 

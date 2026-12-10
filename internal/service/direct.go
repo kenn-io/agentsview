@@ -43,6 +43,9 @@ type directBackend struct {
 	local          *db.DB
 	engine         *sync.Engine
 	evidenceSource string
+	// localMachine names the machine whose project mapping rules resolve a
+	// directory when there is no sync engine to ask.
+	localMachine   string
 	memoryStatusMu stdsync.Mutex
 	memoryStatus   MemoryStatus
 	memoryStatusAt time.Time
@@ -307,6 +310,10 @@ func (b *directBackend) List(
 	}
 	f.Timezone = timezone
 	f.Machine, err = db.ResolveMachineFilter(ctx, b.db, f.Machine)
+	if err != nil {
+		return nil, err
+	}
+	f.Project, err = projectKeyFilter(ctx, b.db, f.Project, f.ProjectKey)
 	if err != nil {
 		return nil, err
 	}
@@ -984,6 +991,10 @@ func (b *directBackend) Search(
 	if req.DateFrom != "" && req.DateTo != "" && req.DateFrom > req.DateTo {
 		return nil, &db.SearchInputError{Msg: "search: date_from must not be after date_to"}
 	}
+	project, err := projectKeyFilter(ctx, b.db, req.Project, req.ProjectKey)
+	if err != nil {
+		return nil, err
+	}
 	if !b.db.HasFTS(ctx) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -1007,7 +1018,7 @@ func (b *directBackend) Search(
 		// and pre-quoting here made every Chinese query look like an
 		// explicit FTS5 expression, which skipped word segmentation.
 		Query:   query,
-		Project: req.Project,
+		Project: project,
 		Sort:    req.Sort,
 		Cursor:  req.Cursor,
 		Limit:   limit,
@@ -1292,6 +1303,11 @@ func (b *directBackend) SearchContent(
 	if err != nil {
 		return nil, err
 	}
+	req.Project, err = projectKeyFilter(ctx, b.db, req.Project, req.ProjectKey)
+	if err != nil {
+		return nil, err
+	}
+	req.ProjectKey = ""
 	filter := db.ContentSearchFilter{
 		Pattern:            req.Pattern,
 		Mode:               req.Mode,

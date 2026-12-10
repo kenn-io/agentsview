@@ -164,6 +164,37 @@ calls. Because the token is scoped to both project and branch, `app-a/main` and
 `app-b/main` stay distinct, and an empty branch stays distinct from a literal
 `unknown` branch.
 
+`GET /api/v1/projects/resolve?cwd=<absolute path>` returns the project that
+sessions started in that directory are recorded under. It applies the same
+rules as sync: a linked Git worktree resolves to its repository, and a project
+mapping rule on this machine takes precedence. The CLI equivalent is
+`agentsview project resolve`, and the MCP tool is `resolve_project`.
+
+```json
+{
+  "cwd": "/home/user/src/myapp-feature",
+  "project": "myapp",
+  "project_key": "pl1:sha256:...",
+  "source": "inferred",
+  "has_sessions": true,
+  "resolution": "resolved",
+  "identity": {"key": "p1:sha256:...", "kind": "git_remote", "repository_key": "repo1:sha256:..."}
+}
+```
+
+`source` is `mapping_rule` when a project mapping rule decided the project.
+Pass `project_key` to `GET /api/v1/sessions`, `GET /api/v1/search`, or
+`GET /api/v1/search/content` (`--project-key` in the CLI) to select that
+project. A key replaces `project` and cannot be combined with it. A key whose
+project has no sessions yet returns HTTP 400, so check `has_sessions` first.
+
+The daemon reads the path on its own machine, so it answers only direct
+localhost callers and returns HTTP 403 otherwise. Read-only mirrors such as
+`pg serve` return HTTP 501 because they do not hold this machine's mapping
+rules. Both the endpoint and `project_key` require server API version 59 or
+later. The CLI and MCP server refuse to send a key to an older daemon, which
+would ignore it.
+
 ## Commands
 
 ### `agentsview session get`
@@ -347,6 +378,7 @@ therefore appears on both dates.
 | Flag                  | HTTP param          | Notes                                                                                                                                                                             |
 | --------------------- | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `--project`           | `project`           | string                                                                                                                                                                            |
+| `--project-key`       | `project_key`       | key from `GET /api/v1/projects/resolve`; replaces `project`                                                                                                                       |
 | `--exclude-project`   | `exclude_project`   | string                                                                                                                                                                            |
 | `--machine`           | `machine`           | string                                                                                                                                                                            |
 | —                     | `git_branch`        | opaque token from `GET /api/v1/branches`                                                                                                                                          |
@@ -1001,6 +1033,7 @@ filters and exempts child sessions from the one-shot exclusion.
 | `--tool`              | `tool`                 | Match only tool inputs and results for calls with this exact tool name (substring and regex modes only)                                                                           |
 | `--reveal`            | `reveal`               | Show full secret values (localhost-only; warning to stderr)                                                                                                                       |
 | `--project`           | `project`              | string                                                                                                                                                                            |
+| `--project-key`       | `project_key`          | key from `GET /api/v1/projects/resolve`; replaces `project`                                                                                                                       |
 | `--exclude-project`   | `exclude_project`      | string                                                                                                                                                                            |
 | `--machine`           | `machine`              | string                                                                                                                                                                            |
 | —                     | `git_branch`           | opaque token from `GET /api/v1/branches`                                                                                                                                          |

@@ -623,6 +623,7 @@ func newService(ctx context.Context,
 		return service.NewDirectBackend(
 			d, nil, service.WithModelGroups(service.NewModelGroups(cfg.ModelAliases)),
 			service.WithConfiguredDocbank(cfg),
+			service.WithLocalMachine(cfg.LocalSessionMachine()),
 		), cleanup, nil
 	}
 }

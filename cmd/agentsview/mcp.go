@@ -773,3 +773,9 @@ func (s *mcpDaemonService) FileReferences(ctx context.Context, id string) (servi
 		return service.FileReferences(ctx, svc, id)
 	})
 }
+
+func (s *mcpDaemonService) ResolveProject(ctx context.Context, cwd string) (service.ProjectResolution, error) {
+	return mcpDaemonCall(ctx, s, func(svc service.SessionService) (service.ProjectResolution, error) {
+		return service.ResolveProject(ctx, svc, cwd)
+	})
+}

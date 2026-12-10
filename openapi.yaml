@@ -7675,6 +7675,45 @@ components:
         - messages
         - count
       type: object
+    ServiceProjectResolution:
+      additionalProperties: false
+      properties:
+        cwd:
+          description: Cleaned absolute directory that was resolved
+          type: string
+        has_sessions:
+          description: The archive holds sessions for this project
+          type: boolean
+        identity:
+          $ref: "#/components/schemas/ExportProjectIdentity"
+          description: Durable identity shared by this project's sessions, when resolution is resolved
+        project:
+          description: Project label recorded for sessions started in this directory
+          type: string
+        project_key:
+          description: Opaque key accepted by project_key filters
+          type: string
+        resolution:
+          description: Whether the archive's sessions for this project agree on one durable identity
+          enum:
+            - resolved
+            - unknown
+            - ambiguous
+          type: string
+        source:
+          description: inferred when the directory's Git repository decided the project; mapping_rule when a project mapping rule on this machine did
+          enum:
+            - inferred
+            - mapping_rule
+          type: string
+      required:
+        - cwd
+        - project
+        - project_key
+        - source
+        - has_sessions
+        - resolution
+      type: object
     ServiceRecallContextMeta:
       additionalProperties: false
       properties:
@@ -18490,6 +18529,94 @@ paths:
       summary: List projects
       tags:
         - Metadata
+  /api/v1/projects/resolve:
+    get:
+      operationId: get-api-v1-projects-resolve
+      parameters:
+        - description: Absolute directory on the server's machine
+          explode: false
+          in: query
+          name: cwd
+          required: true
+          schema:
+            description: Absolute directory on the server's machine
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ServiceProjectResolution"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Implemented
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Gateway
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Service Unavailable
+        "504":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Gateway Timeout
+      summary: Resolve a directory to its project
+      tags:
+        - Metadata
   /api/v1/push/clickhouse:
     post:
       operationId: post-api-v1-push-clickhouse
@@ -20779,6 +20906,13 @@ paths:
           schema:
             description: Filter by project
             type: string
+        - description: Filter by an opaque project key from /api/v1/projects/resolve; cannot be combined with project
+          explode: false
+          in: query
+          name: project_key
+          schema:
+            description: Filter by an opaque project key from /api/v1/projects/resolve; cannot be combined with project
+            type: string
         - description: Sort order
           explode: false
           in: query
@@ -20983,6 +21117,13 @@ paths:
           name: project
           schema:
             description: Filter by project
+            type: string
+        - description: Filter by an opaque project key from /api/v1/projects/resolve; cannot be combined with project
+          explode: false
+          in: query
+          name: project_key
+          schema:
+            description: Filter by an opaque project key from /api/v1/projects/resolve; cannot be combined with project
             type: string
         - description: Exclude a project
           explode: false
@@ -21979,6 +22120,13 @@ paths:
           schema:
             description: Default sort direction for keys in order_by that carry no explicit :asc/:desc suffix
             type: boolean
+        - description: Filter by an opaque project key from /api/v1/projects/resolve; cannot be combined with project
+          explode: false
+          in: query
+          name: project_key
+          schema:
+            description: Filter by an opaque project key from /api/v1/projects/resolve; cannot be combined with project
+            type: string
         - description: Comma-separated list of 1 to 100 session IDs. Quote IDs containing commas or line breaks with RFC 4180 CSV quoting; IDs containing CRLF are rejected. Raw IDs include host copies; tilde-qualified IDs match exactly. Explicit filters intersect the selection; discovery exclusions do not apply.
           explode: false
           in: query

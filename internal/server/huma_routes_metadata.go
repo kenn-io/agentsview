@@ -19,6 +19,7 @@ func (s *Server) registerMetadataRoutes() {
 	configureRouteGroup(group, "Metadata")
 
 	s.get(group, "/projects", "List projects", s.humaListProjects)
+	s.get(group, "/projects/resolve", "Resolve a directory to its project", s.humaResolveProject)
 	s.get(group, "/machines", "List machines", s.humaListMachines)
 	s.get(group, "/branches", "List branches", s.humaListBranches)
 	s.get(group, "/agents", "List agents", s.humaListAgents)
@@ -49,6 +50,36 @@ type sessionStatsInput struct {
 	OutcomesOnly          bool     `query:"outcomes_only" doc:"Compute only outcome_stats; other sections are zero-valued"`
 	IncludeGitOutcomes    bool     `query:"include_git_outcomes" doc:"Include git-derived outcome stats"`
 	IncludeGitHubOutcomes bool     `query:"include_github_outcomes" doc:"Include GitHub PR outcome stats"`
+}
+
+type resolveProjectInput struct {
+	Cwd string `query:"cwd" required:"true" doc:"Absolute directory on the server's machine"`
+}
+
+// humaResolveProject reports the project a session started in cwd is recorded
+// under, with the key that project_key filters accept.
+func (s *Server) humaResolveProject(
+	ctx context.Context, in *resolveProjectInput,
+) (*jsonOutput[service.ProjectResolution], error) {
+	// The path is read on this machine, so it only means something to a
+	// caller on this machine.
+	if !isLocalhostContext(ctx) {
+		return nil, apiError(http.StatusForbidden, "project resolution is only permitted from localhost")
+	}
+	resolution, err := service.ResolveProject(ctx, s.sessions, in.Cwd)
+	if err != nil {
+		if handled := handleHumaContextError(err); handled != nil {
+			return nil, handled
+		}
+		if errors.Is(err, service.ErrProjectResolveUnsupported) {
+			return nil, apiError(http.StatusNotImplemented, err.Error())
+		}
+		if _, ok := errors.AsType[*service.ProjectFilterError](err); ok {
+			return nil, apiError(http.StatusBadRequest, err.Error())
+		}
+		return nil, serverError(err)
+	}
+	return &jsonOutput[service.ProjectResolution]{Body: resolution}, nil
 }
 
 type projectsResponse struct {

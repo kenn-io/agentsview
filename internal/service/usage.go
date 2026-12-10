@@ -64,7 +64,7 @@ func ResolveUsageProjectKeys(
 	if req.ExcludeProjectKey == "" && req.ProjectKey == "" {
 		return req, nil
 	}
-	byKey, err := usageProjectKeyCatalog(ctx, store)
+	byKey, err := projectKeyCatalog(ctx, store)
 	if err != nil {
 		return UsageRequest{}, err
 	}
@@ -101,14 +101,14 @@ func ResolveUsageProjectKeys(
 func resolveUsageProjectKeyLabels(
 	ctx context.Context, store db.Store, keys string,
 ) ([]string, error) {
-	byKey, err := usageProjectKeyCatalog(ctx, store)
+	byKey, err := projectKeyCatalog(ctx, store)
 	if err != nil {
 		return nil, err
 	}
 	return usageProjectKeyLabels(byKey, keys)
 }
 
-func usageProjectKeyCatalog(ctx context.Context, store db.Store) (map[string]string, error) {
+func projectKeyCatalog(ctx context.Context, store db.Store) (map[string]string, error) {
 	labels, err := store.GetActiveProjectLabels(ctx)
 	if err != nil {
 		return nil, err
