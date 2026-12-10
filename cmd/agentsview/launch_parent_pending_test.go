@@ -146,8 +146,12 @@ func TestPendingLauncherKeepsOldEditMarker(t *testing.T) {
 	old := time.Now().Add(-2 * service.PendingLauncherLifetime)
 	require.NoError(t, os.WriteFile(path, []byte(old.UTC().Format(time.RFC3339Nano)), 0o600))
 	require.NoError(t, os.Chtimes(path, old, old))
+	require.NoError(t, savePendingLaunch(dir, "codex:child", "claude:parent", time.Now()))
 
 	require.NoError(t, launchParentJob(dir, database, nil, nil).Run(t.Context()))
-	_, err := os.Stat(path)
+	link, err := database.GetSessionExternalParent(t.Context(), "codex:child")
+	require.NoError(t, err)
+	assert.Equal(t, "claude:parent", link.ParentSessionID)
+	_, err = os.Stat(path)
 	assert.NoError(t, err, "an edit marker must outlive queued links so T3 cannot restore a cleared link")
 }
