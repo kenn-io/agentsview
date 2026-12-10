@@ -11,6 +11,7 @@ import (
 	"maps"
 	"math"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -2021,4 +2022,128 @@ func TestUsageColdFillSharerReachesInFlightRollup(t *testing.T) {
 	cache.rollup.observer.beforeInstall = nil
 	assert.Equal(t, getDailyUsageLegacyForRollupTest(t, database, filter),
 		getDailyUsageRollupForTest(t, database, filter))
+}
+
+func TestUsageCacheInstallSpoolSessionsQueryPlan(t *testing.T) {
+	ctx := t.Context()
+	cache, err := initializeUsageCache(ctx, filepath.Join(t.TempDir(), "usage.db"), "plan-test", true)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, cache.db.Close()) })
+
+	conn, err := cache.db.Conn(ctx)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, conn.Close()) })
+
+	// Seed a tiny fixture and populate sqlite_stat1 with large-archive row
+	// estimates so SQLite plans against realistic table sizes without building
+	// a large database in unit tests.
+	_, err = conn.ExecContext(ctx, `
+		INSERT INTO usage_cached_sessions(
+			session_id, source_sync_marker, source_transcript_rev,
+			usage_event_fingerprint, install_revision, source_usage_generation
+		) VALUES
+			('s1', 'm1', 't1', '', 1, 'g1'),
+			('s2', 'm1', 't1', '', 2, 'g1')`)
+	require.NoError(t, err)
+	_, err = conn.ExecContext(ctx, `
+		INSERT INTO usage_facts(
+			cached_session_id, fact_index, source, message_ordinal, timestamp_ms,
+			timestamp_ns, raw_timestamp, uses_session_start, model, input_tokens, output_tokens,
+			reasoning_tokens, provider_id, cache_creation_tokens, cache_creation_1h_tokens,
+			cache_read_tokens, web_search_requests, reported_cost_microdollars,
+			cost_source, cost_status, request_scoped, claude_message_id, claude_request_id,
+			source_uuid, usage_dedup_key, token_eligible, activity_eligible, ranking_output_tokens
+		) VALUES
+			(1, 0, 'message', 0, 1770000000000, 0, '2026-08-10T12:00:00Z', 0, 'model-a',
+			 100, 20, 0, '', 0, 0, 0, 0, NULL, '', '', 0, '', '', '', '', 1, 0, 20),
+			(1, 1, 'message', 1, 1770000001000, 0, '2026-08-10T12:00:01Z', 0, 'model-a',
+			 100, 20, 0, '', 0, 0, 0, 0, NULL, '', '', 0, '', '', '', '', 1, 0, 20)`)
+	require.NoError(t, err)
+	_, err = conn.ExecContext(ctx, `ANALYZE`)
+	require.NoError(t, err)
+	_, err = conn.ExecContext(ctx, `
+		UPDATE sqlite_stat1 SET stat = '180000 1' WHERE tbl = 'usage_cached_sessions';
+		UPDATE sqlite_stat1 SET stat = '5000000 28 1' WHERE tbl = 'usage_facts' AND idx IS NOT NULL;
+		UPDATE sqlite_stat1 SET stat = '5000000' WHERE tbl = 'usage_facts' AND idx IS NULL;
+		ANALYZE sqlite_master;`)
+	require.NoError(t, err)
+
+	spool, err := newUsageFactSpool(ctx)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, spool.Close()) })
+	_, err = spool.db.ExecContext(ctx, `
+		INSERT INTO sessions(session_id, install_revision, message_count, activity_count, event_count)
+		VALUES ('s1', 1, 1, 0, 0), ('s2', 2, 1, 0, 0)`)
+	require.NoError(t, err)
+	_, err = spool.db.ExecContext(ctx, `
+		INSERT INTO facts(
+			session_id, fact_index, source, message_ordinal, timestamp_ms,
+			timestamp_ns, raw_timestamp, uses_session_start, model, input_tokens, output_tokens,
+			reasoning_tokens, provider_id, cache_creation_tokens, cache_creation_1h_tokens,
+			cache_read_tokens, web_search_requests, reported_cost_microdollars,
+			cost_source, cost_status, request_scoped, claude_message_id, claude_request_id,
+			source_uuid, usage_dedup_key, token_eligible, activity_eligible, ranking_output_tokens
+		) VALUES
+			('s1', 0, 'message', 0, 1770000000000, 0, '2026-08-10T12:00:00Z', 0, 'model-a',
+			 150, 25, 0, '', 0, 0, 0, 0, NULL, '', '', 0, '', '', '', '', 1, 0, 25),
+			('s2', 0, 'message', 0, 1770000000000, 0, '2026-08-10T12:00:00Z', 0, 'model-a',
+			 999, 99, 0, '', 0, 0, 0, 0, NULL, '', '', 0, '', '', '', '', 1, 0, 99)`)
+	require.NoError(t, err)
+
+	_, err = conn.ExecContext(ctx, `ATTACH DATABASE ? AS usage_fill_spool`, spool.path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = conn.ExecContext(ctx, `DETACH DATABASE usage_fill_spool`) })
+
+	// Install only s1 while the spool contains facts for both s1 and s2.
+	got, err := installSpoolSessions(ctx, conn, []usageSourceVersion{{
+		SessionID:             "s1",
+		SyncMarker:            "m2",
+		TranscriptRevision:    "t2",
+		UsageGeneration:       "g2",
+		UsageEventFingerprint: "fp-s1",
+	}})
+	require.NoError(t, err)
+	require.Contains(t, got, "s1")
+
+	// Obsolete tail fact_index=1 for s1 must be pruned, fact_index=0 updated,
+	// and un-installed s2 left untouched.
+	var s1Count, s1Input, s2Count int
+	require.NoError(t, conn.QueryRowContext(ctx, `
+		SELECT COUNT(*), COALESCE(SUM(input_tokens), 0) FROM usage_facts WHERE cached_session_id = 1`).Scan(&s1Count, &s1Input))
+	assert.Equal(t, 1, s1Count)
+	assert.Equal(t, 150, s1Input)
+	require.NoError(t, conn.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM usage_facts WHERE cached_session_id = 2`).Scan(&s2Count))
+	assert.Equal(t, 0, s2Count)
+
+	explain := func(query string, args ...any) string {
+		t.Helper()
+		rows, qErr := conn.QueryContext(ctx, "EXPLAIN QUERY PLAN "+query, args...)
+		require.NoError(t, qErr)
+		defer rows.Close()
+		var lines []string
+		for rows.Next() {
+			var id, parent, notused int
+			var detail string
+			require.NoError(t, rows.Scan(&id, &parent, &notused, &detail))
+			lines = append(lines, detail)
+		}
+		require.NoError(t, rows.Err())
+		return strings.Join(lines, "\n")
+	}
+
+	prunePlan := explain(usageInstallPruneFactsSQL,
+		usageActivityFactBase, usageActivityFactBase, usageEventFactBase, usageEventFactBase)
+	assert.NotContains(t, prunePlan, "SCAN cached", "prune query must not scan usage_cached_sessions:\n%s", prunePlan)
+	assert.NotContains(t, prunePlan, "SCAN usage_cached_sessions", "prune query must not scan usage_cached_sessions:\n%s", prunePlan)
+	assert.Contains(t, prunePlan, "SCAN install USING COVERING INDEX", "prune query must drive from usage_install_sessions covering index:\n%s", prunePlan)
+	assert.Contains(t, prunePlan, "SEARCH cached USING COVERING INDEX", "prune query must probe usage_cached_sessions by session_id:\n%s", prunePlan)
+
+	upsertPlan := explain(usageInstallUpsertFactsSQL)
+	assert.NotContains(t, upsertPlan, "SCAN cached", "upsert query must not scan usage_cached_sessions:\n%s", upsertPlan)
+	assert.NotContains(t, upsertPlan, "SCAN usage_cached_sessions", "upsert query must not scan usage_cached_sessions:\n%s", upsertPlan)
+	assert.NotContains(t, upsertPlan, "SCAN facts", "upsert query must probe usage_fill_spool.facts by session_id:\n%s", upsertPlan)
+	assert.Contains(t, upsertPlan, "SCAN install USING COVERING INDEX", "upsert query must drive from usage_install_sessions covering index:\n%s", upsertPlan)
+	assert.Contains(t, upsertPlan, "SEARCH cached USING COVERING INDEX", "upsert query must probe usage_cached_sessions by session_id:\n%s", upsertPlan)
+	assert.Contains(t, upsertPlan, "SEARCH facts USING PRIMARY KEY", "upsert query must probe usage_fill_spool.facts by session_id:\n%s", upsertPlan)
 }
