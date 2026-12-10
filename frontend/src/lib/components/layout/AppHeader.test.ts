@@ -222,7 +222,13 @@ describe("AppHeader export actions", () => {
     expect(document.querySelector('button[aria-label="Follow latest messages"]')).toBeNull();
   });
 
-  it("copies markdown export link from the actions menu", async () => {
+  it("copies markdown export link from the actions menu without loading settings", async () => {
+    onTestFinished(() => {
+      load.mockRestore();
+      settings.port = 0;
+    });
+    settings.port = 0;
+    const load = vi.spyOn(settings, "load").mockResolvedValue(undefined);
     component = mount(AppHeader, { target: document.body });
     await tick();
 
@@ -230,6 +236,7 @@ describe("AppHeader export actions", () => {
     menuItem("Copy markdown export link")!.click();
     await tick();
 
+    expect(load).not.toHaveBeenCalled();
     expect(mocks.getMarkdownExportUrl).toHaveBeenCalledWith("sess-123");
     expect(mocks.copyToClipboard).toHaveBeenCalledWith(
       "http://localhost:3000/api/v1/sessions/sess-123/md",
@@ -239,34 +246,12 @@ describe("AppHeader export actions", () => {
     );
   });
 
-  it("waits for settings before copying the link when the page origin never resolves", async () => {
+  it("copies nothing when settings fail to load", async () => {
     vi.stubGlobal("location", new URL("https://agentsview.example.invalid/"));
     onTestFinished(() => {
       vi.unstubAllGlobals();
-      settings.host = "";
-      settings.port = 0;
+      load.mockRestore();
     });
-    settings.port = 0;
-    vi.spyOn(settings, "load").mockImplementation(async () => {
-      settings.host = "0.0.0.0";
-      settings.port = 8080;
-    });
-    component = mount(AppHeader, { target: document.body });
-    await tick();
-
-    await openMoreActions();
-    menuItem("Copy markdown export link")!.click();
-
-    await vi.waitFor(() =>
-      expect(mocks.copyToClipboard).toHaveBeenCalledWith(
-        "http://127.0.0.1:8080/api/v1/sessions/sess-123/md",
-      ),
-    );
-  });
-
-  it("copies nothing when settings fail to load", async () => {
-    vi.stubGlobal("location", new URL("https://agentsview.example.invalid/"));
-    onTestFinished(() => vi.unstubAllGlobals());
     settings.port = 0;
     const load = vi.spyOn(settings, "load").mockResolvedValue(undefined);
     component = mount(AppHeader, { target: document.body });
@@ -277,19 +262,24 @@ describe("AppHeader export actions", () => {
 
     await vi.waitFor(() => expect(load).toHaveBeenCalled());
     await tick();
+    await tick();
+    expect(mocks.getMarkdownExportUrl).not.toHaveBeenCalled();
     expect(mocks.copyToClipboard).not.toHaveBeenCalled();
+    expect(mocks.reportTelemetry).not.toHaveBeenCalled();
   });
 
-  it("copies the link of the session chosen when the click happened", async () => {
+  it("copies the clicked session's link once settings have loaded", async () => {
     vi.stubGlobal("location", new URL("https://agentsview.example.invalid/"));
     onTestFinished(() => {
       vi.unstubAllGlobals();
+      load.mockRestore();
+      mocks.getMarkdownExportUrl.mockReset().mockReturnValue("/api/v1/sessions/sess-123/md");
       settings.host = "";
       settings.port = 0;
     });
     settings.port = 0;
     mocks.getMarkdownExportUrl.mockImplementationOnce((id: string) => `/api/v1/sessions/${id}/md`);
-    vi.spyOn(settings, "load").mockImplementation(async () => {
+    const load = vi.spyOn(settings, "load").mockImplementation(async () => {
       sessions.activeSessionId = "sess-456";
       settings.host = "0.0.0.0";
       settings.port = 8080;
@@ -304,22 +294,6 @@ describe("AppHeader export actions", () => {
       expect(mocks.copyToClipboard).toHaveBeenCalledWith(
         "http://127.0.0.1:8080/api/v1/sessions/sess-123/md",
       ),
-    );
-  });
-
-  it("does not load settings for a browser-tab copy", async () => {
-    settings.port = 0;
-    const load = vi.spyOn(settings, "load").mockResolvedValue(undefined);
-    component = mount(AppHeader, { target: document.body });
-    await tick();
-
-    await openMoreActions();
-    menuItem("Copy markdown export link")!.click();
-    await tick();
-
-    expect(load).not.toHaveBeenCalled();
-    expect(mocks.copyToClipboard).toHaveBeenCalledWith(
-      "http://localhost:3000/api/v1/sessions/sess-123/md",
     );
   });
 
