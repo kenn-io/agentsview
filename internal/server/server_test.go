@@ -73,6 +73,10 @@ func withWriteTimeout(d time.Duration) setupOption {
 	return func(c *config.Config) { c.WriteTimeout = d }
 }
 
+func withT3StateDB(path string) setupOption {
+	return func(c *config.Config) { c.T3StateDB = path }
+}
+
 type readOnlyTestStore struct {
 	db.Store
 }
@@ -125,10 +129,6 @@ func setupWithServerOptsAndDBTemplate(
 	opts ...setupOption,
 ) *testEnv {
 	t.Helper()
-	if os.Getenv("T3CODE_HOME") == "" {
-		// server.New reads T3's real state database otherwise.
-		t.Setenv("T3CODE_HOME", t.TempDir())
-	}
 	dir := tempDirWithRetryCleanup(t)
 	cfg := config.Config{
 		Host:         "127.0.0.1",

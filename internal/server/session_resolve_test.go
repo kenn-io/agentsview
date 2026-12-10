@@ -68,10 +68,9 @@ func TestResolveSessionIDsEndpointT3Link(t *testing.T) {
 		native = "ed025b1d-aaaa-4bbb-8ccc-ddddeeeeffff"
 	)
 	home := t.TempDir()
-	t.Setenv("T3CODE_HOME", home)
-	t3test.Write(t, home,
+	statePath := t3test.Write(t, home,
 		t3test.Row{ThreadID: thread, Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: native})
-	te := setup(t)
+	te := setup(t, withT3StateDB(statePath))
 	te.seedSession(t, "antigravity-cli:"+native, "alpha", 1)
 
 	rec := te.get(t, "/api/v1/session-ids/resolve?raw_suffix=true&limit=2&partial="+thread)

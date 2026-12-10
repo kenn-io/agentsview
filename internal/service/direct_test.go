@@ -70,14 +70,13 @@ func TestFindSessionIDsByRawSuffixT3Thread(t *testing.T) {
 		native = "ed025b1d-aaaa-4bbb-8ccc-ddddeeeeffff"
 	)
 	home := t.TempDir()
-	t.Setenv("T3CODE_HOME", home)
-	t3test.Write(t, home,
+	statePath := t3test.Write(t, home,
 		t3test.Row{ThreadID: thread, Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: native},
 		t3test.Row{ThreadID: "unarchived", Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: "never-synced"},
 	)
 	d := dbtest.OpenTestDB(t)
 	dbtest.SeedSession(t, d, "antigravity-cli:"+native, "p1")
-	svc := service.NewDirectBackend(d, nil, service.WithConfiguredT3Code())
+	svc := service.NewDirectBackend(d, nil, service.WithT3Code(statePath))
 
 	for _, tc := range []struct{ name, input, want string }{
 		{"bare thread", thread, "antigravity-cli:" + native},
