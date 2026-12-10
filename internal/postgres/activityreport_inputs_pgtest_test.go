@@ -218,25 +218,19 @@ func TestPGActivityReportInputClock(t *testing.T) {
 	assert.Len(t, counter.usageReads, 1)
 }
 
-// TestPGActivityReportInputRangeSwitchAfterPush pins that the inputs memo
-// keeps three ranges at once, so a push reads only the new session's delta for
-// each. It runs at the default cap to measure the three ranges' bytes, then
-// again with a cap 5% above that total.
+// TestPGActivityReportInputRangeSwitchAfterPush pins that the inputs memo,
+// at its production cap, keeps three ranges whose combined inputs exceed
+// 128 MiB, so a push reads only the new session's delta for each. Each range
+// reports 60 MiB, which makes 180 MiB together; a cap of 128 MiB would evict
+// one range and the post-push read would reach back to session a.
 func TestPGActivityReportInputRangeSwitchAfterPush(t *testing.T) {
 	t.Parallel()
-	total := rangeSwitchAfterPush(t, 0)
-	rangeSwitchAfterPush(t, total+total/20)
-}
-
-// rangeSwitchAfterPush builds three ranges, pushes a second session, and
-// requires every range to read only that session afterwards. A positive
-// maxBytes caps the memo before the first build. It returns the retained
-// bytes of the three ranges.
-func rangeSwitchAfterPush(t *testing.T, maxBytes int64) int64 {
-	t.Helper()
+	const reported = 60 << 20
 	local, syncer, store := newUsageJournalFixture(t)
-	if maxBytes > 0 {
-		store.runtimeState().activityInputs.MaxBytes = maxBytes
+	memo := &store.runtimeState().activityInputs
+	memo.Size = func(pgActivityInputs) int64 { return reported }
+	memo.Shrink = func(rows []pgActivityInputs, size int64) ([]pgActivityInputs, int64) {
+		return rows, size
 	}
 	counter := &activityInputReadCounter{storeExecutor: store.pg}
 	store.pg = counter
@@ -272,15 +266,13 @@ func rangeSwitchAfterPush(t *testing.T, maxBytes int64) int64 {
 	for _, ids := range counter.usageReads[3:] {
 		assert.Equal(t, []string{"b"}, ids)
 	}
-	slots := store.runtimeState().activityInputs.Snapshot()
+	slots := memo.Snapshot()
 	require.Len(t, slots, 3)
 	var total int64
 	for _, slot := range slots {
-		for _, row := range slot.Rows {
-			total += pgActivityInputBytes(row)
-		}
+		total += reported * int64(len(slot.Rows))
 	}
-	return total
+	assert.Greater(t, total, int64(128<<20))
 }
 
 func TestPGActivityReportInputRetry(t *testing.T) {
