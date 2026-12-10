@@ -1,6 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import type { DbMessage as Message } from "../src/lib/api/generated/index.js";
-import { settle } from "./helpers/settle";
 
 const SESSION_ID = "test-session-xlarge-5500";
 
@@ -134,7 +133,6 @@ for (const newestFirst of [false, true])
       }
 
       // Let the initial reveal settle so it cannot race the user's scroll.
-      await settle(page);
       await waitForScrollSettled(transcript);
 
       // The user scrolls away from the current match.
