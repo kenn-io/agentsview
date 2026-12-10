@@ -588,6 +588,63 @@ func TestClaudeIncrementalRenameTriggersFullParse(t *testing.T) {
 	assert.True(t, IsIncrementalFullParseFallback(parseErr))
 }
 
+func TestClaudeIncrementalLineageRecordTriggersFullParse(t *testing.T) {
+	t.Parallel()
+
+	initial := buildMetadataLine(map[string]any{
+		"type":      "user",
+		"uuid":      "u1",
+		"timestamp": tsEarly,
+		"forkedFrom": map[string]any{
+			"sessionId":   "parent",
+			"messageUuid": "p1",
+		},
+		"message": map[string]any{"content": "copied"},
+	}) + "\n"
+	for _, tt := range []struct {
+		name     string
+		appended string
+	}{
+		{"copied fork row", buildMetadataLine(map[string]any{
+			"type":       "assistant",
+			"uuid":       "a1",
+			"parentUuid": "u1",
+			"timestamp":  tsLate,
+			"forkedFrom": map[string]any{
+				"sessionId":   "parent",
+				"messageUuid": "p2",
+			},
+			"message": map[string]any{
+				"role":    "assistant",
+				"content": []map[string]any{{"type": "text", "text": "copied reply"}},
+			},
+		})},
+		{"launcher record", buildMetadataLine(map[string]any{
+			"type": "derived-from",
+			"v":    1,
+			"sessions": []map[string]any{
+				{"id": "launcher", "via": "subprocess", "started": "child"},
+			},
+		})},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			path := createTestFile(t, "lineage-incremental.jsonl", initial)
+			info, err := os.Stat(path)
+			require.NoError(t, err)
+			f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
+			require.NoError(t, err)
+			_, err = f.WriteString(tt.appended + "\n")
+			require.NoError(t, err)
+			require.NoError(t, f.Close())
+
+			_, _, _, parseErr := callParseClaudeSessionFrom(path, info.Size(), 1, "u1")
+			require.Error(t, parseErr)
+			assert.True(t, IsIncrementalFullParseFallback(parseErr))
+		})
+	}
+}
+
 func TestClaudeIncrementalSessionIdentityTriggersFullParse(t *testing.T) {
 	t.Parallel()
 

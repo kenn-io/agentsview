@@ -276,8 +276,10 @@ func (p *claudeProvider) Parse(
 			return req.StoredPathResolver(machine + ":" + path)
 		}
 	}
+	_, materialized := req.Source.Opaque.(MaterializedFileSource)
 	opts := claudeParseOptions{
 		siblingLineage:              claudeSourceIsProjectLevel(req.Source, path),
+		recordedLineage:             materialized,
 		persistedOutputPathResolver: persistedOutputPathResolver,
 		aiTitleFallback:             true,
 		subagentMetaTitle:           true,
@@ -341,7 +343,8 @@ func (p *claudeProvider) ParseUploadedTranscript(
 ) ([]ParseResult, error) {
 	machine = firstNonEmptyJSONLString(machine, p.Config.Machine)
 	results, _, err := claudeParseFile(ctx, path, project, machine, claudeParseOptions{
-		uploadIdentity: true,
+		uploadIdentity:  true,
+		recordedLineage: true,
 	})
 	if err != nil {
 		return nil, err
