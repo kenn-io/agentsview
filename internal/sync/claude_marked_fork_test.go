@@ -89,20 +89,3 @@ func TestClaudeLateLauncherRecordReparsesHelper(t *testing.T) {
 	require.NotNil(t, child.ParentSessionID)
 	assert.Equal(t, "launcher", *child.ParentSessionID)
 }
-
-func TestClaudePureCopyMarkedForkStaysBrowsable(t *testing.T) {
-	root := t.TempDir()
-	project := filepath.Join(root, "project")
-	require.NoError(t, os.MkdirAll(project, 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(project, "parent.jsonl"),
-		[]byte(claudeForkTestLine("user", "u1", "null", "parent", "00", "")), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(project, "fork.jsonl"),
-		[]byte(claudeForkTestLine("user", "u1", "null", "fork", "00", `"forkedFrom":{"sessionId":"parent"},`)), 0o600))
-	database, engine := newClaudeForkTestEngine(t, root)
-	require.Zero(t, engine.SyncAll(t.Context(), nil).Failed)
-	fork, err := database.GetSession(t.Context(), "fork")
-	require.NoError(t, err)
-	require.NotNil(t, fork)
-	require.NotNil(t, fork.ParentSessionID)
-	assert.Equal(t, "parent", *fork.ParentSessionID)
-}

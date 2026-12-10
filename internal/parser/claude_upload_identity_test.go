@@ -129,7 +129,7 @@ func TestClaudeLocalProviderPreservesFilenameIdentity(t *testing.T) {
 	assert.Equal(t, "transport-name", outcome.Results[0].Result.Session.ID)
 }
 
-func TestClaudeRecordedSourcesLinkLaunchedHelper(t *testing.T) {
+func TestClaudeUploadedTranscriptLinksLaunchedHelper(t *testing.T) {
 	content := `{"type":"derived-from","v":1,"sessions":[{"id":"launcher","via":"subprocess","started":"helper"}]}` + "\n" +
 		`{"type":"user","uuid":"u1","parentUuid":null,"sessionId":"helper","isSidechain":false,"timestamp":"2026-01-01T10:00:00Z","message":{"content":"review this"}}` + "\n"
 	path := filepath.Join(t.TempDir(), "helper.jsonl")
