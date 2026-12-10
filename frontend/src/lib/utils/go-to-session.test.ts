@@ -75,9 +75,9 @@ describe("resolveSessionId", () => {
 
 describe("resolveRawLookup", () => {
   it("resolves the one session the server returned, even when its ID doesn't end in the input", () => {
-    expect(resolveRawLookup(["antigravity-cli:ed025b1d"])).toEqual({
+    expect(resolveRawLookup(["antigravity-cli:5e7a1c90"])).toEqual({
       kind: "resolved",
-      id: "antigravity-cli:ed025b1d",
+      id: "antigravity-cli:5e7a1c90",
     });
   });
 

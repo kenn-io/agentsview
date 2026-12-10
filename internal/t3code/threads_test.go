@@ -14,8 +14,8 @@ import (
 )
 
 const (
-	thread    = "04d9fffc-1111-4222-8333-444455556666"
-	native    = "ed025b1d-aaaa-4bbb-8ccc-ddddeeeeffff"
+	thread    = "3b8f2a61-1111-4222-8333-444455556666"
+	native    = "5e7a1c90-aaaa-4bbb-8ccc-ddddeeeeffff"
 	delegated = "thread:delegated-task:command%3Amcp%3Aabc"
 )
 

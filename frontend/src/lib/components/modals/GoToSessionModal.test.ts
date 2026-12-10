@@ -130,8 +130,8 @@ describe("GoToSessionModal", () => {
   });
 
   it("falls back to the raw lookup for a pasted T3 link and opens the session it maps to", async () => {
-    const input = `https://app.t3.codes/threads/56b46e7a-0000-0000-0000-000000000000/${UUID}`;
-    const mapped = "antigravity-cli:ed025b1d";
+    const input = `https://app.t3.codes/threads/9c2d4e17-0000-0000-0000-000000000000/${UUID}`;
+    const mapped = "antigravity-cli:5e7a1c90";
     await open();
     harness.resolveSessionIds
       .mockResolvedValueOnce({ ids: [] })
