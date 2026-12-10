@@ -1689,7 +1689,8 @@ test.describe('Settings', () => {
     await expect(page.getByRole('heading', { name: 'Configuración', exact: true }).first()).toBeVisible();
     await page.getByRole('navigation', { name: 'Configuración' })
       .getByRole('button', { name: /^General\b/ }).click();
-    await expect(page.locator('button[title="Idioma de la interfaz"]')).toHaveText('Español');
+    await expect(page.locator('button[title="Idioma de la interfaz"]'))
+      .toHaveAccessibleName('Idioma de la interfaz: Español');
     await snap(page, 'settings-spanish');
   });
 
