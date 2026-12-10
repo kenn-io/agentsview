@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# shellcheck source=SCRIPTDIR/lib/go-toolchain.sh
+. "$(dirname "$0")/lib/go-toolchain.sh"
 
 suite=$1 package=$2 shards=$3 excluded=$4 timeout=$5
 : "${TEST_PG_URL:?TEST_PG_URL must point to a dedicated test database}"
