@@ -497,7 +497,7 @@ func TestSharedServerChoosesDimensionsFieldOnce(t *testing.T) {
 		document, err := newVectorDocumentEncoder(c, "")
 		require.NoError(t, err)
 		_, queryErr := query.Encode(t.Context(), []string{"alpha"})
-		_, documentErr := document(t.Context(), []string{"beta"})
+		_, documentErr := document.Encode(t.Context(), []string{"beta"})
 		return queryErr, documentErr
 	}
 

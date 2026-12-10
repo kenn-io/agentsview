@@ -19,6 +19,9 @@ var (
 	localEmbeddingEndpoint   = embedlocal.Endpoint
 	installLocalEmbeddings   = embedlocal.Install
 	errLocalApprovalRequired = errors.New("local embedding download requires approval")
+	// errLocalDownloadNotApproved means the local model is missing and only an
+	// interactive build can approve its download. Retrying cannot clear it.
+	errLocalDownloadNotApproved = errors.New("local embeddings: run agentsview index embeddings build to approve the first download")
 )
 
 func resolveLocalEmbeddings(ctx context.Context, server config.VectorEmbeddingsServerConfig, approve func(context.Context, int64) (bool, error), progress func(int64, int64)) (string, error) {
@@ -41,7 +44,7 @@ func resolveLocalEmbeddings(ctx context.Context, server config.VectorEmbeddingsS
 	installation, err := installLocalEmbeddings(ctx, installOpts)
 	if err != nil {
 		if errors.Is(err, errLocalApprovalRequired) {
-			return "", errors.New("local embeddings: run agentsview index embeddings build to approve the first download")
+			return "", errLocalDownloadNotApproved
 		}
 		return "", err
 	}
@@ -87,29 +90,36 @@ func downloadMegabytes(size int64) int64 { return (size + 999999) / 1000000 }
 func lazyLocalEncoder(c config.VectorEmbeddingsConfig, name string, server config.VectorEmbeddingsServerConfig, role embedconfig.Role, retryRateLimits bool) vectorEncoder {
 	var mu sync.Mutex
 	var cached *vectorEncoder
-	return vectorEncoder{Encode: func(ctx context.Context, texts []string) ([][]float32, error) {
+	resolve := func(ctx context.Context) (*vectorEncoder, error) {
 		mu.Lock()
 		current := cached
 		mu.Unlock()
-		if current == nil {
-			endpoint, err := resolveLocalEmbeddings(ctx, server, nil, nil)
-			if err != nil {
-				return nil, err
-			}
-			resolved := c
-			deployment := server
-			deployment.Endpoint = endpoint
-			resolved.Servers = map[string]config.VectorEmbeddingsServerConfig{name: deployment}
-			encoder, err := newVectorEncoder(resolved, name, role, retryRateLimits)
-			if err != nil {
-				return nil, err
-			}
-			mu.Lock()
-			if cached == nil {
-				cached = &encoder
-			}
-			current = cached
-			mu.Unlock()
+		if current != nil {
+			return current, nil
+		}
+		endpoint, err := resolveLocalEmbeddings(ctx, server, nil, nil)
+		if err != nil {
+			return nil, err
+		}
+		resolved := c
+		deployment := server
+		deployment.Endpoint = endpoint
+		resolved.Servers = map[string]config.VectorEmbeddingsServerConfig{name: deployment}
+		encoder, err := newVectorEncoder(resolved, name, role, retryRateLimits)
+		if err != nil {
+			return nil, err
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if cached == nil {
+			cached = &encoder
+		}
+		return cached, nil
+	}
+	return vectorEncoder{Encode: func(ctx context.Context, texts []string) ([][]float32, error) {
+		current, err := resolve(ctx)
+		if err != nil {
+			return nil, err
 		}
 		vectors, err := current.Encode(ctx, texts)
 		if _, ok := errors.AsType[*embedclient.TransportError](err); ok {
@@ -120,6 +130,25 @@ func lazyLocalEncoder(c config.VectorEmbeddingsConfig, name string, server confi
 			mu.Unlock()
 		}
 		return vectors, err
+	}, Prepare: func(ctx context.Context) error {
+		// Installed files need no server until a batch encodes, so a build
+		// with nothing to embed does not start one. Missing files resolve
+		// now, which fails without approval before the build scans.
+		mu.Lock()
+		current := cached
+		mu.Unlock()
+		if current != nil {
+			return nil
+		}
+		status, err := inspectLocalEmbeddings(ctx, embedlocal.Options{SkipOllama: server.Local})
+		if err != nil {
+			return err
+		}
+		if status.OllamaAvailable || status.Installing || status.DownloadBytes == 0 {
+			return nil
+		}
+		_, err = resolve(ctx)
+		return err
 	}, Endpoint: func(ctx context.Context) (string, error) {
 		// A report reads the server search picked, or looks one up without
 		// picking it, so a later search still rediscovers after a restart.

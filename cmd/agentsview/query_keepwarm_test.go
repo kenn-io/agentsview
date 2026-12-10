@@ -573,7 +573,7 @@ func TestQueryKeepWarmRecordsDocumentEmbedding(t *testing.T) {
 	warmer.current = &warmQuery{identity: identity, armed: true, lastTouch: before}
 	encode, err := newVectorDocumentEncoder(cfg, "")
 	require.NoError(t, err)
-	_, err = encode(ctx, []string{"document"})
+	_, err = encode.Encode(ctx, []string{"document"})
 	require.NoError(t, err)
 	assert.True(t, warmer.current.lastTouch.After(before))
 	touch := warmer.current.lastTouch
@@ -624,9 +624,9 @@ func TestQueryKeepWarmRecordsSuccessfulRetry(t *testing.T) {
 				identity, ok := warmIdentityFor(cfg, "")
 				require.True(t, ok)
 				warmer.current = &warmQuery{identity: identity, armed: true}
-				var err error
-				encode, err = newVectorDocumentEncoder(cfg, "")
+				document, err := newVectorDocumentEncoder(cfg, "")
 				require.NoError(t, err)
+				encode = document.Encode
 			}
 			_, err := encode(ctx, []string{"text"})
 			require.NoError(t, err)
