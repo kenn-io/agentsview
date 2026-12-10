@@ -290,6 +290,10 @@ omit it. Other API callers leave this parameter unset to avoid the extra work.
 If a server omits the summary, it still returns a usable page and the CLI skips
 the exclusion notice.
 
+Servers that report session models set `models_available` to `true` on the list
+response. When it is absent, the server predates model reporting: the CLI shows
+`n/a` in the models column and `list_sessions` returns `models_available: false`.
+
 Machine filters accept exact IDs, aliases, comma-separated ID or alias lists,
 or a unique whole display label. Exact ID and alias lists take precedence over
 a label with the same spelling; otherwise, the CLI matches the complete input
@@ -370,6 +374,7 @@ therefore appears on both dates.
 | `--min-tool-failures` | `min_tool_failures` | int; `0` is a meaningful filter                                                                                                                                                   |
 | `--has-secret`        | `has_secret`        | bool — only sessions with at least one definite [secret finding](#secret-scanning)                                                                                                |
 | `--label`             | `label`             | repeatable; exact label match, every listed label required                                                                                                                        |
+| `--model`             | `model`             | exact model name; keeps sessions with a message or usage event recorded under it at any time (date filters select by session activity). Applies to `/api/v1/sessions`, not `/api/v1/sessions/sidebar-index`. Each listed session carries its `models`                                                                         |
 | `--pr`                | `pr`                | `owner/repo`, `owner/repo#123`, or `github.com::owner/repo#123`; see [Pull request links](#pull-request-links)                                                                              |
 | `--sort`              | `order_by`          | comma-separated keys; optional `:asc` / `:desc` suffix per key                                                                                                                    |
 | `--reverse`, `-r`     | `descending`        | flips the default direction for unsuffixed sort keys                                                                                                                              |

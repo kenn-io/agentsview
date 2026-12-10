@@ -438,11 +438,19 @@ type SessionList struct {
 	Sessions        []db.Session               `json:"sessions"`
 	NextCursor      string                     `json:"next_cursor,omitempty"`
 	Total           int                        `json:"total"`
+	// ModelsAvailable is set by servers that report session models, so an
+	// empty Models means none. Older servers omit it, and an empty Models
+	// from them means unknown.
+	ModelsAvailable bool `json:"models_available,omitempty"`
 }
 
 // SessionAnnotationsAPIVersion is the first daemon API that applies label
 // and pull request filters; older daemons ignore them.
 const SessionAnnotationsAPIVersion = 11
+
+// SessionModelFilterAPIVersion is the first daemon API that applies the
+// session model filter; older daemons ignore it.
+const SessionModelFilterAPIVersion = 59
 
 // LauncherStartAPIVersion is the first daemon API that respects launcher start times.
 const LauncherStartAPIVersion = 46
@@ -499,6 +507,8 @@ type ListFilter struct {
 	Starred            bool   `json:"starred,omitempty"`
 	// Labels keeps sessions carrying every listed label.
 	Labels []string `json:"label,omitempty"`
+	// Model keeps sessions with a message or usage event recorded under this exact model.
+	Model string `json:"model,omitempty"`
 	// PR keeps sessions linked to a pull request: owner/repo,
 	// owner/repo#123.
 	PR     string `json:"pr,omitempty"`

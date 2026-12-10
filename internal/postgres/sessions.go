@@ -493,6 +493,9 @@ func (s *Store) ListSessions(
 
 	exclusions.LoadChildren(ctx, s.pg, f, s.sessionDialect(), total)
 	page := db.BuildSessionPage(sessions, total, f, rs, s.EncodeCursor)
+	if err := db.LoadSessionModels(ctx, s.pg, dialect, page.Sessions); err != nil {
+		return db.SessionPage{}, err
+	}
 	page.ExclusionCounts = exclusions
 	return page, nil
 }

@@ -49,6 +49,7 @@ export interface ServiceSessionDetail {
   machine: string;
   message_count: number;
   mid_task_compaction_count: number;
+  models?: string[];
   outcome: string;
   outcome_confidence: string;
   parent_session_id?: string;

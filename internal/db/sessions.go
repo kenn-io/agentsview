@@ -420,7 +420,10 @@ type Session struct {
 	// Labels are user- or tool-supplied tags. They are stored apart from
 	// parsed transcript data, so a reparse or resync never changes them.
 	// Always serialized, as [] when empty, like PRLinks.
-	Labels               []string `json:"labels" required:"false"`
+	Labels []string `json:"labels" required:"false"`
+	// Models lists the distinct models recorded on the session's messages or usage events,
+	// sorted. Set on list pages only; omitted elsewhere.
+	Models               []string `json:"models,omitempty"`
 	SourceSessionID      string   `json:"source_session_id,omitempty"`
 	SourceVersion        string   `json:"source_version,omitempty"`
 	GroupKey             string   `json:"group_key,omitempty"`
@@ -648,6 +651,9 @@ type SessionFilter struct {
 	Starred            bool     // only sessions starred by the user
 	// Labels keeps sessions carrying every listed label (exact match).
 	Labels []string
+	// Model keeps sessions with at least one message or usage event recorded under this
+	// exact model name.
+	Model string
 	// PR keeps sessions linked to a repository, optionally narrowed to one
 	// pull request number.
 	PR PRFilter
@@ -846,6 +852,9 @@ func (db *DB) ListSessions(
 
 	exclusions.LoadChildren(ctx, db.getReader(), f, dialect, total)
 	page := BuildSessionPage(sessions, total, f, rs, db.EncodeCursor)
+	if err := LoadSessionModels(ctx, db.getReader(), dialect, page.Sessions); err != nil {
+		return SessionPage{}, err
+	}
 	page.ExclusionCounts = exclusions
 	return page, nil
 }
