@@ -2,6 +2,7 @@ package parser
 
 import (
 	"database/sql"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -42,7 +43,9 @@ func (f *t3Fixture) providerThread(id, thread, driver, nativeID string) {
 	f.t.Helper()
 	payload := `{}`
 	if nativeID != "" {
-		payload = `{"nativeThreadRef":{"driver":"` + driver + `","nativeId":"` + nativeID + `"}}`
+		data, err := json.Marshal(map[string]map[string]string{"nativeThreadRef": {"driver": driver, "nativeId": nativeID}})
+		require.NoError(f.t, err)
+		payload = string(data)
 	}
 	_, err := f.db.ExecContext(f.t.Context(), `INSERT INTO orchestration_v2_projection_provider_threads VALUES (?, ?, ?)`, id, thread, payload)
 	require.NoError(f.t, err)

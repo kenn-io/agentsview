@@ -24,10 +24,11 @@ func WriteT3Delegations(t *testing.T, path, parentNativeID string, children map[
 	defer store.Close()
 	_, err = store.ExecContext(t.Context(), testutil.T3StateSchema)
 	require.NoError(t, err)
+	_, err = store.ExecContext(t.Context(), `INSERT INTO orchestration_v2_projection_runs VALUES ('run', 'pt-parent')`)
+	require.NoError(t, err)
 	_, err = store.ExecContext(t.Context(), `
-		INSERT INTO orchestration_v2_projection_runs VALUES ('run', 'pt-parent');
 		INSERT INTO orchestration_v2_projection_provider_threads VALUES (
-			'pt-parent', 'parent', '{"nativeThreadRef":{"driver":"claudeAgent","nativeId":"`+parentNativeID+`"}}')`)
+			'pt-parent', 'parent', json_object('nativeThreadRef', json_object('driver', 'claudeAgent', 'nativeId', ?)))`, parentNativeID)
 	require.NoError(t, err)
 	for thread, c := range children {
 		started := c.Started
@@ -40,9 +41,8 @@ func WriteT3Delegations(t *testing.T, path, parentNativeID string, children map[
 			"sub-"+thread, thread, started)
 		require.NoError(t, err)
 		_, err = store.ExecContext(t.Context(),
-			`INSERT INTO orchestration_v2_projection_provider_threads VALUES (?, ?, ?)`,
-			"pt-"+thread, thread,
-			`{"nativeThreadRef":{"driver":"`+c.Driver+`","nativeId":"`+c.NativeID+`"}}`)
+			`INSERT INTO orchestration_v2_projection_provider_threads VALUES (?, ?, json_object('nativeThreadRef', json_object('driver', ?, 'nativeId', ?)))`,
+			"pt-"+thread, thread, c.Driver, c.NativeID)
 		require.NoError(t, err)
 	}
 }
