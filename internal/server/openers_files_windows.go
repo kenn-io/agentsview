@@ -16,9 +16,6 @@ import (
 // folder C:\work\a,b.
 func filesOpenerCommand(ctx context.Context, bin, dir string) *exec.Cmd {
 	cmd := consolewindow.CommandContext(ctx, bin)
-	if cmd.SysProcAttr == nil {
-		cmd.SysProcAttr = &syscall.SysProcAttr{}
-	}
 	cmd.SysProcAttr.CmdLine = syscall.EscapeArg(bin) + ` "` + dir + `"`
 	return cmd
 }
