@@ -2028,7 +2028,7 @@ func TestUsageCacheInstallSpoolSessionsQueryPlan(t *testing.T) {
 	ctx := t.Context()
 	cache, err := initializeUsageCache(ctx, filepath.Join(t.TempDir(), "usage.db"), "plan-test", true)
 	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, cache.db.Close()) })
+	t.Cleanup(func() { require.NoError(t, cache.closeHandles()) })
 
 	conn, err := cache.db.Conn(ctx)
 	require.NoError(t, err)
@@ -2092,7 +2092,9 @@ func TestUsageCacheInstallSpoolSessionsQueryPlan(t *testing.T) {
 
 	_, err = conn.ExecContext(ctx, `ATTACH DATABASE ? AS usage_fill_spool`, spool.path)
 	require.NoError(t, err)
-	t.Cleanup(func() { _, _ = conn.ExecContext(ctx, `DETACH DATABASE usage_fill_spool`) })
+	t.Cleanup(func() {
+		_, _ = conn.ExecContext(context.WithoutCancel(ctx), `DETACH DATABASE usage_fill_spool`)
+	})
 
 	// Install only s1 while the spool contains facts for both s1 and s2.
 	got, err := installSpoolSessions(ctx, conn, []usageSourceVersion{{

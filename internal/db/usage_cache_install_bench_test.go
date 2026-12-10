@@ -3,6 +3,7 @@
 package db
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -35,7 +36,7 @@ func benchmarkUsageCacheInstallSpoolSessions(b *testing.B, fingerprintBytes int)
 	ctx := b.Context()
 	cache, err := initializeUsageCache(ctx, filepath.Join(b.TempDir(), "usage.db"), "benchmark", true)
 	require.NoError(b, err)
-	b.Cleanup(func() { require.NoError(b, cache.db.Close()) })
+	b.Cleanup(func() { require.NoError(b, cache.closeHandles()) })
 
 	conn, err := cache.db.Conn(ctx)
 	require.NoError(b, err)
@@ -100,7 +101,9 @@ func benchmarkUsageCacheInstallSpoolSessions(b *testing.B, fingerprintBytes int)
 
 	_, err = conn.ExecContext(ctx, `ATTACH DATABASE ? AS usage_fill_spool`, spool.path)
 	require.NoError(b, err)
-	b.Cleanup(func() { _, _ = conn.ExecContext(ctx, `DETACH DATABASE usage_fill_spool`) })
+	b.Cleanup(func() {
+		_, _ = conn.ExecContext(context.WithoutCancel(ctx), `DETACH DATABASE usage_fill_spool`)
+	})
 
 	fingerprint := ""
 	if fingerprintBytes > 0 {
