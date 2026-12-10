@@ -234,13 +234,14 @@ func (b *directBackend) FindSessionIDsByRawSuffix(
 	if session != nil && session.ID == raw && session.DeletedAt != nil {
 		return nil, db.ErrSessionTrashed
 	}
-	if b.t3State != "" && t3code.IsLink(raw) {
+	link := b.t3State != "" && t3code.IsLink(raw)
+	if link {
 		if ids, ok := b.findT3Session(ctx, raw, limit); ok {
 			return ids, nil
 		}
 	}
 	ids, err := b.db.FindSessionIDsByRawSuffix(ctx, raw, limit)
-	if err != nil || len(ids) > 0 || b.t3State == "" {
+	if err != nil || len(ids) > 0 || b.t3State == "" || link {
 		return ids, err
 	}
 	if t3ids, ok := b.findT3Session(ctx, raw, limit); ok {

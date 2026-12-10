@@ -212,6 +212,7 @@ function generatedParams(params: Partial<Record<string, unknown>>): Record<strin
 
 beforeEach(() => {
   events.setAvailable(false);
+  vi.mocked(SessionsService.getApiV1SessionIdsResolve).mockReset().mockResolvedValue({ ids: [] });
 });
 
 describe("SessionsStore", () => {
@@ -3587,6 +3588,18 @@ describe("SessionsStore", () => {
       expect(sessions.activeSessionId).toBe(uuid);
       expect(sessions.activeSessionNotFound).toBe(true);
       expect(router.sessionId).toBe(uuid);
+    });
+    it("resolves a bare thread UUID to a session whose ID doesn't end in it", async () => {
+      const mapped = "antigravity-cli:ed025b1d-aaaa-4bbb-8ccc-ddddeeeeffff";
+      vi.mocked(SessionsService.getApiV1SessionIdsResolve).mockResolvedValue({ ids: [mapped] });
+      vi.mocked(api.getSession)
+        .mockReset()
+        .mockRejectedValueOnce(new ApiError(404, "missing"))
+        .mockResolvedValue(makeSession({ id: mapped }));
+      await sessions.navigateToSession(uuid);
+      expect(sessions.activeSessionId).toBe(mapped);
+      expect(sessions.activeSessionNotFound).toBe(false);
+      expect(router.sessionId).toBe(mapped);
     });
     it("resolves a missing delegated T3 thread through the raw lookup", async () => {
       const thread = "thread:delegated-task:command%3Amcp%3Aabc";

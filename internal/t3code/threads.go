@@ -66,7 +66,6 @@ func LatestSession(
 		}
 		return "", false, err
 	}
-	raw := strings.TrimSpace(input)
 	thread := ThreadID(input)
 	if thread == "" {
 		return "", false, nil
@@ -80,10 +79,10 @@ func LatestSession(
 	err = db.QueryRowContext(ctx, `
 		SELECT json_extract(payload_json, '$.nativeThreadRef.nativeId')
 		FROM orchestration_v2_projection_provider_threads
-		WHERE thread_id IN (?, ?)
+		WHERE thread_id = ?
 		  AND json_extract(payload_json, '$.nativeThreadRef.nativeId') IS NOT NULL
 		ORDER BY last_run_ordinal DESC, updated_at DESC
-		LIMIT 1`, thread, raw).Scan(&native)
+		LIMIT 1`, thread).Scan(&native)
 	if errors.Is(err, sql.ErrNoRows) || (err != nil && strings.Contains(err.Error(), "no such table")) {
 		return "", false, nil
 	}

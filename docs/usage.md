@@ -586,7 +586,9 @@ prefix, such as `codex:550e8400-e29b-41d4-a716-446655440000`.
 
 On the machine that runs T3 Code, you can also paste a T3 Code thread link or
 thread ID. AgentsView opens the session that ran in that thread, or the latest
-one when a delegated thread was resumed. Session URLs accept the same IDs.
+one when a delegated thread was resumed. A `/sessions/` URL accepts a bare
+thread ID. The `agentsview token-use` and `agentsview session usage` commands
+skip the T3 Code lookup.
 
 ![Open a session by ID or UUID](/docs/assets/generated/screenshots/open-session.png)
 

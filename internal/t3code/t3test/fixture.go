@@ -24,7 +24,7 @@ type Row struct {
 func Write(t testing.TB, home string, rows ...Row) string {
 	t.Helper()
 	path := filepath.Join(home, "userdata", "statev2.sqlite")
-	require.NoError(t, mkdirAll(filepath.Dir(path)))
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	db, err := sql.Open("sqlite3", path)
 	require.NoError(t, err)
 	defer db.Close()
@@ -51,5 +51,3 @@ func Write(t testing.TB, home string, rows ...Row) string {
 	}
 	return path
 }
-
-func mkdirAll(dir string) error { return os.MkdirAll(dir, 0o755) }

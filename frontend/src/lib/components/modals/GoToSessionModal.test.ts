@@ -149,6 +149,20 @@ describe("GoToSessionModal", () => {
     expect(ui.activeModal).toBeNull();
   });
 
+  it("opens the session mapped from a bare thread UUID that its ID doesn't end in", async () => {
+    await open();
+    const mapped = "antigravity-cli:ed025b1d-aaaa-4bbb-8ccc-ddddeeeeffff";
+    harness.resolveSessionIds
+      .mockResolvedValueOnce({ ids: [] })
+      .mockResolvedValueOnce({ ids: [mapped] });
+    await setInput(UUID);
+
+    await pressKey("Enter");
+
+    expect(harness.sessions.navigateToSession).toHaveBeenCalledExactlyOnceWith(mapped);
+    expect(ui.activeModal).toBeNull();
+  });
+
   it("shows not found for an unknown T3 thread", async () => {
     await open();
     await setInput("thread:delegated-task:command%3Amcp%3Aunknown");

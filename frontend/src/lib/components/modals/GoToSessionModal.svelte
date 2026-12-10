@@ -16,7 +16,6 @@
   } from "../../search/find-input.js";
   import { LatestRead } from "../../utils/latest-read.js";
   import {
-    isRawLookupRef,
     resolveRawLookup,
     resolveSessionId,
     sessionLookupPartial,
@@ -86,13 +85,13 @@
         response.ids,
         response.ids.length >= SESSION_ID_LIMIT,
       );
-      if (resolution.kind === "unknown" && isRawLookupRef(value)) {
+      if (resolution.kind === "unknown") {
         const raw = await SessionsService.getApiV1SessionIdsResolve(
           { partial: sessionLookupPartial(value), raw_suffix: true, limit: 2 },
           { signal },
         );
         if (!isOpen() || !lookup.isCurrent(signal)) return;
-        resolution = resolveRawLookup(value, raw.ids);
+        resolution = resolveRawLookup(raw.ids);
       }
       if (resolution.kind === "resolved") {
         void sessions.navigateToSession(resolution.id);
