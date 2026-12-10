@@ -1851,6 +1851,7 @@
   "friction_review_summary_unavailable": "Summary generation is not available for this archive.",
   "insights_page_scope_no_automated": "No automated",
   "insights_page_scope_both": "Both",
+  "insights_page_scope_both_chip": "Incl. automated",
   "insights_page_scope_only_automated": "Only automated",
   "insights_page_could_not_load_examples": "Could not load examples",
   "insights_page_date_range": "{from} to {to}",

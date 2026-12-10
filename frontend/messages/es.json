@@ -1855,6 +1855,7 @@
   "friction_review_summary_unavailable": "La generación de resúmenes no está disponible para este archivo.",
   "insights_page_scope_no_automated": "Sin automatizadas",
   "insights_page_scope_both": "Ambas",
+  "insights_page_scope_both_chip": "Con automatizadas",
   "insights_page_scope_only_automated": "Solo automatizadas",
   "insights_page_could_not_load_examples": "No se pudieron cargar los ejemplos",
   "insights_page_date_range": "{from} a {to}",

@@ -220,7 +220,6 @@
       options={ZOOM_OPTIONS}
       value={String(ui.zoomLevel)}
       fallbackLabel="100%"
-      triggerPrefix={m.appearance_zoom()}
       placeholder={m.appearance_zoom()}
       title={m.appearance_zoom()}
       emptyLabel={m.filter_dropdown_no_matches()}

@@ -115,7 +115,7 @@ describe("AppearanceSettings", () => {
     ui.setZoomLevel(120);
     const { getByTitle, getByRole, getAllByRole, queryByText } = render(AppearanceSettings);
     expect(getByTitle("Zoom").textContent).toContain("120%");
-    expect(getByRole("button", { name: "Zoom 120%" })).toBeTruthy();
+    expect(getByRole("button", { name: "Zoom: 120%" })).toBeTruthy();
     expect(queryByText("Text size")).toBeNull();
     expect(queryByText("Desktop zoom")).toBeNull();
     await fireEvent.click(getByTitle("Zoom"));
@@ -148,7 +148,7 @@ describe("AppearanceSettings", () => {
     settings.readOnly = true;
     const { getByRole, getByTitle } = render(AppearanceSettings);
 
-    expect((getByRole("button", { name: "Zoom 100%" }) as HTMLButtonElement).disabled).toBe(false);
+    expect((getByRole("button", { name: "Zoom: 100%" }) as HTMLButtonElement).disabled).toBe(false);
     await fireEvent.click(getByTitle("Zoom"));
     await fireEvent.mouseDown(getByRole("option", { name: "120%" }));
     await waitFor(() => expect(getByTitle("Zoom").textContent).toContain("120%"));

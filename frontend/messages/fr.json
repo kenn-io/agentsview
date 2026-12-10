@@ -1852,6 +1852,7 @@
   "friction_review_summary_unavailable": "La génération de résumés n'est pas disponible pour cette archive.",
   "insights_page_scope_no_automated": "Sans les automatisées",
   "insights_page_scope_both": "Les deux",
+  "insights_page_scope_both_chip": "Avec les automatisées",
   "insights_page_scope_only_automated": "Automatisées uniquement",
   "insights_page_could_not_load_examples": "Impossible de charger les exemples",
   "insights_page_date_range": "du {from} au {to}",

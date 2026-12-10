@@ -1753,6 +1753,7 @@
   "friction_review_summary_unavailable": "此归档无法生成摘要。",
   "insights_page_scope_no_automated": "排除自动化",
   "insights_page_scope_both": "全部",
+  "insights_page_scope_both_chip": "含自动化",
   "insights_page_scope_only_automated": "仅自动化",
   "insights_page_could_not_load_examples": "无法加载示例",
   "insights_page_date_range": "{from} 至 {to}",
