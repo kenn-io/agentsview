@@ -9,10 +9,12 @@ import (
 
 func TestSaveLaunchedRunsSkip(t *testing.T) {
 	d := testDB(t)
-	for _, id := range []string{"claude:p", "claude:a", "claude:b"} {
+	for _, id := range []string{"claude:p", "claude:a", "claude:b", "claude:c", "claude:other"} {
 		insertSession(t, d, id, "project")
 	}
-	moved, err := d.SaveLaunchedRuns(t.Context(), "claude:p", []string{"claude:a", "claude:b"},
+	_, err := d.SetSessionExternalParent(t.Context(), "claude:c", "claude:other")
+	require.NoError(t, err)
+	moved, err := d.SaveLaunchedRuns(t.Context(), "claude:p", []string{"claude:a", "claude:b", "claude:c"},
 		func(id string) bool { return id == "claude:a" })
 	require.NoError(t, err)
 	assert.True(t, moved)
@@ -21,4 +23,7 @@ func TestSaveLaunchedRunsSkip(t *testing.T) {
 	link, err := d.GetSessionExternalParent(t.Context(), "claude:b")
 	require.NoError(t, err)
 	assert.Equal(t, "claude:p", link.ParentSessionID)
+	kept, err := d.GetSessionExternalParent(t.Context(), "claude:c")
+	require.NoError(t, err)
+	assert.Equal(t, "claude:other", kept.ParentSessionID, "a stored link is kept")
 }

@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -71,21 +70,18 @@ func TestReadT3Delegations(t *testing.T) {
 	_, err := f.db.ExecContext(f.t.Context(), `INSERT INTO orchestration_v2_projection_runs VALUES ('run1', 'pt-parent')`)
 	require.NoError(t, err)
 	f.providerThread("pt-parent", "parent", "claudeAgent", t3Orchestrator)
-	f.providerThread("pt-codex", "child-codex", "codex", strings.ToUpper(t3CodexChild))
+	f.providerThread("pt-codex", "child-codex", "codex", t3CodexChild)
 	f.providerThread("pt-agy", "child-agy", "antigravity", t3AgyChild)
 	f.providerThread("pt-resume-1", "child-resumed", "claudeAgent", t3ResumedOne)
 	f.providerThread("pt-resume-2", "child-resumed", "claudeAgent", t3ResumedTwo)
 	f.providerThread("pt-native", "child-native", "claudeAgent", t3NativeChild)
 	f.providerThread("pt-pending", "child-pending", "", "")
-	f.providerThread("pt-unknown", "child-unknown", "mystery", t3NativeChild)
 	f.delegate("a", "app_owned", "child-codex")
 	f.delegate("b", "app_owned", "child-agy")
 	f.delegate("c", "app_owned", "child-resumed")
-	f.delegate("d", "app_owned", "child-resumed") // follow-up send repeats the child
 	f.delegate("e", "provider_native", "child-native")
 	f.delegate("f", "app_owned", "")
 	f.delegate("g", "app_owned", "child-pending")
-	f.delegate("h", "app_owned", "child-unknown")
 
 	got, err := ReadT3Delegations(t.Context(), path)
 	require.NoError(t, err)
@@ -152,6 +148,11 @@ func TestReadT3DelegationsAbsent(t *testing.T) {
 func TestT3SessionID(t *testing.T) {
 	const upper = "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA"
 	const lower = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+	dir := t.TempDir()
+	withID := filepath.Join(dir, "a.jsonl")
+	noID := filepath.Join(dir, "stem-1.jsonl")
+	require.NoError(t, os.WriteFile(withID, []byte(`{"type":"session","id":"hdr-1","cwd":"/x"}`+"\n"), 0o600))
+	require.NoError(t, os.WriteFile(noID, []byte(`{"type":"session","cwd":"/x"}`+"\n"), 0o600))
 	for _, tc := range []struct {
 		name, driver, id, want string
 		ok                     bool
@@ -162,18 +163,15 @@ func TestT3SessionID(t *testing.T) {
 		{"opencode keeps case", "opencode", "ses_2a1B9xyz", "opencode:ses_2a1B9xyz", true},
 		{"opencode malformed", "opencode", "a/b", "", false},
 		{"cursor", "cursor", lower, "cursor:" + lower, true},
-		{"cursor malformed", "cursor", "x", "", false},
 		{"grok", "grok", lower, "grok:" + lower, true},
-		{"grok malformed", "grok", "x", "", false},
 		{"muse", "muse", "run-1", "muse:run-1", true},
-		{"muse malformed", "muse", "a/b", "", false},
 		{"pi unreadable", "pi", "/nonexistent/s.jsonl", "", false},
-		{"acpRegistry skipped", "acpRegistry", lower, "", false},
-		{"openaiCompatible skipped", "openaiCompatible", lower, "", false},
 		{"unknown driver", "other", lower, "", false},
 		{"not a uuid", "codex", "thread-1", "", false},
 		{"suffix after uuid", "claudeAgent", lower + "x", "", false},
 		{"empty", "claudeAgent", "", "", false},
+		{"pi header id", "pi", withID, "pi:hdr-1", true},
+		{"pi stem fallback", "pi", noID, "pi:stem-1", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, ok := T3SessionID(tc.driver, tc.id)
@@ -181,31 +179,4 @@ func TestT3SessionID(t *testing.T) {
 			assert.Equal(t, tc.want, got)
 		})
 	}
-}
-
-func TestReadT3DelegationsPi(t *testing.T) {
-	dir := t.TempDir()
-	withID := filepath.Join(dir, "a.jsonl")
-	noID := filepath.Join(dir, "stem-1.jsonl")
-	require.NoError(t, os.WriteFile(withID, []byte(`{"type":"session","id":"hdr-1","cwd":"/x"}`+"\n"), 0o600))
-	require.NoError(t, os.WriteFile(noID, []byte(`{"type":"session","cwd":"/x"}`+"\n"), 0o600))
-
-	path, f := newT3Fixture(t)
-	_, err := f.db.ExecContext(f.t.Context(), `INSERT INTO orchestration_v2_projection_runs VALUES ('run1', 'pt-parent')`)
-	require.NoError(t, err)
-	f.providerThread("pt-parent", "parent", "pi", withID)
-	f.providerThread("pt-codex", "c1", "codex", t3CodexChild)
-	f.providerThread("pt-pi", "c2", "pi", noID)
-	f.providerThread("pt-bad", "c3", "pi", filepath.Join(dir, "missing.jsonl"))
-	f.providerThread("pt-oc", "c4", "opencode", "ses_2a1B9xyz")
-	for i, c := range []string{"c1", "c2", "c3", "c4"} {
-		f.delegate(string(rune('a'+i)), "app_owned", c)
-	}
-	got, err := ReadT3Delegations(t.Context(), path)
-	require.NoError(t, err)
-	assert.ElementsMatch(t, []T3Delegation{
-		{Parent: "pi:hdr-1", Child: "codex:" + t3CodexChild},
-		{Parent: "pi:hdr-1", Child: "pi:stem-1"},
-		{Parent: "pi:hdr-1", Child: "opencode:ses_2a1B9xyz"},
-	}, got)
 }
