@@ -1,5 +1,4 @@
 import { test, expect, type Page } from "@playwright/test";
-import { actAndWait } from "./helpers/settle";
 
 // Each route shows a failed read the same way: an alert naming the failure
 // with a Retry that loads the page once the server recovers. The server is
@@ -95,12 +94,12 @@ test.describe("Failed page loads", () => {
 
       const retry = alert.getByRole("button", { name: "Retry" });
       await recoverReadsOnRetry(page);
-      await actAndWait(
-        page,
+      const retried = page.waitForResponse(
         (response) =>
           read(new URL(response.url())) && response.request().method() === "GET" && response.ok(),
-        () => retry.click(),
       );
+      await retry.click();
+      await retried;
       await expect(page.getByRole("alert").filter({ hasText: "Failed to load" })).toHaveCount(0);
     });
   }

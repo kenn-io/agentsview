@@ -1,4 +1,4 @@
-import { expect, type Locator, type Page, type Response } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 
 // Every loading marker a main route shows before its data arrives.
 const LOADING = [
@@ -73,15 +73,4 @@ export async function isHovered(target: Locator): Promise<boolean> {
         requestAnimationFrame(() => requestAnimationFrame(() => resolve(el.matches(":hover"))));
       }),
   );
-}
-
-/** Runs an action and returns the response it causes, listening before the
- * action so a fast response is not missed. */
-export async function actAndWait(
-  page: Page,
-  matches: (response: Response) => boolean,
-  action: () => Promise<unknown>,
-): Promise<Response> {
-  const [response] = await Promise.all([page.waitForResponse(matches), action()]);
-  return response;
 }
