@@ -123,53 +123,28 @@ func TestReadT3DelegationsEarliestParent(t *testing.T) {
 	assert.Equal(t, []T3Delegation{{Parent: a, Child: y}, {Parent: b, Child: x}}, got)
 }
 
-// TestReadT3DelegationsUnreadableEarliestParent: when the earliest delegating
-// run's parent session is unreadable, the child stays unlinked rather than
-// going to a later delegating run.
+// TestReadT3DelegationsUnreadableEarliestParent: when the earliest
+// delegating run's parent cannot be read, that run still claims the child, so
+// it stays unlinked rather than going to a later delegating run.
 func TestReadT3DelegationsUnreadableEarliestParent(t *testing.T) {
 	const (
 		b = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 		x = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
 	)
-	path, f := newT3Fixture(t)
-	_, err := f.db.ExecContext(f.t.Context(), `INSERT INTO orchestration_v2_projection_runs VALUES ('ra', 'pt-a'), ('rb', 'pt-b')`)
-	require.NoError(t, err)
-	f.providerThread("pt-a", "ta", "", "")
-	f.providerThread("pt-b", "tb", "claudeAgent", b)
-	f.providerThread("pt-x", "tx", "claudeAgent", x)
-	for _, r := range [][4]string{
-		{"s1", "ra", "tx", "2026-01-01T00:00:00Z"}, // earliest, parent unreadable
-		{"s2", "rb", "tx", "2026-01-02T00:00:00Z"},
-	} {
-		_, err := f.db.ExecContext(f.t.Context(), `INSERT INTO orchestration_v2_projection_subagents VALUES (?, 'p', ?, ?, 'app_owned', ?)`,
-			r[0], r[1], r[2], r[3])
-		require.NoError(t, err)
-	}
-	got, err := ReadT3Delegations(t.Context(), path)
-	require.NoError(t, err)
-	assert.Empty(t, got)
-}
-
-// TestReadT3DelegationsAbsentEarliestParent: an earliest delegating run whose
-// parent provider-thread row is missing or holds invalid JSON still claims the
-// child, so a later readable delegation does not take it.
-func TestReadT3DelegationsAbsentEarliestParent(t *testing.T) {
-	const (
-		b = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
-		x = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
-	)
-	for name, setup := range map[string]func(f *t3Fixture){
-		"missing row": func(f *t3Fixture) {},
-		"invalid json": func(f *t3Fixture) {
-			_, err := f.db.ExecContext(f.t.Context(), `INSERT INTO orchestration_v2_projection_provider_threads VALUES ('pt-a', 'ta', 'not json')`)
-			require.NoError(f.t, err)
-		},
+	for name, earliest := range map[string]string{
+		"no thread ref": `INSERT INTO orchestration_v2_projection_runs VALUES ('ra', 'pt-a');
+			INSERT INTO orchestration_v2_projection_provider_threads VALUES ('pt-a', 'ta', '{}')`,
+		"missing row": `INSERT INTO orchestration_v2_projection_runs VALUES ('ra', 'pt-a')`,
+		"invalid json": `INSERT INTO orchestration_v2_projection_runs VALUES ('ra', 'pt-a');
+			INSERT INTO orchestration_v2_projection_provider_threads VALUES ('pt-a', 'ta', 'not json')`,
+		"missing run row": `SELECT 1`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			path, f := newT3Fixture(t)
-			_, err := f.db.ExecContext(t.Context(), `INSERT INTO orchestration_v2_projection_runs VALUES ('ra', 'pt-a'), ('rb', 'pt-b')`)
+			_, err := f.db.ExecContext(t.Context(), earliest)
 			require.NoError(t, err)
-			setup(f)
+			_, err = f.db.ExecContext(t.Context(), `INSERT INTO orchestration_v2_projection_runs VALUES ('rb', 'pt-b')`)
+			require.NoError(t, err)
 			f.providerThread("pt-b", "tb", "claudeAgent", b)
 			f.providerThread("pt-x", "tx", "claudeAgent", x)
 			for _, r := range [][4]string{
@@ -185,29 +160,6 @@ func TestReadT3DelegationsAbsentEarliestParent(t *testing.T) {
 			assert.Empty(t, got)
 		})
 	}
-}
-
-func TestReadT3DelegationsMissingEarliestRun(t *testing.T) {
-	const (
-		b = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
-		x = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
-	)
-	path, f := newT3Fixture(t)
-	_, err := f.db.ExecContext(t.Context(), `INSERT INTO orchestration_v2_projection_runs VALUES ('rb', 'pt-b')`)
-	require.NoError(t, err)
-	f.providerThread("pt-b", "tb", "claudeAgent", b)
-	f.providerThread("pt-x", "tx", "claudeAgent", x)
-	for _, r := range [][3]string{
-		{"s1", "ra-missing", "2026-01-01T00:00:00Z"},
-		{"s2", "rb", "2026-01-02T00:00:00Z"},
-	} {
-		_, err := f.db.ExecContext(t.Context(), `INSERT INTO orchestration_v2_projection_subagents VALUES (?, 'p', ?, 'tx', 'app_owned', ?)`,
-			r[0], r[1], r[2])
-		require.NoError(t, err)
-	}
-	got, err := ReadT3Delegations(t.Context(), path)
-	require.NoError(t, err)
-	assert.Empty(t, got)
 }
 
 func TestReadT3DelegationsAbsent(t *testing.T) {
