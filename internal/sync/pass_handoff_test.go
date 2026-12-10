@@ -632,7 +632,7 @@ func startTurnTestPass(t *testing.T, turn time.Duration) turnTestPass {
 		select {
 		case <-collected:
 		case <-time.After(10 * time.Second):
-			t.Error("collector did not exit")
+			assert.Fail(t, "collector did not exit")
 		}
 	})
 	p.results <- p.jobs[0]
