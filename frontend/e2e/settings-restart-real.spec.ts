@@ -1,6 +1,5 @@
 import { expect, test, type Route } from "@playwright/test";
 import { withIsolatedDaemon } from "./helpers/isolated-daemon";
-import { actAndWait } from "./helpers/settle";
 
 // Other E2E workers share a server, so restart a separate isolated instance.
 test("retries a lost restart request against the real daemon", async ({
@@ -18,14 +17,7 @@ test("retries a lost restart request against the real daemon", async ({
       .getByRole("navigation", { name: "Settings" })
       .getByRole("button", { name: /Remote access/ })
       .click();
-    await actAndWait(
-      page,
-      (response) =>
-        new URL(response.url()).pathname === "/api/v1/settings" &&
-        response.request().method() === "PUT" &&
-        response.ok(),
-      () => page.getByRole("switch", { name: "Require auth token" }).click(),
-    );
+    await page.getByRole("switch", { name: "Require auth token" }).click();
     // The switch changes immediately, but stays disabled until the save finishes.
     await expect(page.getByRole("switch", { name: "Require auth token" })).toBeEnabled();
     await expect(page.getByRole("switch", { name: "Require auth token" })).toBeChecked();

@@ -2,7 +2,7 @@ import { createRequire } from "node:module";
 import { test, expect } from "@playwright/test";
 import { SessionsPage } from "./pages/sessions-page";
 import { clickNavTab } from "./helpers/nav";
-import { actAndWait, settle } from "./helpers/settle";
+import { settle } from "./helpers/settle";
 import {
   createMockSessions,
   handleSessionsRoute,
@@ -253,15 +253,13 @@ test.describe("Session list", () => {
 
     // Unload the previous page so its live refresh cannot satisfy this listener.
     await page.goto("about:blank");
-    const response = await actAndWait(
-      page,
-      (response) => new URL(response.url()).pathname.endsWith("/api/v1/sessions/sidebar-index"),
-      () =>
-        page.goto(
-          `/sessions/${encodeURIComponent(sessionId!)}?msg=last&window_days=30&date_from=2026-01-01&date_to=2026-01-30`,
-        ),
+    const requestPromise = page.waitForRequest((request) =>
+      new URL(request.url()).pathname.endsWith("/api/v1/sessions/sidebar-index"),
     );
-    const requestUrl = new URL(response.url());
+    await page.goto(
+      `/sessions/${encodeURIComponent(sessionId!)}?msg=last&window_days=30&date_from=2026-01-01&date_to=2026-01-30`,
+    );
+    const requestUrl = new URL((await requestPromise).url());
 
     expect(requestUrl.searchParams.get("date_from")).toBe("2026-06-11");
     expect(requestUrl.searchParams.get("date_to")).toBe("2026-07-10");

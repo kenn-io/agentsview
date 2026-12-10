@@ -7,6 +7,5 @@ export async function waitForVisitPageReady(page: Page): Promise<void> {
   // event. Finish those reads so the test measures delivery with reporting enabled.
   const dashboard = page.locator(".analytics-content");
   await expect(dashboard).toHaveAttribute("aria-busy", "false");
-  await expect(dashboard.locator(".loading-state")).toHaveCount(0);
   await settle(page);
 }

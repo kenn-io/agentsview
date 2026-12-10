@@ -324,11 +324,10 @@ for (const [mode, highContrast] of THEMES) {
         const badge = page.locator(".session-breadcrumb .grade-badge");
         await expect(badge).toHaveText(grade);
         // Usage adds controls before the grade and moves it horizontally. It
-        // loads without a loading marker, so wait for it before settling.
+        // loads without a loading marker, so wait for it before hovering.
         await expect(
           page.locator(".session-breadcrumb .usage-breakdown-trigger").first(),
         ).toBeVisible();
-        await settle(page);
         const resting = await renderedContrast(badge);
         expect(resting.ratio, JSON.stringify(resting)).toBeGreaterThanOrEqual(4.5);
         await hoverSettled(badge);

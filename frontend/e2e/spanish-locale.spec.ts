@@ -1,6 +1,5 @@
 import { expect, test } from "@playwright/test";
 import { clickNavTab, expectActiveNavTab } from "./helpers/nav";
-import { settle } from "./helpers/settle";
 
 const LOCALE_STORAGE_KEY = "agentsview-locale";
 
@@ -9,7 +8,6 @@ test.describe("Spanish from the browser language", () => {
 
   test("picks Spanish when no locale is stored", async ({ page }) => {
     await page.goto("/");
-    await settle(page);
     await expectActiveNavTab(page, "Sesiones");
     await expect(page.locator(".session-item").first()).toBeVisible();
   });
