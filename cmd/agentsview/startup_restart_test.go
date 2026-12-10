@@ -117,12 +117,7 @@ func restartUntimedRequest(t *testing.T, method, url, body string) *http.Respons
 
 func restartUntimedGet(t *testing.T, url string) string {
 	t.Helper()
-	resp := restartUntimedRequest(t, http.MethodGet, url, "")
-	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
-	require.NoError(t, err)
-	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
-	return string(body)
+	return restartGetWithTimeout(t, 0, url)
 }
 
 func restartUntimedContents(t *testing.T, url string) []string {
@@ -142,7 +137,13 @@ func restartUntimedContents(t *testing.T, url string) []string {
 
 func restartGet(t *testing.T, url string) string {
 	t.Helper()
-	resp, err := restartTestRequest(t, http.MethodGet, url, "", "")
+	return restartGetWithTimeout(t, 10*time.Second, url)
+}
+
+// restartGetWithTimeout reads a 200 response body; zero means no client limit.
+func restartGetWithTimeout(t *testing.T, timeout time.Duration, url string) string {
+	t.Helper()
+	resp, err := restartRequest(t, timeout, http.MethodGet, url, "", "")
 	require.NoError(t, err)
 	defer resp.Body.Close()
 	body, err := io.ReadAll(resp.Body)
@@ -306,7 +307,16 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 				require.Contains(t, restartUntimedGet(t, base+"/api/v1/sync/status"), `"upgrade_pending":true`)
 				// A report that waits on the held worker hangs here.
 				var stdout, stderr bytes.Buffer
-				require.NoError(t, executeCLIWithLegacyFlagCompat([]string{"report", "usage", "daily", "--all", "--json", "--timezone", "UTC"}, &stdout, &stderr))
+				reportDone := make(chan error, 1)
+				go func() {
+					reportDone <- executeCLIWithLegacyFlagCompat([]string{"report", "usage", "daily", "--all", "--json", "--timezone", "UTC"}, &stdout, &stderr)
+				}()
+				select {
+				case err := <-reportDone:
+					require.NoError(t, err)
+				case <-exited:
+					require.FailNow(t, "server exited before the daily report returned")
+				}
 				assert.Contains(t, stdout.String(), `"inputTokens": 1234`)
 			}
 			resp := restartUntimedRequest(t, http.MethodGet, base+"/api/v1/events", "")
