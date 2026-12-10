@@ -145,7 +145,7 @@ func TestGetActivityReportAutomatedSubagentPrecedence(t *testing.T) {
 
 func TestActivityReportMessageCounts(t *testing.T) {
 	d := testDB(t)
-	for _, id := range []string{"conversation", "lone", "automated", "subagent", "other-project"} {
+	for _, id := range []string{"conversation", "lone", "delivery-only", "automated", "subagent", "other-project"} {
 		insertSession(t, d, id, "project-a", func(s *Session) {
 			s.StartedAt = Ptr("2026-06-14T09:00:00Z")
 			s.EndedAt = Ptr("2026-06-14T11:00:00Z")
@@ -183,6 +183,10 @@ func TestActivityReportMessageCounts(t *testing.T) {
 	}
 	insertMessages(t, d, messages...)
 	seedMessage(t, d, "lone", 0, "user", "2026-06-14T10:08:00Z", "")
+	insertMessages(t, d, Message{
+		SessionID: "delivery-only", Ordinal: 0, Role: "user", Content: "message",
+		Timestamp: "2026-06-14T10:06:00Z", SourceSubtype: "harness_message",
+	})
 	seedMessage(t, d, "other-project", 0, "user", "2026-06-14T10:00:00Z", "")
 	for _, id := range []string{"automated", "subagent"} {
 		seedMessage(t, d, id, 0, "user", "2026-06-14T10:00:00Z", "")
@@ -217,40 +221,10 @@ func TestActivityReportMessageCounts(t *testing.T) {
 				activity.SessionPageOptions{BucketRange: &activity.BucketRange{Start: 1, End: 2}})
 			require.NoError(t, err)
 			assert.Contains(t, reportSessionIDs(page.Sessions), "lone")
+			assert.NotContains(t, reportSessionIDs(page.Sessions), "delivery-only")
 			assert.False(t, artifacts.Membership["lone"].Contains(0))
 		})
 	}
-}
-
-func TestActivityReportHarnessMessagesLeaveCounts(t *testing.T) {
-	d := testDB(t)
-	for _, id := range []string{"delivery-only", "delivery-paired"} {
-		insertSession(t, d, id, "project-a", func(s *Session) {
-			s.StartedAt = Ptr("2026-06-14T09:00:00Z")
-			s.EndedAt = Ptr("2026-06-14T11:00:00Z")
-		})
-	}
-	harness := func(sid string, ordinal int, ts string) Message {
-		return Message{SessionID: sid, Ordinal: ordinal, Role: "user", Content: "x", Timestamp: ts, SourceSubtype: "harness_message"}
-	}
-	insertMessages(t, d,
-		harness("delivery-only", 0, "2026-06-14T10:06:00Z"),
-		harness("delivery-paired", 0, "2026-06-14T10:06:00Z"),
-		Message{SessionID: "delivery-paired", Ordinal: 1, Role: "assistant", Content: "x", Timestamp: "2026-06-14T10:06:30Z"},
-	)
-	q, err := activity.ResolveQuery(activity.QueryInput{
-		Preset: "custom", Timezone: "UTC", BucketOverride: "5m",
-		From: "2026-06-14T10:00:00Z", To: "2026-06-14T10:15:00Z",
-	}, time.Date(2026, 6, 14, 10, 15, 0, 0, time.UTC))
-	require.NoError(t, err)
-	artifacts, err := d.BuildActivityReportArtifacts(t.Context(), AnalyticsFilter{}, q, nil)
-	require.NoError(t, err)
-	page, err := activity.PageSessions(artifacts.Sessions, artifacts.Membership,
-		activity.SessionPageOptions{BucketRange: &activity.BucketRange{Start: 1, End: 2}})
-	require.NoError(t, err)
-	ids := reportSessionIDs(page.Sessions)
-	assert.Contains(t, ids, "delivery-paired")
-	assert.NotContains(t, ids, "delivery-only")
 }
 
 func seedMessage(

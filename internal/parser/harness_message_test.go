@@ -58,10 +58,20 @@ func TestHarnessMessagesKeepUserCount(t *testing.T) {
 		t.Run(agent, func(t *testing.T) {
 			t.Parallel()
 			var lines []string
-			for _, text := range texts {
-				if agent == "claude" {
+			if agent == "codex" {
+				lines = append(lines, testjsonl.CodexSubagentSessionMetaJSON(
+					"child", "parent", "/tmp/project", "user", "2026-01-01T00:00:00Z",
+				))
+			}
+			for i, text := range texts {
+				switch {
+				case agent == "claude":
 					lines = append(lines, testjsonl.ClaudeUserWithSessionIDJSON(text, "2026-01-01T00:00:00Z", "abc"))
-				} else {
+				case i%2 == 1:
+					lines = append(lines, testjsonl.CodexAgentMessageJSON(
+						"/root", "/root/worker", "delivered", text, "2026-01-01T00:00:00Z",
+					))
+				default:
 					lines = append(lines, testjsonl.CodexMsgJSON("user", text, "2026-01-01T00:00:00Z"))
 				}
 			}
@@ -69,8 +79,20 @@ func TestHarnessMessagesKeepUserCount(t *testing.T) {
 			var count int
 			var msgs []ParsedMessage
 			if agent == "claude" {
+				path := createTestFile(t, "test.jsonl", content)
 				sess, parsed := runClaudeParserTest(t, "test.jsonl", content)
 				count, msgs = sess.UserMessageCount, parsed
+				appended, _, _, err := callParseClaudeSessionFrom(path, 0, 0, "")
+				require.NoError(t, err)
+				require.Len(t, appended, len(texts))
+				for i, msg := range appended {
+					assert.Equal(t, texts[i], msg.Content)
+					if i == 0 {
+						assert.Empty(t, msg.SourceSubtype)
+					} else {
+						assert.Equal(t, SourceSubtypeHarnessMessage, msg.SourceSubtype, texts[i])
+					}
+				}
 			} else {
 				sess, parsed := runCodexParserTest(t, "test.jsonl", content, false)
 				require.NotNil(t, sess)

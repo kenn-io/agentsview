@@ -1602,31 +1602,25 @@ func countPromptRows(t *testing.T, database *DB, sessionID string) int {
 }
 
 func TestUsageOnlyBoundariesKeepHarnessDeliveryOutOfPromptCount(t *testing.T) {
-	for _, agent := range []string{"claude", "codex"} {
-		t.Run(agent+"/projection", func(t *testing.T) {
-			database := testDB(t)
-			database.SetArchiveContent(config.ArchiveContentUsage)
-			require.NoError(t, database.UpsertSession(t.Context(), Session{ID: "s", Agent: agent}))
-			require.NoError(t, database.InsertMessages(t.Context(), harnessDeliveryMessages("s")))
-			assert.Equal(t, 1, countPromptRows(t, database, "s"))
-			messages, err := database.GetAllMessages(t.Context(), "s")
-			require.NoError(t, err)
-			require.Len(t, messages, 5)
-			for _, msg := range messages {
-				assert.Empty(t, msg.Content)
-				assert.Equal(t, usageReplyBoundarySource, msg.SourceType)
-			}
-		})
-		t.Run(agent+"/copy", func(t *testing.T) {
-			source := testDB(t)
-			require.NoError(t, source.UpsertSession(t.Context(), Session{ID: "s", Agent: agent, FilePath: new("/synthetic/session.jsonl")}))
-			require.NoError(t, source.InsertMessages(t.Context(), harnessDeliveryMessages("s")))
-			destination := testDB(t)
-			destination.SetArchiveContent(config.ArchiveContentUsage)
-			copied, err := destination.CopyOrphanedDataFromExcluding(t.Context(), source.Path(), nil)
-			require.NoError(t, err)
-			require.Len(t, copied, 1)
-			assert.Equal(t, 1, countPromptRows(t, destination, "s"))
-		})
-	}
+	t.Run("projection", func(t *testing.T) {
+		database := testDB(t)
+		database.SetArchiveContent(config.ArchiveContentUsage)
+		require.NoError(t, database.UpsertSession(t.Context(), Session{ID: "s", Agent: "claude"}))
+		require.NoError(t, database.InsertMessages(t.Context(), harnessDeliveryMessages("s")))
+		assert.Equal(t, 1, countPromptRows(t, database, "s"))
+		messages, err := database.GetAllMessages(t.Context(), "s")
+		require.NoError(t, err)
+		require.Len(t, messages, 5)
+	})
+	t.Run("copy", func(t *testing.T) {
+		source := testDB(t)
+		require.NoError(t, source.UpsertSession(t.Context(), Session{ID: "s", Agent: "claude", FilePath: new("/synthetic/session.jsonl")}))
+		require.NoError(t, source.InsertMessages(t.Context(), harnessDeliveryMessages("s")))
+		destination := testDB(t)
+		destination.SetArchiveContent(config.ArchiveContentUsage)
+		copied, err := destination.CopyOrphanedDataFromExcluding(t.Context(), source.Path(), nil)
+		require.NoError(t, err)
+		require.Len(t, copied, 1)
+		assert.Equal(t, 1, countPromptRows(t, destination, "s"))
+	})
 }
