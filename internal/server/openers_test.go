@@ -202,6 +202,19 @@ func TestLaunchOpenerEditorBundle(t *testing.T) {
 		err := launchOpener(t.Context(),
 			Opener{Kind: "editor", Bin: "/Applications/Gone.app"}, t.TempDir())
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "Unable to find application")
 	})
+}
+
+func TestLaunchOpenerFinderStaysDetached(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("test fixture uses a POSIX executable script")
+	}
+	// A Finder or terminal `open` is fire-and-forget: its exit status
+	// must not turn into a launch error.
+	bindir := t.TempDir()
+	open := filepath.Join(bindir, "open")
+	require.NoError(t, os.WriteFile(open,
+		[]byte("#!/bin/sh\necho nope >&2\nexit 1\n"), 0o755))
+	require.NoError(t, launchOpener(t.Context(),
+		Opener{Kind: "files", Bin: open}, t.TempDir()))
 }

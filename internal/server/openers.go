@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -237,19 +236,16 @@ func launchOpener(ctx context.Context, o Opener, dir string) error {
 		return fmt.Errorf("could not build command for opener %s", o.Name)
 	}
 
-	return runLauncher(cmd)
+	return runLauncher(cmd, o.Kind == "editor" && isAppBundle(o.Bin))
 }
 
-// runLauncher waits for the macOS `open` launcher, which returns once
-// the app is handed off, so a missing app surfaces as an error. Other
-// commands are the opened program itself and keep running detached.
-func runLauncher(cmd *exec.Cmd) error {
-	if filepath.Base(cmd.Path) == "open" {
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
-		}
-		return nil
+// runLauncher runs cmd. With wait set (an editor launched through
+// `open -a`, which returns once the app is handed off) a launch
+// failure surfaces as an error. Otherwise cmd is the opened program
+// itself and keeps running detached.
+func runLauncher(cmd *exec.Cmd, wait bool) error {
+	if wait {
+		return cmd.Run()
 	}
 	if err := cmd.Start(); err != nil {
 		return err
