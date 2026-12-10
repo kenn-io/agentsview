@@ -1,7 +1,7 @@
 {
-  "version": 218,
+  "version": 220,
   "bump": true,
-  "digest": "c1c2b8ab09f20872b4d0102d8864ecd090bebc2da2b941377ba53d583adbf3ac",
+  "digest": "f430cc551a41f625018840d525f923579aaac80b764342855482cf54cc9ecbc9",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "a78a35821ddca790da949aadc0217d71c285fad5d3e90496e2f3613f61b1cc6d"
@@ -38,6 +38,8 @@
       "project/cost_state.jsonl": "b5fbd38bbbf8e8d2941f62a8cca5ddf266198b6e8fe4ec810ffcd71e2ccc34d6",
       "project/harness_messages.jsonl": "fe45fd19f50b0be69c56217051102ba416037c7d59085c84306139931d4c94fa",
       "project/launched_run.jsonl": "ebc974f7f81901c257d7407681738e5f3667f2531c7eb0f3f76ce7c4fd7683d6",
+      "project/lineage_child.jsonl": "3b66c28cc0405c6393a848ae2c1f725642dabbbef52f5334a62f2a389d51daf9",
+      "project/lineage_fork.jsonl": "ee27c2de2cf7a86c3c8092ddac8fdfc70365507881cb908e8ec1934f253933b5",
       "project/peer_nonmeta_rewind.jsonl": "7ff470fefdb08288ae3733dcb72398f972e06e1192a2c3deb0d72793c430eb43",
       "project/queued_peer_messages.jsonl": "98e4d3e38117bdfc808017e8e548ac1f5a35a42c06e3f90e0b04d6f39d33c49a",
       "project/queued_system_messages.jsonl": "0ee09b8e46e61d18a8a594b163e7c4179b976528dd4c842a8d481621656e16ca",
