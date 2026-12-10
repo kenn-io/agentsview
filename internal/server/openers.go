@@ -100,8 +100,9 @@ var darwinOpenerCandidates = []openerCandidate{
 
 // openerCandidatesFor returns the candidates to detect on goos.
 // Windows gets Explorer in place of the Linux file managers. Explorer
-// is also looked up under SystemRoot because the desktop app can
-// replace PATH with one that leaves out the Windows folder.
+// is looked up under SystemRoot first because the desktop app can
+// replace PATH with one that leaves out the Windows folder, and a PATH
+// entry ahead of it could hold another explorer.exe.
 func openerCandidatesFor(goos string) []openerCandidate {
 	switch goos {
 	case "darwin":
@@ -113,7 +114,7 @@ func openerCandidatesFor(goos string) []openerCandidate {
 		}
 		candidates := []openerCandidate{{
 			"explorer", "Explorer", "files",
-			[]string{"explorer", systemRoot + `\explorer.exe`}, "",
+			[]string{systemRoot + `\explorer.exe`, "explorer"}, "",
 		}}
 		for _, c := range openerCandidates {
 			if c.kind != "files" {
@@ -194,7 +195,7 @@ func launchOpener(ctx context.Context, o Opener, dir string) error {
 		if runtime.GOOS == "darwin" {
 			cmd = consolewindow.CommandContext(ctx, "open", dir)
 		} else {
-			cmd = consolewindow.CommandContext(ctx, o.Bin, dir)
+			cmd = filesOpenerCommand(ctx, o.Bin, dir)
 		}
 	case "editor":
 		cmd = consolewindow.CommandContext(ctx, o.Bin, dir)

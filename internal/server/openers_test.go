@@ -83,7 +83,7 @@ func TestOpenerCandidatesFor(t *testing.T) {
 			require.Len(t, files, 1)
 			assert.Equal(t, "explorer", files[0].id)
 			assert.Equal(t, "Explorer", files[0].name)
-			assert.Equal(t, []string{"explorer", tc.wantExe}, files[0].bins)
+			assert.Equal(t, []string{tc.wantExe, "explorer"}, files[0].bins)
 
 			assert.Contains(t, ids(got, notFiles), "vscode")
 			assert.Contains(t, ids(got, notFiles), "cursor")
