@@ -1,0 +1,47 @@
+package mcp
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/service"
+)
+
+func TestResolveProjectKeyScopesListSessions(t *testing.T) {
+	d := dbtest.OpenTestDB(t)
+	dbtest.SeedSession(t, d, "widgets-session", "widgets")
+	dbtest.SeedSession(t, d, "gadgets-session", "gadgets")
+	// Outside a Git repository the directory name is the project.
+	dir := filepath.Join(t.TempDir(), "widgets")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	st, ct := newInMemoryPair(t, newServer(ServeOptions{Service: service.NewDirectBackend(d, nil)}))
+	t.Cleanup(func() {
+		require.NoError(t, ct.Close())
+		require.NoError(t, st.Wait())
+	})
+
+	res, err := ct.CallTool(t.Context(), callParams(ToolResolveProject, map[string]any{"cwd": dir}))
+	require.NoError(t, err)
+	resolution := decodeStructured[resolveProjectOut](t, res)
+	assert.Equal(t, "widgets", resolution.Project)
+	require.NotEmpty(t, resolution.ProjectKey)
+
+	res, err = ct.CallTool(t.Context(), callParams(ToolListSessions, map[string]any{
+		"project_key": resolution.ProjectKey, "include_one_shot": true,
+	}))
+	require.NoError(t, err)
+	list := decodeStructured[listSessionsOut](t, res)
+	require.Len(t, list.Sessions, 1)
+	assert.Equal(t, "widgets-session", list.Sessions[0].SessionID)
+
+	res, err = ct.CallTool(t.Context(), callParams(ToolListSessions, map[string]any{
+		"project": "widgets", "project_key": resolution.ProjectKey,
+	}))
+	require.NoError(t, err)
+	assert.True(t, res.IsError, "combining project and project_key must fail")
+}

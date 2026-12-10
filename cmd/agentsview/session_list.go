@@ -29,6 +29,7 @@ func newSessionListCommand() *cobra.Command {
 	var (
 		project, excludeProject, machine, agent string
 		branch                                  string
+		projectKey                              string
 		date, dateFrom, dateTo, activeSince     string
 		since                                   string
 		minMessages, maxMessages                int
@@ -74,6 +75,7 @@ func newSessionListCommand() *cobra.Command {
 
 			f := service.ListFilter{
 				Project:            project,
+				ProjectKey:         projectKey,
 				ExcludeProject:     excludeProject,
 				Machine:            machine,
 				GitBranch:          gitBranch,
@@ -187,6 +189,8 @@ func newSessionListCommand() *cobra.Command {
 	flags := cmd.Flags()
 	flags.StringVar(&project, "project", "",
 		"Filter by project name")
+	flags.StringVar(&projectKey, "project-key", "",
+		"Filter by project key from 'agentsview project resolve' (cannot be combined with --project)")
 	flags.StringVar(&excludeProject, "exclude-project", "",
 		"Exclude sessions from the given project")
 	flags.StringVar(&machine, "machine", "",
