@@ -73,7 +73,8 @@ func addDelegate(t *testing.T, path, thread, driver, nativeID string) {
 	defer store.Close()
 	_, err = store.ExecContext(t.Context(), `INSERT INTO orchestration_v2_projection_subagents (subagent_id, run_id, child_thread_id, origin, started_at) VALUES (?, 'run', ?, 'app_owned', '2026-01-02T00:00:00Z')`, "sub-"+thread, thread)
 	require.NoError(t, err)
-	_, err = store.ExecContext(t.Context(), `INSERT INTO orchestration_v2_projection_provider_threads VALUES (?, ?, ?)`,
-		"pt-"+thread, thread, `{"nativeThreadRef":{"driver":"`+driver+`","nativeId":"`+nativeID+`"}}`)
+	_, err = store.ExecContext(t.Context(),
+		`INSERT INTO orchestration_v2_projection_provider_threads VALUES (?, ?, json_object('nativeThreadRef', json_object('driver', ?, 'nativeId', ?)))`,
+		"pt-"+thread, thread, driver, nativeID)
 	require.NoError(t, err)
 }
