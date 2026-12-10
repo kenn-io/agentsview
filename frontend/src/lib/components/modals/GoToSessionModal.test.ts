@@ -157,6 +157,23 @@ describe("GoToSessionModal", () => {
     },
   );
 
+  it("does not run the raw lookup for arbitrary text", async () => {
+    await open();
+    harness.resolveSessionIds.mockResolvedValue({ ids: [] });
+    await setInput("foo");
+
+    await pressKey("Enter");
+
+    expect(harness.resolveSessionIds).toHaveBeenCalledExactlyOnceWith(
+      { partial: "foo", limit: 1000 },
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+    expect(harness.sessions.navigateToSession).not.toHaveBeenCalled();
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+      "No session matches that ID or UUID.",
+    );
+  });
+
   it("resolves an opaque session ID", async () => {
     const id = "test-session-project-reclassification-nested";
     await open();

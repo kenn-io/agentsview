@@ -16,6 +16,7 @@
   } from "../../search/find-input.js";
   import { LatestRead } from "../../utils/latest-read.js";
   import {
+    isRawLookupInput,
     resolveRawLookup,
     resolveSessionId,
     sessionLookupPartial,
@@ -85,7 +86,7 @@
         response.ids,
         response.ids.length >= SESSION_ID_LIMIT,
       );
-      if (resolution.kind === "unknown") {
+      if (resolution.kind === "unknown" && isRawLookupInput(value)) {
         const raw = await SessionsService.getApiV1SessionIdsResolve(
           { partial: sessionLookupPartial(value), raw_suffix: true, limit: 2 },
           { signal },

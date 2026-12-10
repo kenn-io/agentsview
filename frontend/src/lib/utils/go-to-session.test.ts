@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
-import { resolveRawLookup, resolveSessionId, sessionLookupPartial } from "./go-to-session.js";
+import {
+  isRawLookupInput,
+  resolveRawLookup,
+  resolveSessionId,
+  sessionLookupPartial,
+} from "./go-to-session.js";
 
 const UUID = "123e4567-e89b-12d3-a456-426614174000";
 
@@ -79,5 +84,18 @@ describe("resolveRawLookup", () => {
   it("reports several sessions as ambiguous and none as unknown", () => {
     expect(resolveRawLookup(["a", "b"])).toEqual({ kind: "ambiguous" });
     expect(resolveRawLookup([])).toEqual({ kind: "unknown" });
+  });
+});
+
+describe("isRawLookupInput", () => {
+  it("accepts UUIDs, T3 links, and opaque T3 thread IDs", () => {
+    expect(isRawLookupInput(` ${UUID} `)).toBe(true);
+    expect(isRawLookupInput(`https://app.t3.codes/threads/a/${UUID}`)).toBe(true);
+    expect(isRawLookupInput("thread:delegated-task:command%3Amcp%3Aabc")).toBe(true);
+  });
+
+  it("rejects arbitrary text", () => {
+    expect(isRawLookupInput("foo")).toBe(false);
+    expect(isRawLookupInput("ed025b1d")).toBe(false);
   });
 });
