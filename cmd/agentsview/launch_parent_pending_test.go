@@ -143,8 +143,8 @@ func TestPendingLauncherKeepsOldEditMarker(t *testing.T) {
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
 	path := service.PendingLauncherEditPath(dir, "codex:child")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
-	require.NoError(t, os.WriteFile(path, []byte(time.Now().Format(time.RFC3339Nano)), 0o600))
 	old := time.Now().Add(-2 * service.PendingLauncherLifetime)
+	require.NoError(t, os.WriteFile(path, []byte(old.UTC().Format(time.RFC3339Nano)), 0o600))
 	require.NoError(t, os.Chtimes(path, old, old))
 
 	require.NoError(t, launchParentJob(dir, database, nil, nil).Run(t.Context()))

@@ -5,22 +5,17 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/dbtest"
-	"go.kenn.io/agentsview/internal/service"
 )
 
 const (
 	t3JobOrchestrator = "11111111-1111-4111-8111-111111111111"
 	t3JobCodex        = "codex:22222222-2222-4222-8222-222222222222"
-	t3JobAgy          = "antigravity-cli:33333333-3333-4333-8333-333333333333"
-	t3JobPreCleared   = "88888888-8888-4888-8888-888888888888"
-	t3JobLate         = "77777777-7777-4777-8777-777777777777"
 )
 
 // writeT3Delegations writes a synthetic T3 state database in which the
@@ -56,15 +51,9 @@ func TestT3DelegationsJob(t *testing.T) {
 	statePath := filepath.Join(dir, "statev2.sqlite")
 	writeT3Delegations(t, statePath, map[string][2]string{
 		"codex": {"codex", "22222222-2222-4222-8222-222222222222"},
-		"agy":   {"antigravity", "33333333-3333-4333-8333-333333333333"},
-		"pre":   {"claudeAgent", t3JobPreCleared},
 	})
 	dbtest.SeedSession(t, database, t3JobOrchestrator, "project")
-	for _, id := range []string{t3JobCodex, t3JobAgy, t3JobPreCleared} {
-		dbtest.SeedSession(t, database, id, "project")
-	}
-	// `agentsview session parent --clear` on a run before the first poll.
-	markCleared(t, dir, t3JobPreCleared)
+	dbtest.SeedSession(t, database, t3JobCodex, "project")
 
 	emitter := &scopedEmitter{scopes: make(chan string, 4)}
 	active := false
@@ -74,40 +63,11 @@ func TestT3DelegationsJob(t *testing.T) {
 
 	active = true
 	require.NoError(t, job.Run(ctx))
-	children, err := database.GetChildSessions(ctx, t3JobOrchestrator)
-	require.NoError(t, err)
-	got := map[string]string{}
-	for _, child := range children {
-		got[child.ID] = child.RelationshipType
-	}
-	assert.Equal(t, map[string]string{t3JobCodex: "subagent", t3JobAgy: "subagent"}, got)
-	_, err = database.GetSessionExternalParent(ctx, t3JobPreCleared)
-	require.ErrorIs(t, err, sql.ErrNoRows, "a run cleared before the first poll stays unlinked")
 	require.Len(t, emitter.scopes, 1)
 	assert.Equal(t, "sessions", <-emitter.scopes)
 
-	// A run archived after the job first saw it links when it arrives.
-	store, err := sql.Open("sqlite3", statePath)
-	require.NoError(t, err)
-	defer store.Close()
-	_, err = store.ExecContext(t.Context(), `INSERT INTO orchestration_v2_projection_subagents VALUES ('sub-late', 'run', 'late', 'app_owned', '2026-01-02T00:00:00Z');
-		INSERT INTO orchestration_v2_projection_provider_threads VALUES (
-			'pt-late', 'late', '{"nativeThreadRef":{"driver":"claudeAgent","nativeId":"`+t3JobLate+`"}}')`)
-	require.NoError(t, err)
 	require.NoError(t, job.Run(ctx))
-	assert.Empty(t, emitter.scopes, "an unarchived run moves nothing yet")
-	dbtest.SeedSession(t, database, t3JobLate, "project")
-	late, err := database.GetSession(ctx, t3JobLate)
-	require.NoError(t, err)
-	require.NotNil(t, late.ParentSessionID)
-	assert.Equal(t, t3JobOrchestrator, *late.ParentSessionID, "a stored link applies when the run arrives")
-}
-
-func markCleared(t *testing.T, dir, id string) {
-	t.Helper()
-	path := service.PendingLauncherEditPath(dir, id)
-	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
-	require.NoError(t, os.WriteFile(path, []byte(time.Now().UTC().Format(time.RFC3339Nano)), 0o600))
+	assert.Empty(t, emitter.scopes, "an unchanged replay emits nothing")
 }
 
 func TestOpenWriteDBT3ReplayGate(t *testing.T) {

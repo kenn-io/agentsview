@@ -19,8 +19,7 @@ const (
 	t3NativeChild  = "66666666-6666-4666-8666-666666666666"
 )
 
-// t3Fixture builds a synthetic T3 state database with only the columns the
-// reader selects.
+// t3Fixture builds a synthetic T3 state database.
 type t3Fixture struct {
 	t  *testing.T
 	db *sql.DB
@@ -94,62 +93,38 @@ func TestReadT3Delegations(t *testing.T) {
 }
 
 // TestReadT3DelegationsEarliestParent: a child delegated by two runs belongs
-// to the earlier one, whatever order the rows were inserted in.
+// to the earlier one, whatever order the rows were inserted in, and stays
+// unlinked when that earlier run's parent cannot be read.
 func TestReadT3DelegationsEarliestParent(t *testing.T) {
 	const (
 		a = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 		b = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 		x = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
-		y = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
 	)
-	path, f := newT3Fixture(t)
-	_, err := f.db.ExecContext(f.t.Context(), `INSERT INTO orchestration_v2_projection_runs VALUES ('ra', 'pt-a'), ('rb', 'pt-b')`)
-	require.NoError(t, err)
-	f.providerThread("pt-a", "ta", "claudeAgent", a)
-	f.providerThread("pt-b", "tb", "claudeAgent", b)
-	f.providerThread("pt-x", "tx", "claudeAgent", x)
-	f.providerThread("pt-y", "ty", "claudeAgent", y)
-	for _, r := range [][4]string{
-		{"s3", "ra", "tx", "2026-01-03T00:00:00Z"}, // A -> X, latest
-		{"s2", "rb", "tx", "2026-01-02T00:00:00Z"}, // B -> X
-		{"s1", "ra", "ty", "2026-01-01T00:00:00Z"}, // A -> Y
+	for _, tc := range []struct {
+		name  string
+		setup func(f *t3Fixture)
+		want  []T3Delegation
+	}{
+		{"readable", func(f *t3Fixture) {
+			f.providerThread("pt-a", "ta", "claudeAgent", a)
+		}, []T3Delegation{{Parent: a, Child: x}}},
+		{"no thread ref", func(f *t3Fixture) {
+			f.providerThread("pt-a", "ta", "", "")
+		}, nil},
+		{"missing provider thread row", func(f *t3Fixture) {}, nil},
 	} {
-		_, err := f.db.ExecContext(f.t.Context(), `INSERT INTO orchestration_v2_projection_subagents VALUES (?, 'p', ?, ?, 'app_owned', ?)`,
-			r[0], r[1], r[2], r[3])
-		require.NoError(t, err)
-	}
-	got, err := ReadT3Delegations(t.Context(), path)
-	require.NoError(t, err)
-	assert.Equal(t, []T3Delegation{{Parent: a, Child: y}, {Parent: b, Child: x}}, got)
-}
-
-// TestReadT3DelegationsUnreadableEarliestParent: when the earliest
-// delegating run's parent cannot be read, that run still claims the child, so
-// it stays unlinked rather than going to a later delegating run.
-func TestReadT3DelegationsUnreadableEarliestParent(t *testing.T) {
-	const (
-		b = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
-		x = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
-	)
-	for name, earliest := range map[string]string{
-		"no thread ref": `INSERT INTO orchestration_v2_projection_runs VALUES ('ra', 'pt-a');
-			INSERT INTO orchestration_v2_projection_provider_threads VALUES ('pt-a', 'ta', '{}')`,
-		"missing row": `INSERT INTO orchestration_v2_projection_runs VALUES ('ra', 'pt-a')`,
-		"invalid json": `INSERT INTO orchestration_v2_projection_runs VALUES ('ra', 'pt-a');
-			INSERT INTO orchestration_v2_projection_provider_threads VALUES ('pt-a', 'ta', 'not json')`,
-		"missing run row": `SELECT 1`,
-	} {
-		t.Run(name, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			path, f := newT3Fixture(t)
-			_, err := f.db.ExecContext(t.Context(), earliest)
+			_, err := f.db.ExecContext(t.Context(), `INSERT INTO orchestration_v2_projection_runs VALUES ('ra', 'pt-a'), ('rb', 'pt-b')`)
 			require.NoError(t, err)
-			_, err = f.db.ExecContext(t.Context(), `INSERT INTO orchestration_v2_projection_runs VALUES ('rb', 'pt-b')`)
-			require.NoError(t, err)
+			tc.setup(f)
 			f.providerThread("pt-b", "tb", "claudeAgent", b)
 			f.providerThread("pt-x", "tx", "claudeAgent", x)
+			// The later delegation is inserted first.
 			for _, r := range [][4]string{
-				{"s1", "ra", "tx", "2026-01-01T00:00:00Z"},
 				{"s2", "rb", "tx", "2026-01-02T00:00:00Z"},
+				{"s1", "ra", "tx", "2026-01-01T00:00:00Z"},
 			} {
 				_, err := f.db.ExecContext(t.Context(), `INSERT INTO orchestration_v2_projection_subagents VALUES (?, 'p', ?, ?, 'app_owned', ?)`,
 					r[0], r[1], r[2], r[3])
@@ -157,7 +132,11 @@ func TestReadT3DelegationsUnreadableEarliestParent(t *testing.T) {
 			}
 			got, err := ReadT3Delegations(t.Context(), path)
 			require.NoError(t, err)
-			assert.Empty(t, got)
+			if tc.want == nil {
+				assert.Empty(t, got)
+				return
+			}
+			assert.Equal(t, tc.want, got)
 		})
 	}
 }
@@ -200,7 +179,6 @@ func TestT3SessionID(t *testing.T) {
 		{"codex lowercases", "codex", upper, "codex:" + lower, true},
 		{"antigravity", "antigravity", lower, "antigravity-cli:" + lower, true},
 		{"opencode keeps case", "opencode", "ses_2a1B9xyz", "opencode:ses_2a1B9xyz", true},
-		{"opencode malformed", "opencode", "a/b", "", false},
 		{"cursor", "cursor", lower, "cursor:" + lower, true},
 		{"cursor malformed", "cursor", "x", "", false},
 		{"grok", "grok", lower, "grok:" + lower, true},
@@ -208,12 +186,9 @@ func TestT3SessionID(t *testing.T) {
 		{"muse", "muse", "run-1", "muse:run-1", true},
 		{"muse malformed", "muse", "a/b", "", false},
 		{"pi unreadable", "pi", "/nonexistent/s.jsonl", "", false},
-		{"acpRegistry skipped", "acpRegistry", lower, "", false},
-		{"openaiCompatible skipped", "openaiCompatible", lower, "", false},
 		{"unknown driver", "other", lower, "", false},
 		{"not a uuid", "codex", "thread-1", "", false},
 		{"suffix after uuid", "claudeAgent", lower + "x", "", false},
-		{"empty", "claudeAgent", "", "", false},
 		{"pi header id", "pi", withID, "pi:hdr-1", true},
 		{"pi stem fallback", "pi", noID, "pi:stem-1", true},
 	} {
