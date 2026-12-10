@@ -1,6 +1,8 @@
 package main
 
 import (
+	"encoding/json/jsontext"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -11,6 +13,8 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/money"
+	"go.kenn.io/agentsview/internal/service"
 )
 
 const (
@@ -129,4 +133,60 @@ func TestT3DelegationsJobMixedAgents(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, claude.ParentSessionID)
 	assert.Equal(t, transcriptParent, *claude.ParentSessionID, "a transcript parent wins over T3")
+}
+
+func TestT3DelegationsJobUsageRollup(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
+	statePath := filepath.Join(dir, "statev2.sqlite")
+	require.NoError(t, database.UpsertModelPricing([]db.ModelPricing{{
+		ModelPattern:  "test-opus",
+		InputPerMTok:  money.MustParseDollars("2.0"),
+		OutputPerMTok: money.MustParseDollars("10.0"),
+	}}))
+	dbtest.WriteT3Delegations(t, statePath, t3JobOrchestrator, map[string]dbtest.T3Delegate{
+		"claude": {Driver: "claudeAgent", NativeID: "44444444-4444-4444-8444-444444444444"},
+		"codex":  {Driver: "codex", NativeID: "22222222-2222-4222-8222-222222222222"},
+		"agy":    {Driver: "antigravity", NativeID: "33333333-3333-4333-8333-333333333333"},
+	})
+	started := "2026-05-20T09:00:00Z"
+	usage := func(id string, in, out int) {
+		dbtest.SeedSession(t, database, id, "project", func(s *db.Session) {
+			s.Agent = "claude"
+			s.StartedAt = &started
+			s.EndedAt = &started
+			s.TotalOutputTokens = out
+			s.HasTotalOutputTokens = true
+		})
+		msg := dbtest.AsstMsg(id, 0, "work")
+		msg.Timestamp = "2026-05-20T10:00:00Z"
+		msg.Model = "test-opus"
+		msg.ClaudeMessageID = "m-" + id
+		msg.ClaudeRequestID = "req-" + id
+		msg.TokenUsage = jsontext.Value(fmt.Sprintf(
+			`{"input_tokens":%d,"output_tokens":%d}`, in, out))
+		dbtest.SeedMessages(t, database, msg)
+	}
+	usage(t3JobOrchestrator, 1000, 500)
+	usage(t3JobCodex, 2000, 1000)
+	usage(t3JobAgy, 500, 100)
+	usage(t3JobClaude, 100, 50)
+
+	before, err := service.SessionUsageWithSubagents(ctx, database, t3JobOrchestrator, false)
+	require.NoError(t, err)
+	require.NotNil(t, before)
+	assert.Equal(t, 500, before.TotalOutputTokens, "unlinked: orchestrator only")
+
+	job := t3DelegationsJob(statePath, dir, database, nil, nil, nil)
+	require.NoError(t, job.Run(ctx))
+
+	after, err := service.SessionUsageWithSubagents(ctx, database, t3JobOrchestrator, false)
+	require.NoError(t, err)
+	require.NotNil(t, after)
+	assert.Equal(t, 3, after.SubagentCount)
+	assert.Equal(t, 500+1000+100+50, after.TotalOutputTokens, "every delegated agent folds in")
+	rollup, err := service.GetSessionUsageRollup(ctx, database, t3JobOrchestrator, false)
+	require.NoError(t, err)
+	assert.Equal(t, 3, rollup.SubagentCount)
 }
