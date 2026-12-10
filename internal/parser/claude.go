@@ -76,28 +76,15 @@ type dagEntry struct {
 	hidden bool
 }
 
-// firstOwnCwd returns the working directory of the first row, among indices
-// when given, that is not hidden ancestry.
-func firstOwnCwd(entries []dagEntry, indices []int) string {
-	if indices == nil {
-		for _, e := range entries {
-			if !e.hidden {
-				return e.cwd
-			}
-		}
-		return ""
-	}
-	for _, i := range indices {
-		if !entries[i].hidden {
-			return entries[i].cwd
+// firstOwnCwd returns the working directory of the first row that is not
+// hidden ancestry.
+func firstOwnCwd(entries []dagEntry) string {
+	for _, e := range entries {
+		if !e.hidden {
+			return e.cwd
 		}
 	}
 	return ""
-}
-
-// metaRow reports whether the row is hidden ancestry or carries isMeta.
-func (e dagEntry) metaRow() bool {
-	return e.hidden || gjson.Get(e.line, "isMeta").Bool()
 }
 
 // claudeAttachment carries one Claude Code attachment that the parser
@@ -280,12 +267,13 @@ func claudeParseFile(
 			if uuid := gjson.GetBytes(lineBytes, "uuid").Str; uuid != "" {
 				ordinal := uuidLineOrdinal
 				uuidLineOrdinal++
-				kept = ordinal < lineage.dropCount && lineage.keeps(uuid)
-				if ordinal < lineage.dropCount && !kept {
-					if opts.uploadIdentity && (entryType == "user" || entryType == "assistant") {
-						noteUploadEvidence(lineBytes)
+				if ordinal < lineage.dropCount {
+					if _, kept = lineage.keep[uuid]; !kept {
+						if opts.uploadIdentity && (entryType == "user" || entryType == "assistant") {
+							noteUploadEvidence(lineBytes)
+						}
+						continue
 					}
-					continue
 				}
 			}
 		}
@@ -506,16 +494,12 @@ func claudeParseFile(
 		}
 
 		ts := extractTimestamp(line)
-		ownCwd := ""
-		if !kept {
-			ownCwd = strings.Clone(gjson.GetBytes(lineBytes, "cwd").Str)
-		}
 
 		entries = append(entries, dagEntry{
 			uuid:       uuid,
 			parentUuid: parentUuid,
 			entryType:  strings.Clone(entryType),
-			cwd:        ownCwd,
+			cwd:        strings.Clone(gjson.GetBytes(lineBytes, "cwd").Str),
 			lineIndex:  lineIndex,
 			line:       line,
 			timestamp:  ts,
@@ -1484,7 +1468,7 @@ func collectClaudeUnmatchedToolResults(
 			})
 			continue
 		}
-		if e.entryType != "user" || e.metaRow() {
+		if e.entryType != "user" || gjson.Get(e.line, "isMeta").Bool() {
 			continue
 		}
 		content := gjson.Get(e.line, "message.content")
@@ -1530,7 +1514,7 @@ func collectClaudeSubagentLinks(entries []dagEntry) []ClaudeSubagentLink {
 		if !ok {
 			continue
 		}
-		if entry.metaRow() {
+		if gjson.Get(entry.line, "isMeta").Bool() {
 			link.ResultContentRaw = ""
 			link.ResultContentText = ""
 			link.ResultContentLen = 0
@@ -1635,9 +1619,6 @@ func extractMessagesFrom(
 		if err := contextErrEvery(ctx, i); err != nil {
 			return nil, time.Time{}, time.Time{}, err
 		}
-		if e.hidden {
-			continue
-		}
 		if !e.timestamp.IsZero() {
 			if startedAt.IsZero() {
 				startedAt = e.timestamp
@@ -1670,8 +1651,10 @@ func extractMessagesFrom(
 			continue
 		}
 
-		if e.entryType == "user" && isHiddenClaudeMeta(e.line) {
-			continue
+		if e.entryType == "user" {
+			if isHiddenClaudeMeta(e.line) {
+				continue
+			}
 		}
 
 		content := gjson.Get(e.line, "message.content")
@@ -1874,7 +1857,7 @@ func parseLinear(
 		ClaudeLinearParse: &linear,
 	}
 	meta.applyTo(&sess)
-	sess.StartCwd = firstOwnCwd(entries, nil)
+	sess.StartCwd = firstOwnCwd(entries)
 	sess.LaunchedRuns = launchedRuns(messages)
 	if err := accumulateMessageTokenUsageContext(ctx, &sess, messages); err != nil {
 		return nil, err
@@ -2108,7 +2091,7 @@ func parseDAG(
 		}
 		meta.applyTo(&sess)
 		sess.LaunchedRuns = launchedRuns(messages)
-		sess.StartCwd = firstOwnCwd(entries, b.indices)
+		sess.StartCwd = firstOwnCwd(branchEntries)
 		if err := accumulateMessageTokenUsageContext(
 			ctx, &sess, messages,
 		); err != nil {
@@ -3164,10 +3147,11 @@ func extractMessagesContext(
 			continue
 		}
 
-		// Tier 1: skip system-injected user entries and the copied
-		// ancestry a marked fork hides.
-		if e.entryType == "user" && isHiddenClaudeMeta(e.line) {
-			continue
+		// Tier 1: skip system-injected user entries.
+		if e.entryType == "user" {
+			if isHiddenClaudeMeta(e.line) {
+				continue
+			}
 		}
 
 		content := gjson.Get(e.line, "message.content")

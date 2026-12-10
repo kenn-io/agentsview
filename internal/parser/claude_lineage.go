@@ -143,16 +143,6 @@ type claudeLineagePlan struct {
 	marked bool
 }
 
-// keeps reports whether uuid is a copied row the plan retains as hidden
-// ancestry. It is safe on a nil plan.
-func (p *claudeLineagePlan) keeps(uuid string) bool {
-	if p == nil || uuid == "" {
-		return false
-	}
-	_, ok := p.keep[uuid]
-	return ok
-}
-
 func claudeSniffHead(
 	ctx context.Context, path string,
 ) (claudeHeadSniff, error) {
@@ -667,7 +657,6 @@ func claudeResolveMarkedForkLineage(
 	defer releaseLineReader(lr)
 	var parent, parentRowID string
 	var uuidLines, markedThrough int
-scan:
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -682,7 +671,7 @@ scan:
 		uuidLines++
 		marker := gjson.GetBytes(line, "forkedFrom.sessionId").Str
 		if marker == "" {
-			break scan
+			break
 		}
 		markedThrough, parent = uuidLines, strings.Clone(marker)
 		parentRowID = gjson.GetBytes(line, "sessionId").Str
