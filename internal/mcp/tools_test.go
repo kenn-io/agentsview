@@ -2902,8 +2902,6 @@ func TestSearchSessionsByT3Thread(t *testing.T) {
 		native = "ed025b1d-aaaa-4bbb-8ccc-ddddeeeeffff"
 	)
 	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
 	t.Setenv("T3CODE_HOME", home)
 	t3test.Write(t, home,
 		t3test.Row{ThreadID: thread, Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: native})

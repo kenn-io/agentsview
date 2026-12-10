@@ -50,18 +50,11 @@ func threadID(input string) string {
 // database, missing table, or unknown thread returns "" with no error; every
 // other read error is returned.
 func NativeSession(ctx context.Context, statePath, input string) (string, error) {
-	if statePath == "" {
-		return "", nil
-	}
 	if _, err := os.Stat(statePath); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return "", nil
 		}
 		return "", err
-	}
-	thread := threadID(input)
-	if thread == "" {
-		return "", nil
 	}
 	db, err := parser.OpenSQLiteReadOnly(statePath, busyTimeoutMS)
 	if err != nil {
@@ -88,7 +81,7 @@ func NativeSession(ctx context.Context, statePath, input string) (string, error)
 		FROM orchestration_v2_projection_provider_threads
 		WHERE thread_id = ?
 		ORDER BY last_run_ordinal DESC
-		LIMIT 1`, thread).Scan(&native)
+		LIMIT 1`, threadID(input)).Scan(&native)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}

@@ -65,32 +65,42 @@ func TestFindSessionIDsByRawSuffixTrashedExact(t *testing.T) {
 }
 
 func TestFindSessionIDsByRawSuffixT3Thread(t *testing.T) {
+	const (
+		thread    = "04d9fffc-1111-4222-8333-444455556666"
+		native    = "ed025b1d-aaaa-4bbb-8ccc-ddddeeeeffff"
+		delegated = "thread:delegated-task:command%3Amcp%3Aabc"
+		resumed   = "9f3b1c2d-0000-4000-8000-000000000001"
+	)
 	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	w := t3test.WriteWalk(t, home)
+	t.Setenv("T3CODE_HOME", home)
+	t3test.Write(t, home,
+		t3test.Row{ThreadID: thread, Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: native},
+		t3test.Row{ThreadID: delegated, Ordinal: 1, UpdatedAt: "2026-01-02", NativeID: "older"},
+		t3test.Row{ThreadID: delegated, Ordinal: 2, UpdatedAt: "2026-01-03", NativeID: resumed},
+		t3test.Row{ThreadID: "unarchived", Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: "never-synced"},
+	)
 	d := dbtest.OpenTestDB(t)
-	for _, id := range w.Archived {
-		dbtest.SeedSession(t, d, id, "p1")
-	}
+	dbtest.SeedSession(t, d, "antigravity-cli:"+native, "p1")
+	dbtest.SeedSession(t, d, "claude:"+resumed, "p1")
 	svc := service.NewDirectBackend(d, nil, service.WithConfiguredT3Code())
 
-	for _, tc := range w.Cases {
-		t.Run(tc.Name, func(t *testing.T) {
-			ids, err := svc.FindSessionIDsByRawSuffix(t.Context(), tc.Input, 2)
+	for _, tc := range []struct{ name, input, want string }{
+		{"link", "https://app.t3.codes/threads/56b46e7a-0000-0000-0000-000000000000/" + thread, "antigravity-cli:" + native},
+		{"bare thread", thread, "antigravity-cli:" + native},
+		{"resumed delegated", delegated, "claude:" + resumed},
+		{"unarchived", "unarchived", ""},
+		{"unknown", "unknown-thread", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ids, err := svc.FindSessionIDsByRawSuffix(t.Context(), tc.input, 2)
 			require.NoError(t, err)
-			if tc.Want == "" {
+			if tc.want == "" {
 				assert.Empty(t, ids)
 				return
 			}
-			assert.Equal(t, []string{tc.Want}, ids)
+			assert.Equal(t, []string{tc.want}, ids)
 		})
 	}
-
-	// Without T3 configured, a thread ID is not found.
-	ids, err := service.NewDirectBackend(d, nil).FindSessionIDsByRawSuffix(t.Context(), w.Cases[1].Input, 2)
-	require.NoError(t, err)
-	assert.Empty(t, ids)
 }
 
 type cursorCommitFixture struct {

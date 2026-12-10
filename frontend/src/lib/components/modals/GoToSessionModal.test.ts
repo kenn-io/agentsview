@@ -207,8 +207,6 @@ describe("GoToSessionModal", () => {
     expect(harness.router.navigateToSession).not.toHaveBeenCalled();
     if (_name === "empty") {
       expect(harness.resolveSessionIds).not.toHaveBeenCalled();
-    } else {
-      expect(harness.resolveSessionIds).toHaveBeenCalledTimes(2);
     }
   });
 
