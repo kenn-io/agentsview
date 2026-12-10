@@ -1,6 +1,6 @@
 import { test, expect, Page, Locator } from '@playwright/test';
 import { join } from 'path';
-import { readFileSync } from 'fs';
+import { existsSync, readFileSync } from 'fs';
 
 const DIR = process.env.SCREENSHOT_DIR;
 const manifestPath = process.env.SCREENSHOT_MANIFEST;
@@ -2145,15 +2145,23 @@ test.describe('Focused transcript mode', () => {
 test.describe('Machine labels', () => {
   test('machine labels on session items', async ({ page }) => {
     expect(PG_BASE_URL, 'PG_BASE_URL is required').not.toBe('');
-    // PostgreSQL is filled while the other captures run; wait until it serves.
+    // PostgreSQL is filled while the other captures run; wait until it
+    // serves, and stop at once if its setup failed.
     test.setTimeout(15 * 60_000);
-    await expect.poll(
-      () => page.request.get(`${PG_BASE_URL}/api/v1/stats`).then(
+    const failed = process.env.PG_SETUP_FAILED || '';
+    const deadline = Date.now() + 14 * 60_000;
+    for (;;) {
+      if (failed && existsSync(failed)) {
+        throw new Error('PostgreSQL setup failed; see the capture log');
+      }
+      const ready = await page.request.get(`${PG_BASE_URL}/api/v1/stats`).then(
         (response) => response.ok(),
         () => false,
-      ),
-      { timeout: 14 * 60_000, intervals: [1_000] },
-    ).toBe(true);
+      );
+      if (ready) break;
+      if (Date.now() > deadline) throw new Error('PostgreSQL did not start');
+      await page.waitForTimeout(1_000);
+    }
 
     await page.setViewportSize(FULL);
     await page.goto(PG_BASE_URL);

@@ -95,7 +95,11 @@ TOML
 # reads its own copy of the finished archive, so it neither routes through the
 # capture server nor competes with it for the archive.
 cp -a /state/sqlite /state/pg-source
+PG_FAILED=/work/pg-setup-failed
 (
+  # The machine-labels capture stops waiting as soon as this marker exists:
+  # setup failed, or the PostgreSQL server stopped.
+  trap 'touch "$PG_FAILED"' EXIT
   t=$(date +%s%N)
   PG_VER=$(pg_lsclusters -h | awk 'NR == 1 {print $1}')
   [[ -n "$PG_VER" ]] || { echo 'No PostgreSQL cluster found' >&2; exit 1; }
@@ -114,7 +118,7 @@ WHERE id IN (
   LIMIT GREATEST(1, (SELECT COUNT(*) / 3 FROM sessions))
 );
 SQL
-  AGENTSVIEW_DATA_DIR=/state/pg exec "$APP" pg serve --port "$PG_PORT" --no-browser
+  AGENTSVIEW_DATA_DIR=/state/pg "$APP" pg serve --port "$PG_PORT" --no-browser
 ) &
 PG_SERVER_PID=$!
 
@@ -135,7 +139,8 @@ mkdir -p /work/home
 chown -R "$CAPTURE_UID:$CAPTURE_GID" /work
 t=$(date +%s%N)
 status=0
-PG_BASE_URL="http://127.0.0.1:$PG_PORT" PLAYWRIGHT_JSON_OUTPUT_NAME=/result/playwright.json \
+PG_BASE_URL="http://127.0.0.1:$PG_PORT" PG_SETUP_FAILED="$PG_FAILED" \
+  PLAYWRIGHT_JSON_OUTPUT_NAME=/result/playwright.json \
   setpriv --reuid="$CAPTURE_UID" --regid="$CAPTURE_GID" --clear-groups \
     env HOME=/work/home node /opt/playwright/node_modules/@playwright/test/cli.js test \
     --reporter=list,json || status=$?

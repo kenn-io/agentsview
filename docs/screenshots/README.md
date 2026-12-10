@@ -120,7 +120,9 @@ a failure in one stops the other. Each run:
    empty.
 1. Checks the required sessions and content, then applies the corpus's reviewed
    stars and insight examples. PostgreSQL shows two example machines, with a
-   stable timestamp-and-session-ID split.
+   stable timestamp-and-session-ID split. It is filled from a copy of the
+   archive while the other cases are captured, and the one case that reads it
+   waits until its server answers.
 1. Captures all cases with the recorded clock and timezone. Chromium, locale,
    fonts, scale, and architecture come from pinned inputs. Progress fixtures
    do not depend on poll counts or host time.
