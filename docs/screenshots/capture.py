@@ -13,6 +13,7 @@ import sys
 
 from corpus import canonical, digest, verify
 from container import run as run_container
+import timing
 
 
 ROOT = Path(__file__).resolve().parent
@@ -49,6 +50,18 @@ def verify_application(directory):
     return build
 
 
+def import_spans(output, spans, parent):
+    """Add the container's step spans and one span per Playwright test."""
+    steps = output / "spans.tsv"
+    if steps.exists():
+        for line in steps.read_text(encoding="utf-8").splitlines():
+            kind, path, start, end, attributes = line.split("\t", 4)
+            timing.record(spans, f"{parent}/{path}", int(start), int(end), json.loads(attributes))
+    report = output / "playwright.json"
+    if report.exists():
+        timing.playwright_spans(spans, f"{parent}/playwright", report)
+
+
 def run(args):
     manifest_path = args.corpus.resolve()
     manifest = verify(manifest_path)
@@ -69,8 +82,11 @@ def run(args):
     assets = output / "assets"
     (assets / "screenshots").mkdir(parents=True)
     cidfile = output / "container.id"
+    # /state holds the disposable archive and PostgreSQL inputs. Keeping it in
+    # memory avoids a disk flush per synced session; nothing reads it afterwards.
     command = ["docker", "run", "--rm", "--network=none", "--platform=linux/amd64",
-               "--hostname=docs-capture", "--shm-size=1g"]
+               "--hostname=docs-capture", "--shm-size=1g",
+               "--mount", "type=tmpfs,destination=/state"]
     for source, target, readonly in [
         (corpus_copy, "/corpus", True), (application, "/application", True),
         (ROOT, "/capture", True), (assets / "screenshots", "/output", False),
@@ -91,7 +107,13 @@ def run(args):
     for name, value in environment.items():
         command += ["-e", f"{name}={value}"]
     command += ["--entrypoint", "/bin/bash", args.image, "/capture/entrypoint.sh"]
-    run_container(command, cidfile, output / "capture.log")
+    label = getattr(args, "label", "")
+    try:
+        run_container(command, cidfile, output / "capture.log", label)
+    finally:
+        spans = getattr(args, "spans", None)
+        if spans:
+            import_spans(output, spans, f"{label}/capture" if label else "capture")
     expected = (ROOT / "expected-assets.txt").read_text().splitlines()
     hashes = image_hashes(assets, expected)
     receipt = {

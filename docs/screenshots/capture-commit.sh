@@ -34,14 +34,26 @@ cleanup() {
     cp "$log" "$output/logs/${name//\//-}"
   done
   [[ -f "$work/job/receipt.json" ]] && cp "$work/job/receipt.json" "$output/logs/capture-job.json"
+  if [[ -f "$work/job/trace.json" ]]; then
+    cp "$work/job/trace.json" "$output/logs/trace.json"
+  elif [[ -f "$work/spans.tsv" ]]; then
+    python3 "$script_dir/timing.py" "$work/spans.tsv" "$output/logs/trace.json" || true
+  fi
   # The Go module cache is read-only; make it removable first.
   chmod -R u+w "$work" 2>/dev/null || true
   rm -rf "$work"
   exit "$status"
 }
 trap cleanup EXIT
+export DOCS_CAPTURE_SPANS="$work/spans.tsv"
+# Append one span to the job's trace; job.py adds the rest.
+span() {
+  printf 'span\t%s\t%s\t%s\t{}\n' "$1" "$2" "$(date +%s%N)" >> "$DOCS_CAPTURE_SPANS"
+  echo "<== $1 in $(( ($(date +%s%N) - $2) / 1000000 ))ms" >&2
+}
 
 echo "==> Building the capture images" >&2
+t=$(date +%s%N)
 docker build --quiet --platform linux/amd64 --target builder \
   --iidfile "$work/builder.id" "$script_dir" >/dev/null
 docker build --quiet --platform linux/amd64 --target runtime \
@@ -49,8 +61,10 @@ docker build --quiet --platform linux/amd64 --target runtime \
 
 git -C "$repo_root" fetch --quiet --depth=1 "$repository" refs/heads/docs-assets
 static_assets_revision="$(git -C "$repo_root" rev-parse FETCH_HEAD)"
+span "build images" "$t"
 
 echo "==> Preparing dependencies for $revision" >&2
+t=$(date +%s%N)
 prepared_sha256="$(python3 "$script_dir/prepare.py" prepare \
   --source "$repo_root" \
   --revision "$revision" \
@@ -60,6 +74,7 @@ prepared_sha256="$(python3 "$script_dir/prepare.py" prepare \
   --builder-image "$(cat "$work/builder.id")" \
   --runtime-image "$(cat "$work/runtime.id")" \
   --output "$work/prepared")"
+span "prepare dependencies" "$t"
 
 CORPUS_MANIFEST="$corpus" \
 CORPUS_SHA256="$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$corpus")" \

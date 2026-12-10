@@ -17,9 +17,40 @@ const CAPTURE_STYLE = `
 `;
 const PG_BASE_URL = process.env.PG_BASE_URL || '';
 
+// API requests each page has in flight. Event streams stay open and are not counted.
+const inFlight = new WeakMap<Page, Set<object>>();
+
 test.beforeEach(async ({ page }) => {
   await page.clock.setFixedTime(CAPTURE_NOW);
+  const requests = new Set<object>();
+  inFlight.set(page, requests);
+  page.on('request', (request) => {
+    if (!new URL(request.url()).pathname.startsWith('/api/')) return;
+    if (request.resourceType() === 'eventsource') return;
+    if ((request.headers().accept || '').includes('text/event-stream')) return;
+    requests.add(request);
+  });
+  const done = (request: object) => requests.delete(request);
+  page.on('requestfinished', done);
+  page.on('requestfailed', done);
 });
+
+// Wait until the page has had no API request in flight for a short quiet
+// period, then for fonts and two rendered frames, so charts drawn from the
+// last response are on screen. Replaces fixed sleeps after navigation.
+async function settle(page: Page) {
+  const requests = inFlight.get(page)!;
+  let quietSince = Date.now();
+  for (;;) {
+    if (requests.size > 0) quietSince = Date.now();
+    else if (Date.now() - quietSince >= 200) break;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
+}
 
 async function snap(page: Page, name: string) {
   await page.evaluate(() => document.fonts.ready);
@@ -100,15 +131,15 @@ async function waitForApp(page: Page) {
   await page.waitForSelector('.session-item', {
     timeout: 15_000,
   });
-  // Let analytics charts render
-  await page.waitForTimeout(3000);
+  await settle(page);
 }
 
 async function setDateRange1Y(page: Page) {
   const btn = page.locator('.preset-btn', { hasText: '1y' });
   if (await btn.count() > 0) {
     await btn.click();
-    await page.waitForTimeout(3000);
+    await expect(page.locator('.analytics-content')).toHaveAttribute('aria-busy', 'false');
+    await settle(page);
   }
 }
 
@@ -159,7 +190,8 @@ test.describe('Dashboard', () => {
       .getByRole('button', { name: '90d', exact: true }).click();
     await page.keyboard.press('Escape');
     await expect(rangePicker).toHaveText('Last 90 days');
-    await page.waitForTimeout(3000);
+    await expect(page.locator('.analytics-content')).toHaveAttribute('aria-busy', 'false');
+    await settle(page);
   });
 
   test('full dashboard', async ({ page }) => {
@@ -489,7 +521,7 @@ test.describe('Activity dashboard', () => {
     await expect(
       page.locator('.activity-page .timeline-svg')
     ).toBeVisible({ timeout: 15_000 });
-    await page.waitForTimeout(2000);
+    await settle(page);
   }
 
   test.beforeEach(async ({ page }) => {
@@ -914,7 +946,8 @@ test.describe('Session browser', () => {
     await snap(page, 'session-label-filters');
   });
 
-  test('starred session', async ({ page }) => {
+  // Starring writes to the server, so it runs after every parallel capture.
+  test('starred session', { tag: '@serial' }, async ({ page }) => {
     // Star the first session using 's' key
     await selectFirstSession(page);
     await page.keyboard.press('s');
@@ -2478,8 +2511,8 @@ test.describe('Usage dashboard', () => {
     await expect(
       page.locator('.usage-page .summary-cards .card').first()
     ).toBeVisible({ timeout: 10_000 });
-    // Give SVG charts time to render
-    await page.waitForTimeout(2000);
+    await expect(page.locator('.usage-content')).toHaveAttribute('aria-busy', 'false');
+    await settle(page);
   }
 
   test.beforeEach(async ({ page }) => {

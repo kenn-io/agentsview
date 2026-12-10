@@ -69,6 +69,46 @@ class ContainerTest(unittest.TestCase):
             self.assertEqual(stderr, b"2 failed\n")
             self.assertEqual((root / "job.log").read_bytes(), b"2 failed\n")
 
+    def test_failed_run_stops_the_other_runs_container(self):
+        # Runs a real job.run_together with a fake docker: run 1 fails at once,
+        # run 2's container would wait forever unless it is stopped.
+        script = textwrap.dedent("""
+            import os, subprocess, sys, time
+            from pathlib import Path
+            sys.path.insert(0, sys.argv[1])
+            from job import run_together
+            from container import run
+            root = Path(sys.argv[2])
+            def task(number):
+                directory = root / str(number)
+                directory.mkdir()
+                run(["docker", "run", str(number)], directory / "container.id",
+                    directory / "job.log", f"run {number}")
+            start = time.monotonic()
+            try:
+                run_together(task, (1, 2))
+            except subprocess.CalledProcessError as error:
+                print(error.cmd[-1], round(time.monotonic() - start))
+        """)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            docker = bin_dir / "docker"
+            docker.write_text(textwrap.dedent("""\
+                #!/bin/sh
+                [ "$1" = rm ] && exit 0
+                [ "$5" = 1 ] && { echo "run 1 failed"; exit 4; }
+                echo "run 2 waiting"
+                exec sleep 60
+            """))
+            docker.chmod(0o755)
+            env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"}
+            result = subprocess.run([sys.executable, "-c", script, str(HERE), str(root)],
+                                    capture_output=True, text=True, env=env, timeout=30)
+        self.assertEqual(result.stdout.split(), ["1", "0"])
+        self.assertIn("[run 1] run 1 failed\n", result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
