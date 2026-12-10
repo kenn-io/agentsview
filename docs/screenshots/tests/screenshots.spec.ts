@@ -2093,6 +2093,7 @@ test.describe('Follow latest', () => {
     // whole 1440px header bar drowns it visually. Crop to a tight
     // ~240×56 box centered on the button so the active state and
     // its immediate neighbors (sort/layout) are both visible.
+    await settle(page);
     const box = await toggle.boundingBox();
     if (!box) {
       throw new Error('follow-latest toggle has no bounding box');
