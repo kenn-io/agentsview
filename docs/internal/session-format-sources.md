@@ -160,9 +160,9 @@ parsers, and the providers that share them, mark a message `harness_message`
 when its first line opens a Codex stop-hook reply (`<hook_prompt
 hook_run_id="stop:`), a T3 Code sender note (`[T3 Code: ... not the user.]`), a
 T3 delegated-task report (`Delegated task node:delegated-task:`), or a T3 Code
-pull-request watch notice. Only the first line counts, after a leading space,
-BOM, or `Context handoff` prefix, so a quoted marker later in a prompt stays
-typed. Only the Activity chart skips marked messages; transcripts, search, and
+pull-request watch notice. Only the opening line counts, read unchanged: a
+leading space, BOM, or `Context handoff` prefix keeps a message typed, as does a
+quoted marker later in a prompt. Only the Activity chart skips marked messages; transcripts, search, and
 session counts keep them. Commands and skills an agent sends through T3 Code
 carry no header and count as typed.
 
