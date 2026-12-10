@@ -600,66 +600,27 @@ func saveLaunchedRuns(
 	return applySessionExternalParentsFor(ctx, exec, queryRow, saved)
 }
 
-// T3ProcessedChildren returns the delegated sessions the T3 job has already
-// evaluated, so a link the user later clears stays cleared.
-func (db *DB) T3ProcessedChildren(ctx context.Context) (map[string]struct{}, error) {
-	rows, err := db.getReader().QueryContext(ctx, `SELECT session_id FROM t3_delegation_children`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := make(map[string]struct{})
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		out[id] = struct{}{}
-	}
-	return out, rows.Err()
-}
-
-// SaveT3DelegatedRuns links each archived run to parentID in one writer
-// transaction and records every archived run it evaluated, so the T3 job
-// never evaluates it again. A run not archived yet stays unrecorded and links
-// when it arrives. Links already stored are kept. It reports whether any
-// session's parent moved.
-func (db *DB) SaveT3DelegatedRuns(ctx context.Context, parentID string, runs []string) (bool, error) {
+// SaveLaunchedRuns links each run to parentID in one writer transaction,
+// keeping links the runs already have. skip, called under the writer lock,
+// names runs to leave alone. It reports whether any session's parent moved.
+func (db *DB) SaveLaunchedRuns(ctx context.Context, parentID string, runs []string, skip func(id string) bool) (bool, error) {
 	var moved int
 	err := db.WithSessionParentWriter(ctx, func(*SessionParentWriter) error {
 		tx, err := db.getWriter().BeginTx(ctx, nil)
 		if err != nil {
-			return fmt.Errorf("beginning T3 delegated run links: %w", err)
+			return fmt.Errorf("beginning launched run links: %w", err)
 		}
 		defer func() { _ = tx.Rollback() }()
 		queryRow := func(ctx context.Context, query string, args ...any) rowScanner {
 			return tx.QueryRowContext(ctx, query, args...)
 		}
-		var saved []string
+		var keep []string
 		for _, run := range runs {
-			var archived, done bool
-			if err := tx.QueryRowContext(ctx, `SELECT
-				EXISTS (SELECT 1 FROM sessions WHERE id = ?),
-				EXISTS (SELECT 1 FROM t3_delegation_children WHERE session_id = ?)`,
-				run, run).Scan(&archived, &done); err != nil {
-				return fmt.Errorf("checking T3 delegated run: %w", err)
-			}
-			if !archived || done {
-				continue
-			}
-			stored, err := storeExternalParent(ctx, tx.ExecContext, queryRow, run, parentID, false)
-			if err != nil && !errors.Is(err, ErrSessionExternalParentInvalid) {
-				return err
-			}
-			if stored {
-				saved = append(saved, run)
-			}
-			if _, err := tx.ExecContext(ctx,
-				`INSERT OR IGNORE INTO t3_delegation_children (session_id) VALUES (?)`, run); err != nil {
-				return fmt.Errorf("recording T3 delegated run: %w", err)
+			if skip == nil || !skip(run) {
+				keep = append(keep, run)
 			}
 		}
-		if moved, err = applySessionExternalParentsFor(ctx, tx.ExecContext, queryRow, saved); err != nil {
+		if moved, err = saveLaunchedRuns(ctx, tx.ExecContext, queryRow, parentID, keep); err != nil {
 			return err
 		}
 		return tx.Commit()

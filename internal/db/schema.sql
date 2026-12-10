@@ -857,12 +857,6 @@ CREATE TABLE IF NOT EXISTS session_external_parents (
 CREATE INDEX IF NOT EXISTS idx_session_external_parents_parent
     ON session_external_parents(parent_session_id);
 
--- Delegated sessions the T3 job has evaluated. A link the user clears stays
--- cleared because the job skips every session listed here.
-CREATE TABLE IF NOT EXISTS t3_delegation_children (
-    session_id TEXT PRIMARY KEY
-);
-
 -- Excluded sessions: tracks session IDs that were permanently
 -- deleted by the user so the sync engine does not re-import them.
 CREATE TABLE IF NOT EXISTS excluded_sessions (

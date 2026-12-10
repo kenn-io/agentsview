@@ -21,22 +21,19 @@ JOIN orchestration_v2_projection_runs r ON r.run_id = s.run_id
 JOIN orchestration_v2_projection_provider_threads pt ON pt.provider_thread_id = r.provider_thread_id
 JOIN orchestration_v2_projection_provider_threads ct ON ct.thread_id = s.child_thread_id
 WHERE s.origin = 'app_owned' AND s.child_thread_id IS NOT NULL
-  AND json_valid(pt.payload_json) AND json_valid(ct.payload_json)`
+  AND json_valid(pt.payload_json) AND json_valid(ct.payload_json)
+ORDER BY s.started_at, s.subagent_id`
 
 // ReadT3Delegations returns the session pairs T3 Code's delegate tool
 // recorded, from the parent session that ran the delegating turn to each
-// session of the delegated thread. A missing, empty, or older state database
+// session of the delegated thread. A child delegated more than once belongs
+// to the earliest delegating run. A missing, empty, or older state database
 // yields none.
 func ReadT3Delegations(ctx context.Context, path string) ([]T3Delegation, error) {
-	info, err := os.Stat(path)
-	if errors.Is(err, os.ErrNotExist) {
+	if info, err := os.Stat(path); errors.Is(err, os.ErrNotExist) || (err == nil && info.Size() == 0) {
 		return nil, nil
-	}
-	if err != nil {
+	} else if err != nil {
 		return nil, err
-	}
-	if !info.Mode().IsRegular() || info.Size() == 0 {
-		return nil, nil
 	}
 	store, err := openSQLiteReadOnly(path, sqliteReadOptions{busyTimeoutMS: 50})
 	if err != nil {
@@ -55,7 +52,7 @@ func ReadT3Delegations(ctx context.Context, path string) ([]T3Delegation, error)
 		return nil, err
 	}
 	defer rows.Close()
-	seen := make(map[T3Delegation]bool)
+	seen := make(map[string]bool)
 	var out []T3Delegation
 	for rows.Next() {
 		var parentDriver, parentID, childDriver, childID sql.NullString
@@ -67,12 +64,11 @@ func ReadT3Delegations(ctx context.Context, path string) ([]T3Delegation, error)
 			continue
 		}
 		child, ok := T3SessionID(childDriver.String, childID.String)
-		pair := T3Delegation{Parent: parent, Child: child}
-		if !ok || parent == child || seen[pair] {
+		if !ok || parent == child || seen[child] {
 			continue
 		}
-		seen[pair] = true
-		out = append(out, pair)
+		seen[child] = true
+		out = append(out, T3Delegation{Parent: parent, Child: child})
 	}
 	return out, rows.Err()
 }

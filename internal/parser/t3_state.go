@@ -13,8 +13,6 @@ func T3SessionID(driver, nativeID string) (string, bool) {
 		agent = AgentCodex
 	case "antigravity":
 		agent = AgentAntigravityCLI
-	case "opencode":
-		agent = AgentOpenCode
 	default:
 		return "", false
 	}
@@ -22,11 +20,7 @@ func T3SessionID(driver, nativeID string) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	if agent == AgentOpenCode {
-		if !IsValidSessionID(nativeID) {
-			return "", false
-		}
-	} else if !launchedValidID.MatchString(nativeID) {
+	if !launchedValidID.MatchString(nativeID) {
 		return "", false
 	}
 	if agent == AgentCodex {

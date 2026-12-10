@@ -2,6 +2,7 @@ package parser
 
 import (
 	"database/sql"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -32,10 +33,10 @@ func newT3Fixture(t *testing.T) (string, *t3Fixture) {
 	store, err := sql.Open("sqlite3", path)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
-	_, err = store.Exec(`
+	_, err = store.ExecContext(t.Context(), `
 		CREATE TABLE orchestration_v2_projection_subagents (
 			subagent_id TEXT PRIMARY KEY, thread_id TEXT, run_id TEXT,
-			child_thread_id TEXT, origin TEXT NOT NULL);
+			child_thread_id TEXT, origin TEXT NOT NULL, started_at TEXT);
 		CREATE TABLE orchestration_v2_projection_runs (
 			run_id TEXT PRIMARY KEY, provider_thread_id TEXT);
 		CREATE TABLE orchestration_v2_projection_provider_threads (
@@ -50,7 +51,7 @@ func (f *t3Fixture) providerThread(id, thread, driver, nativeID string) {
 	if nativeID != "" {
 		payload = `{"nativeThreadRef":{"driver":"` + driver + `","nativeId":"` + nativeID + `"}}`
 	}
-	_, err := f.db.Exec(`INSERT INTO orchestration_v2_projection_provider_threads VALUES (?, ?, ?)`, id, thread, payload)
+	_, err := f.db.ExecContext(f.t.Context(), `INSERT INTO orchestration_v2_projection_provider_threads VALUES (?, ?, ?)`, id, thread, payload)
 	require.NoError(f.t, err)
 }
 
@@ -60,14 +61,14 @@ func (f *t3Fixture) delegate(id, origin, child string) {
 	if child != "" {
 		childThread = child
 	}
-	_, err := f.db.Exec(`INSERT INTO orchestration_v2_projection_subagents VALUES (?, 'parent', 'run1', ?, ?)`,
-		id, childThread, origin)
+	_, err := f.db.ExecContext(f.t.Context(), `INSERT INTO orchestration_v2_projection_subagents VALUES (?, 'parent', 'run1', ?, ?, ?)`,
+		id, childThread, origin, "2026-01-01T00:00:00Z")
 	require.NoError(f.t, err)
 }
 
 func TestReadT3Delegations(t *testing.T) {
 	path, f := newT3Fixture(t)
-	_, err := f.db.Exec(`INSERT INTO orchestration_v2_projection_runs VALUES ('run1', 'pt-parent')`)
+	_, err := f.db.ExecContext(f.t.Context(), `INSERT INTO orchestration_v2_projection_runs VALUES ('run1', 'pt-parent')`)
 	require.NoError(t, err)
 	f.providerThread("pt-parent", "parent", "claudeAgent", t3Orchestrator)
 	f.providerThread("pt-codex", "child-codex", "codex", strings.ToUpper(t3CodexChild))
@@ -96,15 +97,51 @@ func TestReadT3Delegations(t *testing.T) {
 	}, got)
 }
 
+// TestReadT3DelegationsEarliestParent: a child delegated by two runs belongs
+// to the earlier one, whatever order the rows were inserted in.
+func TestReadT3DelegationsEarliestParent(t *testing.T) {
+	const (
+		a = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+		b = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+		x = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+		y = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+	)
+	path, f := newT3Fixture(t)
+	_, err := f.db.ExecContext(f.t.Context(), `INSERT INTO orchestration_v2_projection_runs VALUES ('ra', 'pt-a'), ('rb', 'pt-b')`)
+	require.NoError(t, err)
+	f.providerThread("pt-a", "ta", "claudeAgent", a)
+	f.providerThread("pt-b", "tb", "claudeAgent", b)
+	f.providerThread("pt-x", "tx", "claudeAgent", x)
+	f.providerThread("pt-y", "ty", "claudeAgent", y)
+	for _, r := range [][4]string{
+		{"s3", "ra", "tx", "2026-01-03T00:00:00Z"}, // A -> X, latest
+		{"s2", "rb", "tx", "2026-01-02T00:00:00Z"}, // B -> X
+		{"s1", "ra", "ty", "2026-01-01T00:00:00Z"}, // A -> Y
+	} {
+		_, err := f.db.ExecContext(f.t.Context(), `INSERT INTO orchestration_v2_projection_subagents VALUES (?, 'p', ?, ?, 'app_owned', ?)`,
+			r[0], r[1], r[2], r[3])
+		require.NoError(t, err)
+	}
+	got, err := ReadT3Delegations(t.Context(), path)
+	require.NoError(t, err)
+	assert.Equal(t, []T3Delegation{{Parent: a, Child: y}, {Parent: b, Child: x}}, got)
+}
+
 func TestReadT3DelegationsAbsent(t *testing.T) {
 	dir := t.TempDir()
 	got, err := ReadT3Delegations(t.Context(), filepath.Join(dir, "none.sqlite"))
 	require.NoError(t, err)
 	assert.Nil(t, got)
 
+	empty := filepath.Join(dir, "empty.sqlite")
+	require.NoError(t, os.WriteFile(empty, nil, 0o600))
+	got, err = ReadT3Delegations(t.Context(), empty)
+	require.NoError(t, err)
+	assert.Nil(t, got)
+
 	store, err := sql.Open("sqlite3", filepath.Join(dir, "old.sqlite"))
 	require.NoError(t, err)
-	_, err = store.Exec(`CREATE TABLE unrelated (id TEXT)`)
+	_, err = store.ExecContext(t.Context(), `CREATE TABLE unrelated (id TEXT)`)
 	require.NoError(t, err)
 	require.NoError(t, store.Close())
 	got, err = ReadT3Delegations(t.Context(), filepath.Join(dir, "old.sqlite"))
@@ -122,8 +159,7 @@ func TestT3SessionID(t *testing.T) {
 		{"claude", "claudeAgent", lower, lower, true},
 		{"codex lowercases", "codex", upper, "codex:" + lower, true},
 		{"antigravity", "antigravity", lower, "antigravity-cli:" + lower, true},
-		{"opencode", "opencode", "ses_2a1B9xyz", "opencode:ses_2a1B9xyz", true},
-		{"opencode rejects path characters", "opencode", "ses_/../x", "", false},
+		{"opencode is not a T3 driver here", "opencode", "ses_2a1B9xyz", "", false},
 		{"unknown driver", "other", lower, "", false},
 		{"not a uuid", "codex", "thread-1", "", false},
 		{"suffix after uuid", "claudeAgent", lower + "x", "", false},
