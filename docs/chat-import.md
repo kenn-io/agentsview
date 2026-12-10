@@ -295,11 +295,9 @@ What Sync fetches:
   then reports the project by name.
 - Project Sync reads conversations. Project files and instructions stay in
   ChatGPT. Coverage for Business workspaces is unverified.
-- Only chats whose list `update_time` differs from the last Sync, or whose
-  stored copy changed since then. A chat whose list and conversation timestamps
-  differ by more than 5 seconds is fetched again on the next Sync. The first
-  Sync fetches every listed chat, including chats already stored from a ZIP
-  import.
+- Chats whose list `update_time` differs from the last Sync, or whose stored
+  copy changed since then. The first Sync fetches every listed chat, including
+  chats already stored from a ZIP import.
 - One chat about every 3 seconds. A 2,000-chat first Sync takes about 100
   minutes.
 - Any chat with nothing to import yet is skipped until its `update_time`
@@ -318,8 +316,10 @@ How Sync updates stored chats:
   earlier; ZIP re-imports do not.
 - ChatGPT does not signal when a reply is still being written. A chat synced
   mid-reply keeps that partial reply until its `update_time` changes. Sync
-  accepts a difference of up to 5 seconds between the list and conversation
-  timestamps, which differ slightly for the same chat.
+  normally fetches a conversation again if its list and detail timestamps
+  differ by more than 5 seconds. Sync can record the list version after
+  saving a detail that is newer than the list entry and was last updated at
+  least 24 hours before Sync started.
 
 Images appear as `[image unavailable]`. Sync keeps an uploaded image from a ZIP
 import when the user turn's position, role, timestamp, and surrounding text
