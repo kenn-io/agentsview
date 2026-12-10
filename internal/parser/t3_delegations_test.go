@@ -187,6 +187,29 @@ func TestReadT3DelegationsAbsentEarliestParent(t *testing.T) {
 	}
 }
 
+func TestReadT3DelegationsMissingEarliestRun(t *testing.T) {
+	const (
+		b = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+		x = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+	)
+	path, f := newT3Fixture(t)
+	_, err := f.db.ExecContext(t.Context(), `INSERT INTO orchestration_v2_projection_runs VALUES ('rb', 'pt-b')`)
+	require.NoError(t, err)
+	f.providerThread("pt-b", "tb", "claudeAgent", b)
+	f.providerThread("pt-x", "tx", "claudeAgent", x)
+	for _, r := range [][3]string{
+		{"s1", "ra-missing", "2026-01-01T00:00:00Z"},
+		{"s2", "rb", "2026-01-02T00:00:00Z"},
+	} {
+		_, err := f.db.ExecContext(t.Context(), `INSERT INTO orchestration_v2_projection_subagents VALUES (?, 'p', ?, 'tx', 'app_owned', ?)`,
+			r[0], r[1], r[2])
+		require.NoError(t, err)
+	}
+	got, err := ReadT3Delegations(t.Context(), path)
+	require.NoError(t, err)
+	assert.Empty(t, got)
+}
+
 func TestReadT3DelegationsAbsent(t *testing.T) {
 	dir := t.TempDir()
 	got, err := ReadT3Delegations(t.Context(), filepath.Join(dir, "none.sqlite"))
