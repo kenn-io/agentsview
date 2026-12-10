@@ -221,12 +221,13 @@ func TestPGActivityReportInputClock(t *testing.T) {
 // TestPGActivityReportInputRangeSwitchAfterPush pins that the inputs memo
 // keeps three ranges at once, so a push reads only the new session's delta for
 // each. A first run at the production cap measures the three ranges' peak
-// bytes. A second run scales the cap down in the same proportion as a 180 MiB
-// peak sits to 256 MiB, so a production cap that shrinks below what the old
-// 210 MiB fixture needed evicts a range here.
+// bytes with prices dropped, the least the memo can hold after shrinking.
+// A second run scales the cap down in the same proportion as a 210 MiB
+// peak sits to 256 MiB, so a production cap below what the old
+// 210 MiB fixture needed (200 MiB, say) evicts a range here.
 func TestPGActivityReportInputRangeSwitchAfterPush(t *testing.T) {
 	t.Parallel()
-	const anchor = 180 << 20
+	const anchor = 210 << 20
 	peak, productionCap := rangeSwitchAfterPush(t, 0)
 	rangeSwitchAfterPush(t, productionCap*peak/anchor)
 }
@@ -234,7 +235,7 @@ func TestPGActivityReportInputRangeSwitchAfterPush(t *testing.T) {
 // rangeSwitchAfterPush builds three ranges, pushes a second session, and
 // requires every range to read only that session afterwards. A zero maxBytes
 // keeps the production cap. It returns the peak bytes the retained ranges
-// reached and the production cap.
+// reached, prices excluded, and the production cap.
 func rangeSwitchAfterPush(t *testing.T, maxBytes int64) (int64, int64) {
 	t.Helper()
 	local, syncer, store := newUsageJournalFixture(t)
@@ -254,7 +255,7 @@ func rangeSwitchAfterPush(t *testing.T, maxBytes int64) (int64, int64) {
 		var total int64
 		for _, slot := range memo.Snapshot() {
 			for _, row := range slot.Rows {
-				total += pgActivityInputBytes(row)
+				total += pgActivityInputBytes(row) - pgActivityPricedBytes(row.priced)
 			}
 		}
 		peak = max(peak, total)
