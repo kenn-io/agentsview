@@ -26,7 +26,6 @@
   import SidebarToggleButton from "./SidebarToggleButton.svelte";
   import { sessions } from "../../stores/sessions.svelte.js";
   import { getBasePath, router } from "../../stores/router.svelte.js";
-  import { SESSION_FILTER_KEYS } from "../../stores/sessionRouteParams.js";
   import { isRemoteConnection } from "../../api/runtime.js";
   import { insights } from "../../stores/insights.svelte.js";
   import { sync } from "../../stores/sync.svelte.js";
@@ -103,29 +102,23 @@
   let copiedLinkTimer: ReturnType<typeof setTimeout> | undefined;
 
   // A host app that embeds this UI may define
-  // `window.__KIT_UI_HOST_APP_LINK_BASE__`, a string URL prefix such as
-  // `myapp://agentsview/`. "Copy link to session" then copies the prefix plus
-  // the session path and its filter query, so the link opens in the host
-  // instead of at the page address. The prefix gets a trailing `/` if it
-  // lacks one. The host sets it only for the archive it shows on this
-  // computer; a remote connection falls back to the page address.
+  // `window.__KIT_UI_HOST_APP_LINK_BASE__`, a string URL prefix ending in `/`,
+  // such as `myapp://agentsview/`. "Copy link to session" then copies the
+  // prefix plus the router's session path and filter query, so the link opens
+  // in the host instead of at the page address. The host sets it only for the
+  // archive it shows on this computer; a remote connection falls back to the
+  // page address.
   function hostSessionLink(href: string): string | null {
     const base = (window as { __KIT_UI_HOST_APP_LINK_BASE__?: unknown })
       .__KIT_UI_HOST_APP_LINK_BASE__;
-    if (typeof base !== "string" || base === "") return null;
+    if (typeof base !== "string") return null;
     if (isRemoteConnection()) return null;
     const parsed = new URL(href, window.location.origin);
-    let path = parsed.pathname;
+    parsed.searchParams.delete("desktop");
     const basePath = getBasePath();
-    if (basePath && path.startsWith(basePath)) path = path.slice(basePath.length);
-    path = path.replace(/^\/+/, "");
-    const query = new URLSearchParams();
-    for (const [key, value] of parsed.searchParams) {
-      if (SESSION_FILTER_KEYS.has(key)) query.append(key, value);
-    }
-    const search = query.toString();
-    const prefix = base.endsWith("/") ? base : `${base}/`;
-    return `${prefix}${path}${search ? `?${search}` : ""}`;
+    const path = parsed.pathname.slice(basePath.length).replace(/^\/+/, "");
+    const search = parsed.searchParams.toString();
+    return `${base}${path}${search ? `?${search}` : ""}`;
   }
 
   async function copySessionLink() {
