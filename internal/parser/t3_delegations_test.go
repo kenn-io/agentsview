@@ -169,6 +169,8 @@ func TestT3SessionID(t *testing.T) {
 		{"muse", "muse", "run-1", "muse:run-1", true},
 		{"muse malformed", "muse", "a/b", "", false},
 		{"pi unreadable", "pi", "/nonexistent/s.jsonl", "", false},
+		{"acpRegistry skipped", "acpRegistry", lower, "", false},
+		{"openaiCompatible skipped", "openaiCompatible", lower, "", false},
 		{"unknown driver", "other", lower, "", false},
 		{"not a uuid", "codex", "thread-1", "", false},
 		{"suffix after uuid", "claudeAgent", lower + "x", "", false},
