@@ -3,6 +3,7 @@ import { getApiV1Version } from "./generated/metadata/metadata.js";
 import {
   ApiError,
   TransportError,
+  isHostRunningServerLocally,
   isLoopbackHostname,
   isTransient,
   orvalFetch,
@@ -208,5 +209,22 @@ describe("isLoopbackHostname", () => {
     "[2001:db8::1]",
   ])("treats %s as non-loopback", (hostname) => {
     expect(isLoopbackHostname(hostname)).toBe(false);
+  });
+});
+
+describe("isHostRunningServerLocally", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("is true only when the host sets the boolean true", () => {
+    expect(isHostRunningServerLocally()).toBe(false);
+    vi.stubGlobal("__KIT_UI_HOST_LOCAL_APP__", true);
+    expect(isHostRunningServerLocally()).toBe(true);
+  });
+
+  it.each(["true", 1, false])("ignores %j", (value) => {
+    vi.stubGlobal("__KIT_UI_HOST_LOCAL_APP__", value);
+    expect(isHostRunningServerLocally()).toBe(false);
   });
 });

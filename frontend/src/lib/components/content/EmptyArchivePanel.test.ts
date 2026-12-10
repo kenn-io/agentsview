@@ -74,6 +74,7 @@ afterEach(() => {
   sync.serverVersion = null;
   sync.collectionOff = null;
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   mocks.copyToClipboard.mockReset();
   router.route = "sessions";
   router.params = {};
@@ -344,6 +345,61 @@ describe("EmptyArchivePanel", () => {
       expect(document.body.textContent).toContain(
         "Run this in a coding agent on the computer running AgentsView.",
       );
+    },
+  );
+
+  function setHostname(hostname: string): void {
+    Object.defineProperty(window, "location", {
+      value: { ...originalLocation, hostname },
+      configurable: true,
+      writable: true,
+    });
+  }
+
+  async function mountPanel(): Promise<void> {
+    component = mount(EmptyArchivePanel, { target: document.body });
+    await tick();
+  }
+
+  function detectedHeading(): string | undefined {
+    return document.querySelector("#empty-archive-detected")?.textContent?.trim();
+  }
+
+  it("shows the setup prompt in a host app tab of its own local server", async () => {
+    vi.stubGlobal("__KIT_UI_HOST_LOCAL_APP__", true);
+    setHostname("app.example.invalid");
+    await mountPanel();
+    expect(detectedHeading()).toBe("Detected agents");
+    expect(document.body.textContent).toContain("Set up with your coding agent");
+    expect(document.body.textContent).not.toContain("on the server");
+  });
+
+  it("lets a saved Remote URL override the host app's local signal", async () => {
+    vi.stubGlobal("__KIT_UI_HOST_LOCAL_APP__", true);
+    setHostname("app.example.invalid");
+    vi.spyOn(runtime, "isRemoteConnection").mockReturnValue(true);
+    await mountPanel();
+    expect(detectedHeading()).toBe("Detected on the server");
+    expect(document.body.textContent).not.toContain("Set up with your coding agent");
+  });
+
+  it.each(["app.example.invalid", "viewer.example.invalid"])(
+    "treats private origin %s as remote without the host app's local signal",
+    async (hostname) => {
+      setHostname(hostname);
+      await mountPanel();
+      expect(detectedHeading()).toBe("Detected on the server");
+      expect(document.body.textContent).not.toContain("Set up with your coding agent");
+    },
+  );
+
+  it.each(["127.0.0.1", "127.0.1.1", "localhost."])(
+    "keeps the prompt at loopback origin %s without a host signal, since a forward there looks the same",
+    async (hostname) => {
+      setHostname(hostname);
+      await mountPanel();
+      expect(detectedHeading()).toBe("Detected agents");
+      expect(document.body.textContent).toContain("Set up with your coding agent");
     },
   );
 

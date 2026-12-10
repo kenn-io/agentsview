@@ -54,6 +54,14 @@ export function isRemoteConnection(): boolean {
   return getServerUrl() !== "";
 }
 
+/**
+ * Reports whether an embedding host app says it started or found this page's
+ * server on this computer. Absent or any value other than `true` means unknown.
+ */
+export function isHostRunningServerLocally(): boolean {
+  return (globalThis as { __KIT_UI_HOST_LOCAL_APP__?: unknown }).__KIT_UI_HOST_LOCAL_APP__ === true;
+}
+
 function isIPv4LoopbackLiteral(hostname: string): boolean {
   const parts = hostname.split(".");
   if (parts.length !== 4 || parts[0] !== "127") return false;

@@ -14,7 +14,7 @@
   import { router } from "../../stores/router.svelte.js";
   import { sync } from "../../stores/sync.svelte.js";
   import { settings } from "../../stores/settings.svelte.js";
-  import { isLoopbackHostname, isRemoteConnection } from "../../api/runtime.js";
+  import { isHostRunningServerLocally, isLoopbackHostname, isRemoteConnection } from "../../api/runtime.js";
   import { ui } from "../../stores/ui.svelte.js";
   import SidebarToggleButton from "../layout/SidebarToggleButton.svelte";
   import InlineCode from "../shared/InlineCode.svelte";
@@ -32,11 +32,13 @@
   const detected = $derived(enabledProviders.filter((provider) => provider.found_dirs.length > 0));
   const checkedFolders = $derived(enabledProviders.filter((provider) => provider.dirs.length > 0));
   // Same-origin non-loopback pages (LAN IP or reverse proxy) have no saved
-  // remote URL, so check the page hostname as well as Remote settings.
+  // remote URL, so check the page hostname as well as Remote settings. A host
+  // app serving its own local server from a private origin says so, and a
+  // saved Remote URL still wins.
   const isRemoteServer = $derived(
     isRemoteConnection() ||
       typeof window === "undefined" ||
-      !isLoopbackHostname(window.location.hostname),
+      !(isLoopbackHostname(window.location.hostname) || isHostRunningServerLocally()),
   );
   // The prompt is omitted when the page is known to be talking to a remote
   // server (saved Remote URL or non-loopback origin).
