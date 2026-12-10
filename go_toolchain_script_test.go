@@ -148,6 +148,9 @@ func TestMakefileRecipesRunGoFromGOROOT(t *testing.T) {
 	calls := f.calls(t)
 	require.NotEmpty(t, calls)
 	assert.Equal(t, "shim env GOROOT", calls[0])
+	for _, call := range calls[1:] {
+		assert.False(t, strings.HasPrefix(call, "shim "),
+			"only the GOROOT lookup may go through the shim, got %q in %v", call, calls)
+	}
 	assert.Contains(t, calls, "real version")
-	assert.NotContains(t, calls, "shim version")
 }
