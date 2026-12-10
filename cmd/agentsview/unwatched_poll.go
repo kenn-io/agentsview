@@ -88,6 +88,10 @@ type sharedUnwatchedPollCoordinator struct {
 	// at least this long, so polling occupies at most half of wall-clock time
 	// however slow a pass gets.
 	lastPassDuration time.Duration
+	// passRunning reports that the worker is in a pass. A tick then waits for
+	// the next one, so the gap counts from this pass's completion. Guarded by
+	// pollMu.
+	passRunning bool
 	// pollRetained reports that a pass may have left metadata snapshots in
 	// the engine. Only the poll worker reads or writes it.
 	pollRetained bool
@@ -245,10 +249,13 @@ func (c *sharedUnwatchedPollCoordinator) run() {
 // tickDue reports whether a tick may start a pass under the owner's gap.
 func (c *sharedUnwatchedPollCoordinator) tickDue() bool {
 	c.pollMu.Lock()
-	gapFor, last := c.gap, c.lastCompletion
+	gapFor, last, running := c.gap, c.lastCompletion, c.passRunning
 	c.pollMu.Unlock()
 	if gapFor == nil {
 		return true
+	}
+	if running {
+		return false
 	}
 	gap := gapFor()
 	return gap != collectionPaused && (last.IsZero() || c.now().Sub(last) >= gap)
@@ -333,6 +340,9 @@ func (c *sharedUnwatchedPollCoordinator) runPollWorker() {
 				log.Printf("polling %d unwatched root(s): %s", totalRoots, formatUnwatchedPollScopes(groups))
 			}
 			startedAt := c.now()
+			c.pollMu.Lock()
+			c.passRunning = true
+			c.pollMu.Unlock()
 			c.doWork(func() {
 				if c.workerCtx.Err() != nil {
 					return
@@ -356,6 +366,7 @@ func (c *sharedUnwatchedPollCoordinator) runPollWorker() {
 			c.pollMu.Lock()
 			c.lastCompletion = completedAt
 			c.lastPassDuration = completedAt.Sub(startedAt)
+			c.passRunning = false
 			c.pollMu.Unlock()
 		}
 	}

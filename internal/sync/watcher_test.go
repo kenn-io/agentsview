@@ -2820,6 +2820,27 @@ func TestWatcherInPlaceDrainWaitsForMinInterval(t *testing.T) {
 	})
 }
 
+func TestLiveReleaseEndsWhenPendingWorkIsTaken(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		take func(*watchEventSink)
+	}{
+		{"flush", func(s *watchEventSink) { s.TakePending(nil) }},
+		{"callback", func(s *watchEventSink) { s.TakePathsOnly() }},
+		{"revoked", (*watchEventSink).revokeLive},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sink := newWatchEventSink(32, 4096)
+			sink.Add(backendEvent{Path: "/released", Op: backendOpWrite})
+			require.True(t, sink.releaseLive())
+			tc.take(sink)
+			sink.Add(backendEvent{Path: "/later", Op: backendOpWrite})
+			_, ok := sink.takeReleasedPaths()
+			assert.False(t, ok, "a path that arrived after the released work was taken must wait for its own release")
+		})
+	}
+}
+
 func TestWatcherLiveHandoffRequiresPathsOnlyAndOption(t *testing.T) {
 	for _, tc := range []struct {
 		name    string

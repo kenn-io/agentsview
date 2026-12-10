@@ -1094,3 +1094,51 @@ func TestUnwatchedPollTicksFollowOwnerGap(t *testing.T) {
 		assert.Len(t, syncer.snapshot(), 3, "a live owner polls on every tick")
 	})
 }
+
+func TestUnwatchedPollTickDuringPassWaitsForOwnerGap(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ticks := make(chan time.Time)
+		release := make(chan struct{})
+		releaseOnce := sync.OnceFunc(func() { close(release) })
+		var passes atomic.Int32
+		syncer := &manualProviderPollSyncer{fn: func(context.Context, parser.AgentType, []string) error {
+			if passes.Add(1) == 1 {
+				<-release
+			}
+			return nil
+		}}
+		coordinator := newUnwatchedPollCoordinatorWithTicks(
+			t.Context(), syncer, ticks, func() {}, func(run func()) { run() }, nil, time.Now, time.After,
+		)
+		defer coordinator.Stop()
+		defer releaseOnce()
+		coordinator.pollMu.Lock()
+		coordinator.gap = func() time.Duration { return time.Hour }
+		coordinator.pollMu.Unlock()
+		root := requireExistingPollRoot(t, t.TempDir(), "root")
+		require.NoError(t, coordinator.AddObligation(pollingObligation{
+			Key: "root", Scopes: []pollingScope{{Root: root}},
+		}))
+		tick := func() {
+			ticks <- time.Now()
+			synctest.Wait()
+		}
+
+		tick()
+		require.Equal(t, int32(1), passes.Load(), "the first tick polls")
+		// The pass is still running when the next tick fires.
+		time.Sleep(unwatchedPollInterval)
+		tick()
+		time.Sleep(time.Minute)
+		releaseOnce()
+		synctest.Wait()
+
+		time.Sleep(59 * time.Minute)
+		synctest.Wait()
+		assert.Equal(t, int32(1), passes.Load(), "a tick that fired during a pass must not poll inside the owner's gap")
+
+		time.Sleep(time.Minute)
+		tick()
+		assert.Equal(t, int32(2), passes.Load(), "a tick after the gap polls")
+	})
+}

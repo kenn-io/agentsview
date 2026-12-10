@@ -581,29 +581,42 @@ type watchEventSink struct {
 	// liveWake nudges the pass holding the engine lock to take pending paths.
 	liveWake atomic.Pointer[func()]
 	// liveReleased lets that pass take pending paths once. The watcher sets it
-	// only when the paths are due under its minimum interval.
-	liveReleased atomic.Bool
+	// only when the paths are due under its minimum interval, and any take of
+	// pending work clears it, so later paths wait for a new release.
+	liveReleased bool
 	flushLive    *flushLiveWork
 }
 
 // releaseLive lets the pass holding the engine lock take the pending
 // independent paths and wakes it. It reports whether any were pending.
 func (s *watchEventSink) releaseLive() bool {
-	if !s.PathsOnlyPending() {
-		return false
+	s.mu.Lock()
+	s.absorbHandoff()
+	s.liveReleased = !s.pending.startupCatchup && len(s.pending.independentPaths()) > 0
+	released := s.liveReleased
+	s.mu.Unlock()
+	if released {
+		s.signalLive()
 	}
-	s.liveReleased.Store(true)
-	s.signalLive()
-	return true
+	return released
+}
+
+// revokeLive withdraws a release the pass did not use.
+func (s *watchEventSink) revokeLive() {
+	s.mu.Lock()
+	s.liveReleased = false
+	s.mu.Unlock()
 }
 
 // takeReleasedPaths takes the pending independent paths if the watcher
 // released them, and consumes the release.
 func (s *watchEventSink) takeReleasedPaths() (WatchBatch, bool) {
-	if !s.liveReleased.CompareAndSwap(true, false) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.liveReleased {
 		return WatchBatch{}, false
 	}
-	return s.TakePathsOnly()
+	return s.takePathsOnlyLocked()
 }
 
 type flushLiveWork struct {
@@ -774,6 +787,7 @@ func (s *watchEventSink) take(
 ) (WatchBatch, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.liveReleased = false
 	s.absorbHandoff()
 	if includeRetry && !s.retry.Empty() {
 		retry := s.retry
@@ -877,6 +891,11 @@ func (s *watchEventSink) PathsOnlyPending() bool {
 func (s *watchEventSink) TakePathsOnly() (WatchBatch, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.takePathsOnlyLocked()
+}
+
+func (s *watchEventSink) takePathsOnlyLocked() (WatchBatch, bool) {
+	s.liveReleased = false
 	s.absorbHandoff()
 	p := s.pending
 	if p.startupCatchup {
@@ -1848,7 +1867,7 @@ func (w *Watcher) loop() {
 				callbackBusy = false
 				// A release the finished pass did not take must not let the
 				// next pass drain paths before they are due.
-				w.eventSink.liveReleased.Store(false)
+				w.eventSink.revokeLive()
 			}
 			if flush != nil {
 				flushErr = errors.Join(flushErr, result.err)
