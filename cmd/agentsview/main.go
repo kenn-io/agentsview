@@ -2888,6 +2888,9 @@ type fileWatcher struct {
 	unwatchedDirs []string
 }
 
+// newFileWatcher is replaced by tests that check the watcher's settings.
+var newFileWatcher = sync.NewWatcherWithCallback
+
 // startFileWatcher watches cfg's session roots and delivers change batches
 // whose starts are at least minInterval apart.
 func startFileWatcher(
@@ -2902,7 +2905,7 @@ func startFileWatcher(
 	if engine != nil && options.OnNativeEventsLost == nil {
 		options.OnNativeEventsLost = engine.InvalidateEventDependentTrust
 	}
-	watcher, err := sync.NewWatcherWithCallback(
+	watcher, err := newFileWatcher(
 		watcherBatchDelay,
 		minInterval,
 		onChange,

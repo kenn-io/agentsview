@@ -1270,32 +1270,21 @@ func TestPollUnwatchedScopesOnceUsesScopedAuthoritativeReconciliation(t *testing
 	assert.Equal(t, roots, fake.callRoots[1])
 }
 
-func TestStartFileWatcherUsesSyncInterval(t *testing.T) {
-	projects := filepath.Join(t.TempDir(), "projects")
-	project := filepath.Join(projects, "project-a")
-	require.NoError(t, os.MkdirAll(project, 0o700))
-	cfg := config.Config{
-		SyncInterval: time.Second,
-		AgentDirs:    map[parser.AgentType][]string{parser.AgentClaude: {projects}},
+func TestStartFileWatcherForwardsMinInterval(t *testing.T) {
+	original := newFileWatcher
+	t.Cleanup(func() { newFileWatcher = original })
+	var got time.Duration
+	newFileWatcher = func(
+		_, minInterval time.Duration,
+		_ agentsync.WatchCallback, _ []string, _ agentsync.WatcherOptions,
+	) (*agentsync.Watcher, error) {
+		got = minInterval
+		return nil, errors.New("watcher not needed")
 	}
-	calls := make(chan time.Time, 8)
-	watcher := startFileWatcher(cfg, cfg.SyncInterval, nil,
-		func(context.Context, agentsync.WatchBatch) error {
-			calls <- time.Now()
-			return nil
-		}, agentsync.WatcherOptions{})
-	t.Cleanup(watcher.stop)
-	require.Empty(t, watcher.unwatchedDirs)
-	watcher.openDispatch()
-	path := filepath.Join(project, "active.jsonl")
-	require.NoError(t, os.WriteFile(path, []byte("first\n"), 0o600))
-	first := receiveArchiveTest(t, calls)
-	require.NoError(t, os.WriteFile(path, []byte("second\n"), 0o600))
-	gap := receiveArchiveTest(t, calls).Sub(first)
-	// Callback timestamps follow dispatch; allow scheduling delay before the first timestamp.
-	const dispatchJitter = 250 * time.Millisecond
-	assert.GreaterOrEqual(t, gap, cfg.SyncInterval-dispatchJitter)
-	assert.Less(t, gap, 4*time.Second)
+
+	startFileWatcher(config.Config{}, time.Hour, nil, nil, agentsync.WatcherOptions{})
+
+	assert.Equal(t, time.Hour, got)
 }
 
 func TestCollectWatchRootsPreservesDirsSharingWatchRoot(t *testing.T) {

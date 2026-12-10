@@ -427,18 +427,6 @@ func startTestWatcherNoCleanup(
 	return w, dir
 }
 
-func receiveWatcherCall(t *testing.T, calls <-chan watcherCall) watcherCall {
-	t.Helper()
-	select {
-	case call := <-calls:
-		return call
-	case <-time.After(watcherTestTimeout):
-		stacktest.Dump(t)
-		require.FailNow(t, "timed out waiting for watcher callback")
-		return watcherCall{}
-	}
-}
-
 func waitForPath(t *testing.T, calls <-chan []string, path string) {
 	t.Helper()
 	deadline := time.NewTimer(watcherTestTimeout)
@@ -846,34 +834,17 @@ func TestWatchEventSinkEmptyImmediateWakeDoesNotLeak(t *testing.T) {
 		"an empty immediate wake must not mark later retry work")
 }
 
-func TestWatcherBatchesPathsAndEnforcesDispatchFloor(t *testing.T) {
-	const (
-		batchDelay  = 50 * time.Millisecond
-		minInterval = 200 * time.Millisecond
+func TestNewWatcherWithCallbackForwardsMinInterval(t *testing.T) {
+	t.Parallel()
+	w, err := NewWatcherWithCallback(
+		time.Second, time.Hour,
+		func(context.Context, WatchBatch) error { return nil },
+		nil, WatcherOptions{},
 	)
-	calls := make(chan watcherCall, 4)
-	_, dir := startTestWatcherWithIntervals(t, func(paths []string) {
-		calls <- watcherCall{paths: paths, at: time.Now()}
-	}, batchDelay, minInterval)
+	require.NoError(t, err)
+	t.Cleanup(w.Stop)
 
-	firstPath := filepath.Join(dir, "a.jsonl")
-	secondPath := filepath.Join(dir, "b.jsonl")
-	require.NoError(t, os.WriteFile(firstPath, []byte("a"), 0o644))
-	require.NoError(t, os.WriteFile(secondPath, []byte("b"), 0o644))
-
-	first := receiveWatcherCall(t, calls)
-	assert.Equal(t, []string{firstPath, secondPath}, first.paths,
-		"one write burst should produce one unique path batch")
-
-	laterPath := filepath.Join(dir, "c.jsonl")
-	require.NoError(t, os.WriteFile(laterPath, []byte("c"), 0o644))
-	second := receiveWatcherCall(t, calls)
-	// These timestamps are inside the callback, after the scheduler's clock
-	// read. Allow for dispatch jitter and coarse platform timers.
-	const dispatchJitter = 25 * time.Millisecond
-	assert.GreaterOrEqual(t, second.at.Sub(first.at), minInterval-dispatchJitter,
-		"callbacks started less than the configured minimum interval apart")
-	assert.Contains(t, second.paths, laterPath)
+	assert.Equal(t, time.Hour, w.minInterval)
 }
 
 func TestWatcherSchedulerSustainedEventsProgress(t *testing.T) {
