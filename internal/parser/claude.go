@@ -662,8 +662,8 @@ func claudeParseFile(
 			return nil, nil, err
 		}
 		if isUsageProbeSession(r.Messages) ||
-			(lineage != nil && r.Session.ID == sessionID &&
-				len(r.Messages) == 0) {
+			(lineage != nil && !lineage.marked &&
+				r.Session.ID == sessionID && len(r.Messages) == 0) {
 			excluded = append(excluded, r.Session.ID)
 			continue
 		}
@@ -1050,6 +1050,7 @@ func claudeParseSessionFrom(
 		appendedCustomTitle    string
 		sawNewPRLink           bool
 		sawCostState           bool
+		sawDerivedFrom         bool
 	)
 
 	consumed, _, err := readJSONLFromCounting(
@@ -1067,6 +1068,9 @@ func claudeParseSessionFrom(
 				}
 			}
 			entryType := gjson.Get(line, "type").Str
+			if entryType == "derived-from" {
+				sawDerivedFrom = true
+			}
 			if claudeSessionIdentityUpdate(line, stored) {
 				sawSessionIdentityEdit = true
 			}
@@ -1221,6 +1225,9 @@ func claudeParseSessionFrom(
 	if appendedCustomTitle != "" && scan.storedSessionName != nil &&
 		*scan.storedSessionName != appendedCustomTitle {
 		return nil, nil, time.Time{}, 0, needsFullParse(ErrClaudeIncrementalNeedsFullParse, "new title")
+	}
+	if sawDerivedFrom {
+		return nil, nil, time.Time{}, 0, needsFullParse(ErrClaudeIncrementalNeedsFullParse, "launcher record")
 	}
 	if sawSessionIdentityEdit {
 		return nil, nil, time.Time{}, 0, needsFullParse(ErrClaudeIncrementalNeedsFullParse, "session identity changed")

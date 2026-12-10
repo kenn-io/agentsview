@@ -1351,13 +1351,32 @@ func TestClaudeMarkedForkDropsCopiedLeadIn(t *testing.T) {
 		assert.Equal(t, time.Date(2026, 1, 1, 11, 0, 0, 0, time.UTC), results[0].Session.StartedAt)
 	})
 
-	t.Run("a pure copy stores no session", func(t *testing.T) {
+	t.Run("a pure copy keeps its session and parent with no messages", func(t *testing.T) {
 		t.Parallel()
 		_, path := writeLineageFixture(t, "unused.jsonl", "", "c.jsonl", strings.Join(copied, "\n")+"\n")
 		results, _, err := claudeParseFile(t.Context(), path, "project", "local", claudeParseOptions{siblingLineage: true})
 		require.NoError(t, err)
-		assert.Empty(t, results)
+		require.Len(t, results, 1)
+		assert.Equal(t, "parent", results[0].Session.ParentSessionID)
+		assert.Empty(t, results[0].Messages)
 	})
+}
+
+func TestClaudeMarkedForkDropsCopiedPromptAcrossBranches(t *testing.T) {
+	t.Parallel()
+	_, path := writeLineageFixture(t, "unused.jsonl", "", "c.jsonl", strings.Join([]string{
+		markedForkLine(lineageUserLine("u1", "", "2026-01-01T10:00:00Z", "c", "", "copied prompt"), "parent"),
+		markedForkLine(lineageAssistantLine("a1", "u1", "2026-01-01T10:00:05Z", "c", "", "m1", "answer", 1), "parent"),
+		lineageUserLine("u2", "a1", "2026-01-01T10:01:00Z", "c", "", "branch one"),
+		lineageUserLine("u3", "a1", "2026-01-01T10:02:00Z", "c", "", "branch two"),
+	}, "\n")+"\n")
+	results, _, err := claudeParseFile(t.Context(), path, "project", "local", claudeParseOptions{siblingLineage: true})
+	require.NoError(t, err)
+	require.NotEmpty(t, results)
+	own := ownLines(results)
+	assert.NotContains(t, own, "copied prompt")
+	assert.Contains(t, own, "branch one")
+	assert.Contains(t, own, "branch two")
 }
 
 func TestClaudeMarkedForkKeepsRowsWhenCopyIsUnprovable(t *testing.T) {
@@ -1370,12 +1389,6 @@ func TestClaudeMarkedForkKeepsRowsWhenCopyIsUnprovable(t *testing.T) {
 			lineageUserLine("u1", "", "2026-01-01T10:00:00Z", "c", "", "first"),
 			markedForkLine(lineageAssistantLine("a1", "u1", "2026-01-01T10:00:05Z", "c", "", "m1", "answer", 1), "parent"),
 			lineageUserLine("u2", "a1", "2026-01-01T10:01:00Z", "c", "", "second"),
-		}},
-		{"two children at the boundary", []string{
-			markedForkLine(lineageUserLine("u1", "", "2026-01-01T10:00:00Z", "c", "", "first"), "parent"),
-			markedForkLine(lineageAssistantLine("a1", "u1", "2026-01-01T10:00:05Z", "c", "", "m1", "answer", 1), "parent"),
-			lineageUserLine("u2", "a1", "2026-01-01T10:01:00Z", "c", "", "branch one"),
-			lineageUserLine("u3", "a1", "2026-01-01T10:02:00Z", "c", "", "branch two"),
 		}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

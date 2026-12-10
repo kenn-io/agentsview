@@ -132,6 +132,10 @@ type claudeLineagePlan struct {
 	// dropUUIDs holds the dropped uuids so retained entries whose
 	// parentUuid points into the dropped region can be re-rooted.
 	dropUUIDs map[string]struct{}
+	// marked is true when the copied prefix is identified by forkedFrom
+	// markers, so it is dropped even at a branched boundary and the fork
+	// stays listed with its parent before it writes anything of its own.
+	marked bool
 }
 
 func claudeSniffHead(
@@ -670,7 +674,7 @@ scan:
 	if markedThrough == 0 || parent == strings.TrimSuffix(filepath.Base(path), ".jsonl") {
 		return nil, nil
 	}
-	plan := &claudeLineagePlan{parentSessionID: parent}
+	plan := &claudeLineagePlan{parentSessionID: parent, marked: true}
 	var forkSeq []claudeForkLine
 	complete, err := claudeScanUUIDs(ctx, path, func(line claudeForkLine) {
 		forkSeq = append(forkSeq, line)
@@ -681,10 +685,10 @@ scan:
 	if !complete || len(forkSeq) < markedThrough {
 		return plan, nil
 	}
-	if dropUUIDs, ok := claudeReplayTrim(forkSeq, markedThrough); ok {
-		plan.dropCount = markedThrough
-		plan.dropUUIDs = dropUUIDs
-	}
+	// The markers identify the copies, so every branch hanging off them
+	// is re-rooted rather than failing open and counting them twice.
+	plan.dropCount = markedThrough
+	plan.dropUUIDs, _ = claudeReplayTrim(forkSeq, markedThrough)
 	return plan, nil
 }
 
