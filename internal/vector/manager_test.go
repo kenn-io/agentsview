@@ -230,11 +230,12 @@ func TestManagerPrepareFailureSkipsSourceScan(t *testing.T) {
 	encoders.ByName["test"] = me
 	m := NewManager(ix, src, encoders, fakeGeneration("fake-model"))
 
-	started, err := m.TryBuild(t.Context(), BuildRequest{})
+	// IncludeAutomated reaches the source only through a scan, so the fake
+	// recording it shows whether the failed build scanned.
+	started, err := m.TryBuild(t.Context(), BuildRequest{IncludeAutomated: true})
 	require.ErrorIs(t, err, notReady)
 	assert.True(t, started)
-	assert.Empty(t, src.gotSince)
-	assert.False(t, src.gotIncludeAutomated)
+	assert.False(t, src.gotIncludeAutomated, "a failed prepare must not scan the source")
 	gens, err := ix.Generations(t.Context())
 	require.NoError(t, err)
 	assert.Empty(t, gens, "a failed prepare must not start a generation")
