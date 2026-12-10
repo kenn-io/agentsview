@@ -37,7 +37,8 @@ test.beforeEach(async ({ page }) => {
 
 // Wait until the page has had no API request in flight for a short quiet
 // period, then for fonts and two rendered frames, so charts drawn from the
-// last response are on screen. Replaces fixed sleeps after navigation.
+// last response are on screen. Every screenshot waits for this, because
+// captures run in parallel and a busy server answers more slowly.
 async function settle(page: Page) {
   const requests = inFlight.get(page)!;
   let quietSince = Date.now();
@@ -53,7 +54,7 @@ async function settle(page: Page) {
 }
 
 async function snap(page: Page, name: string) {
-  await page.evaluate(() => document.fonts.ready);
+  await settle(page);
   await page.screenshot({
     animations: 'disabled',
     style: CAPTURE_STYLE,
@@ -77,7 +78,7 @@ async function overflowHeight(loc: Locator): Promise<number> {
 
 async function snapEl(loc: Locator, name: string) {
   const page = loc.page();
-  await page.evaluate(() => document.fonts.ready);
+  await settle(page);
   const size = page.viewportSize();
   const overflow = size ? await overflowHeight(loc) : 0;
   if (size && overflow > 0) {
@@ -101,7 +102,7 @@ async function snapRange(
   last: Locator,
   name: string
 ) {
-  await page.evaluate(() => document.fonts.ready);
+  await settle(page);
   const firstBox = await first.boundingBox();
   const lastBox = await last.boundingBox();
   if (!firstBox || !lastBox) {
@@ -1321,6 +1322,7 @@ test.describe('Message viewer', () => {
     if (!box) {
       throw new Error('code-block has no bounding box');
     }
+    await settle(page);
     await page.screenshot({
       style: CAPTURE_STYLE,
       path: join(DIR, 'code-block-copy-btn.png'),

@@ -8,7 +8,7 @@ export default defineConfig({
   // Tests tagged @serial change server state and run alone after the rest.
   globalSetup: './global-setup.ts',
   fullyParallel: true,
-  workers: Number(process.env.SCREENSHOT_WORKERS) || 4,
+  workers: Number(process.env.SCREENSHOT_WORKERS) || 16,
   outputDir: '/result/playwright-results',
   use: {
     baseURL: 'http://127.0.0.1:8090',

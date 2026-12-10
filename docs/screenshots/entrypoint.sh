@@ -66,9 +66,10 @@ span "discover providers" "$t"
 python3 /capture/fixture.py configure /corpus/manifest.json /state/sqlite/config.toml \
   --settings /state/providers.json
 t=$(date +%s%N)
-# CPU time against wall time shows whether sync computes or waits.
+# CPU time against wall time shows whether sync computes or waits. The worker
+# owns the file from the start, so it stays readable if sync fails.
+install -m 600 -o "$CAPTURE_UID" -g "$CAPTURE_GID" /dev/null /result/sync-cpu.pprof
 "$APP" sync --cpuprofile /result/sync-cpu.pprof
-chown "$CAPTURE_UID:$CAPTURE_GID" /result/sync-cpu.pprof
 span sync "$t"
 t=$(date +%s%N)
 python3 /capture/fixture.py apply /corpus/manifest.json /state/sqlite/sessions.db

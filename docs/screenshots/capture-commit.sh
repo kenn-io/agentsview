@@ -37,7 +37,7 @@ cleanup() {
   for profile in "$work"/job/run-*/capture/sync-cpu.pprof; do
     [[ -f "$profile" ]] || continue
     run="${profile#"$work"/job/}"
-    cp "$profile" "$output/logs/${run%%/*}-sync-cpu.pprof"
+    cp "$profile" "$output/logs/${run%%/*}-sync-cpu.pprof" || true
   done
   if [[ -f "$work/job/trace.json" ]]; then
     cp "$work/job/trace.json" "$output/logs/trace.json"
