@@ -106,21 +106,22 @@ func TestFrictionObservedRetryIgnoresLegacyTombstoneReplay(t *testing.T) {
 	ctx := t.Context()
 	outcome := projectionOutcome("read the saved file")
 	parsed := &outcome.Outcome.Results[0].Result
-	parsed.Session.ID, parsed.Session.Agent = "claude:portable", parser.AgentClaude
-	call := parser.ParsedToolCall{ToolUseID: "failure", ToolName: "Read", InputJSON: `{"file_path":"widget.go"}`}
+	parsed.Session.ID, parsed.Session.Agent = "fx:portable", parser.AgentFx
+	call := parser.ParsedToolCall{ToolUseID: "failure", ToolName: "read_file", InputJSON: `{"path":"widget.go"}`}
 	retry := call
 	retry.ToolUseID = "retry"
 	parsed.Messages[1].ToolCalls = []parser.ParsedToolCall{call}
+	// Both fx results have legacy sources without proof of complete inline text.
 	parsed.Messages = append(parsed.Messages,
 		parser.ParsedMessage{Ordinal: 2, Role: parser.RoleUser, ToolResults: []parser.ParsedToolResult{{
-			ToolUseID: "failure", Source: "tool_result", Status: "errored", ContentText: "File does not exist",
+			ToolUseID: call.ToolUseID, Source: "tool_result", Status: "errored", ContentText: "File does not exist",
 		}}},
 		parser.ParsedMessage{Ordinal: 3, Role: parser.RoleAssistant, ToolCalls: []parser.ParsedToolCall{retry}},
 		parser.ParsedMessage{Ordinal: 4, Role: parser.RoleUser, ToolResults: []parser.ParsedToolResult{{
-			ToolUseID: "retry", Source: "tool_result",
+			ToolUseID: retry.ToolUseID, Source: "tool_result", Status: "completed", ContentText: "package widget",
 		}}},
 	)
-	m, accepted := f.accept(t, "device-a", "capture", "", parser.AgentClaude)
+	m, accepted := f.accept(t, "device-a", "capture", "", parser.AgentFx)
 	require.NoError(t, f.sink.Project(ctx, f.lease(t, m), m, outcome))
 	resolved, err := f.sink.Resolve(ctx, parsed.Session.ID)
 	require.NoError(t, err)
