@@ -39,8 +39,9 @@ func (e *Engine) bindLiveDrain(ctx context.Context) (context.Context, *liveDrain
 	return context.WithValue(ctx, liveDrainKey{}, drain), drain
 }
 
-// drainLivePaths runs the watcher's pending independent paths inside the
-// current pass, flat so they cannot hand off again. The caller holds the lock.
+// drainLivePaths runs a flush's paths, or the pending independent paths the
+// watcher released, inside the current pass, flat so they cannot hand off
+// again. The caller holds the lock.
 func (e *Engine) drainLivePaths(ctx context.Context, suspend func()) bool {
 	drain, _ := ctx.Value(liveDrainKey{}).(*liveDrain)
 	if drain == nil {
@@ -52,7 +53,7 @@ func (e *Engine) drainLivePaths(ctx context.Context, suspend func()) bool {
 		batch = work.batch
 	} else {
 		var ok bool
-		batch, ok = drain.sink.TakePathsOnly()
+		batch, ok = drain.sink.takeReleasedPaths()
 		if !ok {
 			return false
 		}

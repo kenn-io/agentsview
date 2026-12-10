@@ -2744,6 +2744,82 @@ func TestWatcherLivePathHandoffSerializesExtraCallback(t *testing.T) {
 	})
 }
 
+func TestWatcherLiveHandoffWaitsForMinInterval(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		backend := newFakeWatchBackend()
+		calls := make(chan WatchBatch, 4)
+		primary := make(chan struct{})
+		releasePrimary := sync.OnceFunc(func() { close(primary) })
+		w, err := newLiveWatcherWithBackend(0, time.Hour, func(_ context.Context, batch WatchBatch) error {
+			calls <- batch
+			if slices.Contains(batch.Paths, "/primary") {
+				<-primary
+			}
+			return nil
+		}, backend, 32, 4096)
+		require.NoError(t, err)
+		w.Start()
+		t.Cleanup(func() { releasePrimary(); w.Stop() })
+		start := time.Now()
+		backend.sendEvent(t, "/primary")
+		receiveWatchBatch(t, calls)
+		backend.sendEvent(t, "/live")
+		time.Sleep(time.Hour - time.Second)
+		synctest.Wait()
+		select {
+		case batch := <-calls:
+			require.FailNowf(t, "live handoff started before the minimum interval", "%+v", batch)
+		default:
+		}
+		assert.Equal(t, []string{"/live"}, receiveWatchBatch(t, calls).Paths)
+		assert.GreaterOrEqual(t, time.Since(start), time.Hour)
+	})
+}
+
+func TestWatcherInPlaceDrainWaitsForMinInterval(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		backend := newFakeWatchBackend()
+		calls := make(chan WatchBatch, 4)
+		primary, secondary := make(chan struct{}), make(chan struct{})
+		releasePrimary := sync.OnceFunc(func() { close(primary) })
+		releaseSecondary := sync.OnceFunc(func() { close(secondary) })
+		w, err := newLiveWatcherWithBackend(0, time.Hour, func(_ context.Context, batch WatchBatch) error {
+			calls <- batch
+			if slices.Contains(batch.Paths, "/primary") {
+				<-primary
+			}
+			if slices.Contains(batch.Paths, "/secondary") {
+				<-secondary
+			}
+			return nil
+		}, backend, 32, 4096)
+		require.NoError(t, err)
+		w.Start()
+		t.Cleanup(func() { releasePrimary(); releaseSecondary(); w.Stop() })
+		backend.sendEvent(t, "/primary")
+		receiveWatchBatch(t, calls)
+		backend.sendEvent(t, "/secondary")
+		time.Sleep(time.Hour)
+		receiveWatchBatch(t, calls)
+		secondaryAt := time.Now()
+
+		// Both callback slots are busy, so the running pass would take /third
+		// in place. It must not get it before the interval since /secondary.
+		backend.sendEvent(t, "/third")
+		time.Sleep(time.Hour - time.Second)
+		synctest.Wait()
+		_, ok := w.eventSink.takeReleasedPaths()
+		require.False(t, ok, "pass took pending paths before the minimum interval")
+
+		time.Sleep(time.Second)
+		synctest.Wait()
+		batch, ok := w.eventSink.takeReleasedPaths()
+		require.True(t, ok, "pass could not take pending paths once they were due")
+		assert.Equal(t, []string{"/third"}, batch.Paths)
+		assert.GreaterOrEqual(t, time.Since(secondaryAt), time.Hour)
+	})
+}
+
 func TestWatcherLiveHandoffRequiresPathsOnlyAndOption(t *testing.T) {
 	for _, tc := range []struct {
 		name    string

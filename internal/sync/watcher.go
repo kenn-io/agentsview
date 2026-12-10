@@ -579,8 +579,31 @@ type watchEventSink struct {
 	overflows boundedCounter
 	wake      chan struct{}
 	// liveWake nudges the pass holding the engine lock to take pending paths.
-	liveWake  atomic.Pointer[func()]
-	flushLive *flushLiveWork
+	liveWake atomic.Pointer[func()]
+	// liveReleased lets that pass take pending paths once. The watcher sets it
+	// only when the paths are due under its minimum interval.
+	liveReleased atomic.Bool
+	flushLive    *flushLiveWork
+}
+
+// releaseLive lets the pass holding the engine lock take the pending
+// independent paths and wakes it. It reports whether any were pending.
+func (s *watchEventSink) releaseLive() bool {
+	if !s.PathsOnlyPending() {
+		return false
+	}
+	s.liveReleased.Store(true)
+	s.signalLive()
+	return true
+}
+
+// takeReleasedPaths takes the pending independent paths if the watcher
+// released them, and consumes the release.
+func (s *watchEventSink) takeReleasedPaths() (WatchBatch, bool) {
+	if !s.liveReleased.CompareAndSwap(true, false) {
+		return WatchBatch{}, false
+	}
+	return s.TakePathsOnly()
 }
 
 type flushLiveWork struct {
@@ -1493,18 +1516,6 @@ func (w *Watcher) liveHandoffOpen(callbackBusy bool) bool {
 	return w.livePathHandoffs && callbackBusy
 }
 
-// signalLiveFull reports that every callback slot is busy. The pass holding the
-// engine lock then takes the pending paths itself once its running reads finish.
-func (w *Watcher) signalLiveFull(liveBusy int) bool {
-	if liveBusy < maxLivePathHandoffs {
-		return false
-	}
-	if w.eventSink.PathsOnlyPending() {
-		w.eventSink.signalLive()
-	}
-	return true
-}
-
 // liveCtx lets a callback's engine take pending paths when no slot is free.
 func (w *Watcher) liveCtx() context.Context {
 	if !w.livePathHandoffs {
@@ -1616,15 +1627,17 @@ func (w *Watcher) loop() {
 			if !w.eventSink.RetryEmpty() && (deadline.IsZero() || retryDueAt.Before(deadline)) {
 				deadline = retryDueAt
 			}
-			if !deadline.IsZero() && !lastDispatch.IsZero() {
-				floor := lastDispatch.Add(minInterval)
-				if floor.After(deadline) {
-					deadline = floor
-				}
-			}
 		}
 		if deadline.IsZero() {
 			return
+		}
+		// Paths handed past a running callback are watcher-triggered syncs
+		// too, so they wait out the same minimum interval.
+		if !lastDispatch.IsZero() {
+			floor := lastDispatch.Add(minInterval)
+			if floor.After(deadline) {
+				deadline = floor
+			}
 		}
 		timer = time.NewTimer(time.Until(deadline))
 		timerC = timer.C
@@ -1640,8 +1653,17 @@ func (w *Watcher) loop() {
 			return false
 		}
 		if callbackBusy || liveBusy > 0 {
-			if !w.liveHandoffOpen(callbackBusy) || w.signalLiveFull(liveBusy) {
+			if !w.liveHandoffOpen(callbackBusy) {
 				firstLivePendingAt = time.Time{}
+				return true
+			}
+			if liveBusy >= maxLivePathHandoffs {
+				// Every callback slot is busy. Let the pass holding the engine
+				// lock take the pending paths once its running reads finish.
+				firstLivePendingAt = time.Time{}
+				if w.eventSink.releaseLive() {
+					lastDispatch = time.Now()
+				}
 				return true
 			}
 			batch, ok := w.eventSink.TakePathsOnly()
@@ -1824,6 +1846,9 @@ func (w *Watcher) loop() {
 				liveBusy--
 			} else {
 				callbackBusy = false
+				// A release the finished pass did not take must not let the
+				// next pass drain paths before they are due.
+				w.eventSink.liveReleased.Store(false)
 			}
 			if flush != nil {
 				flushErr = errors.Join(flushErr, result.err)
