@@ -224,16 +224,17 @@ func traeParseContainerOutcome(ctx context.Context,
 			})
 		}
 	}
+	complete := traeSnapshotComplete(src.Root, snapshot)
 	if len(results) == 0 {
 		return ParseOutcome{
-			ResultSetComplete: snapshot.complete,
-			ForceReplace:      snapshot.complete,
+			ResultSetComplete: complete,
+			ForceReplace:      complete,
 			SkipReason:        SkipNoSession,
 		}, nil
 	}
 	return ParseOutcome{
 		Results:           results,
-		ResultSetComplete: snapshot.complete,
+		ResultSetComplete: complete,
 		ForceReplace:      true,
 	}, nil
 }
@@ -250,7 +251,7 @@ func traeParseMember(ctx context.Context,
 		return nil, fmt.Errorf("trae storage in %s is not an explicit session list", src.Container)
 	}
 	record, ok := snapshot.record(strings.TrimPrefix(src.MemberID, "trae:"))
-	if !ok && !traeMembershipKnown(src.Root, snapshot) {
+	if !ok && !traeSnapshotComplete(src.Root, snapshot) {
 		return nil, fmt.Errorf("trae storage in %s has unreadable session entries", src.Container)
 	}
 	if !ok {
@@ -288,7 +289,7 @@ func traeMemberPresent(ctx context.Context, src multiSessionSource) bool {
 	if err != nil {
 		return true
 	}
-	if !traeMembershipKnown(src.Root, snapshot) {
+	if !snapshot.authoritative || !traeSnapshotComplete(src.Root, snapshot) {
 		return true
 	}
 	_, ok := snapshot.ids[strings.TrimPrefix(src.MemberID, "trae:")]
@@ -301,7 +302,8 @@ func traeBatchMemberPresent(ctx context.Context,
 ) map[string]bool {
 	present := make(map[string]bool, len(members))
 	snapshot, err := traeLoadSessionSnapshot(ctx, container.Container)
-	if err != nil || !traeMembershipKnown(container.Root, snapshot) {
+	if err != nil || !snapshot.authoritative ||
+		!traeSnapshotComplete(container.Root, snapshot) {
 		for _, member := range members {
 			present[member.Path] = true
 		}
@@ -365,12 +367,13 @@ type traeSessionSnapshot struct {
 	messageless bool
 }
 
-// traeMembershipKnown reports whether the snapshot proves which sessions its
-// container holds. Malformed entries and the unsupported encrypted layout
-// leave that unproven, so callers keep the archived members they cannot see.
-func traeMembershipKnown(root string, snapshot traeSessionSnapshot) bool {
-	return snapshot.authoritative && snapshot.complete &&
-		classifyTraeLayout(root, snapshot) != traeLayoutUnsupported
+// traeSnapshotComplete reports whether the snapshot read every session its
+// container lists. A session without messages is a legacy draft with nothing
+// to read. Next to the encrypted store it is a stub for a transcript kept
+// there, so the container stays incomplete and keeps its archived members.
+func traeSnapshotComplete(root string, snapshot traeSessionSnapshot) bool {
+	return snapshot.complete &&
+		(!snapshot.messageless || !traeEncryptedModularData(root))
 }
 
 func (s traeSessionSnapshot) record(id string) (traeSessionRecord, bool) {

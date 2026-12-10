@@ -3860,13 +3860,15 @@ schemas keep their existing ordering behavior.
 - **Sessions without messages (2026-12-10):** Legacy stores list title-only
   drafts (`sessionId`, `title`, `createdAt`, `updatedAt`, `messages: []`) next
   to real sessions; issue #3813 found one or more in each of 35 legacy
-  workspace stores. The encrypted layout leaves stubs of the same shape
-  (`isCurrent`, `sessionId`, `messages: []`, per issue #1210). Neither holds a
-  transcript, so the parser omits them and still reports a complete store. A
-  store that lists only such entries is a valid empty store, unless
-  `ModularData/ai-agent/database.db` beside the profile is encrypted; then it
-  stays an unsupported layout that preserves its archived members. Coverage:
-  `TestTraeSessionsWithoutMessagesKeepContainerComplete`,
+  workspace stores. A draft holds no transcript, so the parser omits it and
+  still reports a complete store, and a store that lists only drafts is a
+  valid empty store. The encrypted layout leaves stubs of the same shape
+  (`isCurrent`, `sessionId`, `messages: []`, per issue #1210) and keeps their
+  transcripts in an encrypted `ModularData/ai-agent/database.db` beside the
+  profile. When that file is present, a stub keeps its store incomplete, so it
+  never lets sync mark an archived chat missing, and a store that lists only
+  stubs stays the unsupported layout. Coverage:
+  `TestTraeLegacyDraftsKeepContainerComplete`,
   `TestTraeEncryptedStubKeepsArchivedMemberPresent`, and
   `TestSyncTraeLegacyDraftsDoNotFailPasses`.
 
