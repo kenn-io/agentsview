@@ -74,11 +74,12 @@ func (e *Engine) projectIdentityObservation(
 		observedAt = time.Now().UTC()
 	}
 	obs := export.ProjectIdentityObservation{
-		SessionID:  s.ID,
-		Project:    project,
-		Machine:    machine,
-		RootPath:   cached.rootPath,
-		ObservedAt: observedAt,
+		SessionID:             s.ID,
+		Project:               project,
+		Machine:               machine,
+		RootPath:              cached.rootPath,
+		ObservedAt:            observedAt,
+		RecoveredFromNeighbor: cached.gitDir == "" && cached.repositoryPath != "",
 	}
 	obs.GitRemoteName = cached.gitRemoteName
 	obs.GitRemote = cached.gitRemote
@@ -252,7 +253,12 @@ func (e *Engine) cachedProjectIdentity(machine, rootPath string) projectIdentity
 			}
 			identity.remoteCandidates = countNormalizedRemoteCandidates(discovered.remotes)
 			if selection.Resolution == export.ProjectResolutionResolved {
-				identity.gitRemoteName = selection.Name
+				// Only verified live Git checkouts record gitRemoteName; deleted
+				// worktrees recovered from a parent repo or sibling leave it empty
+				// so recovery fills unknown rows without acting as a live rename.
+				if discovered.gitDir != "" {
+					identity.gitRemoteName = selection.Name
+				}
 				identity.gitRemote = selection.Raw
 			}
 		}
@@ -350,6 +356,7 @@ func projectIdentityObservationFingerprint(
 		obs.GitBranch,
 		string(obs.RemoteResolution),
 		strconv.Itoa(obs.RemoteCandidateCount),
+		strconv.FormatBool(obs.RecoveredFromNeighbor),
 	}, "\x00")
 }
 
@@ -389,7 +396,12 @@ func discoverLocalGitIdentityWithBoundary(
 		}
 		if bound := selectWorktreeDiscoveryBoundary(cleaned, customBoundary, worktree.MatchKnownLayout(cleaned)); bound.path != "" {
 			if surviving, ok := survivingAncestorWithinBoundary(cleaned, bound.path, mayProbe); ok {
-				return discoverGitIdentityWithinBoundary(surviving, bound.path, customBoundary, mayProbe)
+				// A surviving ancestor inside bound.path means the checkout root
+				// itself still exists on disk; apply live tool/mapping boundaries
+				// so missing files beneath an existing generic hosting path still
+				// resolve to their enclosing repository.
+				liveBound := selectWorktreeDiscoveryBoundary(cleaned, customBoundary, worktree.MatchToolLayout(cleaned)).path
+				return discoverGitIdentityWithinBoundary(surviving, liveBound, customBoundary, mayProbe)
 			}
 			return discoverDeletedWorktreeGitIdentity(bound.match, mayProbe)
 		}
@@ -443,13 +455,18 @@ func discoverGitIdentityWithinBoundary(
 	resolved, boundary string, customBoundary func(string) string, mayProbe func(string) bool,
 ) localGitIdentity {
 	resolvedBound := resolveBoundaryPath(boundary, mayProbe)
-	if resolvedBound != "" && !worktree.PathWithinRoot(resolved, resolvedBound) {
-		// resolved followed a symlink outside the recorded path's boundary;
-		// apply any tool or mapping boundary governing resolved itself.
-		resolvedBound = resolveBoundaryPath(
-			selectWorktreeDiscoveryBoundary(resolved, customBoundary, worktree.MatchToolLayout(resolved)).path,
-			mayProbe,
-		)
+	targetBound := resolveBoundaryPath(
+		selectWorktreeDiscoveryBoundary(resolved, customBoundary, worktree.MatchToolLayout(resolved)).path,
+		mayProbe,
+	)
+	switch {
+	case resolvedBound == "", !worktree.PathWithinRoot(resolved, resolvedBound):
+		// Either the recorded path had no boundary (for example a symlink
+		// alias into a non-Git worktree) or resolved escaped the recorded
+		// boundary; apply any tool or mapping boundary governing resolved.
+		resolvedBound = targetBound
+	case targetBound != "" && worktree.PathWithinRoot(targetBound, resolvedBound):
+		resolvedBound = targetBound
 	}
 	return discoverGitIdentityFromRoot(
 		findLocalGitRoot(resolved, resolvedBound, mayProbe),

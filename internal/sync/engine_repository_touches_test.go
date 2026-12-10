@@ -1141,4 +1141,13 @@ func TestRepositoryTouchesRespectDeletedWorktreeBoundaryAndRecovery(t *testing.T
 	bareCIFile := filepath.Join(dotfiles, ".roborev", "ci-worktrees", "roborev-ci-99-123456", "src", "main.go")
 	_, ok = obs.reference(sess, bareCIFile)
 	assert.False(t, ok)
+
+	// Missing file beneath an existing generic hosting subdirectory inside a
+	// normal repo still resolves to the enclosing repo.
+	fixtureDir := filepath.Join(appRepo, "worktrees", "github.com", "acme", "sample", "fixture")
+	require.NoError(t, os.MkdirAll(fixtureDir, 0o755))
+	ref, ok = obs.reference(sess, filepath.Join(fixtureDir, "new.go"))
+	require.True(t, ok)
+	require.NotNil(t, ref.Identity)
+	assert.Equal(t, "example.com/acme/app", ref.Identity.NormalizedRemote)
 }

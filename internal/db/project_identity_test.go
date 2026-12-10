@@ -2215,6 +2215,24 @@ func TestCopySessionMetadataFromPreservesRecoveredRemoteOverUnknown(t *testing.T
 		RemoteResolution:     export.ProjectResolutionResolved,
 		ObservedAt:           now,
 	}))
+	insertSession(t, oldDB, "wt-conflict", "app", func(s *Session) {
+		s.Machine = "local"
+		s.Cwd = "/t3code/worktrees/app/wt-old"
+		s.StartedAt = Ptr("2026-07-28T10:04:00Z")
+		s.EndedAt = Ptr("2026-07-28T10:05:00Z")
+	})
+	require.NoError(t, oldDB.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{
+		SessionID:            "wt-conflict",
+		Project:              "app",
+		Machine:              "local",
+		RootPath:             "/t3code/worktrees/app/wt-old",
+		RepositoryPath:       "/work/repo-a",
+		WorktreeRelationship: export.WorktreeLinked,
+		GitRemote:            "https://example.com/acme/repo-a.git",
+		GitRemoteName:        "origin",
+		RemoteResolution:     export.ProjectResolutionResolved,
+		ObservedAt:           now,
+	}))
 	require.NoError(t, oldDB.Close())
 
 	newDB := testSessionExportDB(t)
@@ -2225,17 +2243,18 @@ func TestCopySessionMetadataFromPreservesRecoveredRemoteOverUnknown(t *testing.T
 		s.EndedAt = Ptr("2026-07-28T10:01:00Z")
 	})
 	seedMessage(t, newDB, "wt-recovered", 0, "user", "2026-07-28T10:00:00Z", "")
+	// Neighbor-recovered observations leave GitRemoteName empty and mark RecoveredFromNeighbor.
 	require.NoError(t, newDB.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{
-		SessionID:            "wt-recovered",
-		Project:              "app",
-		Machine:              "local",
-		RootPath:             "/work/app/.claude/worktrees/gone",
-		RepositoryPath:       "/work/app",
-		WorktreeRelationship: export.WorktreeLinked,
-		GitRemote:            "https://example.com/acme/app.git",
-		GitRemoteName:        "origin",
-		RemoteResolution:     export.ProjectResolutionResolved,
-		ObservedAt:           now.Add(time.Minute),
+		SessionID:             "wt-recovered",
+		Project:               "app",
+		Machine:               "local",
+		RootPath:              "/work/app/.claude/worktrees/gone",
+		RepositoryPath:        "/work/app",
+		WorktreeRelationship:  export.WorktreeLinked,
+		GitRemote:             "https://example.com/acme/app.git",
+		RemoteResolution:      export.ProjectResolutionResolved,
+		ObservedAt:            now.Add(time.Minute),
+		RecoveredFromNeighbor: true,
 	}))
 	insertSession(t, newDB, "hist-resolved", "legacy", func(s *Session) {
 		s.Machine = "local"
@@ -2252,15 +2271,51 @@ func TestCopySessionMetadataFromPreservesRecoveredRemoteOverUnknown(t *testing.T
 		RemoteResolution: export.ProjectResolutionUnknown,
 		ObservedAt:       now.Add(time.Minute),
 	}))
+	insertSession(t, newDB, "wt-conflict", "app", func(s *Session) {
+		s.Machine = "local"
+		s.Cwd = "/t3code/worktrees/app/wt-old"
+		s.StartedAt = Ptr("2026-07-28T10:04:00Z")
+		s.EndedAt = Ptr("2026-07-28T10:05:00Z")
+	})
+	seedMessage(t, newDB, "wt-conflict", 0, "user", "2026-07-28T10:04:00Z", "")
+	// Conflicting neighbor recovery must not overwrite old repo-a.
+	require.NoError(t, newDB.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{
+		SessionID:             "wt-conflict",
+		Project:               "app",
+		Machine:               "local",
+		RootPath:              "/t3code/worktrees/app/wt-old",
+		RepositoryPath:        "/work/repo-b",
+		WorktreeRelationship:  export.WorktreeLinked,
+		GitRemote:             "https://example.com/acme/repo-b.git",
+		RemoteResolution:      export.ProjectResolutionResolved,
+		ObservedAt:            now.Add(time.Minute),
+		RecoveredFromNeighbor: true,
+	}))
 
 	require.NoError(t, newDB.CopySessionMetadataFrom(ctx, oldPath))
 
-	snaps, err := newDB.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"wt-recovered", "hist-resolved"})
+	// A subsequent normal write with neighbor-recovered repo-b must also preserve repo-a.
+	require.NoError(t, newDB.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{
+		SessionID:             "wt-conflict",
+		Project:               "app",
+		Machine:               "local",
+		RootPath:              "/t3code/worktrees/app/wt-old",
+		RepositoryPath:        "/work/repo-b",
+		WorktreeRelationship:  export.WorktreeLinked,
+		GitRemote:             "https://example.com/acme/repo-b.git",
+		RemoteResolution:      export.ProjectResolutionResolved,
+		ObservedAt:            now.Add(2 * time.Minute),
+		RecoveredFromNeighbor: true,
+	}))
+
+	snaps, err := newDB.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"wt-recovered", "hist-resolved", "wt-conflict"})
 	require.NoError(t, err)
 	assert.Equal(t, export.ProjectResolutionResolved, snaps["wt-recovered"].RemoteResolution)
 	assert.Equal(t, "example.com/acme/app", snaps["wt-recovered"].NormalizedRemote)
 	assert.Equal(t, export.ProjectResolutionResolved, snaps["hist-resolved"].RemoteResolution)
 	assert.Equal(t, "example.com/acme/legacy", snaps["hist-resolved"].NormalizedRemote)
+	assert.Equal(t, export.ProjectResolutionResolved, snaps["wt-conflict"].RemoteResolution)
+	assert.Equal(t, "example.com/acme/repo-a", snaps["wt-conflict"].NormalizedRemote)
 
 	exported, err := newDB.ExportSessionSummaries(ctx, SessionExportOptions{Limit: 10})
 	require.NoError(t, err)
@@ -2272,4 +2327,6 @@ func TestCopySessionMetadataFromPreservesRecoveredRemoteOverUnknown(t *testing.T
 	assert.Equal(t, "example.com/acme/app", byID["wt-recovered"].ProjectReference.Identity.NormalizedRemote)
 	require.NotNil(t, byID["hist-resolved"].ProjectReference.Identity)
 	assert.Equal(t, "example.com/acme/legacy", byID["hist-resolved"].ProjectReference.Identity.NormalizedRemote)
+	require.NotNil(t, byID["wt-conflict"].ProjectReference.Identity)
+	assert.Equal(t, "example.com/acme/repo-a", byID["wt-conflict"].ProjectReference.Identity.NormalizedRemote)
 }

@@ -1410,6 +1410,7 @@ func upsertSessionProjectIdentitySnapshotExec(
 		}
 		notOlder := !hasExistingObservedAt || obs.ObservedAt.IsZero() || !obs.ObservedAt.Before(existingObservedAt)
 		liveRemoteUpdate = !obs.SourceRecorded &&
+			!obs.RecoveredFromNeighbor &&
 			strings.TrimSpace(existingRecordedRemote) == "" &&
 			existing == export.ProjectResolutionResolved &&
 			obs.RemoteResolution == export.ProjectResolutionResolved &&

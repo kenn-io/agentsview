@@ -236,6 +236,14 @@ func TestDiscoverDeletedWorktreeIdentity(t *testing.T) {
 		assert.Equal(t, export.WorktreeMain, id.worktreeKind)
 		assert.Equal(t, "https://example.com/acme/myrepo.git", id.remotes["origin"])
 
+		// Missing files or subdirectories beneath the existing generic hosting
+		// directory also resolve to the enclosing repository.
+		missingSub := filepath.Join(fixtureDir, "missing-sub", "new.go")
+		subID := discoverLocalGitIdentity(missingSub, allowAll)
+		assert.Equal(t, resolvedRepo, subID.rootPath)
+		assert.Equal(t, export.WorktreeMain, subID.worktreeKind)
+		assert.Equal(t, "https://example.com/acme/myrepo.git", subID.remotes["origin"])
+
 		// A missing directory under the same generic hosting path still stops at the boundary.
 		gone := filepath.Join(repo, "worktrees", "github.com", "acme", "sample", "gone", "pkg")
 		missingID := discoverLocalGitIdentity(gone, allowAll)
@@ -315,6 +323,26 @@ func TestDiscoverDeletedWorktreeIdentity(t *testing.T) {
 		assert.Equal(t, resolvedTarget, id.rootPath)
 		assert.Equal(t, export.WorktreeMain, id.worktreeKind)
 		assert.Equal(t, "https://example.com/acme/dep.git", id.remotes["origin"])
+	})
+
+	t.Run("symlink alias into existing non-git worktree stops at target boundary", func(t *testing.T) {
+		base := t.TempDir()
+		repo := filepath.Join(base, "app")
+		require.NoError(t, os.MkdirAll(filepath.Join(repo, ".git"), 0o755))
+		require.NoError(t, os.WriteFile(
+			filepath.Join(repo, ".git", "config"),
+			[]byte("[remote \"origin\"]\n\turl = https://example.com/acme/app.git\n"),
+			0o644,
+		))
+		plainWT := filepath.Join(repo, ".claude", "worktrees", "plain")
+		require.NoError(t, os.MkdirAll(plainWT, 0o755))
+		alias := filepath.Join(base, "alias")
+		if err := os.Symlink(plainWT, alias); err != nil {
+			t.Skipf("symlink not supported: %v", err)
+		}
+
+		id := discoverLocalGitIdentity(alias, allowAll)
+		assert.Empty(t, id.rootPath)
 	})
 }
 

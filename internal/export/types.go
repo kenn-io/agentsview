@@ -219,6 +219,11 @@ type ProjectIdentityObservation struct {
 	// OriginImported marks an authoritative per-session identity loaded from
 	// origin metadata, exempting it from local checkout freshness checks.
 	OriginImported bool `json:"-"`
+	// RecoveredFromNeighbor marks an observation inferred from a surviving
+	// parent repository or sibling worktree after the session's checkout
+	// disappeared on disk. It fills unknown snapshots without overwriting
+	// conflicting saved identities as a live remote rename. It is not stored.
+	RecoveredFromNeighbor bool `json:"-"`
 }
 
 type SessionExportCursor struct {
