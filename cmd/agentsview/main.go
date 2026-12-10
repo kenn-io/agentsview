@@ -34,6 +34,7 @@ import (
 	"go.kenn.io/agentsview/internal/poller"
 	"go.kenn.io/agentsview/internal/power"
 	"go.kenn.io/agentsview/internal/rawderive"
+	"go.kenn.io/agentsview/internal/rawwatch"
 	"go.kenn.io/agentsview/internal/recall/extract"
 	"go.kenn.io/agentsview/internal/remotesync"
 	"go.kenn.io/agentsview/internal/secrets"
@@ -611,6 +612,20 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	if !hosted {
 		seedPricing(ctx, database, engine)
 	}
+	rawSyncBoard := rawwatch.NewStatusBoard(cfg.RawSyncUploadEnabled())
+	var rawSyncRunner *daemonRawSync
+	if cfg.RawSyncUploadEnabled() {
+		switch {
+		case archiveOnly:
+			rawSyncBoard.SetState(rawwatch.StateOffArchive, "raw sync upload is off in archive-only mode")
+		case cfg.NoSync:
+			rawSyncBoard.SetState(rawwatch.StateOffNoSync, "raw sync upload is off because --no-sync is set")
+		default:
+			rawSyncRunner = newDaemonRawSync(cfg, rawSyncBoard, idleTracker)
+			defer rawSyncRunner.Stop()
+		}
+	}
+
 	codexCloudStatus := codexcloud.NewStatusBoard()
 	codexCloudSync := newCodexCloudSyncer(cfg, config.LoadReadOnly, codexCloudStatus)
 	codexCloudTrigger := &codexCloudTrigger{}
@@ -660,6 +675,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	telemetryCapture, startScreenClaimMigration := telemetryCaptureHandler(cfg, telemetryReporter.Enabled(), telemetryReporter.CaptureHandler())
 	srvOpts := []server.Option{
 		server.WithCodexCloudStatus(codexCloudStatus),
+		server.WithRawCaptureStatus(rawSyncBoard),
 		server.WithVersion(server.VersionInfo{
 			Version:   version,
 			Commit:    commit,
@@ -868,6 +884,9 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	vectorServe.Start()
 	if ingestion != nil {
 		ingestion.StartWatchers()
+	}
+	if rawSyncRunner != nil {
+		rawSyncRunner.Start(ctx)
 	}
 	if idleTracker != nil {
 		go idleTracker.Run(ctx)

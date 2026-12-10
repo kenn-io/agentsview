@@ -301,7 +301,7 @@ func TestBackfillVersionEightMigrationPreservesQueueAndReceipt(t *testing.T) {
 	queued, found, err := store.QueueTombstone(t.Context(), gen.Source)
 	require.NoError(t, err)
 	require.True(t, found)
-	for _, statement := range []string{`DROP INDEX raw_source_base_objects_object_idx`, `DROP TRIGGER backfill_generation_deleted`, `DROP TABLE backfill_members`, `DROP TABLE backfill_roots`, `DROP TABLE backfill_providers`, `DROP TABLE backfill_runs`, `ALTER TABLE outbox_config DROP COLUMN destination`, `PRAGMA user_version=8`} {
+	for _, statement := range []string{`DROP INDEX raw_sources_last_captured_at_idx`, `DROP INDEX raw_sources_head_acknowledged_at_idx`, `ALTER TABLE raw_sources DROP COLUMN last_captured_at`, `ALTER TABLE raw_sources DROP COLUMN head_acknowledged_at`, `DROP INDEX raw_source_base_objects_object_idx`, `DROP TRIGGER backfill_generation_deleted`, `DROP TABLE backfill_members`, `DROP TABLE backfill_roots`, `DROP TABLE backfill_providers`, `DROP TABLE backfill_runs`, `ALTER TABLE outbox_config DROP COLUMN destination`, `PRAGMA user_version=8`} {
 		_, err = store.db.ExecContext(t.Context(), statement)
 		require.NoError(t, err)
 	}
@@ -357,7 +357,7 @@ func TestFreshSchemaMatchesVersionEightMigration(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "migrated.db")
 	store, err := Open(t.Context(), path)
 	require.NoError(t, err)
-	for _, statement := range []string{`DROP INDEX raw_source_base_objects_object_idx`, `DROP TRIGGER backfill_generation_deleted`, `DROP TABLE backfill_members`, `DROP TABLE backfill_roots`, `DROP TABLE backfill_providers`, `DROP TABLE backfill_runs`, `ALTER TABLE outbox_config DROP COLUMN destination`, `PRAGMA user_version=8`} {
+	for _, statement := range []string{`DROP INDEX raw_sources_last_captured_at_idx`, `DROP INDEX raw_sources_head_acknowledged_at_idx`, `ALTER TABLE raw_sources DROP COLUMN last_captured_at`, `ALTER TABLE raw_sources DROP COLUMN head_acknowledged_at`, `DROP INDEX raw_source_base_objects_object_idx`, `DROP TRIGGER backfill_generation_deleted`, `DROP TABLE backfill_members`, `DROP TABLE backfill_roots`, `DROP TABLE backfill_providers`, `DROP TABLE backfill_runs`, `ALTER TABLE outbox_config DROP COLUMN destination`, `PRAGMA user_version=8`} {
 		_, err = store.db.ExecContext(t.Context(), statement)
 		require.NoError(t, err)
 	}

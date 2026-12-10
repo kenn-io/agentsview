@@ -195,14 +195,32 @@ func TestHermesRawWatchOverLimitProfileKeepsSiblingUploads(t *testing.T) {
 	worker := NewWorker([]parser.Provider{provider}, capturer, auditor, rawupload.New(store, transport, "device-a"))
 
 	// An event inside the over-limit profile falls back to an audit that
-	// captures and uploads the sibling instead of failing the batch.
+	// captures and uploads the sibling instead of failing the batch, while
+	// recording a path-free capture warning on the worker.
 	require.NoError(t, worker.HandleBatch(t.Context(), syncpkg.WatchBatch{Paths: []string{alphaKey}}))
+	assert.NotEmpty(t, worker.CaptureWarning())
+	assert.NotContains(t, worker.CaptureWarning(), container)
 	manifests := hermesManifestsByKey(transport)
 	assert.Contains(t, manifests, betaKey)
 	assert.NotContains(t, manifests, alphaKey)
 
 	require.NoError(t, worker.AuditAll(t.Context()), "a periodic audit treats the rejected home as partial discovery")
+	assert.NotEmpty(t, worker.CaptureWarning())
+	assert.NotContains(t, worker.CaptureWarning(), container)
+
+	// A bounded scan still in progress must not emit a premature warning.
+	boundedAuditor := NewAuditor(store, capturer, 1)
+	t.Cleanup(boundedAuditor.Close)
+	boundedWorker := NewWorker([]parser.Provider{provider}, capturer, boundedAuditor, nil)
+	require.NoError(t, boundedWorker.AuditAll(t.Context()))
+	assert.Empty(t, boundedWorker.CaptureWarning())
+
 	err = worker.HandleBatch(t.Context(), syncpkg.WatchBatch{FullSync: true})
 	require.ErrorIs(t, err, ErrFullSyncIncomplete, "a full audit reports the skipped home as incomplete")
 	assert.NotContains(t, hermesManifestsByKey(transport), alphaKey)
+
+	// Removing the over-limit profile lets the next audit clear the warning.
+	require.NoError(t, os.RemoveAll(filepath.Join(container, "alpha")))
+	require.NoError(t, worker.AuditAll(t.Context()))
+	assert.Empty(t, worker.CaptureWarning())
 }

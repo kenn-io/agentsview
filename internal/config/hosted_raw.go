@@ -6,13 +6,19 @@ import (
 	"os"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/BurntSushi/toml"
 )
 
 // RawSyncConfig selects workstation behavior while raw capture uploads sources.
 type RawSyncConfig struct {
-	Hosted bool `toml:"hosted" json:"hosted"`
+	Hosted            bool   `toml:"hosted" json:"hosted"`
+	Upload            bool   `toml:"upload" json:"upload,omitempty"`
+	Server            string `toml:"server" json:"server,omitempty"`
+	DeviceID          string `toml:"device_id" json:"device_id,omitempty"`
+	CredentialFile    string `toml:"credential_file" json:"-"`
+	AllowInsecureHTTP bool   `toml:"allow_insecure_http" json:"allow_insecure_http,omitempty"`
 }
 
 // ErrHostedRawMode identifies local work refused by the hosted raw setting.
@@ -25,6 +31,9 @@ var ErrRawSyncHostedEnv = errors.New("AGENTSVIEW_RAW_SYNC_HOSTED must be a boole
 // ErrRawSyncConfig identifies invalid settings in the recognized raw_sync section.
 var ErrRawSyncConfig = errors.New("invalid raw_sync configuration")
 
+// ErrRawSyncCredentialFile identifies failures reading [raw_sync] credential_file.
+var ErrRawSyncCredentialFile = errors.New("invalid raw_sync credential_file")
+
 type rawSyncConfigError string
 
 func (e rawSyncConfigError) Error() string        { return string(e) }
@@ -32,6 +41,28 @@ func (e rawSyncConfigError) Is(target error) bool { return target == ErrRawSyncC
 
 // HostedRawMode disables local derivation without changing archive custody.
 func (c Config) HostedRawMode() bool { return c.RawSync.Hosted }
+
+// RawSyncUploadEnabled reports whether the daemon should run hosted raw capture
+// and upload in the background.
+func (c Config) RawSyncUploadEnabled() bool { return c.RawSync.Upload }
+
+// ResolveCredential returns the raw-sync device credential from
+// AGENTSVIEW_RAW_SYNC_CREDENTIAL when set, or from [raw_sync] credential_file.
+// Returns "", nil when neither source is configured.
+func (r RawSyncConfig) ResolveCredential() (string, error) {
+	if env := os.Getenv("AGENTSVIEW_RAW_SYNC_CREDENTIAL"); env != "" {
+		return env, nil
+	}
+	file := strings.TrimSpace(r.CredentialFile)
+	if file == "" {
+		return "", nil
+	}
+	secret, err := readSettingSecretFile("[raw_sync] credential_file", file)
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", ErrRawSyncCredentialFile, err)
+	}
+	return secret, nil
+}
 
 // decodeRawSyncValue validates the decoded [raw_sync] TOML value without
 // echoing rejected values in error messages.
@@ -51,16 +82,52 @@ func decodeRawSyncValue(value any) (RawSyncConfig, error) {
 
 	var cfg RawSyncConfig
 	for _, k := range keys {
-		if k != "hosted" {
+		switch k {
+		case "hosted":
+			v, ok := table[k].(bool)
+			if !ok {
+				return RawSyncConfig{}, rawSyncConfigError("raw_sync.hosted must be a boolean")
+			}
+			cfg.Hosted = v
+		case "upload":
+			v, ok := table[k].(bool)
+			if !ok {
+				return RawSyncConfig{}, rawSyncConfigError("raw_sync.upload must be a boolean")
+			}
+			cfg.Upload = v
+		case "allow_insecure_http":
+			v, ok := table[k].(bool)
+			if !ok {
+				return RawSyncConfig{}, rawSyncConfigError("raw_sync.allow_insecure_http must be a boolean")
+			}
+			cfg.AllowInsecureHTTP = v
+		case "server":
+			v, ok := table[k].(string)
+			if !ok {
+				return RawSyncConfig{}, rawSyncConfigError("raw_sync.server must be a string")
+			}
+			cfg.Server = strings.TrimSpace(v)
+		case "device_id":
+			v, ok := table[k].(string)
+			if !ok {
+				return RawSyncConfig{}, rawSyncConfigError("raw_sync.device_id must be a string")
+			}
+			cfg.DeviceID = strings.TrimSpace(v)
+		case "credential_file":
+			v, ok := table[k].(string)
+			if !ok {
+				return RawSyncConfig{}, rawSyncConfigError("raw_sync.credential_file must be a string")
+			}
+			cfg.CredentialFile = strings.TrimSpace(v)
+		case "credential":
 			return RawSyncConfig{}, rawSyncConfigError(
-				"raw_sync." + k + " is an unknown config key. Use raw_sync.hosted",
+				"raw_sync.credential is not supported; use raw_sync.credential_file or AGENTSVIEW_RAW_SYNC_CREDENTIAL",
+			)
+		default:
+			return RawSyncConfig{}, rawSyncConfigError(
+				"raw_sync." + k + " is an unknown config key",
 			)
 		}
-		hosted, ok := table[k].(bool)
-		if !ok {
-			return RawSyncConfig{}, rawSyncConfigError("raw_sync.hosted must be a boolean")
-		}
-		cfg.Hosted = hosted
 	}
 	return cfg, nil
 }

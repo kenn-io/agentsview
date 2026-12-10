@@ -23,14 +23,27 @@ type generationUploader interface {
 	UploadNext(context.Context) (rawupload.Result, bool, error)
 }
 
+type rawUploadStepError struct{ err error }
+
+func (e rawUploadStepError) Error() string { return e.err.Error() }
+func (e rawUploadStepError) Unwrap() error { return e.err }
+
+// IsUploadError reports whether an error returned by Worker came from upload
+// draining rather than local source capture or discovery.
+func IsUploadError(err error) bool {
+	_, ok := errors.AsType[rawUploadStepError](err)
+	return ok
+}
+
 // Worker serializes watcher capture, audit, and upload work so hosted raw mode
 // has one bounded laptop-side work stream.
 type Worker struct {
-	mu        sync.Mutex
-	providers []parser.Provider
-	capturer  *rawcapture.Capturer
-	auditor   *Auditor
-	uploader  generationUploader
+	mu              sync.Mutex
+	providers       []parser.Provider
+	capturer        *rawcapture.Capturer
+	auditor         *Auditor
+	uploader        generationUploader
+	captureWarnings map[parser.AgentType]string
 }
 
 type fullAuditStatus struct {
@@ -46,9 +59,53 @@ func NewWorker(
 	uploader generationUploader,
 ) *Worker {
 	return &Worker{
-		providers: append([]parser.Provider(nil), providers...),
-		capturer:  capturer, auditor: auditor, uploader: uploader,
+		providers:       append([]parser.Provider(nil), providers...),
+		capturer:        capturer,
+		auditor:         auditor,
+		uploader:        uploader,
+		captureWarnings: make(map[parser.AgentType]string),
 	}
+}
+
+// CaptureWarning returns the active path-free capture or incomplete-scan
+// warning across providers, or "" when every provider's latest completed scan
+// succeeded without omissions or errors.
+func (w *Worker) CaptureWarning() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	var selected parser.AgentType
+	var reason string
+	for provider, msg := range w.captureWarnings {
+		if msg == "" {
+			continue
+		}
+		if reason == "" || provider < selected {
+			selected, reason = provider, msg
+		}
+	}
+	return reason
+}
+
+func (w *Worker) recordCaptureErrorLocked(ctx context.Context, provider parser.AgentType, err error) {
+	if err == nil || ctx.Err() != nil || errors.Is(err, context.Canceled) {
+		return
+	}
+	reason := ClassifyError(err)
+	if reason == "" {
+		reason = "capture failed"
+	}
+	w.captureWarnings[provider] = reason
+}
+
+func (w *Worker) recordAuditResultLocked(provider parser.AgentType, result AuditResult) {
+	if !result.PassFinished {
+		return
+	}
+	if result.IncompleteReason != "" {
+		w.captureWarnings[provider] = result.IncompleteReason
+		return
+	}
+	delete(w.captureWarnings, provider)
 }
 
 // HandleBatch captures physical sources named by one watcher batch, promotes
@@ -85,11 +142,14 @@ func (w *Worker) HandleBatch(
 		if provider.Capabilities().RawCapture.Support != parser.CapabilitySupported {
 			continue
 		}
+		providerType := provider.Definition().Type
 		plan, err := provider.WatchPlan(ctx)
 		if err != nil {
+			w.recordCaptureErrorLocked(ctx, providerType, err)
 			return err
 		}
 		needsAudit := false
+		rejected := false
 		seen := make(map[string]struct{})
 		for _, path := range batch.Paths {
 			for _, root := range plan.Roots {
@@ -100,6 +160,7 @@ func (w *Worker) HandleBatch(
 					needsAudit = true
 					break
 				} else if err != nil {
+					w.recordCaptureErrorLocked(ctx, providerType, err)
 					return fmt.Errorf("rawwatch: inspect changed source: %w", err)
 				}
 				sources, err := parser.RawCaptureSourcesForChangedPath(
@@ -108,6 +169,7 @@ func (w *Worker) HandleBatch(
 					},
 				)
 				if err != nil {
+					w.recordCaptureErrorLocked(ctx, providerType, err)
 					return err
 				}
 				if len(sources) == 0 {
@@ -119,20 +181,31 @@ func (w *Worker) HandleBatch(
 						continue
 					}
 					seen[key] = struct{}{}
-					if _, err := w.capturer.Capture(ctx, provider, source); err != nil {
+					capture, err := w.capturer.Capture(ctx, provider, source)
+					if err != nil {
 						if errors.Is(err, rawcapture.ErrSourceChanged) ||
 							rawWatchPathMissing(path) {
 							needsAudit = true
 							continue
 						}
+						w.recordCaptureErrorLocked(ctx, providerType, err)
 						return fmt.Errorf("rawwatch: capture changed source: %w", err)
+					}
+					if capture.Status == rawcapture.StatusRejected {
+						rejected = true
+						w.captureWarnings[providerType] = "capture skipped rejected sources"
 					}
 				}
 			}
 		}
 		if needsAudit {
-			if _, err := w.auditor.AuditProvider(ctx, provider); err != nil {
+			result, err := w.auditor.AuditProvider(ctx, provider)
+			if err != nil {
+				w.recordCaptureErrorLocked(ctx, providerType, err)
 				return err
+			}
+			if !rejected {
+				w.recordAuditResultLocked(providerType, result)
 			}
 		}
 	}
@@ -176,9 +249,13 @@ func (w *Worker) auditAllLocked(ctx context.Context) error {
 		if provider.Capabilities().RawCapture.Support != parser.CapabilitySupported {
 			continue
 		}
-		if _, err := w.auditor.AuditProvider(ctx, provider); err != nil {
-			return fmt.Errorf("rawwatch: audit %s: %w", provider.Definition().Type, err)
+		providerType := provider.Definition().Type
+		result, err := w.auditor.AuditProvider(ctx, provider)
+		if err != nil {
+			w.recordCaptureErrorLocked(ctx, providerType, err)
+			return fmt.Errorf("rawwatch: audit %s: %w", providerType, err)
 		}
+		w.recordAuditResultLocked(providerType, result)
 	}
 	return nil
 }
@@ -189,12 +266,15 @@ func (w *Worker) auditAllFullLocked(ctx context.Context) (fullAuditStatus, error
 		if provider.Capabilities().RawCapture.Support != parser.CapabilitySupported {
 			continue
 		}
+		providerType := provider.Definition().Type
 		result, err := w.auditor.AuditProviderFull(ctx, provider)
 		if err != nil {
+			w.recordCaptureErrorLocked(ctx, providerType, err)
 			return status, fmt.Errorf(
-				"rawwatch: full audit %s: %w", provider.Definition().Type, err,
+				"rawwatch: full audit %s: %w", providerType, err,
 			)
 		}
+		w.recordAuditResultLocked(providerType, result)
 		status.degraded += result.Degraded
 		status.complete = status.complete && result.Complete
 	}
@@ -211,7 +291,7 @@ func (w *Worker) drainLocked(ctx context.Context) error {
 			if errors.Is(err, rawupload.ErrPermanentFailure) {
 				continue
 			}
-			return fmt.Errorf("rawwatch: upload generation: %w", err)
+			return rawUploadStepError{err: fmt.Errorf("rawwatch: upload generation: %w", err)}
 		}
 		if !found {
 			return nil
