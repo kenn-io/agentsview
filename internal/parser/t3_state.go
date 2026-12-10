@@ -45,11 +45,11 @@ func T3SessionID(driver, nativeID string) (string, bool) {
 		// T3 names a Pi thread by its session file; the stored ID is the
 		// file header's id, else the file stem, as pi.go derives it.
 		nativeID = parentTranscriptSessionID(nativeID)
-		if !t3SafeName(nativeID) {
+		if !evenerSafeID(nativeID) {
 			return "", false
 		}
 	case AgentMuse:
-		if !t3SafeName(nativeID) {
+		if !evenerSafeID(nativeID) {
 			return "", false
 		}
 	default:
@@ -61,8 +61,4 @@ func T3SessionID(driver, nativeID string) (string, bool) {
 		nativeID = strings.ToLower(nativeID)
 	}
 	return def.IDPrefix + nativeID, true
-}
-
-func t3SafeName(s string) bool {
-	return s != "" && !strings.ContainsAny(s, "\\/:\x00") && isSafeSinglePathComponent(s)
 }
