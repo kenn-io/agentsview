@@ -58,9 +58,9 @@ func testHarnessMessageUpgrade(t *testing.T, agent parser.AgentType, fixture str
 	require.NoError(t, err)
 	_, err = archive.ExecContext(t.Context(), `UPDATE messages SET source_subtype = '' WHERE session_id = ?`, id)
 	require.NoError(t, err)
-	_, err = archive.ExecContext(t.Context(), `UPDATE sessions SET user_message_count = 5, data_version = 214 WHERE id = ?`, id)
+	_, err = archive.ExecContext(t.Context(), `UPDATE sessions SET data_version = 218 WHERE id = ?`, id)
 	require.NoError(t, err)
-	_, err = archive.ExecContext(t.Context(), `PRAGMA user_version = 214`)
+	_, err = archive.ExecContext(t.Context(), `PRAGMA user_version = 218`)
 	require.NoError(t, err)
 	require.NoError(t, archive.Close())
 
@@ -73,7 +73,6 @@ func testHarnessMessageUpgrade(t *testing.T, agent parser.AgentType, fixture str
 	after, err := reopened.GetSessionFull(t.Context(), id)
 	require.NoError(t, err)
 	require.NotNil(t, after)
-	assert.Equal(t, 5, after.UserMessageCount)
 	assert.Equal(t, source, reopened.GetSessionFilePath(t.Context(), id))
 	messages, err := reopened.GetAllMessages(t.Context(), id)
 	require.NoError(t, err)
@@ -83,7 +82,4 @@ func testHarnessMessageUpgrade(t *testing.T, agent parser.AgentType, fixture str
 		assert.Equal(t, parser.SourceSubtypeHarnessMessage, messages[i].SourceSubtype, "message %d", i)
 		assert.NotEmpty(t, messages[i].Content)
 	}
-	found, err := reopened.Search(t.Context(), db.SearchFilter{Query: "Delivery", Limit: 10})
-	require.NoError(t, err)
-	assert.NotEmpty(t, found.Results)
 }

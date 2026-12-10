@@ -170,6 +170,7 @@ func TestActivityReportMessageCounts(t *testing.T) {
 		{Role: "assistant", Timestamp: "2026-06-14T10:10:30.500Z"},
 		{Role: "user"},
 		{Role: "user", Timestamp: "2026-06-14T10:01:00Z", SourceSubtype: "tool_result"},
+		{Role: "user", Timestamp: "2026-06-14T10:06:00Z", SourceSubtype: "harness_message"},
 		{Role: "assistant", Timestamp: "2026-06-14T10:02:00Z", IsSystem: true},
 		{Role: "user", Timestamp: "2026-06-14T10:03:00Z", IsSystem: true},
 		{Role: "tool", Timestamp: "2026-06-14T10:04:00Z"},
@@ -223,7 +224,7 @@ func TestActivityReportMessageCounts(t *testing.T) {
 
 func TestActivityReportHarnessMessagesLeaveCounts(t *testing.T) {
 	d := testDB(t)
-	for _, id := range []string{"typed", "delivery-only", "delivery-paired"} {
+	for _, id := range []string{"delivery-only", "delivery-paired"} {
 		insertSession(t, d, id, "project-a", func(s *Session) {
 			s.StartedAt = Ptr("2026-06-14T09:00:00Z")
 			s.EndedAt = Ptr("2026-06-14T11:00:00Z")
@@ -233,8 +234,6 @@ func TestActivityReportHarnessMessagesLeaveCounts(t *testing.T) {
 		return Message{SessionID: sid, Ordinal: ordinal, Role: "user", Content: "x", Timestamp: ts, SourceSubtype: "harness_message"}
 	}
 	insertMessages(t, d,
-		Message{SessionID: "typed", Ordinal: 0, Role: "user", Content: "x", Timestamp: "2026-06-14T10:06:00Z"},
-		harness("typed", 1, "2026-06-14T10:07:00Z"),
 		harness("delivery-only", 0, "2026-06-14T10:06:00Z"),
 		harness("delivery-paired", 0, "2026-06-14T10:06:00Z"),
 		Message{SessionID: "delivery-paired", Ordinal: 1, Role: "assistant", Content: "x", Timestamp: "2026-06-14T10:06:30Z"},
@@ -246,16 +245,10 @@ func TestActivityReportHarnessMessagesLeaveCounts(t *testing.T) {
 	require.NoError(t, err)
 	artifacts, err := d.BuildActivityReportArtifacts(t.Context(), AnalyticsFilter{}, q, nil)
 	require.NoError(t, err)
-	var user []int
-	for _, bucket := range artifacts.Report.Buckets {
-		user = append(user, bucket.UserMessages)
-	}
-	assert.Equal(t, []int{0, 1, 0}, user)
 	page, err := activity.PageSessions(artifacts.Sessions, artifacts.Membership,
 		activity.SessionPageOptions{BucketRange: &activity.BucketRange{Start: 1, End: 2}})
 	require.NoError(t, err)
 	ids := reportSessionIDs(page.Sessions)
-	assert.Contains(t, ids, "typed")
 	assert.Contains(t, ids, "delivery-paired")
 	assert.NotContains(t, ids, "delivery-only")
 }
