@@ -1375,7 +1375,9 @@ func TestClaudeMarkedForkDropsCopiedPromptAcrossBranches(t *testing.T) {
 	require.NotEmpty(t, results)
 	own := ownLines(results)
 	assert.NotContains(t, own, "copied prompt")
-	assert.Contains(t, own, "branch one")
+	// The fork keeps the DAG's branch semantics: the later branch wins, as in
+	// an unmarked transcript, rather than both merging into one chain.
+	assert.NotContains(t, own, "branch one")
 	assert.Contains(t, own, "branch two")
 }
 

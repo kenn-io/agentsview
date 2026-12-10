@@ -685,10 +685,16 @@ scan:
 	if !complete || len(forkSeq) < markedThrough {
 		return plan, nil
 	}
-	// The markers identify the copies, so every branch hanging off them
-	// is re-rooted rather than failing open and counting them twice.
+	// The markers identify the copies, so they are dropped even at a
+	// branched boundary. There the last copied row stays as the single root
+	// the branches hang off, so the DAG keeps its branch semantics.
+	var ok bool
 	plan.dropCount = markedThrough
-	plan.dropUUIDs, _ = claudeReplayTrim(forkSeq, markedThrough)
+	plan.dropUUIDs, ok = claudeReplayTrim(forkSeq, markedThrough)
+	if !ok {
+		plan.dropCount--
+		delete(plan.dropUUIDs, forkSeq[markedThrough-1].uuid)
+	}
 	return plan, nil
 }
 

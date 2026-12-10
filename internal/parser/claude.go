@@ -1050,7 +1050,6 @@ func claudeParseSessionFrom(
 		appendedCustomTitle    string
 		sawNewPRLink           bool
 		sawCostState           bool
-		sawDerivedFrom         bool
 	)
 
 	consumed, _, err := readJSONLFromCounting(
@@ -1068,9 +1067,6 @@ func claudeParseSessionFrom(
 				}
 			}
 			entryType := gjson.Get(line, "type").Str
-			if entryType == "derived-from" {
-				sawDerivedFrom = true
-			}
 			if claudeSessionIdentityUpdate(line, stored) {
 				sawSessionIdentityEdit = true
 			}
@@ -1226,9 +1222,6 @@ func claudeParseSessionFrom(
 		*scan.storedSessionName != appendedCustomTitle {
 		return nil, nil, time.Time{}, 0, needsFullParse(ErrClaudeIncrementalNeedsFullParse, "new title")
 	}
-	if sawDerivedFrom {
-		return nil, nil, time.Time{}, 0, needsFullParse(ErrClaudeIncrementalNeedsFullParse, "launcher record")
-	}
 	if sawSessionIdentityEdit {
 		return nil, nil, time.Time{}, 0, needsFullParse(ErrClaudeIncrementalNeedsFullParse, "session identity changed")
 	}
@@ -1355,8 +1348,12 @@ func claudeParseSessionFrom(
 // first-non-empty-wins, so a field whose stored value is already set can
 // never be changed by an append; gating on the stored values keeps routine
 // appends incremental even though real CLI transcripts carry a top-level
-// entrypoint on most message lines.
+// entrypoint on most message lines. A derived-from record names the
+// session's launcher, so it always counts.
 func claudeSessionIdentityUpdate(line string, stored claudeStoredIdentity) bool {
+	if gjson.Get(line, "type").Str == "derived-from" {
+		return true
+	}
 	if stored.agentLabel == "" &&
 		strings.TrimSpace(gjson.Get(line, "agentSetting").Str) != "" {
 		return true
