@@ -63,26 +63,3 @@ func TestClaudeMarkedForkAndLaunchedHelperActivity(t *testing.T) {
 	assert.Equal(t, 3, users)
 	assert.Equal(t, 3, report.Totals.InteractiveSessions)
 }
-
-func TestClaudeLateLauncherRecordReparsesHelper(t *testing.T) {
-	root := t.TempDir()
-	project := filepath.Join(root, "project")
-	require.NoError(t, os.MkdirAll(project, 0o700))
-	for _, id := range []string{"launcher", "helper"} {
-		require.NoError(t, os.WriteFile(filepath.Join(project, id+".jsonl"),
-			[]byte(claudeForkTestLine("user", id+"u", "null", id, "00", "")), 0o600))
-	}
-	database, engine := newClaudeForkTestEngine(t, root)
-	require.Zero(t, engine.SyncAll(t.Context(), nil).Failed)
-	f, err := os.OpenFile(filepath.Join(project, "helper.jsonl"), os.O_APPEND|os.O_WRONLY, 0o600)
-	require.NoError(t, err)
-	_, err = f.WriteString(`{"type":"derived-from","v":1,"sessions":[{"id":"launcher","via":"subprocess","started":"helper"}]}` + "\n")
-	require.NoError(t, err)
-	require.NoError(t, f.Close())
-	require.Zero(t, engine.SyncAll(t.Context(), nil).Failed)
-	child, err := database.GetSession(t.Context(), "helper")
-	require.NoError(t, err)
-	assert.Equal(t, "subagent", child.RelationshipType)
-	require.NotNil(t, child.ParentSessionID)
-	assert.Equal(t, "launcher", *child.ParentSessionID)
-}

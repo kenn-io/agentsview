@@ -212,11 +212,11 @@ func TestImageTextCompatibilityVersion(t *testing.T) {
 
 func TestUsageKeyCompatibilityVersion(t *testing.T) {
 	const legacyVersion = 204
+	// Later scoped versions reparse nothing, so no scope entry decides the result.
+	t.Cleanup(EmptyDataVersionScopesAfterForTest(legacyVersion))
 	path := filepath.Join(t.TempDir(), "archive.db")
 	d := testDBAtPath(t, path, "usage key compatibility")
-	// Scoped versions above legacyVersion leave Claude sessions pending a
-	// reparse, so the session belongs to a provider none of them names.
-	insertSession(t, d, "complete", "project", func(s *Session) { s.Agent = string(parser.AgentGemini) })
+	insertSession(t, d, "complete", "project")
 	require.NoError(t, d.SetSessionDataVersion(t.Context(), "complete", legacyVersion))
 	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
 		return writeUserVersion(t.Context(), tx, legacyVersion)
