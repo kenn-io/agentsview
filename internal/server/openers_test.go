@@ -152,7 +152,7 @@ func TestFindOpenersMacEditorBundles(t *testing.T) {
 			cand.bins = bins
 			got := findOpeners([]openerCandidate{cand})
 			require.Len(t, got, 1)
-			assert.Equal(t, bundle, got[0].Bin)
+			assert.Equal(t, root+"/"+w.bundle, got[0].Bin)
 		})
 	}
 	t.Run("PATH command wins over bundle", func(t *testing.T) {
@@ -189,8 +189,7 @@ func TestLaunchOpenerEditorBundle(t *testing.T) {
 		root := t.TempDir()
 		out := filepath.Join(root, "args")
 		fakeOpen(t, "#!/bin/sh\nprintf '%s\\n' \"$@\" > \""+out+"\"\n")
-		dir := filepath.Join(root, "my project")
-		require.NoError(t, os.MkdirAll(dir, 0o755))
+		dir := t.TempDir()
 		bundle := "/Applications/Visual Studio Code.app"
 		require.NoError(t, launchOpener(t.Context(), Opener{Kind: "editor", Bin: bundle}, dir))
 		got, err := os.ReadFile(out)
