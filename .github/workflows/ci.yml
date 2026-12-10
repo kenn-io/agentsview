@@ -7,7 +7,9 @@ env:
   GOPROXY: "https://proxy.golang.org|direct"
   # Compile with module-relative source paths so identical source shares one
   # Go build cache across checkouts and worktrees.
-  GOFLAGS: -trimpath
+  # Tests run in random order, seeded by the run ID so a rerun keeps the order.
+  # To reproduce a failure, pass the -shuffle value from the step log to go test.
+  GOFLAGS: -trimpath -shuffle=${{ github.run_id }}
 
 on:
   workflow_call:
