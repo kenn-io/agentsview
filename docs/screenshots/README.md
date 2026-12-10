@@ -107,8 +107,8 @@ adds the worker's CPU count, memory, and measured disk flush latency, and a CPU
 profile of sync in `sync-cpu.pprof`. When `OTEL_EXPORTER_OTLP_ENDPOINT` is set,
 the job also sends the trace to that collector over OTLP/HTTP.
 
-The two runs execute at the same time. They share no files or containers, and
-a failure in one stops the other. Each run:
+The two runs execute at the same time. They share no files or containers, and a
+failure in one stops the other. Each run:
 
 1. Builds the frontend and Go binary from retained dependencies with networking
    disabled and fixed build metadata.
@@ -176,14 +176,14 @@ Most captures use a 1440×900 viewport at scale 1, dark mode, and English. The
 corpus supplies the timezone and reference time. Cases run on parallel
 Playwright workers (`SCREENSHOT_WORKERS`, default 16), each in its own tab of
 one shared browser, against one server. A case that changes server state is
-tagged `@serial` and runs alone after the others.
-Activity captures use the completed previous week so the server's live cutoff
-cannot move between runs. The browser disables partial rasterization to avoid
-different edge pixels after identical page loads. Captures hide session
-identifiers and refresh timing labels; measured request latency varies between
-machines even with a fixed browser clock. Response fixtures illustrate
-unavailable integrations and selected analysis states. Capture does not invoke
-models, contact GitHub, or start cloud sync.
+tagged `@serial` and runs alone after the others. Activity captures use the
+completed previous week so the server's live cutoff cannot move between runs.
+The browser disables partial rasterization to avoid different edge pixels after
+identical page loads. Captures hide session identifiers and refresh timing
+labels; measured request latency varies between machines even with a fixed
+browser clock. Response fixtures illustrate unavailable integrations and
+selected analysis states. Capture does not invoke models, contact GitHub, or
+start cloud sync.
 
 Run focused pipeline tests before preparing a new capture revision:
 
