@@ -1091,6 +1091,7 @@ func claudeParseSessionFrom(
 		appendedCustomTitle    string
 		sawNewPRLink           bool
 		sawCostState           bool
+		sawCopiedForkRow       bool
 	)
 
 	consumed, _, err := readJSONLFromCounting(
@@ -1199,6 +1200,9 @@ func claudeParseSessionFrom(
 				entryType != "assistant" {
 				return
 			}
+			if gjson.Get(line, "forkedFrom.sessionId").Str != "" {
+				sawCopiedForkRow = true
+			}
 			ts := extractTimestamp(line)
 			entries = append(entries, dagEntry{
 				uuid:       strings.Clone(gjson.Get(line, "uuid").Str),
@@ -1268,6 +1272,11 @@ func claudeParseSessionFrom(
 	}
 	if sawNewPRLink {
 		return nil, nil, time.Time{}, 0, needsFullParse(ErrClaudeIncrementalNeedsFullParse, "new PR link")
+	}
+	// A fork's copied lead-in can still be arriving when an earlier sync
+	// stored the file; only the full parser trims copied rows.
+	if sawCopiedForkRow {
+		return nil, nil, time.Time{}, 0, needsFullParse(ErrClaudeIncrementalNeedsFullParse, "copied fork row")
 	}
 	// A new cost-state total replaces the stored session total, which only
 	// the full parse writes.
