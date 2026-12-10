@@ -626,6 +626,14 @@ func newProjectsCommand() *cobra.Command {
 }
 
 func newHealthCommand() *cobra.Command {
+	return newHealthCommandWithFlags(true)
+}
+
+func newSessionHealthCommand() *cobra.Command {
+	return newHealthCommandWithFlags(false)
+}
+
+func newHealthCommandWithFlags(includeSharedFlags bool) *cobra.Command {
 	var cfg HealthConfig
 	cmd := &cobra.Command{
 		Use:   "health [session-id]",
@@ -644,11 +652,13 @@ func newHealthCommand() *cobra.Command {
 			return runHealth(cmd, args, cfg)
 		},
 	}
-	registerFormatFlags(cmd.Flags())
 	cmd.Flags().IntVar(&cfg.Limit, "limit",
 		defaultHealthLimit,
 		"Number of sessions to list (max 500)")
-	registerRemoteReadFlags(cmd, cmd.Flags())
+	if includeSharedFlags {
+		registerFormatFlags(cmd.Flags())
+		registerRemoteReadFlags(cmd, cmd.Flags())
+	}
 	return cmd
 }
 

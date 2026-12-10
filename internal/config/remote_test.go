@@ -13,6 +13,7 @@ func TestRemoteConfigLayering(t *testing.T) {
 	for _, tc := range []struct{ name, urlEnv, tokenEnv, config, wantURL, wantURLOrigin, wantTokenOrigin, wantError string }{
 		{name: "environment override", urlEnv: "https://override.example", config: "[remote]\nurl = 'https://hub.example'\ntoken_file = 'token'\n[vector]\nprovider = 'invalid'\n", wantURL: "https://override.example"},
 		{name: "whitespace is unset", urlEnv: " \t ", tokenEnv: "  ", config: "[remote]\nurl = 'https://hub.example'\ntoken_file = 'token'\n", wantURL: "https://hub.example", wantURLOrigin: "[remote]", wantTokenOrigin: "[remote] token_file"},
+		{name: "whitespace token_file in toml is unset", config: "[remote]\nurl = 'https://hub.example'\ntoken_file = ' \t '\n", wantURL: "https://hub.example", wantURLOrigin: "[remote]"},
 		{name: "unknown key", config: "[remote]\nurl = 'https://hub.example'\ntoken_fil = 'token'\n", wantError: "remote.token_fil: unknown config key"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -31,7 +32,11 @@ func TestRemoteConfigLayering(t *testing.T) {
 			if tc.wantURLOrigin != "" {
 				assert.Equal(t, tc.wantURLOrigin, cfg.URLOrigin)
 				assert.Equal(t, tc.wantTokenOrigin, cfg.TokenOrigin)
-				assert.Equal(t, filepath.Join(dir, "token"), cfg.TokenFile)
+				if tc.wantTokenOrigin != "" {
+					assert.Equal(t, filepath.Join(dir, "token"), cfg.TokenFile)
+				} else {
+					assert.Empty(t, cfg.TokenFile)
+				}
 			}
 		})
 	}

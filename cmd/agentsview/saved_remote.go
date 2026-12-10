@@ -58,17 +58,17 @@ func applySavedRemote(cmd *cobra.Command) error {
 	}
 	remote, err := config.LoadRemote()
 	if err != nil {
-		return withCLIHint(fmt.Errorf("loading saved remote: %w", err), "fix [remote] in config.toml, or pass --local")
+		return withCLIHint(fmt.Errorf("loading saved remote: %w", err), savedRemoteConfigHint(cmd))
 	}
 	if tokenFile, _ := flags.GetString("server-token-file"); strings.TrimSpace(tokenFile) != "" {
 		if remote.URL == "" {
 			return nil
 		}
 		return cliUsageError(errors.New("--server-token-file requires --server"),
-			"pass --server URL with it, omit it to read the saved [remote] target, or pass --local")
+			savedRemoteTokenFileHint(cmd))
 	}
 	if err := remote.Validate(); err != nil {
-		return withCLIHint(err, "fix [remote] in config.toml, or pass --local")
+		return withCLIHint(err, savedRemoteConfigHint(cmd))
 	}
 	if remote.URL == "" {
 		return nil
@@ -78,6 +78,20 @@ func applySavedRemote(cmd *cobra.Command) error {
 	}
 	cmd.SetContext(context.WithValue(cmd.Context(), savedRemoteKey{}, remote))
 	return nil
+}
+
+func savedRemoteConfigHint(cmd *cobra.Command) string {
+	if cmd.Flags().Lookup("local") != nil {
+		return "fix [remote] in config.toml, or pass --local"
+	}
+	return "fix [remote] in config.toml, or pass --server URL"
+}
+
+func savedRemoteTokenFileHint(cmd *cobra.Command) string {
+	if cmd.Flags().Lookup("local") != nil {
+		return "pass --server URL with it, omit it to read the saved [remote] target, or pass --local"
+	}
+	return "pass --server URL with it, or omit it to read the saved [remote] target"
 }
 
 func savedRemote(cmd *cobra.Command) (config.RemoteConfig, bool) {

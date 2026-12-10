@@ -48,6 +48,8 @@ func LoadRemote() (RemoteConfig, error) {
 		}
 	}
 	remote := file.Remote
+	remote.URL = strings.TrimSpace(remote.URL)
+	remote.TokenFile = strings.TrimSpace(remote.TokenFile)
 	if remote.URL != "" {
 		remote.URLOrigin = "[remote]"
 	}
@@ -78,7 +80,6 @@ func LoadRemote() (RemoteConfig, error) {
 			remote.TokenFile = filepath.Join(base, remote.TokenFile)
 		}
 	}
-	remote.URL = strings.TrimSpace(remote.URL)
 	return remote, nil
 }
 

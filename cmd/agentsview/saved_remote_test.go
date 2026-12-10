@@ -174,6 +174,9 @@ func TestSavedRemoteSelectorConflictRefusedBeforeDispatch(t *testing.T) {
 	for _, args := range [][]string{
 		{"session", "list", "--local", "--server", hub.URL, "--server-token-file", missingToken},
 		{"session", "list", "--local", "--pg=false"},
+		{"session", "health", "--local", "--server", hub.URL},
+		{"session", "health", "--local", "--pg"},
+		{"session", "health", "--local", "--pg=false"},
 		{"recall", "list", "--local", "--server", hub.URL},
 		{"insight", "list", "--local", "--server", hub.URL},
 		{"mcp", "--local", "--server", hub.URL},
@@ -324,6 +327,35 @@ func TestSavedRemoteMemoryHostedReaderTargetPrecedence(t *testing.T) {
 			assert.Equal(t, tc.wantTarget, got.Target)
 		})
 	}
+
+	t.Run("saved remote error hints omit nonexistent local flag", func(t *testing.T) {
+		for _, tc := range []struct {
+			name   string
+			config string
+			args   []string
+		}{
+			{
+				name:   "invalid remote url",
+				config: "[remote]\nurl = 'http://hub.example'\n",
+				args:   []string{"memory", "session-start", "--mode", "hosted-reader"},
+			},
+			{
+				name:   "orphan server token file",
+				config: "[remote]\nurl = 'https://hub.example'\n",
+				args:   []string{"memory", "session-start", "--mode", "hosted-reader", "--server-token-file", "missing"},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				dir := newAgentDataDir(t)
+				clearSavedRemoteEnv(t)
+				writeTestConfig(t, dir, tc.config)
+				stdout, stderr, code := runSavedRemoteCLI(t, tc.args...)
+				assert.NotZero(t, code)
+				assert.Empty(t, stdout)
+				assert.NotContains(t, stderr, "--local")
+			})
+		}
+	})
 }
 
 func TestRemoteReadSessionUsageDoesNotSync(t *testing.T) {
