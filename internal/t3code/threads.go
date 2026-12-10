@@ -70,7 +70,10 @@ func NativeSession(ctx context.Context, statePath, input string) (string, error)
 		return "", err
 	}
 	// A resumed thread has one row per run; the highest ordinal is the newest.
-	// The newest run is chosen before its native ID is read: if it has none
+	// SQLite sorts NULL lowest, so a NULL ordinal comes last under DESC. T3
+	// keeps a queued placeholder row (NULL ordinal, no native ref) for a
+	// resumed thread's next run; it must not win over the latest real run. The
+	// newest run is chosen before its native ID is read: if it has none
 	// yet, the thread misses rather than opening an older run.
 	var native sql.NullString
 	err = db.QueryRowContext(ctx, `

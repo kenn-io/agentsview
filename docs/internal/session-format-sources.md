@@ -6250,14 +6250,19 @@ schemas keep their existing ordering behavior.
   `thread_id` (stored verbatim, including literal `%3A` in delegated-task IDs
   such as `thread:delegated-task:command%3Amcp%3A...`), a nullable
   `last_run_ordinal`, and `payload_json` whose `nativeThreadRef.nativeId` is
-  the agent's own session ID. Every observed row carries a native ID; the
-  2,485 NULL-ordinal rows each sit alone in their thread. T3's client builds
-  thread links as
+  the agent's own session ID. T3 also queues a placeholder row for a resumed
+  thread's next run (`isQueuedProviderThreadPlaceholder` in T3's
+  `packages/contracts/src/orchestrationV2.ts`: status `not_loaded`, null
+  `firstRunOrdinal`, null `nativeThreadRef`, null `providerSessionId`); it has
+  a NULL ordinal and no native ID and sits beside the real runs. In the local
+  database every NULL-ordinal row sits alone in its thread (2,485 rows), so
+  the placeholder-beside-runs case is taken from the producer source. T3's
+  client builds thread links as
   `/threads/<encodeURIComponent(environmentId)>/<encodeURIComponent(threadId)>`
   and decodes the thread segment once, so a delegated-task link carries
   `%253A`. `internal/t3code/threads.go` unescapes the segment once and reads
-  the row with the highest ordinal, live and read-only. Evidence remains
-  `no-public-source`.
+  the row with the highest ordinal (NULL last), live and read-only. Evidence
+  remains `no-public-source`.
 
 ## iFlow CLI (`iflow`)
 
