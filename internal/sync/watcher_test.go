@@ -846,6 +846,19 @@ func TestWatchEventSinkEmptyImmediateWakeDoesNotLeak(t *testing.T) {
 		"an empty immediate wake must not mark later retry work")
 }
 
+func TestNewWatcherWithCallbackForwardsMinInterval(t *testing.T) {
+	t.Parallel()
+	w, err := NewWatcherWithCallback(
+		time.Second, time.Hour,
+		func(context.Context, WatchBatch) error { return nil },
+		nil, WatcherOptions{},
+	)
+	require.NoError(t, err)
+	t.Cleanup(w.Stop)
+
+	assert.Equal(t, time.Hour, w.minInterval)
+}
+
 func TestWatcherBatchesPathsAndEnforcesDispatchFloor(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
