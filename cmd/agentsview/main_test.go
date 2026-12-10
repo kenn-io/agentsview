@@ -1291,7 +1291,7 @@ func TestStartFileWatcherUsesSyncInterval(t *testing.T) {
 		return calls
 	}
 	paced := watch(cfg.SyncInterval)
-	unpaced := watch(cfg.SyncInterval)
+	unpaced := watch(0)
 	write := func(name string) {
 		path := filepath.Join(project, name)
 		require.NoError(t, os.WriteFile(path, []byte(name), 0o600))
