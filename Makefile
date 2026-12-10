@@ -1,5 +1,16 @@
 .DEFAULT_GOAL := help
 
+# Run the Go toolchain directly, not through a version-manager shim named `go`.
+# scripts/lib/go-toolchain.sh explains why. A nested make or script inherits
+# AGENTSVIEW_GOROOT_BIN and PATH, so GOROOT is looked up once per top-level make.
+ifeq ($(origin AGENTSVIEW_GOROOT_BIN),undefined)
+AGENTSVIEW_GOROOT_BIN := $(shell goroot=$$(go env GOROOT 2>/dev/null) && [ "$$(printf %.1s "$$goroot")" = / ] && [ -x "$$goroot/bin/go" ] && printf '%s/bin' "$$goroot")
+ifneq ($(AGENTSVIEW_GOROOT_BIN),)
+export AGENTSVIEW_GOROOT_BIN
+export PATH := $(AGENTSVIEW_GOROOT_BIN):$(PATH)
+endif
+endif
+
 VERSION := $(shell git describe --tags --always --dirty 2>/dev/null || echo "dev")
 COMMIT := $(shell git rev-parse --short HEAD 2>/dev/null || echo "unknown")
 BUILD_DATE := $(shell date -u +"%Y-%m-%dT%H:%M:%SZ")
