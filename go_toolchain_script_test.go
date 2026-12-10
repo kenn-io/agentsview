@@ -54,8 +54,11 @@ printf 'real %s\n' "$*" >> "$CALL_LOG"
 // the system directories that hold sh, make, git, and coreutils.
 func (f goToolchainFixture) env(pathDirs ...string) []string {
 	// Drop GOFLAGS too: CI and `make test` set it, and the Makefile skips its
-	// `go env GOFLAGS` lookup when GOFLAGS is already defined.
-	env := envWithout("PATH", "CALL_LOG", "AGENTSVIEW_GOROOT_BIN", "GOFLAGS")
+	// `go env GOFLAGS` lookup when GOFLAGS is already defined. Make's own
+	// control variables go as well, because `make test GOFLAGS=...` hands the
+	// assignment to every child make through MAKEFLAGS.
+	env := envWithout("PATH", "CALL_LOG", "AGENTSVIEW_GOROOT_BIN", "GOFLAGS",
+		"MAKEFLAGS", "MFLAGS", "MAKEOVERRIDES", "MAKELEVEL")
 	path := strings.Join(append(pathDirs, "/usr/bin", "/bin"), string(os.PathListSeparator))
 	return append(env, "PATH="+path, "CALL_LOG="+f.logPath, "FAKE_GOROOT="+f.reportedGOROOT)
 }
