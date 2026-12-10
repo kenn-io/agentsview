@@ -476,9 +476,7 @@ type Session struct {
 	// LaunchedRuns is transient write intent: the runs this session's
 	// transcript shows it started. A write saves each as the run's launcher
 	// link unless the run already has one.
-	LaunchedRuns      []string `json:"-"`
-	LauncherSessionID string   `json:"-"`
-	LauncherHintKnown bool     `json:"-"`
+	LaunchedRuns []string `json:"-"`
 }
 
 // SessionCursor is the opaque pagination token. EndedAt carries the
@@ -1919,8 +1917,7 @@ func SessionRelationshipInferred(s Session) bool {
 
 // relationshipInferred treats RelationshipType as the parser's relationship
 // before parentless promotion. Claude marks headless SDK runs as subagents
-// itself, so every parentless sdk-cli subagent is inferred unless a recorded
-// subprocess launcher made it one; a non-interactive
+// itself, so every parentless sdk-cli subagent is inferred; a non-interactive
 // session is inferred only when the parser had no explicit subagent marker.
 func relationshipInferred(s Session, parserRel string) bool {
 	_, rawID := parser.StripHostPrefix(s.ID)
@@ -1929,8 +1926,7 @@ func relationshipInferred(s Session, parserRel string) bool {
 		(s.ParentSessionID != nil && *s.ParentSessionID != "") ||
 		(s.ParserParentSessionID != nil && *s.ParserParentSessionID != "") ||
 		strings.HasPrefix(rawID, "agent-") ||
-		strings.HasPrefix(rawSourceID, "agent-") ||
-		(s.LauncherHintKnown && s.LauncherSessionID != "") {
+		strings.HasPrefix(rawSourceID, "agent-") {
 		return false
 	}
 	if s.Entrypoint == "sdk-cli" {
@@ -2136,23 +2132,8 @@ func upsertSessionExec(
 		return sessionUpsertResult{},
 			fmt.Errorf("upserting session %s: %w", s.ID, err)
 	}
-	var hintChanged bool
-	if s.LauncherHintKnown {
-		var hintErr error
-		if s.LauncherSessionID == "" {
-			hintChanged, hintErr = removeTranscriptParentHint(ctx, exec, s.ID)
-		} else {
-			hintChanged, hintErr = storeExternalParent(ctx, exec, queryRow, s.ID, s.LauncherSessionID, false, true)
-		}
-		if hintErr != nil {
-			if !errors.Is(hintErr, ErrSessionExternalParentInvalid) {
-				return sessionUpsertResult{}, hintErr
-			}
-			log.Print("ignoring invalid or cyclic Claude launcher hint")
-		}
-	}
 	parentChanged := !nullableStringEqual(previousParent, s.ParentSessionID)
-	if hintChanged || result.inserted || parentChanged || previousRelationship != s.RelationshipType {
+	if result.inserted || parentChanged || previousRelationship != s.RelationshipType {
 		if _, err := applySessionExternalParentsFor(ctx, exec, queryRow, []string{s.ID}); err != nil {
 			return sessionUpsertResult{}, err
 		}

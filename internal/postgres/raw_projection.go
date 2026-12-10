@@ -257,10 +257,6 @@ func (s *RawProjectionStore) Project(ctx context.Context, lease rawderive.JobLea
 			signalSession = prepared.Session
 		}
 		prepared.Signals = ingest.RefreshSignalRecencyAt(signalSession, prepared.Messages, prepared.Signals, s.options.Now())
-		// The hosted reader uses the stored parent alias to resolve the raw edge.
-		if (prepared.Session.ParentSessionID == nil || *prepared.Session.ParentSessionID == "") && prepared.Session.LauncherSessionID != "" {
-			prepared.Session.ParentSessionID = new(prepared.Session.LauncherSessionID)
-		}
 		revision, err := rawContentRevision(prepared)
 		if err != nil {
 			return err

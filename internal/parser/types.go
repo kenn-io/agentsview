@@ -1695,9 +1695,6 @@ type ParsedSession struct {
 	// LaunchedRuns lists the stored IDs of the codex exec and claude -p runs
 	// whose starting shell call in this transcript shows the run's own ID.
 	LaunchedRuns []string
-	// LauncherSessionID is a transcript-derived hint for the launching session.
-	LauncherSessionID string
-	LauncherHintKnown bool
 
 	// TerminationStatus describes how the session appears to have
 	// ended. Empty string = unknown (parser did not classify, or

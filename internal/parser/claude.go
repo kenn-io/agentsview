@@ -137,17 +137,14 @@ func claudeParseFile(
 	// handoff) can carry the fork's only message.
 	var lineage *claudeLineagePlan
 	recordedLineage := opts.siblingLineage || opts.recordedLineage
-	switch {
-	case opts.siblingLineage:
-		lineage, err = claudeResolveSiblingLineage(ctx, path)
-	case opts.recordedLineage:
-		var self claudeHeadSniff
-		if self, err = claudeSniffHead(ctx, path); err == nil {
-			lineage, err = claudeResolveMarkedForkLineage(ctx, path, self)
+	if recordedLineage {
+		lineage, err = claudeResolveMarkedForkLineage(ctx, path)
+		if lineage == nil && err == nil && opts.siblingLineage {
+			lineage, err = claudeResolveSiblingLineage(ctx, path)
 		}
-	}
-	if err != nil {
-		return nil, nil, err
+		if err != nil {
+			return nil, nil, err
+		}
 	}
 
 	f, err := os.Open(path)
@@ -203,29 +200,6 @@ func claudeParseFile(
 		parentSessionID = lineage.parentSessionID
 	}
 
-	// noteUploadIdentity collects the sessionId and isSidechain evidence an
-	// upload adopts its identity from.
-	noteUploadIdentity := func(lineBytes []byte) {
-		if !opts.uploadIdentity {
-			return
-		}
-		sid := gjson.GetBytes(lineBytes, "sessionId").Str
-		if sid == "" || !isValidClaudeUploadIdentity(sid) ||
-			(uploadSessionID != "" && uploadSessionID != sid) {
-			uploadEvidence = false
-		} else if uploadSessionID == "" {
-			uploadSessionID = strings.Clone(sid)
-		}
-		marker := gjson.GetBytes(lineBytes, "isSidechain")
-		if marker.Type != gjson.True && marker.Type != gjson.False {
-			uploadEvidence = false
-		} else if marker.Bool() {
-			uploadSidechain = true
-		} else {
-			uploadRoot = true
-		}
-	}
-
 	lr := newLineReaderContext(ctx, f, maxLineSize)
 	defer releaseLineReader(lr)
 	lastLineFailed := false
@@ -256,10 +230,6 @@ func claudeParseFile(
 			ordinal := uuidLineOrdinal
 			uuidLineOrdinal++
 			if ordinal < lineage.dropCount {
-				// A copied row still shows which session wrote the file.
-				if entryType == "user" || entryType == "assistant" {
-					noteUploadIdentity(lineBytes)
-				}
 				continue
 			}
 		}
@@ -425,7 +395,23 @@ func claudeParseFile(
 		if entryType != "user" && entryType != "assistant" {
 			continue
 		}
-		noteUploadIdentity(lineBytes)
+		if opts.uploadIdentity {
+			sid := gjson.GetBytes(lineBytes, "sessionId").Str
+			if sid == "" || !isValidClaudeUploadIdentity(sid) ||
+				(uploadSessionID != "" && uploadSessionID != sid) {
+				uploadEvidence = false
+			} else if uploadSessionID == "" {
+				uploadSessionID = strings.Clone(sid)
+			}
+			marker := gjson.GetBytes(lineBytes, "isSidechain")
+			if marker.Type != gjson.True && marker.Type != gjson.False {
+				uploadEvidence = false
+			} else if marker.Bool() {
+				uploadSidechain = true
+			} else {
+				uploadRoot = true
+			}
+		}
 		line, err := resolveClaudePersistedToolResultsContext(
 			ctx, path, compactClaudeEntry(lineBytes),
 			opts.persistedOutputPathResolver, savedOutputs,
@@ -503,14 +489,13 @@ func claudeParseFile(
 		}
 	}
 
-	launcherHintKnown := true
 	for _, record := range lineageRecords {
-		if gjson.GetBytes(record, "v").Raw != "1" {
-			launcherHintKnown = false // A newer format may name a launcher this reader can't see.
-		}
 		if id := claudeDerivedFromLauncher(record, sessionID); id != "" {
 			launcherSessionID = id
 		}
+	}
+	if launcherSessionID != "" && parentSessionID == "" {
+		parentSessionID = launcherSessionID
 	}
 
 	// Detect truncation: last line is non-empty, invalid JSON,
@@ -639,10 +624,6 @@ func claudeParseFile(
 	// "awaiting_user" can be distinguished from a generic clean
 	// termination.
 	for i := range results {
-		if recordedLineage && results[i].Session.ID == sessionID {
-			results[i].Session.LauncherHintKnown = launcherHintKnown
-			results[i].Session.LauncherSessionID = launcherSessionID
-		}
 		if launcherSessionID != "" && results[i].Session.ID == sessionID {
 			results[i].Session.RelationshipType = RelSubagent
 		}
@@ -1362,17 +1343,13 @@ func claudeParseSessionFrom(
 	return msgs, links, endedAt, consumed, nil
 }
 
-// claudeSessionIdentityUpdate reports whether an appended line carries a
-// lineage record, a copy marker, or an identity value that could change the
-// stored session. Identity is first-non-empty-wins, so a field whose stored
-// value is already set can never be changed by an append; gating on the
-// stored values keeps routine appends incremental even though real CLI
-// transcripts carry a top-level entrypoint on most message lines.
+// claudeSessionIdentityUpdate reports whether an appended line carries an
+// identity value that could change the stored session. Identity is
+// first-non-empty-wins, so a field whose stored value is already set can
+// never be changed by an append; gating on the stored values keeps routine
+// appends incremental even though real CLI transcripts carry a top-level
+// entrypoint on most message lines.
 func claudeSessionIdentityUpdate(line string, stored claudeStoredIdentity) bool {
-	if gjson.Get(line, "type").Str == "derived-from" ||
-		gjson.Get(line, "forkedFrom.sessionId").Str != "" {
-		return true
-	}
 	if stored.agentLabel == "" &&
 		strings.TrimSpace(gjson.Get(line, "agentSetting").Str) != "" {
 		return true

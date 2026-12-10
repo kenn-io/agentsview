@@ -129,44 +129,6 @@ func TestClaudeLocalProviderPreservesFilenameIdentity(t *testing.T) {
 	assert.Equal(t, "transport-name", outcome.Results[0].Result.Session.ID)
 }
 
-func uploadMarkedForkTranscript(lines ...string) string {
-	copied := func(uuid, parent, text string) string {
-		return fmt.Sprintf(`{"type":"user","uuid":%q,"parentUuid":%s,"sessionId":"actual-fork","isSidechain":false,"forkedFrom":{"sessionId":"parent"},"timestamp":"2026-01-01T10:00:00Z","message":{"content":%q}}`, uuid, parent, text)
-	}
-	return strings.Join(append([]string{copied("u1", "null", "copied")}, lines...), "\n") + "\n"
-}
-
-func TestClaudeUploadMarkedForkKeepsItsOwnIdentity(t *testing.T) {
-	upload := func(t *testing.T, content string) ParsedSession {
-		t.Helper()
-		path := filepath.Join(t.TempDir(), "renamed.jsonl")
-		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
-		provider, ok := NewProvider(AgentClaude, ProviderConfig{})
-		require.True(t, ok)
-		results, err := provider.(ClaudeUploadParser).ParseUploadedTranscript(t.Context(), path, "chosen-project", "remote")
-		require.NoError(t, err)
-		require.Len(t, results, 1)
-		return results[0].Session
-	}
-	t.Run("copies and a queued prompt", func(t *testing.T) {
-		session := upload(t, uploadMarkedForkTranscript(
-			`{"type":"attachment","timestamp":"2026-01-01T11:00:00Z","attachment":{"type":"queued_command","prompt":"queued prompt"}}`,
-		))
-		assert.Equal(t, "actual-fork", session.ID)
-		assert.Equal(t, "parent", session.ParentSessionID)
-		assert.Equal(t, RelContinuation, session.RelationshipType)
-	})
-	t.Run("copies and an own row under another session ID", func(t *testing.T) {
-		session := upload(t, uploadMarkedForkTranscript(
-			`{"type":"user","uuid":"u2","parentUuid":"u1","sessionId":"actual-fork","isSidechain":false,"timestamp":"2026-01-01T11:00:00Z","message":{"content":"own prompt"}}`,
-		))
-		assert.Equal(t, "actual-fork", session.ID)
-		assert.Equal(t, "parent", session.ParentSessionID)
-		assert.Equal(t, RelContinuation, session.RelationshipType)
-		assert.Equal(t, "own prompt", session.FirstMessage)
-	})
-}
-
 func TestClaudeRecordedSourcesLinkLaunchedHelper(t *testing.T) {
 	content := `{"type":"derived-from","v":1,"sessions":[{"id":"launcher","via":"subprocess","started":"helper"}]}` + "\n" +
 		`{"type":"user","uuid":"u1","parentUuid":null,"sessionId":"helper","isSidechain":false,"timestamp":"2026-01-01T10:00:00Z","message":{"content":"review this"}}` + "\n"
@@ -181,8 +143,7 @@ func TestClaudeRecordedSourcesLinkLaunchedHelper(t *testing.T) {
 	for name, results := range map[string][]ParseResult{"upload": uploaded, "materialized": materialized} {
 		require.Len(t, results, 1, name)
 		assert.Equal(t, RelSubagent, results[0].Session.RelationshipType, name)
-		assert.Equal(t, "launcher", results[0].Session.LauncherSessionID, name)
-		assert.True(t, results[0].Session.LauncherHintKnown, name)
+		assert.Equal(t, "launcher", results[0].Session.ParentSessionID, name)
 	}
 }
 
@@ -196,4 +157,9 @@ func TestClaudeMaterializedMarkedForkDropsCopiesWithoutSiblings(t *testing.T) {
 	require.Len(t, results, 1)
 	assert.Equal(t, "parent", results[0].Session.ParentSessionID)
 	assert.Equal(t, []string{"own prompt"}, ownLines(results))
+}
+
+func uploadMarkedForkTranscript(lines ...string) string {
+	copied := `{"type":"user","uuid":"u1","parentUuid":null,"sessionId":"actual-fork","isSidechain":false,"forkedFrom":{"sessionId":"parent"},"timestamp":"2026-01-01T10:00:00Z","message":{"content":"copied"}}`
+	return strings.Join(append([]string{copied}, lines...), "\n") + "\n"
 }

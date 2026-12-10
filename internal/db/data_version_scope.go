@@ -237,7 +237,7 @@ func decodeASCIIUnicodeEscapes(data []byte) []byte {
 var transcriptDependencyMarkers = map[parser.AgentType][][]byte{
 	parser.AgentCodex:  {[]byte(`"forked_from_id"`), []byte(`"parent_thread_id"`)},
 	parser.AgentPi:     {[]byte(`"parentSession"`), []byte(`"branchedFrom"`)},
-	parser.AgentClaude: {[]byte(`"sessionKind"`), []byte(`"derived-from"`), []byte(`"forkedFrom"`), []byte(`persisted-output`), []byte(`persistedOutputPath`)},
+	parser.AgentClaude: {[]byte(`"sessionKind"`), []byte(`"derived-from"`), []byte(`persisted-output`), []byte(`persistedOutputPath`)},
 }
 
 var plainTranscripts = map[parser.AgentType][]string{

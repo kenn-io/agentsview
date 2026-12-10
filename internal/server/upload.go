@@ -191,8 +191,6 @@ func sessionBatchWriteFromParsed(
 		FileMtime:            int64Ptr(sess.File.Mtime),
 		FileHash:             strPtr(sess.File.Hash),
 		LaunchedRuns:         slices.Clone(sess.LaunchedRuns),
-		LauncherSessionID:    sess.LauncherSessionID,
-		LauncherHintKnown:    sess.LauncherHintKnown,
 	}
 	db.ApplyParsedSessionIdentity(&dbSess, sess)
 	if sess.FirstMessage != "" {

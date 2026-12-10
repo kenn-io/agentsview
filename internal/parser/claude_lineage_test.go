@@ -1261,9 +1261,8 @@ func TestClaudeLaunchedChildListsLauncher(t *testing.T) {
 				results, _, err := claudeParseFile(t.Context(), path, "project", "local", opts.opts)
 				require.NoError(t, err)
 				require.Len(t, results, 1)
-				assert.Equal(t, tt.launcher, results[0].Session.LauncherSessionID)
+				assert.Equal(t, tt.launcher, results[0].Session.ParentSessionID)
 				assert.Equal(t, tt.launcher != "", results[0].Session.RelationshipType == RelSubagent)
-				assert.Equal(t, tt.known, results[0].Session.LauncherHintKnown)
 			})
 		}
 	}
@@ -1296,8 +1295,8 @@ func TestClaudeMarkedForkDropsCopiedLeadIn(t *testing.T) {
 		markedForkLine(copiedPrompt, "parent"),
 		markedForkLine(lineageAssistantLine("a1", "u1", "2026-01-01T10:00:05Z", "c", "", "m1", "copied answer", 3), "parent"),
 		markedForkLine(toolUse, "parent"),
-		toolResult,
-		hiddenMeta,
+		markedForkLine(toolResult, "parent"),
+		markedForkLine(hiddenMeta, "parent"),
 		markedForkLine(lineageUserLine("u2", "meta1", "2026-01-01T10:00:09Z", "c", "", "copied follow-up"), "parent"),
 	}
 	ownAnswer := lineageAssistantLine("a3", "u2", "2026-01-01T10:00:10Z", "c", "", "m3", "own answer", 4)

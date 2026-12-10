@@ -162,39 +162,3 @@ func TestLaunchedRunLinksArchivedRunAfterReparse(t *testing.T) {
 	assert.Equal(t, []string{"codex:" + launchedCodexID}, childIDs(t, database, "launcher"))
 	assert.Equal(t, []string{launchedClaudeID}, childIDs(t, database, "codex:"+codexLauncher))
 }
-
-func TestClaudeSubprocessHintYieldsToShellLink(t *testing.T) {
-	for _, directFirst := range []bool{false, true} {
-		t.Run(strconv.FormatBool(directFirst), func(t *testing.T) {
-			root := t.TempDir()
-			claudeRoot, codexRoot := filepath.Join(root, "claude"), filepath.Join(root, "codex")
-			project := filepath.Join(claudeRoot, "project")
-			require.NoError(t, os.MkdirAll(project, 0o700))
-			require.NoError(t, os.MkdirAll(codexRoot, 0o700))
-			line := `{"type":"user","uuid":"u1","timestamp":"2026-10-01T10:00:00Z","message":{"role":"user","content":"Review"}}` + "\n"
-			require.NoError(t, os.WriteFile(filepath.Join(project, "hint.jsonl"), []byte(line), 0o600))
-			child := `{"type":"derived-from","v":1,"sessions":[{"id":"hint","via":"subprocess","started":"` + launchedClaudeID + `"}]}` + "\n" + line
-			childPath := filepath.Join(project, launchedClaudeID+".jsonl")
-			launcher := testjsonl.CodexSessionMetaJSON(launchedCodexID, "/workspace/project", "cli", "2026-10-01T10:00:00Z") + "\n" + testjsonl.CodexMsgJSON("user", "Review", "2026-10-01T10:00:00Z") + "\n" + testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "call-1", map[string]any{"cmd": "claude -p --session-id " + launchedClaudeID}, "2026-10-01T10:00:01Z") + "\n"
-			launcherPath := filepath.Join(codexRoot, "rollout-2026-10-01T10-00-00-"+launchedCodexID+".jsonl")
-			// The first sync sees only one source of the link, so it is saved
-			// before the other arrives.
-			first, firstContent, second, secondContent := childPath, child, launcherPath, launcher
-			if directFirst {
-				first, firstContent, second, secondContent = launcherPath, launcher, childPath, child
-			}
-			require.NoError(t, os.WriteFile(first, []byte(firstContent), 0o600))
-			database := dbtest.OpenTestDB(t)
-			engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {claudeRoot}, parser.AgentCodex: {codexRoot}}, Machine: "local"})
-			t.Cleanup(engine.Close)
-			require.Zero(t, engine.SyncAll(t.Context(), nil).Failed)
-			if !directFirst {
-				assert.Equal(t, []string{launchedClaudeID}, childIDs(t, database, "hint"))
-			}
-			require.NoError(t, os.WriteFile(second, []byte(secondContent), 0o600))
-			require.Zero(t, engine.SyncAll(t.Context(), nil).Failed)
-			assert.Equal(t, []string{launchedClaudeID}, childIDs(t, database, "codex:"+launchedCodexID))
-			assert.Empty(t, childIDs(t, database, "hint"))
-		})
-	}
-}

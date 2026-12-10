@@ -708,7 +708,7 @@ fixtures retain this field; missing identities remain source-local.
   fork's project directory or another one under the same root, and skips the
   sibling election. A fork whose own entries carry `forkedFrom.sessionId`
   needs none of that: the leading run of marked entries, up to the first
-  unmarked user entry or queued command, is copied history, and the last
+  unmarked entry, is copied history, and the last
   marker in it names the parent when no record does. The trim drops that run,
   so copied rows reach no table, and re-roots the first own entry. A pure-copy
   fork stores no session. A version 1 `subprocess` entry whose `started` field
