@@ -222,10 +222,11 @@ func launchOpener(ctx context.Context, o Opener, dir string) error {
 		}
 	case "editor":
 		if isAppBundle(o.Bin) {
-			cmd = consolewindow.CommandContext(ctx, "open", "-a", o.Bin, dir)
-		} else {
-			cmd = consolewindow.CommandContext(ctx, o.Bin, dir)
+			// `open -a` returns once the app has the folder, so wait to
+			// report an app that has gone missing since detection.
+			return consolewindow.CommandContext(ctx, "open", "-a", o.Bin, dir).Run()
 		}
+		cmd = consolewindow.CommandContext(ctx, o.Bin, dir)
 	case "terminal":
 		cmd = launchTerminalInDir(ctx, o, dir)
 	default:
@@ -236,17 +237,10 @@ func launchOpener(ctx context.Context, o Opener, dir string) error {
 		return fmt.Errorf("could not build command for opener %s", o.Name)
 	}
 
-	return runLauncher(cmd, o.Kind == "editor" && isAppBundle(o.Bin))
-}
+	cmd.Stdout = nil
+	cmd.Stderr = nil
+	cmd.Stdin = nil
 
-// runLauncher runs cmd. With wait set (an editor launched through
-// `open -a`, which returns once the app is handed off) a launch
-// failure surfaces as an error. Otherwise cmd is the opened program
-// itself and keeps running detached.
-func runLauncher(cmd *exec.Cmd, wait bool) error {
-	if wait {
-		return cmd.Run()
-	}
 	if err := cmd.Start(); err != nil {
 		return err
 	}
