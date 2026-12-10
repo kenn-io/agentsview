@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/t3code/t3test"
 )
 
@@ -64,42 +65,26 @@ func TestResolveSessionIDsEndpointTrashedExact(t *testing.T) {
 }
 
 func TestResolveSessionIDsEndpointT3Link(t *testing.T) {
-	const (
-		thread    = "04d9fffc-1111-4222-8333-444455556666"
-		native    = "ed025b1d-aaaa-4bbb-8ccc-ddddeeeeffff"
-		delegated = "thread:delegated-task:command%3Amcp%3Aabc"
-		resumed   = "9f3b1c2d-0000-4000-8000-000000000001"
-		subThread = "7c1e2f3a-0000-4000-8000-00000000c1d0"
-	)
-	home := t.TempDir()
-	t.Setenv("T3CODE_HOME", home)
-	path := t3test.Write(t, home,
-		t3test.Row{ThreadID: thread, Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: native},
-		t3test.Row{ThreadID: delegated, Ordinal: 1, UpdatedAt: "2026-01-02", NativeID: "older"},
-		t3test.Row{ThreadID: delegated, Ordinal: 2, UpdatedAt: "2026-01-03", NativeID: resumed},
-	)
-	t3test.AddSubagents(t, path, t3test.Subagent{
-		ChildThreadID: subThread, Driver: "claudeAgent", Origin: "provider_native", TaskID: "ab0d788a9cd0dc3f1",
-	})
+	w := t3test.WriteWalk(t, t.TempDir())
 	te := setup(t)
-	te.seedSession(t, "antigravity-cli:"+native, "alpha", 1)
-	te.seedSession(t, "claude:"+resumed, "alpha", 1)
-	te.seedSession(t, "agent-ab0d788a9cd0dc3f1", "alpha", 1)
+	for _, id := range w.Archived {
+		te.seedSession(t, id, "alpha", 1)
+	}
+	te.seedSession(t, "pi:"+w.PiID, "alpha", 1, func(s *db.Session) {
+		s.Agent, s.FilePath = "pi", &w.PiPath
+	})
 
-	link := "https://app.t3.codes/threads/56b46e7a-0000-0000-0000-000000000000/" + thread
-	for input, want := range map[string][]string{
-		link:             {"antigravity-cli:" + native},
-		thread:           {"antigravity-cli:" + native},
-		delegated:        {"claude:" + resumed},
-		subThread:        {"agent-ab0d788a9cd0dc3f1"},
-		"unknown-thread": {},
-	} {
-		w := te.get(t, "/api/v1/session-ids/resolve?raw_suffix=true&limit=2&partial="+url.QueryEscape(input))
-		assertStatus(t, w, http.StatusOK)
+	for _, tc := range w.Cases {
+		rec := te.get(t, "/api/v1/session-ids/resolve?raw_suffix=true&limit=2&partial="+url.QueryEscape(tc.Input))
+		assertStatus(t, rec, http.StatusOK)
 		resp := decode[struct {
 			IDs []string `json:"ids"`
-		}](t, w)
-		assert.Equal(t, want, resp.IDs, input)
+		}](t, rec)
+		want := []string{}
+		if tc.Want != "" {
+			want = []string{tc.Want}
+		}
+		assert.Equal(t, want, resp.IDs, tc.Name)
 	}
 }
 

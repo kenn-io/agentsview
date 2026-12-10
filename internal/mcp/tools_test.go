@@ -2897,46 +2897,30 @@ func TestSearchContentTimeoutAdvice(t *testing.T) {
 }
 
 func TestSearchSessionsByT3Thread(t *testing.T) {
-	const (
-		thread    = "04d9fffc-1111-4222-8333-444455556666"
-		native    = "ed025b1d-aaaa-4bbb-8ccc-ddddeeeeffff"
-		delegated = "thread:delegated-task:command%3Amcp%3Aabc"
-		resumed   = "9f3b1c2d-0000-4000-8000-000000000001"
-		subThread = "7c1e2f3a-0000-4000-8000-00000000c1d0"
-	)
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
-	t.Setenv("T3CODE_HOME", home)
-	path := t3test.Write(t, home,
-		t3test.Row{ThreadID: thread, Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: native},
-		t3test.Row{ThreadID: delegated, Ordinal: 1, UpdatedAt: "2026-01-02", NativeID: "older"},
-		t3test.Row{ThreadID: delegated, Ordinal: 2, UpdatedAt: "2026-01-03", NativeID: resumed},
-	)
+	w := t3test.WriteWalk(t, home)
 	d := dbtest.OpenTestDB(t)
-	dbtest.SeedSession(t, d, "antigravity-cli:"+native, "proj")
-	dbtest.SeedSession(t, d, "claude:"+resumed, "proj")
-	t3test.AddSubagents(t, path, t3test.Subagent{
-		ChildThreadID: subThread, Driver: "claudeAgent", Origin: "provider_native", TaskID: "ab0d788a9cd0dc3f1",
+	for _, id := range w.Archived {
+		dbtest.SeedSession(t, d, id, "proj")
+	}
+	dbtest.SeedSession(t, d, "pi:"+w.PiID, "proj", func(s *db.Session) {
+		s.Agent, s.FilePath = "pi", &w.PiPath
 	})
-	dbtest.SeedSession(t, d, "agent-ab0d788a9cd0dc3f1", "proj")
 	ts := &toolset{
 		svc: service.NewDirectBackend(d, nil, service.WithConfiguredT3Code()),
 		now: func() time.Time { return fixedNow },
 	}
 
-	for input, want := range map[string]string{
-		"https://app.t3.codes/threads/56b46e7a-0000-0000-0000-000000000000/" + thread: "antigravity-cli:" + native,
-		thread:    "antigravity-cli:" + native,
-		delegated: "claude:" + resumed,
-		subThread: "agent-ab0d788a9cd0dc3f1",
-	} {
-		_, out, err := ts.searchSessions(t.Context(), nil, searchSessionsIn{SessionID: input})
-		require.NoError(t, err, input)
-		require.Len(t, out.Results, 1, input)
-		assert.Equal(t, want, out.Results[0].SessionID, input)
+	for _, tc := range w.Cases {
+		_, out, err := ts.searchSessions(t.Context(), nil, searchSessionsIn{SessionID: tc.Input})
+		if tc.Want == "" {
+			require.ErrorIs(t, err, service.ErrSessionNotFound, tc.Name)
+			continue
+		}
+		require.NoError(t, err, tc.Name)
+		require.Len(t, out.Results, 1, tc.Name)
+		assert.Equal(t, tc.Want, out.Results[0].SessionID, tc.Name)
 	}
-
-	_, _, err := ts.searchSessions(t.Context(), nil, searchSessionsIn{SessionID: "unknown-thread"})
-	require.ErrorIs(t, err, service.ErrSessionNotFound)
 }

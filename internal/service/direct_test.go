@@ -65,58 +65,47 @@ func TestFindSessionIDsByRawSuffixTrashedExact(t *testing.T) {
 }
 
 func TestFindSessionIDsByRawSuffixT3Thread(t *testing.T) {
-	const (
-		thread    = "04d9fffc-1111-4222-8333-444455556666"
-		native    = "ed025b1d-aaaa-4bbb-8ccc-ddddeeeeffff"
-		delegated = "thread:delegated-task:command%3Amcp%3Aabc"
-		resumed   = "9f3b1c2d-0000-4000-8000-000000000001"
-		subThread = "7c1e2f3a-0000-4000-8000-00000000c1d0"
-	)
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
-	t.Setenv("T3CODE_HOME", home)
-	path := t3test.Write(t, home,
-		t3test.Row{ThreadID: thread, Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: native},
-		t3test.Row{ThreadID: delegated, Ordinal: 1, UpdatedAt: "2026-01-02", NativeID: "older"},
-		t3test.Row{ThreadID: delegated, Ordinal: 2, UpdatedAt: "2026-01-03", NativeID: resumed},
-		t3test.Row{ThreadID: "unarchived", Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: "never-synced"},
-	)
-	t3test.AddSubagents(t, path, t3test.Subagent{
-		ChildThreadID: subThread, Driver: "claudeAgent", Origin: "provider_native", TaskID: "ab0d788a9cd0dc3f1",
-	})
+	w := t3test.WriteWalk(t, home)
 	d := dbtest.OpenTestDB(t)
-	dbtest.SeedSession(t, d, "antigravity-cli:"+native, "p1")
-	dbtest.SeedSession(t, d, resumed, "p1")
-	dbtest.SeedSession(t, d, "agent-ab0d788a9cd0dc3f1", "p1")
-	dbtest.SeedSession(t, d, "claude:other", "p1")
+	for _, id := range w.Archived {
+		dbtest.SeedSession(t, d, id, "p1")
+	}
+	dbtest.SeedSession(t, d, "pi:"+w.PiID, "p1", func(s *db.Session) {
+		s.Agent, s.FilePath = "pi", &w.PiPath
+	})
 	svc := service.NewDirectBackend(d, nil, service.WithConfiguredT3Code())
-	link := "https://app.t3.codes/threads/56b46e7a-0000-0000-0000-000000000000/"
 
-	for _, tc := range []struct{ name, input, want string }{
-		{"link", link + thread, "antigravity-cli:" + native},
-		{"bare thread", thread, "antigravity-cli:" + native},
-		{"delegated thread", delegated, resumed},
-		{"delegated link", link + "thread%3Adelegated-task%3Acommand%253Amcp%253Aabc", resumed},
-		{"claude subagent thread", subThread, "agent-ab0d788a9cd0dc3f1"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			ids, err := svc.FindSessionIDsByRawSuffix(t.Context(), tc.input, 2)
+	for _, tc := range w.Cases {
+		t.Run(tc.Name, func(t *testing.T) {
+			ids, err := svc.FindSessionIDsByRawSuffix(t.Context(), tc.Input, 2)
 			require.NoError(t, err)
-			assert.Equal(t, []string{tc.want}, ids)
+			if tc.Want == "" {
+				assert.Empty(t, ids)
+				return
+			}
+			assert.Equal(t, []string{tc.Want}, ids)
 		})
 	}
 
-	for _, unknown := range []string{"unknown-thread", "unarchived"} {
-		ids, err := svc.FindSessionIDsByRawSuffix(t.Context(), unknown, 2)
-		require.NoError(t, err)
-		assert.Empty(t, ids)
-	}
-
-	plain := service.NewDirectBackend(d, nil)
-	ids, err := plain.FindSessionIDsByRawSuffix(t.Context(), thread, 2)
+	// Without T3 configured, a thread ID is not found.
+	ids, err := service.NewDirectBackend(d, nil).FindSessionIDsByRawSuffix(t.Context(), w.Cases[1].Input, 2)
 	require.NoError(t, err)
 	assert.Empty(t, ids)
+
+	// A second archived row at the same path makes the lookup ambiguous;
+	// limit 1 still returns one ID.
+	dbtest.SeedSession(t, d, "omp:"+w.PiID, "p1", func(s *db.Session) {
+		s.Agent, s.FilePath = "omp", &w.PiPath
+	})
+	ids, err = svc.FindSessionIDsByRawSuffix(t.Context(), "pi-thread", 2)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"omp:" + w.PiID, "pi:" + w.PiID}, ids)
+	ids, err = svc.FindSessionIDsByRawSuffix(t.Context(), "pi-thread", 1)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"omp:" + w.PiID}, ids)
 }
 
 func TestFindSessionIDsByRawSuffixT3TrashedMapped(t *testing.T) {
