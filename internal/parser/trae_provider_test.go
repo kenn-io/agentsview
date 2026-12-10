@@ -580,6 +580,111 @@ func TestTraeMixedLegacyAndEmptyStubPreservesInlineSession(t *testing.T) {
 	assert.Equal(t, SkipNone, outcome.SkipReason)
 }
 
+// Legacy Trae lists title-only drafts with an empty messages array beside its
+// real sessions, and the encrypted layout leaves stubs of the same shape.
+// Neither holds a transcript, so neither makes the container incomplete.
+func TestTraeSessionsWithoutMessagesKeepContainerComplete(t *testing.T) {
+	draft := func(id string) map[string]any {
+		return map[string]any{
+			"sessionId": id,
+			"title":     "draft",
+			"createdAt": 1758350670000,
+			"updatedAt": 1758350745000,
+			"messages":  []any{},
+		}
+	}
+	session := map[string]any{
+		"sessionId": "real",
+		"title":     "chat",
+		"createdAt": 1758353197000,
+		"updatedAt": 1758354372000,
+		"messages": []any{
+			map[string]any{"role": "user", "content": "prompt"},
+			map[string]any{"role": "assistant", "content": ""},
+		},
+	}
+	stub := map[string]any{"isCurrent": true, "sessionId": "stub", "messages": []any{}}
+	tests := []struct {
+		name      string
+		encrypted bool
+		list      []any
+		wantIDs   []string
+		wantSkip  SkipReason
+	}{
+		{
+			name:     "draft beside session",
+			list:     []any{session, draft("draft-1")},
+			wantIDs:  []string{"trae:real"},
+			wantSkip: SkipNone,
+		},
+		{
+			name:     "drafts only",
+			list:     []any{draft("draft-1"), draft("draft-2")},
+			wantSkip: SkipNoSession,
+		},
+		{
+			name:      "encrypted stub beside session",
+			encrypted: true,
+			list:      []any{session, stub},
+			wantIDs:   []string{"trae:real"},
+			wantSkip:  SkipNone,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			root := traeProfileRoot(t)
+			path := filepath.Join(root, "workspaceStorage", "hash", traeStateDBName)
+			writeTraeDB(t, path, traeStoreValue(t, test.list), "memento/unrelated-chat-storage")
+			if test.encrypted {
+				writeTraeModularData(t, root, "encrypted header")
+			}
+
+			factory, ok := ProviderFactoryByType(AgentTrae)
+			require.True(t, ok)
+			provider := factory.NewProvider(ProviderConfig{Roots: []string{root}})
+			sources, err := provider.Discover(t.Context())
+			require.NoError(t, err)
+			require.Len(t, sources, 1)
+
+			outcome, err := provider.Parse(t.Context(), ParseRequest{Source: sources[0]})
+			require.NoError(t, err)
+			var ids []string
+			for _, result := range outcome.Results {
+				ids = append(ids, result.Result.Session.ID)
+			}
+			assert.Equal(t, test.wantIDs, ids)
+			assert.Equal(t, test.wantSkip, outcome.SkipReason)
+			assert.True(t, outcome.ResultSetComplete)
+			assert.True(t, outcome.ForceReplace)
+			assert.Empty(t, outcome.SourceErrors)
+		})
+	}
+}
+
+// An encrypted-layout stub can replace the entry of a session archived from
+// its earlier inline transcript. The stub cannot prove that session is gone,
+// so a container change keeps the archived member instead of tombstoning it.
+func TestTraeEncryptedStubKeepsArchivedMemberPresent(t *testing.T) {
+	root := traeProfileRoot(t)
+	path := filepath.Join(root, "workspaceStorage", "hash", traeStateDBName)
+	writeTraeDB(t, path, traeStoreValue(t, []any{
+		map[string]any{"isCurrent": true, "sessionId": "archived", "messages": []any{}},
+	}), "memento/unrelated-chat-storage")
+	writeTraeModularData(t, root, "encrypted header")
+
+	factory, ok := ProviderFactoryByType(AgentTrae)
+	require.True(t, ok)
+	provider := factory.NewProvider(ProviderConfig{Roots: []string{root}})
+	changed, err := provider.SourcesForChangedPath(t.Context(), ChangedPathRequest{
+		WatchRoot:         filepath.Join(root, "workspaceStorage"),
+		Path:              path,
+		StoredSourcePaths: []string{traeVirtualPath(path, "archived")},
+	})
+	require.NoError(t, err)
+	require.Len(t, changed, 1)
+	assert.Equal(t, path, changed[0].Key)
+}
+
 func TestTraeUnparseableSessionStatesKeepContainerIncomplete(t *testing.T) {
 	cases := []struct {
 		name    string

@@ -250,8 +250,8 @@ func traeParseMember(ctx context.Context,
 		return nil, fmt.Errorf("trae storage in %s is not an explicit session list", src.Container)
 	}
 	record, ok := snapshot.record(strings.TrimPrefix(src.MemberID, "trae:"))
-	if !ok && !snapshot.complete {
-		return nil, fmt.Errorf("trae storage in %s contains malformed session entries", src.Container)
+	if !ok && !traeMembershipKnown(src.Root, snapshot) {
+		return nil, fmt.Errorf("trae storage in %s has unreadable session entries", src.Container)
 	}
 	if !ok {
 		return nil, nil
@@ -288,7 +288,7 @@ func traeMemberPresent(ctx context.Context, src multiSessionSource) bool {
 	if err != nil {
 		return true
 	}
-	if !snapshot.authoritative || !snapshot.complete {
+	if !traeMembershipKnown(src.Root, snapshot) {
 		return true
 	}
 	_, ok := snapshot.ids[strings.TrimPrefix(src.MemberID, "trae:")]
@@ -301,7 +301,7 @@ func traeBatchMemberPresent(ctx context.Context,
 ) map[string]bool {
 	present := make(map[string]bool, len(members))
 	snapshot, err := traeLoadSessionSnapshot(ctx, container.Container)
-	if err != nil || !snapshot.authoritative || !snapshot.complete {
+	if err != nil || !traeMembershipKnown(container.Root, snapshot) {
 		for _, member := range members {
 			present[member.Path] = true
 		}
@@ -359,6 +359,18 @@ type traeSessionSnapshot struct {
 	authoritative bool
 	complete      bool
 	malformed     bool
+	// messageless records a listed session with no messages: a legacy draft
+	// that never got one, or a stub whose transcript the encrypted layout
+	// keeps elsewhere.
+	messageless bool
+}
+
+// traeMembershipKnown reports whether the snapshot proves which sessions its
+// container holds. Malformed entries and the unsupported encrypted layout
+// leave that unproven, so callers keep the archived members they cannot see.
+func traeMembershipKnown(root string, snapshot traeSessionSnapshot) bool {
+	return snapshot.authoritative && snapshot.complete &&
+		classifyTraeLayout(root, snapshot) != traeLayoutUnsupported
 }
 
 func (s traeSessionSnapshot) record(id string) (traeSessionRecord, bool) {
@@ -419,7 +431,7 @@ func decodeTraeSessionSnapshot(value string) (traeSessionSnapshot, error) {
 			continue
 		}
 		if len(session.Messages) == 0 {
-			snapshot.complete = false
+			snapshot.messageless = true
 			continue
 		}
 		if !traeSessionProducesMessages(session) {

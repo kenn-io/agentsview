@@ -170,6 +170,9 @@ The latest release is
 
 **Bug fixes**
 
+- Sync no longer reports a failure for every legacy Trae workspace that lists
+  draft chats with no messages, so `agentsview source sync` exits cleanly. The
+  drafts are skipped and the chats stored next to them are still imported.
 - VS Code Copilot, Positron, Windsurf, and Trae sessions from a folder like
   `My Project` or `Café` now show under that name instead of `My%20Project`.
   Sessions already imported update on upgrade while their files are on disk.

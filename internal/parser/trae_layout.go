@@ -25,11 +25,14 @@ func classifyTraeLayout(root string, snapshot traeSessionSnapshot) traeLayoutSta
 	if snapshot.malformed {
 		return traeLayoutIncomplete
 	}
-	if snapshot.authoritative && snapshot.complete {
-		return traeLayoutValidEmpty
-	}
-	if traeEncryptedModularData(root) {
+	listed := snapshot.authoritative && snapshot.complete
+	// Next to the encrypted store, sessions without messages are stubs for
+	// transcripts kept there. Without it they are drafts that never held one.
+	if (!listed || snapshot.messageless) && traeEncryptedModularData(root) {
 		return traeLayoutUnsupported
+	}
+	if listed {
+		return traeLayoutValidEmpty
 	}
 	return traeLayoutIncomplete
 }
