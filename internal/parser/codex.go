@@ -666,7 +666,7 @@ func (b *codexSessionBuilder) handleAgentMessage(
 	b.committedUsageTarget = nil
 	b.committedReasoningTarget = nil
 	b.committedUsageBlockedByUser = true
-	b.sink.AppendMessage(ParsedMessage{
+	msg := ParsedMessage{
 		CodexOrigin:   CodexMessageOrigin{Line: b.sourceLine, TurnID: b.sourceTurnID, InTurn: b.sourceInTurn, TurnContext: len(b.sourceTurnContexts)},
 		CodexImported: b.importedTurn,
 		Role:          RoleUser,
@@ -675,8 +675,11 @@ func (b *codexSessionBuilder) handleAgentMessage(
 		Timestamp:     ts,
 		ContentLength: len(content),
 		Model:         b.model,
-		SourceSubtype: harnessSubtypeFor(content),
-	})
+	}
+	if isHarnessMessage(content) {
+		msg.SourceSubtype = SourceSubtypeHarnessMessage
+	}
+	b.sink.AppendMessage(msg)
 }
 
 var codexControlWrappers = []string{

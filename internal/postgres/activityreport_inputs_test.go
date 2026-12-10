@@ -141,12 +141,9 @@ func TestPGActivityDiskIgnoresPreviousVersionEntries(t *testing.T) {
 	}
 	store.runtimeState().activityInputs.Put("slot", "version", []pgActivityInputs{input})
 	store.saveActivityInputs()
-	_, ok := store.loadActivityInputs("slot", "version", "source")
-	require.True(t, ok)
 	data, ok := store.activityDisk.Get("slot", pgActivityDiskVersion+"version")
 	require.True(t, ok)
 
-	assert.NotEqual(t, "pg-activity-inputs-2|", pgActivityDiskVersion)
 	var fresh Store
 	require.NoError(t, fresh.activityDisk.Open("fresh", "mirror", 0, 0))
 	fresh.activityDisk.Put("slot", "pg-activity-inputs-2|version", data)

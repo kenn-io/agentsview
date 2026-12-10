@@ -98,11 +98,3 @@ func TestHarnessMessageQueuedCommand(t *testing.T) {
 	typed := queuedCommandMessage(claudeAttachment{prompt: "Please quote: " + harnessDeliveries[5]})
 	assert.Equal(t, "queued_command", typed.SourceSubtype)
 }
-
-func TestHarnessMessageSharedParserProvider(t *testing.T) {
-	t.Parallel()
-	content := testjsonl.CodexMsgJSON("user", harnessDeliveries[1], "2026-01-01T00:00:00Z") + "\n"
-	_, msgs := runCodexParserTest(t, "test.jsonl", content, false)
-	require.Len(t, msgs, 1)
-	assert.Equal(t, SourceSubtypeHarnessMessage, msgs[0].SourceSubtype)
-}

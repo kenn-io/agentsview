@@ -28,10 +28,3 @@ func isHarnessMessage(content string) bool {
 	line, _, _ := strings.Cut(content, "\n")
 	return harnessOpening.MatchString(line)
 }
-
-func harnessSubtypeFor(content string) string {
-	if isHarnessMessage(content) {
-		return SourceSubtypeHarnessMessage
-	}
-	return ""
-}
