@@ -329,7 +329,7 @@ func TestListArchiveWorktreeCandidatesManyCollidingRawLabels(t *testing.T) {
 		"/srv/worktrees/repository", "/srv/worktrees/repository/feature")
 	// Exceed the forced bind-variable limit (999) with distinct raw labels
 	// that all sanitize to the SAME display label as clickedRaw (absolute
-	// paths display as ""), so the observation queries must chunk.
+	// paths display as ""), so the identity lookup must chunk.
 	seedBulkProjectSessions(t, d, 1200, "/bulk/project-%05d")
 	forceReaderVarLimit(t, d, 999)
 	require.Empty(t, export.SafeProjectDisplayLabel(clickedRaw),
@@ -352,8 +352,8 @@ func TestListArchiveWorktreeCandidatesManyCollidingRawLabels(t *testing.T) {
 }
 
 // seedDistinctProjectSessions batch-inserts n visible sessions, each under
-// its own distinct project label, bypassing UpsertSession so seeding tens of
-// thousands of rows stays cheap.
+// its own distinct project label, bypassing UpsertSession so seeding past a
+// forced variable limit stays cheap.
 func seedDistinctProjectSessions(t *testing.T, d *DB, n int) {
 	t.Helper()
 	seedBulkProjectSessions(t, d, n, "bulk-project-%05d")
@@ -361,7 +361,7 @@ func seedDistinctProjectSessions(t *testing.T, d *DB, n int) {
 
 // seedBulkProjectSessions batch-inserts n visible sessions whose project
 // labels follow projectFormat (one %05d verb), bypassing UpsertSession so
-// seeding tens of thousands of rows stays cheap.
+// seeding past a forced variable limit stays cheap.
 func seedBulkProjectSessions(t *testing.T, d *DB, n int, projectFormat string) {
 	t.Helper()
 	const batch = 400

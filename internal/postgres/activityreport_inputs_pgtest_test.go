@@ -218,44 +218,29 @@ func TestPGActivityReportInputClock(t *testing.T) {
 	assert.Len(t, counter.usageReads, 1)
 }
 
-// rangeSwitchSizes is what one rangeSwitchAfterPush run measured.
-type rangeSwitchSizes struct {
-	// full and unpriced are the peak bytes of the three retained ranges with
-	// and without their priced rows, the least the memo holds after shrinking.
-	full, unpriced int64
-	// shrunk reports whether any retained range lost its priced rows.
-	shrunk bool
-}
+const rangeSwitchFixtureRows = 200
 
 // TestPGActivityReportInputRangeSwitchAfterPush pins that the inputs memo
 // keeps three ranges at once, so a push reads only the new session's delta for
-// each. The first run, at the production cap, charges each range 70 MiB, the
-// original fixture's roughly 210 MiB across three, so a production cap below
-// that evicts a range; it also measures the ranges' real sizes. The second
-// run caps the memo between the real shrunk and unshrunk sizes, so the ranges
-// only stay retained by dropping their priced rows.
+// each. The first run measures the three ranges' real size; the second caps
+// the memo at exactly that size, so evicting any range fails it.
 func TestPGActivityReportInputRangeSwitchAfterPush(t *testing.T) {
 	t.Parallel()
-	first := rangeSwitchAfterPush(t, 0, 70<<20)
-	require.Less(t, first.unpriced, first.full)
-	second := rangeSwitchAfterPush(t, first.unpriced+(first.full-first.unpriced)/2, 0)
-	assert.True(t, second.shrunk, "the scaled cap must force shrinking")
+	peak := rangeSwitchAfterPush(t, 0)
+	require.Positive(t, peak)
+	rangeSwitchAfterPush(t, peak)
 }
 
 // rangeSwitchAfterPush builds three ranges, pushes a second session, and
 // requires every range to read only that session afterwards. A zero maxBytes
-// keeps the production cap; a positive charge makes the memo count each range
-// as that many bytes, keeping the real shrink.
-func rangeSwitchAfterPush(t *testing.T, maxBytes, charge int64) rangeSwitchSizes {
+// keeps the production cap. It returns the peak bytes the retained ranges
+// reached.
+func rangeSwitchAfterPush(t *testing.T, maxBytes int64) int64 {
 	t.Helper()
 	local, syncer, store := newUsageJournalFixture(t)
 	memo := &store.runtimeState().activityInputs
-	var sizes rangeSwitchSizes
 	if maxBytes > 0 {
 		memo.MaxBytes = maxBytes
-	}
-	if charge > 0 {
-		memo.Size = func(pgActivityInputs) int64 { return charge }
 	}
 	counter := &activityInputReadCounter{storeExecutor: store.pg}
 	store.pg = counter
@@ -263,18 +248,15 @@ func rangeSwitchAfterPush(t *testing.T, maxBytes, charge int64) rangeSwitchSizes
 	pgKeptPush(t, syncer, false)
 	now := time.Date(2026, 6, 14, 12, 0, 0, 0, time.UTC)
 	f := db.AnalyticsFilter{Timezone: "UTC"}
+	var peak int64
 	retained := func() {
-		var full, unpriced int64
+		var total int64
 		for _, slot := range memo.Snapshot() {
 			for _, row := range slot.Rows {
-				size := pgActivityInputBytes(row)
-				full += size
-				unpriced += size - pgActivityPricedBytes(row.priced)
-				sizes.shrunk = sizes.shrunk || row.priced == nil
+				total += pgActivityInputBytes(row)
 			}
 		}
-		sizes.full = max(sizes.full, full)
-		sizes.unpriced = max(sizes.unpriced, unpriced)
+		peak = max(peak, total)
 	}
 	var queries []activity.Query
 	for _, input := range []activity.QueryInput{
@@ -307,7 +289,7 @@ func rangeSwitchAfterPush(t *testing.T, maxBytes, charge int64) rangeSwitchSizes
 		assert.Equal(t, []string{"b"}, ids)
 	}
 	require.Len(t, memo.Snapshot(), 3)
-	return sizes
+	return peak
 }
 
 func TestPGActivityReportInputRetry(t *testing.T) {

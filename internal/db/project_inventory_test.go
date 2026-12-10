@@ -296,12 +296,13 @@ func TestGetProjectInventoryAnnotations(t *testing.T) {
 func TestGetProjectInventoryManyDistinctProjects(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
-	// Exceed SQLite's bind-variable budget (32766) with distinct visible
+	// Exceed the forced bind-variable limit (999) with distinct visible
 	// project labels: the inventory feeds every raw label to
 	// BuildProjectIdentityMap at once, so the identity-observation lookup
 	// must chunk its IN list instead of binding one variable per label.
-	const projectCount = 33000
+	const projectCount = 1200
 	seedDistinctProjectSessions(t, d, projectCount)
+	forceReaderVarLimit(t, d, 999)
 
 	inv, err := d.GetProjectInventory(ctx, ProjectDateFilter{})
 	require.NoError(t, err,
