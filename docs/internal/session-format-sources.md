@@ -6254,10 +6254,12 @@ schemas keep their existing ordering behavior.
   thread's next run (`isQueuedProviderThreadPlaceholder` in T3's
   `packages/contracts/src/orchestrationV2.ts`: status `not_loaded`, null
   `firstRunOrdinal`, null `nativeThreadRef`, null `providerSessionId`); it has
-  a NULL ordinal and no native ID and sits beside the real runs. In the local
-  database every NULL-ordinal row sits alone in its thread (2,485 rows), so
-  the placeholder-beside-runs case is taken from the producer source. T3's
-  client builds thread links as
+  a NULL ordinal and no native ID and sits beside the real runs. The local
+  database shows a different NULL-ordinal state: 2,485 rows (all codex) each
+  hold a native ID and sit alone in their thread, and no row lacks a native
+  ID. The lookup reads both, so a lone NULL-ordinal row resolves to its native
+  ID, and the placeholder-beside-runs case is taken from the producer source.
+  T3's client builds thread links as
   `/threads/<encodeURIComponent(environmentId)>/<encodeURIComponent(threadId)>`
   and decodes the thread segment once, so a delegated-task link carries
   `%253A`. `internal/t3code/threads.go` unescapes the segment once and reads
