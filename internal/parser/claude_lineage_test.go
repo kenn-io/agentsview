@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -1263,6 +1264,9 @@ func TestClaudeLaunchedChildListsLauncher(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
+			if strings.Contains(tt.name, "marked") {
+				require.Contains(t, tt.prefix, `"forkedFrom"`)
+			}
 			path := writeLineageFile(t, "child.jsonl", tt.prefix+lineageUserLine("u1", "", "2026-01-01T10:00:00Z", "child", "", "hello")+"\n"+tt.suffix)
 			results, _, err := claudeParseFile(t.Context(), path, "project", "local", tt.opts)
 			require.NoError(t, err)
@@ -1281,8 +1285,10 @@ func originUserLine(uuid, parentUUID, ts, origin, content string) string {
 // markedForkLine adds the forkedFrom marker Claude Code writes on rows a fork
 // copies from its parent.
 func markedForkLine(line, parent string) string {
-	return strings.Replace(line, `"sessionId":"c"`, `"sessionId":"c","forkedFrom":{"sessionId":"`+parent+`"}`, 1)
+	return claudeSessionIDField.ReplaceAllString(line, `${0},"forkedFrom":{"sessionId":"`+parent+`"}`)
 }
+
+var claudeSessionIDField = regexp.MustCompile(`"sessionId":"[^"]*"`)
 
 func ownLines(results []ParseResult) []string {
 	var own []string
