@@ -1579,3 +1579,54 @@ func TestCopyCodexUsagePreservesClassification(t *testing.T) {
 		assert.Empty(t, msg.ThinkingText)
 	}
 }
+
+func harnessDeliveryMessages(sessionID string) []Message {
+	messages := []Message{{SessionID: sessionID, Ordinal: 0, Role: "user", Content: "typed prompt", Timestamp: "2026-01-01T00:00:00Z"}}
+	for i := 1; i <= 4; i++ {
+		messages = append(messages, Message{
+			SessionID: sessionID, Ordinal: i, Role: "user", Content: "delivery",
+			Timestamp:     "2026-01-01T00:00:0" + string(rune('0'+i)) + "Z",
+			SourceSubtype: parser.SourceSubtypeHarnessMessage,
+		})
+	}
+	return messages
+}
+
+func countPromptRows(t *testing.T, database *DB, sessionID string) int {
+	t.Helper()
+	var n int
+	require.NoError(t, database.getReader().QueryRow(t.Context(),
+		`SELECT COUNT(*) FROM messages WHERE session_id = ? AND role = 'user' AND is_system = 0 AND `+CountsAsPromptSQL("source_subtype"),
+		sessionID).Scan(&n))
+	return n
+}
+
+func TestUsageOnlyBoundariesKeepHarnessDeliveryOutOfPromptCount(t *testing.T) {
+	for _, agent := range []string{"claude", "codex"} {
+		t.Run(agent+"/projection", func(t *testing.T) {
+			database := testDB(t)
+			database.SetArchiveContent(config.ArchiveContentUsage)
+			require.NoError(t, database.UpsertSession(t.Context(), Session{ID: "s", Agent: agent}))
+			require.NoError(t, database.InsertMessages(t.Context(), harnessDeliveryMessages("s")))
+			assert.Equal(t, 1, countPromptRows(t, database, "s"))
+			messages, err := database.GetAllMessages(t.Context(), "s")
+			require.NoError(t, err)
+			require.Len(t, messages, 5)
+			for _, msg := range messages {
+				assert.Empty(t, msg.Content)
+				assert.Equal(t, usageReplyBoundarySource, msg.SourceType)
+			}
+		})
+		t.Run(agent+"/copy", func(t *testing.T) {
+			source := testDB(t)
+			require.NoError(t, source.UpsertSession(t.Context(), Session{ID: "s", Agent: agent, FilePath: new("/synthetic/session.jsonl")}))
+			require.NoError(t, source.InsertMessages(t.Context(), harnessDeliveryMessages("s")))
+			destination := testDB(t)
+			destination.SetArchiveContent(config.ArchiveContentUsage)
+			copied, err := destination.CopyOrphanedDataFromExcluding(t.Context(), source.Path(), nil)
+			require.NoError(t, err)
+			require.Len(t, copied, 1)
+			assert.Equal(t, 1, countPromptRows(t, destination, "s"))
+		})
+	}
+}
