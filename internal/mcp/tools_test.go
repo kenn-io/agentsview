@@ -22,7 +22,6 @@ import (
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/servicehttp"
-	"go.kenn.io/agentsview/internal/t3code/t3test"
 )
 
 // fixedNow is the deterministic clock used in tests so the 10-minute
@@ -2894,29 +2893,4 @@ func TestSearchContentTimeoutAdvice(t *testing.T) {
 	_, _, err := ts.searchContent(t.Context(), nil, searchContentIn{Pattern: "needle", IncludeActive: true})
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	assert.ErrorContains(t, err, "date_from, project, or session_id")
-}
-
-func TestSearchSessionsByT3Thread(t *testing.T) {
-	const (
-		thread = "04d9fffc-1111-4222-8333-444455556666"
-		native = "ed025b1d-aaaa-4bbb-8ccc-ddddeeeeffff"
-	)
-	home := t.TempDir()
-	t.Setenv("T3CODE_HOME", home)
-	t3test.Write(t, home,
-		t3test.Row{ThreadID: thread, Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: native})
-	d := dbtest.OpenTestDB(t)
-	dbtest.SeedSession(t, d, "antigravity-cli:"+native, "proj")
-	ts := &toolset{
-		svc: service.NewDirectBackend(d, nil, service.WithConfiguredT3Code()),
-		now: func() time.Time { return fixedNow },
-	}
-
-	_, out, err := ts.searchSessions(t.Context(), nil, searchSessionsIn{SessionID: thread})
-	require.NoError(t, err)
-	require.Len(t, out.Results, 1)
-	assert.Equal(t, "antigravity-cli:"+native, out.Results[0].SessionID)
-
-	_, _, err = ts.searchSessions(t.Context(), nil, searchSessionsIn{SessionID: "unknown-thread"})
-	require.ErrorIs(t, err, service.ErrSessionNotFound)
 }

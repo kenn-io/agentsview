@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
+  isRawLookupInput,
   resolveRawLookup,
   resolveSessionId,
   sessionLookupPartial,
@@ -83,5 +84,14 @@ describe("resolveRawLookup", () => {
   it("reports several sessions as ambiguous and none as unknown", () => {
     expect(resolveRawLookup(["a", "b"])).toEqual({ kind: "ambiguous" });
     expect(resolveRawLookup([])).toEqual({ kind: "unknown" });
+  });
+});
+
+describe("isRawLookupInput", () => {
+  it("accepts UUIDs, links, and thread: IDs and rejects plain text", () => {
+    expect(isRawLookupInput(UUID)).toBe(true);
+    expect(isRawLookupInput(`https://app.t3.codes/threads/inst/${UUID}`)).toBe(true);
+    expect(isRawLookupInput("thread:delegated-task:abc")).toBe(true);
+    expect(isRawLookupInput("foo")).toBe(false);
   });
 });

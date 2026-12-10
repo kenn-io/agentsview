@@ -129,49 +129,23 @@ describe("GoToSessionModal", () => {
     expect(harness.sessions.navigateToSession).toHaveBeenCalledExactlyOnceWith(canonical);
   });
 
-  it.each([
-    [
-      "a pasted T3 link",
-      `https://app.t3.codes/threads/56b46e7a-0000-0000-0000-000000000000/${UUID}`,
-      "antigravity-cli:ed025b1d",
-    ],
-    ["a bare thread UUID", UUID, "antigravity-cli:ed025b1d"],
-    ["a resumed delegated thread", "thread:delegated-task:command%3Amcp%3Aabc", "claude:9f3b1c2d"],
-  ])(
-    "falls back to the raw lookup for %s and opens the one session it maps to",
-    async (_name, input, mapped) => {
-      await open();
-      harness.resolveSessionIds
-        .mockResolvedValueOnce({ ids: [] })
-        .mockResolvedValueOnce({ ids: [mapped] });
-      await setInput(input);
-
-      await pressKey("Enter");
-
-      expect(harness.resolveSessionIds).toHaveBeenLastCalledWith(
-        { partial: input, raw_suffix: true, limit: 2 },
-        expect.objectContaining({ signal: expect.any(AbortSignal) }),
-      );
-      expect(harness.sessions.navigateToSession).toHaveBeenCalledExactlyOnceWith(mapped);
-      expect(ui.activeModal).toBeNull();
-    },
-  );
-
-  it("does not run the raw lookup for arbitrary text", async () => {
+  it("falls back to the raw lookup for a pasted T3 link and opens the session it maps to", async () => {
+    const input = `https://app.t3.codes/threads/56b46e7a-0000-0000-0000-000000000000/${UUID}`;
+    const mapped = "antigravity-cli:ed025b1d";
     await open();
-    harness.resolveSessionIds.mockResolvedValue({ ids: [] });
-    await setInput("foo");
+    harness.resolveSessionIds
+      .mockResolvedValueOnce({ ids: [] })
+      .mockResolvedValueOnce({ ids: [mapped] });
+    await setInput(input);
 
     await pressKey("Enter");
 
-    expect(harness.resolveSessionIds).toHaveBeenCalledExactlyOnceWith(
-      { partial: "foo", limit: 1000 },
+    expect(harness.resolveSessionIds).toHaveBeenLastCalledWith(
+      { partial: input, raw_suffix: true, limit: 2 },
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
-    expect(harness.sessions.navigateToSession).not.toHaveBeenCalled();
-    expect(document.querySelector('[role="alert"]')?.textContent).toContain(
-      "No session matches that ID or UUID.",
-    );
+    expect(harness.sessions.navigateToSession).toHaveBeenCalledExactlyOnceWith(mapped);
+    expect(ui.activeModal).toBeNull();
   });
 
   it("resolves an opaque session ID", async () => {

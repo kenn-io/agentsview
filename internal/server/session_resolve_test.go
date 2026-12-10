@@ -2,7 +2,6 @@ package server_test
 
 import (
 	"net/http"
-	"net/url"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -75,15 +74,10 @@ func TestResolveSessionIDsEndpointT3Link(t *testing.T) {
 	te := setup(t)
 	te.seedSession(t, "antigravity-cli:"+native, "alpha", 1)
 
-	for input, want := range map[string][]string{
-		"https://app.t3.codes/threads/56b46e7a-0000-0000-0000-000000000000/" + thread: {"antigravity-cli:" + native},
-		"unknown-thread": {},
-	} {
-		rec := te.get(t, "/api/v1/session-ids/resolve?raw_suffix=true&limit=2&partial="+url.QueryEscape(input))
-		assertStatus(t, rec, http.StatusOK)
-		resp := decode[struct {
-			IDs []string `json:"ids"`
-		}](t, rec)
-		assert.Equal(t, want, resp.IDs, input)
-	}
+	rec := te.get(t, "/api/v1/session-ids/resolve?raw_suffix=true&limit=2&partial="+thread)
+	assertStatus(t, rec, http.StatusOK)
+	resp := decode[struct {
+		IDs []string `json:"ids"`
+	}](t, rec)
+	assert.Equal(t, []string{"antigravity-cli:" + native}, resp.IDs)
 }

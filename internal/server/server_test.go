@@ -125,6 +125,10 @@ func setupWithServerOptsAndDBTemplate(
 	opts ...setupOption,
 ) *testEnv {
 	t.Helper()
+	if os.Getenv("T3CODE_HOME") == "" {
+		// server.New reads T3's real state database otherwise.
+		t.Setenv("T3CODE_HOME", t.TempDir())
+	}
 	dir := tempDirWithRetryCleanup(t)
 	cfg := config.Config{
 		Host:         "127.0.0.1",
