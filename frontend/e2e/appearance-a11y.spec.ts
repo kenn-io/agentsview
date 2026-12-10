@@ -430,7 +430,7 @@ async function openAppearance(page: Page, url: string) {
 async function expectZoom(page: Page, label: string, css: string, stored: string | null) {
   await expect(page.getByTitle("Zoom", { exact: true })).toHaveAttribute(
     "aria-label",
-    `Zoom ${label}`,
+    `Zoom: ${label}`,
   );
   await expect.poll(() => readZoom(page)).toBe(css);
   expect(await page.evaluate(() => localStorage.getItem("agentsview-zoom-level"))).toBe(stored);

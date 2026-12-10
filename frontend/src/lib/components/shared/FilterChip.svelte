@@ -1,14 +1,11 @@
 <!-- Dresses a single-choice kit-ui Typeahead as an analytics filter chip so
-     it matches the multi-select FilterDropdown chips ("Project: All"): the
-     same 26px height, radius, border, and muted medium-weight text, and a small
-     muted chevron after the label that says the chip opens a list. Chips carry no funnel: the "Project:" prefix already says what
-     each one filters, and a funnel on every chip in a row repeated the same
-     mark without telling them apart. Callers pass the dimension through
-     the Typeahead's `triggerPrefix` ("Agent:") and give the unfiltered
-     option a short `displayLabel` ("All"). The chip keeps kit-ui's width,
-     which fits the prefix and its widest option, so any choice shows whole
-     and never resizes it. Open, the search box and list drop the prefix's
-     room. -->
+     it matches the multi-select FilterDropdown chips: the same 26px height,
+     radius, border, and muted medium-weight text, and a small muted chevron
+     that says the chip opens a list. Chips carry no funnel: a funnel on every
+     chip in a row repeated the same mark without telling them apart. Callers
+     pass the dimension through the Typeahead's `triggerPrefix` ("Agent:") and
+     give the unfiltered state the value "", so the chip reads "Agent" until
+     something is picked and then shows the pick alone. -->
 <script lang="ts">
   import type { Snippet } from "svelte";
 
@@ -44,10 +41,6 @@
 
   .filter-chip :global(.kit-typeahead__trigger:hover:not(:disabled)) {
     color: var(--text-secondary);
-  }
-
-  .filter-chip :global(.kit-typeahead__prefix) {
-    color: inherit;
   }
 
   /* The same 12px muted chevron as the FilterDropdown chips, and it

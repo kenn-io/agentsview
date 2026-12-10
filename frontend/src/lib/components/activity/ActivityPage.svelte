@@ -218,7 +218,7 @@
   });
   const automationOptions: TypeaheadOption[] = $derived([
     {
-      name: "all",
+      name: "",
       label: m.activity_all_sessions(),
       displayLabel: m.filter_dropdown_all(),
     },
@@ -374,7 +374,7 @@
   }
 
   function onAutomationChange(value: string) {
-    activity.setAutomation(value as Automation);
+    activity.setAutomation((value || "all") as Automation);
     activity.load();
   }
 
@@ -463,7 +463,7 @@
     <FilterChip active={activity.automation !== "all"}>
       <Typeahead
         options={automationOptions}
-        value={activity.automation}
+        value={activity.automation === "all" ? "" : activity.automation}
         fallbackLabel={m.filter_dropdown_all()}
         placeholder={m.activity_filter_automation_placeholder()}
         title={m.activity_filter_by_automation()}
