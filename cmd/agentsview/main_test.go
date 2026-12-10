@@ -1271,41 +1271,20 @@ func TestPollUnwatchedScopesOnceUsesScopedAuthoritativeReconciliation(t *testing
 }
 
 func TestStartFileWatcherUsesSyncInterval(t *testing.T) {
-	projects := filepath.Join(t.TempDir(), "projects")
-	project := filepath.Join(projects, "project-a")
-	require.NoError(t, os.MkdirAll(project, 0o700))
-	cfg := config.Config{
-		SyncInterval: time.Hour,
-		AgentDirs:    map[parser.AgentType][]string{parser.AgentClaude: {projects}},
-	}
-	watch := func(interval time.Duration) <-chan []string {
-		calls := make(chan []string, 8)
-		watcher := startFileWatcher(cfg, interval, nil,
-			func(_ context.Context, batch agentsync.WatchBatch) error {
-				calls <- batch.Paths
-				return nil
-			}, agentsync.WatcherOptions{})
-		t.Cleanup(watcher.stop)
-		require.Empty(t, watcher.unwatchedDirs)
-		watcher.openDispatch()
-		return calls
-	}
-	paced := watch(cfg.SyncInterval)
-	unpaced := watch(0)
-	write := func(name string) {
-		path := filepath.Join(project, name)
-		require.NoError(t, os.WriteFile(path, []byte(name), 0o600))
-		for !slices.Contains(receiveArchiveTest(t, unpaced), path) {
-		}
+	original := newFileWatcher
+	t.Cleanup(func() { newFileWatcher = original })
+	var got time.Duration
+	newFileWatcher = func(
+		_, minInterval time.Duration,
+		_ agentsync.WatchCallback, _ []string, _ agentsync.WatcherOptions,
+	) (*agentsync.Watcher, error) {
+		got = minInterval
+		return nil, errors.New("watcher not needed")
 	}
 
-	write("first.jsonl")
-	receiveArchiveTest(t, paced)
-	// The unpaced watcher syncs two more changes while the paced one,
-	// seeing the same files, must still be holding them.
-	write("second.jsonl")
-	write("third.jsonl")
-	assert.Empty(t, paced, "a change synced before the sync interval elapsed")
+	startFileWatcher(config.Config{}, time.Hour, nil, nil, agentsync.WatcherOptions{})
+
+	assert.Equal(t, time.Hour, got)
 }
 
 func TestCollectWatchRootsPreservesDirsSharingWatchRoot(t *testing.T) {

@@ -847,33 +847,39 @@ func TestWatchEventSinkEmptyImmediateWakeDoesNotLeak(t *testing.T) {
 }
 
 func TestWatcherBatchesPathsAndEnforcesDispatchFloor(t *testing.T) {
-	const (
-		batchDelay  = 50 * time.Millisecond
-		minInterval = 200 * time.Millisecond
-	)
-	calls := make(chan watcherCall, 4)
-	_, dir := startTestWatcherWithIntervals(t, func(paths []string) {
-		calls <- watcherCall{paths: paths, at: time.Now()}
-	}, batchDelay, minInterval)
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const (
+			batchDelay  = 50 * time.Millisecond
+			minInterval = 200 * time.Millisecond
+		)
+		backend := newFakeWatchBackend()
+		calls := make(chan watcherCall, 4)
+		w, err := newWatcherWithBackend(
+			batchDelay, minInterval,
+			func(_ context.Context, batch WatchBatch) error {
+				calls <- watcherCall{paths: batch.Paths, at: time.Now()}
+				return nil
+			},
+			backend, 8, 1_000,
+		)
+		require.NoError(t, err)
+		w.Start()
+		t.Cleanup(w.Stop)
 
-	firstPath := filepath.Join(dir, "a.jsonl")
-	secondPath := filepath.Join(dir, "b.jsonl")
-	require.NoError(t, os.WriteFile(firstPath, []byte("a"), 0o644))
-	require.NoError(t, os.WriteFile(secondPath, []byte("b"), 0o644))
+		backend.sendEvent(t, "/sessions/b.jsonl")
+		backend.sendEvent(t, "/sessions/a.jsonl")
+		backend.sendEvent(t, "/sessions/a.jsonl")
+		first := receiveWatcherCall(t, calls)
+		assert.Equal(t, []string{"/sessions/a.jsonl", "/sessions/b.jsonl"}, first.paths,
+			"one write burst should produce one unique path batch")
 
-	first := receiveWatcherCall(t, calls)
-	assert.Equal(t, []string{firstPath, secondPath}, first.paths,
-		"one write burst should produce one unique path batch")
-
-	laterPath := filepath.Join(dir, "c.jsonl")
-	require.NoError(t, os.WriteFile(laterPath, []byte("c"), 0o644))
-	second := receiveWatcherCall(t, calls)
-	// These timestamps are inside the callback, after the scheduler's clock
-	// read. Allow for dispatch jitter and coarse platform timers.
-	const dispatchJitter = 25 * time.Millisecond
-	assert.GreaterOrEqual(t, second.at.Sub(first.at), minInterval-dispatchJitter,
-		"callbacks started less than the configured minimum interval apart")
-	assert.Contains(t, second.paths, laterPath)
+		backend.sendEvent(t, "/sessions/c.jsonl")
+		second := receiveWatcherCall(t, calls)
+		assert.Equal(t, minInterval, second.at.Sub(first.at),
+			"callbacks must start the configured minimum interval apart")
+		assert.Equal(t, []string{"/sessions/c.jsonl"}, second.paths)
+	})
 }
 
 func TestWatcherSchedulerSustainedEventsProgress(t *testing.T) {
