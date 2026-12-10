@@ -75,13 +75,6 @@ t=$(date +%s%N)
 python3 /capture/fixture.py apply /corpus/manifest.json /state/sqlite/sessions.db
 span "apply fixtures" "$t"
 
-t=$(date +%s%N)
-PG_VER=$(pg_lsclusters -h | awk 'NR == 1 {print $1}')
-[[ -n "$PG_VER" ]] || { echo 'No PostgreSQL cluster found' >&2; exit 1; }
-pg_ctlcluster "$PG_VER" main start
-su postgres -c 'createuser agentsview'
-su postgres -c 'createdb -O agentsview agentsview'
-span "start postgresql" "$t"
 PG_URL='postgres://agentsview@127.0.0.1:5432/agentsview?sslmode=disable'
 cat >> /state/sqlite/config.toml <<TOML
 
@@ -90,21 +83,6 @@ url = "$PG_URL"
 machine_name = "dev-laptop"
 allow_insecure = true
 TOML
-t=$(date +%s%N)
-"$APP" pg push
-span "pg push" "$t"
-psql -U agentsview -h 127.0.0.1 -d agentsview -q -v ON_ERROR_STOP=1 <<'SQL'
-SET search_path TO agentsview;
-UPDATE sessions SET machine = 'work-desktop'
-WHERE id IN (
-  SELECT id FROM sessions ORDER BY created_at DESC, id ASC
-  LIMIT GREATEST(1, (SELECT COUNT(*) / 3 FROM sessions))
-);
-SQL
-
-t=$(date +%s%N)
-"$APP" serve --port "$PORT" --no-sync --no-browser --no-update-check &
-SERVER_PID=$!
 cat > /state/pg/config.toml <<TOML
 local_machine_name = "dev-laptop"
 [pg]
@@ -112,10 +90,38 @@ url = "$PG_URL"
 machine_name = "dev-laptop"
 allow_insecure = true
 TOML
-AGENTSVIEW_DATA_DIR=/state/pg "$APP" pg serve --port "$PG_PORT" --no-browser &
+# Only the machine-labels capture reads PostgreSQL, so fill it in the
+# background while the other captures run; that capture waits for it. The push
+# reads its own copy of the finished archive, so it neither routes through the
+# capture server nor competes with it for the archive.
+cp -a /state/sqlite /state/pg-source
+(
+  t=$(date +%s%N)
+  PG_VER=$(pg_lsclusters -h | awk 'NR == 1 {print $1}')
+  [[ -n "$PG_VER" ]] || { echo 'No PostgreSQL cluster found' >&2; exit 1; }
+  pg_ctlcluster "$PG_VER" main start
+  su postgres -c 'createuser agentsview'
+  su postgres -c 'createdb -O agentsview agentsview'
+  span "start postgresql" "$t"
+  t=$(date +%s%N)
+  AGENTSVIEW_DATA_DIR=/state/pg-source "$APP" pg push
+  span "pg push" "$t"
+  psql -U agentsview -h 127.0.0.1 -d agentsview -q -v ON_ERROR_STOP=1 <<'SQL'
+SET search_path TO agentsview;
+UPDATE sessions SET machine = 'work-desktop'
+WHERE id IN (
+  SELECT id FROM sessions ORDER BY created_at DESC, id ASC
+  LIMIT GREATEST(1, (SELECT COUNT(*) / 3 FROM sessions))
+);
+SQL
+  AGENTSVIEW_DATA_DIR=/state/pg exec "$APP" pg serve --port "$PG_PORT" --no-browser
+) &
 PG_SERVER_PID=$!
+
+t=$(date +%s%N)
+"$APP" serve --port "$PORT" --no-sync --no-browser --no-update-check &
+SERVER_PID=$!
 wait_ready "$PORT" "$SERVER_PID"
-wait_ready "$PG_PORT" "$PG_SERVER_PID"
 if curl -fsS -D - "http://127.0.0.1:$PORT/api/v1/stats" -o /dev/null \
   | grep -qi '^X-Agentsview-Archive-Stale: true'; then
   echo 'Screenshot archive still needs a rebuild' >&2

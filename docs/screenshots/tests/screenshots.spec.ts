@@ -2144,6 +2144,15 @@ test.describe('Focused transcript mode', () => {
 test.describe('Machine labels', () => {
   test('machine labels on session items', async ({ page }) => {
     expect(PG_BASE_URL, 'PG_BASE_URL is required').not.toBe('');
+    // PostgreSQL is filled while the other captures run; wait until it serves.
+    test.setTimeout(15 * 60_000);
+    await expect.poll(
+      () => page.request.get(`${PG_BASE_URL}/api/v1/stats`).then(
+        (response) => response.ok(),
+        () => false,
+      ),
+      { timeout: 14 * 60_000, intervals: [1_000] },
+    ).toBe(true);
 
     await page.setViewportSize(FULL);
     await page.goto(PG_BASE_URL);
