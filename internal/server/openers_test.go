@@ -176,6 +176,9 @@ func TestDarwinEditorsFoundAndLaunchedFromAppBundle(t *testing.T) {
 			require.Len(t, got, 1)
 			assert.Equal(t, tc.id, got[0].ID)
 			assert.Equal(t, bin, got[0].Bin)
+			if tc.id == "cursor" && runtime.GOOS == "darwin" {
+				return // launched through `open -a`; see the Cursor test below
+			}
 			dir := t.TempDir()
 			require.NoError(t, launchOpener(t.Context(), got[0], dir))
 			require.Eventually(t, func() bool {
@@ -202,4 +205,27 @@ func TestDarwinEditorPrefersPathCommand(t *testing.T) {
 
 	require.Len(t, got, 1)
 	assert.Equal(t, onPath, got[0].Bin)
+}
+
+func TestCursorBundledLauncherKeepsFolderWithSpacesIntact(t *testing.T) {
+	root := t.TempDir()
+	bin := filepath.Join(root, "Applications/Cursor.app/Contents/Resources/app/bin/code")
+	writeFakeEditor(t, bin)
+	link := filepath.Join(root, "bin", "cursor")
+	require.NoError(t, os.MkdirAll(filepath.Dir(link), 0o755))
+	require.NoError(t, os.Symlink(bin, link))
+	dir := "/work/my project"
+	app := filepath.Join(root, "Applications/Cursor.app")
+
+	for _, b := range []string{bin, link} {
+		assert.Equal(t, app, cursorBundleApp(b))
+	}
+	assert.Equal(t, "", cursorBundleApp("/usr/local/bin/cursor"))
+
+	if runtime.GOOS == "darwin" {
+		cmd := editorCommand(t.Context(), Opener{ID: "cursor", Bin: link}, dir)
+		assert.Equal(t, []string{"open", "-a", app, dir}, cmd.Args)
+	}
+	cmd := editorCommand(t.Context(), Opener{ID: "vscode", Bin: bin}, dir)
+	assert.Equal(t, []string{bin, dir}, cmd.Args)
 }

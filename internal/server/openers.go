@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -220,7 +221,7 @@ func launchOpener(ctx context.Context, o Opener, dir string) error {
 			cmd = filesOpenerCommand(ctx, o.Bin, dir)
 		}
 	case "editor":
-		cmd = consolewindow.CommandContext(ctx, o.Bin, dir)
+		cmd = editorCommand(ctx, o, dir)
 	case "terminal":
 		cmd = launchTerminalInDir(ctx, o, dir)
 	default:
@@ -240,6 +241,33 @@ func launchOpener(ctx context.Context, o Opener, dir string) error {
 	}
 	go func() { _ = cmd.Wait() }()
 	return nil
+}
+
+// cursorBundleApp returns the .app bundle that owns Cursor's bundled `code`
+// or `cursor` launcher script, or "" when bin is anything else. The script
+// reparses its arguments with eval, so a folder containing spaces splits
+// into several paths.
+func cursorBundleApp(bin string) string {
+	if resolved, err := filepath.EvalSymlinks(bin); err == nil {
+		bin = resolved
+	}
+	const marker = ".app/Contents/Resources/app/bin/"
+	i := strings.Index(bin, marker)
+	if i < 0 {
+		return ""
+	}
+	return bin[:i+len(".app")]
+}
+
+// editorCommand builds the launch command for an editor. Cursor's launcher
+// script is bypassed through `open -a` so the folder arrives as one path.
+func editorCommand(ctx context.Context, o Opener, dir string) *exec.Cmd {
+	if o.ID == "cursor" && runtime.GOOS == "darwin" {
+		if app := cursorBundleApp(o.Bin); app != "" {
+			return consolewindow.CommandContext(ctx, "open", "-a", app, dir)
+		}
+	}
+	return consolewindow.CommandContext(ctx, o.Bin, dir)
 }
 
 // isAppBundle returns true if the path looks like a macOS .app bundle.
