@@ -121,6 +121,9 @@ func (o repositoryTouchObserver) observeCall(session db.Session, call *db.ToolCa
 			if !ref.ReadOnly {
 				observed[n-1].ReadOnly = false
 			}
+			if !ref.LocalRecoveredFromNeighbor {
+				observed[n-1].LocalRecoveredFromNeighbor = false
+			}
 			continue
 		}
 		observed = append(observed, ref)
@@ -656,6 +659,7 @@ func (o repositoryTouchObserver) reference(session db.Session, path string) (exp
 	}
 	ref, ok := repositoryTouchReferenceWithRoot(obs, o.scope)
 	if ok {
+		ref.LocalRecoveredFromNeighbor = obs.RecoveredFromNeighbor
 		for parent := filepath.Dir(identity.rootPath); parent != identity.rootPath; parent = filepath.Dir(parent) {
 			ancestor := obs
 			ancestor.RootPath = parent

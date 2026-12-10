@@ -1130,12 +1130,25 @@ func TestRepositoryTouchesRespectDeletedWorktreeBoundaryAndRecovery(t *testing.T
 	require.NoError(t, err)
 	sess := db.Session{ID: "touch-wt", Project: "app", Machine: "local", Agent: "claude"}
 
-	// Deleted worktree with a surviving sibling recovers app rather than dotfiles.
+	// Deleted worktree with a surviving sibling recovers app rather than dotfiles
+	// and marks the touch as neighbor-recovered so saved touches win on conflict.
 	goneFile := filepath.Join(container, "gone-1", "src", "main.go")
 	ref, ok := obs.reference(sess, goneFile)
 	require.True(t, ok)
 	require.NotNil(t, ref.Identity)
 	assert.Equal(t, "example.com/acme/app", ref.Identity.NormalizedRemote)
+	assert.True(t, ref.LocalRecoveredFromNeighbor)
+
+	saved := ref
+	savedIdentity := *ref.Identity
+	savedIdentity.NormalizedRemote = "example.com/acme/original"
+	savedIdentity.Key = "p1:sha256:original"
+	savedIdentity.RepositoryKey = "repo1:sha256:original"
+	saved.Identity = &savedIdentity
+	saved.LocalRecoveredFromNeighbor = false
+	merged := db.MergeRepositoryTouchEvidence([]export.ProjectReference{saved}, []export.ProjectReference{ref})
+	require.Len(t, merged, 1)
+	assert.Equal(t, "example.com/acme/original", merged[0].Identity.NormalizedRemote)
 
 	// Deleted bare roborev CI barrier stays unattributed rather than climbing into dotfiles.
 	bareCIFile := filepath.Join(dotfiles, ".roborev", "ci-worktrees", "roborev-ci-99-123456", "src", "main.go")
@@ -1143,11 +1156,12 @@ func TestRepositoryTouchesRespectDeletedWorktreeBoundaryAndRecovery(t *testing.T
 	assert.False(t, ok)
 
 	// Missing file beneath an existing generic hosting subdirectory inside a
-	// normal repo still resolves to the enclosing repo.
+	// normal repo still resolves to the enclosing repo as a live touch.
 	fixtureDir := filepath.Join(appRepo, "worktrees", "github.com", "acme", "sample", "fixture")
 	require.NoError(t, os.MkdirAll(fixtureDir, 0o755))
 	ref, ok = obs.reference(sess, filepath.Join(fixtureDir, "new.go"))
 	require.True(t, ok)
 	require.NotNil(t, ref.Identity)
 	assert.Equal(t, "example.com/acme/app", ref.Identity.NormalizedRemote)
+	assert.False(t, ref.LocalRecoveredFromNeighbor)
 }

@@ -154,14 +154,15 @@ type CheckoutReference struct {
 }
 
 type ProjectReference struct {
-	ProjectKey            string            `json:"project_key"`
-	DisplayLabel          string            `json:"display_label"`
-	Resolution            ProjectResolution `json:"resolution"`
-	Identity              *ProjectIdentity  `json:"identity,omitempty"`
-	Worktree              WorktreeReference `json:"worktree"`
-	Checkout              CheckoutReference `json:"checkout"`
-	LocalAncestorRootKeys []string          `json:"local_ancestor_root_keys,omitempty"`
-	ReadOnly              bool              `json:"read_only,omitzero"`
+	ProjectKey                 string            `json:"project_key"`
+	DisplayLabel               string            `json:"display_label"`
+	Resolution                 ProjectResolution `json:"resolution"`
+	Identity                   *ProjectIdentity  `json:"identity,omitempty"`
+	Worktree                   WorktreeReference `json:"worktree"`
+	Checkout                   CheckoutReference `json:"checkout"`
+	LocalAncestorRootKeys      []string          `json:"local_ancestor_root_keys,omitempty"`
+	LocalRecoveredFromNeighbor bool              `json:"local_recovered_from_neighbor,omitempty"`
+	ReadOnly                   bool              `json:"read_only,omitzero"`
 }
 
 type RemoteSelection struct {

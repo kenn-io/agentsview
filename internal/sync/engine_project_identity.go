@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -394,8 +395,17 @@ func discoverLocalGitIdentityWithBoundary(
 		if !errors.Is(err, os.ErrNotExist) {
 			return localGitIdentity{}
 		}
+		if _, lstatErr := os.Lstat(cleaned); lstatErr == nil {
+			// cleaned exists as a dangling symlink; never climb past it into an
+			// unrelated enclosing repository or assume a neighbor worktree.
+			return localGitIdentity{}
+		}
 		if bound := selectWorktreeDiscoveryBoundary(cleaned, customBoundary, worktree.MatchKnownLayout(cleaned)); bound.path != "" {
-			if surviving, ok := survivingAncestorWithinBoundary(cleaned, bound.path, mayProbe); ok {
+			surviving, dangling := survivingAncestorWithinBoundary(cleaned, bound.path, mayProbe)
+			if dangling {
+				return localGitIdentity{}
+			}
+			if surviving != "" {
 				// A surviving ancestor inside bound.path means the checkout root
 				// itself still exists on disk; apply live tool/mapping boundaries
 				// so missing files beneath an existing generic hosting path still
@@ -405,10 +415,20 @@ func discoverLocalGitIdentityWithBoundary(
 			}
 			return discoverDeletedWorktreeGitIdentity(bound.match, mayProbe)
 		}
-		if surviving, ok := survivingAncestorPath(cleaned, mayProbe); ok {
-			return discoverGitIdentityWithinBoundary(surviving, "", customBoundary, mayProbe)
+		surviving, fullResolved, ok := resolveMissingPathPrefix(cleaned, mayProbe)
+		if !ok {
+			return localGitIdentity{}
 		}
-		return localGitIdentity{}
+		if fullResolved != "" && fullResolved != cleaned {
+			if bound := selectWorktreeDiscoveryBoundary(fullResolved, customBoundary, worktree.MatchKnownLayout(fullResolved)); bound.path != "" {
+				if worktree.PathWithinRoot(surviving, bound.path) {
+					liveBound := selectWorktreeDiscoveryBoundary(fullResolved, customBoundary, worktree.MatchToolLayout(fullResolved)).path
+					return discoverGitIdentityWithinBoundary(surviving, liveBound, customBoundary, mayProbe)
+				}
+				return discoverDeletedWorktreeGitIdentity(bound.match, mayProbe)
+			}
+		}
+		return discoverGitIdentityWithinBoundary(surviving, "", customBoundary, mayProbe)
 	}
 	bound := selectWorktreeDiscoveryBoundary(cleaned, customBoundary, worktree.MatchToolLayout(cleaned))
 	return discoverGitIdentityWithinBoundary(resolved, bound.path, customBoundary, mayProbe)
@@ -502,12 +522,16 @@ func discoverGitIdentityFromRoot(
 
 func survivingAncestorWithinBoundary(
 	cleaned, boundary string, mayProbe func(string) bool,
-) (string, bool) {
+) (surviving string, dangling bool) {
 	cur := filepath.Dir(cleaned)
 	for worktree.PathWithinRoot(cur, boundary) {
 		if mayProbe(cur) {
-			if resolved, err := filepath.EvalSymlinks(cur); err == nil {
-				return resolved, true
+			if _, err := os.Lstat(cur); err == nil {
+				resolved, evalErr := filepath.EvalSymlinks(cur)
+				if evalErr != nil {
+					return "", true
+				}
+				return resolved, false
 			}
 		}
 		parent := filepath.Dir(cur)
@@ -519,24 +543,41 @@ func survivingAncestorWithinBoundary(
 	return "", false
 }
 
-func survivingAncestorPath(
+// resolveMissingPathPrefix walks upward from a missing path to the nearest
+// existing entry, preserving the missing relative suffix. If an entry exists
+// only as a dangling symlink (Lstat succeeds while EvalSymlinks fails), it
+// stops and returns ok=false so discovery never climbs past a broken symlink
+// into an unrelated enclosing repository.
+func resolveMissingPathPrefix(
 	cleaned string, mayProbe func(string) bool,
-) (string, bool) {
+) (surviving, fullResolved string, ok bool) {
 	cur := filepath.Dir(cleaned)
+	missingParts := []string{filepath.Base(cleaned)}
 	for cur != "" && cur != "." {
 		if export.IsAutomountNamespacePath(runtime.GOOS, cur) || !mayProbe(cur) {
-			return "", false
+			return "", "", false
 		}
-		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
-			return resolved, true
+		if _, err := os.Lstat(cur); err == nil {
+			resolved, evalErr := filepath.EvalSymlinks(cur)
+			if evalErr != nil {
+				return "", "", false
+			}
+			full := resolved
+			for _, missingPart := range slices.Backward(missingParts) {
+				full = filepath.Join(full, missingPart)
+			}
+			return resolved, full, true
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return "", "", false
 		}
 		parent := filepath.Dir(cur)
 		if parent == cur {
 			break
 		}
+		missingParts = append(missingParts, filepath.Base(cur))
 		cur = parent
 	}
-	return "", false
+	return "", "", false
 }
 
 const maxDeletedWorktreeSiblingScan = 1024

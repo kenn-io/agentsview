@@ -344,6 +344,45 @@ func TestDiscoverDeletedWorktreeIdentity(t *testing.T) {
 		id := discoverLocalGitIdentity(alias, allowAll)
 		assert.Empty(t, id.rootPath)
 	})
+
+	t.Run("deleted bare roborev ci worktree via symlinked container stops at barrier", func(t *testing.T) {
+		base := t.TempDir()
+		outer := filepath.Join(base, "outer")
+		require.NoError(t, os.MkdirAll(filepath.Join(outer, ".git"), 0o755))
+		require.NoError(t, os.WriteFile(
+			filepath.Join(outer, ".git", "config"),
+			[]byte("[remote \"origin\"]\n\turl = https://example.com/acme/outer.git\n"),
+			0o644,
+		))
+		ciContainer := filepath.Join(outer, ".roborev", "ci-worktrees")
+		require.NoError(t, os.MkdirAll(ciContainer, 0o755))
+		alias := filepath.Join(base, "alias")
+		if err := os.Symlink(ciContainer, alias); err != nil {
+			t.Skipf("symlink not supported: %v", err)
+		}
+
+		gone := filepath.Join(alias, "roborev-ci-42-123456", "src")
+		id := discoverLocalGitIdentity(gone, allowAll)
+		assert.Empty(t, id.rootPath)
+	})
+
+	t.Run("dangling symlink inside enclosing repo stops without climbing", func(t *testing.T) {
+		base := t.TempDir()
+		outer := filepath.Join(base, "outer")
+		require.NoError(t, os.MkdirAll(filepath.Join(outer, ".git"), 0o755))
+		require.NoError(t, os.WriteFile(
+			filepath.Join(outer, ".git", "config"),
+			[]byte("[remote \"origin\"]\n\turl = https://example.com/acme/outer.git\n"),
+			0o644,
+		))
+		dangling := filepath.Join(outer, "alias")
+		if err := os.Symlink(filepath.Join(base, "deleted-outside-worktree"), dangling); err != nil {
+			t.Skipf("symlink not supported: %v", err)
+		}
+
+		assert.Empty(t, discoverLocalGitIdentity(dangling, allowAll).rootPath)
+		assert.Empty(t, discoverLocalGitIdentity(filepath.Join(dangling, "sub", "file.go"), allowAll).rootPath)
+	})
 }
 
 func TestWriteProjectIdentityObservationAdvancesTimestampOnSameRemote(t *testing.T) {
