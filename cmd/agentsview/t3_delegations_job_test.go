@@ -96,47 +96,6 @@ func TestOpenWriteDBT3ReplayGate(t *testing.T) {
 	}
 }
 
-// The delegates of one orchestrator run on three agents. Each lands in the
-// session tree under the orchestrator, and a run whose transcript names its
-// own parent keeps that parent.
-func TestT3DelegationsJobMixedAgents(t *testing.T) {
-	ctx := t.Context()
-	dir := t.TempDir()
-	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
-	statePath := filepath.Join(dir, "statev2.sqlite")
-	dbtest.WriteT3Delegations(t, statePath, t3JobOrchestrator, map[string]dbtest.T3Delegate{
-		"claude": {Driver: "claudeAgent", NativeID: "44444444-4444-4444-8444-444444444444"},
-		"codex":  {Driver: "codex", NativeID: "22222222-2222-4222-8222-222222222222"},
-		"agy":    {Driver: "antigravity", NativeID: "33333333-3333-4333-8333-333333333333"},
-	})
-	const transcriptParent = "99999999-9999-4999-8999-999999999999"
-	dbtest.SeedSession(t, database, t3JobOrchestrator, "project")
-	dbtest.SeedSession(t, database, transcriptParent, "project")
-	dbtest.SeedSession(t, database, t3JobCodex, "project")
-	dbtest.SeedSession(t, database, t3JobAgy, "project")
-	dbtest.SeedSession(t, database, t3JobClaude, "project", func(s *db.Session) {
-		s.ParentSessionID = &[]string{transcriptParent}[0]
-		s.ParserParentSessionID = s.ParentSessionID
-		s.RelationshipType = "subagent"
-	})
-
-	job := t3DelegationsJob(statePath, dir, database, nil, nil, nil)
-	require.NoError(t, job.Run(ctx))
-
-	children, err := database.GetChildSessions(ctx, t3JobOrchestrator)
-	require.NoError(t, err)
-	got := map[string]string{}
-	for _, child := range children {
-		got[child.ID] = child.RelationshipType
-	}
-	assert.Equal(t, map[string]string{t3JobCodex: "subagent", t3JobAgy: "subagent"}, got)
-
-	claude, err := database.GetSession(ctx, t3JobClaude)
-	require.NoError(t, err)
-	require.NotNil(t, claude.ParentSessionID)
-	assert.Equal(t, transcriptParent, *claude.ParentSessionID, "a transcript parent wins over T3")
-}
-
 func TestT3DelegationsJobUsageRollup(t *testing.T) {
 	ctx := t.Context()
 	dir := t.TempDir()

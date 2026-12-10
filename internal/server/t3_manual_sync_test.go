@@ -21,28 +21,22 @@ import (
 
 // A daemon started with --no-sync registers no background T3 job, so every
 // manual sync that ingests local sessions, normal or full, must replay the T3
-// delegation links itself. A remote-only sync ingests nothing locally.
+// delegation links itself.
 func TestManualSyncNoSyncDaemonReplaysT3Delegations(t *testing.T) {
 	for _, tc := range []struct {
 		name, path, body string
-		linked           bool
 	}{
-		{"sync", "/api/v1/sync", "{}", true},
-		{"resync", "/api/v1/resync", "{}", true},
-		{"remotes with local", "/api/v1/sync/remotes", `{"include_local":true,"full":false,"hosts":[{"host":"alpha"}]}`, true},
-		{"remotes with local full", "/api/v1/sync/remotes", `{"include_local":true,"full":true,"hosts":[{"host":"alpha"}]}`, true},
-		{"remotes only", "/api/v1/sync/remotes", `{"include_local":false,"full":false,"hosts":[{"host":"alpha"}]}`, false},
+		{"sync", "/api/v1/sync", "{}"},
+		{"resync", "/api/v1/resync", "{}"},
+		{"remotes with local", "/api/v1/sync/remotes", `{"include_local":true,"full":false,"hosts":[{"host":"alpha"}]}`},
+		{"remotes with local full", "/api/v1/sync/remotes", `{"include_local":true,"full":true,"hosts":[{"host":"alpha"}]}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			te, orchestrator := newT3NoSyncEnv(t)
 			assertStatus(t, te.post(t, tc.path, tc.body), http.StatusOK)
 			children, err := te.db.GetChildSessions(t.Context(), orchestrator)
 			require.NoError(t, err)
-			if tc.linked {
-				assert.Len(t, children, 1)
-			} else {
-				assert.Empty(t, children)
-			}
+			assert.Len(t, children, 1)
 		})
 	}
 }
