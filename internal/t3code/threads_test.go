@@ -38,6 +38,8 @@ func TestLatestSession(t *testing.T) {
 		t3test.Row{ThreadID: delegated, Ordinal: 3, UpdatedAt: "2026-01-02", NativeID: "third"},
 		t3test.Row{ThreadID: delegated, Ordinal: 2, UpdatedAt: "2026-01-04", NativeID: "second"},
 		t3test.Row{ThreadID: "pending", Ordinal: 1, UpdatedAt: "2026-01-01", NoNativeID: true},
+		t3test.Row{ThreadID: "resumed", Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: "older"},
+		t3test.Row{ThreadID: "resumed", Ordinal: 2, UpdatedAt: "2026-01-02", NoNativeID: true},
 	)
 	link := "https://app.t3.codes/threads/inst/" + thread
 
@@ -52,7 +54,7 @@ func TestLatestSession(t *testing.T) {
 	assert.True(t, ok)
 	assert.Equal(t, "third", got)
 
-	for _, in := range []string{"unknown", "pending"} {
+	for _, in := range []string{"unknown", "pending", "resumed"} {
 		_, ok, err = t3code.LatestSession(t.Context(), path, in)
 		require.NoError(t, err)
 		assert.False(t, ok)

@@ -75,12 +75,13 @@ func LatestSession(
 		return "", false, err
 	}
 	defer db.Close()
+	// The newest run decides: when it has no native session ID yet, report
+	// not found rather than opening an older resume.
 	var native sql.NullString
 	err = db.QueryRowContext(ctx, `
 		SELECT json_extract(payload_json, '$.nativeThreadRef.nativeId')
 		FROM orchestration_v2_projection_provider_threads
 		WHERE thread_id = ?
-		  AND json_extract(payload_json, '$.nativeThreadRef.nativeId') IS NOT NULL
 		ORDER BY last_run_ordinal DESC, updated_at DESC
 		LIMIT 1`, thread).Scan(&native)
 	if errors.Is(err, sql.ErrNoRows) || (err != nil && strings.Contains(err.Error(), "no such table")) {
