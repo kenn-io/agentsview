@@ -163,3 +163,25 @@ func uploadMarkedForkTranscript(lines ...string) string {
 	copied := `{"type":"user","uuid":"u1","parentUuid":null,"sessionId":"actual-fork","isSidechain":false,"forkedFrom":{"sessionId":"parent"},"timestamp":"2026-01-01T10:00:00Z","message":{"content":"copied"}}`
 	return strings.Join(append([]string{copied}, lines...), "\n") + "\n"
 }
+
+func TestClaudeUploadedMarkedForkUsesItsOwnIdentity(t *testing.T) {
+	own := `{"type":"user","uuid":"u2","parentUuid":"u1","sessionId":"actual-fork","isSidechain":false,"timestamp":"2026-01-01T11:00:00Z","message":{"content":"own prompt"}}`
+	for _, tt := range []struct {
+		name, file, content string
+		own                 []string
+	}{
+		{"named for the marked parent", "parent.jsonl", uploadMarkedForkTranscript(own), []string{"own prompt"}},
+		{"pure copy under a transport name", "upload.jsonl", uploadMarkedForkTranscript(), nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), tt.file)
+			require.NoError(t, os.WriteFile(path, []byte(tt.content), 0o600))
+			results, _, err := claudeParseFile(t.Context(), path, "project", "local", claudeParseOptions{uploadIdentity: true, recordedLineage: true})
+			require.NoError(t, err)
+			require.Len(t, results, 1)
+			assert.Equal(t, "actual-fork", results[0].Session.ID)
+			assert.Equal(t, "parent", results[0].Session.ParentSessionID)
+			assert.Equal(t, tt.own, ownLines(results))
+		})
+	}
+}

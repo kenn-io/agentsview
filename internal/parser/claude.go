@@ -200,6 +200,27 @@ func claudeParseFile(
 		parentSessionID = lineage.parentSessionID
 	}
 
+	// noteUploadEvidence records the identity an uploaded transcript's
+	// message rows state. Rows a lineage plan drops still count: a pure copy
+	// has no other row to name its session.
+	noteUploadEvidence := func(lineBytes []byte) {
+		sid := gjson.GetBytes(lineBytes, "sessionId").Str
+		if sid == "" || !isValidClaudeUploadIdentity(sid) ||
+			(uploadSessionID != "" && uploadSessionID != sid) {
+			uploadEvidence = false
+		} else if uploadSessionID == "" {
+			uploadSessionID = strings.Clone(sid)
+		}
+		marker := gjson.GetBytes(lineBytes, "isSidechain")
+		if marker.Type != gjson.True && marker.Type != gjson.False {
+			uploadEvidence = false
+		} else if marker.Bool() {
+			uploadSidechain = true
+		} else {
+			uploadRoot = true
+		}
+	}
+
 	lr := newLineReaderContext(ctx, f, maxLineSize)
 	defer releaseLineReader(lr)
 	lastLineFailed := false
@@ -225,12 +246,16 @@ func claudeParseFile(
 		// Drop the contiguous leading replay region of a background
 		// fork before any metadata, timestamp, or attachment
 		// collection: replayed records belong to the parent session.
-		if lineage != nil &&
-			gjson.GetBytes(lineBytes, "uuid").Str != "" {
-			ordinal := uuidLineOrdinal
-			uuidLineOrdinal++
-			if ordinal < lineage.dropCount {
-				continue
+		if lineage != nil {
+			if uuid := gjson.GetBytes(lineBytes, "uuid").Str; uuid != "" {
+				ordinal := uuidLineOrdinal
+				uuidLineOrdinal++
+				if ordinal < lineage.dropCount && !lineage.keeps(uuid) {
+					if opts.uploadIdentity && (entryType == "user" || entryType == "assistant") {
+						noteUploadEvidence(lineBytes)
+					}
+					continue
+				}
 			}
 		}
 
@@ -396,21 +421,7 @@ func claudeParseFile(
 			continue
 		}
 		if opts.uploadIdentity {
-			sid := gjson.GetBytes(lineBytes, "sessionId").Str
-			if sid == "" || !isValidClaudeUploadIdentity(sid) ||
-				(uploadSessionID != "" && uploadSessionID != sid) {
-				uploadEvidence = false
-			} else if uploadSessionID == "" {
-				uploadSessionID = strings.Clone(sid)
-			}
-			marker := gjson.GetBytes(lineBytes, "isSidechain")
-			if marker.Type != gjson.True && marker.Type != gjson.False {
-				uploadEvidence = false
-			} else if marker.Bool() {
-				uploadSidechain = true
-			} else {
-				uploadRoot = true
-			}
+			noteUploadEvidence(lineBytes)
 		}
 		line, err := resolveClaudePersistedToolResultsContext(
 			ctx, path, compactClaudeEntry(lineBytes),
@@ -463,7 +474,7 @@ func claudeParseFile(
 			allHaveUUID = false
 		}
 
-		if lineage != nil && uuid != "" && uuid == lineage.branchRoot {
+		if lineage.keeps(uuid) {
 			line = `{"isMeta":true,` + strings.TrimPrefix(strings.TrimSpace(line), "{")
 		}
 
@@ -628,7 +639,9 @@ func claudeParseFile(
 	// "awaiting_user" can be distinguished from a generic clean
 	// termination.
 	for i := range results {
-		if launcherSessionID != "" && results[i].Session.ID == sessionID {
+		// Every session cut from a subprocess transcript, in-file forks
+		// included, is delegated work.
+		if launcherSessionID != "" {
 			results[i].Session.RelationshipType = RelSubagent
 		}
 		results[i].Session.RelationshipType = PromoteParentlessWorker(
@@ -1614,10 +1627,8 @@ func extractMessagesFrom(
 			continue
 		}
 
-		if e.entryType == "user" {
-			if isHiddenClaudeMeta(e.line) {
-				continue
-			}
+		if isHiddenClaudeMeta(e.line) {
+			continue
 		}
 
 		content := gjson.Get(e.line, "message.content")
@@ -3109,11 +3120,10 @@ func extractMessagesContext(
 			continue
 		}
 
-		// Tier 1: skip system-injected user entries.
-		if e.entryType == "user" {
-			if isHiddenClaudeMeta(e.line) {
-				continue
-			}
+		// Tier 1: skip system-injected user entries and the copied
+		// ancestry a marked fork hides.
+		if isHiddenClaudeMeta(e.line) {
+			continue
 		}
 
 		content := gjson.Get(e.line, "message.content")
