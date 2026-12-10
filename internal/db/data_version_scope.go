@@ -124,6 +124,7 @@ var dataVersionScopes = map[int][]parser.AgentType{
 var dataVersionSessionScopes = map[int]string{
 	209: transcriptContains("token_usage_record"),
 	212: "(id LIKE 'antigravity-cli:implicit-%' OR id LIKE '%~antigravity-cli:implicit-%') AND message_count = 0",
+	219: "(" + transcriptContains("forkedFrom") + " OR " + transcriptContains("derived-from") + ")",
 }
 
 // dataVersionUsageOnlyScopes limits projection upgrades to usage-only archives.

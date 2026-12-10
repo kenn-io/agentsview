@@ -494,7 +494,7 @@ func claudeParseFile(
 			launcherSessionID = id
 		}
 	}
-	if launcherSessionID != "" && parentSessionID == "" {
+	if launcherSessionID != "" {
 		parentSessionID = launcherSessionID
 	}
 

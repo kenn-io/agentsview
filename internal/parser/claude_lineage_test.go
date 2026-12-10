@@ -1274,6 +1274,19 @@ func markedForkLine(line, parent string) string {
 	return strings.Replace(line, `"sessionId":"c"`, `"sessionId":"c","forkedFrom":{"sessionId":"`+parent+`"}`, 1)
 }
 
+func TestClaudeLaunchedMarkedForkKeepsLauncherParent(t *testing.T) {
+	t.Parallel()
+	derived := `{"type":"derived-from","v":1,"sessions":[{"id":"parent","via":"fork"},{"id":"launcher","via":"subprocess","started":"c"}]}` + "\n"
+	copied := markedForkLine(lineageUserLine("u1", "", "2026-01-01T10:00:00Z", "c", "", "copied prompt"), "parent")
+	own := lineageUserLine("u2", "", "2026-01-01T10:00:09Z", "c", "", "own prompt")
+	_, path := writeLineageFixture(t, "parent.jsonl", "", "c.jsonl", derived+copied+"\n"+own+"\n")
+	results, _, err := claudeParseFile(t.Context(), path, "project", "local", claudeParseOptions{siblingLineage: true})
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	assert.Equal(t, "launcher", results[0].Session.ParentSessionID)
+	assert.Equal(t, RelSubagent, results[0].Session.RelationshipType)
+}
+
 func ownLines(results []ParseResult) []string {
 	var own []string
 	for _, m := range results[0].Messages {
