@@ -674,3 +674,46 @@ func TestPassHandsOffWhenItsTurnEnds(t *testing.T) {
 	close(p.results)
 	assert.Zero(t, requireReceiveWithin(t, p.finished, 10*time.Second).Failed)
 }
+
+func TestPassGateAdmitsReadsDuringTurn(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		turn  time.Duration
+		admit bool
+	}{
+		{name: "turn-owed", turn: time.Hour, admit: true},
+		{name: "no-turn", turn: 0, admit: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var lock engineSyncLock
+			lock.Lock()
+			pass := &handoffPassState{}
+			if tc.turn > 0 {
+				pass.startTurn(tc.turn)
+			}
+			gate := &passGate{pass: pass, resume: make(chan struct{})}
+			live := make(chan struct{})
+			go func() { lock.LockLive(); lock.Unlock(); close(live) }()
+			require.Eventually(t, lock.liveWaiting, 10*time.Second, time.Millisecond)
+			admitted := make(chan struct{})
+			go func() { gate.admit(t.Context(), &lock); close(admitted) }()
+			if tc.admit {
+				requireReceiveWithin(t, admitted, 10*time.Second)
+			} else {
+				require.Never(t, func() bool {
+					select {
+					case <-admitted:
+						return true
+					default:
+						return false
+					}
+				}, time.Second, 10*time.Millisecond, "a read started while live work waited")
+			}
+			lock.Unlock()
+			requireReceiveWithin(t, live, 10*time.Second)
+			// The pass resumes its gate after the live work, as handoff does.
+			gate.resumeAll()
+			requireReceiveWithin(t, admitted, 10*time.Second)
+		})
+	}
+}

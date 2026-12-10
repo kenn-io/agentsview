@@ -182,4 +182,33 @@ func TestEngineSyncLockLiveYieldAheadOfMaintenance(t *testing.T) {
 		}
 		assert.Equal(t, []string{"live-a", "live-b", "maintenance"}, []string{<-order, <-order, <-order})
 	})
+	t.Run("later-live-after-suspended-holder", func(t *testing.T) {
+		var lock engineSyncLock
+		lock.Lock()
+		order := make(chan string, 3)
+		done := make(chan struct{}, 2)
+		holding, release := make(chan struct{}), make(chan struct{})
+		go func() {
+			lock.LockLive()
+			order <- "live-a"
+			close(holding)
+			<-release
+			lock.Unlock()
+			done <- struct{}{}
+		}()
+		waitFor(t, &lock, 1)
+		resumed := make(chan bool, 1)
+		go func() { resumed <- lock.yieldLive(nil) }()
+		requireReceiveWithin(t, holding, 10*time.Second)
+		// The holder is suspended behind live-a; live-b arrives after it yielded.
+		go func() { lock.LockLive(); order <- "live-b"; lock.Unlock(); done <- struct{}{} }()
+		waitFor(t, &lock, 2)
+		close(release)
+		require.True(t, requireReceiveWithin(t, resumed, 10*time.Second))
+		order <- "holder"
+		lock.Unlock()
+		requireReceiveWithin(t, done, 10*time.Second)
+		requireReceiveWithin(t, done, 10*time.Second)
+		assert.Equal(t, []string{"live-a", "holder", "live-b"}, []string{<-order, <-order, <-order})
+	})
 }
