@@ -54,6 +54,43 @@ func startRestartServe(t *testing.T, cfg config.Config, opts serveOptions) strin
 	return fmt.Sprintf("http://127.0.0.1:%d", waitForRestartRuntime(t, cfg.DataDir).Port)
 }
 
+func restartGet(t *testing.T, url string) string {
+	t.Helper()
+	return restartGetWithTimeout(t, 10*time.Second, url)
+}
+
+// restartGetWithTimeout reads a 200 response body; zero means no client limit.
+func restartGetWithTimeout(t *testing.T, timeout time.Duration, url string) string {
+	t.Helper()
+	resp, err := restartRequest(t, timeout, http.MethodGet, url, "", "")
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	return string(body)
+}
+
+func restartUntimedGet(t *testing.T, url string) string {
+	t.Helper()
+	return restartGetWithTimeout(t, 0, url)
+}
+
+func restartContents(t *testing.T, url string) []string {
+	t.Helper()
+	var response struct {
+		Messages []struct {
+			Content string `json:"content"`
+		} `json:"messages"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(restartUntimedGet(t, url)), &response))
+	contents := make([]string, 0, len(response.Messages))
+	for _, message := range response.Messages {
+		contents = append(contents, message.Content)
+	}
+	return contents
+}
+
 // startRestartServeOnEvents runs an ordinary serve and returns its base URL
 // once the runtime write returns, plus a channel closed when the server exits.
 // No clock bounds the start or the stop: a failed runtime write fails the test
@@ -104,52 +141,6 @@ func waitRestartEvent(t *testing.T, event <-chan struct{}, exited <-chan struct{
 	case <-exited:
 		require.FailNow(t, "server exited before "+what)
 	}
-}
-
-// restartUntimedRequest sends a request with no client timeout, so only the
-// test's context and the server's own behavior end it.
-func restartUntimedRequest(t *testing.T, method, url, body string) *http.Response {
-	t.Helper()
-	resp, err := restartRequest(t, 0, method, url, body, "")
-	require.NoError(t, err)
-	return resp
-}
-
-func restartUntimedGet(t *testing.T, url string) string {
-	t.Helper()
-	return restartGetWithTimeout(t, 0, url)
-}
-
-func restartUntimedContents(t *testing.T, url string) []string {
-	t.Helper()
-	var response struct {
-		Messages []struct {
-			Content string `json:"content"`
-		} `json:"messages"`
-	}
-	require.NoError(t, json.Unmarshal([]byte(restartUntimedGet(t, url)), &response))
-	contents := make([]string, 0, len(response.Messages))
-	for _, message := range response.Messages {
-		contents = append(contents, message.Content)
-	}
-	return contents
-}
-
-func restartGet(t *testing.T, url string) string {
-	t.Helper()
-	return restartGetWithTimeout(t, 10*time.Second, url)
-}
-
-// restartGetWithTimeout reads a 200 response body; zero means no client limit.
-func restartGetWithTimeout(t *testing.T, timeout time.Duration, url string) string {
-	t.Helper()
-	resp, err := restartRequest(t, timeout, http.MethodGet, url, "", "")
-	require.NoError(t, err)
-	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
-	require.NoError(t, err)
-	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
-	return string(body)
 }
 
 func TestSettledDaemonAuditsChangedSessions(t *testing.T) {
@@ -319,7 +310,8 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 				}
 				assert.Contains(t, stdout.String(), `"inputTokens": 1234`)
 			}
-			resp := restartUntimedRequest(t, http.MethodGet, base+"/api/v1/events", "")
+			resp, err := restartRequest(t, 0, http.MethodGet, base+"/api/v1/events", "", "")
+			require.NoError(t, err)
 			defer resp.Body.Close()
 			scanner := bufio.NewScanner(resp.Body)
 			require.True(t, scanner.Scan())
@@ -340,10 +332,11 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 				require.Contains(t, status, `"aborted":true`)
 				require.Contains(t, status, `"writes_paused":false`)
 				require.True(t, readSyncEvent(), "failed worker should invalidate session details: %v", scanner.Err())
-				require.Contains(t, restartUntimedContents(t,
+				require.Contains(t, restartContents(t,
 					base+"/api/v1/sessions/"+sessionID+"/messages"), "partial-commit")
-				response := restartUntimedRequest(t, http.MethodPut,
-					base+"/api/v1/sessions/missing/star", "{}")
+				response, err := restartRequest(t, 0, http.MethodPut,
+					base+"/api/v1/sessions/missing/star", "{}", "")
+				require.NoError(t, err)
 				assert.Equal(t, http.StatusNotFound, response.StatusCode,
 					"writes should resume when the incomplete worker releases the writer")
 				require.NoError(t, response.Body.Close())
@@ -368,7 +361,7 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 				require.Equal(t, "1:ready", state)
 			}
 			require.Contains(t, restartUntimedGet(t, base+"/api/v1/sessions/sidebar-index?limit=500"), "before-worker")
-			contents := restartUntimedContents(t, base+"/api/v1/sessions/"+sessionID+"/messages")
+			contents := restartContents(t, base+"/api/v1/sessions/"+sessionID+"/messages")
 			require.Contains(t, contents, sessionID)
 			require.NotContains(t, contents, "old transcript")
 		})
