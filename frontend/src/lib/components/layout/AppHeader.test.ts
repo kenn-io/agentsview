@@ -297,6 +297,29 @@ describe("AppHeader export actions", () => {
     );
   });
 
+  it("keeps the page's link when the host app reports no local origin, as for an SSH-forwarded server", async () => {
+    vi.stubGlobal("location", new URL("https://agentsview.example.invalid/"));
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+      settings.host = "";
+      settings.port = 0;
+    });
+    // The forwarded daemon listens on 8080 on the other computer; here that port is another service.
+    settings.host = "127.0.0.1";
+    settings.port = 8080;
+    mocks.getMarkdownExportUrl.mockImplementationOnce((id: string) => `/api/v1/sessions/${id}/md`);
+    component = mount(AppHeader, { target: document.body });
+    await tick();
+
+    await openMoreActions();
+    menuItem("Copy markdown export link")!.click();
+    await tick();
+
+    expect(mocks.copyToClipboard).toHaveBeenCalledWith(
+      "https://agentsview.example.invalid/api/v1/sessions/sess-123/md",
+    );
+  });
+
   it("copies active session source path from the actions menu", async () => {
     sessions.sessions = [
       testSession({
