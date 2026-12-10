@@ -9319,6 +9319,16 @@ func (e *Engine) collectAndBatchWithOptions(
 			if !archiveRetention && len(pending) > 0 {
 				pressure = budget.pressureSignal()
 			}
+			// Every pass shares one arrivals channel, so live work that ran
+			// during a handoff can consume a signal meant for this pass. Check
+			// the queue directly so waiting live work always gets a turn.
+			if gate != nil && pauseAt < 0 && turnEnded == nil && e.syncMu.liveWaiting() {
+				if wait := gate.pass.turnLeft(); wait > 0 {
+					turnEnded = time.After(wait)
+				} else {
+					e.syncMu.signalLive()
+				}
+			}
 			select {
 			case <-arrivals:
 				if pauseAt >= 0 {

@@ -717,3 +717,30 @@ func TestPassGateAdmitsReadsDuringTurn(t *testing.T) {
 		})
 	}
 }
+
+func TestPassHandsOffAfterItsTurnWhenArrivalWasConsumed(t *testing.T) {
+	p := startTurnTestPass(t, time.Second)
+	holding, release := make(chan struct{}), make(chan struct{})
+	go func() {
+		p.engine.syncMu.LockLive()
+		close(holding)
+		<-release
+		p.engine.syncMu.Unlock()
+	}()
+	requireReceiveWithin(t, holding, 10*time.Second)
+	// A later live caller queues behind the suspended pass, and other live
+	// work consumes its arrival signal before the pass resumes.
+	later := lockLiveOnce(p.engine)
+	require.Eventually(t, func() bool { return p.engine.syncMu.waiting() == 2 }, 10*time.Second, time.Millisecond)
+	select {
+	case <-p.engine.syncMu.liveArrivals():
+	default:
+	}
+	close(release)
+	// No result arrives, so only the pass's own check can hand off to it.
+	requireReceiveWithin(t, later, 10*time.Second)
+	p.results <- p.jobs[1]
+	p.results <- p.jobs[2]
+	close(p.results)
+	assert.Zero(t, requireReceiveWithin(t, p.finished, 10*time.Second).Failed)
+}
