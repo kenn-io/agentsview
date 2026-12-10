@@ -102,10 +102,10 @@ func TestFindSessionIDsByRawSuffixT3Thread(t *testing.T) {
 	})
 	ids, err = svc.FindSessionIDsByRawSuffix(t.Context(), "pi-thread", 2)
 	require.NoError(t, err)
-	assert.ElementsMatch(t, []string{"omp:" + w.PiID, "pi:" + w.PiID}, ids)
+	assert.Equal(t, []string{"omp:" + w.PiID, "pi:" + w.PiID}, ids)
 	ids, err = svc.FindSessionIDsByRawSuffix(t.Context(), "pi-thread", 1)
 	require.NoError(t, err)
-	assert.Len(t, ids, 1)
+	assert.Equal(t, []string{"omp:" + w.PiID}, ids)
 }
 
 func TestFindSessionIDsByRawSuffixT3TrashedMapped(t *testing.T) {
@@ -135,30 +135,56 @@ func TestFindSessionIDsByRawSuffixT3PiPath(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("T3CODE_HOME", home)
-	// Stored machine labels can't prove locality, so every label matches by
-	// path, and the transcript need not still exist on disk.
-	machines := []string{"this-box", "", "local", "older-id"}
-	var rows []t3test.Row
+	writePi := func(name, id string) string {
+		p := filepath.Join(home, name+".jsonl")
+		require.NoError(t, os.WriteFile(p,
+			[]byte(`{"type":"session","id":"`+id+`","cwd":"/x","timestamp":"2026-01-01T00:00:00Z"}`+"\n"), 0o644))
+		return p
+	}
 	d := dbtest.OpenTestDB(t)
-	for i, machine := range machines {
-		file := filepath.Join(home, fmt.Sprintf("pi-%d.jsonl", i))
-		rows = append(rows, t3test.Row{ThreadID: fmt.Sprint(i), Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: file})
-		dbtest.SeedSession(t, d, fmt.Sprintf("pi:s%d", i), "p1", func(s *db.Session) {
+	seed := func(id, machine, file string, local bool) {
+		dbtest.SeedSession(t, d, id, "p1", func(s *db.Session) {
 			s.Agent, s.Machine, s.FilePath = "pi", machine, &file
 		})
+		if local {
+			require.NoError(t, d.BaselineActiveSessionSourceOwnerships(t.Context(),
+				[]db.SessionSourceOwnership{{Machine: machine, Agent: "pi", ID: id, FilePath: file}}))
+		}
 	}
-	rows = append(rows, t3test.Row{ThreadID: "unarchived", Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: filepath.Join(home, "none.jsonl")})
-	t3test.Write(t, home, rows...)
+	same := writePi("same", "pi-real")
+	foreign := writePi("foreign", "pi-new")
+	gone := filepath.Join(home, "gone.jsonl")
+	restored := filepath.Join(home, "restored.jsonl")
+	t3test.Write(t, home,
+		t3test.Row{ThreadID: "same", Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: same},
+		t3test.Row{ThreadID: "foreign", Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: foreign},
+		t3test.Row{ThreadID: "gone", Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: gone},
+		t3test.Row{ThreadID: "restored", Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: restored},
+		t3test.Row{ThreadID: "unarchived", Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: filepath.Join(home, "none.jsonl")},
+	)
+	seed("pi:pi-real", "local", same, true)
+	// A restored foreign archive holds the same path under another session ID.
+	seed("pi:pi-old", "other-box", foreign, false)
+	// The transcript was removed; the watcher marked the local row missing.
+	seed("pi:pi-lost", "local", gone, true)
+	marked, err := d.MarkSessionSourceMissing(t.Context(), "local", "pi", "pi:pi-lost", gone)
+	require.NoError(t, err)
+	require.True(t, marked)
+	// A foreign row at a path that is not on disk has no local baseline.
+	seed("pi:pi-elsewhere", "other-box", restored, false)
 	svc := service.NewDirectBackend(d, nil, service.WithConfiguredT3Code())
 
-	for i, machine := range machines {
-		ids, err := svc.FindSessionIDsByRawSuffix(t.Context(), fmt.Sprint(i), 2)
+	for thread, want := range map[string][]string{
+		"same":       {"pi:pi-real"},
+		"gone":       {"pi:pi-lost"},
+		"foreign":    nil, // the file on this machine is a different session
+		"restored":   nil, // no local baseline for a missing file
+		"unarchived": nil,
+	} {
+		ids, err := svc.FindSessionIDsByRawSuffix(t.Context(), thread, 2)
 		require.NoError(t, err)
-		assert.Equal(t, []string{fmt.Sprintf("pi:s%d", i)}, ids, machine)
+		assert.Equal(t, want, ids, thread)
 	}
-	ids, err := svc.FindSessionIDsByRawSuffix(t.Context(), "unarchived", 2)
-	require.NoError(t, err)
-	assert.Empty(t, ids)
 }
 
 func TestFindSessionIDsByRawSuffixT3ReadError(t *testing.T) {

@@ -1100,3 +1100,15 @@ func (read piHeaderLookup) transcriptID(path string, strict bool) string {
 	}
 	return strings.TrimSuffix(filepath.Base(path), ".jsonl")
 }
+
+// PiTranscriptSessionID returns the raw session ID the Pi parser would assign
+// to the transcript at path: its header ID, or the file name when the header
+// has none. ok is false when path isn't a readable Pi session file.
+func PiTranscriptSessionID(ctx context.Context, path string) (string, bool) {
+	read := piHeaderLookup(func(p string) (string, bool) {
+		header, ok, err := readPiSessionHeader(ctx, p)
+		return header, ok && err == nil
+	})
+	id := read.transcriptID(path, false)
+	return id, id != ""
+}

@@ -121,7 +121,7 @@ func AddSubagents(tb testing.TB, path string, subs ...Subagent) {
 // must open; "" means the input must not resolve.
 type Walk struct {
 	Cases []WalkCase
-	// PiPath is the Pi transcript path T3 recorded for session PiID.
+	// PiPath is the Pi transcript T3 recorded; it holds session PiID.
 	PiPath, PiID string
 	// Archived lists the session IDs a test must seed for the cases to hit.
 	Archived []string
@@ -130,8 +130,8 @@ type Walk struct {
 // WalkCase is one lookup input and the session it opens.
 type WalkCase struct{ Name, Input, Want string }
 
-// WriteWalk sets T3CODE_HOME to home, writes the state database, and returns
-// the cases. Pi's archived row (PiPath, agent "pi")
+// WriteWalk sets T3CODE_HOME to home, writes the state database and the Pi
+// transcript, and returns the cases. Pi's archived row (PiPath, agent "pi")
 // is for the caller to seed, since it needs the caller's DB type.
 func WriteWalk(tb testing.TB, home string) Walk {
 	tb.Helper()
@@ -146,6 +146,8 @@ func WriteWalk(tb testing.TB, home string) Walk {
 		piID      = "pi-real"
 	)
 	piPath := filepath.Join(home, "pi.jsonl")
+	require.NoError(tb, os.WriteFile(piPath, []byte(
+		`{"type":"session","id":"`+piID+`","cwd":"/x","timestamp":"2026-01-01T00:00:00Z"}`+"\n"), 0o644))
 	path := Write(tb, home,
 		Row{ThreadID: thread, Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: native},
 		Row{ThreadID: delegated, Ordinal: 1, UpdatedAt: "2026-01-02", NativeID: "older"},
