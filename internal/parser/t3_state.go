@@ -1,6 +1,12 @@
 package parser
 
-import "strings"
+import (
+	"regexp"
+	"strings"
+)
+
+// openCodeNativeID matches OpenCode session IDs, which are case-sensitive.
+var openCodeNativeID = regexp.MustCompile(`^ses_[A-Za-z0-9_-]+$`)
 
 // T3SessionID maps a T3 Code provider driver and native thread ID to the
 // stored session ID, or false for an unknown driver or a malformed ID.
@@ -13,6 +19,8 @@ func T3SessionID(driver, nativeID string) (string, bool) {
 		agent = AgentCodex
 	case "antigravity":
 		agent = AgentAntigravityCLI
+	case "opencode":
+		agent = AgentOpenCode
 	default:
 		return "", false
 	}
@@ -20,7 +28,11 @@ func T3SessionID(driver, nativeID string) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	if !launchedValidID.MatchString(nativeID) {
+	if agent == AgentOpenCode {
+		if !openCodeNativeID.MatchString(nativeID) {
+			return "", false
+		}
+	} else if !launchedValidID.MatchString(nativeID) {
 		return "", false
 	}
 	if agent == AgentCodex {

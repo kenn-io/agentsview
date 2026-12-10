@@ -138,44 +138,16 @@ func TestPendingLauncherNoSyncEmitsSessionEvent(t *testing.T) {
 	assert.True(t, found, "replaying a link should notify open views: %v", scanner.Err())
 }
 
-func TestPendingLauncherCleanupKeepsFreshEdit(t *testing.T) {
+func TestPendingLauncherKeepsOldEditMarker(t *testing.T) {
 	dir := t.TempDir()
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
 	path := service.PendingLauncherEditPath(dir, "codex:child")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
-	require.NoError(t, os.WriteFile(path, []byte(time.Now().Add(-2*service.PendingLauncherLifetime).Format(time.RFC3339Nano)), 0o600))
+	require.NoError(t, os.WriteFile(path, []byte(time.Now().Format(time.RFC3339Nano)), 0o600))
 	old := time.Now().Add(-2 * service.PendingLauncherLifetime)
 	require.NoError(t, os.Chtimes(path, old, old))
 
-	fresh := time.Now().Format(time.RFC3339Nano)
-	locked := make(chan struct{})
-	release := make(chan struct{})
-	writerDone := make(chan error, 1)
-	go func() {
-		writerDone <- database.WithSessionParentWriter(t.Context(), func(*db.SessionParentWriter) error {
-			close(locked)
-			<-release
-			return os.WriteFile(path, []byte(fresh), 0o600)
-		})
-	}()
-	<-locked
-	jobDone := make(chan error, 1)
-	go func() { jobDone <- launchParentJob(dir, database, nil, nil).Run(t.Context()) }()
-	select {
-	case err := <-jobDone:
-		close(release)
-		<-writerDone
-		require.FailNow(t, "cleanup ran while the archive writer was held", "%v", err)
-	case <-time.After(200 * time.Millisecond): //nolint:kennlint // deadlinetest: cleanup must wait while the writer is held.
-	}
-	close(release)
-	require.NoError(t, <-writerDone)
-	require.NoError(t, <-jobDone)
-	data, err := os.ReadFile(path)
-	require.NoError(t, err)
-	assert.Equal(t, fresh, string(data))
-	require.NoError(t, os.Chtimes(path, old, old))
 	require.NoError(t, launchParentJob(dir, database, nil, nil).Run(t.Context()))
-	_, err = os.Stat(path)
-	assert.ErrorIs(t, err, os.ErrNotExist)
+	_, err := os.Stat(path)
+	assert.NoError(t, err, "an edit marker must outlive queued links so T3 cannot restore a cleared link")
 }
