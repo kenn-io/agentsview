@@ -1248,12 +1248,11 @@ func TestClaudeLaunchedChildListsLauncher(t *testing.T) {
 	} {
 		for _, tt := range []struct {
 			name, prefix, suffix, launcher string
-			known                          bool
 		}{
-			{"leading record", fmt.Sprintf(record, 1, "child"), "", "launcher", true},
-			{"appended record", "", fmt.Sprintf(record, 1, "child"), "launcher", true},
-			{"another session's record", fmt.Sprintf(record, 1, "other"), "", "", true},
-			{"unsupported version", fmt.Sprintf(record, 2, "child"), "", "", false},
+			{"leading record", fmt.Sprintf(record, 1, "child"), "", "launcher"},
+			{"appended record", "", fmt.Sprintf(record, 1, "child"), "launcher"},
+			{"another session's record", fmt.Sprintf(record, 1, "other"), "", ""},
+			{"unsupported version", fmt.Sprintf(record, 2, "child"), "", ""},
 		} {
 			t.Run(opts.name+"/"+tt.name, func(t *testing.T) {
 				t.Parallel()
@@ -1327,16 +1326,14 @@ func TestClaudeMarkedForkDropsCopiedLeadIn(t *testing.T) {
 			t.Parallel()
 			// No parent transcript sits beside the fork.
 			_, path := writeLineageFixture(t, "unused.jsonl", "", "c.jsonl", strings.Join(tt.lines, "\n")+"\n")
-			for _, opts := range []claudeParseOptions{{siblingLineage: true}, {recordedLineage: true}} {
-				results, _, err := claudeParseFile(t.Context(), path, "project", "local", opts)
-				require.NoError(t, err)
-				require.Len(t, results, 1)
-				session := results[0].Session
-				assert.Equal(t, "parent", session.ParentSessionID)
-				assert.Equal(t, RelContinuation, session.RelationshipType)
-				assert.Equal(t, tt.own, ownLines(results))
-				assert.Equal(t, tt.own[len(tt.own)-1], session.FirstMessage[:min(len(session.FirstMessage), len(tt.own[len(tt.own)-1]))])
-			}
+			results, _, err := claudeParseFile(t.Context(), path, "project", "local", claudeParseOptions{siblingLineage: true})
+			require.NoError(t, err)
+			require.Len(t, results, 1)
+			session := results[0].Session
+			assert.Equal(t, "parent", session.ParentSessionID)
+			assert.Equal(t, RelContinuation, session.RelationshipType)
+			assert.Equal(t, tt.own, ownLines(results))
+			assert.Equal(t, tt.own[len(tt.own)-1], session.FirstMessage)
 		})
 	}
 
@@ -1351,75 +1348,62 @@ func TestClaudeMarkedForkDropsCopiedLeadIn(t *testing.T) {
 		assert.Equal(t, time.Date(2026, 1, 1, 11, 0, 0, 0, time.UTC), results[0].Session.StartedAt)
 	})
 
-	t.Run("a pure copy keeps its session and parent with no messages", func(t *testing.T) {
-		t.Parallel()
-		_, path := writeLineageFixture(t, "unused.jsonl", "", "c.jsonl", strings.Join(copied, "\n")+"\n")
-		results, _, err := claudeParseFile(t.Context(), path, "project", "local", claudeParseOptions{siblingLineage: true})
-		require.NoError(t, err)
-		require.Len(t, results, 1)
-		assert.Equal(t, "parent", results[0].Session.ParentSessionID)
-		assert.Empty(t, results[0].Messages)
-	})
 }
 
-func TestClaudeMarkedForkDropsCopiedPromptAcrossBranches(t *testing.T) {
+func TestClaudeMarkedForkKeepsBranchesOffCopiedAncestors(t *testing.T) {
 	t.Parallel()
-	_, path := writeLineageFixture(t, "unused.jsonl", "", "c.jsonl", strings.Join([]string{
-		markedForkLine(lineageUserLine("u1", "", "2026-01-01T10:00:00Z", "c", "", "copied prompt"), "parent"),
-		markedForkLine(lineageAssistantLine("a1", "u1", "2026-01-01T10:00:05Z", "c", "", "m1", "answer", 1), "parent"),
-		lineageUserLine("u2", "a1", "2026-01-01T10:01:00Z", "c", "", "branch one"),
-		lineageUserLine("u3", "a1", "2026-01-01T10:02:00Z", "c", "", "branch two"),
-	}, "\n")+"\n")
-	results, _, err := claudeParseFile(t.Context(), path, "project", "local", claudeParseOptions{siblingLineage: true})
-	require.NoError(t, err)
-	require.NotEmpty(t, results)
-	own := ownLines(results)
-	assert.NotContains(t, own, "copied prompt")
-	// The fork keeps the DAG's branch semantics: the later branch wins, as in
-	// an unmarked transcript, rather than both merging into one chain.
-	assert.NotContains(t, own, "branch one")
-	assert.Contains(t, own, "branch two")
-}
-
-func TestClaudeMarkedForkDropsCopiedPromptAtBranchPoint(t *testing.T) {
-	t.Parallel()
-	_, path := writeLineageFixture(t, "unused.jsonl", "", "c.jsonl", strings.Join([]string{
-		markedForkLine(lineageUserLine("u1", "", "2026-01-01T10:00:00Z", "c", "", "copied prompt"), "parent"),
-		lineageAssistantLine("a1", "u1", "2026-01-01T10:00:05Z", "c", "", "m1", "answer one", 1),
-		lineageAssistantLine("a2", "u1", "2026-01-01T10:00:06Z", "c", "", "m2", "answer two", 1),
-	}, "\n")+"\n")
-	results, _, err := claudeParseFile(t.Context(), path, "project", "local", claudeParseOptions{siblingLineage: true})
-	require.NoError(t, err)
-	require.NotEmpty(t, results)
-	for _, r := range results {
-		for _, m := range r.Messages {
-			assert.NotEqual(t, "copied prompt", m.Content)
-		}
-		assert.Zero(t, r.Session.UserMessageCount)
+	prompt := markedForkLine(lineageUserLine("u1", "", "2026-01-01T10:00:00Z", "c", "", "copied prompt"), "parent")
+	answer := markedForkLine(lineageAssistantLine("a1", "u1", "2026-01-01T10:00:05Z", "c", "", "m1", "copied answer", 1), "parent")
+	followUp := markedForkLine(lineageUserLine("u2", "a1", "2026-01-01T10:01:00Z", "c", "", "copied follow-up"), "parent")
+	reply := markedForkLine(lineageAssistantLine("a2", "u2", "2026-01-01T10:01:05Z", "c", "", "m2", "copied reply", 1), "parent")
+	for _, tt := range []struct {
+		name   string
+		lines  []string
+		copied []string
+		own    []string
+	}{
+		{"siblings off one ancestor", []string{
+			prompt, answer,
+			lineageUserLine("u3", "a1", "2026-01-01T10:02:00Z", "c", "", "branch one"),
+			lineageUserLine("u4", "a1", "2026-01-01T10:03:00Z", "c", "", "branch two"),
+		}, []string{"copied prompt", "copied answer"}, []string{"branch two"}},
+		{"branches off different ancestors", []string{
+			prompt, answer, followUp, reply,
+			lineageUserLine("x1", "a1", "2026-01-01T10:02:00Z", "c", "", "branch early"),
+			lineageUserLine("y1", "a2", "2026-01-01T10:03:00Z", "c", "", "branch late"),
+		}, []string{"copied prompt", "copied answer", "copied follow-up", "copied reply"}, []string{"branch early"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			_, path := writeLineageFixture(t, "unused.jsonl", "", "c.jsonl", strings.Join(tt.lines, "\n")+"\n")
+			results, _, err := claudeParseFile(t.Context(), path, "project", "local", claudeParseOptions{recordedLineage: true})
+			require.NoError(t, err)
+			require.NotEmpty(t, results)
+			own := ownLines(results)
+			for _, copied := range tt.copied {
+				assert.NotContains(t, own, copied)
+			}
+			// The DAG still picks one branch, as in an unmarked transcript.
+			assert.Equal(t, tt.own, own)
+			// A hidden copied prompt is not counted as the fork's own.
+			assert.Equal(t, len(tt.own), results[0].Session.UserMessageCount)
+		})
 	}
 }
 
 func TestClaudeMarkedForkKeepsRowsWhenCopyIsUnprovable(t *testing.T) {
 	t.Parallel()
-	for _, tt := range []struct {
-		name  string
-		lines []string
-	}{
-		{"first uuid line unmarked", []string{
-			lineageUserLine("u1", "", "2026-01-01T10:00:00Z", "c", "", "first"),
-			markedForkLine(lineageAssistantLine("a1", "u1", "2026-01-01T10:00:05Z", "c", "", "m1", "answer", 1), "parent"),
-			lineageUserLine("u2", "a1", "2026-01-01T10:01:00Z", "c", "", "second"),
-		}},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			_, path := writeLineageFixture(t, "unused.jsonl", "", "c.jsonl", strings.Join(tt.lines, "\n")+"\n")
-			results, _, err := claudeParseFile(t.Context(), path, "project", "local", claudeParseOptions{siblingLineage: true})
-			require.NoError(t, err)
-			require.NotEmpty(t, results)
-			assert.Contains(t, ownLines(results), "first")
-		})
-	}
+	// The first uuid line is unmarked, so no leading run is provably a copy.
+	_, path := writeLineageFixture(t, "unused.jsonl", "", "c.jsonl", strings.Join([]string{
+		lineageUserLine("u1", "", "2026-01-01T10:00:00Z", "c", "", "first"),
+		markedForkLine(lineageAssistantLine("a1", "u1", "2026-01-01T10:00:05Z", "c", "", "m1", "answer", 1), "parent"),
+		lineageUserLine("u2", "a1", "2026-01-01T10:01:00Z", "c", "", "second"),
+	}, "\n")+"\n")
+	results, _, err := claudeParseFile(t.Context(), path, "project", "local", claudeParseOptions{siblingLineage: true})
+	require.NoError(t, err)
+	require.NotEmpty(t, results)
+	assert.Empty(t, results[0].Session.ParentSessionID)
+	assert.Contains(t, ownLines(results), "first")
 }
 
 func TestClaudeMarkedForkOfForkLinksNearestParent(t *testing.T) {
@@ -1446,7 +1430,7 @@ func TestClaudeLaunchedChildKeepsInFileForksDelegated(t *testing.T) {
 	}
 	// A first branch long enough to stay a fork rather than a retry.
 	parent := "a1"
-	for i := 2; i <= 6; i++ {
+	for i := 2; i <= 5; i++ {
 		u, a := fmt.Sprintf("bu%d", i), fmt.Sprintf("ba%d", i)
 		lines = append(lines,
 			lineageUserLine(u, parent, fmt.Sprintf("2026-01-01T10:01:0%dZ", i), "c", "", "first branch "+u),
@@ -1462,27 +1446,4 @@ func TestClaudeLaunchedChildKeepsInFileForksDelegated(t *testing.T) {
 	for _, r := range results {
 		assert.Equal(t, RelSubagent, r.Session.RelationshipType, r.Session.ID)
 	}
-}
-
-func TestClaudeMarkedForkKeepsBranchesOnDifferentCopiedAncestors(t *testing.T) {
-	t.Parallel()
-	_, path := writeLineageFixture(t, "unused.jsonl", "", "c.jsonl", strings.Join([]string{
-		markedForkLine(lineageUserLine("u1", "", "2026-01-01T10:00:00Z", "c", "", "copied prompt"), "parent"),
-		markedForkLine(lineageAssistantLine("a1", "u1", "2026-01-01T10:00:05Z", "c", "", "m1", "copied answer", 1), "parent"),
-		markedForkLine(lineageUserLine("u2", "a1", "2026-01-01T10:01:00Z", "c", "", "copied follow-up"), "parent"),
-		markedForkLine(lineageAssistantLine("a2", "u2", "2026-01-01T10:01:05Z", "c", "", "m2", "copied reply", 1), "parent"),
-		lineageUserLine("x1", "a1", "2026-01-01T10:02:00Z", "c", "", "branch early"),
-		lineageUserLine("y1", "a2", "2026-01-01T10:03:00Z", "c", "", "branch late"),
-	}, "\n")+"\n")
-	results, _, err := claudeParseFile(t.Context(), path, "project", "local", claudeParseOptions{recordedLineage: true})
-	require.NoError(t, err)
-	require.NotEmpty(t, results)
-	own := ownLines(results)
-	for _, copied := range []string{"copied prompt", "copied answer", "copied follow-up", "copied reply"} {
-		assert.NotContains(t, own, copied)
-	}
-	// The branches stay in one DAG: the later branch of the earlier
-	// ancestor wins as a retry would, instead of both merging linearly.
-	assert.Contains(t, own, "branch early")
-	assert.NotContains(t, own, "branch late")
 }

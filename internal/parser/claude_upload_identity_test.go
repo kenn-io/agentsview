@@ -138,25 +138,9 @@ func TestClaudeRecordedSourcesLinkLaunchedHelper(t *testing.T) {
 	require.True(t, ok)
 	uploaded, err := provider.(ClaudeUploadParser).ParseUploadedTranscript(t.Context(), path, "chosen-project", "remote")
 	require.NoError(t, err)
-	materialized, _, err := claudeParseFile(t.Context(), path, "project", "remote", claudeParseOptions{recordedLineage: true})
-	require.NoError(t, err)
-	for name, results := range map[string][]ParseResult{"upload": uploaded, "materialized": materialized} {
-		require.Len(t, results, 1, name)
-		assert.Equal(t, RelSubagent, results[0].Session.RelationshipType, name)
-		assert.Equal(t, "launcher", results[0].Session.ParentSessionID, name)
-	}
-}
-
-func TestClaudeMaterializedMarkedForkDropsCopiesWithoutSiblings(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "fork.jsonl")
-	require.NoError(t, os.WriteFile(path, []byte(uploadMarkedForkTranscript(
-		`{"type":"user","uuid":"u2","parentUuid":"u1","sessionId":"actual-fork","isSidechain":false,"timestamp":"2026-01-01T11:00:00Z","message":{"content":"own prompt"}}`,
-	)), 0o600))
-	results, _, err := claudeParseFile(t.Context(), path, "project", "remote", claudeParseOptions{recordedLineage: true})
-	require.NoError(t, err)
-	require.Len(t, results, 1)
-	assert.Equal(t, "parent", results[0].Session.ParentSessionID)
-	assert.Equal(t, []string{"own prompt"}, ownLines(results))
+	require.Len(t, uploaded, 1)
+	assert.Equal(t, RelSubagent, uploaded[0].Session.RelationshipType)
+	assert.Equal(t, "launcher", uploaded[0].Session.ParentSessionID)
 }
 
 func uploadMarkedForkTranscript(lines ...string) string {

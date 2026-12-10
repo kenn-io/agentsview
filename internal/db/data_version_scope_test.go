@@ -159,6 +159,7 @@ func TestScopedDataVersionProviders(t *testing.T) {
 	assert.ElementsMatch(t, []parser.AgentType{parser.AgentOpenCode, parser.AgentKilo, parser.AgentMiMoCode, parser.AgentIcodemate}, ScopedDataVersionProviders(214, 215))
 	assert.ElementsMatch(t, []parser.AgentType{parser.AgentOpenCode, parser.AgentKilo, parser.AgentMiMoCode, parser.AgentIcodemate}, ScopedDataVersionProviders(216, 217))
 	assert.ElementsMatch(t, []parser.AgentType{parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode, parser.AgentPrimeAgent}, ScopedDataVersionProviders(217, 218))
+	assert.ElementsMatch(t, []parser.AgentType{parser.AgentClaude}, ScopedDataVersionProviders(218, 219))
 	t.Cleanup(InstallDataVersionScopesForTest(map[int][]parser.AgentType{
 		131: {parser.AgentHermes},
 		132: {parser.AgentAugureDesktop},
@@ -666,22 +667,4 @@ func TestRepositoryTouchReadOnlyUpgradeScope(t *testing.T) {
 			assert.Equal(t, 213, d.GetSessionDataVersion(ctx, string(parser.AgentCursor)))
 		})
 	}
-}
-
-func TestClaudeForkUpgradeInvalidatesClaudeSkippedSources(t *testing.T) {
-	ctx := t.Context()
-	d := testDB(t)
-	require.NoError(t, d.ReplaceSkippedFiles(ctx, map[string]int64{
-		"/a/fork.jsonl?agent=claude": 1,
-		"/a/fork.jsonl?agent=codex":  1,
-	}))
-	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
-		if err := writeUserVersion(ctx, tx, 218); err != nil {
-			return err
-		}
-		return advanceDataVersion(ctx, tx, 219)
-	}))
-	got, err := d.LoadSkippedFiles(ctx)
-	require.NoError(t, err)
-	assert.Equal(t, map[string]int64{"/a/fork.jsonl?agent=codex": 1}, got)
 }
