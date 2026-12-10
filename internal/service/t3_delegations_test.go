@@ -71,7 +71,7 @@ func addDelegate(t *testing.T, path, thread, driver, nativeID string) {
 	store, err := sql.Open("sqlite3", path)
 	require.NoError(t, err)
 	defer store.Close()
-	_, err = store.ExecContext(t.Context(), `INSERT INTO orchestration_v2_projection_subagents VALUES (?, 'run', ?, 'app_owned', '2026-01-02T00:00:00Z')`, "sub-"+thread, thread)
+	_, err = store.ExecContext(t.Context(), `INSERT INTO orchestration_v2_projection_subagents (subagent_id, run_id, child_thread_id, origin, started_at) VALUES (?, 'run', ?, 'app_owned', '2026-01-02T00:00:00Z')`, "sub-"+thread, thread)
 	require.NoError(t, err)
 	_, err = store.ExecContext(t.Context(), `INSERT INTO orchestration_v2_projection_provider_threads VALUES (?, ?, ?)`,
 		"pt-"+thread, thread, `{"nativeThreadRef":{"driver":"`+driver+`","nativeId":"`+nativeID+`"}}`)

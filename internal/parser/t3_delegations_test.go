@@ -8,6 +8,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 const (
@@ -31,14 +33,7 @@ func newT3Fixture(t *testing.T) (string, *t3Fixture) {
 	store, err := sql.Open("sqlite3", path)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
-	_, err = store.ExecContext(t.Context(), `
-		CREATE TABLE orchestration_v2_projection_subagents (
-			subagent_id TEXT PRIMARY KEY, thread_id TEXT, run_id TEXT,
-			child_thread_id TEXT, origin TEXT NOT NULL, started_at TEXT);
-		CREATE TABLE orchestration_v2_projection_runs (
-			run_id TEXT PRIMARY KEY, provider_thread_id TEXT);
-		CREATE TABLE orchestration_v2_projection_provider_threads (
-			provider_thread_id TEXT PRIMARY KEY, thread_id TEXT, payload_json TEXT NOT NULL)`)
+	_, err = store.ExecContext(t.Context(), testutil.T3StateSchema)
 	require.NoError(t, err)
 	return path, &t3Fixture{t: t, db: store}
 }

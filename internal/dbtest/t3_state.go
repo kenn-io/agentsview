@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 // T3Delegate names one run a synthetic T3 Code parent thread delegated.
@@ -20,12 +22,9 @@ func WriteT3Delegations(t *testing.T, path, parentNativeID string, children map[
 	store, err := sql.Open("sqlite3", path)
 	require.NoError(t, err)
 	defer store.Close()
+	_, err = store.ExecContext(t.Context(), testutil.T3StateSchema)
+	require.NoError(t, err)
 	_, err = store.ExecContext(t.Context(), `
-		CREATE TABLE orchestration_v2_projection_subagents (
-			subagent_id TEXT PRIMARY KEY, run_id TEXT, child_thread_id TEXT, origin TEXT NOT NULL, started_at TEXT);
-		CREATE TABLE orchestration_v2_projection_runs (run_id TEXT PRIMARY KEY, provider_thread_id TEXT);
-		CREATE TABLE orchestration_v2_projection_provider_threads (
-			provider_thread_id TEXT PRIMARY KEY, thread_id TEXT, payload_json TEXT NOT NULL);
 		INSERT INTO orchestration_v2_projection_runs VALUES ('run', 'pt-parent');
 		INSERT INTO orchestration_v2_projection_provider_threads VALUES (
 			'pt-parent', 'parent', '{"nativeThreadRef":{"driver":"claudeAgent","nativeId":"`+parentNativeID+`"}}')`)
@@ -36,7 +35,8 @@ func WriteT3Delegations(t *testing.T, path, parentNativeID string, children map[
 			started = "2026-01-01T00:00:00Z"
 		}
 		_, err = store.ExecContext(t.Context(),
-			`INSERT INTO orchestration_v2_projection_subagents VALUES (?, 'run', ?, 'app_owned', ?)`,
+			`INSERT INTO orchestration_v2_projection_subagents
+				(subagent_id, run_id, child_thread_id, origin, started_at) VALUES (?, 'run', ?, 'app_owned', ?)`,
 			"sub-"+thread, thread, started)
 		require.NoError(t, err)
 		_, err = store.ExecContext(t.Context(),
