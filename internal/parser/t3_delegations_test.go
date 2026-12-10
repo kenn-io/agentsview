@@ -161,6 +161,15 @@ func TestT3SessionID(t *testing.T) {
 		{"antigravity", "antigravity", lower, "antigravity-cli:" + lower, true},
 		{"opencode keeps case", "opencode", "ses_2a1B9xyz", "opencode:ses_2a1B9xyz", true},
 		{"opencode needs ses_ prefix", "opencode", lower, "", false},
+		{"cursor", "cursor", lower, "cursor:" + lower, true},
+		{"cursor malformed", "cursor", "x", "", false},
+		{"grok", "grok", lower, "grok:" + lower, true},
+		{"grok malformed", "grok", "x", "", false},
+		{"muse", "muse", "run-1", "muse:run-1", true},
+		{"muse malformed", "muse", "a/b", "", false},
+		{"pi unreadable", "pi", "/nonexistent/s.jsonl", "", false},
+		{"acpRegistry skipped", "acpRegistry", lower, "", false},
+		{"openaiCompatible skipped", "openaiCompatible", lower, "", false},
 		{"unknown driver", "other", lower, "", false},
 		{"not a uuid", "codex", "thread-1", "", false},
 		{"suffix after uuid", "claudeAgent", lower + "x", "", false},
@@ -172,4 +181,31 @@ func TestT3SessionID(t *testing.T) {
 			assert.Equal(t, tc.want, got)
 		})
 	}
+}
+
+func TestReadT3DelegationsPi(t *testing.T) {
+	dir := t.TempDir()
+	withID := filepath.Join(dir, "a.jsonl")
+	noID := filepath.Join(dir, "stem-1.jsonl")
+	require.NoError(t, os.WriteFile(withID, []byte(`{"type":"session","id":"hdr-1","cwd":"/x"}`+"\n"), 0o600))
+	require.NoError(t, os.WriteFile(noID, []byte(`{"type":"session","cwd":"/x"}`+"\n"), 0o600))
+
+	path, f := newT3Fixture(t)
+	_, err := f.db.ExecContext(f.t.Context(), `INSERT INTO orchestration_v2_projection_runs VALUES ('run1', 'pt-parent')`)
+	require.NoError(t, err)
+	f.providerThread("pt-parent", "parent", "pi", withID)
+	f.providerThread("pt-codex", "c1", "codex", t3CodexChild)
+	f.providerThread("pt-pi", "c2", "pi", noID)
+	f.providerThread("pt-bad", "c3", "pi", filepath.Join(dir, "missing.jsonl"))
+	f.providerThread("pt-oc", "c4", "opencode", "ses_2a1B9xyz")
+	for i, c := range []string{"c1", "c2", "c3", "c4"} {
+		f.delegate(string(rune('a'+i)), "app_owned", c)
+	}
+	got, err := ReadT3Delegations(t.Context(), path)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []T3Delegation{
+		{Parent: "pi:hdr-1", Child: "codex:" + t3CodexChild},
+		{Parent: "pi:hdr-1", Child: "pi:stem-1"},
+		{Parent: "pi:hdr-1", Child: "opencode:ses_2a1B9xyz"},
+	}, got)
 }
