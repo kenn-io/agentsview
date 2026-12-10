@@ -226,7 +226,11 @@ func doSync(ctx context.Context, cfg SyncConfig) (hadRemoteFailures bool) {
 		}
 	}
 
-	database, writeLock, err := openWriteDB(ctx, appCfg)
+	// An explicit sync is not background collection, so no_sync must not
+	// suppress its T3 delegation replay.
+	openCfg := appCfg
+	openCfg.NoSync = false
+	database, writeLock, err := openWriteDB(ctx, openCfg)
 	if err != nil {
 		fatal("opening database: %v", err)
 	}

@@ -135,3 +135,48 @@ func TestT3DelegationsLinkOnDirectWriteOpen(t *testing.T) {
 	require.Len(t, children, 1)
 	assert.Equal(t, t3JobCodex, children[0].ID)
 }
+
+func TestOpenWriteDBT3ReplayGate(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		noSync      bool
+		archiveOnly bool
+		linked      bool
+	}{
+		{"direct write links", false, false, true},
+		{"no_sync skips", true, false, false},
+		{"archive-only skips", false, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("T3CODE_HOME", "")
+			statePath := config.T3StateDBPath()
+			require.NoError(t, os.MkdirAll(filepath.Dir(statePath), 0o755))
+			writeT3Delegations(t, statePath, map[string][2]string{
+				"codex": {"codex", "22222222-2222-4222-8222-222222222222"},
+			})
+			cfg := config.Config{DataDir: filepath.Join(home, "data"), NoSync: tc.noSync}
+			cfg.DBPath = filepath.Join(cfg.DataDir, "sessions.db")
+			require.NoError(t, os.MkdirAll(cfg.DataDir, 0o755))
+			seed := dbtest.OpenTestDBAt(t, cfg.DBPath)
+			dbtest.SeedSession(t, seed, t3JobOrchestrator, "project")
+			dbtest.SeedSession(t, seed, t3JobCodex, "project")
+			if tc.archiveOnly {
+				require.NoError(t, seed.EnableArchiveOnly(t.Context()))
+			}
+			require.NoError(t, seed.Close())
+
+			database, lock, err := openWriteDBWith(t.Context(), cfg, openDB)
+			require.NoError(t, err)
+			t.Cleanup(func() { closeWriteDB(database, lock) })
+			children, err := database.GetChildSessions(t.Context(), t3JobOrchestrator)
+			require.NoError(t, err)
+			if tc.linked {
+				assert.Len(t, children, 1)
+			} else {
+				assert.Empty(t, children)
+			}
+		})
+	}
+}
