@@ -90,9 +90,6 @@ class SessionsStore {
   activeSessionId: string | null = $state(null);
   // Lets the message pane explain a 404 instead of rendering blank.
   activeSessionNotFound: boolean = $state(false);
-  // A failed raw-ID fallback lookup for the routed session; the message
-  // pane shows it ahead of not-found so the failure stays retryable.
-  lookupError: { id: string; message: string } | null = $state(null);
   // Bumped when a not-found session recovers; per-session loaders
   // keyed on (activeSessionId, activeSessionLoadVersion) re-run
   // without the id changing.
@@ -813,7 +810,6 @@ class SessionsStore {
     this.childSessionsRead.cancel();
     this.activeSessionId = id;
     this.activeSessionNotFound = false;
-    this.lookupError = null;
     this.activeSessionUsageVersion = 0;
     this.refreshVersion++;
     this.childSessionsVersion++;
@@ -855,7 +851,6 @@ class SessionsStore {
           } else {
             this.updateActiveIndex(session);
           }
-          this.lookupError = null;
           this.markActiveSessionFound(id);
         }
       } catch (err) {
@@ -876,18 +871,7 @@ class SessionsStore {
               await this.navigateToSession(result.id);
               return;
             }
-            if (this.activeSessionId === id && this.navigateRead.isCurrent(signal)) {
-              this.lookupError = null;
-            }
-          } catch (lookupErr) {
-            if (
-              !isAbortError(lookupErr) &&
-              this.activeSessionId === id &&
-              this.navigateRead.isCurrent(signal)
-            ) {
-              this.lookupError = { id, message: failureMessage(lookupErr) };
-            }
-          }
+          } catch {}
         }
         // Selection stands without metadata; flag a not-found
         // response so the message pane can say so.

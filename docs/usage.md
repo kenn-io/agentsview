@@ -585,15 +585,10 @@ If the UUID matches more than one session, use its full ID with the provider
 prefix, such as `codex:550e8400-e29b-41d4-a716-446655440000`.
 
 On the machine that runs T3 Code, you can also paste a T3 Code thread link or
-thread ID. AgentsView opens the session that ran in that thread, or the latest
-one when a delegated thread was resumed. Lookup reads T3 Code's
-`statev2.sqlite` and covers agents whose T3 reference is their session ID, plus
-Pi-family threads, which T3 records by source-file path: those open only when
-the archived session at that path has the same session ID as the file on this
-machine, or, once the file is removed, was archived from it on this machine.
+thread ID. AgentsView reads T3 Code's `statev2.sqlite` and opens the session
+that ran in that thread, or the latest one when a delegated thread was resumed.
 A `/sessions/` URL accepts a bare thread ID, or a link percent-encoded as one
-path segment. The `agentsview token-use` and `agentsview session usage` commands
-skip the T3 Code lookup.
+path segment.
 
 ![Open a session by ID or UUID](/docs/assets/generated/screenshots/open-session.png)
 

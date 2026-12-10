@@ -4634,37 +4634,6 @@ func (db *DB) ListSessionIDsByFilePath(ctx context.Context, path, agent string) 
 	return ids, nil
 }
 
-// ListLocalSessionIDsByFilePath returns non-deleted session IDs this machine's
-// watcher baselined at a source path, including rows whose source has since
-// gone missing. A row restored from another machine's archive has no baseline.
-func (db *DB) ListLocalSessionIDsByFilePath(ctx context.Context, path, agent string) ([]string, error) {
-	rows, err := db.getReader().Query(ctx,
-		"SELECT s.id FROM local_session_source_baselines AS b"+
-			" JOIN sessions AS s ON s.id = b.session_id"+
-			" AND s.agent = b.agent AND s.file_path = b.file_path"+
-			" WHERE b.file_path = ? AND b.agent = ? AND s.deleted_at IS NULL"+
-			" ORDER BY s.id",
-		path, agent,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("listing local session IDs by file path: %w", err)
-	}
-	defer rows.Close()
-
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, fmt.Errorf("scanning local session ID by file path: %w", err)
-		}
-		ids = append(ids, id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterating local session IDs by file path: %w", err)
-	}
-	return ids, nil
-}
-
 // SessionPathRecord is a session id with the source file recorded for it,
 // from a stored row or from a permanent deletion.
 type SessionPathRecord struct {

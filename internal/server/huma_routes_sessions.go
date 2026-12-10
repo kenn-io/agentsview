@@ -184,7 +184,7 @@ type searchSessionInput struct {
 type resolveSessionIDsInput struct {
 	Partial   string `query:"partial" required:"true" doc:"Session ID substring or raw suffix"`
 	Limit     int    `query:"limit" minimum:"0" maximum:"1000" doc:"Maximum number of matching IDs"`
-	RawSuffix bool   `query:"raw_suffix" doc:"Use literal exact, colon-suffix, or host-tilde-suffix matching; a T3 Code thread link or ID also resolves on a local archive"`
+	RawSuffix bool   `query:"raw_suffix" doc:"Use literal exact, colon-suffix, or host-tilde-suffix matching"`
 }
 
 type resolveSessionIDsResponse struct {

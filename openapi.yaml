@@ -21507,12 +21507,12 @@ paths:
             maximum: 1000
             minimum: 0
             type: integer
-        - description: Use literal exact, colon-suffix, or host-tilde-suffix matching; a T3 Code thread link or ID also resolves on a local archive
+        - description: Use literal exact, colon-suffix, or host-tilde-suffix matching
           explode: false
           in: query
           name: raw_suffix
           schema:
-            description: Use literal exact, colon-suffix, or host-tilde-suffix matching; a T3 Code thread link or ID also resolves on a local archive
+            description: Use literal exact, colon-suffix, or host-tilde-suffix matching
             type: boolean
       responses:
         "200":

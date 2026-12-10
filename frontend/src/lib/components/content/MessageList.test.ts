@@ -746,38 +746,6 @@ describe("MessageList follow cancellation", () => {
     expect(reportErrorShown).toHaveBeenCalledTimes(2);
   });
 
-  it.each([
-    { name: "a failed lookup shows its error with Retry", fails: true },
-    { name: "an empty lookup shows not found", fails: false },
-  ])("when a routed T3 thread 404s, $name", async ({ fails }) => {
-    const id = "04d9fffc-1111-4222-8333-444455556666";
-    const missing = new ApiError(404, "Missing");
-    vi.spyOn(SessionsService, "getApiV1SessionsById").mockRejectedValue(missing);
-    vi.spyOn(SessionsService, "getApiV1SessionsByIdMessages").mockRejectedValue(missing);
-    const lookup = vi.spyOn(SessionsService, "getApiV1SessionIdsResolve");
-    if (fails) lookup.mockRejectedValue(new ApiError(500, "t3 thread lookup: database is locked"));
-    else
-      lookup.mockResolvedValue({ ids: [] } as Awaited<
-        ReturnType<typeof SessionsService.getApiV1SessionIdsResolve>
-      >);
-    messages.clear();
-
-    component = mount(MessageList, { target: document.body });
-    await Promise.all([sessions.navigateToSession(id), messages.loadSession(id)]);
-    await tick();
-
-    const text = document.body.textContent ?? "";
-    if (fails) {
-      const alert = document.querySelector('[role="alert"]');
-      expect(alert?.textContent).toContain("database is locked");
-      expect(alert?.querySelector("button")).not.toBeNull();
-      expect(text).not.toContain("Session not found");
-    } else {
-      expect(document.querySelector('[role="alert"]')).toBeNull();
-      expect(text).toContain("Session not found");
-    }
-  });
-
   it("shows a failed transcript load with Retry instead of an empty transcript", async () => {
     vi.spyOn(SessionsService, "getApiV1SessionsById").mockResolvedValue({
       id: "s1",

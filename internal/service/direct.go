@@ -233,55 +233,7 @@ func (b *directBackend) FindSessionIDsByRawSuffix(
 	if native == "" {
 		return ids, nil
 	}
-	if filepath.IsAbs(native) {
-		return b.piSourceIDs(ctx, native, limit)
-	}
 	return b.rawSuffixIDs(ctx, native, limit)
-}
-
-// piSourceIDs finds the archived Pi-family sessions read from the transcript
-// path T3 recorded. A readable transcript must hold the stored row's session
-// ID, since a row restored from another machine's archive can share the path.
-// Once the transcript is gone, only a row this machine's watcher baselined at
-// the path matches. Several matches return as ambiguous.
-func (b *directBackend) piSourceIDs(
-	ctx context.Context, path string, limit int,
-) ([]string, error) {
-	if b.local == nil {
-		return nil, nil
-	}
-	raw, readable := parser.PiTranscriptSessionID(ctx, path)
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	var ids []string
-	for _, def := range parser.Registry {
-		if !parser.IsPiRawCaptureAgent(def.Type) {
-			continue
-		}
-		if !readable {
-			found, err := b.local.ListLocalSessionIDsByFilePath(ctx, path, string(def.Type))
-			if err != nil {
-				return nil, err
-			}
-			ids = append(ids, found...)
-			continue
-		}
-		found, err := b.local.ListSessionIDsByFilePath(ctx, path, string(def.Type))
-		if err != nil {
-			return nil, err
-		}
-		for _, id := range found {
-			if parser.ProviderRawSessionIDFromFull(def, id) == raw {
-				ids = append(ids, id)
-			}
-		}
-	}
-	slices.Sort(ids)
-	if limit > 0 && len(ids) > limit {
-		ids = ids[:limit]
-	}
-	return ids, nil
 }
 
 // rawSuffixIDs finds sessions whose ID ends in raw. An exact trashed ID must

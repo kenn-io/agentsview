@@ -1066,13 +1066,6 @@
   </EmptyState>
 {:else if messages.loading && messages.messages.length === 0}
   <LoadingState align="center" label={m.message_list_loading()} />
-{:else if sessions.lookupError?.id === sessions.activeSessionId && messages.messages.length === 0}
-  <LoadError
-    class="message-list-error"
-    message={sessions.lookupError.message}
-    onRetry={() => void sessions.retryActiveSession()}
-    telemetry="session"
-  />
 {:else if sessions.activeSessionNotFound && messages.messages.length === 0}
   <div class="missing-session" {@attach errorTelemetry("session")}>
     <EmptyState

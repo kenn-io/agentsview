@@ -73,9 +73,6 @@ func TestFindSessionIDsByRawSuffixT3Thread(t *testing.T) {
 	for _, id := range w.Archived {
 		dbtest.SeedSession(t, d, id, "p1")
 	}
-	dbtest.SeedSession(t, d, "pi:"+w.PiID, "p1", func(s *db.Session) {
-		s.Agent, s.FilePath = "pi", &w.PiPath
-	})
 	svc := service.NewDirectBackend(d, nil, service.WithConfiguredT3Code())
 
 	for _, tc := range w.Cases {
@@ -93,112 +90,6 @@ func TestFindSessionIDsByRawSuffixT3Thread(t *testing.T) {
 	// Without T3 configured, a thread ID is not found.
 	ids, err := service.NewDirectBackend(d, nil).FindSessionIDsByRawSuffix(t.Context(), w.Cases[1].Input, 2)
 	require.NoError(t, err)
-	assert.Empty(t, ids)
-
-	// A second archived row at the same path makes the lookup ambiguous;
-	// limit 1 still returns one ID.
-	dbtest.SeedSession(t, d, "omp:"+w.PiID, "p1", func(s *db.Session) {
-		s.Agent, s.FilePath = "omp", &w.PiPath
-	})
-	ids, err = svc.FindSessionIDsByRawSuffix(t.Context(), "pi-thread", 2)
-	require.NoError(t, err)
-	assert.Equal(t, []string{"omp:" + w.PiID, "pi:" + w.PiID}, ids)
-	ids, err = svc.FindSessionIDsByRawSuffix(t.Context(), "pi-thread", 1)
-	require.NoError(t, err)
-	assert.Equal(t, []string{"omp:" + w.PiID}, ids)
-}
-
-func TestFindSessionIDsByRawSuffixT3TrashedMapped(t *testing.T) {
-	const (
-		thread = "04d9fffc-1111-4222-8333-444455556666"
-		native = "ed025b1d-aaaa-4bbb-8ccc-ddddeeeeffff"
-	)
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	t.Setenv("T3CODE_HOME", home)
-	t3test.Write(t, home,
-		t3test.Row{ThreadID: thread, Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: native})
-	d := dbtest.OpenTestDB(t)
-	dbtest.SeedSession(t, d, native, "p1")
-	dbtest.SeedSession(t, d, "codex:"+native, "p1")
-	require.NoError(t, d.SoftDeleteSession(t.Context(), native))
-	svc := service.NewDirectBackend(d, nil, service.WithConfiguredT3Code())
-
-	ids, err := svc.FindSessionIDsByRawSuffix(t.Context(), thread, 2)
-	require.ErrorIs(t, err, db.ErrSessionTrashed)
-	assert.Empty(t, ids)
-}
-
-func TestFindSessionIDsByRawSuffixT3PiPath(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	t.Setenv("T3CODE_HOME", home)
-	writePi := func(name, id string) string {
-		p := filepath.Join(home, name+".jsonl")
-		require.NoError(t, os.WriteFile(p,
-			[]byte(`{"type":"session","id":"`+id+`","cwd":"/x","timestamp":"2026-01-01T00:00:00Z"}`+"\n"), 0o644))
-		return p
-	}
-	d := dbtest.OpenTestDB(t)
-	seed := func(id, machine, file string, local bool) {
-		dbtest.SeedSession(t, d, id, "p1", func(s *db.Session) {
-			s.Agent, s.Machine, s.FilePath = "pi", machine, &file
-		})
-		if local {
-			require.NoError(t, d.BaselineActiveSessionSourceOwnerships(t.Context(),
-				[]db.SessionSourceOwnership{{Machine: machine, Agent: "pi", ID: id, FilePath: file}}))
-		}
-	}
-	same := writePi("same", "pi-real")
-	foreign := writePi("foreign", "pi-new")
-	gone := filepath.Join(home, "gone.jsonl")
-	restored := filepath.Join(home, "restored.jsonl")
-	t3test.Write(t, home,
-		t3test.Row{ThreadID: "same", Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: same},
-		t3test.Row{ThreadID: "foreign", Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: foreign},
-		t3test.Row{ThreadID: "gone", Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: gone},
-		t3test.Row{ThreadID: "restored", Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: restored},
-		t3test.Row{ThreadID: "unarchived", Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: filepath.Join(home, "none.jsonl")},
-	)
-	seed("pi:pi-real", "local", same, true)
-	// A restored foreign archive holds the same path under another session ID.
-	seed("pi:pi-old", "other-box", foreign, false)
-	// The transcript was removed; the watcher marked the local row missing.
-	seed("pi:pi-lost", "local", gone, true)
-	marked, err := d.MarkSessionSourceMissing(t.Context(), "local", "pi", "pi:pi-lost", gone)
-	require.NoError(t, err)
-	require.True(t, marked)
-	// A foreign row at a path that is not on disk has no local baseline.
-	seed("pi:pi-elsewhere", "other-box", restored, false)
-	svc := service.NewDirectBackend(d, nil, service.WithConfiguredT3Code())
-
-	for thread, want := range map[string][]string{
-		"same":       {"pi:pi-real"},
-		"gone":       {"pi:pi-lost"},
-		"foreign":    nil, // the file on this machine is a different session
-		"restored":   nil, // no local baseline for a missing file
-		"unarchived": nil,
-	} {
-		ids, err := svc.FindSessionIDsByRawSuffix(t.Context(), thread, 2)
-		require.NoError(t, err)
-		assert.Equal(t, want, ids, thread)
-	}
-}
-
-func TestFindSessionIDsByRawSuffixT3ReadError(t *testing.T) {
-	const thread = "04d9fffc-1111-4222-8333-444455556666"
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	t.Setenv("T3CODE_HOME", home)
-	t3test.Write(t, home,
-		t3test.Row{ThreadID: thread, Ordinal: 1, UpdatedAt: "2026-01-01", Payload: `{not json`})
-	svc := service.NewDirectBackend(dbtest.OpenTestDB(t), nil, service.WithConfiguredT3Code())
-
-	ids, err := svc.FindSessionIDsByRawSuffix(t.Context(), thread, 2)
-	require.ErrorContains(t, err, "t3 thread lookup")
 	assert.Empty(t, ids)
 }
 

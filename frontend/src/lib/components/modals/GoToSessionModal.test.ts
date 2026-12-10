@@ -137,7 +137,6 @@ describe("GoToSessionModal", () => {
     ],
     ["a bare thread UUID", UUID, "antigravity-cli:ed025b1d"],
     ["a resumed delegated thread", "thread:delegated-task:command%3Amcp%3Aabc", "claude:9f3b1c2d"],
-    ["a Claude subagent thread", "7c1e2f3a-0000-4000-8000-00000000c1d0", "agent-ab0d788a9cd0dc3f1"],
   ])(
     "falls back to the raw lookup for %s and opens the one session it maps to",
     async (_name, input, mapped) => {
