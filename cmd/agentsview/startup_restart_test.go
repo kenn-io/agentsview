@@ -40,27 +40,22 @@ func writeRestartSession(t *testing.T, cfg config.Config, id string) string {
 // runtime record is published.
 func startRestartServe(t *testing.T, cfg config.Config, opts serveOptions) string {
 	t.Helper()
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan error, 1)
-	go func() { done <- runServe(ctx, cfg, opts, 0) }()
-	t.Cleanup(func() {
-		cancel()
-		select {
-		case <-done:
-		case <-time.After(30 * time.Second):
-			assert.Fail(t, "server did not stop")
-		}
-	})
-	return fmt.Sprintf("http://127.0.0.1:%d", waitForRestartRuntime(t, cfg.DataDir).Port)
+	base, _ := startRestartServeOnEvents(t, cfg, opts)
+	return base
 }
 
 func restartGet(t *testing.T, url string) string {
 	t.Helper()
-	return restartGetWithTimeout(t, 10*time.Second, url)
+	return restartGetBody(t, 10*time.Second, url)
 }
 
-// restartGetWithTimeout reads a 200 response body; zero means no client limit.
-func restartGetWithTimeout(t *testing.T, timeout time.Duration, url string) string {
+// restartUntimedGet reads a 200 response body with no client time limit.
+func restartUntimedGet(t *testing.T, url string) string {
+	t.Helper()
+	return restartGetBody(t, 0, url)
+}
+
+func restartGetBody(t *testing.T, timeout time.Duration, url string) string {
 	t.Helper()
 	resp, err := restartRequest(t, timeout, http.MethodGet, url, "", "")
 	require.NoError(t, err)
@@ -69,11 +64,6 @@ func restartGetWithTimeout(t *testing.T, timeout time.Duration, url string) stri
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	return string(body)
-}
-
-func restartUntimedGet(t *testing.T, url string) string {
-	t.Helper()
-	return restartGetWithTimeout(t, 0, url)
 }
 
 func restartContents(t *testing.T, url string) []string {
@@ -178,12 +168,12 @@ func TestSettledDaemonAuditsChangedSessions(t *testing.T) {
 
 func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 	for _, tc := range []struct {
-		name                          string
-		scoped, skip, fail, persisted bool
+		name                  string
+		skip, fail, persisted bool
 	}{
-		{name: "scoped upgrade", scoped: true},
-		{name: "persisted scoped upgrade with skip initial sync", scoped: true, skip: true, persisted: true},
-		{name: "scoped upgrade with incomplete pass", scoped: true, fail: true},
+		{name: "scoped upgrade"},
+		{name: "persisted scoped upgrade with skip initial sync", skip: true, persisted: true},
+		{name: "scoped upgrade with incomplete pass", fail: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			isolateServeTestHome(t)
@@ -203,29 +193,27 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 			require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
 			var seed bytes.Buffer
 			require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, &seed))
-			if tc.scoped {
-				require.NotEmpty(t, db.ScopedDataVersionProviders(scopedUpgradeFixtureVersion, db.CurrentDataVersion()),
-					"fixture must exercise a scoped parser upgrade")
-				conn, err := sql.Open("sqlite3", cfg.DBPath)
+			require.NotEmpty(t, db.ScopedDataVersionProviders(scopedUpgradeFixtureVersion, db.CurrentDataVersion()),
+				"fixture must exercise a scoped parser upgrade")
+			conn, err := sql.Open("sqlite3", cfg.DBPath)
+			require.NoError(t, err)
+			_, err = conn.ExecContext(t.Context(), `UPDATE messages SET content='old transcript' WHERE session_id IN (SELECT id FROM sessions WHERE agent='claude') AND content LIKE 'visible-seed-%'`)
+			require.NoError(t, err)
+			if tc.persisted {
+				_, err = conn.ExecContext(t.Context(), `UPDATE sessions SET data_version=? WHERE agent='claude'`, scopedUpgradeFixtureVersion)
 				require.NoError(t, err)
-				_, err = conn.ExecContext(t.Context(), `UPDATE messages SET content='old transcript' WHERE session_id IN (SELECT id FROM sessions WHERE agent='claude') AND content LIKE 'visible-seed-%'`)
+				_, err = conn.ExecContext(t.Context(), `INSERT OR REPLACE INTO stats(key, value) VALUES ('scoped_upgrade_pending', ?)`, db.CurrentDataVersion())
 				require.NoError(t, err)
-				if tc.persisted {
-					_, err = conn.ExecContext(t.Context(), `UPDATE sessions SET data_version=? WHERE agent='claude'`, scopedUpgradeFixtureVersion)
-					require.NoError(t, err)
-					_, err = conn.ExecContext(t.Context(), `INSERT OR REPLACE INTO stats(key, value) VALUES ('scoped_upgrade_pending', ?)`, db.CurrentDataVersion())
-					require.NoError(t, err)
-					var version int
-					require.NoError(t, conn.QueryRowContext(t.Context(), `PRAGMA user_version`).Scan(&version))
-					require.Equal(t, db.CurrentDataVersion(), version)
-				} else {
-					_, err = conn.ExecContext(t.Context(), `UPDATE sessions SET data_version=?`, scopedUpgradeFixtureVersion)
-					require.NoError(t, err)
-					_, err = conn.ExecContext(t.Context(), fmt.Sprintf(`PRAGMA user_version=%d`, scopedUpgradeFixtureVersion))
-					require.NoError(t, err)
-				}
-				require.NoError(t, conn.Close())
+				var version int
+				require.NoError(t, conn.QueryRowContext(t.Context(), `PRAGMA user_version`).Scan(&version))
+				require.Equal(t, db.CurrentDataVersion(), version)
+			} else {
+				_, err = conn.ExecContext(t.Context(), `UPDATE sessions SET data_version=?`, scopedUpgradeFixtureVersion)
+				require.NoError(t, err)
+				_, err = conn.ExecContext(t.Context(), fmt.Sprintf(`PRAGMA user_version=%d`, scopedUpgradeFixtureVersion))
+				require.NoError(t, err)
 			}
+			require.NoError(t, conn.Close())
 			writeRestartSession(t, cfg, "before-worker")
 			if tc.fail {
 				f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
@@ -285,18 +273,18 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 			require.Contains(t, restartUntimedGet(t, base+"/api/v1/sessions/sidebar-index?limit=500"), "visible-seed-0")
 			statusBody := restartUntimedGet(t, base+"/api/v1/sync/status")
 			require.Contains(t, statusBody, `"startup_pending":true`)
-			if tc.scoped {
-				var status struct {
-					WritesPaused bool `json:"writes_paused"`
-				}
-				require.NoError(t, json.Unmarshal([]byte(statusBody), &status))
-				assert.True(t, status.WritesPaused)
+			var paused struct {
+				WritesPaused bool `json:"writes_paused"`
 			}
-			if tc.scoped && !tc.persisted && !tc.fail {
+			require.NoError(t, json.Unmarshal([]byte(statusBody), &paused))
+			assert.True(t, paused.WritesPaused)
+			if !tc.persisted && !tc.fail {
 				// The worker launches only after the pending upgrade is
 				// recorded, so one read after it started is enough.
 				require.Contains(t, restartUntimedGet(t, base+"/api/v1/sync/status"), `"upgrade_pending":true`)
-				// A report that waits on the held worker hangs here.
+				// A report that waits on the held worker never returns; the
+				// failure is the package's go test timeout, since no clock
+				// bounds this wait.
 				var stdout, stderr bytes.Buffer
 				reportDone := make(chan error, 1)
 				go func() {
@@ -351,15 +339,13 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 			status := restartUntimedGet(t, base+"/api/v1/sync/status")
 			require.Contains(t, status, `"startup_pending":false`)
 			require.Contains(t, status, `"writes_paused":false`)
-			if tc.scoped {
-				waitRestartEvent(t, repairReturned, exited, "search index repair")
-				conn, err := sql.Open("sqlite3", cfg.DBPath)
-				require.NoError(t, err)
-				defer conn.Close()
-				var state string
-				require.NoError(t, conn.QueryRowContext(t.Context(), "SELECT value FROM stats WHERE key='tool_substring_index_ready'").Scan(&state))
-				require.Equal(t, "1:ready", state)
-			}
+			waitRestartEvent(t, repairReturned, exited, "search index repair")
+			conn, err = sql.Open("sqlite3", cfg.DBPath)
+			require.NoError(t, err)
+			defer conn.Close()
+			var state string
+			require.NoError(t, conn.QueryRowContext(t.Context(), "SELECT value FROM stats WHERE key='tool_substring_index_ready'").Scan(&state))
+			require.Equal(t, "1:ready", state)
 			require.Contains(t, restartUntimedGet(t, base+"/api/v1/sessions/sidebar-index?limit=500"), "before-worker")
 			contents := restartContents(t, base+"/api/v1/sessions/"+sessionID+"/messages")
 			require.Contains(t, contents, sessionID)
