@@ -7,14 +7,26 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/rawwatch"
 	"go.kenn.io/kit/atomicfile"
 )
+
+// WithRawCaptureStatus serves the daemon's hosted raw-capture status snapshot.
+func WithRawCaptureStatus(board *rawwatch.StatusBoard) Option {
+	return func(s *Server) {
+		s.rawCaptureStatus = board
+	}
+}
 
 func (s *Server) registerDaemonRoutes() {
 	group := huma.NewGroup(s.api, "/api/v1/daemon")
 	configureRouteGroup(group, "Daemon")
 	s.post(group, "/persist", "Keep the daemon running until stopped", s.humaPersistDaemon)
 	s.post(group, "/restart", "Restart the daemon with saved settings", s.humaRestartDaemon)
+	registerRoute(group,
+		http.MethodGet, "/raw-sync", "Read daemon raw-sync upload status",
+		s.humaDaemonRawSyncStatus, s.humaTimeout(),
+	)
 }
 
 func (s *Server) restartSupported() bool {
@@ -55,4 +67,18 @@ func (s *Server) humaPersistDaemon(_ context.Context, _ *emptyInput) (*jsonOutpu
 		return nil, apiError(http.StatusInternalServerError, err.Error())
 	}
 	return &jsonOutput[map[string]bool]{Body: map[string]bool{"persistent": true}}, nil
+}
+
+func (s *Server) humaDaemonRawSyncStatus(
+	_ context.Context, _ *struct{},
+) (*jsonOutput[rawwatch.UploadStatus], error) {
+	if s.rawCaptureStatus == nil {
+		return &jsonOutput[rawwatch.UploadStatus]{
+			Body: rawwatch.UploadStatus{
+				Enabled: false,
+				State:   rawwatch.StateDisabled,
+			},
+		}, nil
+	}
+	return &jsonOutput[rawwatch.UploadStatus]{Body: s.rawCaptureStatus.Snapshot()}, nil
 }

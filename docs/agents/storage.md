@@ -562,6 +562,24 @@ older archives without it scan prompts. Under the usage-only policy, Signals
 counts retained prompts but does not save new counts. The rows stay local and
 are not mirrored.
 
+### Codex retry diagnostics
+
+The local archive saves warnings from Codex's rolling `logs_2.sqlite` in
+`codex_retry_events`, separate from the rollout transcript. The daemon reads the
+store once a minute and at the end of each full sync, with SQLite `mode=ro`, not
+`immutable`. Do not watch it: Codex keeps about an hour of rows, and a reader
+creates WAL events of its own. With a workspace allowlist, only the archived
+root session (`codex:<thread>`) supplies the thread's working directory. Until
+that root is archived, the warning stays in the source and its log page pins the
+cursor. Later log pages still save events for admitted threads. Writes commit
+event keys and cursor advances together. If the cursor row has aged out or the
+source was replaced, replay the retained window using those keys to avoid
+duplicates. The archive keeps already collected rows when the source deletes
+them and copies those rows through archive rebuilds. Permanent session
+exclusions remove them and prevent later reimport. Restricted-content archives
+do not collect or display retry diagnostics. The rows stay in local SQLite and
+are not part of transcript exports or replicas.
+
 ### Codex incremental import state
 
 Four SQLite-only tables support local Codex imports: `parser_checkpoints` holds
@@ -1494,9 +1512,11 @@ they hold only message IDs per three-character sequence, about a fifth of the
 indexed text. Each field gets its own table because a `detail='none'` table
 cannot filter by column; `detail='column'` measured nearly three times larger.
 
-Candidate selection and body checks share one snapshot; each indexed branch
-looks up at most 16,385 IDs in a temporary table. The index only narrows
-candidates. A search intersects the listed IDs for the
+Candidate selection and body checks share one snapshot. The message and thinking
+branches keep candidate lists of up to 16,384 IDs in temporary tables. Tool
+branches use lists with at most 4 million IDs and at most a quarter of their
+scoped source rows. A fill may include one extra ID to detect overflow. The
+index only narrows candidates. A search intersects the listed IDs for the
 pattern's sequences, up to 32 of them. Substring search uses `LIKE` to check
 each row. Regex search intersects index lists for required literals and filters
 every source with NUL-safe `instr`; Go's regex engine decides the final match.
@@ -1507,11 +1527,11 @@ returns a superset and results stay identical to a scan. Patterns shorter than
 three characters and single-session searches keep the scan. Message and thinking
 branches also scan when their index lists more than a quarter of the messages in
 the scope's sessions. A capped count of the listed IDs makes that choice; it
-stops as soon as the share is passed. Single-word substring search also indexes
-tool input, call result, and result-event text in separate contentless-delete
-trigram tables. It caps each table's global candidate count at a quarter of the
-source rows in scope, then scans if the count exceeds that share. Each field is
-judged separately. Regex search continues to scan tool text.
+stops as soon as the share is passed. Substring search also indexes tool input,
+call result, and result-event text in separate contentless-delete
+trigram tables. Each field scans when its global candidate count exceeds 4
+million or a quarter of the source rows in scope. Regex search continues to scan
+tool text.
 
 Substring, word, and regex search read the scope's sessions in batches, newest
 first in the result order, and stop after the batch that fills the page and its

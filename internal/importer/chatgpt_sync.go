@@ -28,7 +28,10 @@ const (
 )
 
 // The list and detail endpoints stamp update_time independently; one real capture showed detail 0.68 s later.
-const chatGPTUpdateSkew = 5 * time.Second
+const (
+	chatGPTUpdateSkew = 5 * time.Second
+	chatGPTQuietAge   = 24 * time.Hour
+)
 
 func chatGPTRequest(shape int, conversation string, offset int, archived bool) string {
 	return browserRequest(chatGPTRequests, shape,
@@ -41,6 +44,20 @@ func chatGPTPlatform() BrowserPlatform {
 		AuthRequired: func(status int, _ []byte) bool { return status == 401 },
 		Sync:         syncChatGPT,
 	}
+}
+
+// A quiet conversation's list timestamp can trail the detail timestamp for
+// days. A successfully stored detail that is newer than that old list entry
+// can still be cached against the list timestamp for subsequent syncs.
+func canCacheChatGPTDetail(listUpdatedAt, detailUpdatedAt, syncStartedAt time.Time) bool {
+	if listUpdatedAt.IsZero() || detailUpdatedAt.IsZero() {
+		return false
+	}
+	skew := detailUpdatedAt.Sub(listUpdatedAt)
+	if skew.Abs() <= chatGPTUpdateSkew {
+		return true
+	}
+	return skew > 0 && !detailUpdatedAt.After(syncStartedAt.Add(-chatGPTQuietAge))
 }
 
 func chatGPTFreshness(updatedAt time.Time, session *db.Session) uint64 {
@@ -67,6 +84,7 @@ func paceChatGPTDetails(fetch BrowserFetch, gap time.Duration) BrowserFetch {
 
 // syncChatGPT appends new turns and replaces edited conversation branches.
 func syncChatGPT(ctx context.Context, store BrowserSyncStore, fetch BrowserFetch, opts BrowserSyncOptions, cb *ImportCallbacks) (stats ImportStats, retErr error) {
+	syncStartedAt := time.Now()
 	platform := chatGPTPlatform()
 	runner := newBrowserSync(store, platform, &stats, opts, cb)
 	fetchDetail := paceChatGPTDetails(fetch, chatGPTDetailGap)
@@ -82,7 +100,7 @@ func syncChatGPT(ctx context.Context, store BrowserSyncStore, fetch BrowserFetch
 			},
 			write: syncChatGPTConversation,
 			matches: func(_ []byte, result parser.ParseResult) bool {
-				return result.Session.EndedAt.Sub(updatedAt).Abs() <= chatGPTUpdateSkew
+				return canCacheChatGPTDetail(updatedAt, result.Session.EndedAt, syncStartedAt)
 			},
 		})
 	}
@@ -296,6 +314,7 @@ func syncChatGPTConversation(ctx context.Context, store db.Store, result parser.
 	if err != nil {
 		return importSkipped, err
 	}
+	result = alignChatGPTLegacyReplies(store, result, archived)
 	keepChatGPTImages(result.Messages, archived)
 	for _, message := range result.Messages {
 		if message.Role == parser.RoleUser && !message.IsSystem && message.Content != "" {

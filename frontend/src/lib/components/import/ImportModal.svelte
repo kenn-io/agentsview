@@ -584,19 +584,21 @@
               </p>
             {/if}
             {#if syncProvider === "chatgpt"}
-              <Typeahead
-                options={scopeOptions}
-                multiple
-                values={selectedScopes}
-                multipleLabel={m.sidebar_selected_count({ countLabel: "{count}" })}
-                fallbackLabel={m.shared_none()}
-                placeholder={m.shared_project_filter_placeholder()}
-                title={m.import_chatgpt_sync_scope()}
-                emptyLabel={m.shared_no_matching_projects()}
-                triggerPrefix={m.import_chatgpt_sync_scope()}
-                disabled={busy || loadingProjects || savingProject}
-                onselect={selectScope}
-              />
+              <div class="chatgpt-scope">
+                <span class="hint">{m.import_chatgpt_sync_scope()}</span>
+                <Typeahead
+                  options={scopeOptions}
+                  multiple
+                  values={selectedScopes}
+                  multipleLabel={m.sidebar_selected_count({ countLabel: "{count}" })}
+                  fallbackLabel={m.shared_none()}
+                  placeholder={m.import_chatgpt_sync_scope()}
+                  title={m.import_chatgpt_sync_scope()}
+                  emptyLabel={m.shared_no_matching_projects()}
+                  disabled={busy || loadingProjects || savingProject}
+                  onselect={selectScope}
+                />
+              </div>
               <form class="chatgpt-project-form" onsubmit={saveProject}>
                 <TextInput
                   type="url"
@@ -782,6 +784,13 @@
 
   .chrome-body .hint {
     margin-bottom: 0;
+  }
+
+  .chatgpt-scope {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: var(--space-4);
   }
 
   .chatgpt-project-form {

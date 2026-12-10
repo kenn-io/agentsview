@@ -104,8 +104,12 @@
     ];
   });
   const scopeOptions = $derived([
-    { name: "human", label: m.insights_page_scope_no_automated() },
-    { name: "all", label: m.insights_page_scope_both() },
+    { name: "", label: m.insights_page_scope_no_automated() },
+    {
+      name: "all",
+      label: m.insights_page_scope_both(),
+      displayLabel: m.insights_page_scope_both_chip(),
+    },
     { name: "automated", label: m.insights_page_scope_only_automated() },
   ]);
 
@@ -275,7 +279,7 @@
   }
 
   function handleAutomatedScopeChange(value: string) {
-    const scope = value as AutomatedScope;
+    const scope = (value || "human") as AutomatedScope;
     analytics.automatedScope = scope;
     analytics.includeAutomated = scope !== "human";
     fetchQualitySignals();
@@ -420,10 +424,12 @@
           onselect={handleAgentChange}
         />
       </FilterChip>
-      <FilterChip>
+      <FilterChip active={analytics.automatedScope !== "human"}>
         <Typeahead
           options={scopeOptions}
-          value={analytics.automatedScope}
+          value={analytics.automatedScope === "human"
+            ? ""
+            : analytics.automatedScope}
           fallbackLabel={m.insights_page_scope_no_automated()}
           placeholder={m.insights_page_filter_scopes()}
           title={m.insights_page_filter_by_scope()}

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -19,6 +20,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/service"
+	"go.kenn.io/agentsview/internal/servicehttp"
 	"go.kenn.io/kit/consolewindow"
 )
 
@@ -61,7 +63,11 @@ func newStatsCommand() *cobra.Command {
 				includeGitOutcomes = true
 			}
 			var ghToken string
-			if includeGHOutcomes {
+			server, _ := cmd.Flags().GetString("server")
+			if server != "" && timezone == "" {
+				timezone = localTimezone()
+			}
+			if includeGHOutcomes && server == "" {
 				ghToken = resolveGitHubToken(cmd.Context())
 			}
 			stats, err := svc.Stats(cmd.Context(), service.StatsFilter{
@@ -95,6 +101,7 @@ func newStatsCommand() *cobra.Command {
 		&includeProjects, &excludeProjects,
 		&includeGitOutcomes, &includeGHOutcomes,
 	)
+	registerRemoteReadFlags(cmd, cmd.Flags())
 	return cmd
 }
 
@@ -166,6 +173,24 @@ func registerStatsFlags(
 func openStatsService(
 	cmd *cobra.Command,
 ) (service.SessionService, func(), error) {
+	if err := applySavedRemote(cmd); err != nil {
+		return nil, nil, err
+	}
+	server, token, err := selectedServer(cmd)
+	if err != nil {
+		return nil, nil, err
+	}
+	if server != "" {
+		caps, err := servicehttp.ProbeHTTPServerCapabilities(cmd.Context(), server, token)
+		if err != nil {
+			return nil, nil, err
+		}
+		if !caps.SessionStatsAvailable {
+			return nil, nil, errors.New("stats not available from this server; try --local")
+		}
+		return servicehttp.NewHTTPBackendForServer(server, token, caps), func() {}, nil
+	}
+
 	cfg, err := config.LoadPFlagsFor(cmd.Flags(), config.ScopeLocal)
 	if err != nil {
 		return nil, nil, fmt.Errorf("loading config: %w", err)

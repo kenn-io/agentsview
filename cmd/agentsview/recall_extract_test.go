@@ -485,6 +485,11 @@ func TestResolveExtractDistillationAppliesOverrides(t *testing.T) {
 	require.Error(t, err, "disabled extraction cannot resolve")
 
 	cfg.Enabled = true
+	cfg.BackstopInterval = "off"
+	dist, err = resolveExtractDistillation(cfg)
+	require.NoError(t, err)
+	assert.Zero(t, dist.Backstop, "backstop_interval = \"off\" disables periodic full scans")
+
 	cfg.Prompts.Profile = "nonexistent"
 	_, err = resolveExtractDistillation(cfg)
 	require.Error(t, err, "unknown profile must surface")

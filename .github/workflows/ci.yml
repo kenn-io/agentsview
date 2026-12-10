@@ -413,21 +413,19 @@ jobs:
         if: matrix.testSet == 'startup'
         timeout-minutes: 15
         run: |
-          kit-retry 3 5 sudo apt-get update
-          kit-retry 3 5 sudo apt-get install -y --no-install-recommends qemu-user
           # The container build below runs with GOPROXY=off.
           kit-retry 3 5 go mod download
           # The runner installs Ubuntu's amd64v3 package builds. Its C
           # toolchain marks every cgo binary it links as needing x86-64-v3,
-          # and its loader and libc need x86-64-v3 themselves. Build in, and
-          # load libraries from, the plain amd64 Ubuntu image of the same
-          # release instead, as a user on an older CPU would have.
-          image="ubuntu:$(. /etc/os-release && echo "$VERSION_ID")"
+          # and its loader and libc need x86-64-v3 themselves. Build and run
+          # under QEMU in plain amd64 Debian (deb.debian.org CDN) instead of
+          # Ubuntu's apt archive, whose Azure mirror periodically throttles
+          # package downloads to ~50 kB/s and times out this step.
+          image="debian:trixie-slim"
           kit-retry 3 5 docker pull "$image"
           goroot=$(go env GOROOT)
-          # Go identifies a released C compiler only by its version line, and
-          # the amd64v3 and plain GCC builds report the same one. A fresh build
-          # cache keeps the runner's x86-64-v3 C objects out of this build.
+          # A fresh build cache keeps the runner's x86-64-v3 C objects out of
+          # this build.
           gocache="$RUNNER_TEMP/plain-amd64-gocache"
           mkdir -p "$gocache"
           gomodcache=$(go env GOMODCACHE)
@@ -436,42 +434,31 @@ jobs:
             -v "$goroot:$goroot:ro" -v "$gomodcache:$gomodcache" \
             -e GOROOT="$goroot" -e GOCACHE="$gocache" -e GOMODCACHE="$gomodcache" -e GOFLAGS -e GOTOOLCHAIN -e CGO_CFLAGS \
             -e CGO_ENABLED=1 -e GOPROXY=off -e HOME=/tmp -e DEBIAN_FRONTEND=noninteractive \
-            -e OUT="$RUNNER_TEMP/agentsview" -e IDS="$(id -u):$(id -g)" \
+            -e IDS="$(id -u):$(id -g)" \
             "$image" bash -euo pipefail <<'EOF'
-          # The image's default archive.ubuntu.com has served this job at under
-          # 100 kB/s, past the step timeout. Prefer the runner's Azure mirror,
-          # fall back to the default archive, and fetch only the main component,
-          # which holds every package this build installs.
-          printf '%s\tpriority:%s\n' \
-            http://azure.archive.ubuntu.com/ubuntu/ 1 \
-            http://archive.ubuntu.com/ubuntu/ 2 > /etc/apt/mirrors.txt
-          sed -i -E 's#^URIs: .*#URIs: mirror+file:/etc/apt/mirrors.txt#; s#^Components: .*#Components: main#' \
-            /etc/apt/sources.list.d/ubuntu.sources
           for attempt in 1 2 3; do
-            if apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev; then break; fi
+            if apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update \
+              && apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y --no-install-recommends curl gcc libc6-dev qemu-user; then
+              break
+            fi
             [ "$attempt" -lt 3 ] || exit 1
             sleep 5
           done
           # Build as the runner user so the shared module cache stays writable.
           setpriv --reuid="${IDS%:*}" --regid="${IDS#*:}" --clear-groups \
-            "$GOROOT/bin/go" build -buildvcs=false -tags fts5 -o "$OUT" ./cmd/agentsview
-          EOF
-          sysroot="$RUNNER_TEMP/x86-64-sysroot"
-          mkdir -p "$sysroot"
-          cid=$(docker create "$image")
-          docker export "$cid" | tar -x -C "$sysroot"
-          docker rm "$cid"
-          export HOME="$RUNNER_TEMP/nehalem-home" AGENTSVIEW_DATA_DIR="$RUNNER_TEMP/nehalem-data"
+            "$GOROOT/bin/go" build -buildvcs=false -tags fts5 -o /tmp/agentsview ./cmd/agentsview
+          export HOME=/tmp/nehalem-home AGENTSVIEW_DATA_DIR=/tmp/nehalem-data
           mkdir -p "$HOME" "$AGENTSVIEW_DATA_DIR"
-          qemu-x86_64 -cpu Nehalem -L "$sysroot" "$RUNNER_TEMP/agentsview" version
-          qemu-x86_64 -cpu Nehalem -L "$sysroot" "$RUNNER_TEMP/agentsview" serve --no-browser --host 127.0.0.1 --port 18493 > "$RUNNER_TEMP/nehalem-serve.log" 2>&1 &
+          qemu-x86_64 -cpu Nehalem /tmp/agentsview version
+          qemu-x86_64 -cpu Nehalem /tmp/agentsview serve --no-browser --host 127.0.0.1 --port 18493 > /tmp/nehalem-serve.log 2>&1 &
           pid=$!
           # workflowretry: allow Local readiness probe; the loop retries while the emulated server starts.
           until curl -sf http://127.0.0.1:18493/api/v1/version > /dev/null; do
-            kill -0 "$pid" 2> /dev/null || { cat "$RUNNER_TEMP/nehalem-serve.log"; exit 1; }
+            kill -0 "$pid" 2> /dev/null || { cat /tmp/nehalem-serve.log; exit 1; }
             sleep 1
           done
           kill "$pid"
+          EOF
 
       # Sync runs in a separate normal Linux job.
       - name: Run other Go tests (Linux)

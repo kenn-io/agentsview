@@ -17,6 +17,7 @@
   import { router } from "../../stores/router.svelte.js";
   import { sessions } from "../../stores/sessions.svelte.js";
   import { formatCount, formatRelativeTime } from "../../utils/format.js";
+  import { isAbsolutePath } from "../../utils/tool-params.js";
   import ProjectTypeahead from "../layout/ProjectTypeahead.svelte";
   import LibraryPageHeader from "../shared/LibraryPageHeader.svelte";
   import LoadError from "../shared/LoadError.svelte";
@@ -130,8 +131,8 @@
   }
 
   function shortPath(p: string) {
-    const parts = p.split("/");
-    return parts.slice(-2).join("/");
+    const sep = isAbsolutePath(p) && !p.startsWith("/") ? /([\\/])/ : /(\/)/;
+    return p.split(sep).slice(-3).join("");
   }
 
   async function load(reset = false) {

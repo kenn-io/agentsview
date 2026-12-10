@@ -25,13 +25,9 @@ const substringWalkFirstBatch = 16384
 // fetches full bodies only for page rows. Stopping when a batch fills the page
 // avoids checking older sessions.
 func walkContentSessions(
-	ctx context.Context, q messageRowsQuerier, f ContentSearchFilter,
+	sessions []contentSession,
 	visit func(scope string, args []any) (bool, error),
 ) error {
-	sessions, err := listContentSessions(ctx, q, f)
-	if err != nil {
-		return err
-	}
 	budget := substringWalkFirstBatch
 	for len(sessions) > 0 {
 		var ids []string
@@ -41,17 +37,25 @@ func walkContentSessions(
 			held += max(sessions[0].messages, 1)
 			sessions = sessions[1:]
 		}
-		list, err := json.Marshal(ids)
+		scope, args, err := contentSessionScope(ids)
 		if err != nil {
 			return err
 		}
-		done, err := visit("session_id IN (SELECT value FROM json_each(?))", []any{string(list)})
+		done, err := visit(scope, args)
 		if err != nil || done {
 			return err
 		}
 		budget *= 2
 	}
 	return nil
+}
+
+func contentSessionScope(ids []string) (string, []any, error) {
+	list, err := json.Marshal(ids)
+	if err != nil {
+		return "", nil, err
+	}
+	return "session_id IN (SELECT value FROM json_each(?))", []any{string(list)}, nil
 }
 
 // contentSession is a session a substring walk reads and the number of

@@ -12,6 +12,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivesource"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/poller"
 	"go.kenn.io/agentsview/internal/storage"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
 )
@@ -35,6 +36,8 @@ type archivePushWatch struct {
 	push               func(ctx context.Context, reason pushReason, full bool, batch *syncpkg.WatchBatch) error
 	startNotifications func(context.Context, func()) (stop, open func())
 	wake               <-chan struct{}
+	startupSync        func(context.Context, *syncpkg.Engine, bool) (bool, error)
+	startRemotes       func(context.Context, *pushLoop)
 }
 
 func (w archivePushWatch) run(ctx context.Context) error {
@@ -54,6 +57,14 @@ func (w archivePushWatch) run(ctx context.Context) error {
 	)
 	defer stopLoop()
 	lane.loop = loop
+	if w.startRemotes != nil {
+		remoteCtx, cancelRemotes := context.WithCancel(ctx)
+		var workers stdsync.WaitGroup
+		lane.onReady = func() {
+			workers.Go(func() { w.startRemotes(remoteCtx, loop) })
+		}
+		defer func() { cancelRemotes(); workers.Wait() }()
+	}
 
 	callback := func(c context.Context, batch syncpkg.WatchBatch) error {
 		return notifyPushForWatchBatchWithConfig(c, loop, w.appCfg, batch)
@@ -99,6 +110,9 @@ func (w archivePushWatch) run(ctx context.Context) error {
 		defer manager.Close()
 		lane.archiveSources = manager
 		lane.startupSync = runPGWatchStartupSync
+		if w.startupSync != nil {
+			lane.startupSync = w.startupSync
+		}
 		if w.hooks != nil && w.hooks.startupSync != nil {
 			lane.startupSync = w.hooks.startupSync
 		}
@@ -116,6 +130,9 @@ func (w archivePushWatch) run(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return nil
 		}
+		// Codex retry logs rotate faster than a typical push interval.
+		retryLogs := poller.Start(ctx, codexRetryLogJob(w.engine, nil, nil))
+		defer retryLogs.Wait()
 
 		ticker := time.NewTicker(w.interval)
 		defer ticker.Stop()
@@ -172,6 +189,7 @@ type archiveSyncLane struct {
 	retry, maxRetry time.Duration
 	startupFailures int
 	openDispatch    func()
+	onReady         func()
 	requests        chan struct{}
 	// startupSync runs the startup sync, including any archive rebuild it
 	// needs. The lane retries it until one completes. full is the watch's
@@ -205,6 +223,9 @@ func (l *archiveSyncLane) markReady() bool {
 		return false
 	}
 	l.openDispatch()
+	if l.onReady != nil {
+		l.onReady()
+	}
 	return true
 }
 

@@ -164,7 +164,7 @@ func newDeferredLiveVectorServing(ctx context.Context, cfg config.Config, databa
 		}, nil
 	}
 	if cfg.Vector.Enabled && !cfg.ArchiveContent.UsageOnly() && !database.ArchiveContent().UsageOnly() {
-		if _, err := time.ParseDuration(cfg.Vector.Embed.BackstopInterval); err != nil {
+		if _, err := config.ParseBackstopInterval(cfg.Vector.Embed.BackstopInterval); err != nil {
 			return nil, fmt.Errorf(
 				"parsing [vector.embed] backstop_interval %q: %w",
 				cfg.Vector.Embed.BackstopInterval, err,
@@ -477,7 +477,7 @@ func embeddingsSetupStatus(ctx context.Context, status server.EmbeddingsSetupSta
 	status.Provider = "built-in"
 	if deployment.Endpoint != "" {
 		status.Provider = "configured"
-		if u, err := url.Parse(deployment.Endpoint); (err == nil && u.Port() == "11434") || deployment.OllamaCPUFallback {
+		if config.IsOllamaDefaultPort(deployment.Endpoint) || deployment.OllamaCPUFallback {
 			status.Provider = "ollama"
 		}
 		return status, nil

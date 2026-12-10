@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-08
+last_edited: 2026-12-09
 title: Changelog
 description: Release history for AgentsView
 ---
@@ -19,6 +19,25 @@ The latest release is
 
 **New features**
 
+- The Docker image can sync [SSH remote hosts](/docs/remote-access/#ssh-remote-sync)
+  without a custom build, because it now includes an SSH client. See
+  [SSH hosts from a container](/docs/configuration/#ssh-hosts-from-a-container)
+  for mounting a dedicated key.
+- Save a default remote server for session, recall, insight, MCP and report
+  reads, with `--local` available for workstation reads. An explicit
+  `memory session-start --mode hosted-reader` also takes its read target,
+  including a named PostgreSQL target, from the memory environment variables.
+- A PostgreSQL push watcher that owns the archive now collects scheduled remote
+  hosts before its first push and on their intervals. Manual hosts remain manual.
+- The writable `agentsview` daemon can now run hosted raw capture and upload
+  when `[raw_sync] upload = true`, `server`, `device_id`, and a `0600`
+  `credential_file` are configured in `config.toml`, removing the need for a
+  separate background job or credentials in service files. Uploader health
+  (last capture, last accepted upload, outbox use, last error reason, and a
+  6-hour stall warning) appears in `agentsview daemon status`,
+  `agentsview serve status`, and `GET /api/v1/daemon/raw-sync`, and upload
+  retry logs now include the HTTP status or safe error code. See
+  [Laptop raw watch daemon](/docs/hosted-raw-sync/#laptop-raw-watch-daemon).
 - The watcher log now reports why discovery was needed, including
   backend event loss, fallback startup, native recovery and capacity limits.
   The causes stay visible when no pending overflow occurred and across
@@ -109,6 +128,13 @@ The latest release is
 
 **Improvements**
 
+- Turn off scheduled full embedding rebuilds with `backstop_interval = "off"` in
+  `[vector.embed]`, or scheduled full Recall scans in `[recall.extract]`.
+  Before, only a negative duration such as `"-1h"` turned them off, and `"0s"`
+  was an error; `"0s"` now also means off, matching a remote host's `interval`.
+  In `[vector.embed]`, `run_after_sync = false` alone leaves the periodic full
+  rebuild on. See [Semantic Search](/docs/semantic-search/) and
+  [Recall](/docs/recall/).
 - Activity and the session page group model names through `[model_aliases]`
   like Usage does. Activity's session table and model breakdown, and a
   session's header badge, off-model message chip, inline subagent badges, and
@@ -144,6 +170,13 @@ The latest release is
 
 **Bug fixes**
 
+- VS Code Copilot, Positron, Windsurf, and Trae sessions from a folder like
+  `My Project` or `Café` now show under that name instead of `My%20Project`.
+  Sessions already imported update on upgrade while their files are on disk.
+- `agentsview agent setup` registers its SessionStart hook with an absolute
+  path to `agentsview`, the `PATH` link to it when `PATH` finds this binary. The
+  hook now starts when an agent runs with a shorter `PATH` than setup did, such
+  as Claude Code launched from the Dock.
 - PostgreSQL semantic search no longer matches outdated embeddings to changed
   document text when machines use different embedding configurations. See
   [shared generations](/docs/semantic-search/#shared-generations-across-machines)
@@ -305,6 +338,14 @@ The latest release is
 - Dark-mode transcript cards sit on `--bg-surface` with recessed code blocks for
   clearer separation, and the update notice directs users back to the source
   they used to install AgentsView.
+
+- Syncs that run for 30 seconds or longer now report in `debug.log` whether
+  they are waiting for the engine lock or processing sources, with a heartbeat
+  every 30 seconds and a final record with lock-wait and running times. Quicker
+  syncs write nothing. Waiting syncs name whatever holds the engine lock,
+  including maintenance work. Recovery source counts accumulate across processing
+  pages. The records contain aggregate counts without source paths or
+  transcript contents.
 
 **Bug fixes**
 

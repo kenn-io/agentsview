@@ -24,21 +24,36 @@ type ClientSourceStatus struct {
 
 // ClientStatus is the local, content-free operational state of raw sync.
 type ClientStatus struct {
-	DeviceID           string               `json:"device_id"`
-	LastCaptureAt      *time.Time           `json:"last_capture_at,omitempty"`
-	PendingGenerations int                  `json:"pending_generations"`
-	PendingObjects     int                  `json:"pending_objects"`
-	PendingObjectBytes int64                `json:"pending_object_bytes"`
-	Outbox             OutboxUsage          `json:"outbox"`
-	RetryAt            *time.Time           `json:"retry_at,omitempty"`
-	PermanentFailures  int                  `json:"permanent_failures"`
-	Sources            []ClientSourceStatus `json:"sources,omitempty"`
-	Coverage           []CoverageState      `json:"coverage,omitempty"`
+	DeviceID                string               `json:"device_id"`
+	LastCaptureAt           *time.Time           `json:"last_capture_at,omitempty"`
+	LastAcceptedAt          *time.Time           `json:"last_accepted_at,omitempty"`
+	OldestPendingCapturedAt *time.Time           `json:"oldest_pending_captured_at,omitempty"`
+	PendingGenerations      int                  `json:"pending_generations"`
+	PendingObjects          int                  `json:"pending_objects"`
+	PendingObjectBytes      int64                `json:"pending_object_bytes"`
+	Outbox                  OutboxUsage          `json:"outbox"`
+	RetryAt                 *time.Time           `json:"retry_at,omitempty"`
+	PermanentFailures       int                  `json:"permanent_failures"`
+	Sources                 []ClientSourceStatus `json:"sources,omitempty"`
+	Coverage                []CoverageState      `json:"coverage,omitempty"`
 }
 
 // ClientStatus reads a consistent operational snapshot without exposing local
 // source paths, credentials, or captured bytes.
 func (s *Store) ClientStatus(ctx context.Context) (ClientStatus, error) {
+	return s.readClientStatus(ctx, true)
+}
+
+// ClientSummary reads the aggregate counts, outbox usage, degraded coverage,
+// and timestamps from the checkpoint without scanning per-source rows.
+func (s *Store) ClientSummary(ctx context.Context) (ClientStatus, error) {
+	return s.readClientStatus(ctx, false)
+}
+
+func (s *Store) readClientStatus(
+	ctx context.Context,
+	includeDetails bool,
+) (ClientStatus, error) {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return ClientStatus{}, fmt.Errorf("rawcheckpoint: begin status snapshot: %w", err)
@@ -62,9 +77,17 @@ func (s *Store) ClientStatus(ctx context.Context) (ClientStatus, error) {
 		if status.Outbox.LimitBytes == 0 {
 			status.Outbox.LimitBytes = defaultMaxOutboxBytes
 		}
-		status.Sources, err = clientVersionOneSourceStatuses(ctx, tx)
-		if err != nil {
-			return ClientStatus{}, err
+		var lastAccepted sql.NullString
+		if err := tx.QueryRowContext(ctx, `SELECT max(updated_at) FROM raw_sources
+			WHERE head_receipt != ''`).Scan(&lastAccepted); err != nil {
+			return ClientStatus{}, fmt.Errorf("rawcheckpoint: read last accepted: %w", err)
+		}
+		status.LastAcceptedAt = parseOptionalTime(lastAccepted)
+		if includeDetails {
+			status.Sources, err = clientVersionOneSourceStatuses(ctx, tx)
+			if err != nil {
+				return ClientStatus{}, err
+			}
 		}
 		if err := tx.Commit(); err != nil {
 			return ClientStatus{}, fmt.Errorf("rawcheckpoint: commit status snapshot: %w", err)
@@ -76,25 +99,32 @@ func (s *Store) ClientStatus(ctx context.Context) (ClientStatus, error) {
 		return ClientStatus{}, err
 	}
 	var retryAt sql.NullString
+	var oldestPending sql.NullString
 	if schema == 2 {
-		err = tx.QueryRowContext(ctx, `SELECT count(*) FROM outbox_generations
-			WHERE state IN ('queued', 'finalized')`,
-		).Scan(&status.PendingGenerations)
-	} else {
-		err = tx.QueryRowContext(ctx, `SELECT count(*), min(NULLIF(retry_at, ''))
+		err = tx.QueryRowContext(ctx, `SELECT count(*), min(NULLIF(captured_at, ''))
 			FROM outbox_generations
 			WHERE state IN ('queued', 'finalized')`,
-		).Scan(&status.PendingGenerations, &retryAt)
+		).Scan(&status.PendingGenerations, &oldestPending)
+	} else {
+		err = tx.QueryRowContext(ctx, `SELECT count(*),
+				min(NULLIF(retry_at, '')),
+				min(CASE WHEN blocked = 0 THEN NULLIF(captured_at, '') END)
+			FROM outbox_generations
+			WHERE state IN ('queued', 'finalized')`,
+		).Scan(&status.PendingGenerations, &retryAt, &oldestPending)
 	}
 	if err != nil {
 		return ClientStatus{}, fmt.Errorf("rawcheckpoint: read generation status: %w", err)
 	}
-	var lastCapture sql.NullString
-	if err := tx.QueryRowContext(ctx, `SELECT max(updated_at) FROM raw_sources
-		WHERE latest_capture_id != ''`).Scan(&lastCapture); err != nil {
-		return ClientStatus{}, fmt.Errorf("rawcheckpoint: read last capture: %w", err)
+	status.LastCaptureAt, err = clientLastCaptureAt(ctx, tx, schema)
+	if err != nil {
+		return ClientStatus{}, err
 	}
-	status.LastCaptureAt = parseOptionalTime(lastCapture)
+	status.LastAcceptedAt, err = clientLastAcceptedAt(ctx, tx, schema)
+	if err != nil {
+		return ClientStatus{}, err
+	}
+	status.OldestPendingCapturedAt = parseOptionalTime(oldestPending)
 	status.RetryAt = parseOptionalTime(retryAt)
 	err = tx.QueryRowContext(ctx, `SELECT count(*), coalesce(sum(length), 0)
 		FROM outbox_objects WHERE state = 'live' AND ref_count > 0`,
@@ -110,18 +140,70 @@ func (s *Store) ClientStatus(ctx context.Context) (ClientStatus, error) {
 			return ClientStatus{}, fmt.Errorf("rawcheckpoint: read permanent failures: %w", err)
 		}
 	}
-	status.Sources, err = clientSourceStatuses(ctx, tx)
-	if err != nil {
-		return ClientStatus{}, err
-	}
-	status.Coverage, err = clientCoverageStatuses(ctx, tx)
-	if err != nil {
-		return ClientStatus{}, err
+	if includeDetails {
+		status.Sources, err = clientSourceStatuses(ctx, tx)
+		if err != nil {
+			return ClientStatus{}, err
+		}
+		status.Coverage, err = clientCoverageStatuses(ctx, tx)
+		if err != nil {
+			return ClientStatus{}, err
+		}
+	} else {
+		status.Coverage, err = clientDegradedCoverageStatuses(ctx, tx)
+		if err != nil {
+			return ClientStatus{}, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return ClientStatus{}, fmt.Errorf("rawcheckpoint: commit status snapshot: %w", err)
 	}
 	return status, nil
+}
+
+func clientLastCaptureAt(
+	ctx context.Context,
+	query checkpointQueryer,
+	schema int,
+) (*time.Time, error) {
+	var raw sql.NullString
+	var err error
+	if schema >= 11 {
+		err = query.QueryRowContext(ctx, `SELECT max(last_captured_at)
+			FROM raw_sources WHERE last_captured_at != ''`).Scan(&raw)
+	} else {
+		err = query.QueryRowContext(ctx, `SELECT max(updated_at) FROM raw_sources
+			WHERE latest_capture_id != ''`).Scan(&raw)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("rawcheckpoint: read last capture: %w", err)
+	}
+	return parseOptionalTime(raw), nil
+}
+
+func clientLastAcceptedAt(
+	ctx context.Context,
+	query checkpointQueryer,
+	schema int,
+) (*time.Time, error) {
+	var raw sql.NullString
+	var err error
+	switch {
+	case schema >= 11:
+		err = query.QueryRowContext(ctx, `SELECT max(head_acknowledged_at)
+			FROM raw_sources WHERE head_acknowledged_at != ''`).Scan(&raw)
+	case schema >= 4:
+		err = query.QueryRowContext(ctx, `SELECT max(updated_at) FROM raw_sources
+			WHERE head_receipt != ''
+				AND (latest_capture_id = '' OR latest_capture_id = head_capture_id)`).Scan(&raw)
+	default:
+		err = query.QueryRowContext(ctx, `SELECT max(updated_at) FROM raw_sources
+			WHERE head_receipt != '' AND latest_capture_id = ''`).Scan(&raw)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("rawcheckpoint: read last accepted: %w", err)
+	}
+	return parseOptionalTime(raw), nil
 }
 
 func clientStatusOutboxUsage(
@@ -244,9 +326,27 @@ func clientCoverageStatuses(
 	ctx context.Context,
 	query checkpointQueryer,
 ) ([]CoverageState, error) {
-	rows, err := query.QueryContext(ctx, `SELECT provider, configured_root_id,
+	return queryCoverageStatuses(ctx, query, `SELECT provider, configured_root_id,
 		state, reason, degraded_at, recovered_at, updated_at FROM raw_coverage
 		ORDER BY provider, configured_root_id`)
+}
+
+func clientDegradedCoverageStatuses(
+	ctx context.Context,
+	query checkpointQueryer,
+) ([]CoverageState, error) {
+	return queryCoverageStatuses(ctx, query, `SELECT provider, configured_root_id,
+		state, reason, degraded_at, recovered_at, updated_at FROM raw_coverage
+		WHERE state = 'degraded'
+		ORDER BY provider, configured_root_id`)
+}
+
+func queryCoverageStatuses(
+	ctx context.Context,
+	query checkpointQueryer,
+	stmt string,
+) ([]CoverageState, error) {
+	rows, err := query.QueryContext(ctx, stmt)
 	if err != nil {
 		return nil, fmt.Errorf("rawcheckpoint: read coverage status: %w", err)
 	}

@@ -160,11 +160,14 @@ func setupItems(agent string, force, withMCP bool) ([]agentsetup.Item, error) {
 // records which session launched a new one.
 func sessionStartHookOptions() agenthook.InstallOptions {
 	return agenthook.InstallOptions{
-		Executable: agentsviewCommand(os.Executable, exec.LookPath),
+		Executable: hookCommand(os.Executable, exec.LookPath),
 		Arguments:  []string{"memory", "session-start", "--hook"},
 		// The arguments alone, so the marker matches whatever path names
 		// agentsview, including hooks written with the bare name before.
 		Marker: "memory session-start --hook",
+		// Rewrites a hook written with the bare name, or another path, to the
+		// command above. A hook that already matches stays as it is.
+		ReplaceMoved: true,
 		Hooks: []agenthook.Hook{{
 			Event:   agenthook.EventSessionStart,
 			Timeout: 10 * time.Second,
@@ -189,6 +192,24 @@ func agentsviewCommand(running func() (string, error), lookPath func(string) (st
 		return "agentsview"
 	}
 	return self
+}
+
+// hookCommand names the agentsview that the session hook runs, always by
+// absolute path, since an agent can start with a shorter PATH than setup had,
+// where the bare name exits 127. When PATH finds this binary, the command is
+// that PATH entry, so a package manager that repoints the link on upgrade
+// keeps the hook working.
+func hookCommand(running func() (string, error), lookPath func(string) (string, error)) string {
+	command := agentsviewCommand(running, lookPath)
+	if command != "agentsview" {
+		return command
+	}
+	if found, err := lookPath("agentsview"); err == nil {
+		if found, err = filepath.Abs(found); err == nil {
+			return found
+		}
+	}
+	return command
 }
 
 // sameFile follows symlinks, so a PATH entry linked to this binary counts.

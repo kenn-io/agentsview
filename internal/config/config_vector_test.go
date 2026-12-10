@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -320,12 +321,15 @@ func TestVectorConfigValidate(t *testing.T) {
 			wantErr: "backstop_interval",
 		},
 		{
-			name:    "enabled explicit zero backstop interval is invalid",
-			mutate:  func(c *VectorConfig) { c.Embed.BackstopInterval = "0s" },
-			wantErr: "use a negative value to disable",
+			name:   "enabled backstop interval off is valid",
+			mutate: func(c *VectorConfig) { c.Embed.BackstopInterval = "off" },
 		},
 		{
-			name:   "enabled negative backstop interval disables and is valid",
+			name:   "enabled zero backstop interval is valid",
+			mutate: func(c *VectorConfig) { c.Embed.BackstopInterval = "0s" },
+		},
+		{
+			name:   "enabled negative backstop interval is valid",
 			mutate: func(c *VectorConfig) { c.Embed.BackstopInterval = "-1s" },
 		},
 	}
@@ -901,6 +905,46 @@ func TestVectorConfigTOMLLoad(t *testing.T) {
 		}
 	})
 
+	t.Run("loopback Ollama endpoint fills CPU-sized", func(t *testing.T) {
+		tests := []struct {
+			name            string
+			server          map[string]any
+			wantBatchSize   int
+			wantConcurrency int
+		}{
+			{"localhost", map[string]any{"endpoint": "http://localhost:11434/v1"}, 8, 1},
+			{"uppercase localhost", map[string]any{"endpoint": "http://LOCALHOST:11434/v1"}, 8, 1},
+			{"localhost trailing dot", map[string]any{"endpoint": "http://localhost.:11434/v1"}, 8, 1},
+			{"ipv4 loopback", map[string]any{"endpoint": "http://127.0.0.1:11434/v1"}, 8, 1},
+			{"ollama cpu fallback", map[string]any{"endpoint": "http://localhost:11434/v1", "ollama_cpu_fallback": true}, 32, 4},
+			{"ipv6 loopback", map[string]any{"endpoint": "http://[::1]:11434/v1"}, 8, 1},
+			{"batch_size only", map[string]any{"endpoint": "http://localhost:11434/v1", "batch_size": 16}, 16, 4},
+			{"concurrency only", map[string]any{"endpoint": "http://localhost:11434/v1", "concurrency": 2}, 32, 2},
+			{"other loopback port", map[string]any{"endpoint": "http://localhost:8080/v1"}, 32, 4},
+			{"remote host", map[string]any{"endpoint": "https://ollama.example:11434/v1"}, 32, 4},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				cfg := loadMinimalWithConfig(t, map[string]any{"vector": map[string]any{
+					"enabled": true,
+					"embeddings": map[string]any{
+						"model": "nomic-embed-text", "dimension": 768,
+						"servers": map[string]any{"s": tt.server},
+					},
+				}})
+				_, server, err := cfg.Vector.Embeddings.Server("s")
+				require.NoError(t, err)
+				batchSize, concurrency := server.FillShape()
+				assert.Equal(t, tt.wantBatchSize, batchSize)
+				assert.Equal(t, tt.wantConcurrency, concurrency)
+				if tt.server["batch_size"] == nil && tt.server["concurrency"] == nil {
+					assert.Equal(t, 32, server.BatchSize)
+					assert.Equal(t, 4, server.Concurrency)
+				}
+			})
+		}
+	})
+
 	t.Run("automatic untagged Nomic preserves its recipe", func(t *testing.T) {
 		cfg := loadMinimalWithConfig(t, map[string]any{"vector": map[string]any{
 			"enabled": true, "embeddings": map[string]any{"model": "nomic-embed-text", "dimension": 768},
@@ -1008,9 +1052,9 @@ func TestVectorConfigTOMLLoad(t *testing.T) {
 				wantErr: "[vector.embeddings.servers.local] embed endpoint must use http or https",
 			},
 			{
-				name:    "explicit zero backstop_interval",
-				embed:   map[string]any{"backstop_interval": "0s"},
-				wantErr: "use a negative value to disable",
+				name:    "backstop_interval that is not a duration",
+				embed:   map[string]any{"backstop_interval": "daily"},
+				wantErr: `[vector.embed] invalid backstop_interval "daily"`,
 			},
 		}
 		for _, tt := range tests {
@@ -1230,4 +1274,51 @@ func TestVectorConfigRoles(t *testing.T) {
 	}
 	err := loadMinimalErrWithConfig(t, map[string]any{"vector": map[string]any{"enabled": true, "roles": []string{"system"}}})
 	require.ErrorContains(t, err, `unknown role "system"`)
+}
+
+func TestParseBackstopInterval(t *testing.T) {
+	tests := []struct {
+		in      string
+		want    time.Duration
+		wantErr bool
+	}{
+		{in: "24h", want: 24 * time.Hour},
+		{in: "off", want: 0},
+		{in: "Off", want: 0},
+		{in: " off ", want: 0},
+		{in: "0s", want: 0},
+		{in: "-1h", want: 0},
+		{in: "daily", wantErr: true},
+		{in: "", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.in, func(t *testing.T) {
+			got, err := ParseBackstopInterval(tt.in)
+			if tt.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestVectorConfigTOMLLoadBackstopOff(t *testing.T) {
+	cfg := loadMinimalWithConfig(t, map[string]any{
+		"vector": map[string]any{
+			"enabled": true,
+			"embeddings": map[string]any{
+				"model":     "nomic-embed-text",
+				"dimension": 768,
+				"servers": map[string]any{
+					"local": map[string]any{"endpoint": "http://localhost:11434/v1"},
+				},
+			},
+			"embed": map[string]any{"run_after_sync": false, "backstop_interval": "off"},
+		},
+	})
+	backstop, err := ParseBackstopInterval(cfg.Vector.Embed.BackstopInterval)
+	require.NoError(t, err)
+	assert.Zero(t, backstop, "backstop_interval = \"off\" disables the periodic rebuild")
 }

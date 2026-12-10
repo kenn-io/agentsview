@@ -6445,6 +6445,23 @@ components:
         - provider
         - object
       type: object
+    RawcheckpointOutboxUsage:
+      additionalProperties: false
+      properties:
+        limit_bytes:
+          format: int64
+          type: integer
+        reserved_bytes:
+          format: int64
+          type: integer
+        used_bytes:
+          format: int64
+          type: integer
+      required:
+        - used_bytes
+        - reserved_bytes
+        - limit_bytes
+      type: object
     RawsyncDeviceStatus:
       additionalProperties: false
       properties:
@@ -6874,6 +6891,52 @@ components:
         - open_count
         - pending_bytes
         - oldest_open_session
+      type: object
+    RawwatchUploadStatus:
+      additionalProperties: false
+      properties:
+        device_id:
+          type: string
+        enabled:
+          type: boolean
+        last_accepted_at:
+          format: date-time
+          type: string
+        last_capture_at:
+          format: date-time
+          type: string
+        last_error:
+          type: string
+        last_error_at:
+          format: date-time
+          type: string
+        message:
+          type: string
+        outbox:
+          $ref: "#/components/schemas/RawcheckpointOutboxUsage"
+        pending_generations:
+          format: int64
+          type: integer
+        permanent_failures:
+          format: int64
+          type: integer
+        retry_at:
+          format: date-time
+          type: string
+        stalled:
+          type: boolean
+        stalled_hours:
+          format: int64
+          type: integer
+        state:
+          type: string
+      required:
+        - enabled
+        - state
+        - pending_generations
+        - outbox
+        - permanent_failures
+        - stalled
       type: object
     RecallEntriesResponse:
       additionalProperties: false
@@ -13708,6 +13771,79 @@ paths:
                 $ref: "#/components/schemas/ApiErrorResponse"
           description: Gateway Timeout
       summary: Keep the daemon running until stopped
+      tags:
+        - Daemon
+  /api/v1/daemon/raw-sync:
+    get:
+      operationId: get-api-v1-daemon-raw-sync
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RawwatchUploadStatus"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Implemented
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Gateway
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Service Unavailable
+        "504":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Gateway Timeout
+      summary: Read daemon raw-sync upload status
       tags:
         - Daemon
   /api/v1/daemon/restart:

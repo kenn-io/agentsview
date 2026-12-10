@@ -315,15 +315,8 @@ func (c *usageFillCoordinator) fillSessionsDetached(
 		if c.observer.beforeInstall != nil {
 			c.observer.beforeInstall(slices.Clone(stable))
 		}
-		var installed map[string]usageFillResult
-		var lost []string
-		for installAttempt := 1; installAttempt <= usageFillMaxAttempts; installAttempt++ {
-			installed, lost, err = c.installSpool(
-				ctx, spool, stable, deleted, expected, epoch)
-			if err == nil || !isUsageCacheBusy(err) {
-				break
-			}
-		}
+		installed, lost, err := c.installSpool(
+			ctx, spool, stable, deleted, expected, epoch)
 		closeErr := spool.Close()
 		if err != nil {
 			return nil, errors.Join(err, closeErr)
@@ -1034,9 +1027,17 @@ func (c *usageFillCoordinator) installSpool(
 		if start > 0 {
 			batchDeleted = nil
 		}
-		batchInstalled, batchLost, err := c.installSpoolBatch(
-			ctx, spool, stable[start:end], batchDeleted, expected, epoch,
-		)
+		var batchInstalled map[string]usageFillResult
+		var batchLost []string
+		var err error
+		for installAttempt := 1; installAttempt <= usageFillMaxAttempts; installAttempt++ {
+			batchInstalled, batchLost, err = c.installSpoolBatch(
+				ctx, spool, stable[start:end], batchDeleted, expected, epoch,
+			)
+			if err == nil || !isUsageCacheBusy(err) || ctx.Err() != nil {
+				break
+			}
+		}
 		if err != nil {
 			return nil, nil, err
 		}
@@ -1053,7 +1054,7 @@ func (c *usageFillCoordinator) installSpoolBatch(
 	ctx context.Context, spool *usageFactSpool, stable []usageSourceVersion,
 	deleted []string, expected map[string]usageFillInstallExpectation, epoch int64,
 ) (map[string]usageFillResult, []string, error) {
-	conn, err := c.cache.db.Conn(ctx)
+	conn, err := c.cache.writeDB().Conn(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1306,6 +1307,94 @@ func loadUsageSourceVersions(
 	return current, nil
 }
 
+const (
+	// usageInstallPruneFactsSQL removes obsolete fact tails for the installed
+	// sessions. CROSS JOIN pins usage_install_sessions outermost so SQLite does
+	// not scan an analyzed usage_cached_sessions table and probe the unanalyzed
+	// temp table for every cached session.
+	usageInstallPruneFactsSQL = `
+		DELETE FROM usage_facts WHERE cached_session_id IN (
+			SELECT cached.id
+			FROM usage_install_sessions install
+			CROSS JOIN usage_cached_sessions cached
+			  ON cached.session_id = install.session_id
+		) AND EXISTS (
+			SELECT 1
+			FROM usage_cached_sessions cached
+			CROSS JOIN usage_fill_spool.sessions complete
+			  ON complete.session_id = cached.session_id
+			WHERE cached.id = usage_facts.cached_session_id
+			  AND NOT (
+			    usage_facts.fact_index < complete.message_count
+			    OR usage_facts.fact_index - ? >= 0 AND usage_facts.fact_index - ? < complete.activity_count
+			    OR usage_facts.fact_index - ? >= 0 AND usage_facts.fact_index - ? < complete.event_count
+			  )
+		)`
+
+	// usageInstallUpsertFactsSQL upserts spooled facts for the installed
+	// sessions. Driving from usage_install_sessions with CROSS JOIN probes
+	// usage_cached_sessions once per installed session and reads only those
+	// sessions' facts via usage_fill_spool.facts's primary key.
+	// Extraction assigns indexes per fact kind to the complete snapshot, but
+	// spools only changed/new facts. Retain equal facts and their identity
+	// indexes. IS NOT compares nullable fields without treating NULL as a change.
+	usageInstallUpsertFactsSQL = `INSERT INTO usage_facts(
+		cached_session_id, fact_index, source, message_ordinal, timestamp_ms,
+		timestamp_ns, raw_timestamp, uses_session_start, model, input_tokens, output_tokens,
+		reasoning_tokens, provider_id, cache_creation_tokens, cache_creation_1h_tokens,
+		cache_read_tokens, web_search_requests, reported_cost_microdollars,
+		cost_source, cost_status, request_scoped, claude_message_id, claude_request_id,
+		source_uuid, usage_dedup_key, token_eligible, activity_eligible, ranking_output_tokens
+	)
+	SELECT cached.id, facts.fact_index, facts.source, facts.message_ordinal,
+	       facts.timestamp_ms, facts.timestamp_ns,
+	       raw_timestamp, uses_session_start, model, input_tokens, output_tokens,
+	       reasoning_tokens, provider_id, cache_creation_tokens, cache_creation_1h_tokens,
+	       cache_read_tokens, web_search_requests, reported_cost_microdollars,
+	       cost_source, cost_status, request_scoped, claude_message_id, claude_request_id,
+	       source_uuid, usage_dedup_key, token_eligible, activity_eligible, ranking_output_tokens
+	FROM usage_install_sessions install
+	CROSS JOIN usage_cached_sessions cached
+	  ON cached.session_id = install.session_id
+	CROSS JOIN usage_fill_spool.facts facts
+	  ON facts.session_id = install.session_id
+	ORDER BY cached.id, facts.fact_index
+	ON CONFLICT(cached_session_id, fact_index) DO UPDATE SET
+		(source, message_ordinal, timestamp_ms, timestamp_ns, raw_timestamp,
+		 uses_session_start, model, input_tokens, output_tokens, reasoning_tokens,
+		 provider_id, cache_creation_tokens, cache_creation_1h_tokens,
+		 cache_read_tokens, web_search_requests, reported_cost_microdollars,
+		 cost_source, cost_status, request_scoped, claude_message_id, claude_request_id,
+		 source_uuid, usage_dedup_key, token_eligible, activity_eligible, ranking_output_tokens) =
+		(excluded.source, excluded.message_ordinal, excluded.timestamp_ms,
+		 excluded.timestamp_ns, excluded.raw_timestamp, excluded.uses_session_start,
+		 excluded.model, excluded.input_tokens, excluded.output_tokens,
+		 excluded.reasoning_tokens, excluded.provider_id, excluded.cache_creation_tokens,
+		 excluded.cache_creation_1h_tokens, excluded.cache_read_tokens,
+		 excluded.web_search_requests, excluded.reported_cost_microdollars,
+		 excluded.cost_source, excluded.cost_status, excluded.request_scoped, excluded.claude_message_id,
+		 excluded.claude_request_id, excluded.source_uuid, excluded.usage_dedup_key,
+		 excluded.token_eligible, excluded.activity_eligible, excluded.ranking_output_tokens)
+	WHERE (usage_facts.source, usage_facts.message_ordinal, usage_facts.timestamp_ms,
+		 usage_facts.timestamp_ns, usage_facts.raw_timestamp, usage_facts.uses_session_start,
+		 usage_facts.model, usage_facts.input_tokens, usage_facts.output_tokens,
+		 usage_facts.reasoning_tokens, usage_facts.provider_id, usage_facts.cache_creation_tokens,
+		 usage_facts.cache_creation_1h_tokens, usage_facts.cache_read_tokens,
+		 usage_facts.web_search_requests, usage_facts.reported_cost_microdollars,
+		 usage_facts.cost_source, usage_facts.cost_status, usage_facts.request_scoped, usage_facts.claude_message_id,
+		 usage_facts.claude_request_id, usage_facts.source_uuid, usage_facts.usage_dedup_key,
+		 usage_facts.token_eligible, usage_facts.activity_eligible, usage_facts.ranking_output_tokens) IS NOT
+		(excluded.source, excluded.message_ordinal, excluded.timestamp_ms,
+		 excluded.timestamp_ns, excluded.raw_timestamp, excluded.uses_session_start,
+		 excluded.model, excluded.input_tokens, excluded.output_tokens,
+		 excluded.reasoning_tokens, excluded.provider_id, excluded.cache_creation_tokens,
+		 excluded.cache_creation_1h_tokens, excluded.cache_read_tokens,
+		 excluded.web_search_requests, excluded.reported_cost_microdollars,
+		 excluded.cost_source, excluded.cost_status, excluded.request_scoped, excluded.claude_message_id,
+		 excluded.claude_request_id, excluded.source_uuid, excluded.usage_dedup_key,
+		 excluded.token_eligible, excluded.activity_eligible, excluded.ranking_output_tokens)`
+)
+
 func installSpoolSessions(
 	ctx context.Context, cacheConn *sql.Conn, versions []usageSourceVersion,
 ) (map[string]usageFillResult, error) {
@@ -1324,6 +1413,9 @@ func installSpoolSessions(
 	if err != nil {
 		return nil, fmt.Errorf("parsing usage install revision: %w", err)
 	}
+	// Keep usage_install_sessions as a rowid table so session_id primary-key
+	// scans and lookups use a compact covering index instead of traversing
+	// large usage_event_fingerprint payloads stored in a WITHOUT ROWID B-tree.
 	if _, err := cacheConn.ExecContext(ctx, `
 		CREATE TEMP TABLE IF NOT EXISTS usage_install_sessions(
 			session_id TEXT PRIMARY KEY, source_sync_marker TEXT NOT NULL,
@@ -1331,7 +1423,7 @@ func installSpoolSessions(
 			source_usage_generation TEXT NOT NULL, source_message_ordinal INTEGER,
 			usage_event_fingerprint TEXT NOT NULL,
 			install_revision INTEGER NOT NULL
-		) WITHOUT ROWID;
+		);
 		DELETE FROM usage_install_sessions`); err != nil {
 		return nil, err
 	}
@@ -1385,83 +1477,13 @@ func installSpoolSessions(
 			install_revision=excluded.install_revision`); err != nil {
 		return nil, err
 	}
-	if _, err := cacheConn.ExecContext(ctx, `
-		DELETE FROM usage_facts WHERE cached_session_id IN (
-			SELECT cached.id FROM usage_cached_sessions cached
-			JOIN usage_install_sessions install
-			  ON install.session_id = cached.session_id
-		) AND EXISTS (
-			SELECT 1 FROM usage_fill_spool.sessions complete
-			JOIN usage_cached_sessions cached
-			  ON cached.session_id = complete.session_id
-			WHERE cached.id = usage_facts.cached_session_id
-			  AND NOT (
-			    usage_facts.fact_index < complete.message_count
-			    OR usage_facts.fact_index - ? >= 0 AND usage_facts.fact_index - ? < complete.activity_count
-			    OR usage_facts.fact_index - ? >= 0 AND usage_facts.fact_index - ? < complete.event_count
-			  )
-		)`, usageActivityFactBase, usageActivityFactBase, usageEventFactBase, usageEventFactBase); err != nil {
+	if _, err := cacheConn.ExecContext(
+		ctx, usageInstallPruneFactsSQL,
+		usageActivityFactBase, usageActivityFactBase, usageEventFactBase, usageEventFactBase,
+	); err != nil {
 		return nil, err
 	}
-	// Extraction assigns indexes per fact kind to the complete snapshot, but spools
-	// only changed/new facts. Retain equal facts and their identity indexes.
-	// IS NOT compares nullable fields without treating NULL as a change.
-	if _, err := cacheConn.ExecContext(ctx, `INSERT INTO usage_facts(
-		cached_session_id, fact_index, source, message_ordinal, timestamp_ms,
-		timestamp_ns, raw_timestamp, uses_session_start, model, input_tokens, output_tokens,
-		reasoning_tokens, provider_id, cache_creation_tokens, cache_creation_1h_tokens,
-		cache_read_tokens, web_search_requests, reported_cost_microdollars,
-		cost_source, cost_status, request_scoped, claude_message_id, claude_request_id,
-		source_uuid, usage_dedup_key, token_eligible, activity_eligible, ranking_output_tokens
-	)
-	SELECT cached.id, facts.fact_index, facts.source, facts.message_ordinal,
-	       facts.timestamp_ms, facts.timestamp_ns,
-	       raw_timestamp, uses_session_start, model, input_tokens, output_tokens,
-	       reasoning_tokens, provider_id, cache_creation_tokens, cache_creation_1h_tokens,
-	       cache_read_tokens, web_search_requests, reported_cost_microdollars,
-	       cost_source, cost_status, request_scoped, claude_message_id, claude_request_id,
-	       source_uuid, usage_dedup_key, token_eligible, activity_eligible, ranking_output_tokens
-	FROM usage_fill_spool.facts facts
-	JOIN usage_install_sessions install
-	  ON install.session_id = facts.session_id
-	JOIN usage_cached_sessions cached
-	  ON cached.session_id = install.session_id
-	ORDER BY cached.id, facts.fact_index
-	ON CONFLICT(cached_session_id, fact_index) DO UPDATE SET
-		(source, message_ordinal, timestamp_ms, timestamp_ns, raw_timestamp,
-		 uses_session_start, model, input_tokens, output_tokens, reasoning_tokens,
-		 provider_id, cache_creation_tokens, cache_creation_1h_tokens,
-		 cache_read_tokens, web_search_requests, reported_cost_microdollars,
-		 cost_source, cost_status, request_scoped, claude_message_id, claude_request_id,
-		 source_uuid, usage_dedup_key, token_eligible, activity_eligible, ranking_output_tokens) =
-		(excluded.source, excluded.message_ordinal, excluded.timestamp_ms,
-		 excluded.timestamp_ns, excluded.raw_timestamp, excluded.uses_session_start,
-		 excluded.model, excluded.input_tokens, excluded.output_tokens,
-		 excluded.reasoning_tokens, excluded.provider_id, excluded.cache_creation_tokens,
-		 excluded.cache_creation_1h_tokens, excluded.cache_read_tokens,
-		 excluded.web_search_requests, excluded.reported_cost_microdollars,
-		 excluded.cost_source, excluded.cost_status, excluded.request_scoped, excluded.claude_message_id,
-		 excluded.claude_request_id, excluded.source_uuid, excluded.usage_dedup_key,
-		 excluded.token_eligible, excluded.activity_eligible, excluded.ranking_output_tokens)
-	WHERE (usage_facts.source, usage_facts.message_ordinal, usage_facts.timestamp_ms,
-		 usage_facts.timestamp_ns, usage_facts.raw_timestamp, usage_facts.uses_session_start,
-		 usage_facts.model, usage_facts.input_tokens, usage_facts.output_tokens,
-		 usage_facts.reasoning_tokens, usage_facts.provider_id, usage_facts.cache_creation_tokens,
-		 usage_facts.cache_creation_1h_tokens, usage_facts.cache_read_tokens,
-		 usage_facts.web_search_requests, usage_facts.reported_cost_microdollars,
-		 usage_facts.cost_source, usage_facts.cost_status, usage_facts.request_scoped, usage_facts.claude_message_id,
-		 usage_facts.claude_request_id, usage_facts.source_uuid, usage_facts.usage_dedup_key,
-		 usage_facts.token_eligible, usage_facts.activity_eligible, usage_facts.ranking_output_tokens) IS NOT
-		(excluded.source, excluded.message_ordinal, excluded.timestamp_ms,
-		 excluded.timestamp_ns, excluded.raw_timestamp, excluded.uses_session_start,
-		 excluded.model, excluded.input_tokens, excluded.output_tokens,
-		 excluded.reasoning_tokens, excluded.provider_id, excluded.cache_creation_tokens,
-		 excluded.cache_creation_1h_tokens, excluded.cache_read_tokens,
-		 excluded.web_search_requests, excluded.reported_cost_microdollars,
-		 excluded.cost_source, excluded.cost_status, excluded.request_scoped, excluded.claude_message_id,
-		 excluded.claude_request_id, excluded.source_uuid, excluded.usage_dedup_key,
-		 excluded.token_eligible, excluded.activity_eligible, excluded.ranking_output_tokens)`,
-	); err != nil {
+	if _, err := cacheConn.ExecContext(ctx, usageInstallUpsertFactsSQL); err != nil {
 		return nil, err
 	}
 	if _, err := cacheConn.ExecContext(ctx, `
@@ -1656,7 +1678,7 @@ func (c *usageFillCoordinator) readCursorBatch(
 func (c *usageFillCoordinator) installCursorBatch(
 	ctx context.Context, installs []usageCursorInstall, committedThrough int64,
 ) error {
-	tx, err := c.cache.db.BeginTx(ctx, nil)
+	tx, err := c.cache.writeDB().BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
@@ -1967,7 +1989,7 @@ func (c *usageFillCoordinator) processNotificationBatch(
 }
 
 func (c *usageFillCoordinator) deleteNotificationSessions(ids []string, revision, epoch int64) error {
-	conn, err := c.cache.db.Conn(c.ctx)
+	conn, err := c.cache.writeDB().Conn(c.ctx)
 	if err != nil {
 		return err
 	}

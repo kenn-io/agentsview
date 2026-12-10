@@ -452,6 +452,28 @@ func TestRestoresImages(t *testing.T) {
 	assert.False(t, CompletesText("look", "changed"))
 }
 
+func TestCompletesStoredText(t *testing.T) {
+	for _, tt := range []struct {
+		name, stored string
+		incoming     Message
+		want         bool
+	}{
+		{"stored is the earlier parse", "raw <Entity value=\"x\"/>", Message{Content: "raw x", PriorContent: "raw <Entity value=\"x\"/>"}, true},
+		{"earlier parse extends stored", `Use <Entity value="x"/>`, Message{Content: "Use x today.", PriorContent: `Use <Entity value="x"/> today.`}, true},
+		{"earlier parse changed the stored prefix", `Use <Entity value="y"/>`, Message{Content: "Use x today.", PriorContent: `Use <Entity value="x"/> today.`}, false},
+		{"empty stored with earlier parse", "", Message{Content: "Use x today.", PriorContent: `Use <Entity value="x"/> today.`}, false},
+		{"earlier parse extends stored but current parse is unchanged", "Use x", Message{Content: "Use x", PriorContent: "Use x<Divider/>"}, false},
+		{"no prior text", "raw", Message{Content: "clean"}, false},
+		{"incoming extends stored text", "start", Message{Content: "start and finish"}, true},
+		{"stored differs from the earlier parse", "other", Message{Content: "clean", PriorContent: "raw"}, false},
+		{"already the current parse", "clean", Message{Content: "clean", PriorContent: "clean"}, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, CompletesStoredText(tt.stored, tt.incoming))
+		})
+	}
+}
+
 // A parser that starts keeping native IDs rewrites every stored row with
 // only a new source UUID. The rows must stay in place, so pins and notes
 // survive, including on system rows that the legacy pin match skips.

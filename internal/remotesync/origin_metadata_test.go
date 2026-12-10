@@ -226,10 +226,14 @@ func TestRemoteSyncOriginMetadataHTTPWorktreeCatchUpAndUpdates(t *testing.T) {
 	require.Zero(t, sourceStats2.Failed)
 
 	// Idle sync (no transcript changes) catches up sess-2 from the delta!
-	runSync()
+	catchUp := runSync()
+	assert.True(t, catchUp.ChangedArchive(),
+		"a project-detail change alone must count as an archive change so replicas are pushed")
 	s2After, err := collectorDB.GetSession(ctx, "devbox~sess-2")
 	require.NoError(t, err)
 	assert.Equal(t, "widgets", s2After.Project)
+	quiet := runSync()
+	assert.False(t, quiet.ChangedArchive(), "an unchanged pull must stay quiet")
 
 	colSnaps2, err := collectorDB.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"devbox~sess-2"})
 	require.NoError(t, err)

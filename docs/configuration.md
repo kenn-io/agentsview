@@ -533,6 +533,118 @@ every connection. The PostgreSQL driver ignores a missing passfile, so a missing
 mount shows up as a PostgreSQL authentication error rather than an error naming
 the file.
 
+### SSH hosts from a container
+
+The image includes an SSH client, so a containerized AgentsView can collect
+sessions from [SSH remote hosts](/docs/remote-access/#ssh-remote-sync). The
+container runs as root and reads its SSH settings from `/root/.ssh`. Give it a
+dedicated key, not your personal `~/.ssh` directory or an SSH agent socket.
+
+1. Create a directory, for example `container-ssh/`, holding only:
+
+   - `id_ed25519`: a key without a passphrase, authorized on the remote
+     account.
+   - `known_hosts`: the remote's host key.
+   - `config`: an entry for each host, such as:
+
+   ```sshconfig
+   Host devbox
+       HostName devbox.example.com
+       User collector
+       IdentityFile /root/.ssh/id_ed25519
+       IdentitiesOnly yes
+       StrictHostKeyChecking yes
+   ```
+
+1. Make the files owned by root inside the container. OpenSSH refuses a
+   `config` owned by anyone else with `Bad owner or permissions`, even on a
+   read-only mount. With rootful Docker on Linux:
+
+   ```bash
+   sudo chown -R 0:0 container-ssh
+   sudo chmod 0700 container-ssh
+   sudo chmod 0600 container-ssh/id_ed25519 container-ssh/config
+   sudo chmod 0644 container-ssh/known_hosts
+   ```
+
+   With rootless Docker or user namespace remapping, container root maps to a
+   different host user. Use that user's UID and GID in place of `0:0`.
+
+1. Add the host to the container's `config.toml`:
+
+   ```toml
+   [[remote_hosts]]
+   host = "devbox"
+   transport = "ssh"
+   ```
+
+1. Check the connection. It must exit 0 and print nothing:
+
+   ```bash
+   docker run --rm --entrypoint ssh \
+     --mount type=bind,src="$PWD/container-ssh",dst=/root/.ssh,readonly \
+     ghcr.io/kenn-io/agentsview:latest -o BatchMode=yes devbox true
+   ```
+
+1. Sync the host once, mounting the data directory that holds `config.toml`:
+
+   ```bash
+   docker run --rm \
+     --mount type=bind,src="$PWD/container-ssh",dst=/root/.ssh,readonly \
+     --mount type=bind,src="$PWD/agentsview-data",dst=/data \
+     ghcr.io/kenn-io/agentsview:latest source sync --host devbox
+   ```
+
+Add the same `/root/.ssh` mount to your long-running container and set
+`interval` on the entry to sync on a schedule.
+
+The container's key can run any command as the remote account. In
+`authorized_keys`, the options `from=`, `no-port-forwarding`,
+`no-agent-forwarding`, `no-X11-forwarding`, and `no-pty` narrow what the key can
+do, but they do not sandbox it. A forced `command=` breaks sync, because sync
+runs several different commands. Before relying on `from=`, check which source
+address the remote's `sshd` logs for the container.
+
+## Default remote reads
+
+A workstation can use a server as its default for session reads, recall,
+insight list and get, MCP, hosted-reader memory hooks, health, projects,
+usage daily, activity, and stats:
+
+```toml
+[remote]
+url = "https://hub.example.com"
+token_file = "~/.agentsview/hub-token"
+```
+
+The token file must meet the ownership and permissions checks used for secret
+files. A relative TOML path is relative to the configuration directory. Nonempty
+`AGENTSVIEW_REMOTE_URL` and `AGENTSVIEW_REMOTE_TOKEN_FILE` override those fields
+independently; a value of only spaces counts as unset. A relative environment
+path is relative to the working directory. If no token file is selected,
+`AGENTSVIEW_SERVER_TOKEN` supplies the token. HTTPS is required except for
+loopback or when `allow_insecure_http = true`. URLs cannot include credentials,
+a query, or a fragment. An unknown key under `[remote]`, such as a misspelled
+`token_file`, is an error rather than an unauthenticated read.
+
+Explicit `--server` and `--pg` selections and memory target environment values
+win over the default. For `memory session-start --mode hosted-reader`, target
+flags come first, then `AGENTSVIEW_MEMORY_SERVER` or `AGENTSVIEW_MEMORY_PG` with
+`AGENTSVIEW_MEMORY_TARGET`, then the default remote. Pass `--local` to session,
+recall, insight, MCP, or report commands to use the workstation archive;
+`--local` with `--server` or `--pg` is a usage error, and it opens no remote
+credential. While a default remote is configured, `--server-token-file` without
+`--server` is a usage error rather than a local read. `recall query` and
+`recall brief` ask the default remote not to record the query.
+
+`session usage` and `session diagnose` read the default remote's recorded usage
+without starting a sync, and warn that results may lag. `usage statusline`
+stays local so prompt renders do not block on remote requests. Writes,
+`session watch`, `session retries`, `sync`, `session export` and `label`,
+`recall import` and `extract`, `why`, friction commands, and insight generation
+keep their existing target selection. `export` and `token-use` read the local
+archive and print a notice to stderr when a remote is configured.
+
 ## Remote Hosts
 
 Add `[[remote_hosts]]` entries when you want a bare `agentsview source sync` to
@@ -560,13 +672,20 @@ destination = "user@devbox.example.com" # optional; defaults to host
 interval = "15m" # optional; zero or omitted means manual sync only
 ```
 
+An archive-owning PostgreSQL push watcher collects positive-interval hosts at
+startup and on their intervals. Each scheduled remote pull (in both the daemon
+and the push watcher) is bounded by a 1-hour timeout once it starts, excluding
+time spent waiting for other remote pulls.
+
 `destination` is the argument passed to `ssh`: a `~/.ssh/config` alias or
 `user@hostname`. When omitted, AgentsView uses `host`. Configure the port, user,
 identity, and `ProxyJump` in `~/.ssh/config`. For setup, the files placed on the
 remote, and limits, see
 [Remote Access — SSH Remote Sync](/docs/remote-access/#ssh-remote-sync).
 
-AgentsView rejects the configuration if any of these apply:
+An explicit sync or daemon rejects the configuration if any of these apply.
+The PostgreSQL watcher checks transports only for scheduled hosts, while still
+checking every host's identity, uniqueness, and intervals:
 
 - `transport` is anything other than `http` or `ssh`.
 - An HTTP entry (including one with `transport` omitted) has no `url` or no
@@ -2595,6 +2714,38 @@ their startup output prints phase and completion lines. While the daemon holds
 the start lock, `agentsview daemon status` shows the starting PID, elapsed time,
 current phase, progress detail, and log path.
 
+### Sync diagnostics
+
+On `main` (not yet released), `debug.log` includes `sync operation:` records
+for watcher batches, provider reconciliation, full syncs, rebuilds, startup
+fallbacks, sync-and-push coordination, and context-aware exclusive work. Only
+slow operations are logged: an operation writes a heartbeat every 30 seconds
+while it remains active, and one `finished` record with its totals if it took
+30 seconds or longer. Quicker operations, such as routine watcher batches,
+write nothing. These records use the existing logger and require no tracing
+service or extra configuration.
+
+Use `pid` and `operation` together to correlate records. Operation IDs are local
+to one process and restart from the beginning when that process restarts.
+
+| Field | Meaning |
+| --- | --- |
+| `kind`, `agent`, `roots`, `paths` | Operation type, requested provider and counts of explicitly requested roots and paths. `agent=all` means the request does not select one provider. |
+| `lost_events`, `full` | Whether the request reports lost events or explicitly requests full coverage. |
+| `phase` | The current stage, such as waiting, discovery, processing, persistence or finalization. |
+| `elapsed`, `lock_wait`, `running` | Total elapsed time, time spent waiting for the engine lock, and time holding it. A grouped pass that yields between groups counts each wait to reacquire as lock_wait; running accumulates only the time the lock was held, and includes any post-sync work within the same lock interval. |
+| `active_operation`, `active_kind`, `active_running` | The engine-lock owner observed while this operation waits: its operation ID, kind and time since it acquired the lock. Maintenance without its own records reports its Go function name as the kind, except acquisitions through a context-aware helper goroutine, which report `engine_lock` because that goroutine cannot name its caller. A pass running queued watcher work in place still reports as the pass. `active_operation=0 active_kind=none` means no owner was observed at that instant; the lock can be free or passing between owners. |
+| `pass`, `pages`, `sources_done`, `sources_total` | Cumulative reconciliation counts within the operation. Source progress does not reset at each processing page. Collected sources are not necessarily committed sessions. |
+| `total_known` | Whether the latest reconciliation pass obtained a source count from its discovery spool. During discovery, or if that diagnostic query fails, the total is unknown. Grouped operations add each pass's total as discovery completes. |
+| `updated`, `unchanged`, `errors`, `deferred` | Session outcomes from completed work. Reconciliation outcomes update after each page and include final pass errors when the pass returns. |
+| `canceled`, `error` | Whether the context ended or the operation returned an error. `state=finished` alone does not mean the operation succeeded. |
+
+The diagnostics do not log source paths, session IDs, prompts or transcript
+contents. They do not change recovery, retry or cancellation decisions. Some
+maintenance and legacy entry points write no records of their own, but still
+appear as the lock owner to waiting operations. Detailed source counters cover reconciliation; other
+operation types can report `total_known=false` throughout.
+
 ### Friction Log
 
 The Friction Log records moments where a session went wrong: corrections, failed
@@ -3043,8 +3194,21 @@ and search modes.
 
 ## Hosted raw capture mode
 
-After verifying raw uploads and hosted server reads, set `hosted = true` in
-`[raw_sync]` to stop local derivation. The `AGENTSVIEW_RAW_SYNC_HOSTED`
-environment variable overrides the setting. See
-[Hosted raw sync](hosted-raw-sync.md) for the read-only behavior, blocked
-commands, and recovery steps.
+Set `[raw_sync]` in `config.toml` to let the writable daemon upload raw session
+sources to a hosted server without a separate background job, and optionally
+disable local derivation with `hosted = true`:
+
+```toml
+[raw_sync]
+upload = true
+hosted = true
+server = "https://agents.example.com"
+device_id = "device-id"
+credential_file = "~/.agentsview/raw-sync.credential"
+```
+
+`credential_file` must be an owner-only (`0600`) file; `AGENTSVIEW_RAW_SYNC_CREDENTIAL`
+overrides it when set. `AGENTSVIEW_RAW_SYNC_HOSTED` overrides `hosted`. Set
+`allow_insecure_http = true` only for a loopback test server. See
+[Hosted raw sync](hosted-raw-sync.md) for daemon health reporting, read-only
+behavior, blocked commands, and recovery steps.

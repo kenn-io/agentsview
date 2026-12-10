@@ -482,13 +482,19 @@ func (e *Engine) SyncWatchBatchThenRun(
 		return SyncStats{}, err
 	}
 	ctx, drain := e.bindLiveDrain(ctx)
+	op := e.beginSyncOperation(ctx, syncOperationScope{
+		kind: "watcher", roots: len(batch.ReconcileRoots), paths: len(batch.Paths),
+		lostEvents: batch.LostEvents, full: batch.FullSync,
+	})
 	if watchBatchAllowsLiveHandoff(batch) && work == nil {
 		e.syncMu.LockLive()
 	} else {
 		e.syncMu.Lock()
 	}
+	op.acquiredLock()
 	changed := false
 	defer func() {
+		op.finish(ctx, err)
 		e.syncMu.Unlock()
 		if changed {
 			e.emit("sessions")
@@ -514,6 +520,9 @@ func (e *Engine) applyWatchBatchLocked(
 	ctx = context.WithValue(ctx, recoveryCachePreparationKey{}, preparation)
 	var titleRetry WatchBatch
 	ctx = context.WithValue(ctx, nativeTitleRetryContextKey{}, &titleRetry)
+	// Nil when a pass drains this batch in place during a live handoff, so the
+	// batch never reports into the suspended pass's diagnostics.
+	op := e.operationDiagnostics.active.Load()
 	defer func() {
 		if len(titleRetry.Paths) > 0 {
 			err = composeWatchBatchErrors(err, &watchBatchApplyError{cause: errors.New("native title reconciliation failed"), retry: titleRetry})
@@ -521,6 +530,7 @@ func (e *Engine) applyWatchBatchLocked(
 		err = watchBatchErrorWithReasons(err, batch.Reasons)
 		e.clearCurrentProgress()
 	}()
+	op.setPhase("planning")
 	e.reportProgress(nil, Progress{
 		Phase:  PhaseDiscovering,
 		Detail: "Planning watcher batch",
@@ -536,7 +546,9 @@ func (e *Engine) applyWatchBatchLocked(
 	var pathPhaseErr error
 
 	if len(plan.paths) > 0 {
+		op.setPhase("changed_paths")
 		pathStats, tombstoned, pathErr := e.syncChangedPathsLocked(ctx, plan.paths)
+		op.recordStats(pathStats)
 		mergeSyncStats(&stats, pathStats)
 		changed = changed || pathStats.hasSessionChanges() || tombstoned > 0
 		if pathErr != nil {
@@ -591,10 +603,12 @@ func (e *Engine) applyWatchBatchLocked(
 	}
 	e.clearCurrentProgress()
 	if work != nil {
+		op.setPhase("signal_flush")
 		// work typically reads or pushes SQLite rows, so settle deferred
 		// signal recomputes first. Without work, a flush would only undo
 		// the debounce: a live watcher batch arrives every few seconds.
 		e.signalSched.flushAllInline(ctx)
+		op.setPhase("post_sync")
 		if err := work(); err != nil {
 			return stats, changed, err
 		}

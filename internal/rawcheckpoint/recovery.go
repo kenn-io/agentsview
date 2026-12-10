@@ -302,8 +302,9 @@ func resetInvalidSourcesConn(
 			latest = headCaptureID
 		}
 		if _, err := conn.ExecContext(ctx, `UPDATE raw_sources SET latest_capture_id = ?,
+			last_captured_at = CASE WHEN ? = '' THEN '' ELSE last_captured_at END,
 			updated_at = ? WHERE provider = ? AND configured_root_id = ? AND source_key = ?`,
-			latest, store.now().UTC().Format(time.RFC3339Nano),
+			latest, latest, store.now().UTC().Format(time.RFC3339Nano),
 			string(source.Provider), source.ConfiguredRootID, source.SourceKey); err != nil {
 			return fmt.Errorf("rawcheckpoint: recover: reset capture base: %w", err)
 		}

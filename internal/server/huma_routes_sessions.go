@@ -24,6 +24,7 @@ import (
 	"go.kenn.io/agentsview/internal/secrets"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/sessionwatch"
+	"go.kenn.io/agentsview/internal/shellquote"
 	"go.kenn.io/agentsview/internal/signals"
 	"go.kenn.io/agentsview/internal/stringutil"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
@@ -1896,8 +1897,14 @@ func (s *Server) humaResumeSession(
 				session.Agent, "auto", runtime.GOOS, launchDir,
 			)
 		}
+		termCmd := launchCmd
+		if windowsDefaultTerminal(runtime.GOOS, termCfg) {
+			termCmd = claudeMessagePointWindowsScript(
+				promptPath, req.SkipPermissions, launchDir,
+			)
+		}
 		termBin, termArgs, termName, termErr := detectTerminal(
-			launchCmd, detectCwd, termCfg,
+			termCmd, detectCwd, termCfg,
 		)
 		if termErr != nil {
 			log.Printf("resume: terminal detection failed: %v", termErr)
@@ -1973,24 +1980,28 @@ func (s *Server) humaResumeSession(
 			resumeTarget = strings.TrimPrefix(resumeTarget, host+":")
 		}
 	}
-	cmd := resumeCommand(session.Agent, tmpl, resumeTarget, model)
-	if session.Agent == "claude" {
-		if req.SkipPermissions {
-			cmd += " --dangerously-skip-permissions"
-		}
-		if req.ForkSession {
-			cmd += " --fork-session"
-		}
-	}
 	var launchDir, workspaceDir string
 	if host != "" {
 		launchDir = session.Cwd
 	} else {
 		launchDir, workspaceDir = resolveResumePaths(session)
 	}
-	if session.Agent == "cursor" && workspaceDir != "" {
-		cmd += " --workspace " + shellQuote(workspaceDir)
+	buildCmd := func(quote func(string) string) string {
+		c := resumeCommandQuoted(session.Agent, tmpl, resumeTarget, model, quote)
+		if session.Agent == "claude" {
+			if req.SkipPermissions {
+				c += " --dangerously-skip-permissions"
+			}
+			if req.ForkSession {
+				c += " --fork-session"
+			}
+		}
+		if session.Agent == "cursor" && workspaceDir != "" {
+			c += " --workspace " + quote(workspaceDir)
+		}
+		return c
 	}
+	cmd := buildCmd(shellQuote)
 	responseCmd := cmd
 	switch session.Agent {
 	case "antigravity-cli":
@@ -2032,7 +2043,11 @@ func (s *Server) humaResumeSession(
 			session.Agent, "auto", runtime.GOOS, launchDir,
 		)
 	}
-	termBin, termArgs, termName, termErr := detectTerminal(cmd, detectCwd, termCfg)
+	termCmd := cmd
+	if windowsDefaultTerminal(runtime.GOOS, termCfg) {
+		termCmd = buildCmd(shellquote.PowerShell)
+	}
+	termBin, termArgs, termName, termErr := detectTerminal(termCmd, detectCwd, termCfg)
 	if termErr != nil {
 		log.Printf("resume: terminal detection failed: %v", termErr)
 		return &jsonOutput[resumeResponse]{

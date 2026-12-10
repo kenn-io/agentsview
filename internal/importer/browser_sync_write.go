@@ -79,14 +79,13 @@ func replaceSyncedConversation(ctx context.Context, store db.Store, result parse
 // after the archived rows load.
 func syncKeepingHistory(ctx context.Context, store db.Store, result parser.ParseResult, adjust func(msgs, archived []db.Message)) (importStatus, error) {
 	id := result.Session.ID
-	msgs := identityMessages(id, result.Messages)
 	existing, err := store.GetSessionFull(ctx, id)
 	if err != nil {
 		return importNew, err
 	}
 	if existing == nil {
 		_, err := store.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{
-			Session: importedSession(result.Session), Messages: msgs,
+			Session: importedSession(result.Session), Messages: identityMessages(id, result.Messages),
 			SkipSignalUpdates: true,
 		}})
 		if errors.Is(err, db.ErrSessionExcluded) {
@@ -98,6 +97,8 @@ func syncKeepingHistory(ctx context.Context, store db.Store, result parser.Parse
 	if err != nil {
 		return importUpdated, err
 	}
+	result = alignChatGPTLegacyReplies(store, result, archived)
+	msgs := identityMessages(id, result.Messages)
 	if adjust != nil {
 		adjust(msgs, archived)
 	}

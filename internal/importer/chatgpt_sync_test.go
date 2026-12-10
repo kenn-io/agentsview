@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -591,6 +592,7 @@ func chatGPTSyncCapturedDetail(t *testing.T, id string, updated float64) string 
 }
 
 func TestSyncChatGPTEquivalentTimestampsSkipSecondDetail(t *testing.T) {
+	recent := time.Now().UTC().Truncate(time.Millisecond).Add(-2 * time.Minute)
 	for _, tc := range []struct {
 		name, listTime           string
 		detailTime               float64
@@ -599,7 +601,7 @@ func TestSyncChatGPTEquivalentTimestampsSkipSecondDetail(t *testing.T) {
 	}{
 		{"fractional", `"2025-01-02T03:04:05.678901+00:00"`, 1735787045.678901, 1, 1, chatGPTSyncID, ""},
 		{"millisecond boundary", `"2025-01-02T03:04:05.679+00:00"`, 1735787045.679, 1, 1, chatGPTSyncID, ""},
-		{"detail changed", `"2025-01-02T03:04:05.679+00:00"`, 1735787105.679, 2, 1, chatGPTSyncID, ""},
+		{"recent detail changed", strconv.Quote(recent.Format(time.RFC3339Nano)), float64(recent.Add(time.Minute).UnixMilli()) / 1000, 2, 1, chatGPTSyncID, ""},
 		{
 			name: "captured endpoint skew", listTime: `"2026-08-18T01:25:43.336713Z"`,
 			detailTime: 1787016344.016941, wantDetails: 1, wantSkipped: 1,
@@ -1370,4 +1372,72 @@ func TestSyncChatGPTUsageArchiveShorterCompatiblePrefixKeepsTrashedCopy(t *testi
 	require.Len(t, copies, 1)
 	assert.True(t, d.IsSessionTrashed(t.Context(), copies[0].ID))
 	assert.Equal(t, 5, copies[0].MessageCount)
+}
+
+func TestSyncChatGPTDetailVersionAge(t *testing.T) {
+	now := time.Date(2026, 1, 10, 0, 0, 0, 0, time.UTC)
+	old := now.Add(-chatGPTQuietAge)
+	recent := now.Add(-time.Minute)
+	for _, tc := range []struct {
+		name   string
+		listed time.Time
+		detail time.Time
+		want   bool
+	}{
+		{"recent within skew", recent, recent.Add(-5 * time.Second), true},
+		{"recent detail ahead", recent, recent.Add(6 * time.Second), false},
+		{"quiet detail ahead", old.Add(-time.Minute), old, true},
+		{"quiet detail still too recent", old.Add(-time.Minute), old.Add(time.Second), false},
+		{"quiet detail behind list", old, old.Add(-time.Minute), false},
+		{"missing detail time", old, time.Time{}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, canCacheChatGPTDetail(tc.listed, tc.detail, now))
+		})
+	}
+}
+
+func TestSyncChatGPTCachesQuietDetailAheadOfList(t *testing.T) {
+	d := testDB(t)
+	quiet := time.Now().Add(-48 * time.Hour).Unix()
+	details := 0
+	id := "chatgpt:" + chatGPTSyncID
+
+	run := func(listTime, detailTime int64, followup bool) ImportStats {
+		t.Helper()
+		body := chatGPTSyncDetail(float64(detailTime), followup, "Question")
+		stats, err := syncChatGPT(t.Context(), d, chatGPTSyncFetch(t, strconv.FormatInt(listTime, 10), body, &details), BrowserSyncOptions{}, nil)
+		require.NoError(t, err)
+		require.Zero(t, stats.Errors)
+		return stats
+	}
+
+	assert.Equal(t, 1, run(quiet, quiet+90, false).Imported)
+	_, fresh, err := d.GetProviderStatHash(t.Context(), parser.AgentChatGPT, id)
+	require.NoError(t, err)
+	require.True(t, fresh, "a successful quiet import records the list's observed version")
+	assert.Equal(t, 1, run(quiet, quiet+90, false).Skipped)
+	assert.Equal(t, 1, details, "an unchanged list version must not fetch the quiet detail again")
+
+	assert.Equal(t, 1, run(quiet+180, quiet+240, true).Updated)
+	assert.Equal(t, 2, details, "a changed list version must fetch the detail")
+	assert.Equal(t, 1, run(quiet+180, quiet+240, true).Skipped)
+	assert.Equal(t, 2, details)
+}
+
+func TestSyncChatGPTRetriesRecentDetailAheadOfList(t *testing.T) {
+	d := testDB(t)
+	recent := time.Now().Add(-2 * time.Minute).Unix()
+	details := 0
+	for range 2 {
+		body := chatGPTSyncDetail(float64(recent+90), false, "Question")
+		fetch := chatGPTSyncFetch(t, strconv.FormatInt(recent, 10), body, &details)
+		stats, err := syncChatGPT(t.Context(), d, fetch, BrowserSyncOptions{}, nil)
+		require.NoError(t, err)
+		require.Zero(t, stats.Errors)
+	}
+	assert.Equal(t, 2, details)
+	_, fresh, err := d.GetProviderStatHash(t.Context(), parser.AgentChatGPT, "chatgpt:"+chatGPTSyncID)
+	require.NoError(t, err)
+	assert.False(t, fresh)
 }

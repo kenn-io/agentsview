@@ -111,6 +111,9 @@ func TestMain(m *testing.M) {
 		main()
 		return
 	}
+	// Serve fixed pricing catalogs for in-process tests so push and usage
+	// paths never stall on external HTTPS fetches.
+	catalog.Transport = pricingCatalogTransport{}
 	os.Exit(runWithTestRuntimeRoot(m))
 }
 

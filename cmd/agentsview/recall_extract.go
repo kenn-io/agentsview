@@ -94,7 +94,7 @@ func resolveExtractDistillation(
 	if err != nil {
 		return dist, fmt.Errorf("parsing failure_backoff: %w", err)
 	}
-	backstop, err := time.ParseDuration(cfg.BackstopInterval)
+	backstop, err := config.ParseBackstopInterval(cfg.BackstopInterval)
 	if err != nil {
 		return dist, fmt.Errorf("parsing backstop_interval: %w", err)
 	}
@@ -608,7 +608,7 @@ func runRecallExtractPreview(
 	if strings.TrimSpace(sessionID) == "" {
 		return errors.New("recall extract preview requires --session")
 	}
-	svc, cleanup, err := resolveRecallEntryService(cmd)
+	svc, cleanup, err := resolveExplicitRecallEntryService(cmd)
 	if err != nil {
 		return err
 	}

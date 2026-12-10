@@ -778,9 +778,20 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (215: keep the cost OpenCode v2 assistant rows record and the usage of
 // completed v2 compactions. Re-parse OpenCode-family sources in place; source
 // and session identities are unchanged.)
+// (216: decode URI escapes in VS Code workspace folder names so a folder
+// like "My Project" no longer shows as "My%20Project". Re-parse VS Code
+// Copilot, Positron, Windsurf, and Trae sources in place; source and session
+// identities are unchanged.)
+// (217: populate thinking_text on OpenCode v1 and v2 reasoning parts while
+// keeping inline [Thinking] markers unchanged. Re-parse OpenCode-family
+// sources in place; source and session identities are unchanged.)
+// (218: resolve stored parent paths through StoredPathResolver in Pi-family
+// parsers so legacy remote imports link cross-directory parents by header ID.
+// Re-parse Pi, OMP, OMO, StepCode, and Prime Agent sources in place; source
+// and session identities are unchanged.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 215
+	dataVersion                         = 218
 )
 
 const archiveOnlyVersionBase = 1 << 20

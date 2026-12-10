@@ -1270,32 +1270,21 @@ func TestPollUnwatchedScopesOnceUsesScopedAuthoritativeReconciliation(t *testing
 	assert.Equal(t, roots, fake.callRoots[1])
 }
 
-func TestStartFileWatcherUsesSyncInterval(t *testing.T) {
-	projects := filepath.Join(t.TempDir(), "projects")
-	project := filepath.Join(projects, "project-a")
-	require.NoError(t, os.MkdirAll(project, 0o700))
-	cfg := config.Config{
-		SyncInterval: time.Second,
-		AgentDirs:    map[parser.AgentType][]string{parser.AgentClaude: {projects}},
+func TestStartFileWatcherForwardsMinInterval(t *testing.T) {
+	original := newFileWatcher
+	t.Cleanup(func() { newFileWatcher = original })
+	var got time.Duration
+	newFileWatcher = func(
+		_, minInterval time.Duration,
+		_ agentsync.WatchCallback, _ []string, _ agentsync.WatcherOptions,
+	) (*agentsync.Watcher, error) {
+		got = minInterval
+		return nil, errors.New("watcher not needed")
 	}
-	calls := make(chan time.Time, 8)
-	watcher := startFileWatcher(cfg, cfg.SyncInterval, nil,
-		func(context.Context, agentsync.WatchBatch) error {
-			calls <- time.Now()
-			return nil
-		}, agentsync.WatcherOptions{})
-	t.Cleanup(watcher.stop)
-	require.Empty(t, watcher.unwatchedDirs)
-	watcher.openDispatch()
-	path := filepath.Join(project, "active.jsonl")
-	require.NoError(t, os.WriteFile(path, []byte("first\n"), 0o600))
-	first := receiveArchiveTest(t, calls)
-	require.NoError(t, os.WriteFile(path, []byte("second\n"), 0o600))
-	gap := receiveArchiveTest(t, calls).Sub(first)
-	// Callback timestamps follow dispatch; allow scheduling delay before the first timestamp.
-	const dispatchJitter = 250 * time.Millisecond
-	assert.GreaterOrEqual(t, gap, cfg.SyncInterval-dispatchJitter)
-	assert.Less(t, gap, 4*time.Second)
+
+	startFileWatcher(config.Config{}, time.Hour, nil, nil, agentsync.WatcherOptions{})
+
+	assert.Equal(t, time.Hour, got)
 }
 
 func TestCollectWatchRootsPreservesDirsSharingWatchRoot(t *testing.T) {
@@ -1403,7 +1392,7 @@ func (f *fakeEmitter) Emit(_ string) { f.count.Add(1) }
 func TestStartRemoteHostSync_EmitsAfterSuccess(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		em := &fakeEmitter{}
-		syncFn := func() (int, error) { return 3, nil }
+		syncFn := func() (bool, error) { return true, nil }
 
 		done := make(chan struct{})
 		exited := make(chan struct{})
@@ -1470,6 +1459,10 @@ type scheduledLockOrderRunner struct {
 	held bool
 }
 
+func (r *scheduledLockOrderRunner) RunExclusiveCtx(_ context.Context, work func() error) error {
+	return r.RunExclusive(work)
+}
+
 func (r *scheduledLockOrderRunner) RunExclusive(work func() error) error {
 	if r.held {
 		return errors.New("engine lock acquired recursively")
@@ -1526,7 +1519,7 @@ func TestRemoteHostSyncFuncAcquiresHTTPCleanupBeforeEngine(t *testing.T) {
 		defer release()
 		assert.True(t, runner.held)
 		httpCalls++
-		return remotesync.SyncStats{SessionsSynced: 1}, nil
+		return remotesync.SyncStats{SessionsSynced: 1, ArchiveChanged: true}, nil
 	}
 	t.Cleanup(func() { runRemoteHostSync = originalHTTP })
 	database := dbtest.OpenTestDB(t)
@@ -1543,10 +1536,10 @@ func TestRemoteHostSyncFuncAcquiresHTTPCleanupBeforeEngine(t *testing.T) {
 		},
 	)
 
-	synced, err := syncFn()
+	changed, err := syncFn()
 
 	require.NoError(t, err)
-	assert.Equal(t, 1, synced)
+	assert.True(t, changed)
 	assert.Equal(t, 1, httpCalls)
 	assert.Equal(t, 2, owner.retries,
 		"retained cleanup must acquire the engine before scheduled work")
@@ -1593,7 +1586,7 @@ func TestRemoteHostSyncFuncDispatchesHTTPTransport(t *testing.T) {
 	) (remotesync.SyncStats, error) {
 		called = rh
 		assert.False(t, full)
-		return remotesync.SyncStats{SessionsSynced: 1}, nil
+		return remotesync.SyncStats{SessionsSynced: 1, ArchiveChanged: true}, nil
 	})
 	defer restore()
 	syncFn := remoteHostSyncFunc(
@@ -1616,10 +1609,10 @@ func TestRemoteHostSyncFuncDispatchesHTTPTransport(t *testing.T) {
 		},
 	)
 
-	synced, err := syncFn()
+	changed, err := syncFn()
 
 	require.NoError(t, err)
-	assert.Equal(t, 1, synced)
+	assert.True(t, changed)
 	assert.Equal(t, "https://test-host.example.test", called.URL)
 }
 
@@ -1725,7 +1718,7 @@ func TestCollectorOnlyScheduledRemoteSyncDoesNotLoopFullAfterUpgrade(t *testing.
 	engine1 := agentsync.NewEngine(t.Context(), database, workerEngineConfig(collectorCfg))
 
 	var lastStats remotesync.SyncStats
-	newSyncFn := func(targetDB *db.DB, runner remoteSyncExclusiveRunner) func() (int, error) {
+	newSyncFn := func(targetDB *db.DB, runner remoteSyncExclusiveRunner) func() (bool, error) {
 		return remoteHostSyncFunc(
 			t.Context(), collectorCfg, targetDB, runner, collectorCfg.RemoteHosts[0],
 			func(
@@ -1740,9 +1733,9 @@ func TestCollectorOnlyScheduledRemoteSyncDoesNotLoopFullAfterUpgrade(t *testing.
 	}
 
 	syncFn := newSyncFn(database, engine1)
-	synced, err := syncFn()
+	changed, err := syncFn()
 	require.NoError(t, err)
-	assert.Equal(t, 1, synced)
+	assert.True(t, changed)
 	assert.Equal(t, int32(1), manifestRequests.Load())
 	assert.Equal(t, int32(1), archiveRequests.Load())
 
@@ -1804,13 +1797,13 @@ func TestStartRemoteHostSync_TracksRemoteWorkForIdleReaper(t *testing.T) {
 
 		syncEntered := make(chan struct{}, 1)
 		releaseSync := make(chan struct{})
-		syncFn := func() (int, error) {
+		syncFn := func() (bool, error) {
 			select {
 			case syncEntered <- struct{}{}:
 			default:
 			}
 			<-releaseSync
-			return 1, nil
+			return true, nil
 		}
 
 		done := make(chan struct{})
@@ -1852,9 +1845,9 @@ func TestStartRemoteHostSync_ExitsOnContextCancel(t *testing.T) {
 			ctx,
 			"test-host",
 			time.Hour,
-			func() (int, error) {
+			func() (bool, error) {
 				syncCalled <- struct{}{}
-				return 0, nil
+				return false, nil
 			},
 			nil,
 			nil,
@@ -1891,7 +1884,7 @@ func (e *scopedEmitter) Emit(scope string) {
 func TestStartRemoteHostSync_EmitsSessionsScopeAfterSuccess(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		em := &scopedEmitter{scopes: make(chan string, 1)}
-		syncFn := func() (int, error) { return 3, nil }
+		syncFn := func() (bool, error) { return true, nil }
 
 		done := make(chan struct{})
 		exited := make(chan struct{})
@@ -1922,7 +1915,7 @@ func TestStartRemoteHostSync_EmitsSessionsScopeAfterSuccess(t *testing.T) {
 func TestStartRemoteHostSync_NoEmitOnZeroSynced(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		em := &fakeEmitter{}
-		syncFn := func() (int, error) { return 0, nil }
+		syncFn := func() (bool, error) { return false, nil }
 
 		done := make(chan struct{})
 		exited := make(chan struct{})
@@ -1945,7 +1938,11 @@ func TestStartRemoteHostSync_NoEmitOnZeroSynced(t *testing.T) {
 func TestStartRemoteHostSync_NoEmitOnError(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		em := &fakeEmitter{}
-		syncFn := func() (int, error) { return 0, errors.New("remote sync failure") }
+		var calls atomic.Int32
+		syncFn := func() (bool, error) {
+			calls.Add(1)
+			return true, errors.New("remote sync failure")
+		}
 
 		done := make(chan struct{})
 		exited := make(chan struct{})
@@ -1960,14 +1957,17 @@ func TestStartRemoteHostSync_NoEmitOnError(t *testing.T) {
 			<-exited
 		}()
 
+		synctest.Wait()
 		synctest.Sleep(3 * interval)
+		synctest.Wait()
+		require.Positive(t, calls.Load(), "syncFn should run at least once")
 		assert.Zero(t, em.count.Load(), "emitter should not fire when sync fails")
 	})
 }
 
 func TestStartRemoteHostSync_NilEmitterSafe(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		syncFn := func() (int, error) { return 1, nil }
+		syncFn := func() (bool, error) { return true, nil }
 
 		done := make(chan struct{})
 		exited := make(chan struct{})

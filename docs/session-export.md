@@ -23,25 +23,55 @@ agentsview export sessions --format ndjson
 The command reads your local SQLite archive directly. You do not need a running
 daemon, and the command does not stream source transcript files.
 
-Pass `--start-folders` to include `start_folder` for local Claude Code and Codex
-sessions when their first entry or accepted session metadata records a folder.
-Later working folder changes do not replace it. An absent field means the folder
-is unknown, the session originated elsewhere, the agent is unsupported, or the
-archive has no local installation ID yet. Keep these paths on the computer;
-conversation exports do not include them. Repeat `--start-folders` on each page
-when resuming with a cursor. After a writable sync reparses older sessions from
-their available sources, run `agentsview export sessions --all --start-folders`
-to collect their folders. `--active-since` filters by session activity time,
-which the reparse does not change.
+List `start_folder` in [`--fields`](#field-selection) to include the starting
+folder of local Claude Code and Codex sessions whose first entry or accepted
+session metadata records a folder. Later working folder changes do not replace
+it. An absent field means the folder is unknown, the session originated
+elsewhere, the agent is unsupported, or the archive has no local installation ID
+yet. Keep these paths on the computer; conversation exports do not include them.
+Repeat the field list on each page when resuming with a cursor. After a writable
+sync reparses older sessions from their available sources, export them again to
+collect their folders. `--active-since` filters by session activity time, which
+the reparse does not change. `--start-folders` still adds the field but is
+deprecated and prints a warning on stderr after a successful export.
 
-Pass `--include-locality` to add `locality` to each session: `local` for this
+List `locality` in `--fields` to add each session's locality: `local` for this
 installation, `foreign` for another known installation, or `unknown` when its
 origin cannot be determined. Account-hosted conversations report `unknown`
 because the fetching machine does not establish their origin. Each page uses the
 identities recorded when it is read. If the reporting identity changes, discard
 the saved cursor and restart from the beginning to refresh locality. In
-conversation exports, trashed and deleted sessions and sessions no longer held
-by the archive are `unknown`.
+conversation exports, which take `--include-locality`, trashed and deleted
+sessions and sessions no longer held by the archive are `unknown`. On
+`export sessions`, `--include-locality` still adds the field but is deprecated
+the same way as `--start-folders`.
+
+### Field selection
+
+Pass `--fields` with a comma-separated list of session row keys to write only
+those keys, in their usual order. The export also skips the work behind fields
+you leave out: usage and pricing for `model_usage`, project identity for
+`project`, assistant message counts for `assistant_message_count`, and plan
+usage for `plan_usage` and `capture_coverage`. The metadata keeps
+`schema_version`, `archive_id`, `database_id`, and `cursor`; it includes
+`pricing` only when you request `model_usage` and `projects` only when you
+request `project`. Paging, cursors, and `--all` work as without `--fields`.
+
+To list local starting folders without the rest of each summary:
+
+```bash
+agentsview export sessions --all --format ndjson --fields id,start_folder,last_activity_at
+```
+
+```json
+{"type":"meta","schema_version":7,"archive_id":"...","database_id":"...","cursor":{"next":""}}
+{"id":"...","start_folder":"/work/project","last_activity_at":"2026-06-01T10:10:00Z"}
+{"id":"...","last_activity_at":"2026-06-01T09:10:00Z"}
+```
+
+Listing `start_folder` or `locality` in `--fields` includes those fields, so
+`--fields` cannot be combined with `--start-folders` or `--include-locality`. An
+unknown field name is an error that lists the valid names.
 
 ## Output shapes
 
@@ -379,11 +409,12 @@ Each cursor embeds the archive `database_id`, filter parameters, ordering,
 watermark, last keyset position, and limit. Version 7 cursors also carry
 snapshot and prefix digests. Combining `--cursor` with any query-affecting flag
 is an error. You can pair `--cursor` only with `--format`, `--json`, `--limit`,
-`--start-folders`, `--include-locality`, and `--wait`. You cannot pair it with
-`--project`, `--exclude-project`, `--machine`, `--git-branch`, `--agent`, date
-filters, `--active-since`, message-count filters, `--include-one-shot`,
-`--include-automated`, `--include-children`, `--outcome`, `--health-grade`,
-`--min-tool-failures`, `--has-secret`, `--schema-version`, or `--all`.
+`--start-folders`, `--include-locality`, `--fields`, and `--wait`. You cannot
+pair it with `--project`, `--exclude-project`, `--machine`, `--git-branch`,
+`--agent`, date filters, `--active-since`, message-count filters,
+`--include-one-shot`, `--include-automated`, `--include-children`, `--outcome`,
+`--health-grade`, `--min-tool-failures`, `--has-secret`, `--schema-version`, or
+`--all`.
 
 If a cursor belongs to another archive or requires a reset for any other reason,
 stdout stays empty, stderr receives one JSON object, and the command exits with
@@ -422,7 +453,8 @@ snapshots remain authoritative. To check migration progress, run
 completed states. When a migration fails, the status output includes its cause
 and recovery commands, even if the daemon could not save the failure. To start
 the local daemon if needed and wait for this work before exporting, run
-`agentsview export sessions --wait`.
+`agentsview export sessions --wait`. A `--fields` list without `project` does
+not need this evidence and exports without waiting.
 
 ## Versioning
 

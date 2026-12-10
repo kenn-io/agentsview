@@ -171,6 +171,7 @@ Add to your MCP client config (e.g. Claude Desktop):
 		"File containing bearer token for explicit --server requests")
 	cmd.Flags().Bool("pg", false,
 		"Read session data from configured PostgreSQL")
+	addLocalReadFlag(cmd, cmd.Flags())
 	cmd.Flags().StringVar(&profileName, "profile", string(mcpserver.ProfileFull),
 		"Tool profile to advertise (full or memory)")
 
@@ -183,7 +184,7 @@ func applyMemoryTargetEnv(cmd *cobra.Command, profileName string) error {
 		return nil
 	}
 	explicit := false
-	for _, name := range []string{"server", "server-token-file", "pg"} {
+	for _, name := range []string{"server", "server-token-file", "pg", "local"} {
 		if cmd.Flags().Changed(name) {
 			explicit = true
 			break
@@ -225,6 +226,9 @@ func applyMemoryTargetEnv(cmd *cobra.Command, profileName string) error {
 func resolveMCPService(
 	cmd *cobra.Command,
 ) (service.SessionService, func(), error) {
+	if err := applySavedRemote(cmd); err != nil {
+		return nil, nil, err
+	}
 	remote, _ := cmd.Flags().GetString("server")
 	if remote != "" {
 		if pgReadRequested(cmd) {

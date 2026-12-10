@@ -1,4 +1,5 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Locator } from "@playwright/test";
+import { measureRows } from "./helpers/row-fit";
 
 test("keeps the concurrency overlay selector inside its chart card", async ({ page }) => {
   await page.setViewportSize({ width: 2048, height: 768 });
@@ -133,4 +134,122 @@ test("shows the whole Sessions breakdown in narrow summary cards", async ({ page
   const line = boxes.filter((box) => box.top === sessionsTop);
   expect(line.length).toBeGreaterThan(1);
   expect(new Set(line.map((box) => box.height)).size).toBe(1);
+});
+
+// Open, the search box and list share one width that covers the chip, no
+// wider than the chip or the widest row needs.
+async function expectOpenOverChip(chip: Locator, closed: { x: number; width: number }) {
+  const input = (await chip.locator(".kit-typeahead__input").boundingBox())!;
+  const list = chip.page().locator(".kit-typeahead__panel");
+  const panel = (await list.boundingBox())!;
+  const rows = await measureRows(list.locator(".kit-typeahead__option"));
+  // A row's side padding, then the list's padding and border.
+  const widestRow = Math.max(...rows.map((row) => row.width)) + 16 + 6;
+  expect(input.x).toBeLessThanOrEqual(closed.x + 0.5);
+  expect(input.x + input.width).toBeGreaterThan(closed.x);
+  expect(input.width).toBeGreaterThanOrEqual(closed.width - 0.5);
+  expect(input.width).toBeLessThanOrEqual(Math.max(closed.width, widestRow) + 2);
+  expect(Math.abs(panel.width - input.width)).toBeLessThanOrEqual(1);
+  expect(Math.abs(panel.x - input.x)).toBeLessThanOrEqual(1);
+}
+
+const isClipped = (label: Locator) => label.evaluate((el) => el.scrollWidth > el.clientWidth);
+
+for (const route of ["/activity", "/quality"]) {
+  test(`keeps each ${route} filter chip one width whatever is picked`, async ({ page }) => {
+    await page.goto(route);
+    const chips = page.locator(".filter-chip");
+    await expect(chips.first()).toBeVisible();
+    const count = await chips.count();
+    expect(count).toBeGreaterThan(1);
+    const panel = page.locator(".kit-typeahead__panel");
+    const options = panel.locator(".kit-typeahead__option:not(.kit-typeahead__option--group)");
+    const positions = () =>
+      chips.evaluateAll((els) => els.map((el) => el.getBoundingClientRect().x));
+
+    for (let i = 0; i < count; i++) {
+      const chip = chips.nth(i);
+      const trigger = chip.locator(".kit-typeahead__trigger");
+      const label = chip.locator(".kit-typeahead__value-label");
+      const closed = (await trigger.boundingBox())!;
+      const name = (await label.textContent())!;
+      const before = await positions();
+
+      await trigger.click();
+      await expect(panel).toBeVisible();
+      await expectOpenOverChip(chip, closed);
+      expect(await positions()).toEqual(before);
+      const optionCount = await options.count();
+      expect(optionCount).toBeGreaterThan(1);
+      // A pick reads as its row does, less any count, unless it has its own
+      // chip text.
+      const picks = (await options.locator(".kit-typeahead__option-label").allTextContents()).map(
+        (row) => {
+          const text = row.trim();
+          return text === "Both" ? "Incl. automated" : text.replace(/ \([\d.,]+[kKM]?\)$/, "");
+        },
+      );
+      // Every list row, label and count, fits the list without clipping.
+      const rows = await measureRows(options);
+      expect(rows.filter((row) => row.clipped)).toEqual([]);
+      await page.keyboard.press("Escape");
+      await expect(panel).toBeHidden();
+
+      // Choosing any item shows it whole and leaves the chip's width alone.
+      for (let j = 0; j < optionCount; j++) {
+        await trigger.click();
+        await options.nth(j).click();
+        await expect(panel).toBeHidden();
+        expect(Math.abs((await trigger.boundingBox())!.width - closed.width)).toBeLessThanOrEqual(
+          0.5,
+        );
+        // The first item clears the filter and leaves the chip's name; any
+        // other shows alone.
+        await expect(label).toHaveText(j === 0 ? name : picks[j]!);
+        expect(await isClipped(label)).toBe(false);
+      }
+    }
+  });
+}
+
+test("shows the longest project name whole without resizing its chip", async ({ page }) => {
+  const long = "an-unusually-long-project-name-from-a-deeply-nested-monorepo";
+  await page.route("**/api/v1/projects*", (route) =>
+    route.fulfill({
+      json: {
+        projects: [
+          { name: "docs", session_count: 1234 },
+          { name: "web", session_count: 567 },
+          { name: long, session_count: 2 },
+          { name: "Project explorer", session_count: 1 },
+        ],
+      },
+    }),
+  );
+  await page.goto("/activity");
+  const chip = page.locator(".filter-chip").first();
+  const trigger = chip.locator(".kit-typeahead__trigger");
+  await expect(trigger).toBeVisible();
+  const closed = (await trigger.boundingBox())!;
+  const label = chip.locator(".kit-typeahead__value-label");
+  await expect(label).toHaveText("Project");
+
+  const panel = page.locator(".kit-typeahead__panel");
+  await trigger.click();
+  await panel.locator(".kit-typeahead__option", { hasText: long }).click();
+  await expect(panel).toBeHidden();
+  await expect(label).toHaveText(long);
+  expect(await isClipped(label)).toBe(false);
+  expect(Math.abs((await trigger.boundingBox())!.width - closed.width)).toBeLessThanOrEqual(0.5);
+  await expect(trigger).toHaveAttribute("aria-label", `Project: ${long}`);
+
+  await trigger.click();
+  await expect(panel).toBeVisible();
+  await expectOpenOverChip(chip, closed);
+  const rows = await measureRows(panel.locator(".kit-typeahead__option"));
+  expect(rows.filter((row) => row.clipped)).toEqual([]);
+
+  // A value that contains the chip's name still shows exactly.
+  await panel.locator(".kit-typeahead__option", { hasText: "Project explorer" }).click();
+  await expect(label).toHaveText("Project explorer");
 });

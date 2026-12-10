@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 )
 
@@ -178,6 +179,13 @@ func TestClaudeMessagePointResponseCommandUsesPowerShellOnWindows(
 			"-Force -ErrorAction SilentlyContinue")
 	assert.NotContains(t, script, " < ")
 	assert.NotContains(t, script, "rm -f --")
+	assert.True(t, strings.HasPrefix(script,
+		"$OutputEncoding = [System.Text.UTF8Encoding]::new($false); "+
+			"$ErrorActionPreference = 'Stop'; "))
+	assert.Contains(t, script, "; if ($LASTEXITCODE -eq 0) { Remove-Item")
+	assert.Less(t, strings.Index(script, "& 'claude'"),
+		strings.Index(script, "Remove-Item"))
+	assert.NotContains(t, script, "finally")
 }
 
 func decodePowerShellEncodedCommandForTest(
@@ -1160,4 +1168,59 @@ func encodeCursorProjectPathForTest(path string) string {
 		})...)
 	}
 	return strings.Join(tokens, "-")
+}
+
+func TestDetectTerminalWindows(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "cmd.exe")
+	psPath := filepath.Join(dir, "powershell.exe")
+	require.NoError(t, os.WriteFile(path, []byte("x"), 0o755))
+	require.NoError(t, os.WriteFile(psPath, []byte("x"), 0o755))
+	t.Setenv("PATH", dir)
+	t.Setenv("PATHEXT", ".EXE")
+
+	bin, args, name, err := detectTerminalWindows("claude --resume 'abc'", `C:\work\O'Brien`)
+	require.NoError(t, err)
+	assert.Equal(t, "PowerShell", name)
+	assert.Equal(t, path, bin)
+	require.Len(t, args, 8)
+	assert.Equal(t, []string{
+		"/c", "start", "", psPath, "-NoLogo",
+		"-NoExit", "-EncodedCommand",
+	}, args[:7])
+	assert.Equal(t,
+		"$ErrorActionPreference = 'Stop'; "+
+			"Set-Location -LiteralPath 'C:\\work\\O''Brien'; "+
+			"$ErrorActionPreference = 'Continue'; claude --resume 'abc'",
+		decodePowerShellEncodedCommandForTest(t, args[7]))
+
+	_, args, _, err = detectTerminalWindows("x", "")
+	require.NoError(t, err)
+	assert.Equal(t, "x", decodePowerShellEncodedCommandForTest(t, args[7]))
+
+	require.NoError(t, os.Remove(psPath))
+	_, _, _, err = detectTerminalWindows("x", "")
+	require.EqualError(t, err, "powershell.exe not found")
+
+	require.NoError(t, os.Remove(path))
+	_, _, _, err = detectTerminalWindows("x", "")
+	require.EqualError(t, err, "cmd.exe not found")
+}
+
+func TestResumeCommandQuotedAppliesQuote(t *testing.T) {
+	quote := func(v string) string { return "<" + v + ">" }
+	assert.Equal(t, "pi --session <abc>",
+		resumeCommandQuoted("pi", "pi --session %s", "abc", "", quote))
+	assert.Equal(t, "claude --resume <abc> --model <m>",
+		resumeCommandQuoted("claude", "claude --resume %s", "abc", "m", quote))
+}
+
+func TestWindowsDefaultTerminal(t *testing.T) {
+	auto := config.TerminalConfig{Mode: "auto"}
+	custom := config.TerminalConfig{Mode: "custom", CustomBin: "x"}
+	assert.True(t, windowsDefaultTerminal("windows", auto))
+	assert.False(t, windowsDefaultTerminal("windows", custom))
+	assert.True(t, windowsDefaultTerminal("windows",
+		config.TerminalConfig{Mode: "custom"}))
+	assert.False(t, windowsDefaultTerminal("linux", auto))
 }

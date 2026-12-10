@@ -867,6 +867,32 @@ CREATE TABLE IF NOT EXISTS excluded_sessions (
     file_path  TEXT,
     include_codex_pages INTEGER NOT NULL DEFAULT 0
 );
+-- Local Codex diagnostics can arrive before their rollout. They survive
+-- transcript replacement and source log retention, but not permanent deletion.
+CREATE TABLE IF NOT EXISTS codex_retry_events (
+    session_id  TEXT NOT NULL,
+    event_key   TEXT NOT NULL,
+    turn_id     TEXT NOT NULL,
+    event_at_ns INTEGER NOT NULL,
+    retries     INTEGER NOT NULL,
+    max_retries INTEGER NOT NULL,
+    wait_ns     INTEGER NOT NULL,
+    reason      TEXT NOT NULL,
+    PRIMARY KEY (session_id, event_key)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_codex_retry_time ON codex_retry_events (event_at_ns DESC);
+CREATE INDEX IF NOT EXISTS idx_codex_retry_session_time ON codex_retry_events (session_id, event_at_ns DESC);
+CREATE TABLE IF NOT EXISTS codex_retry_cursors (
+    source_key TEXT PRIMARY KEY,
+    row_id     INTEGER NOT NULL,
+    ts         INTEGER NOT NULL,
+    ts_nanos   INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE TRIGGER IF NOT EXISTS codex_retry_session_excluded AFTER INSERT ON excluded_sessions
+BEGIN
+    DELETE FROM codex_retry_events WHERE session_id = NEW.id;
+END;
+
 -- Skipped files cache: persists skip decisions for files that
 -- produced no session (non-interactive, parse errors) so they
 -- survive process restarts without re-parsing.

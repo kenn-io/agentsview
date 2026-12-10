@@ -12,6 +12,7 @@ filter:
     operation-ids:
       - get-startup-probe
       - post-api-v1-daemon-persist
+      - get-api-v1-daemon-raw-sync
       - get-api-v1-version
       - get-api-v1-events
       - get-api-v1-memory-status

@@ -319,6 +319,10 @@ func TestExtractProjectFromURI(t *testing.T) {
 		{"file:///home/user/code/repo", "repo"},
 		{"file:///C:/Users/dev/projects/app", "app"},
 		{"some-name", "some-name"},
+		{"file:///home/me/My%20Project", "My Project"},
+		{"file:///home/me/My%2520Project", "My%20Project"},
+		{"file:///home/me/a+b", "a+b"},
+		{"vscode-remote://ssh-remote%2Bbox/home/me/My%20Project", "My Project"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.uri, func(t *testing.T) {

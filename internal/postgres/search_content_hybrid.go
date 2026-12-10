@@ -51,6 +51,13 @@ func (s *Store) searchContentHybridPG(
 	}
 
 	k := max(f.Limit*4, db.SemanticOverfetchMin)
+	kf := f
+	kf.Mode = "fts"
+	var words db.ContentWords
+	var ranked bool
+	if !s.cockroach {
+		_, words, ranked = db.RouteContentWords(kf)
+	}
 	var vecLeg pgHybridLeg
 	var err error
 	if searcher != nil {
@@ -59,7 +66,7 @@ func (s *Store) searchContentHybridPG(
 			return db.ContentSearchPage{}, err
 		}
 	}
-	kwLeg, err := s.hybridKeywordLegPG(ctx, f, searcher, k)
+	kwLeg, err := s.hybridKeywordLegPG(ctx, f, searcher, words, ranked, k)
 	if err != nil {
 		return db.ContentSearchPage{}, err
 	}
@@ -68,7 +75,7 @@ func (s *Store) searchContentHybridPG(
 	}
 
 	merged := db.RRFMerge([][]db.RankedUnit{vecLeg.ranked, kwLeg.ranked}, f.Limit)
-	return s.enrichHybridMatchesPG(ctx, f, merged, vecLeg.display, kwLeg.display)
+	return s.enrichHybridMatchesPG(ctx, f, words, merged, vecLeg.display, kwLeg.display)
 }
 
 // hybridVectorLegPG over-fetches k semantic unit hits, drops any whose session
@@ -123,11 +130,11 @@ const maxHybridKeywordBatches = 4
 // filtering can discard most of a batch, so the leg keeps fetching until it
 // holds k entries, the stream is exhausted, or maxHybridKeywordBatches is hit.
 func (s *Store) hybridKeywordLegPG(
-	ctx context.Context, f db.ContentSearchFilter, searcher db.VectorSearcher, k int,
+	ctx context.Context, f db.ContentSearchFilter, searcher db.VectorSearcher, words db.ContentWords, ranked bool, k int,
 ) (pgHybridLeg, error) {
 	leg := pgHybridLeg{display: make(map[string]pgHybridDisplay, k)}
 	for batch := range maxHybridKeywordBatches {
-		hits, err := s.fetchHybridKeywordBatchPG(ctx, f, k, batch*k)
+		hits, err := s.fetchHybridKeywordBatchPG(ctx, f, words, ranked, k, batch*k)
 		if err != nil {
 			return pgHybridLeg{}, err
 		}
@@ -150,7 +157,7 @@ func (s *Store) hybridKeywordLegPG(
 // around the first case-insensitive pattern occurrence; it centers the redacted
 // window only, since redaction (SemanticSnippet) always runs on full content.
 func (s *Store) fetchHybridKeywordBatchPG(
-	ctx context.Context, f db.ContentSearchFilter, k, offset int,
+	ctx context.Context, f db.ContentSearchFilter, words db.ContentWords, ranked bool, k, offset int,
 ) ([]pgHybridDisplay, error) {
 	scopeWhere, scopeArgs := buildPGSessionBaseFilter(db.SemanticContentSessionFilter(f), s.sessionDialect())
 	scopeWhere, scopeArgs = appendExcludeSessionIDsPG(
@@ -160,26 +167,24 @@ func (s *Store) fetchHybridKeywordBatchPG(
 	kf := f
 	kf.Mode = "fts"
 	kf.Limit, kf.Cursor = k-1, offset
-	if !s.cockroach {
-		if _, words, ok := db.RouteContentWords(kf); ok {
-			from := `FROM messages m JOIN scoped s ON s.id = m.session_id
+	if ranked {
+		from := `FROM messages m JOIN scoped s ON s.id = m.session_id
 			WHERE m.role IN ('user', 'assistant') AND m.is_system = FALSE
 			  AND ` + db.PostgresSystemPrefixSQL("m.content", "m.role")
-			var hits []pgHybridDisplay
-			var err error
-			for _, all := range []bool{true, false} {
-				pb := &paramBuilder{n: len(scopeArgs), args: append([]any{}, scopeArgs...)}
-				matches := pgWordMatches(kf, words, all, from, pb)
-				query := pgSelectedWordsSQL(scopeWhere, matches, pb, k, offset, all) + `
-				SELECT selected.session_id, selected.ordinal, COALESCE(m.dialogue_text, m.content), selected.n
+		var hits []pgHybridDisplay
+		var err error
+		for _, all := range []bool{true, false} {
+			pb := &paramBuilder{n: len(scopeArgs), args: append([]any{}, scopeArgs...)}
+			matches := pgWordMatches(kf, words, all, from, pb)
+			query := pgSelectedWordsSQL(scopeWhere, matches, pb, k, offset, all) + `
+				SELECT selected.session_id, selected.ordinal, selected.n
 				FROM selected JOIN messages m ON m.session_id = selected.session_id AND m.ordinal = selected.ordinal
 				ORDER BY selected.n DESC, selected.sort_ts DESC NULLS LAST, selected.session_id ASC, selected.ordinal ASC`
-				if hits, err = s.scanHybridKeywordPG(ctx, f.Pattern, words, query, pb.args); err != nil || len(hits) == k {
-					break
-				}
+			if hits, err = s.scanHybridKeywordPG(ctx, query, pb.args); err != nil || len(hits) == k {
+				break
 			}
-			return hits, err
 		}
+		return hits, err
 	}
 	contentPred, err := pgContentSearchPredicate("COALESCE(m.dialogue_text, m.content)", kf, escapeLike(f.Pattern), pb)
 	if err != nil {
@@ -189,7 +194,7 @@ func (s *Store) fetchHybridKeywordBatchPG(
 	offsetP := pb.add(offset)
 
 	query := fmt.Sprintf(`
-		SELECT m.session_id, m.ordinal, COALESCE(m.dialogue_text, m.content), 0
+		SELECT m.session_id, m.ordinal, 0
 		FROM messages m
 		JOIN sessions s ON s.id = m.session_id
 		WHERE %s
@@ -201,11 +206,11 @@ func (s *Store) fetchHybridKeywordBatchPG(
 		LIMIT %s OFFSET %s`,
 		contentPred, db.PostgresSystemPrefixSQL("m.content", "m.role"),
 		scopeWhere, limitP, offsetP)
-	return s.scanHybridKeywordPG(ctx, f.Pattern, db.ContentWords{}, query, pb.args)
+	return s.scanHybridKeywordPG(ctx, query, pb.args)
 }
 
 func (s *Store) scanHybridKeywordPG(
-	ctx context.Context, pattern string, words db.ContentWords, query string, args []any,
+	ctx context.Context, query string, args []any,
 ) ([]pgHybridDisplay, error) {
 	rows, err := s.pg.QueryContext(ctx, s.latin1SearchSQL(query), args...)
 	if err != nil {
@@ -216,11 +221,9 @@ func (s *Store) scanHybridKeywordPG(
 	var hits []pgHybridDisplay
 	for rows.Next() {
 		var hit pgHybridDisplay
-		var content string
-		if err := rows.Scan(&hit.sessionID, &hit.ordinal, &content, &hit.matchedWords); err != nil {
+		if err := rows.Scan(&hit.sessionID, &hit.ordinal, &hit.matchedWords); err != nil {
 			return nil, fmt.Errorf("scan hybrid keyword hit: %w", err)
 		}
-		hit.snippet = pgKeywordApproxSnippet(content, pattern, words)
 		hits = append(hits, hit)
 	}
 	if err := rows.Err(); err != nil {
@@ -356,7 +359,7 @@ func (s *Store) classifyUnitlessHybridHitsPG(
 // Unit-less keyword rows arrive with their derived range and subordinate flag
 // already assigned pre-merge, so no derivation runs here.
 func (s *Store) enrichHybridMatchesPG(
-	ctx context.Context, f db.ContentSearchFilter, merged []db.FusedUnit,
+	ctx context.Context, f db.ContentSearchFilter, words db.ContentWords, merged []db.FusedUnit,
 	vecDisplay, kwDisplay map[string]pgHybridDisplay,
 ) (db.ContentSearchPage, error) {
 	displays := make([]pgHybridDisplay, len(merged))
@@ -384,6 +387,7 @@ func (s *Store) enrichHybridMatchesPG(
 		content := info.content
 		if _, keyword := kwDisplay[m.Unit.Key]; keyword {
 			content = info.dialogueContent
+			d.snippet = pgKeywordApproxSnippet(content, f.Pattern, words)
 		}
 		score := m.Score
 		out = append(out, db.ContentMatch{

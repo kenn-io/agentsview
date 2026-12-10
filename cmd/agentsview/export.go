@@ -68,6 +68,8 @@ type exportSessionsConfig struct {
 	All                bool
 	StartFolders       bool
 	Locality           bool
+	Fields             string
+	fieldList          []string
 	Wait               bool
 	MinToolFailuresSet bool
 }
@@ -121,6 +123,11 @@ func newExportCommandWithDeps(deps exportReportingDeps) *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return cmd.Help()
 		},
+	}
+	cmd.PersistentPreRun = func(cmd *cobra.Command, _ []string) {
+		if cmd.Name() != "export" {
+			noticeLocalArchive(cmd)
+		}
 	}
 	cmd.AddCommand(newExportSessionsCommand())
 	cmd.AddCommand(newExportConversationsCommand())
@@ -211,7 +218,23 @@ func newExportSessionsCommand() *cobra.Command {
 				}
 				cfg.Format = exportSessionsFormat("json")
 			}
-			return runExportSessions(cmd, cfg)
+			if err := runExportSessions(cmd, cfg); err != nil {
+				return err
+			}
+			// Warn after success so stdout stays one document and a failure's
+			// diagnostic stays the only stderr output.
+			for _, opt := range []struct{ flag, field string }{
+				{"start-folders", "start_folder"}, {"include-locality", "locality"},
+			} {
+				if cmd.Flags().Changed(opt.flag) {
+					if _, err := fmt.Fprintf(cmd.ErrOrStderr(),
+						"warning: '--%s' is deprecated; add %s to --fields instead\n", opt.flag, opt.field,
+					); err != nil {
+						return err
+					}
+				}
+			}
+			return nil
 		},
 	}
 	profile = bindExportProfile(cmd)
@@ -268,8 +291,11 @@ func newExportSessionsCommand() *cobra.Command {
 		"Emit JSON output (alias for --format json)")
 	flags.BoolVar(&cfg.Wait, "wait", false, "Wait for project identification")
 	flags.BoolVar(&cfg.StartFolders, "start-folders", false,
-		"Include local Claude Code and Codex starting folders")
-	flags.BoolVar(&cfg.Locality, "include-locality", false, "Include each session's locality")
+		"Deprecated: add start_folder to --fields. Include local Claude Code and Codex starting folders")
+	flags.BoolVar(&cfg.Locality, "include-locality", false,
+		"Deprecated: add locality to --fields. Include each session's locality")
+	flags.StringVar(&cfg.Fields, "fields", "",
+		"Comma-separated session fields to write, such as id,start_folder,last_activity_at (default: every field)")
 	flags.BoolVar(&cfg.All, "all", false,
 		"Export every page as one output stream")
 	return cmd
@@ -304,6 +330,19 @@ func startExportDaemon(ctx context.Context, cfg *config.Config) (*DaemonRuntime,
 }
 
 func runExportSessions(cmd *cobra.Command, cfg exportSessionsConfig) error {
+	if cmd.Flags().Changed("fields") {
+		for _, opt := range []struct{ flag, field string }{
+			{"start-folders", "start_folder"}, {"include-locality", "locality"},
+		} {
+			if cmd.Flags().Changed(opt.flag) {
+				return fmt.Errorf("--fields cannot be combined with --%s; list %s in --fields instead", opt.flag, opt.field)
+			}
+		}
+		var err error
+		if cfg.fieldList, err = db.ParseSessionExportFields(cfg.Fields); err != nil {
+			return err
+		}
+	}
 	if cfg.All && cfg.SchemaVersion == export.SessionSummaryIDOrderSchemaVersion {
 		return errors.New("--all cannot be combined with --schema-version 8")
 	}
@@ -328,9 +367,14 @@ func runExportSessions(cmd *cobra.Command, cfg exportSessionsConfig) error {
 	defer func() { _ = database.Close() }()
 
 	ctx := cmd.Context()
-	backfill, err := database.ProjectIdentityBackfillStatus(ctx)
-	if err != nil {
-		return fmt.Errorf("checking project identity evidence: %w", err)
+	// Project identity evidence only feeds the project field, so a field
+	// list without it can export before the backfill finishes.
+	needsProjects := cfg.fieldList == nil || slices.Contains(cfg.fieldList, "project")
+	backfill := db.BackgroundMigrationStatus{State: "not_needed"}
+	if needsProjects {
+		if backfill, err = database.ProjectIdentityBackfillStatus(ctx); err != nil {
+			return fmt.Errorf("checking project identity evidence: %w", err)
+		}
 	}
 	if backfill.State != "not_needed" && backfill.State != "completed" {
 		archiveOnly, err := database.IsArchiveOnly(ctx)
@@ -386,11 +430,17 @@ func runExportSessions(cmd *cobra.Command, cfg exportSessionsConfig) error {
 
 	bw := bufio.NewWriterSize(cmd.OutOrStdout(), 256*1024)
 	enc := jsontext.NewEncoder(bw)
+	if cfg.fieldList != nil {
+		if err := writeExportSessionsFields(bw, enc, pages, cfg); err != nil {
+			return err
+		}
+		return bw.Flush()
+	}
 	if cfg.Format == "ndjson" {
 		if err := json.MarshalEncode(enc, buildExportSessionsMeta(pages)); err != nil {
 			return err
 		}
-		if err := writeExportSessionNDJSONPages(bw, enc, pages); err != nil {
+		if err := writeExportSessionNDJSONPages(bw, enc, pages, encodeExportSessionRow); err != nil {
 			return err
 		}
 		return bw.Flush()
@@ -409,10 +459,118 @@ const exportNDJSONBatchRows = 256
 // exports stay parallel without copying rows or holding the full output in RAM.
 func writeExportSessionNDJSONPages(
 	bw *bufio.Writer, enc *jsontext.Encoder, pages []db.SessionExportResult,
+	encodeRow exportSessionRowEncoder,
 ) error {
 	return writeExportSessionNDJSONPagesWith(
-		bw, enc, pages, 1000, min(runtime.GOMAXPROCS(0), 8), exportNDJSONBatchRows,
+		bw, enc, pages, 1000, min(runtime.GOMAXPROCS(0), 8), exportNDJSONBatchRows, encodeRow,
 	)
+}
+
+type exportSessionRowEncoder func(*jsontext.Encoder, *db.SessionSummaryRow) error
+
+func encodeExportSessionRow(enc *jsontext.Encoder, row *db.SessionSummaryRow) error {
+	return json.MarshalEncode(enc, row)
+}
+
+// writeExportSessionsFields writes only the requested row fields. The pricing
+// and projects metadata describe model_usage and project, so they appear only
+// when those fields are requested.
+func writeExportSessionsFields(
+	bw *bufio.Writer, enc *jsontext.Encoder, pages []db.SessionExportResult, cfg exportSessionsConfig,
+) error {
+	meta, err := json.Marshal(buildExportSessionsMeta(pages))
+	if err != nil {
+		return err
+	}
+	keepMeta := func(name string) bool {
+		switch name {
+		case "pricing":
+			return slices.Contains(cfg.fieldList, "model_usage")
+		case "projects":
+			return slices.Contains(cfg.fieldList, "project")
+		case "type":
+			return cfg.Format == "ndjson"
+		}
+		return true
+	}
+	encodeRow := func(enc *jsontext.Encoder, row *db.SessionSummaryRow) error {
+		return db.EncodeSessionSummaryFields(enc, row, cfg.fieldList)
+	}
+	if cfg.Format == "ndjson" {
+		if err := writeJSONObjectMembers(enc, meta, keepMeta); err != nil {
+			return err
+		}
+		return writeExportSessionNDJSONPages(bw, enc, pages, encodeRow)
+	}
+	if err := enc.WriteToken(jsontext.BeginObject); err != nil {
+		return err
+	}
+	if err := copyJSONObjectMembers(enc, meta, keepMeta); err != nil {
+		return err
+	}
+	if err := enc.WriteToken(jsontext.String("sessions")); err != nil {
+		return err
+	}
+	if err := enc.WriteToken(jsontext.BeginArray); err != nil {
+		return err
+	}
+	for i := range pages {
+		for j := range pages[i].Rows {
+			if err := encodeRow(enc, &pages[i].Rows[j]); err != nil {
+				return err
+			}
+		}
+	}
+	if err := enc.WriteToken(jsontext.EndArray); err != nil {
+		return err
+	}
+	return enc.WriteToken(jsontext.EndObject)
+}
+
+// writeJSONObjectMembers writes object as a JSON object holding only the
+// members keep accepts.
+func writeJSONObjectMembers(enc *jsontext.Encoder, object []byte, keep func(string) bool) error {
+	if err := enc.WriteToken(jsontext.BeginObject); err != nil {
+		return err
+	}
+	if err := copyJSONObjectMembers(enc, object, keep); err != nil {
+		return err
+	}
+	return enc.WriteToken(jsontext.EndObject)
+}
+
+// copyJSONObjectMembers copies the members of object that keep accepts into
+// the object enc is writing.
+func copyJSONObjectMembers(enc *jsontext.Encoder, object []byte, keep func(string) bool) error {
+	dec := jsontext.NewDecoder(bytes.NewReader(object))
+	if _, err := dec.ReadToken(); err != nil {
+		return err
+	}
+	for dec.PeekKind() != '}' {
+		token, err := dec.ReadToken()
+		if err != nil {
+			return err
+		}
+		// The token is only valid until the next read.
+		name := token.String()
+		if !keep(name) {
+			if err := dec.SkipValue(); err != nil {
+				return err
+			}
+			continue
+		}
+		value, err := dec.ReadValue()
+		if err != nil {
+			return err
+		}
+		if err := enc.WriteToken(jsontext.String(name)); err != nil {
+			return err
+		}
+		if err := enc.WriteValue(value); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func writeExportSessionNDJSONPagesWith(
@@ -420,6 +578,7 @@ func writeExportSessionNDJSONPagesWith(
 	enc *jsontext.Encoder,
 	pages []db.SessionExportResult,
 	parallelThreshold, workers, batchRows int,
+	encodeRow exportSessionRowEncoder,
 ) error {
 	totalRows := 0
 	for i := range pages {
@@ -428,7 +587,7 @@ func writeExportSessionNDJSONPagesWith(
 	if totalRows < parallelThreshold || workers <= 1 {
 		for i := range pages {
 			for j := range pages[i].Rows {
-				if err := json.MarshalEncode(enc, &pages[i].Rows[j]); err != nil {
+				if err := encodeRow(enc, &pages[i].Rows[j]); err != nil {
 					return err
 				}
 			}
@@ -466,7 +625,7 @@ func writeExportSessionNDJSONPagesWith(
 				batchEnc := jsontext.NewEncoder(buf)
 				var encodeErr error
 				for j := range job.rows {
-					if err := json.MarshalEncode(batchEnc, &job.rows[j]); err != nil {
+					if err := encodeRow(batchEnc, &job.rows[j]); err != nil {
 						encodeErr = err
 						break
 					}
@@ -665,6 +824,7 @@ func collectExportSessionPages(
 		Filter:          exportSessionsFilter(cfg),
 		StartFolders:    cfg.StartFolders,
 		Locality:        cfg.Locality,
+		Fields:          cfg.fieldList,
 		Cursor:          cfg.Cursor,
 		UseCursorFilter: cfg.Cursor != "",
 		Limit:           cfg.Limit,

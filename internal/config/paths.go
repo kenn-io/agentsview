@@ -46,6 +46,7 @@ func expandLocalPaths(cfg *Config) error {
 		{"proxy TLS key", &cfg.Proxy.TLSKey},
 		{"vector database path", &cfg.Vector.DBPath},
 		{"recall prompt directory", &cfg.Recall.Extract.Prompts.Dir},
+		{"raw sync credential file", &cfg.RawSync.CredentialFile},
 	}
 	for _, field := range fields {
 		if err := expand(field.name, field.value); err != nil {
