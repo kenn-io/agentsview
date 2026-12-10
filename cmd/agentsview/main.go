@@ -2241,6 +2241,11 @@ func openWriteDBWith(
 		if err := launchParentJob(cfg.DataDir, database, nil, nil).Run(ctx); err != nil {
 			log.Printf("replay launcher links: %v", err)
 		}
+		if err := t3DelegationsJob(
+			config.T3StateDBPath(), cfg.DataDir, database, nil, nil, nil,
+		).Run(ctx); err != nil {
+			log.Printf("link T3 delegated runs: %v", err)
+		}
 	}
 	return database, lock, nil
 }

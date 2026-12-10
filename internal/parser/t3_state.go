@@ -1,7 +1,6 @@
 package parser
 
 import (
-	"path/filepath"
 	"regexp"
 	"strings"
 )
@@ -45,14 +44,7 @@ func T3SessionID(driver, nativeID string) (string, bool) {
 	case AgentPi:
 		// T3 names a Pi thread by its session file; the stored ID is the
 		// file header's id, else the file stem, as pi.go derives it.
-		header, ok := piSessionHeaderID(nativeID)
-		if !ok {
-			return "", false
-		}
-		if header == "" {
-			header = strings.TrimSuffix(filepath.Base(nativeID), ".jsonl")
-		}
-		nativeID = header
+		nativeID = parentTranscriptSessionID(nativeID)
 		if !t3SafeName(nativeID) {
 			return "", false
 		}

@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/service"
@@ -155,4 +156,29 @@ func markCleared(t *testing.T, dir, id string) {
 	path := service.PendingLauncherEditPath(dir, id)
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
 	require.NoError(t, os.WriteFile(path, []byte(time.Now().UTC().Format(time.RFC3339Nano)), 0o600))
+}
+
+func TestT3DelegationsLinkOnDirectWriteOpen(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	t3Home := filepath.Join(dir, "t3")
+	require.NoError(t, os.MkdirAll(filepath.Join(t3Home, "userdata"), 0o755))
+	t.Setenv("T3CODE_HOME", t3Home)
+	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
+	writeT3Delegations(t, filepath.Join(t3Home, "userdata", "statev2.sqlite"), map[string][2]string{
+		"codex": {"codex", "22222222-2222-4222-8222-222222222222"},
+	})
+	cfg := config.Config{DataDir: dir, DBPath: filepath.Join(dir, "sessions.db")}
+	seed := dbtest.OpenTestDBAt(t, cfg.DBPath)
+	dbtest.SeedSession(t, seed, t3JobOrchestrator, "project")
+	dbtest.SeedSession(t, seed, t3JobCodex, "project")
+	require.NoError(t, seed.Close())
+
+	database, lock, err := openWriteDB(ctx, cfg)
+	require.NoError(t, err)
+	t.Cleanup(func() { closeWriteDB(database, lock) })
+	children, err := database.GetChildSessions(ctx, t3JobOrchestrator)
+	require.NoError(t, err)
+	require.Len(t, children, 1)
+	assert.Equal(t, t3JobCodex, children[0].ID)
 }
