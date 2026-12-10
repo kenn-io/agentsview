@@ -27,6 +27,8 @@ func T3SessionID(ctx context.Context, driver, nativeID string) (string, bool) {
 		agent = AgentGrok
 	case "muse":
 		agent = AgentMuse
+	case "kiro":
+		agent = AgentKiro
 	default:
 		return "", false
 	}
@@ -42,7 +44,7 @@ func T3SessionID(ctx context.Context, driver, nativeID string) (string, bool) {
 		}).transcriptID(nativeID, false)
 	}
 	switch agent {
-	case AgentOpenCode, AgentPi, AgentMuse:
+	case AgentOpenCode, AgentPi, AgentMuse, AgentKiro:
 		if !evenerSafeID(nativeID) {
 			return "", false
 		}

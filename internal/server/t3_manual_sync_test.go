@@ -1,7 +1,6 @@
 package server_test
 
 import (
-	"database/sql"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -20,35 +19,48 @@ import (
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
-// A daemon started with --no-sync registers no background T3 job, so an
-// explicit manual sync must replay the T3 delegation links itself.
-func TestSyncEndpointLocalNoSyncDaemonReplaysT3Delegations(t *testing.T) {
+// A daemon started with --no-sync registers no background T3 job, so every
+// manual sync that ingests local sessions, normal or full, must replay the T3
+// delegation links itself. A remote-only sync ingests nothing locally.
+func TestManualSyncNoSyncDaemonReplaysT3Delegations(t *testing.T) {
+	for _, tc := range []struct {
+		name, path, body string
+		linked           bool
+	}{
+		{"sync", "/api/v1/sync", "{}", true},
+		{"resync", "/api/v1/resync", "{}", true},
+		{"remotes with local", "/api/v1/sync/remotes", `{"include_local":true,"full":false,"hosts":[{"host":"alpha"}]}`, true},
+		{"remotes with local full", "/api/v1/sync/remotes", `{"include_local":true,"full":true,"hosts":[{"host":"alpha"}]}`, true},
+		{"remotes only", "/api/v1/sync/remotes", `{"include_local":false,"full":false,"hosts":[{"host":"alpha"}]}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			te, orchestrator := newT3NoSyncEnv(t)
+			assertStatus(t, te.post(t, tc.path, tc.body), http.StatusOK)
+			children, err := te.db.GetChildSessions(t.Context(), orchestrator)
+			require.NoError(t, err)
+			if tc.linked {
+				assert.Len(t, children, 1)
+			} else {
+				assert.Empty(t, children)
+			}
+		})
+	}
+}
+
+// newT3NoSyncEnv serves a --no-sync daemon whose sessions exist only as
+// files, so a replay finds them only after a manual sync has ingested them.
+func newT3NoSyncEnv(t *testing.T) (*testEnv, string) {
+	t.Helper()
 	const (
 		orchestrator = "11111111-1111-4111-8111-111111111111"
 		child        = "22222222-2222-4222-8222-222222222222"
 	)
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	t.Setenv("T3CODE_HOME", "")
+	t.Setenv("T3CODE_HOME", filepath.Join(t.TempDir(), "t3"))
 	statePath := config.T3StateDBPath()
 	require.NoError(t, os.MkdirAll(filepath.Dir(statePath), 0o755))
-	store, err := sql.Open("sqlite3", statePath)
-	require.NoError(t, err)
-	defer store.Close()
-	_, err = store.ExecContext(t.Context(), `
-		CREATE TABLE orchestration_v2_projection_subagents (
-			subagent_id TEXT PRIMARY KEY, run_id TEXT, child_thread_id TEXT, origin TEXT NOT NULL, started_at TEXT);
-		CREATE TABLE orchestration_v2_projection_runs (run_id TEXT PRIMARY KEY, provider_thread_id TEXT);
-		CREATE TABLE orchestration_v2_projection_provider_threads (
-			provider_thread_id TEXT PRIMARY KEY, thread_id TEXT, payload_json TEXT NOT NULL);
-		INSERT INTO orchestration_v2_projection_runs VALUES ('run', 'pt-parent');
-		INSERT INTO orchestration_v2_projection_provider_threads VALUES (
-			'pt-parent', 'parent', '{"nativeThreadRef":{"driver":"claudeAgent","nativeId":"`+orchestrator+`"}}');
-		INSERT INTO orchestration_v2_projection_subagents VALUES ('sub-claude', 'run', 'claude', 'app_owned', '2026-01-01T00:00:00Z');
-		INSERT INTO orchestration_v2_projection_provider_threads VALUES (
-			'pt-claude', 'claude', '{"nativeThreadRef":{"driver":"claudeAgent","nativeId":"22222222-2222-4222-8222-222222222222"}}')`)
-	require.NoError(t, err)
+	dbtest.WriteT3Delegations(t, statePath, orchestrator, map[string]dbtest.T3Delegate{
+		"claude": {Driver: "claudeAgent", NativeID: child},
+	})
 
 	// The sessions exist only as files, so the replay finds them only if it
 	// runs after the manual sync has ingested them.
@@ -69,7 +81,11 @@ func TestSyncEndpointLocalNoSyncDaemonReplaysT3Delegations(t *testing.T) {
 		DBPath:       filepath.Join(dir, "test.db"),
 		WriteTimeout: 30 * time.Second,
 		NoSync:       true,
-		AgentDirs:    map[parser.AgentType][]string{parser.AgentClaude: {claudeDir}},
+		RemoteHosts: []config.RemoteHost{{
+			Host: "alpha", Transport: config.RemoteTransportHTTP,
+			URL: "http://127.0.0.1:1", Token: "secret",
+		}},
+		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {claudeDir}},
 	}
 	database := dbtest.OpenTestDBAt(t, cfg.DBPath)
 	srv := server.New(cfg, database, nil,
@@ -77,10 +93,5 @@ func TestSyncEndpointLocalNoSyncDaemonReplaysT3Delegations(t *testing.T) {
 		server.WithReplicas(postgres.Backend{}, clickhouse.Backend{}))
 	te := &testEnv{srv: srv, handler: wrapTestHandler(cfg, srv.Handler()), db: database, dataDir: dir}
 
-	for _, path := range []string{"/api/v1/sync", "/api/v1/resync"} {
-		assertStatus(t, te.post(t, path, "{}"), http.StatusOK)
-		children, err := te.db.GetChildSessions(t.Context(), orchestrator)
-		require.NoError(t, err)
-		assert.Len(t, children, 1, "%s must replay T3 delegations after ingesting", path)
-	}
+	return te, orchestrator
 }

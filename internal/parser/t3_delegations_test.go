@@ -192,6 +192,8 @@ func TestT3SessionID(t *testing.T) {
 		{"grok", "grok", lower, "grok:" + lower, true},
 		{"grok malformed", "grok", "x", "", false},
 		{"muse", "muse", "run-1", "muse:run-1", true},
+		{"kiro", "kiro", "sess_a1b2", "kiro:sess_a1b2", true},
+		{"kiro malformed", "kiro", "a/b", "", false},
 		{"muse malformed", "muse", "a/b", "", false},
 		{"pi unreadable", "pi", "/nonexistent/s.jsonl", "", false},
 		{"acpRegistry skipped", "acpRegistry", lower, "", false},
