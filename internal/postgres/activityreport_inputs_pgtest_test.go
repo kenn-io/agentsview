@@ -5,6 +5,8 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -218,29 +220,61 @@ func TestPGActivityReportInputClock(t *testing.T) {
 	assert.Len(t, counter.usageReads, 1)
 }
 
+// rangeSwitchSizes is what one rangeSwitchAfterPush run measured.
+type rangeSwitchSizes struct {
+	// full and unpriced are the peak bytes of the three retained ranges with
+	// and without their priced rows, the least the memo holds after shrinking.
+	full, unpriced int64
+	// perRow is the charged bytes of one usage row with its priced row.
+	perRow int64
+	// usageRows counts the usage rows one range holds.
+	usageRows int64
+	// shrunk reports whether any retained range lost its priced rows.
+	shrunk bool
+	// productionCap is the memo's cap as the store configures it.
+	productionCap int64
+}
+
+// Each range of the original scenario held this many usage rows (100,000
+// assistant messages with 500-character message ids), and about 210 MiB
+// across the three ranges.
+const (
+	rangeSwitchOriginalRows   = 100_000
+	rangeSwitchFixtureRows    = 200
+	rangeSwitchRangeCount     = 3
+	rangeSwitchOriginalMinMiB = 200
+)
+
 // TestPGActivityReportInputRangeSwitchAfterPush pins that the inputs memo
 // keeps three ranges at once, so a push reads only the new session's delta for
-// each. A first run at the production cap measures the three ranges' peak
-// bytes with prices dropped, the least the memo can hold after shrinking.
-// A second run scales the cap down in the same proportion as a 210 MiB
-// peak sits to 256 MiB, so a production cap below what the old
-// 210 MiB fixture needed (200 MiB, say) evicts a range here.
+// each. The first run, at the production cap, also projects the memo's charge
+// for the original 100,000-row scenario from the real per-row estimate and
+// requires it to fit the cap, so a heavier row or a smaller cap fails. The
+// second run caps the memo between the shrunk and unshrunk sizes, so the
+// ranges only stay retained by dropping their priced rows.
 func TestPGActivityReportInputRangeSwitchAfterPush(t *testing.T) {
 	t.Parallel()
-	const anchor = 210 << 20
-	peak, productionCap := rangeSwitchAfterPush(t, 0)
-	rangeSwitchAfterPush(t, productionCap*peak/anchor)
+	first := rangeSwitchAfterPush(t, 0)
+	require.Positive(t, first.usageRows)
+	fixed := first.full - rangeSwitchRangeCount*first.usageRows*first.perRow
+	projected := rangeSwitchRangeCount*rangeSwitchOriginalRows*first.perRow + fixed
+	require.Greater(t, projected, int64(rangeSwitchOriginalMinMiB<<20),
+		"the projection must still describe the original scenario")
+	require.LessOrEqual(t, projected, first.productionCap,
+		"the production cap must hold the original scenario's three ranges")
+	require.Less(t, first.unpriced, first.full)
+	second := rangeSwitchAfterPush(t, first.unpriced+(first.full-first.unpriced)/2)
+	assert.True(t, second.shrunk, "the scaled cap must force shrinking")
 }
 
 // rangeSwitchAfterPush builds three ranges, pushes a second session, and
 // requires every range to read only that session afterwards. A zero maxBytes
-// keeps the production cap. It returns the peak bytes the retained ranges
-// reached, prices excluded, and the production cap.
-func rangeSwitchAfterPush(t *testing.T, maxBytes int64) (int64, int64) {
+// keeps the production cap.
+func rangeSwitchAfterPush(t *testing.T, maxBytes int64) rangeSwitchSizes {
 	t.Helper()
 	local, syncer, store := newUsageJournalFixture(t)
 	memo := &store.runtimeState().activityInputs
-	productionCap := memo.MaxBytes
+	sizes := rangeSwitchSizes{productionCap: memo.MaxBytes}
 	if maxBytes > 0 {
 		memo.MaxBytes = maxBytes
 	}
@@ -248,18 +282,38 @@ func rangeSwitchAfterPush(t *testing.T, maxBytes int64) (int64, int64) {
 	store.pg = counter
 	pgKeptSession(t, local, "a", "project-a", "2026-06-14")
 	pgKeptPush(t, syncer, false)
+	// Same row shape as the original scenario, at a small count.
+	_, err := store.DB().ExecContext(t.Context(), fmt.Sprintf(`INSERT INTO messages
+		(session_id, ordinal, role, content, timestamp, model, token_usage, claude_message_id, claude_request_id,
+		 usage_output_tokens, usage_web_search_requests)
+		SELECT 'a', i + 1, 'assistant', '', '2026-06-14T10:01:00Z', 'kept-model',
+		'{"output_tokens":1}', repeat('x', 500) || i::text, 'request', 1, 0
+		FROM generate_series(1, %d) AS i`, rangeSwitchFixtureRows))
+	require.NoError(t, err)
 	now := time.Date(2026, 6, 14, 12, 0, 0, 0, time.UTC)
 	f := db.AnalyticsFilter{Timezone: "UTC"}
-	var peak int64
-	retained := func() int64 {
-		var total int64
+	retained := func() {
+		var full, unpriced int64
 		for _, slot := range memo.Snapshot() {
 			for _, row := range slot.Rows {
-				total += pgActivityInputBytes(row) - pgActivityPricedBytes(row.priced)
+				size := pgActivityInputBytes(row)
+				full += size
+				unpriced += size - pgActivityPricedBytes(row.priced)
+				sizes.shrunk = sizes.shrunk || row.priced == nil
+				if row.priced != nil && len(row.usage) > 1 && len(row.priced.rows) > 1 {
+					trimmed := row
+					trimmed.usage = slices.Clone(row.usage[:1])
+					trimmedPriced := *row.priced
+					trimmedPriced.rows = slices.Clone(row.priced.rows[:1])
+					trimmed.priced = &trimmedPriced
+					n := int64(len(row.usage))
+					sizes.usageRows = n
+					sizes.perRow = (size - pgActivityInputBytes(trimmed)) / (n - 1)
+				}
 			}
 		}
-		peak = max(peak, total)
-		return total
+		sizes.full = max(sizes.full, full)
+		sizes.unpriced = max(sizes.unpriced, unpriced)
 	}
 	var queries []activity.Query
 	for _, input := range []activity.QueryInput{
@@ -292,7 +346,7 @@ func rangeSwitchAfterPush(t *testing.T, maxBytes int64) (int64, int64) {
 		assert.Equal(t, []string{"b"}, ids)
 	}
 	require.Len(t, memo.Snapshot(), 3)
-	return peak, productionCap
+	return sizes
 }
 
 func TestPGActivityReportInputRetry(t *testing.T) {
