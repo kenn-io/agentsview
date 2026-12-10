@@ -123,6 +123,33 @@ func TestReadT3DelegationsEarliestParent(t *testing.T) {
 	assert.Equal(t, []T3Delegation{{Parent: a, Child: y}, {Parent: b, Child: x}}, got)
 }
 
+// TestReadT3DelegationsUnreadableEarliestParent: when the earliest delegating
+// run's parent session is unreadable, the child stays unlinked rather than
+// going to a later delegating run.
+func TestReadT3DelegationsUnreadableEarliestParent(t *testing.T) {
+	const (
+		b = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+		x = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+	)
+	path, f := newT3Fixture(t)
+	_, err := f.db.ExecContext(f.t.Context(), `INSERT INTO orchestration_v2_projection_runs VALUES ('ra', 'pt-a'), ('rb', 'pt-b')`)
+	require.NoError(t, err)
+	f.providerThread("pt-a", "ta", "", "")
+	f.providerThread("pt-b", "tb", "claudeAgent", b)
+	f.providerThread("pt-x", "tx", "claudeAgent", x)
+	for _, r := range [][4]string{
+		{"s1", "ra", "tx", "2026-01-01T00:00:00Z"}, // earliest, parent unreadable
+		{"s2", "rb", "tx", "2026-01-02T00:00:00Z"},
+	} {
+		_, err := f.db.ExecContext(f.t.Context(), `INSERT INTO orchestration_v2_projection_subagents VALUES (?, 'p', ?, ?, 'app_owned', ?)`,
+			r[0], r[1], r[2], r[3])
+		require.NoError(t, err)
+	}
+	got, err := ReadT3Delegations(t.Context(), path)
+	require.NoError(t, err)
+	assert.Empty(t, got)
+}
+
 func TestReadT3DelegationsAbsent(t *testing.T) {
 	dir := t.TempDir()
 	got, err := ReadT3Delegations(t.Context(), filepath.Join(dir, "none.sqlite"))
