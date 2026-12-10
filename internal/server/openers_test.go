@@ -189,7 +189,8 @@ func TestLaunchOpenerEditorBundle(t *testing.T) {
 		root := t.TempDir()
 		out := filepath.Join(root, "args")
 		fakeOpen(t, "#!/bin/sh\nprintf '%s\\n' \"$@\" > \""+out+"\"\n")
-		dir := t.TempDir()
+		dir := filepath.Join(t.TempDir(), "my project")
+		require.NoError(t, os.Mkdir(dir, 0o755))
 		bundle := "/Applications/Visual Studio Code.app"
 		require.NoError(t, launchOpener(t.Context(), Opener{Kind: "editor", Bin: bundle}, dir))
 		got, err := os.ReadFile(out)
@@ -201,6 +202,7 @@ func TestLaunchOpenerEditorBundle(t *testing.T) {
 		fakeOpen(t, "#!/bin/sh\necho 'Unable to find application' >&2\nexit 1\n")
 		err := launchOpener(t.Context(),
 			Opener{Kind: "editor", Bin: "/Applications/Gone.app"}, t.TempDir())
-		require.Error(t, err)
+		var exitErr *exec.ExitError
+		require.ErrorAs(t, err, &exitErr)
 	})
 }
