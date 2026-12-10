@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { SessionsPage } from "./pages/sessions-page";
+import { settle } from "./helpers/settle";
 
 // The test fixture seeds 13 root sessions with messages, plus 3 subagent
 // sessions, 1 fork, and 1 empty session. Navigation surfaces show only the
@@ -14,6 +15,7 @@ test.describe("Session count consistency", () => {
   test.beforeEach(async ({ page }) => {
     sp = new SessionsPage(page);
     await sp.goto();
+    await settle(page);
   });
 
   test("navigation counts agree and analytics counts subagents on top", async ({ page }) => {
