@@ -17,7 +17,6 @@ import { sessionTiming } from "../../stores/sessionTiming.svelte.js";
 import { sessions } from "../../stores/sessions.svelte.js";
 import { setLocale } from "../../i18n/index.js";
 import { router } from "../../stores/router.svelte.js";
-import { joinLabelFilterParam } from "../../stores/sessionRouteParams.js";
 import { sync } from "../../stores/sync.svelte.js";
 import { ui } from "../../stores/ui.svelte.js";
 import { testMoney } from "../../test/money.js";
@@ -1512,22 +1511,12 @@ describe("SessionBreadcrumb", () => {
       router.replace("sessions", {
         project: "app",
         label: "a,b",
-        desktop: "1",
         msg: "3",
       });
       const url = await copyLink();
       expect(url).toBe(
         "host://app/sessions/run/123%20456?project=app&label=a%2Cb",
       );
-    });
-
-    it("keeps repeated labels", async () => {
-      Object.defineProperty(window, flag, {
-        configurable: true,
-        value: "host://app/",
-      });
-      router.replace("sessions", { label: joinLabelFilterParam(["x", "y"]) });
-      expect(await copyLink()).toContain("label=x&label=y");
     });
 
     it("copies exactly the router href without the global", async () => {

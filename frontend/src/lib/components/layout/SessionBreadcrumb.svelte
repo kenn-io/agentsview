@@ -101,24 +101,15 @@
   let copiedLinkId = $state("");
   let copiedLinkTimer: ReturnType<typeof setTimeout> | undefined;
 
-  // A host app that embeds this UI may define
-  // `window.__KIT_UI_HOST_APP_LINK_BASE__`, a string URL prefix ending in `/`,
-  // such as `myapp://agentsview/`. "Copy link to session" then copies the
-  // prefix plus the router's session path and filter query, so the link opens
-  // in the host instead of at the page address. The host sets it only for the
-  // archive it shows on this computer; a remote connection falls back to the
-  // page address.
+  // A host app that embeds this page may set
+  // `window.__KIT_UI_HOST_APP_LINK_BASE__` to a URL prefix ending in `/`, such
+  // as `myapp://agentsview/`, for the archive on this computer only. Copy link
+  // to session then copies that prefix plus the session route and filters.
   function hostSessionLink(href: string): string | null {
     const base = (window as { __KIT_UI_HOST_APP_LINK_BASE__?: unknown })
       .__KIT_UI_HOST_APP_LINK_BASE__;
-    if (typeof base !== "string") return null;
-    if (isRemoteConnection()) return null;
-    const parsed = new URL(href, window.location.origin);
-    parsed.searchParams.delete("desktop");
-    const basePath = getBasePath();
-    const path = parsed.pathname.slice(basePath.length).replace(/^\/+/, "");
-    const search = parsed.searchParams.toString();
-    return `${base}${path}${search ? `?${search}` : ""}`;
+    if (typeof base !== "string" || isRemoteConnection()) return null;
+    return base + href.slice(getBasePath().length + 1);
   }
 
   async function copySessionLink() {
