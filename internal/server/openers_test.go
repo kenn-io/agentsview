@@ -189,10 +189,6 @@ func TestLaunchOpenerEditorBundleUsesOpenA(t *testing.T) {
 	require.NoError(t, os.MkdirAll(dir, 0o755))
 	bundle := "/Applications/Visual Studio Code.app"
 	require.NoError(t, launchOpener(t.Context(), Opener{Kind: "editor", Bin: bundle}, dir))
-	require.Eventually(t, func() bool {
-		_, err := os.Stat(out)
-		return err == nil
-	}, 5*time.Second, 5*time.Millisecond)
 	got, err := os.ReadFile(out)
 	require.NoError(t, err)
 	assert.Equal(t, "-a\n"+bundle+"\n"+dir+"\n", string(got))
