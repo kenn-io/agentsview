@@ -35,7 +35,7 @@
   import { sessions } from "../../stores/sessions.svelte.js";
   import { sync } from "../../stores/sync.svelte.js";
   import { settings } from "../../stores/settings.svelte.js";
-  import { fetchableOrigin } from "../../api/runtime.js";
+  import { listenOrigin, usesListenAddress } from "../../api/runtime.js";
   import { router, type Route } from "../../stores/router.svelte.js";
   import {
     downloadExport,
@@ -91,12 +91,15 @@
   }
 
   async function handleCopyMarkdownExportLink() {
-    if (!sessions.activeSessionId) return;
-    if (!settings.loaded) await settings.load();
-    const url = new URL(
-      getMarkdownExportUrl(sessions.activeSessionId),
-      fetchableOrigin(window.location.origin, settings.host, settings.port),
-    ).toString();
+    const id = sessions.activeSessionId;
+    if (!id) return;
+    let origin: string | null = window.location.origin;
+    if (usesListenAddress(origin)) {
+      if (settings.port <= 0) await settings.load();
+      origin = listenOrigin(settings.host, settings.port);
+      if (!origin) return;
+    }
+    const url = new URL(getMarkdownExportUrl(id), origin).toString();
     const ok = await copyToClipboard(url);
     if (!ok) return;
     reportTelemetry("export_run", { format: "markdown_link" });

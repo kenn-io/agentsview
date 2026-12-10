@@ -99,6 +99,25 @@ describe("SettingsStore.load mode handling", () => {
     expect(insights.agent).toBe("codex");
   });
 
+  it("forgets the previous server's address when the server changes", async () => {
+    settingsService.getApiV1Settings.mockResolvedValue({
+      agent_dirs: {},
+      chart_palette: "agentsview",
+      host: "10.0.0.9",
+      port: 9000,
+      terminal: { mode: "auto" },
+    });
+    setServerUrl("https://example.com");
+    await settings.load();
+    expect(settings.port).toBe(9000);
+
+    settingsService.getApiV1Settings.mockReturnValueOnce(new Promise(() => {}));
+    setServerUrl("");
+    void settings.load();
+    expect(settings.host).toBe("");
+    expect(settings.port).toBe(0);
+  });
+
   it("clears the insight agent choice before loading a different server", async () => {
     const { insights } = await import("./insights.svelte.js");
     settingsService.getApiV1Settings.mockResolvedValue({

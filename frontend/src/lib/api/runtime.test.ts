@@ -1,17 +1,18 @@
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { getApiV1Version } from "./generated/metadata/metadata.js";
 import {
   ApiError,
   TransportError,
-  fetchableOrigin,
   isLoopbackHostname,
   isTransient,
+  listenOrigin,
   orvalFetch,
   getServerUrl,
   responseTimingOf,
   SERVER_URL_CHANGE_EVENT,
   setAuthToken,
   setServerUrl,
+  usesListenAddress,
 } from "./runtime.js";
 import { requestUrl } from "../test-support/request-url.js";
 
@@ -212,30 +213,34 @@ describe("isLoopbackHostname", () => {
   });
 });
 
-describe("fetchableOrigin", () => {
-  const invalid = "https://agentsview.example.invalid";
-
+describe("listenOrigin", () => {
   it.each([
+    ["", "http://127.0.0.1:8080"],
     ["0.0.0.0", "http://127.0.0.1:8080"],
     ["::", "http://127.0.0.1:8080"],
-    ["127.0.0.1", "http://127.0.0.1:8080"],
     ["::1", "http://[::1]:8080"],
     ["192.168.1.5", "http://192.168.1.5:8080"],
-  ])("maps listen host %s for an unresolvable page", (host, want) => {
-    expect(fetchableOrigin(invalid, host, 8080)).toBe(want);
+  ])("maps listen host %j", (host, want) => {
+    expect(listenOrigin(host, 8080)).toBe(want);
   });
 
-  it("keeps the page origin when the port is unloaded", () => {
-    expect(fetchableOrigin(invalid, "0.0.0.0", 0)).toBe(invalid);
+  it("returns null when the port is unknown", () => {
+    expect(listenOrigin("0.0.0.0", 0)).toBeNull();
+  });
+});
+
+describe("usesListenAddress", () => {
+  it("is true for a page that never resolves", () => {
+    expect(usesListenAddress("https://agentsview.example.invalid")).toBe(true);
   });
 
-  it("keeps the page origin when the host is empty", () => {
-    expect(fetchableOrigin(invalid, "", 8080)).toBe(invalid);
+  it("is false for a resolvable page", () => {
+    expect(usesListenAddress("http://localhost:3000")).toBe(false);
   });
 
-  it("keeps a resolvable page origin", () => {
-    expect(fetchableOrigin("http://localhost:3000", "0.0.0.0", 8080)).toBe(
-      "http://localhost:3000",
-    );
+  it("is false for a remote connection", () => {
+    setServerUrl("http://other:9000");
+    onTestFinished(() => setServerUrl(""));
+    expect(usesListenAddress("https://agentsview.example.invalid")).toBe(false);
   });
 });

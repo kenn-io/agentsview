@@ -246,7 +246,7 @@ describe("AppHeader export actions", () => {
       settings.host = "";
       settings.port = 0;
     });
-    settings.loaded = false;
+    settings.port = 0;
     vi.spyOn(settings, "load").mockImplementation(async () => {
       settings.host = "0.0.0.0";
       settings.port = 8080;
@@ -265,15 +265,56 @@ describe("AppHeader export actions", () => {
     );
   });
 
-  it("copies a loopback markdown export link when the page origin never resolves", async () => {
+  it("copies nothing when settings fail to load", async () => {
     vi.stubGlobal("location", new URL("https://agentsview.example.invalid/"));
     onTestFinished(() => {
       vi.unstubAllGlobals();
       settings.host = "";
       settings.port = 0;
     });
-    settings.host = "0.0.0.0";
-    settings.port = 8080;
+    settings.host = "";
+    settings.port = 0;
+    const load = vi.spyOn(settings, "load").mockResolvedValue(undefined);
+    component = mount(AppHeader, { target: document.body });
+    await tick();
+
+    await openMoreActions();
+    menuItem("Copy markdown export link")!.click();
+
+    await vi.waitFor(() => expect(load).toHaveBeenCalled());
+    await tick();
+    expect(mocks.copyToClipboard).not.toHaveBeenCalled();
+  });
+
+  it("copies the link of the session chosen when the click happened", async () => {
+    vi.stubGlobal("location", new URL("https://agentsview.example.invalid/"));
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+      settings.host = "";
+      settings.port = 0;
+    });
+    settings.port = 0;
+    vi.spyOn(settings, "load").mockImplementation(async () => {
+      sessions.activeSessionId = "sess-456";
+      settings.host = "0.0.0.0";
+      settings.port = 8080;
+    });
+    component = mount(AppHeader, { target: document.body });
+    await tick();
+
+    await openMoreActions();
+    menuItem("Copy markdown export link")!.click();
+
+    await vi.waitFor(() =>
+      expect(mocks.copyToClipboard).toHaveBeenCalledWith(
+        "http://127.0.0.1:8080/api/v1/sessions/sess-123/md",
+      ),
+    );
+  });
+
+  it("does not load settings for a browser-tab copy", async () => {
+    settings.port = 0;
+    const load = vi.spyOn(settings, "load").mockResolvedValue(undefined);
     component = mount(AppHeader, { target: document.body });
     await tick();
 
@@ -281,8 +322,9 @@ describe("AppHeader export actions", () => {
     menuItem("Copy markdown export link")!.click();
     await tick();
 
+    expect(load).not.toHaveBeenCalled();
     expect(mocks.copyToClipboard).toHaveBeenCalledWith(
-      "http://127.0.0.1:8080/api/v1/sessions/sess-123/md",
+      "http://localhost:3000/api/v1/sessions/sess-123/md",
     );
   });
 
