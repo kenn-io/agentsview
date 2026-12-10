@@ -166,31 +166,16 @@ func detectOpeners() []Opener {
 func findOpeners(candidates []openerCandidate) []Opener {
 	var result []Opener
 	for _, c := range candidates {
-		// Try app bundle path first (macOS GUI apps).
+		// Try app bundle path first (macOS GUI apps), then each
+		// binary or bundle in order.
+		bins := c.bins
 		if c.appPath != "" {
-			if _, err := os.Stat(c.appPath); err == nil {
-				result = append(result, Opener{
-					ID:   c.id,
-					Name: c.name,
-					Kind: c.kind,
-					Bin:  c.appPath,
-				})
-				continue
-			}
+			bins = append([]string{c.appPath}, c.bins...)
 		}
-		// Fall back to PATH-based binary detection. An .app entry
-		// is an on-disk bundle, checked with os.Stat.
-		for _, bin := range c.bins {
-			path := bin
-			if isAppBundle(bin) {
-				if _, err := os.Stat(bin); err != nil {
-					continue
-				}
-			} else {
-				var err error
-				if path, err = exec.LookPath(bin); err != nil {
-					continue
-				}
+		for _, bin := range bins {
+			path, ok := resolveBin(bin)
+			if !ok {
+				continue
 			}
 			result = append(result, Opener{
 				ID:   c.id,
@@ -203,6 +188,17 @@ func findOpeners(candidates []openerCandidate) []Opener {
 	}
 
 	return result
+}
+
+// resolveBin reports where bin lives: an .app entry is an on-disk
+// bundle checked with os.Stat; anything else is looked up on PATH.
+func resolveBin(bin string) (string, bool) {
+	if isAppBundle(bin) {
+		_, err := os.Stat(bin)
+		return bin, err == nil
+	}
+	path, err := exec.LookPath(bin)
+	return path, err == nil
 }
 
 type openRequest struct {

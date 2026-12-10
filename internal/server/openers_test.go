@@ -123,34 +123,37 @@ func TestDetectOpenersFindsExplorerWithoutPath(t *testing.T) {
 }
 
 func TestFindOpenersMacEditorBundles(t *testing.T) {
-	root := t.TempDir()
-	t.Setenv("PATH", t.TempDir())
-	rooted := func(c openerCandidate) openerCandidate {
-		bins := make([]string, len(c.bins))
-		for i, b := range c.bins {
-			bins[i] = strings.Replace(b, "/Applications", root, 1)
-		}
-		c.bins = bins
-		return c
+	// Expected bundles are listed here, apart from the candidate
+	// table, so dropping one from the table fails this test.
+	want := []struct{ id, bundle string }{
+		{"cursor", "Cursor.app"},
+		{"cursor", "Grok Build.app"},
+		{"vscode", "Visual Studio Code.app"},
+		{"zed", "Zed.app"},
+		{"sublime", "Sublime Text.app"},
 	}
-	for _, c := range darwinOpenerCandidates {
-		if c.kind != "editor" {
-			continue
-		}
-		for _, bin := range c.bins {
-			if !isAppBundle(bin) {
-				continue
+	for _, w := range want {
+		t.Run(w.id+"/"+w.bundle, func(t *testing.T) {
+			root := t.TempDir()
+			t.Setenv("PATH", t.TempDir())
+			bundle := filepath.Join(root, w.bundle)
+			require.NoError(t, os.MkdirAll(bundle, 0o755))
+			var cand openerCandidate
+			for _, c := range darwinOpenerCandidates {
+				if c.id == w.id {
+					cand = c
+				}
 			}
-			t.Run(c.id+"/"+filepath.Base(bin), func(t *testing.T) {
-				cand := rooted(c)
-				bundle := strings.Replace(bin, "/Applications", root, 1)
-				require.NoError(t, os.MkdirAll(bundle, 0o755))
-				t.Cleanup(func() { _ = os.RemoveAll(bundle) })
-				got := findOpeners([]openerCandidate{cand})
-				require.Len(t, got, 1)
-				assert.Equal(t, bundle, got[0].Bin)
-			})
-		}
+			require.NotEmpty(t, cand.id)
+			bins := make([]string, len(cand.bins))
+			for i, b := range cand.bins {
+				bins[i] = strings.Replace(b, "/Applications", root, 1)
+			}
+			cand.bins = bins
+			got := findOpeners([]openerCandidate{cand})
+			require.Len(t, got, 1)
+			assert.Equal(t, bundle, got[0].Bin)
+		})
 	}
 }
 
