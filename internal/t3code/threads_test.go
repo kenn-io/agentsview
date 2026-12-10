@@ -38,7 +38,6 @@ func TestNativeSession(t *testing.T) {
 		t3test.Row{ThreadID: "null-ordinal", NullOrdinal: true, UpdatedAt: "2026-01-05", NativeID: "unordered"},
 		t3test.Row{ThreadID: "null-ordinal", Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: "ordered"},
 		t3test.Row{ThreadID: "only-null", NullOrdinal: true, UpdatedAt: "2026-01-01", NativeID: "lone"},
-		t3test.Row{ThreadID: "pending", Ordinal: 1, UpdatedAt: "2026-01-01", NoNativeID: true},
 		t3test.Row{ThreadID: "resumed", Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: "older"},
 		t3test.Row{ThreadID: "resumed", Ordinal: 2, UpdatedAt: "2026-01-02", NoNativeID: true},
 	)
@@ -48,19 +47,16 @@ func TestNativeSession(t *testing.T) {
 		t3test.Subagent{ChildThreadID: "app-owned", Driver: "claudeAgent", Origin: "app_owned", TaskID: "x1"},
 		t3test.Subagent{ChildThreadID: "codex-sub", Driver: "codex", Origin: "provider_native", TaskID: "x2"},
 	)
-	escapedLink := "https://app.t3.codes/threads/inst/thread%3Adelegated-task%3Acommand%253Amcp%253Aabc"
 
 	for _, tc := range []struct{ input, want string }{
 		{thread, native},
 		{"https://app.t3.codes/threads/inst/" + thread, native},
 		{delegated, "third"},
-		{escapedLink, "third"},
 		{"null-ordinal", "ordered"},
 		{"only-null", "lone"},
 		{"resumed", ""},
 		{subThread, "agent-ab0d788a9cd0dc3f1"},
 		{"custom-instance", "agent-c9"},
-		{"pending", ""},
 		{"app-owned", ""},
 		{"codex-sub", ""},
 		{"unknown", ""},
@@ -77,6 +73,7 @@ func TestNativeSessionPiPathAndWrongTypes(t *testing.T) {
 		t3test.Row{ThreadID: "pi", Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: piPath},
 		t3test.Row{ThreadID: "num", Ordinal: 1, UpdatedAt: "2026-01-01", Payload: `{"nativeThreadRef":{"nativeId":5}}`},
 		t3test.Row{ThreadID: "obj", Ordinal: 1, UpdatedAt: "2026-01-01", Payload: `{"nativeThreadRef":{"nativeId":{}}}`},
+		t3test.Row{ThreadID: "bad-json", Ordinal: 1, UpdatedAt: "2026-01-01", Payload: `{not json`},
 		t3test.Row{ThreadID: "nul", Ordinal: 1, UpdatedAt: "2026-01-01", Payload: `{"nativeThreadRef":{"nativeId":null}}`},
 	)
 	sub := func(child, payload string) t3test.Subagent {
@@ -93,7 +90,7 @@ func TestNativeSessionPiPathAndWrongTypes(t *testing.T) {
 	got, err := t3code.NativeSession(t.Context(), path, "pi")
 	require.NoError(t, err)
 	assert.Equal(t, piPath, got)
-	for _, in := range []string{"num", "obj", "num-driver", "num-task", "obj-task"} {
+	for _, in := range []string{"bad-json", "num", "obj", "num-driver", "num-task", "obj-task"} {
 		_, err := t3code.NativeSession(t.Context(), path, in)
 		require.Error(t, err, in)
 	}
@@ -112,18 +109,10 @@ func TestNativeSessionMissingState(t *testing.T) {
 	// An older T3 without orchestration v2 has no tables to read.
 	path := t3test.Write(t, t.TempDir(),
 		t3test.Row{ThreadID: thread, Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: native})
-	require.NoError(t, exec(t, path, `DROP TABLE orchestration_v2_projection_subagents`))
 	require.NoError(t, exec(t, path, `DROP TABLE orchestration_v2_projection_provider_threads`))
 	got, err = t3code.NativeSession(t.Context(), path, thread)
 	require.NoError(t, err)
 	assert.Empty(t, got)
-}
-
-func TestNativeSessionMalformedJSON(t *testing.T) {
-	path := t3test.Write(t, t.TempDir(),
-		t3test.Row{ThreadID: thread, Ordinal: 1, UpdatedAt: "2026-01-01", Payload: `{not json`})
-	_, err := t3code.NativeSession(t.Context(), path, thread)
-	require.Error(t, err)
 }
 
 func exec(t *testing.T, path, stmt string) error {

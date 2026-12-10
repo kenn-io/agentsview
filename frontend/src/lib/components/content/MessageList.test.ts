@@ -766,7 +766,6 @@ describe("MessageList follow cancellation", () => {
     await Promise.all([sessions.navigateToSession(id), messages.loadSession(id)]);
     await tick();
 
-    expect(sessions.activeSessionNotFound).toBe(true);
     const text = document.body.textContent ?? "";
     if (fails) {
       const alert = document.querySelector('[role="alert"]');

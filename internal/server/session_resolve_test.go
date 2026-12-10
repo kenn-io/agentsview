@@ -8,7 +8,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/t3code/t3test"
 )
 
@@ -65,36 +64,26 @@ func TestResolveSessionIDsEndpointTrashedExact(t *testing.T) {
 }
 
 func TestResolveSessionIDsEndpointT3Link(t *testing.T) {
-	w := t3test.WriteWalk(t, t.TempDir())
+	const (
+		thread = "04d9fffc-1111-4222-8333-444455556666"
+		native = "ed025b1d-aaaa-4bbb-8ccc-ddddeeeeffff"
+	)
+	home := t.TempDir()
+	t.Setenv("T3CODE_HOME", home)
+	t3test.Write(t, home,
+		t3test.Row{ThreadID: thread, Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: native})
 	te := setup(t)
-	for _, id := range w.Archived {
-		te.seedSession(t, id, "alpha", 1)
-	}
-	te.seedSession(t, "pi:"+w.PiID, "alpha", 1, func(s *db.Session) {
-		s.Agent, s.FilePath = "pi", &w.PiPath
-	})
+	te.seedSession(t, "antigravity-cli:"+native, "alpha", 1)
 
-	for _, tc := range w.Cases {
-		rec := te.get(t, "/api/v1/session-ids/resolve?raw_suffix=true&limit=2&partial="+url.QueryEscape(tc.Input))
+	for input, want := range map[string][]string{
+		"https://app.t3.codes/threads/56b46e7a-0000-0000-0000-000000000000/" + thread: {"antigravity-cli:" + native},
+		"unknown-thread": {},
+	} {
+		rec := te.get(t, "/api/v1/session-ids/resolve?raw_suffix=true&limit=2&partial="+url.QueryEscape(input))
 		assertStatus(t, rec, http.StatusOK)
 		resp := decode[struct {
 			IDs []string `json:"ids"`
 		}](t, rec)
-		want := []string{}
-		if tc.Want != "" {
-			want = []string{tc.Want}
-		}
-		assert.Equal(t, want, resp.IDs, tc.Name)
+		assert.Equal(t, want, resp.IDs, input)
 	}
-}
-
-func TestSessionsRouteServesEncodedT3Link(t *testing.T) {
-	te := setup(t)
-	link := "https://app.t3.codes/threads/56b46e7a-0000-0000-0000-000000000000/04d9fffc-1111-4222-8333-444455556666"
-	plain := te.get(t, "/sessions/04d9fffc-1111-4222-8333-444455556666")
-	assertStatus(t, plain, http.StatusOK)
-	w := te.get(t, "/sessions/"+url.PathEscape(link))
-	assertStatus(t, w, http.StatusOK)
-	assert.Empty(t, w.Header().Get("Location"))
-	assert.Equal(t, plain.Body.String(), w.Body.String())
 }

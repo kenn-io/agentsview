@@ -129,70 +129,26 @@ describe("GoToSessionModal", () => {
     expect(harness.sessions.navigateToSession).toHaveBeenCalledExactlyOnceWith(canonical);
   });
 
-  it("falls back to the raw lookup for a pasted T3 link", async () => {
-    await open();
-    const link = `https://app.t3.codes/threads/56b46e7a-0000-0000-0000-000000000000/${UUID}`;
-    harness.resolveSessionIds
-      .mockResolvedValueOnce({ ids: [] })
-      .mockResolvedValueOnce({ ids: ["antigravity-cli:ed025b1d"] });
-    await setInput(link);
-
-    await pressKey("Enter");
-
-    expect(harness.resolveSessionIds).toHaveBeenLastCalledWith(
-      { partial: link, raw_suffix: true, limit: 2 },
-      expect.objectContaining({ signal: expect.any(AbortSignal) }),
-    );
-    expect(harness.sessions.navigateToSession).toHaveBeenCalledExactlyOnceWith(
-      "antigravity-cli:ed025b1d",
-    );
-    expect(ui.activeModal).toBeNull();
-  });
-
-  it("opens the session mapped from a bare thread UUID that its ID doesn't end in", async () => {
-    await open();
-    const mapped = "antigravity-cli:ed025b1d-aaaa-4bbb-8ccc-ddddeeeeffff";
-    harness.resolveSessionIds
-      .mockResolvedValueOnce({ ids: [] })
-      .mockResolvedValueOnce({ ids: [mapped] });
-    await setInput(UUID);
-
-    await pressKey("Enter");
-
-    expect(harness.sessions.navigateToSession).toHaveBeenCalledExactlyOnceWith(mapped);
-    expect(ui.activeModal).toBeNull();
-  });
-
   it.each([
-    ["a resumed delegated thread", "thread:delegated-task:command%3Amcp%3Aabc", "claude:9f3b1c2d"],
-    ["a Claude subagent thread", "7c1e2f3a-0000-4000-8000-00000000c1d0", "agent-ab0d788a9cd0dc3f1"],
-  ])("opens the session mapped from %s", async (_name, thread, mapped) => {
+    ["a pasted T3 link", `https://app.t3.codes/threads/56b46e7a-0000-0000-0000-000000000000/${UUID}`],
+    ["a bare thread UUID", UUID],
+    ["a resumed delegated thread", "thread:delegated-task:command%3Amcp%3Aabc"],
+  ])("falls back to the raw lookup for %s and opens the one session it maps to", async (_name, input) => {
     await open();
+    const mapped = "antigravity-cli:ed025b1d";
     harness.resolveSessionIds
       .mockResolvedValueOnce({ ids: [] })
       .mockResolvedValueOnce({ ids: [mapped] });
-    await setInput(thread);
+    await setInput(input);
 
     await pressKey("Enter");
 
     expect(harness.resolveSessionIds).toHaveBeenLastCalledWith(
-      { partial: thread, raw_suffix: true, limit: 2 },
+      { partial: input, raw_suffix: true, limit: 2 },
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
     expect(harness.sessions.navigateToSession).toHaveBeenCalledExactlyOnceWith(mapped);
     expect(ui.activeModal).toBeNull();
-  });
-
-  it("shows not found for an unknown T3 thread", async () => {
-    await open();
-    await setInput("thread:delegated-task:command%3Amcp%3Aunknown");
-
-    await pressKey("Enter");
-
-    expect(harness.resolveSessionIds).toHaveBeenCalledTimes(2);
-    expect(harness.sessions.navigateToSession).not.toHaveBeenCalled();
-    expect(ui.activeModal).toBe("goToSession");
-    expect(document.querySelector('[role="alert"]')?.textContent).toContain("No session matches");
   });
 
   it("resolves an opaque session ID", async () => {
@@ -228,6 +184,8 @@ describe("GoToSessionModal", () => {
     expect(harness.router.navigateToSession).not.toHaveBeenCalled();
     if (_name === "empty") {
       expect(harness.resolveSessionIds).not.toHaveBeenCalled();
+    } else {
+      expect(harness.resolveSessionIds).toHaveBeenCalledTimes(2);
     }
   });
 

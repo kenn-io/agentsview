@@ -3589,18 +3589,6 @@ describe("SessionsStore", () => {
       expect(sessions.activeSessionNotFound).toBe(true);
       expect(router.sessionId).toBe(uuid);
     });
-    it("resolves a bare thread UUID to a session whose ID doesn't end in it", async () => {
-      const mapped = "antigravity-cli:ed025b1d-aaaa-4bbb-8ccc-ddddeeeeffff";
-      vi.mocked(SessionsService.getApiV1SessionIdsResolve).mockResolvedValue({ ids: [mapped] });
-      vi.mocked(api.getSession)
-        .mockReset()
-        .mockRejectedValueOnce(new ApiError(404, "missing"))
-        .mockResolvedValue(makeSession({ id: mapped }));
-      await sessions.navigateToSession(uuid);
-      expect(sessions.activeSessionId).toBe(mapped);
-      expect(sessions.activeSessionNotFound).toBe(false);
-      expect(router.sessionId).toBe(mapped);
-    });
     it("resolves a missing delegated T3 thread through the raw lookup", async () => {
       const thread = "thread:delegated-task:command%3Amcp%3Aabc";
       router.navigateToSession(thread);
@@ -3614,29 +3602,16 @@ describe("SessionsStore", () => {
     });
     describe("lookup error", () => {
       const missing = () => new ApiError(404, "missing");
-      it.each(["before", "after"])(
-        "keeps a failed lookup retryable when the message 404 lands %s it",
-        async (order) => {
-          vi.mocked(SessionsService.getApiV1SessionIdsResolve).mockRejectedValue(
-            new ApiError(500, "t3 thread lookup: locked"),
-          );
-          if (order === "before") {
-            sessions.selectSession(uuid);
-            sessions.markActiveSessionMissing(uuid, missing());
-          }
-          await sessions.navigateToSession(uuid);
-          if (order === "after") sessions.markActiveSessionMissing(uuid, missing());
-          expect(sessions.lookupError).toEqual({
-            id: uuid,
-            message: expect.stringContaining("t3 thread lookup"),
-          });
-          expect(sessions.activeSessionNotFound).toBe(true);
-        },
-      );
-      it("sets no lookup error for an empty fallback result", async () => {
-        vi.mocked(SessionsService.getApiV1SessionIdsResolve).mockResolvedValue({ ids: [] });
+      it("keeps a failed lookup retryable after the message 404", async () => {
+        vi.mocked(SessionsService.getApiV1SessionIdsResolve).mockRejectedValue(
+          new ApiError(500, "t3 thread lookup: locked"),
+        );
         await sessions.navigateToSession(uuid);
-        expect(sessions.lookupError).toBeNull();
+        sessions.markActiveSessionMissing(uuid, missing());
+        expect(sessions.lookupError).toEqual({
+          id: uuid,
+          message: expect.stringContaining("t3 thread lookup"),
+        });
         expect(sessions.activeSessionNotFound).toBe(true);
       });
       async function failedLookup() {

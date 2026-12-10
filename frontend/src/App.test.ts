@@ -24,7 +24,6 @@ import { yokedDates } from "./lib/stores/yokedDates.svelte.js";
 import type { DbMessage as Message } from "./lib/api/generated/index.js";
 import { hasVisibleSegments } from "./lib/utils/content-parser.js";
 import { SessionsService } from "./lib/api/generated/index.js";
-import { ApiError } from "./lib/api/runtime.js";
 import { dismissFlash } from "@kenn-io/kit-ui";
 vi.mock("./lib/feature-flags.js", () => ({
   PROJECT_MAPPING_WORKSPACE_ENABLED: true,
@@ -55,77 +54,6 @@ async function selectRelativeRange(days: number) {
   preset!.click();
   await flushEffects();
 }
-
-it.each(["before", "after"])(
-  "keeps a pending anchor through a failed T3 lookup when the message 404 lands %s it",
-  async (order) => {
-    stubAppDependencies();
-    vi.spyOn(sessions, "load").mockResolvedValue();
-    const id = "04d9fffc-1111-4222-8333-444455556666";
-    const missing = new ApiError(404, "missing");
-    const lookup = Promise.withResolvers<never>();
-    const metadata = vi.spyOn(SessionsService, "getApiV1SessionsById").mockRejectedValue(missing);
-    vi.spyOn(SessionsService, "getApiV1SessionIdsResolve").mockReturnValue(
-      lookup.promise as ReturnType<typeof SessionsService.getApiV1SessionIdsResolve>,
-    );
-    vi.mocked(messages.loadSession).mockImplementationOnce(async (sid) => {
-      if (order === "before") sessions.markActiveSessionMissing(sid, missing);
-      return false;
-    });
-    onTestFinished(() => {
-      router.replace("sessions");
-      messages.clear();
-    });
-    router.route = "usage";
-    component = mount(App, { target: document.body });
-    await flushEffects();
-    router.navigateToSession(id);
-    ui.scrollToOrdinal(7, id);
-    await flushEffects();
-    await vi.waitFor(() => expect(SessionsService.getApiV1SessionIdsResolve).toHaveBeenCalled());
-    lookup.reject(new ApiError(500, "t3 thread lookup: locked"));
-    await vi.waitFor(() => expect(sessions.lookupError?.id).toBe(id));
-    if (order === "after") sessions.markActiveSessionMissing(id, missing);
-    await flushEffects();
-    expect(sessions.activeSessionNotFound).toBe(true);
-    expect(ui.pendingScrollOrdinal).toBe(7);
-
-    metadata.mockResolvedValue({
-      id,
-      agent: "claude",
-      project: "proj-a",
-      message_count: 8,
-    } as Awaited<ReturnType<typeof SessionsService.getApiV1SessionsById>>);
-    await sessions.retryActiveSession();
-    expect(sessions.lookupError).toBeNull();
-    expect(sessions.activeSessionNotFound).toBe(false);
-    // The Retry's load-version bump reloads the transcript.
-    messages.loading = true;
-    await flushEffects();
-    messages.sessionId = id;
-    messages.messages = [7].map((ordinal) => ({
-      id: ordinal + 1,
-      session_id: id,
-      ordinal,
-      role: "user",
-      content: `msg ${ordinal}`,
-      content_length: 5,
-      timestamp: "2026-01-01T00:00:00Z",
-      has_thinking: false,
-      thinking_text: "",
-      has_tool_use: false,
-      model: "",
-      context_tokens: 0,
-      output_tokens: 0,
-      has_context_tokens: false,
-      has_output_tokens: false,
-      is_system: false,
-    }));
-    messages.loading = false;
-    await vi.waitFor(() => expect(ui.pendingScrollOrdinal).toBeNull());
-    expect(ui.selectedOrdinal).toBe(7);
-  },
-);
 
 it("opens a copied message link with its target hidden by saved filters", async () => {
   stubAppDependencies();

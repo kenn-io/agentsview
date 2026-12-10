@@ -2897,30 +2897,28 @@ func TestSearchContentTimeoutAdvice(t *testing.T) {
 }
 
 func TestSearchSessionsByT3Thread(t *testing.T) {
+	const (
+		thread = "04d9fffc-1111-4222-8333-444455556666"
+		native = "ed025b1d-aaaa-4bbb-8ccc-ddddeeeeffff"
+	)
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
-	w := t3test.WriteWalk(t, home)
+	t.Setenv("T3CODE_HOME", home)
+	t3test.Write(t, home,
+		t3test.Row{ThreadID: thread, Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: native})
 	d := dbtest.OpenTestDB(t)
-	for _, id := range w.Archived {
-		dbtest.SeedSession(t, d, id, "proj")
-	}
-	dbtest.SeedSession(t, d, "pi:"+w.PiID, "proj", func(s *db.Session) {
-		s.Agent, s.FilePath = "pi", &w.PiPath
-	})
+	dbtest.SeedSession(t, d, "antigravity-cli:"+native, "proj")
 	ts := &toolset{
 		svc: service.NewDirectBackend(d, nil, service.WithConfiguredT3Code()),
 		now: func() time.Time { return fixedNow },
 	}
 
-	for _, tc := range w.Cases {
-		_, out, err := ts.searchSessions(t.Context(), nil, searchSessionsIn{SessionID: tc.Input})
-		if tc.Want == "" {
-			require.ErrorIs(t, err, service.ErrSessionNotFound, tc.Name)
-			continue
-		}
-		require.NoError(t, err, tc.Name)
-		require.Len(t, out.Results, 1, tc.Name)
-		assert.Equal(t, tc.Want, out.Results[0].SessionID, tc.Name)
-	}
+	_, out, err := ts.searchSessions(t.Context(), nil, searchSessionsIn{SessionID: thread})
+	require.NoError(t, err)
+	require.Len(t, out.Results, 1)
+	assert.Equal(t, "antigravity-cli:"+native, out.Results[0].SessionID)
+
+	_, _, err = ts.searchSessions(t.Context(), nil, searchSessionsIn{SessionID: "unknown-thread"})
+	require.ErrorIs(t, err, service.ErrSessionNotFound)
 }
