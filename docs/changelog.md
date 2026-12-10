@@ -104,6 +104,11 @@ The latest release is
   original rollout files, including its earlier history pages, from configured
   local, mirror, S3, or snapshot sources and prints a `codex resume` command.
   See [CLI Reference](/docs/commands/#agentsview-session).
+- `agentsview session materialize` also recovers a Claude or Codex session
+  whose original transcript survives only in the local retained archive or a
+  configured directory attachment, installing its exact bytes and native
+  companions without replacing existing files. See
+  [CLI Reference](/docs/commands/#agentsview-session).
 - Follow a shared embedding server that lists AgentsView to enable **Search by
   meaning** automatically after restart where the built-in choice applies;
   **Settings > Search by meaning** displays the shared server's host and port.

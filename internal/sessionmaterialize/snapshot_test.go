@@ -17,11 +17,12 @@ import (
 	"go.kenn.io/agentsview/internal/rawarchive"
 	syncer "go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testjsonl"
+	"go.kenn.io/docbank/docbank"
 )
 
 const snapshotDevice = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
-func backupAndDrainFixture(t *testing.T, root string, roots []rawarchive.RootSpec) (config.Config, *db.DB, string) {
+func backupAndDrainFixture(t *testing.T, root string, roots []rawarchive.RootSpec, attachDirectory bool) (config.Config, *db.DB, string) {
 	t.Helper()
 	ctx := t.Context()
 	data := filepath.Join(root, "data")
@@ -57,6 +58,9 @@ func backupAndDrainFixture(t *testing.T, root string, roots []rawarchive.RootSpe
 		ArchiveContent: config.ArchiveContentFull,
 		ArchiveSources: []config.ArchiveSource{{Name: "fixture", Repository: repository, Snapshot: report.SnapshotID}},
 	}
+	if attachDirectory {
+		cfg.ArchiveSources = append(cfg.ArchiveSources, config.ArchiveSource{Name: "directory", Directory: seed})
+	}
 	engine := syncer.NewEngine(ctx, receiver, syncer.EngineConfig{Ephemeral: true})
 	t.Cleanup(engine.Close)
 	manager, err := archivesource.NewManager(ctx, cfg, receiver, engine, nil)
@@ -80,7 +84,7 @@ func TestMaterializeSnapshotInstallsCapturedCompanions(t *testing.T) {
 	dbtest.WriteTestFile(t, filepath.Join(projects, "project", id, "tool-results", "tool.txt"), []byte("tool output"))
 	dbtest.WriteTestFile(t, filepath.Join(projects, "project", id, "subagents", "agent-child.jsonl"), []byte(child))
 
-	cfg, receiver, snapshotID := backupAndDrainFixture(t, root, []rawarchive.RootSpec{{Provider: "claude", Path: projects}})
+	cfg, receiver, snapshotID := backupAndDrainFixture(t, root, []rawarchive.RootSpec{{Provider: "claude", Path: projects}}, true)
 	session, err := receiver.GetSessionFull(ctx, snapshotDevice+"~"+id)
 	require.NoError(t, err)
 	require.NotNil(t, session)
@@ -110,6 +114,12 @@ func TestMaterializeSnapshotInstallsCapturedCompanions(t *testing.T) {
 	entries, err := os.ReadDir(scratch)
 	require.NoError(t, err)
 	assert.Empty(t, entries)
+
+	checkDirectoryRouting(t, cfg, receiver, session, cwd, map[string]string{
+		filepath.Join("projects", "fixture", id+".jsonl"):                          primary,
+		filepath.Join("projects", "fixture", id, "tool-results", "tool.txt"):       "tool output",
+		filepath.Join("projects", "fixture", id, "subagents", "agent-child.jsonl"): child,
+	})
 
 	bad := *session
 	bad.Machine = "wrong-device"
@@ -146,7 +156,7 @@ func TestMaterializeCodexSnapshotLineage(t *testing.T) {
 	dbtest.WriteTestFile(t, filepath.Join(live, pageName), []byte(page))
 	dbtest.WriteTestFile(t, filepath.Join(codexHome, "archived_sessions", parentName), []byte(ancestor))
 
-	cfg, receiver, snapshotID := backupAndDrainFixture(t, root, []rawarchive.RootSpec{{Provider: "codex", Path: live}})
+	cfg, receiver, snapshotID := backupAndDrainFixture(t, root, []rawarchive.RootSpec{{Provider: "codex", Path: live}}, true)
 	session, err := receiver.GetSessionFull(ctx, snapshotDevice+"~codex:"+thread)
 	require.NoError(t, err)
 	require.NotNil(t, session)
@@ -156,6 +166,90 @@ func TestMaterializeCodexSnapshotLineage(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "snapshot:"+snapshotID, result.Source)
 	assertInstalledBytes(t, result.Paths, [][]byte{[]byte(ancestor), []byte(page)})
+	checkDirectoryRouting(t, cfg, receiver, session, t.TempDir(), map[string]string{
+		filepath.Join("sessions", "2024", "01", "15", parentName): ancestor,
+		filepath.Join("sessions", "2026", "01", "01", pageName):   page,
+	})
+}
+
+func checkDirectoryRouting(t *testing.T, cfg config.Config, receiver *db.DB, session *db.Session, cwd string, expected map[string]string) {
+	t.Helper()
+	owners, err := receiver.ArchiveSessionOwners(t.Context(), session.ID)
+	require.NoError(t, err)
+	require.True(t, hasDirectoryOwner(owners), "directory attachment must own this source")
+	directoryOnly := cfg
+	directoryOnly.ArchiveSources = cfg.ArchiveSources[1:]
+	directory := directoryOnly.ArchiveSources[0].Directory
+	beforeDB, _, beforeNames := seedArchiveState(t, directory)
+	setHome := func() string {
+		t.Helper()
+		home := t.TempDir()
+		if session.Agent == "codex" {
+			t.Setenv("CODEX_HOME", home)
+		} else {
+			t.Setenv("CLAUDE_CONFIG_DIR", home)
+		}
+		return home
+	}
+	checkInstalled := func(home string, result Result) {
+		t.Helper()
+		var paths []string
+		for rel, want := range expected {
+			name := filepath.Join(home, rel)
+			paths = append(paths, name)
+			got, err := os.ReadFile(name)
+			require.NoError(t, err)
+			assert.Equal(t, want, string(got))
+		}
+		assert.ElementsMatch(t, paths, result.Paths)
+	}
+	home := setHome()
+	result, err := Materialize(t.Context(), directoryOnly, receiver, session, cwd)
+	require.NoError(t, err)
+	assert.Contains(t, result.Source, "directory:")
+	checkInstalled(home, result)
+	// The imported foreign session's archive URI must retain its exact owner
+	// binding; a different root is not an alternate source.
+	require.NotNil(t, session.FilePath)
+	assert.Contains(t, *session.FilePath, "archive://")
+	wrong := *session
+	wrongPath := "archive://wrong-root/source"
+	wrong.FilePath = &wrongPath
+	_, err = Materialize(t.Context(), directoryOnly, receiver, &wrong, cwd)
+	require.ErrorContains(t, err, "binding")
+	vault, err := docbank.New(t.Context(), docbank.Config{Root: filepath.Join(directoryOnly.ArchiveSources[0].Directory, rawarchive.Directory, "artifacts")})
+	require.NoError(t, err)
+	busyVault := vault
+	t.Cleanup(func() { _ = busyVault.Close() })
+	_, err = Materialize(t.Context(), directoryOnly, receiver, session, cwd)
+	require.ErrorIs(t, err, docbank.ErrVaultLocked)
+	require.ErrorContains(t, err, "archive is busy")
+	require.NoError(t, vault.Close())
+	afterDB, _, afterNames := seedArchiveState(t, directory)
+	assert.Equal(t, beforeDB, afterDB)
+	assert.Equal(t, beforeNames, afterNames)
+	unavailable := cfg
+	unavailable.ArchiveSources = append([]config.ArchiveSource(nil), cfg.ArchiveSources...)
+	unavailable.ArchiveSources[0].Repository = filepath.Join(t.TempDir(), "missing")
+	home = setHome()
+	result, err = Materialize(t.Context(), unavailable, receiver, session, cwd)
+	require.NoError(t, err)
+	assert.Contains(t, result.Source, "directory:")
+	checkInstalled(home, result)
+	// Corrupt the already attached snapshot; its valid directory alternate must not mask the error.
+	manifest := filepath.Join(cfg.ArchiveSources[0].Repository, "snapshots", cfg.ArchiveSources[0].Snapshot+".mvmanifest")
+	original, err := os.ReadFile(manifest)
+	require.NoError(t, err)
+	require.NoError(t, os.Chmod(manifest, 0o600))
+	require.NoError(t, os.WriteFile(manifest, []byte("corrupt"), 0o600))
+	t.Cleanup(func() { _ = os.WriteFile(manifest, original, 0o600) })
+	brokenHome := setHome()
+	_, err = Materialize(t.Context(), cfg, receiver, session, cwd)
+	require.ErrorContains(t, err, "parsing snapshot")
+	entries, err := os.ReadDir(brokenHome)
+	require.NoError(t, err)
+	assert.Empty(t, entries)
+	require.NoError(t, os.WriteFile(manifest, original, 0o600))
 }
 
 func TestMaterializeCodexSnapshotForkParentAcrossRoots(t *testing.T) {
@@ -212,7 +306,7 @@ func TestMaterializeCodexSnapshotForkParentAcrossRoots(t *testing.T) {
 
 			cfg, receiver, snapshotID := backupAndDrainFixture(t, root, []rawarchive.RootSpec{
 				{Provider: "codex", Path: child}, {Provider: "codex", Path: parentDir}, {Provider: "codex", Path: grandparent},
-			})
+			}, false)
 			session, err := receiver.GetSessionFull(t.Context(), snapshotDevice+"~codex:"+key)
 			require.NoError(t, err)
 			require.NotNil(t, session)
@@ -250,7 +344,7 @@ func TestMaterializeCodexSnapshotForkParentAcrossRoots(t *testing.T) {
 
 		cfg, receiver, snapshotID := backupAndDrainFixture(t, root, []rawarchive.RootSpec{
 			{Provider: "codex", Path: homeA}, {Provider: "codex", Path: homeB}, {Provider: "codex", Path: homeC},
-		})
+		}, false)
 		session, err := receiver.GetSessionFull(t.Context(), snapshotDevice+"~codex:"+thread+"_"+rev2)
 		require.NoError(t, err)
 		require.NotNil(t, session)
@@ -294,7 +388,7 @@ func TestMaterializeCodexSnapshotForkParentAcrossRoots(t *testing.T) {
 
 				cfg, receiver, snapshotID := backupAndDrainFixture(t, root, []rawarchive.RootSpec{
 					{Provider: "codex", Path: child}, {Provider: "codex", Path: parentDir},
-				})
+				}, false)
 				session, err := receiver.GetSessionFull(t.Context(), snapshotDevice+"~codex:"+childID)
 				require.NoError(t, err)
 				require.NotNil(t, session)

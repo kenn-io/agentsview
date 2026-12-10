@@ -102,36 +102,43 @@ func MaterializeWithDB(ctx context.Context, cfg config.Config, database *db.DB, 
 	if !capture.ValidUUID(id) {
 		return Result{}, errors.New("native Claude UUID required; archive-only fork sessions are unsupported")
 	}
-	source, err := storedSource(session, host)
-	if err != nil {
-		return Result{}, err
-	}
 	var files []sourceFile
-	fromSnapshot := false
+	var owners []db.ArchiveSessionProvenance
 	if database != nil {
-		owners, ownerErr := database.ArchiveSessionOwners(ctx, session.ID)
-		if ownerErr != nil {
-			return Result{}, ownerErr
-		}
-		if len(owners) != 0 {
-			if owners[0].NativeSessionID != id || owners[0].Source.DeviceID != session.Machine {
-				return Result{}, errors.New("archive session identity differs")
-			}
-			var snapshot string
-			files, snapshot, err = readSnapshotSource(ctx, cfg, owners, id)
-			if err != nil {
-				return Result{}, sourceReadError(err)
-			}
-			source = "snapshot:" + snapshot
-			fromSnapshot = true
+		if owners, err = database.ArchiveSessionOwners(ctx, session.ID); err != nil {
+			return Result{}, err
 		}
 	}
-	if !fromSnapshot && strings.HasPrefix(source, "s3://") {
+	var source string
+	fromArchive := true
+	if useRetained(cfg, session, owners) {
+		files, source, err = readRetainedSource(ctx, cfg, database, session, owners, id)
+	} else if len(owners) != 0 {
+		if owners[0].NativeSessionID != id || owners[0].Source.DeviceID != session.Machine {
+			return Result{}, errors.New("archive session identity differs")
+		}
+		var snapshot string
+		files, snapshot, err = readSnapshotSource(ctx, cfg, owners, id)
+		source = "snapshot:" + snapshot
+		if errors.Is(err, archivesource.ErrSnapshotUnavailable) && hasDirectoryOwner(owners) {
+			snapshotErr := err
+			files, source, err = readRetainedSource(ctx, cfg, database, session, owners, id)
+			if err != nil {
+				return Result{}, sourceReadError(errors.Join(snapshotErr, err))
+			}
+		}
+	} else {
+		fromArchive = false
+		if source, err = storedSource(session, host); err != nil {
+			return Result{}, err
+		}
+	}
+	if !fromArchive && strings.HasPrefix(source, "s3://") {
 		if host != "" && host != session.Machine {
 			return Result{}, errors.New("S3 source host does not match session identity")
 		}
 		files, err = readS3Source(ctx, cfg, session.Machine, source, id, maxSourceBytes)
-	} else if !fromSnapshot && host != "" {
+	} else if !fromArchive && host != "" {
 		if !slices.ContainsFunc(cfg.RemoteHosts, func(remote config.RemoteHost) bool { return remote.Host == host }) {
 			return Result{}, errors.New("session host is not configured")
 		}
@@ -140,8 +147,16 @@ func MaterializeWithDB(ctx context.Context, cfg config.Config, database *db.DB, 
 			return Result{}, errors.New("mirror source host does not match session identity")
 		}
 		files, err = readMirrorSource(ctx, remotesync.MirrorDir(cfg.DataDir, host), remotePath, id)
-	} else if !fromSnapshot {
+	} else if !fromArchive {
 		files, source, err = readConfiguredLocal(ctx, cfg, session, source, id)
+		if errors.Is(err, errSourceUnavailable) {
+			if found, err := archivesource.HasRetainedSession(ctx, cfg, database, session, "claude", id); err != nil {
+				return Result{}, sourceReadError(err)
+			} else if !found {
+				return Result{}, sourceReadError(errSourceUnavailable)
+			}
+			files, source, err = readRetainedSource(ctx, cfg, database, session, nil, id)
+		}
 	}
 	if err != nil {
 		return Result{}, sourceReadError(err)
@@ -580,4 +595,38 @@ func readS3Source(ctx context.Context, cfg config.Config, machine, uri, id strin
 		}
 	}
 	return out, nil
+}
+
+// useRetained keeps configured snapshots authoritative before considering directories.
+func useRetained(cfg config.Config, session *db.Session, owners []db.ArchiveSessionProvenance) bool {
+	if len(owners) != 0 {
+		for _, source := range cfg.ArchiveSources {
+			if source.Directory == "" && slices.ContainsFunc(owners, func(o db.ArchiveSessionProvenance) bool { return o.Attachment.SnapshotID == source.Snapshot }) {
+				return false
+			}
+		}
+		return hasDirectoryOwner(owners)
+	}
+	return session.FilePath != nil && strings.HasPrefix(*session.FilePath, "archive://")
+}
+
+func hasDirectoryOwner(owners []db.ArchiveSessionProvenance) bool {
+	return slices.ContainsFunc(owners, func(o db.ArchiveSessionProvenance) bool {
+		return strings.HasPrefix(o.Attachment.SnapshotID, "directory:")
+	})
+}
+
+func readRetainedSource(ctx context.Context, cfg config.Config, database *db.DB, session *db.Session, owners []db.ArchiveSessionProvenance, native string) (_ []sourceFile, source string, retErr error) {
+	stored, _ := storedSource(session, "")
+	tree, primary, source, err := archivesource.Retained(ctx, cfg, database, session.ID, session.Machine, native, "claude", stored, owners, maxSourceBytes, nil)
+	if err != nil {
+		return nil, "", err
+	}
+	defer func() { retErr = errors.Join(retErr, tree.Cleanup()) }()
+	name, err := tree.EntryPath(primary)
+	if err != nil {
+		return nil, "", err
+	}
+	files, err := readLocalSource(ctx, tree.Root(), name, native, maxSourceBytes)
+	return files, source, err
 }

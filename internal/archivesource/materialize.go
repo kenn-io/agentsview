@@ -32,7 +32,15 @@ func ReadCodexSnapshot(ctx context.Context, sources []config.ArchiveSource, owne
 	return snapshot, err
 }
 
-func materializeSnapshot(ctx context.Context, sources []config.ArchiveSource, owners []db.ArchiveSessionProvenance, provider string, limit int64, use func(map[string]bool, []string, []string, func(context.Context, string, int64) ([]byte, error), CodexAncestry) error) (tree *rawderive.Materialization, primary string, snapshot string, retErr error) {
+// ErrSnapshotUnavailable means no snapshot owner was selected.
+var ErrSnapshotUnavailable = errors.New("owning snapshot unavailable")
+
+type snapshotNotConfiguredError struct{}
+
+func (snapshotNotConfiguredError) Error() string { return "owning snapshot is not configured" }
+func (snapshotNotConfiguredError) Unwrap() error { return ErrSnapshotUnavailable }
+
+func materializeSnapshot(ctx context.Context, sources []config.ArchiveSource, owners []db.ArchiveSessionProvenance, provider string, limit int64, use codexReadCallback) (tree *rawderive.Materialization, primary string, snapshot string, retErr error) {
 	defer func() {
 		if retErr != nil && tree != nil {
 			retErr = errors.Join(retErr, tree.Cleanup())
@@ -82,14 +90,9 @@ func materializeSnapshot(ctx context.Context, sources []config.ArchiveSource, ow
 	}
 	if selected == nil {
 		if candidateErr != nil {
-			return nil, "", "", candidateErr
+			return nil, "", "", errors.Join(ErrSnapshotUnavailable, candidateErr)
 		}
-		if slices.ContainsFunc(owners, func(owner db.ArchiveSessionProvenance) bool {
-			return strings.HasPrefix(owner.Attachment.SnapshotID, "directory:")
-		}) {
-			return nil, "", "", errors.New("directory captures cannot materialize native sessions; configure the owning snapshot")
-		}
-		return nil, "", "", errors.New("owning snapshot is not configured")
+		return nil, "", "", snapshotNotConfiguredError{}
 	}
 	if err := readRecoveryMetadata(ctx, selected); err != nil {
 		return nil, "", "", err
@@ -128,56 +131,74 @@ func materializeSnapshot(ctx context.Context, sources []config.ArchiveSource, ow
 	if err != nil {
 		return nil, "", "", err
 	}
+	release := func() error {
+		if err := conn.Close(); err != nil {
+			conn = nil
+			return err
+		}
+		conn = nil
+		if err := os.RemoveAll(scratch); err != nil {
+			return err
+		}
+		scratch = ""
+		return nil
+	}
+	return materializeCatalog(ctx, conn, archiveID, owner, provider, limit, use, snapshotObjects{selected}, release, owner.Attachment.SnapshotID)
+}
+
+type catalogQuery interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+func materializeCatalog(ctx context.Context, catalog catalogQuery, archiveID string, owner db.ArchiveSessionProvenance, provider string, limit int64, use codexReadCallback, objects rawderive.ObjectStore, release func() error, sourceID string) (tree *rawderive.Materialization, primary, source string, retErr error) {
 	s := owner.Source
 	if archiveID != s.ArchiveID {
-		return nil, "", "", errors.New("snapshot archive identity differs")
+		return nil, "", "", errors.New("saved archive identity differs")
 	}
 	var canonical []byte
 	var configuredRoot, originalRoot, originalPath string
-	err = conn.QueryRowContext(ctx, `SELECT r.configured_root_id,r.original_path,s.original_path,s.canonical_json FROM raw_archive_sources s JOIN raw_archive_roots r ON r.id=s.root_id WHERE s.manifest_id=? AND s.root_id=? AND s.source_key=? AND r.device_id=? AND r.provider=?`, owner.ManifestID, s.RootID, s.SourceKey, s.DeviceID, provider).Scan(&configuredRoot, &originalRoot, &originalPath, &canonical)
+	err := catalog.QueryRowContext(ctx, `SELECT r.configured_root_id,r.original_path,s.original_path,s.canonical_json FROM raw_archive_sources s JOIN raw_archive_roots r ON r.id=s.root_id WHERE s.manifest_id=? AND s.root_id=? AND s.source_key=? AND r.device_id=? AND r.provider=?`, owner.ManifestID, s.RootID, s.SourceKey, s.DeviceID, provider).Scan(&configuredRoot, &originalRoot, &originalPath, &canonical)
 	if err != nil {
-		return nil, "", "", fmt.Errorf("snapshot source ownership: %w", err)
+		return nil, "", "", fmt.Errorf("saved source ownership: %w", err)
 	}
 	var boundRoot, boundSource string
-	err = conn.QueryRowContext(ctx, `SELECT root_id,source_key FROM raw_archive_sessions WHERE device_id=? AND provider=? AND parser_id=?`, s.DeviceID, provider, owner.NativeSessionID).Scan(&boundRoot, &boundSource)
+	err = catalog.QueryRowContext(ctx, `SELECT root_id,source_key FROM raw_archive_sessions WHERE device_id=? AND provider=? AND parser_id=?`, s.DeviceID, provider, owner.NativeSessionID).Scan(&boundRoot, &boundSource)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, "", "", err
 	}
 	if err == nil && (boundRoot != s.RootID || boundSource != s.SourceKey) {
-		return nil, "", "", errors.New("snapshot session ownership differs")
+		return nil, "", "", errors.New("saved session ownership differs")
 	}
 	identity, err := rawsync.NewAuthIdentity(archiveID, s.DeviceID)
 	if err != nil {
 		return nil, "", "", err
 	}
-	manifest, bound, primary, err := acceptedSource(identity, acceptedRow{manifestID: owner.ManifestID, configuredRoot: configuredRoot, originalRoot: originalRoot, originalPath: originalPath, sourceKey: s.SourceKey, canonical: canonical}, provider, owner.NativeSessionID)
+	manifest, bound, primary, err := acceptedSource(identity, acceptedRow{manifestID: owner.ManifestID, configuredRoot: configuredRoot, originalRoot: originalRoot, originalPath: originalPath, sourceKey: s.SourceKey, canonical: canonical}, provider, owner.NativeSessionID, "saved source mismatch")
 	if err != nil {
 		return nil, "", "", err
 	}
 	base := strings.TrimSuffix(primary, ".jsonl") + "/"
 	bound.Path = primary
 	if use != nil {
-		return nil, "", owner.Attachment.SnapshotID, readCodexCatalog(ctx, conn, s.RootID, originalRoot, bound, identity, manifest, snapshotObjects{selected}, limit, use)
+		return nil, "", sourceID, readCodexCatalog(ctx, catalog, s.RootID, originalRoot, bound, identity, manifest, objects, limit, use)
 	}
-	entries, err := selectedInventory(ctx, conn, s.RootID, bound, base)
+	entries, err := selectedInventory(ctx, catalog, s.RootID, bound, base)
 	if err != nil {
 		return nil, "", "", err
 	}
-	if err := conn.Close(); err != nil {
-		conn = nil
-		return nil, "", "", err
+
+	if release != nil {
+		if err := release(); err != nil {
+			return nil, "", "", err
+		}
 	}
-	conn = nil
-	if err := os.RemoveAll(scratch); err != nil {
-		return nil, "", "", err
-	}
-	scratch = ""
-	tree, err = (rawderive.Materializer{Store: snapshotObjects{selected}, BaseDir: os.TempDir(), MaxTotalBytes: limit}).MaterializeEntries(ctx, identity, manifest.Manifest.CapturedAt, entries)
-	return tree, primary, owner.Attachment.SnapshotID, err
+	tree, err = (rawderive.Materializer{Store: objects, BaseDir: os.TempDir(), MaxTotalBytes: limit}).MaterializeEntries(ctx, identity, manifest.Manifest.CapturedAt, entries)
+	return tree, primary, sourceID, err
 }
 
 // readCodexCatalog keeps its backing reader open through the synchronous callback.
-func readCodexCatalog(ctx context.Context, conn *sql.DB, rootID, originalRoot string, bound rawsync.Entry, identity rawsync.AuthIdentity, manifest rawsync.CanonicalManifest, objects rawderive.ObjectStore, limit int64, use func(map[string]bool, []string, []string, func(context.Context, string, int64) ([]byte, error), CodexAncestry) error) error {
+func readCodexCatalog(ctx context.Context, conn catalogQuery, rootID, originalRoot string, bound rawsync.Entry, identity rawsync.AuthIdentity, manifest rawsync.CanonicalManifest, objects rawderive.ObjectStore, limit int64, use codexReadCallback) error {
 	rows, err := conn.QueryContext(ctx, `SELECT path,sha256,size,mod_time_ns,covered FROM raw_archive_files WHERE root_id=? AND (path LIKE '%.jsonl' OR path LIKE '%.jsonl.zst') ORDER BY path`, rootID)
 	if err != nil {
 		return err
@@ -214,7 +235,7 @@ func codexCatalogReader(byPath map[string]rawsync.Entry, conflicts map[string]bo
 			return nil, errors.New("conflicting saved file versions")
 		}
 		if !ok || requested <= 0 || entry.Length > requested {
-			return nil, errors.New("snapshot rollout unavailable or exceeds size limit")
+			return nil, errors.New("saved rollout unavailable or exceeds size limit")
 		}
 		m := rawderive.Materializer{Store: objects, BaseDir: os.TempDir(), MaxTotalBytes: min(limit, requested)}
 		materialized, err := m.MaterializeEntries(ctx, identity, manifest.Manifest.CapturedAt, []rawsync.Entry{entry})
@@ -273,13 +294,13 @@ func snapshotPrimaryPath(sourceKey, originalPath, originalRoot, nativeID string,
 		}
 		if matches && keyMatches && rawderive.SourceKeyEndsWithEntry(source, entry.Path) {
 			if bound.Path != "" {
-				return rawsync.Entry{}, "", errors.New("ambiguous snapshot transcript source")
+				return rawsync.Entry{}, "", errors.New("ambiguous saved transcript source")
 			}
 			bound = entry
 		}
 	}
 	if bound.Path == "" {
-		return rawsync.Entry{}, "", errors.New("snapshot transcript source differs")
+		return rawsync.Entry{}, "", errors.New("saved transcript source differs")
 	}
 	providerRoot := strings.TrimSuffix(strings.TrimSuffix(source, bound.Path), "/")
 	var relativeRoot string
@@ -287,14 +308,14 @@ func snapshotPrimaryPath(sourceKey, originalPath, originalRoot, nativeID string,
 		var ok bool
 		relativeRoot, ok = strings.CutPrefix(providerRoot, root+"/")
 		if !ok || relativeRoot == "" || path.Clean(relativeRoot) != relativeRoot {
-			return rawsync.Entry{}, "", errors.New("snapshot transcript outside capture root")
+			return rawsync.Entry{}, "", errors.New("saved transcript outside capture root")
 		}
 	}
 	return bound, path.Join(relativeRoot, bound.Path), nil
 }
 
 // selectedInventory chooses immutable accepted bytes, or one unambiguous supplemental version.
-func selectedInventory(ctx context.Context, conn *sql.DB, rootID string, bound rawsync.Entry, base string) (_ []rawsync.Entry, retErr error) {
+func selectedInventory(ctx context.Context, conn catalogQuery, rootID string, bound rawsync.Entry, base string) (_ []rawsync.Entry, retErr error) {
 	tools, agents := base+"tool-results/", base+"subagents/"
 	rows, err := conn.QueryContext(ctx, `SELECT path,sha256,size,mod_time_ns,covered FROM raw_archive_files WHERE root_id=? AND (path=? OR substr(path,1,length(?))=? OR substr(path,1,length(?))=?) ORDER BY path`, rootID, bound.Path, tools, tools, agents, agents)
 	if err != nil {
@@ -332,7 +353,7 @@ func inventoryEntries(rows *sql.Rows, bound rawsync.Entry, conflicts map[string]
 		return nil, err
 	}
 	if len(choices[bound.Path].covered) != 1 {
-		return nil, errors.New("saved transcript does not match snapshot")
+		return nil, errors.New("saved transcript does not match selected archive")
 	}
 	var entries []rawsync.Entry
 	for _, c := range choices {
