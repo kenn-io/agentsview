@@ -138,7 +138,7 @@ func (p *piProvider) FindSource(
 			if !isJSONL {
 				continue
 			}
-			headerID, valid := piSessionHeaderID(src.Path)
+			headerID, valid := piSessionHeaderID(ctx, src.Path)
 			if valid && (headerID == req.RawSessionID ||
 				(headerID == "" &&
 					piSessionIDFromPath("", src.Path) == req.RawSessionID)) {
@@ -191,7 +191,7 @@ func (p *piProvider) sourceForPrimeSessionID(
 		if !ok {
 			continue
 		}
-		headerID, valid := piSessionHeaderID(src.Path)
+		headerID, valid := piSessionHeaderID(ctx, src.Path)
 		if valid && (headerID == "" || headerID == sessionID) {
 			return source, true, nil
 		}
@@ -249,7 +249,7 @@ func (p *piProvider) sourceForHeaderSessionID(
 		if !ok {
 			continue
 		}
-		headerID, ok := piSessionHeaderID(src.Path)
+		headerID, ok := piSessionHeaderID(ctx, src.Path)
 		if !ok {
 			continue
 		}
@@ -283,7 +283,21 @@ func (p *piProvider) Parse(
 		return ParseOutcome{}, errors.New("pi source path unavailable")
 	}
 	machine := firstNonEmptyJSONLString(req.Machine, p.Config.Machine)
-	sess, msgs, err := p.parseSession(ctx, path, req.Source.ProjectHint, machine)
+	var resolver func(string) (string, bool)
+	if req.StoredPathResolver != nil {
+		// Stored parents can carry a bare recorded path (hosted raw replay) or
+		// a machine-qualified path (legacy remote imports); try both.
+		resolver = func(stored string) (string, bool) {
+			if local, ok := req.StoredPathResolver(stored); ok {
+				return local, true
+			}
+			return req.StoredPathResolver(machine + ":" + stored)
+		}
+	}
+	sess, msgs, err := parsePiLikeSessionContext(
+		ctx, path, req.Source.ProjectHint, machine, p.Def.Type, p.Def.IDPrefix,
+		p.parentHeaderLookup(ctx, resolver), resolver,
+	)
 	if err != nil {
 		return ParseOutcome{}, err
 	}
@@ -454,6 +468,13 @@ func piProviderCapabilities(agent AgentType) Capabilities {
 			PerMessageTokenUsage: CapabilitySupported,
 			Model:                CapabilitySupported,
 		},
+	}
+	if IsPiRawCaptureAgent(agent) {
+		caps.RawCapture = RawCaptureCapabilities{
+			Support: CapabilitySupported,
+			Shape:   RawCaptureShapeFiles,
+			Append:  RawCaptureAppendMany,
+		}
 	}
 	caps.Source.StreamingDiscovery = CapabilitySupported
 	if agent == AgentPi || agent == AgentOMO || agent == AgentStepCode {
