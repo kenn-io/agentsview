@@ -1,5 +1,9 @@
 import { expect, test, type Page, type Response } from "@playwright/test";
 
+test.afterEach(async ({ page }) => {
+  await page.unrouteAll({ behavior: "wait" });
+});
+
 async function openSettledSettings(page: Page) {
   const responses: Response[] = [];
   const settingsLoaded = new Promise<void>((resolve) => {
