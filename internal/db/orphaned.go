@@ -1927,7 +1927,8 @@ func (d *DB) CopySessionMetadataFrom(
 				FROM old_db.session_project_identity_snapshots snapshot
 				LEFT JOIN _codex_page_metadata mapped ON mapped.source_id = snapshot.session_id
 			) old ON old.target_id = fresh.session_id
-			WHERE (fresh.git_remote != '' OR fresh.remote_resolution = 'ambiguous')
+			WHERE trim(fresh.recorded_git_remote) = ''
+			  AND (fresh.git_remote != '' OR fresh.remote_resolution = 'ambiguous')
 			  AND (old.machine != fresh.machine OR old.root_path != fresh.root_path OR old.git_remote != fresh.git_remote)`)
 		if err != nil {
 			return fmt.Errorf("listing provisional project identity aggregates: %w", err)
