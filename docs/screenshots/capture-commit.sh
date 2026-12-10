@@ -34,6 +34,13 @@ cleanup() {
     cp "$log" "$output/logs/${name//\//-}"
   done
   [[ -f "$work/job/receipt.json" ]] && cp "$work/job/receipt.json" "$output/logs/capture-job.json"
+  # Each run's receipt names its image hashes, so a failed comparison shows
+  # which captures differed.
+  for receipt in "$work"/job/run-*/capture/receipt.json; do
+    [[ -f "$receipt" ]] || continue
+    run="${receipt#"$work"/job/}"
+    cp "$receipt" "$output/logs/${run%%/*}-receipt.json" || true
+  done
   for profile in "$work"/job/run-*/capture/sync-cpu.pprof; do
     [[ -f "$profile" ]] || continue
     run="${profile#"$work"/job/}"

@@ -100,7 +100,9 @@ def run_together(task, items):
 def compare(first, second):
     for field in ("build", "images", "runtime", "capture_files"):
         if first[field] != second[field]:
-            raise ValueError(f"independent captures differ: {field}")
+            names = sorted(name for name in first[field].keys() | second[field].keys()
+                           if first[field].get(name) != second[field].get(name))
+            raise ValueError(f"independent captures differ: {field}: {', '.join(names)}")
     if first["preview"]["generated_asset_commit"] != second["preview"]["generated_asset_commit"]:
         raise ValueError("independent generated asset commits differ")
 
