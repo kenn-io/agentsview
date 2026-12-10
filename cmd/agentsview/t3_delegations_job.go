@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
-	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/poller"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/service"
@@ -27,40 +26,7 @@ func t3DelegationsJob(path, dataDir string, database *db.DB, emitter sync.Emitte
 			return nil
 		}
 		defer done()
-		pairs, err := parser.ReadT3Delegations(ctx, path)
-		if err != nil || len(pairs) == 0 {
-			return err
-		}
-		children := make([]string, len(pairs))
-		for i, pair := range pairs {
-			children[i] = pair.Child
-		}
-		linked, err := database.SessionExternalParentsBySession(ctx, children)
-		if err != nil {
-			return err
-		}
-		var parents []string
-		runs := make(map[string][]string)
-		for _, pair := range pairs {
-			if _, ok := linked[pair.Child]; ok {
-				continue
-			}
-			if runs[pair.Parent] == nil {
-				parents = append(parents, pair.Parent)
-			}
-			runs[pair.Parent] = append(runs[pair.Parent], pair.Child)
-		}
-		skip := func(id string) bool {
-			return service.PendingLauncherEditedSince(dataDir, id, time.Time{})
-		}
-		moved := false
-		for _, parent := range parents {
-			var changed bool
-			if changed, err = database.SaveLaunchedRuns(ctx, parent, runs[parent], skip); err != nil {
-				break
-			}
-			moved = moved || changed
-		}
+		moved, err := service.ReplayT3Delegations(ctx, path, dataDir, database)
 		if moved && emitter != nil {
 			emitter.Emit("sessions")
 		}
