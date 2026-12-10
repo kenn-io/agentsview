@@ -53,7 +53,9 @@ printf 'real %s\n' "$*" >> "$CALL_LOG"
 // env returns an environment whose PATH starts with pathDirs, followed by
 // the system directories that hold sh, make, git, and coreutils.
 func (f goToolchainFixture) env(pathDirs ...string) []string {
-	env := envWithout("PATH", "CALL_LOG", "AGENTSVIEW_GOROOT_BIN")
+	// Drop GOFLAGS too: CI and `make test` set it, and the Makefile skips its
+	// `go env GOFLAGS` lookup when GOFLAGS is already defined.
+	env := envWithout("PATH", "CALL_LOG", "AGENTSVIEW_GOROOT_BIN", "GOFLAGS")
 	path := strings.Join(append(pathDirs, "/usr/bin", "/bin"), string(os.PathListSeparator))
 	return append(env, "PATH="+path, "CALL_LOG="+f.logPath, "FAKE_GOROOT="+f.reportedGOROOT)
 }
