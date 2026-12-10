@@ -3,6 +3,7 @@ package t3test
 
 import (
 	"database/sql"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -31,6 +32,8 @@ type Subagent struct {
 	Provider      string
 	Origin        string
 	TaskID        string
+	// Payload replaces the generated payload_json when set.
+	Payload string
 }
 
 // Write creates `<home>/userdata/statev2.sqlite` holding rows and returns its path.
@@ -64,7 +67,9 @@ func Write(tb testing.TB, home string, rows ...Row) string {
 		ON orchestration_v2_projection_subagents(child_thread_id)`)
 	require.NoError(tb, err)
 	for i, r := range rows {
-		payload := `{"nativeThreadRef":{"nativeId":"` + r.NativeID + `"}}`
+		id, err := json.Marshal(r.NativeID)
+		require.NoError(tb, err)
+		payload := `{"nativeThreadRef":{"nativeId":` + string(id) + `}}`
 		if r.NoNativeID {
 			payload = `{}`
 		}
@@ -94,10 +99,18 @@ func AddSubagents(tb testing.TB, path string, subs ...Subagent) {
 		if s.Provider == "" {
 			s.Provider = s.Driver
 		}
+		payload := s.Payload
+		if payload == "" {
+			ref, err := json.Marshal(map[string]map[string]string{
+				"nativeTaskRef": {"driver": s.Driver, "nativeId": s.TaskID},
+			})
+			require.NoError(tb, err)
+			payload = string(ref)
+		}
 		_, err = db.ExecContext(tb.Context(),
 			`INSERT INTO orchestration_v2_projection_subagents VALUES (?,?,?,?,?,?,?)`,
 			"sub-"+string(rune('a'+i)), "parent-thread", s.Provider, s.ChildThreadID,
-			s.Origin, "2026-01-01", `{"nativeTaskRef":{"driver":"`+s.Driver+`","nativeId":"`+s.TaskID+`"}}`,
+			s.Origin, "2026-01-01", payload,
 		)
 		require.NoError(tb, err)
 	}

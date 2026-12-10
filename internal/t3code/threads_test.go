@@ -71,6 +71,39 @@ func TestNativeSession(t *testing.T) {
 	}
 }
 
+func TestNativeSessionPiPathAndWrongTypes(t *testing.T) {
+	piPath := filepath.Join(t.TempDir(), `a"b\c`, "pi.jsonl")
+	path := t3test.Write(t, t.TempDir(),
+		t3test.Row{ThreadID: "pi", Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: piPath},
+		t3test.Row{ThreadID: "num", Ordinal: 1, UpdatedAt: "2026-01-01", Payload: `{"nativeThreadRef":{"nativeId":5}}`},
+		t3test.Row{ThreadID: "obj", Ordinal: 1, UpdatedAt: "2026-01-01", Payload: `{"nativeThreadRef":{"nativeId":{}}}`},
+		t3test.Row{ThreadID: "nul", Ordinal: 1, UpdatedAt: "2026-01-01", Payload: `{"nativeThreadRef":{"nativeId":null}}`},
+	)
+	sub := func(child, payload string) t3test.Subagent {
+		return t3test.Subagent{ChildThreadID: child, Origin: "provider_native", Payload: payload}
+	}
+	t3test.AddSubagents(t, path,
+		sub("num-driver", `{"nativeTaskRef":{"driver":5,"nativeId":"x"}}`),
+		sub("null-task", `{"nativeTaskRef":{"driver":"claudeAgent","nativeId":null}}`),
+		sub("num-task", `{"nativeTaskRef":{"driver":"claudeAgent","nativeId":7}}`),
+		sub("obj-task", `{"nativeTaskRef":{"driver":"claudeAgent","nativeId":{}}}`),
+		sub("null-driver", `{"nativeTaskRef":{"driver":null,"nativeId":"x"}}`),
+		sub("other-driver", `{"nativeTaskRef":{"driver":"codex","nativeId":7}}`),
+	)
+	got, err := t3code.NativeSession(t.Context(), path, "pi")
+	require.NoError(t, err)
+	assert.Equal(t, piPath, got)
+	for _, in := range []string{"num", "obj", "num-driver", "num-task", "obj-task"} {
+		_, err := t3code.NativeSession(t.Context(), path, in)
+		require.Error(t, err, in)
+	}
+	for _, in := range []string{"nul", "null-task", "null-driver", "other-driver"} {
+		got, err := t3code.NativeSession(t.Context(), path, in)
+		require.NoError(t, err, in)
+		assert.Empty(t, got, in)
+	}
+}
+
 func TestNativeSessionMissingState(t *testing.T) {
 	got, err := t3code.NativeSession(t.Context(), filepath.Join(t.TempDir(), "none.sqlite"), thread)
 	require.NoError(t, err)

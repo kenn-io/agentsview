@@ -7,6 +7,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"net/url"
 	"os"
 	"strings"
@@ -69,8 +70,12 @@ func NativeSession(ctx context.Context, statePath, input string) (string, error)
 		return "", err
 	}
 	defer db.Close()
-	// T3 creates both tables in one migration; a database without them predates
-	// orchestration v2.
+	// Producer contract: T3 creates both tables in migration 055
+	// (ProjectionStore.ts, T3 revision e2702a5e5e, migrations through 127).
+	// nativeId is returned as T3 wrote it: Pi's is an absolute source-file
+	// path, which the service resolves against the archive. A value T3 later
+	// redefines could collide with an unrelated archived ID; IDs are UUIDs or
+	// absolute paths, so that is unlikely.
 	var exists bool
 	if err := db.QueryRowContext(ctx,
 		`SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'orchestration_v2_projection_provider_threads')`,
@@ -81,37 +86,59 @@ func NativeSession(ctx context.Context, statePath, input string) (string, error)
 	// SQLite sorts NULL lowest, so a NULL ordinal comes last under DESC. The
 	// newest run is chosen before its native ID is read: if it has none yet,
 	// the thread misses rather than opening an older run.
-	native, err := queryNative(ctx, db, `
-		SELECT json_extract(payload_json, '$.nativeThreadRef.nativeId')
+	var nType, native sql.NullString
+	err = db.QueryRowContext(ctx, `
+		SELECT json_type(payload_json, '$.nativeThreadRef.nativeId'),
+			json_extract(payload_json, '$.nativeThreadRef.nativeId')
 		FROM orchestration_v2_projection_provider_threads
 		WHERE thread_id = ?
 		ORDER BY last_run_ordinal DESC
-		LIMIT 1`, thread)
-	if native != "" || err != nil {
-		return native, err
+		LIMIT 1`, thread).Scan(&nType, &native)
+	if err == nil {
+		return textField("nativeId", nType, native)
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return "", err
 	}
 	// A Claude subagent thread has no provider-thread row; Claude names its
 	// transcript after the task ID. The provider column holds the instance ID,
 	// which a custom instance renames, so the driver comes from the task ref.
-	return queryNative(ctx, db, `
-		SELECT 'agent-' || json_extract(payload_json, '$.nativeTaskRef.nativeId')
+	// Value tests happen in Go so a wrong-typed field is an error, not a miss.
+	var dType, driver, tType, task sql.NullString
+	err = db.QueryRowContext(ctx, `
+		SELECT json_type(payload_json, '$.nativeTaskRef.driver'),
+			json_extract(payload_json, '$.nativeTaskRef.driver'),
+			json_type(payload_json, '$.nativeTaskRef.nativeId'),
+			json_extract(payload_json, '$.nativeTaskRef.nativeId')
 		FROM orchestration_v2_projection_subagents
-		WHERE child_thread_id = ?
-			AND json_extract(payload_json, '$.nativeTaskRef.driver') = 'claudeAgent'
-			AND origin = 'provider_native'
-			AND json_extract(payload_json, '$.nativeTaskRef.nativeId') IS NOT NULL
-		LIMIT 1`, thread)
-}
-
-// queryNative returns the single string column of query for thread.
-func queryNative(ctx context.Context, db *sql.DB, query, thread string) (string, error) {
-	var native sql.NullString
-	err := db.QueryRowContext(ctx, query, thread).Scan(&native)
+		WHERE child_thread_id = ? AND origin = 'provider_native'
+		ORDER BY subagent_id
+		LIMIT 1`, thread).Scan(&dType, &driver, &tType, &task)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
 	if err != nil {
 		return "", err
 	}
-	return native.String, nil
+	d, err := textField("driver", dType, driver)
+	if err != nil || d != "claudeAgent" {
+		return "", err
+	}
+	id, err := textField("task nativeId", tType, task)
+	if err != nil || id == "" {
+		return "", err
+	}
+	return "agent-" + id, nil
+}
+
+// textField applies one rule: absent or JSON null is missing, text is the
+// value, any other JSON type is a malformed record.
+func textField(name string, typ, val sql.NullString) (string, error) {
+	switch {
+	case !typ.Valid || typ.String == "null":
+		return "", nil
+	case typ.String == "text":
+		return val.String, nil
+	}
+	return "", fmt.Errorf("t3 thread record: %s is %s, not text", name, typ.String)
 }

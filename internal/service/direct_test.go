@@ -141,6 +141,52 @@ func TestFindSessionIDsByRawSuffixT3TrashedMapped(t *testing.T) {
 	assert.Empty(t, ids)
 }
 
+func TestFindSessionIDsByRawSuffixT3PiPath(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("T3CODE_HOME", home)
+	writePi := func(name, id string) string {
+		p := filepath.Join(home, name+".jsonl")
+		require.NoError(t, os.WriteFile(p,
+			[]byte(`{"type":"session","id":"`+id+`","cwd":"/x","timestamp":"2026-01-01T00:00:00Z"}`+"\n"), 0o644))
+		return p
+	}
+	same := writePi("same", "pi-real")
+	foreign := writePi("foreign", "pi-new")
+	gone := filepath.Join(home, "gone.jsonl")
+	t3test.Write(t, home,
+		t3test.Row{ThreadID: "same", Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: same},
+		t3test.Row{ThreadID: "foreign", Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: foreign},
+		t3test.Row{ThreadID: "gone", Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: gone},
+		t3test.Row{ThreadID: "unarchived", Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: filepath.Join(home, "none.jsonl")},
+	)
+	d := dbtest.OpenTestDB(t)
+	seed := func(id, machine, file string) {
+		dbtest.SeedSession(t, d, id, "p1", func(s *db.Session) {
+			s.Agent, s.Machine, s.FilePath = "pi", machine, &file
+		})
+	}
+	// A restored foreign archive holds the same path under another session ID.
+	seed("pi:pi-real", "other-box", same)
+	seed("pi:pi-old", "other-box", foreign)
+	seed("pi:pi-lost", "local", gone)
+	svc := service.NewDirectBackend(d, nil, service.WithConfiguredT3Code())
+
+	ids, err := svc.FindSessionIDsByRawSuffix(t.Context(), "same", 2)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"pi:pi-real"}, ids)
+	// Same path, but the file on this machine is a different session.
+	ids, err = svc.FindSessionIDsByRawSuffix(t.Context(), "foreign", 2)
+	require.NoError(t, err)
+	assert.Empty(t, ids)
+	for _, miss := range []string{"gone", "unarchived"} {
+		ids, err = svc.FindSessionIDsByRawSuffix(t.Context(), miss, 2)
+		require.NoError(t, err)
+		assert.Empty(t, ids, miss)
+	}
+}
+
 func TestFindSessionIDsByRawSuffixT3ReadError(t *testing.T) {
 	const thread = "04d9fffc-1111-4222-8333-444455556666"
 	home := t.TempDir()
