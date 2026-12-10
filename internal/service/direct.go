@@ -239,16 +239,12 @@ func (b *directBackend) FindSessionIDsByRawSuffix(
 	return b.rawSuffixIDs(ctx, native, limit)
 }
 
-// t3PiAgents are the Pi-parser agents T3 can launch.
-var t3PiAgents = []parser.AgentType{
-	parser.AgentPi, parser.AgentOMP, parser.AgentOMO,
-	parser.AgentPrimeAgent, parser.AgentStepCode,
-}
-
 // piSourceIDs resolves the transcript path T3 recorded for a Pi thread. The
 // path alone can match a row restored from another machine's archive, so the
 // session ID the Pi parser reads from the file on this machine must also match
-// the stored row's ID. An unreadable file misses.
+// the stored row's ID. An unreadable file misses, so a Pi session whose
+// transcript has been removed can't be resolved from its T3 thread link; it
+// stays reachable by its own session ID.
 func (b *directBackend) piSourceIDs(
 	ctx context.Context, path string, limit int,
 ) ([]string, error) {
@@ -260,12 +256,11 @@ func (b *directBackend) piSourceIDs(
 		return nil, ctx.Err()
 	}
 	var ids []string
-	for _, agent := range t3PiAgents {
-		def, ok := parser.AgentByType(agent)
-		if !ok {
+	for _, def := range parser.Registry {
+		if !parser.IsPiRawCaptureAgent(def.Type) {
 			continue
 		}
-		found, err := b.local.ListSessionIDsByFilePath(ctx, path, string(agent))
+		found, err := b.local.ListSessionIDsByFilePath(ctx, path, string(def.Type))
 		if err != nil {
 			return nil, err
 		}

@@ -1105,12 +1105,10 @@ func (read piHeaderLookup) transcriptID(path string, strict bool) string {
 // to the transcript at path: its header ID, or the file name when the header
 // has none. ok is false when path isn't a readable Pi session file.
 func PiTranscriptSessionID(ctx context.Context, path string) (string, bool) {
-	header, ok, err := readPiSessionHeader(ctx, path)
-	if err != nil || !ok {
-		return "", false
-	}
-	if id := gjson.Get(header, "id").Str; id != "" {
-		return id, true
-	}
-	return strings.TrimSuffix(filepath.Base(path), ".jsonl"), true
+	read := piHeaderLookup(func(p string) (string, bool) {
+		header, ok, err := readPiSessionHeader(ctx, p)
+		return header, ok && err == nil
+	})
+	id := read.transcriptID(path, false)
+	return id, id != ""
 }
