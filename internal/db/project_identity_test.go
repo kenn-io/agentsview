@@ -593,6 +593,9 @@ func TestListProjectIdentityObservationsChunksLargeLabelLists(t *testing.T) {
 	}
 	_, err := d.getWriter().Exec(ctx, sb.String(), args...)
 	require.NoError(t, err, "seed chunked observations")
+	// Force a limit between one chunk (maxSQLVars) and the label count, so an
+	// unchunked lookup fails whatever SQLite's compiled-in default is.
+	forceReaderVarLimit(t, d, maxSQLVars+20)
 
 	// Reverse the (duplicated) label list to prove the lookup sorts it
 	// before partitioning into chunks.
