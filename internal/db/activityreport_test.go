@@ -221,6 +221,45 @@ func TestActivityReportMessageCounts(t *testing.T) {
 	}
 }
 
+func TestActivityReportHarnessMessagesLeaveCounts(t *testing.T) {
+	d := testDB(t)
+	for _, id := range []string{"typed", "delivery-only", "delivery-paired"} {
+		insertSession(t, d, id, "project-a", func(s *Session) {
+			s.StartedAt = Ptr("2026-06-14T09:00:00Z")
+			s.EndedAt = Ptr("2026-06-14T11:00:00Z")
+		})
+	}
+	harness := func(sid string, ordinal int, ts string) Message {
+		return Message{SessionID: sid, Ordinal: ordinal, Role: "user", Content: "x", Timestamp: ts, SourceSubtype: "harness_message"}
+	}
+	insertMessages(t, d,
+		Message{SessionID: "typed", Ordinal: 0, Role: "user", Content: "x", Timestamp: "2026-06-14T10:06:00Z"},
+		harness("typed", 1, "2026-06-14T10:07:00Z"),
+		harness("delivery-only", 0, "2026-06-14T10:06:00Z"),
+		harness("delivery-paired", 0, "2026-06-14T10:06:00Z"),
+		Message{SessionID: "delivery-paired", Ordinal: 1, Role: "assistant", Content: "x", Timestamp: "2026-06-14T10:06:30Z"},
+	)
+	q, err := activity.ResolveQuery(activity.QueryInput{
+		Preset: "custom", Timezone: "UTC", BucketOverride: "5m",
+		From: "2026-06-14T10:00:00Z", To: "2026-06-14T10:15:00Z",
+	}, time.Date(2026, 6, 14, 10, 15, 0, 0, time.UTC))
+	require.NoError(t, err)
+	artifacts, err := d.BuildActivityReportArtifacts(t.Context(), AnalyticsFilter{}, q, nil)
+	require.NoError(t, err)
+	var user []int
+	for _, bucket := range artifacts.Report.Buckets {
+		user = append(user, bucket.UserMessages)
+	}
+	assert.Equal(t, []int{0, 1, 0}, user)
+	page, err := activity.PageSessions(artifacts.Sessions, artifacts.Membership,
+		activity.SessionPageOptions{BucketRange: &activity.BucketRange{Start: 1, End: 2}})
+	require.NoError(t, err)
+	ids := reportSessionIDs(page.Sessions)
+	assert.Contains(t, ids, "typed")
+	assert.Contains(t, ids, "delivery-paired")
+	assert.NotContains(t, ids, "delivery-only")
+}
+
 func seedMessage(
 	t *testing.T, d *DB, sid string, ordinal int, role, ts, model string,
 ) {

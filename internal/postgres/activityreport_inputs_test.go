@@ -128,3 +128,28 @@ func TestPGActivityDiskKeepsRawInputsWhenPricesExceedLimit(t *testing.T) {
 	assert.Equal(t, rows[0].Value.Usage, got[0].Value.Usage)
 	assert.Nil(t, got[0].Value.Priced)
 }
+
+// An older reader caches newly marked deliveries as counted under the previous
+// disk version. The current reader must miss that entry and rebuild.
+func TestPGActivityDiskIgnoresPreviousVersionEntries(t *testing.T) {
+	t.Setenv("CACHE_DIRECTORY", t.TempDir())
+	var store Store
+	require.NoError(t, store.activityDisk.Open("previous", "mirror", 0, 0))
+	input := pgActivityInputs{
+		identity: "source",
+		sessions: map[string]pgActivitySession{"session": {users: []int64{1, 2}}}, candidates: map[string]bool{"session": true},
+	}
+	store.runtimeState().activityInputs.Put("slot", "version", []pgActivityInputs{input})
+	store.saveActivityInputs()
+	_, ok := store.loadActivityInputs("slot", "version", "source")
+	require.True(t, ok)
+	data, ok := store.activityDisk.Get("slot", pgActivityDiskVersion+"version")
+	require.True(t, ok)
+
+	assert.NotEqual(t, "pg-activity-inputs-2|", pgActivityDiskVersion)
+	var fresh Store
+	require.NoError(t, fresh.activityDisk.Open("fresh", "mirror", 0, 0))
+	fresh.activityDisk.Put("slot", "pg-activity-inputs-2|version", data)
+	_, ok = fresh.loadActivityInputs("slot", "version", "source")
+	assert.False(t, ok)
+}

@@ -216,7 +216,7 @@ func TestUsageKeyCompatibilityVersion(t *testing.T) {
 	t.Cleanup(EmptyDataVersionScopesAfterForTest(legacyVersion))
 	path := filepath.Join(t.TempDir(), "archive.db")
 	d := testDBAtPath(t, path, "usage key compatibility")
-	insertSession(t, d, "complete", "project")
+	insertSession(t, d, "complete", "project", func(s *Session) { s.Agent = "gemini" })
 	require.NoError(t, d.SetSessionDataVersion(t.Context(), "complete", legacyVersion))
 	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
 		return writeUserVersion(t.Context(), tx, legacyVersion)

@@ -642,6 +642,9 @@ func (b *codexSessionBuilder) handleResponseItem(ctx context.Context,
 		ContentLength: len(content),
 		Model:         b.model,
 	}
+	if msgRole == RoleUser && isHarnessMessage(content) {
+		msg.SourceSubtype = SourceSubtypeHarnessMessage
+	}
 	if msgRole == RoleAssistant {
 		msg.ReasoningEffort = b.reasoningEffort
 		msg.ProviderID = b.serviceTierProviderID
@@ -672,6 +675,7 @@ func (b *codexSessionBuilder) handleAgentMessage(
 		Timestamp:     ts,
 		ContentLength: len(content),
 		Model:         b.model,
+		SourceSubtype: harnessSubtypeFor(content),
 	})
 }
 
