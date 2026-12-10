@@ -150,6 +150,43 @@ func TestReadT3DelegationsUnreadableEarliestParent(t *testing.T) {
 	assert.Empty(t, got)
 }
 
+// TestReadT3DelegationsAbsentEarliestParent: an earliest delegating run whose
+// parent provider-thread row is missing or holds invalid JSON still claims the
+// child, so a later readable delegation does not take it.
+func TestReadT3DelegationsAbsentEarliestParent(t *testing.T) {
+	const (
+		b = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+		x = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+	)
+	for name, setup := range map[string]func(f *t3Fixture){
+		"missing row": func(f *t3Fixture) {},
+		"invalid json": func(f *t3Fixture) {
+			_, err := f.db.ExecContext(f.t.Context(), `INSERT INTO orchestration_v2_projection_provider_threads VALUES ('pt-a', 'ta', 'not json')`)
+			require.NoError(f.t, err)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path, f := newT3Fixture(t)
+			_, err := f.db.ExecContext(t.Context(), `INSERT INTO orchestration_v2_projection_runs VALUES ('ra', 'pt-a'), ('rb', 'pt-b')`)
+			require.NoError(t, err)
+			setup(f)
+			f.providerThread("pt-b", "tb", "claudeAgent", b)
+			f.providerThread("pt-x", "tx", "claudeAgent", x)
+			for _, r := range [][4]string{
+				{"s1", "ra", "tx", "2026-01-01T00:00:00Z"},
+				{"s2", "rb", "tx", "2026-01-02T00:00:00Z"},
+			} {
+				_, err := f.db.ExecContext(t.Context(), `INSERT INTO orchestration_v2_projection_subagents VALUES (?, 'p', ?, ?, 'app_owned', ?)`,
+					r[0], r[1], r[2], r[3])
+				require.NoError(t, err)
+			}
+			got, err := ReadT3Delegations(t.Context(), path)
+			require.NoError(t, err)
+			assert.Empty(t, got)
+		})
+	}
+}
+
 func TestReadT3DelegationsAbsent(t *testing.T) {
 	dir := t.TempDir()
 	got, err := ReadT3Delegations(t.Context(), filepath.Join(dir, "none.sqlite"))
