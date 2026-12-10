@@ -25,7 +25,7 @@ func (s *Server) registerSyncRoutes() {
 	configureRouteGroup(group, "Sync")
 	s.api.OpenAPI().Components.Schemas.Schema(reflect.TypeFor[remoteSyncResponse](), true, "")
 
-	s.stream(group, http.MethodPost, "/sync", "Trigger sync", s.humaTriggerSyncWithT3, syncEventDescription)
+	s.stream(group, http.MethodPost, "/sync", "Trigger sync", s.humaTriggerSync, syncEventDescription)
 	s.stream(group, http.MethodPost, "/resync", "Trigger full resync", s.humaTriggerResync, syncEventDescription)
 	s.get(group, "/sync/status", "Get sync status", s.humaSyncStatus)
 	s.stream(group, http.MethodPost, "/sync/remotes",
@@ -348,21 +348,22 @@ func (s *Server) syncEngineForLocal(ctx context.Context, local *db.DB) *syncpkg.
 	return s.onDemandEngine
 }
 
-// humaTriggerSyncWithT3 replays T3 delegation links before a manual sync on a
-// daemon with no collector, which registers no background T3 job. The sync's
-// own source gate runs first, so archive-only archives never read T3 state.
-func (s *Server) humaTriggerSyncWithT3(ctx context.Context, in *syncInput) (*huma.StreamResponse, error) {
-	resp, err := s.humaTriggerSync(ctx, in)
-	if local, ok := s.db.(*db.DB); err == nil && ok && !in.StartupOnly && s.engine == nil {
-		moved, rerr := service.ReplayT3Delegations(ctx, config.T3StateDBPath(), s.dataDir, local)
-		if rerr != nil {
-			log.Printf("link T3 delegated runs: %v", rerr)
-		}
-		if moved && s.broadcaster != nil {
-			s.broadcaster.Emit("sessions")
-		}
+// replayT3Delegations links T3 delegated runs after a manual local sync on a
+// daemon with no collector, which registers no background T3 job. Callers
+// have already passed requireSourceSync, so archive-only archives never read
+// T3 state.
+func (s *Server) replayT3Delegations(ctx context.Context) {
+	local, ok := s.db.(*db.DB)
+	if !ok || s.engine != nil {
+		return
 	}
-	return resp, err
+	moved, err := service.ReplayT3Delegations(ctx, config.T3StateDBPath(), s.dataDir, local)
+	if err != nil {
+		log.Printf("link T3 delegated runs: %v", err)
+	}
+	if moved && s.broadcaster != nil {
+		s.broadcaster.Emit("sessions")
+	}
 }
 
 func (s *Server) humaTriggerSync(
@@ -616,6 +617,9 @@ func (s *Server) finishLocalSync(
 ) (syncpkg.SyncStats, error) {
 	if !stats.ProcessingCompleteOrRetrying() {
 		return stats, requireProcessingComplete(stats)
+	}
+	if !scheduled {
+		s.replayT3Delegations(ctx)
 	}
 	manager := s.archiveSources
 	if manager == nil {

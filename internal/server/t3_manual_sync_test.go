@@ -6,12 +6,18 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/clickhouse"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/postgres"
+	"go.kenn.io/agentsview/internal/server"
+	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
 // A daemon started with --no-sync registers no background T3 job, so an
@@ -19,7 +25,7 @@ import (
 func TestSyncEndpointLocalNoSyncDaemonReplaysT3Delegations(t *testing.T) {
 	const (
 		orchestrator = "11111111-1111-4111-8111-111111111111"
-		child        = "codex:22222222-2222-4222-8222-222222222222"
+		child        = "22222222-2222-4222-8222-222222222222"
 	)
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -39,18 +45,42 @@ func TestSyncEndpointLocalNoSyncDaemonReplaysT3Delegations(t *testing.T) {
 		INSERT INTO orchestration_v2_projection_runs VALUES ('run', 'pt-parent');
 		INSERT INTO orchestration_v2_projection_provider_threads VALUES (
 			'pt-parent', 'parent', '{"nativeThreadRef":{"driver":"claudeAgent","nativeId":"`+orchestrator+`"}}');
-		INSERT INTO orchestration_v2_projection_subagents VALUES ('sub-codex', 'run', 'codex', 'app_owned', '2026-01-01T00:00:00Z');
+		INSERT INTO orchestration_v2_projection_subagents VALUES ('sub-claude', 'run', 'claude', 'app_owned', '2026-01-01T00:00:00Z');
 		INSERT INTO orchestration_v2_projection_provider_threads VALUES (
-			'pt-codex', 'codex', '{"nativeThreadRef":{"driver":"codex","nativeId":"22222222-2222-4222-8222-222222222222"}}')`)
+			'pt-claude', 'claude', '{"nativeThreadRef":{"driver":"claudeAgent","nativeId":"22222222-2222-4222-8222-222222222222"}}')`)
 	require.NoError(t, err)
 
-	te := setupNoSyncMode(t)
-	dbtest.SeedSession(t, te.db, orchestrator, "project")
-	dbtest.SeedSession(t, te.db, child, "project")
+	// The sessions exist only as files, so the replay finds them only if it
+	// runs after the manual sync has ingested them.
+	dir := t.TempDir()
+	claudeDir := filepath.Join(dir, "claude")
+	for _, id := range []string{orchestrator, child} {
+		path := filepath.Join(claudeDir, "project", id+".jsonl")
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		content := testjsonl.NewSessionBuilder().
+			AddClaudeUser("2026-01-01T00:00:00Z", "hello "+id).
+			AddClaudeAssistant("2026-01-01T00:00:01Z", "hi").
+			String()
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
+	}
+	cfg := config.Config{
+		Host:         "127.0.0.1",
+		DataDir:      dir,
+		DBPath:       filepath.Join(dir, "test.db"),
+		WriteTimeout: 30 * time.Second,
+		NoSync:       true,
+		AgentDirs:    map[parser.AgentType][]string{parser.AgentClaude: {claudeDir}},
+	}
+	database := dbtest.OpenTestDBAt(t, cfg.DBPath)
+	srv := server.New(cfg, database, nil,
+		server.WithBroadcaster(server.NewBroadcaster(0)),
+		server.WithReplicas(postgres.Backend{}, clickhouse.Backend{}))
+	te := &testEnv{srv: srv, handler: wrapTestHandler(cfg, srv.Handler()), db: database, dataDir: dir}
 
-	assertStatus(t, te.post(t, "/api/v1/sync", "{}"), http.StatusOK)
-
-	children, err := te.db.GetChildSessions(t.Context(), orchestrator)
-	require.NoError(t, err)
-	assert.Len(t, children, 1, "manual sync must replay T3 delegations")
+	for _, path := range []string{"/api/v1/sync", "/api/v1/resync"} {
+		assertStatus(t, te.post(t, path, "{}"), http.StatusOK)
+		children, err := te.db.GetChildSessions(t.Context(), orchestrator)
+		require.NoError(t, err)
+		assert.Len(t, children, 1, "%s must replay T3 delegations after ingesting", path)
+	}
 }
