@@ -122,6 +122,8 @@ func TestT3SessionID(t *testing.T) {
 		{"claude", "claudeAgent", lower, lower, true},
 		{"codex lowercases", "codex", upper, "codex:" + lower, true},
 		{"antigravity", "antigravity", lower, "antigravity-cli:" + lower, true},
+		{"opencode", "opencode", "ses_2a1B9xyz", "opencode:ses_2a1B9xyz", true},
+		{"opencode rejects path characters", "opencode", "ses_/../x", "", false},
 		{"unknown driver", "other", lower, "", false},
 		{"not a uuid", "codex", "thread-1", "", false},
 		{"suffix after uuid", "claudeAgent", lower + "x", "", false},

@@ -60,7 +60,12 @@ func T3StateDBPath() string {
 	if err != nil || home == "" {
 		return ""
 	}
-	return filepath.Join(defaultMetaHarnessRoots[0].base(home), "userdata", "statev2.sqlite")
+	for _, entry := range defaultMetaHarnessRoots {
+		if entry.EnvVar == "T3CODE_HOME" {
+			return filepath.Join(entry.base(home), "userdata", "statev2.sqlite")
+		}
+	}
+	return ""
 }
 
 func resolveMetaHarnessDefaultDirs(agent parser.AgentType, home string) []string {

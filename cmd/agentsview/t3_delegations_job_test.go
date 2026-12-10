@@ -2,17 +2,14 @@ package main
 
 import (
 	"database/sql"
-	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
-	"go.kenn.io/agentsview/internal/service"
 )
 
 const (
@@ -21,7 +18,7 @@ const (
 	t3JobAgy          = "antigravity-cli:33333333-3333-4333-8333-333333333333"
 	t3JobNamed        = "44444444-4444-4444-8444-444444444444"
 	t3JobLinked       = "55555555-5555-4555-8555-555555555555"
-	t3JobEdited       = "66666666-6666-4666-8666-666666666666"
+	t3JobCleared      = "66666666-6666-4666-8666-666666666666"
 	t3JobLate         = "77777777-7777-4777-8777-777777777777"
 )
 
@@ -57,15 +54,15 @@ func TestT3DelegationsJob(t *testing.T) {
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
 	statePath := filepath.Join(dir, "statev2.sqlite")
 	writeT3Delegations(t, statePath, map[string][2]string{
-		"codex":  {"codex", "22222222-2222-4222-8222-222222222222"},
-		"agy":    {"antigravity", "33333333-3333-4333-8333-333333333333"},
-		"named":  {"claudeAgent", t3JobNamed},
-		"linked": {"claudeAgent", t3JobLinked},
-		"edited": {"claudeAgent", t3JobEdited},
+		"codex":   {"codex", "22222222-2222-4222-8222-222222222222"},
+		"agy":     {"antigravity", "33333333-3333-4333-8333-333333333333"},
+		"named":   {"claudeAgent", t3JobNamed},
+		"linked":  {"claudeAgent", t3JobLinked},
+		"cleared": {"claudeAgent", t3JobCleared},
 	})
 	dbtest.SeedSession(t, database, t3JobOrchestrator, "project")
 	dbtest.SeedSession(t, database, "claude:other", "project")
-	for _, id := range []string{t3JobCodex, t3JobAgy, t3JobLinked, t3JobEdited} {
+	for _, id := range []string{t3JobCodex, t3JobAgy, t3JobLinked, t3JobCleared} {
 		dbtest.SeedSession(t, database, id, "project")
 	}
 	dbtest.SeedSession(t, database, t3JobNamed, "project", func(s *db.Session) {
@@ -74,13 +71,10 @@ func TestT3DelegationsJob(t *testing.T) {
 	})
 	_, err := database.SetSessionExternalParent(ctx, t3JobLinked, "claude:other")
 	require.NoError(t, err)
-	require.NoError(t, os.MkdirAll(service.PendingLauncherDir(dir), 0o700))
-	require.NoError(t, os.WriteFile(service.PendingLauncherEditPath(dir, t3JobEdited),
-		[]byte(time.Now().UTC().Format(time.RFC3339Nano)), 0o600))
 
 	emitter := &scopedEmitter{scopes: make(chan string, 4)}
 	active := false
-	job := t3DelegationsJob(statePath, dir, database, emitter, nil, func() bool { return active })
+	job := t3DelegationsJob(statePath, database, emitter, nil, func() bool { return active })
 	require.NoError(t, job.Run(ctx))
 	assert.Empty(t, emitter.scopes, "paused collection must not read T3")
 
@@ -92,7 +86,7 @@ func TestT3DelegationsJob(t *testing.T) {
 	for _, child := range children {
 		got[child.ID] = child.RelationshipType
 	}
-	assert.Equal(t, map[string]string{t3JobCodex: "subagent", t3JobAgy: "subagent"}, got)
+	assert.Equal(t, map[string]string{t3JobCodex: "subagent", t3JobAgy: "subagent", t3JobCleared: "subagent"}, got)
 	require.Len(t, emitter.scopes, 1)
 	assert.Equal(t, "sessions", <-emitter.scopes)
 
@@ -102,13 +96,17 @@ func TestT3DelegationsJob(t *testing.T) {
 	link, err := database.GetSessionExternalParent(ctx, t3JobLinked)
 	require.NoError(t, err)
 	assert.Equal(t, "claude:other", link.ParentSessionID, "a stored link is kept")
-	_, err = database.GetSessionExternalParent(ctx, t3JobEdited)
-	require.ErrorIs(t, err, sql.ErrNoRows, "an explicit edit is left alone")
+
+	// An explicit unlink is permanent: later ticks never link it again.
+	_, err = database.ClearSessionExternalParent(ctx, t3JobCleared)
+	require.NoError(t, err)
 
 	require.NoError(t, job.Run(ctx))
 	assert.Empty(t, emitter.scopes, "a steady-state tick writes nothing")
+	_, err = database.GetSessionExternalParent(ctx, t3JobCleared)
+	require.ErrorIs(t, err, sql.ErrNoRows, "a cleared link stays cleared")
 
-	// A run that syncs after the link was stored picks up its parent.
+	// A run archived after the job first saw it links on a later tick.
 	store, err := sql.Open("sqlite3", statePath)
 	require.NoError(t, err)
 	defer store.Close()
@@ -117,14 +115,16 @@ func TestT3DelegationsJob(t *testing.T) {
 			'pt-late', 'late', '{"nativeThreadRef":{"driver":"claudeAgent","nativeId":"` + t3JobLate + `"}}')`)
 	require.NoError(t, err)
 	require.NoError(t, job.Run(ctx))
-	assert.Empty(t, emitter.scopes, "a link for an unsynced session moves nothing yet")
+	assert.Empty(t, emitter.scopes, "an unarchived run moves nothing yet")
 	dbtest.SeedSession(t, database, t3JobLate, "project")
+	require.NoError(t, job.Run(ctx))
 	late, err := database.GetSession(ctx, t3JobLate)
 	require.NoError(t, err)
 	require.NotNil(t, late.ParentSessionID)
 	assert.Equal(t, t3JobOrchestrator, *late.ParentSessionID)
+	assert.Len(t, emitter.scopes, 1)
 
 	for _, path := range []string{"", filepath.Join(dir, "missing.sqlite")} {
-		require.NoError(t, t3DelegationsJob(path, dir, database, emitter, nil, nil).Run(ctx))
+		require.NoError(t, t3DelegationsJob(path, database, emitter, nil, nil).Run(ctx))
 	}
 }

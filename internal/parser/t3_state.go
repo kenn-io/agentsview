@@ -1,11 +1,6 @@
 package parser
 
-import (
-	"regexp"
-	"strings"
-)
-
-var t3NativeIDRe = regexp.MustCompile(`^` + codexUUIDPattern + `$`)
+import "strings"
 
 // T3SessionID maps a T3 Code provider driver and native thread ID to the
 // stored session ID, or false for an unknown driver or a malformed ID.
@@ -18,11 +13,20 @@ func T3SessionID(driver, nativeID string) (string, bool) {
 		agent = AgentCodex
 	case "antigravity":
 		agent = AgentAntigravityCLI
+	case "opencode":
+		agent = AgentOpenCode
 	default:
 		return "", false
 	}
 	def, ok := AgentByType(agent)
-	if !ok || !t3NativeIDRe.MatchString(nativeID) {
+	if !ok {
+		return "", false
+	}
+	if agent == AgentOpenCode {
+		if !IsValidSessionID(nativeID) {
+			return "", false
+		}
+	} else if !launchedValidID.MatchString(nativeID) {
 		return "", false
 	}
 	if agent == AgentCodex {

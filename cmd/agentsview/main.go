@@ -645,7 +645,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		if engine != nil && ingestion != nil && !cfg.NoSync && !archiveOnly {
 			jobs = append(jobs,
 				codexRetryLogJob(engine, idleTracker, ingestion.Active),
-				t3DelegationsJob(config.T3StateDBPath(), cfg.DataDir, database, emitter, idleTracker, ingestion.Active),
+				t3DelegationsJob(config.T3StateDBPath(), database, emitter, idleTracker, ingestion.Active),
 			)
 		}
 	}
