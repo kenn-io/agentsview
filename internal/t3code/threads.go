@@ -70,12 +70,13 @@ func NativeSession(ctx context.Context, statePath, input string) (string, error)
 	}
 	defer db.Close()
 	// A resumed thread has one row per run; the highest ordinal is the newest.
-	// SQLite sorts NULL lowest, so a NULL ordinal comes last under DESC.
+	// SQLite sorts NULL lowest, so a NULL ordinal comes last under DESC. The
+	// newest run is chosen before its native ID is read: if it has none yet,
+	// the thread misses rather than opening an older run.
 	native, err := queryNative(ctx, db, "orchestration_v2_projection_provider_threads", `
 		SELECT json_extract(payload_json, '$.nativeThreadRef.nativeId')
 		FROM orchestration_v2_projection_provider_threads
 		WHERE thread_id = ?
-			AND json_extract(payload_json, '$.nativeThreadRef.nativeId') IS NOT NULL
 		ORDER BY last_run_ordinal DESC
 		LIMIT 1`, thread)
 	if native != "" || err != nil {

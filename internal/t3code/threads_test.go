@@ -56,7 +56,7 @@ func TestNativeSession(t *testing.T) {
 		{escapedLink, "third"},
 		{"null-ordinal", "ordered"},
 		{"only-null", "lone"},
-		{"resumed", "older"},
+		{"resumed", ""},
 		{subThread, "agent-ab0d788a9cd0dc3f1"},
 		{"pending", ""},
 		{"app-owned", ""},
