@@ -102,8 +102,13 @@
   let copiedLinkId = $state("");
   let copiedLinkTimer: ReturnType<typeof setTimeout> | undefined;
 
-  // The host app sets a link base only for the archive it shows on this
-  // computer, so a link built from it opens for whoever the host opens it for.
+  // A host app that embeds this UI may define
+  // `window.__KIT_UI_HOST_APP_LINK_BASE__`, a string URL prefix such as
+  // `myapp://agentsview/`. "Copy link to session" then copies the prefix plus
+  // the session path and its filter query, so the link opens in the host
+  // instead of at the page address. The prefix gets a trailing `/` if it
+  // lacks one. The host sets it only for the archive it shows on this
+  // computer; a remote connection falls back to the page address.
   function hostSessionLink(href: string): string | null {
     const base = (window as { __KIT_UI_HOST_APP_LINK_BASE__?: unknown })
       .__KIT_UI_HOST_APP_LINK_BASE__;
