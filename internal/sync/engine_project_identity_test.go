@@ -366,6 +366,30 @@ func TestDiscoverDeletedWorktreeIdentity(t *testing.T) {
 		assert.Empty(t, id.rootPath)
 	})
 
+	t.Run("missing path under symlink inside recognized worktree enforces target barrier", func(t *testing.T) {
+		base := t.TempDir()
+		outer := filepath.Join(base, "outer")
+		require.NoError(t, os.MkdirAll(filepath.Join(outer, ".git"), 0o755))
+		require.NoError(t, os.WriteFile(
+			filepath.Join(outer, ".git", "config"),
+			[]byte("[remote \"origin\"]\n\turl = https://example.com/acme/outer.git\n"),
+			0o644,
+		))
+		ciContainer := filepath.Join(outer, ".roborev", "ci-worktrees")
+		require.NoError(t, os.MkdirAll(ciContainer, 0o755))
+
+		wtDir := filepath.Join(base, "host", ".claude", "worktrees", "wt-1")
+		require.NoError(t, os.MkdirAll(wtDir, 0o755))
+		link := filepath.Join(wtDir, "ci-link")
+		if err := os.Symlink(ciContainer, link); err != nil {
+			t.Skipf("symlink not supported: %v", err)
+		}
+
+		gone := filepath.Join(link, "roborev-ci-42-123456", "src")
+		id := discoverLocalGitIdentity(gone, allowAll)
+		assert.Empty(t, id.rootPath)
+	})
+
 	t.Run("dangling symlink inside enclosing repo stops without climbing", func(t *testing.T) {
 		base := t.TempDir()
 		outer := filepath.Join(base, "outer")

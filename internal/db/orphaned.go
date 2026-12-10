@@ -1861,7 +1861,8 @@ func (d *DB) CopySessionMetadataFrom(
 	// over with their own counters. Consumers rebuild after a resync changes
 	// database_id, so they don't need journal continuity across the swap.
 
-	if oldDBHasTable(ctx, tx, "project_identity_observations") {
+	oldHasObservations := oldDBHasTable(ctx, tx, "project_identity_observations")
+	if oldHasObservations {
 		identityColumn := func(name, fallback string) string {
 			if oldDBHasColumn(ctx, tx, "project_identity_observations", name) {
 				return name
@@ -1898,11 +1899,71 @@ func (d *DB) CopySessionMetadataFrom(
 		}
 	}
 
+	type overwrittenProvisionalIdentity struct {
+		sessionID           string
+		machine             string
+		rootPath            string
+		gitRemote           string
+		freshProject        string
+		freshSessionProject string
+		oldProject          string
+	}
+	var overwrittenProvisional []overwrittenProvisionalIdentity
 	if sourceVersion >= projectIdentitySourceSnapshotDataVersion &&
 		oldDBHasTable(ctx, tx, "session_project_identity_snapshots") {
 		recordedRemote := "''"
 		if oldDBHasColumn(ctx, tx, "session_project_identity_snapshots", "recorded_git_remote") {
 			recordedRemote = "recorded_git_remote"
+		}
+		provisionalFilter := ""
+		if oldHasObservations {
+			provisionalFilter = `
+				AND NOT EXISTS (
+					SELECT 1 FROM old_db.project_identity_observations o
+					WHERE o.project IN (fresh.project, s.project)
+					  AND o.machine = fresh.machine
+					  AND o.root_path = fresh.root_path
+					  AND o.git_remote = fresh.git_remote
+				)`
+		}
+		provRows, err := tx.QueryContext(ctx, `
+			SELECT DISTINCT fresh.session_id, fresh.machine, fresh.root_path,
+				fresh.git_remote, fresh.project, s.project, old.project
+			FROM main.session_project_identity_snapshots fresh
+			JOIN main.sessions s ON s.id = fresh.session_id
+			JOIN (
+				SELECT COALESCE(mapped.target_id, snapshot.session_id) AS target_id,
+					snapshot.project, snapshot.machine, snapshot.root_path,
+					snapshot.git_remote
+				FROM old_db.session_project_identity_snapshots snapshot
+				LEFT JOIN _codex_page_metadata mapped ON mapped.source_id = snapshot.session_id
+			) old ON old.target_id = fresh.session_id
+			WHERE trim(fresh.git_remote_name) = ''
+			  AND trim(fresh.recorded_git_remote) = ''
+			  AND (fresh.git_remote != '' OR fresh.remote_resolution = 'ambiguous')
+			  AND (old.machine != fresh.machine OR old.root_path != fresh.root_path OR old.git_remote != fresh.git_remote)`+provisionalFilter)
+		if err != nil {
+			return fmt.Errorf("listing provisional project identity aggregates: %w", err)
+		}
+		defer provRows.Close()
+		for provRows.Next() {
+			var item overwrittenProvisionalIdentity
+			if err := provRows.Scan(
+				&item.sessionID, &item.machine, &item.rootPath,
+				&item.gitRemote, &item.freshProject,
+				&item.freshSessionProject, &item.oldProject,
+			); err != nil {
+				provRows.Close()
+				return fmt.Errorf("scanning provisional project identity aggregate: %w", err)
+			}
+			overwrittenProvisional = append(overwrittenProvisional, item)
+		}
+		if err := provRows.Err(); err != nil {
+			provRows.Close()
+			return fmt.Errorf("iterating provisional project identity aggregates: %w", err)
+		}
+		if err := provRows.Close(); err != nil {
+			return fmt.Errorf("closing provisional project identity aggregates: %w", err)
 		}
 		// An old thread row may contain a page's parser-source evidence.
 		// Move that evidence with the page instead of replacing the head's.
@@ -1996,6 +2057,22 @@ func (d *DB) CopySessionMetadataFrom(
 						1,
 						length(replace(rtrim(session_project_identity_snapshots.root_path, '/\'), '\', '/')) + 1
 					) = replace(rtrim(session_project_identity_snapshots.root_path, '/\'), '\', '/') || '/'
+					OR (
+						length(replace(rtrim(excluded.root_path, '/\'), '\', '/')) > 0
+						AND EXISTS (
+							SELECT 1 FROM main.sessions s
+							WHERE s.id = session_project_identity_snapshots.session_id
+							  AND (
+								replace(rtrim(s.cwd, '/\'), '\', '/')
+									= replace(rtrim(excluded.root_path, '/\'), '\', '/')
+								OR substr(
+									replace(rtrim(s.cwd, '/\'), '\', '/'),
+									1,
+									length(replace(rtrim(excluded.root_path, '/\'), '\', '/')) + 1
+								) = replace(rtrim(excluded.root_path, '/\'), '\', '/') || '/'
+							  )
+						)
+					)
 				)
 			) AND NOT (
 				-- An old placeholder with no identity key and no recorded root
@@ -2181,7 +2258,8 @@ func (d *DB) CopySessionMetadataFrom(
 				  AND old.root_path = main.project_identity_observations.root_path
 				  AND old.git_remote = ''
 				  AND main.project_identity_observations.project IN (old.project, previous.project)
-				  AND fresh.recorded_git_remote != '' AND fresh.remote_resolution = 'resolved'
+				  AND (fresh.recorded_git_remote != '' OR old.remote_resolution = 'unknown')
+				  AND fresh.remote_resolution = 'resolved'
 				  AND fresh.git_remote != ''
 			  )`)
 		if err != nil {
@@ -2209,6 +2287,20 @@ func (d *DB) CopySessionMetadataFrom(
 				ctx, tx, root.Machine, root.RootPath, "", []string{root.Project},
 			); err != nil {
 				return fmt.Errorf("reconciling recovered project identity root: %w", err)
+			}
+		}
+		for _, item := range overwrittenProvisional {
+			var currentProject string
+			if err := tx.QueryRowContext(ctx,
+				`SELECT project FROM main.sessions WHERE id = ?`, item.sessionID,
+			).Scan(&currentProject); err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return fmt.Errorf("reading session project for provisional aggregate reconciliation: %w", err)
+			}
+			if err := reconcileProjectIdentityAggregateKeyExec(
+				ctx, tx, item.machine, item.rootPath, item.gitRemote,
+				[]string{item.freshProject, item.freshSessionProject, item.oldProject, currentProject},
+			); err != nil {
+				return fmt.Errorf("reconciling overwritten provisional project identity aggregate: %w", err)
 			}
 		}
 	}

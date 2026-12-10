@@ -985,6 +985,39 @@ func (db *DB) upsertProjectIdentityObservationWithSnapshotProjectTxContext(
 		}
 		adopted = true
 	}
+	if normalized.RecoveredFromNeighbor && !normalized.SourceRecorded && normalized.SessionID != "" {
+		var existing export.ProjectResolution
+		var existingNormalizedRemote string
+		snapErr := tx.QueryRowContext(ctx, `
+			SELECT remote_resolution, normalized_remote
+			FROM session_project_identity_snapshots
+			WHERE session_id = ?`, normalized.SessionID,
+		).Scan(&existing, &existingNormalizedRemote)
+		if snapErr == nil &&
+			(existing == export.ProjectResolutionAmbiguous ||
+				(existing == export.ProjectResolutionResolved &&
+					(normalized.RemoteResolution != export.ProjectResolutionResolved ||
+						existingNormalizedRemote != normalized.NormalizedRemote))) {
+			// A saved resolved or ambiguous snapshot already owns this session;
+			// skip publishing a conflicting neighbor-inferred aggregate and let
+			// snapshot handling preserve the existing identity.
+			promoted, err := writeSessionProjectIdentitySnapshotExec(
+				ctx, tx,
+				func(ctx context.Context, query string, args ...any) rowScanner {
+					return tx.QueryRowContext(ctx, query, args...)
+				},
+				normalized, snapshotProject, sessionInserted,
+				allowSnapshotProjectCorrection,
+			)
+			if err != nil {
+				return false, nil, err
+			}
+			return false, promoted, nil
+		}
+		if snapErr != nil && !errors.Is(snapErr, sql.ErrNoRows) {
+			return false, nil, fmt.Errorf("checking existing snapshot for neighbor recovery: %w", snapErr)
+		}
+	}
 	if err := upsertProjectIdentityObservationExec(
 		ctx, tx,
 		func(ctx context.Context, query string, args ...any) rowScanner {

@@ -401,11 +401,16 @@ func discoverLocalGitIdentityWithBoundary(
 			return localGitIdentity{}
 		}
 		if bound := selectWorktreeDiscoveryBoundary(cleaned, customBoundary, worktree.MatchKnownLayout(cleaned)); bound.path != "" {
-			surviving, dangling := survivingAncestorWithinBoundary(cleaned, bound.path, mayProbe)
+			surviving, fullResolved, dangling := survivingAncestorWithinBoundary(cleaned, bound.path, mayProbe)
 			if dangling {
 				return localGitIdentity{}
 			}
 			if surviving != "" {
+				if fullResolved != "" && fullResolved != cleaned {
+					if targetBound := selectWorktreeDiscoveryBoundary(fullResolved, customBoundary, worktree.MatchKnownLayout(fullResolved)); targetBound.path != "" && !worktree.PathWithinRoot(surviving, targetBound.path) {
+						return discoverDeletedWorktreeGitIdentity(targetBound.match, mayProbe)
+					}
+				}
 				// A surviving ancestor inside bound.path means the checkout root
 				// itself still exists on disk; apply live tool/mapping boundaries
 				// so missing files beneath an existing generic hosting path still
@@ -522,25 +527,31 @@ func discoverGitIdentityFromRoot(
 
 func survivingAncestorWithinBoundary(
 	cleaned, boundary string, mayProbe func(string) bool,
-) (surviving string, dangling bool) {
+) (surviving, fullResolved string, dangling bool) {
 	cur := filepath.Dir(cleaned)
+	missingParts := []string{filepath.Base(cleaned)}
 	for worktree.PathWithinRoot(cur, boundary) {
 		if mayProbe(cur) {
 			if _, err := os.Lstat(cur); err == nil {
 				resolved, evalErr := filepath.EvalSymlinks(cur)
 				if evalErr != nil {
-					return "", true
+					return "", "", true
 				}
-				return resolved, false
+				full := resolved
+				for _, missingPart := range slices.Backward(missingParts) {
+					full = filepath.Join(full, missingPart)
+				}
+				return resolved, full, false
 			}
 		}
 		parent := filepath.Dir(cur)
 		if parent == cur {
 			break
 		}
+		missingParts = append(missingParts, filepath.Base(cur))
 		cur = parent
 	}
-	return "", false
+	return "", "", false
 }
 
 // resolveMissingPathPrefix walks upward from a missing path to the nearest

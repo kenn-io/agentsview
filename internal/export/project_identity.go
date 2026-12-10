@@ -169,6 +169,7 @@ func WithRecordedGitRemote(
 	obs.RemoteResolution = ProjectResolutionResolved
 	obs.RemoteCandidateCount = 1
 	obs.SourceRecorded = true
+	obs.RecoveredFromNeighbor = false
 	return obs
 }
 
