@@ -69,8 +69,8 @@ deduplicated before totaling, following the same rule the Usage page applies.
 Subagents include native child sessions, Claude sessions recorded as
 subprocesses, externally linked runs, and non-automated parentless `claude -p`,
 `codex exec`, or Grok headless runs. Muse Personal delegated runs and subagent
-runs are Subagents too. Delegated runs are
-`runtime.browser_input`, or plain `runtime` whose first user message has
+runs are Subagents too. Delegated runs are `runtime.browser_input`, or plain
+`runtime` whose first user message has
 `Carry out this assignment end to end, then report the result.` or
 `## Task and updates` as its whole first line; they record no parent. A subagent
 run is plain `runtime` whose first user message has the
@@ -145,13 +145,12 @@ own scale, so high assistant volume cannot hide sparse user prompts. The label
 above the chart shows the bucket size and the total for the selected range.
 
 User messages count only interactive conversations, excluding automated runs and
-subagent instructions. A Claude fork marked with `forkedFrom` shows only what it
-wrote itself, so its copied prompts never count. Assistant messages include all
-sessions selected by the page filters. Both counts exclude system entries and
-tool results. Assistant
+subagent instructions. Assistant messages include all sessions selected by the
+page filters. Both counts exclude system entries and tool results. Assistant
 messages can contain tool calls or thinking; they represent transcript messages,
 not completed turns. Messages without timestamps cannot appear on the chart.
-Hover over a bucket in either message view to compare both counts.
+Hover over a bucket in either message view to compare both counts. A Claude
+fork marked with `forkedFrom` counts only the prompts it wrote itself.
 
 ![Activity showing assistant-message frequency](/docs/assets/generated/screenshots/activity-message-frequency.png)
 

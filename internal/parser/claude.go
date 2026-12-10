@@ -71,6 +71,33 @@ type dagEntry struct {
 	timestamp  time.Time
 	// outputs holds the saved tool outputs that blocks of line name by index.
 	outputs *claudeSavedOutputs
+	// hidden marks copied ancestry a marked fork keeps only as branch
+	// history, whatever the row's own type or origin.
+	hidden bool
+}
+
+// firstOwnCwd returns the working directory of the first row, among indices
+// when given, that is not hidden ancestry.
+func firstOwnCwd(entries []dagEntry, indices []int) string {
+	if indices == nil {
+		for _, e := range entries {
+			if !e.hidden {
+				return e.cwd
+			}
+		}
+		return ""
+	}
+	for _, i := range indices {
+		if !entries[i].hidden {
+			return entries[i].cwd
+		}
+	}
+	return ""
+}
+
+// metaRow reports whether the row is hidden ancestry or carries isMeta.
+func (e dagEntry) metaRow() bool {
+	return e.hidden || gjson.Get(e.line, "isMeta").Bool()
 }
 
 // claudeAttachment carries one Claude Code attachment that the parser
@@ -242,6 +269,9 @@ func claudeParseFile(
 		lastLineFailed = false
 
 		entryType := gjson.GetBytes(lineBytes, "type").Str
+		// kept marks copied ancestry retained as hidden structure only: it
+		// supplies no session metadata or bounds.
+		kept := false
 
 		// Drop the contiguous leading replay region of a background
 		// fork before any metadata, timestamp, or attachment
@@ -250,7 +280,8 @@ func claudeParseFile(
 			if uuid := gjson.GetBytes(lineBytes, "uuid").Str; uuid != "" {
 				ordinal := uuidLineOrdinal
 				uuidLineOrdinal++
-				if ordinal < lineage.dropCount && !lineage.keeps(uuid) {
+				kept = ordinal < lineage.dropCount && lineage.keeps(uuid)
+				if ordinal < lineage.dropCount && !kept {
 					if opts.uploadIdentity && (entryType == "user" || entryType == "assistant") {
 						noteUploadEvidence(lineBytes)
 					}
@@ -301,7 +332,7 @@ func claudeParseFile(
 
 		// Track global timestamps from all lines for session
 		// bounds, including non-message events.
-		if ts := extractTimestampBytes(lineBytes); !ts.IsZero() {
+		if ts := extractTimestampBytes(lineBytes); !ts.IsZero() && !kept {
 			if globalStart.IsZero() || ts.Before(globalStart) {
 				globalStart = ts
 			}
@@ -434,10 +465,10 @@ func claudeParseFile(
 		// Collect subagent links and cwd/gitBranch from user entries.
 		if entryType == "user" {
 			collectToolResultAgentID(line, savedOutputs, subagentMap)
-			if cwd == "" {
+			if cwd == "" && !kept {
 				cwd = strings.Clone(gjson.GetBytes(lineBytes, "cwd").Str)
 			}
-			if gitBranch == "" {
+			if gitBranch == "" && !kept {
 				gitBranch = strings.Clone(gjson.GetBytes(lineBytes, "gitBranch").Str)
 			}
 		}
@@ -474,21 +505,22 @@ func claudeParseFile(
 			allHaveUUID = false
 		}
 
-		if lineage.keeps(uuid) {
-			line = `{"isMeta":true,` + strings.TrimPrefix(strings.TrimSpace(line), "{")
-		}
-
 		ts := extractTimestamp(line)
+		ownCwd := ""
+		if !kept {
+			ownCwd = strings.Clone(gjson.GetBytes(lineBytes, "cwd").Str)
+		}
 
 		entries = append(entries, dagEntry{
 			uuid:       uuid,
 			parentUuid: parentUuid,
 			entryType:  strings.Clone(entryType),
-			cwd:        strings.Clone(gjson.GetBytes(lineBytes, "cwd").Str),
+			cwd:        ownCwd,
 			lineIndex:  lineIndex,
 			line:       line,
 			timestamp:  ts,
 			outputs:    savedOutputs,
+			hidden:     kept,
 		})
 		lineIndex++
 	}
@@ -583,6 +615,14 @@ func claudeParseFile(
 			parentSessionID, fileInfo, subagentMap,
 			globalStart, globalEnd, meta,
 		)
+		if lineage != nil && !hasAnyUUID {
+			// A trim that left no uuid rows says nothing about linearity:
+			// later own branches may hang off a copied ancestor, so keep
+			// fork detection on for appends.
+			for i := range results {
+				results[i].Session.ClaudeLinearParse = new(false)
+			}
+		}
 	}
 	if parseErr != nil {
 		return nil, nil, parseErr
@@ -1444,7 +1484,7 @@ func collectClaudeUnmatchedToolResults(
 			})
 			continue
 		}
-		if e.entryType != "user" || gjson.Get(e.line, "isMeta").Bool() {
+		if e.entryType != "user" || e.metaRow() {
 			continue
 		}
 		content := gjson.Get(e.line, "message.content")
@@ -1490,7 +1530,7 @@ func collectClaudeSubagentLinks(entries []dagEntry) []ClaudeSubagentLink {
 		if !ok {
 			continue
 		}
-		if gjson.Get(entry.line, "isMeta").Bool() {
+		if entry.metaRow() {
 			link.ResultContentRaw = ""
 			link.ResultContentText = ""
 			link.ResultContentLen = 0
@@ -1595,6 +1635,9 @@ func extractMessagesFrom(
 		if err := contextErrEvery(ctx, i); err != nil {
 			return nil, time.Time{}, time.Time{}, err
 		}
+		if e.hidden {
+			continue
+		}
 		if !e.timestamp.IsZero() {
 			if startedAt.IsZero() {
 				startedAt = e.timestamp
@@ -1627,7 +1670,7 @@ func extractMessagesFrom(
 			continue
 		}
 
-		if isHiddenClaudeMeta(e.line) {
+		if e.entryType == "user" && isHiddenClaudeMeta(e.line) {
 			continue
 		}
 
@@ -1831,9 +1874,7 @@ func parseLinear(
 		ClaudeLinearParse: &linear,
 	}
 	meta.applyTo(&sess)
-	if len(entries) > 0 {
-		sess.StartCwd = entries[0].cwd
-	}
+	sess.StartCwd = firstOwnCwd(entries, nil)
 	sess.LaunchedRuns = launchedRuns(messages)
 	if err := accumulateMessageTokenUsageContext(ctx, &sess, messages); err != nil {
 		return nil, err
@@ -2067,7 +2108,7 @@ func parseDAG(
 		}
 		meta.applyTo(&sess)
 		sess.LaunchedRuns = launchedRuns(messages)
-		sess.StartCwd = entries[b.indices[0]].cwd
+		sess.StartCwd = firstOwnCwd(entries, b.indices)
 		if err := accumulateMessageTokenUsageContext(
 			ctx, &sess, messages,
 		); err != nil {
@@ -3088,6 +3129,9 @@ func extractMessagesContext(
 		if err := contextErrEvery(ctx, i); err != nil {
 			return nil, time.Time{}, time.Time{}, err
 		}
+		if e.hidden {
+			continue
+		}
 		if !e.timestamp.IsZero() {
 			if startedAt.IsZero() {
 				startedAt = e.timestamp
@@ -3122,7 +3166,7 @@ func extractMessagesContext(
 
 		// Tier 1: skip system-injected user entries and the copied
 		// ancestry a marked fork hides.
-		if isHiddenClaudeMeta(e.line) {
+		if e.entryType == "user" && isHiddenClaudeMeta(e.line) {
 			continue
 		}
 

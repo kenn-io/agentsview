@@ -660,7 +660,7 @@ func claudeResolveMarkedForkLineage(
 ) (*claudeLineagePlan, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, nil //nolint:nilerr // The parse reports an unreadable transcript.
+		return nil, nil
 	}
 	defer f.Close()
 	lr := newLineReaderContext(ctx, f, maxLineSize)

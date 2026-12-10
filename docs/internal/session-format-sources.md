@@ -712,11 +712,12 @@ fixtures retain this field; missing identities remain source-local.
   parent when no record does. The trim drops that run, so copied rows reach no
   table, and re-roots the first own entry. A version 1 `subprocess` entry
   whose `started` field names the current session identifies its launcher;
-  entries inherited from an earlier session do not. Reverified 2026-08-09 by fork-resuming a transcript
-  containing a uuid-less `queued_command` attachment: only uuid-bearing chain
-  entries are replayed into the fork; uuid-less records (queued commands,
-  queue-operations, ai-title, mode) never appear in the replay region, so
-  every uuid-less line in a fork transcript is the fork's own. Reverified
+  entries inherited from an earlier session do not. Reverified 2026-08-09 by
+  fork-resuming a transcript containing a uuid-less `queued_command`
+  attachment: only uuid-bearing chain entries are replayed into the fork;
+  uuid-less records (queued commands, queue-operations, ai-title, mode) never
+  appear in the replay region, so every uuid-less line in a fork transcript is
+  the fork's own. Reverified
   2026-08-09 by forking a fully bg-marked transcript with a plain non-bg
   `--fork-session` process: every replayed line in the new transcript carries
   no `sessionKind` — the writer re-stamps the current process's kind on each
