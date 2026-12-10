@@ -1270,7 +1270,7 @@ func TestPollUnwatchedScopesOnceUsesScopedAuthoritativeReconciliation(t *testing
 	assert.Equal(t, roots, fake.callRoots[1])
 }
 
-func TestStartFileWatcherUsesSyncInterval(t *testing.T) {
+func TestStartFileWatcherForwardsMinInterval(t *testing.T) {
 	original := newFileWatcher
 	t.Cleanup(func() { newFileWatcher = original })
 	var got time.Duration

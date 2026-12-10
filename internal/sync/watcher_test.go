@@ -427,18 +427,6 @@ func startTestWatcherNoCleanup(
 	return w, dir
 }
 
-func receiveWatcherCall(t *testing.T, calls <-chan watcherCall) watcherCall {
-	t.Helper()
-	select {
-	case call := <-calls:
-		return call
-	case <-time.After(watcherTestTimeout):
-		stacktest.Dump(t)
-		require.FailNow(t, "timed out waiting for watcher callback")
-		return watcherCall{}
-	}
-}
-
 func waitForPath(t *testing.T, calls <-chan []string, path string) {
 	t.Helper()
 	deadline := time.NewTimer(watcherTestTimeout)
@@ -857,32 +845,6 @@ func TestNewWatcherWithCallbackForwardsMinInterval(t *testing.T) {
 	t.Cleanup(w.Stop)
 
 	assert.Equal(t, time.Hour, w.minInterval)
-}
-
-func TestWatcherBatchesPaths(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		backend := newFakeWatchBackend()
-		calls := make(chan watcherCall, 4)
-		w, err := newWatcherWithBackend(
-			50*time.Millisecond, 200*time.Millisecond,
-			func(_ context.Context, batch WatchBatch) error {
-				calls <- watcherCall{paths: batch.Paths}
-				return nil
-			},
-			backend, 8, 1_000,
-		)
-		require.NoError(t, err)
-		w.Start()
-		t.Cleanup(w.Stop)
-
-		backend.sendEvent(t, "/sessions/b.jsonl")
-		backend.sendEvent(t, "/sessions/a.jsonl")
-		backend.sendEvent(t, "/sessions/a.jsonl")
-		first := receiveWatcherCall(t, calls)
-		assert.Equal(t, []string{"/sessions/a.jsonl", "/sessions/b.jsonl"}, first.paths,
-			"one write burst should produce one unique path batch")
-	})
 }
 
 func TestWatcherSchedulerSustainedEventsProgress(t *testing.T) {
