@@ -116,7 +116,7 @@ func benchmarkUsageCacheInstallSpoolSessions(b *testing.B, fingerprintBytes int)
 
 	b.ReportAllocs()
 	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for i := range b.N {
 		versions[0].SyncMarker = fmt.Sprintf("m-%d", i)
 		_, err := conn.ExecContext(ctx, `BEGIN IMMEDIATE`)
 		require.NoError(b, err)
