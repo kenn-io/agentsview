@@ -2000,7 +2000,7 @@ func (s *Server) humaResumeSession(
 		return cmd
 	}
 	cmd := buildCmd(shellQuote)
-	// The copied command runs in the recording machine's shell; launch keeps POSIX quoting.
+	// Users paste the copied command on the recording machine, so it uses that machine's shell.
 	responseCmd := cmd
 	sourcePath := ""
 	if session.FilePath != nil {

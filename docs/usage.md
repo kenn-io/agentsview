@@ -1215,8 +1215,10 @@ Antigravity CLI conversations use `agy --conversation` from the recorded
 workspace, which is required to resume. Local workspaces must exist; remote
 paths are used without checking them locally. Implicit-source sessions cannot be
 resumed. AgentsView cannot build the command when the server is unavailable.
-Copied commands for sessions recorded in a Windows folder use PowerShell syntax,
-for Antigravity CLI, Claude, Kiro, Pi, and Cursor sessions.
+
+For a session recorded in a Windows folder, **Copy command** gives a PowerShell
+command, such as
+`Set-Location -LiteralPath 'C:\work\app' -ErrorAction Stop; claude --resume <id>`.
 
 Local Codex sessions add **Open in Codex Desktop**, which deep-links to the
 stored thread. Local Claude sessions add **Open in Claude Code**, which opens a
