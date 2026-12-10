@@ -58,9 +58,9 @@ func testHarnessMessageUpgrade(t *testing.T, agent parser.AgentType, fixture str
 	require.NoError(t, err)
 	_, err = archive.ExecContext(t.Context(), `UPDATE messages SET source_subtype = '' WHERE session_id = ?`, id)
 	require.NoError(t, err)
-	_, err = archive.ExecContext(t.Context(), `UPDATE sessions SET data_version = 218 WHERE id = ?`, id)
+	_, err = archive.ExecContext(t.Context(), `UPDATE sessions SET data_version = 219 WHERE id = ?`, id)
 	require.NoError(t, err)
-	_, err = archive.ExecContext(t.Context(), `PRAGMA user_version = 218`)
+	_, err = archive.ExecContext(t.Context(), `PRAGMA user_version = 219`)
 	require.NoError(t, err)
 	require.NoError(t, archive.Close())
 
