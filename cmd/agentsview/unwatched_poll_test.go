@@ -1142,3 +1142,52 @@ func TestUnwatchedPollTickDuringPassWaitsForOwnerGap(t *testing.T) {
 		assert.Equal(t, int32(2), passes.Load(), "a tick after the gap polls")
 	})
 }
+
+func TestUnwatchedPollTickDuringCooldownWaitsForOwnerGap(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ticks := make(chan time.Time)
+		var passes atomic.Int32
+		syncer := &manualProviderPollSyncer{fn: func(context.Context, parser.AgentType, []string) error {
+			switch passes.Add(1) {
+			case 1:
+				time.Sleep(15 * time.Minute)
+			case 2:
+				time.Sleep(time.Minute)
+			}
+			return nil
+		}}
+		coordinator := newUnwatchedPollCoordinatorWithTicks(
+			t.Context(), syncer, ticks, func() {}, func(run func()) { run() }, nil, time.Now, time.After,
+		)
+		defer coordinator.Stop()
+		coordinator.pollMu.Lock()
+		coordinator.gap = func() time.Duration { return 10 * time.Minute }
+		coordinator.pollMu.Unlock()
+		root := requireExistingPollRoot(t, t.TempDir(), "root")
+		require.NoError(t, coordinator.AddObligation(pollingObligation{
+			Key: "root", Scopes: []pollingScope{{Root: root}},
+		}))
+		tick := func() {
+			ticks <- time.Now()
+			synctest.Wait()
+		}
+
+		tick() // Pass 1 runs from 0 to 15m.
+		time.Sleep(25 * time.Minute)
+		tick() // Due; waits out pass 1's 15m cooldown, so pass 2 runs 30m to 31m.
+		time.Sleep(2 * time.Minute)
+		tick() // Due against pass 1's completion; queued behind pass 2.
+		time.Sleep(13 * time.Minute)
+		synctest.Wait()
+		assert.Equal(t, int32(2), passes.Load(), "a tick queued during a cooldown must not poll inside the owner's gap after the next pass")
+
+		time.Sleep(time.Minute)
+		tick()
+		assert.Equal(t, int32(3), passes.Load(), "a tick after the gap polls")
+
+		time.Sleep(unwatchedPollInterval)
+		coordinator.requestPoll()
+		synctest.Wait()
+		assert.Equal(t, int32(4), passes.Load(), "a request still polls inside the owner's gap")
+	})
+}
