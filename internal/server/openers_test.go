@@ -215,6 +215,9 @@ func TestLaunchOpenerFinderStaysDetached(t *testing.T) {
 	open := filepath.Join(bindir, "open")
 	require.NoError(t, os.WriteFile(open,
 		[]byte("#!/bin/sh\necho nope >&2\nexit 1\n"), 0o755))
+	// macOS runs `open` from PATH rather than o.Bin, so point PATH at the
+	// fixture to keep any real window from opening.
+	t.Setenv("PATH", bindir)
 	require.NoError(t, launchOpener(t.Context(),
 		Opener{Kind: "files", Bin: open}, t.TempDir()))
 }
