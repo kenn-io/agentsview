@@ -111,6 +111,10 @@ func TestReadT3DelegationsEarliestParent(t *testing.T) {
 			f.providerThread("pt-a", "ta", "", "")
 		}, nil},
 		{"missing provider thread row", func(f *t3Fixture) {}, nil},
+		{"invalid json", func(f *t3Fixture) {
+			_, err := f.db.ExecContext(f.t.Context(), `INSERT INTO orchestration_v2_projection_provider_threads VALUES ('pt-a', 'ta', 'not json')`)
+			require.NoError(f.t, err)
+		}, nil},
 		{"missing run row", func(f *t3Fixture) {
 			_, err := f.db.ExecContext(f.t.Context(), `DELETE FROM orchestration_v2_projection_runs WHERE run_id = 'ra'`)
 			require.NoError(f.t, err)

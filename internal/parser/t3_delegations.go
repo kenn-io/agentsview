@@ -12,8 +12,8 @@ import (
 type T3Delegation struct{ Parent, Child string }
 
 const t3DelegationsQuery = `
-SELECT json_extract(pt.payload_json, '$.nativeThreadRef.driver'),
-       json_extract(pt.payload_json, '$.nativeThreadRef.nativeId'),
+SELECT CASE WHEN json_valid(pt.payload_json) THEN json_extract(pt.payload_json, '$.nativeThreadRef.driver') END,
+       CASE WHEN json_valid(pt.payload_json) THEN json_extract(pt.payload_json, '$.nativeThreadRef.nativeId') END,
        json_extract(ct.payload_json, '$.nativeThreadRef.driver'),
        json_extract(ct.payload_json, '$.nativeThreadRef.nativeId')
 FROM orchestration_v2_projection_subagents s
@@ -21,6 +21,7 @@ LEFT JOIN orchestration_v2_projection_runs r ON r.run_id = s.run_id
 LEFT JOIN orchestration_v2_projection_provider_threads pt ON pt.provider_thread_id = r.provider_thread_id
 JOIN orchestration_v2_projection_provider_threads ct ON ct.thread_id = s.child_thread_id
 WHERE s.origin = 'app_owned' AND s.child_thread_id IS NOT NULL
+  AND json_valid(ct.payload_json)
 ORDER BY s.started_at, s.subagent_id`
 
 // ReadT3Delegations returns the session pairs T3 Code's delegate tool
@@ -29,7 +30,7 @@ ORDER BY s.started_at, s.subagent_id`
 // to the earliest delegating run. A missing, empty, or older state database
 // yields none.
 func ReadT3Delegations(ctx context.Context, path string) ([]T3Delegation, error) {
-	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+	if info, err := os.Stat(path); errors.Is(err, os.ErrNotExist) || (err == nil && info.Size() == 0) {
 		return nil, nil
 	} else if err != nil {
 		return nil, err
