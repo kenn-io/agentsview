@@ -266,7 +266,7 @@ func TestT3SessionID(t *testing.T) {
 		{"pi stem fallback", "pi", noID, "pi:stem-1", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, ok := T3SessionID(tc.driver, tc.id)
+			got, ok := T3SessionID(t.Context(), tc.driver, tc.id)
 			assert.Equal(t, tc.ok, ok)
 			assert.Equal(t, tc.want, got)
 		})

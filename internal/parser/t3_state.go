@@ -1,10 +1,14 @@
 package parser
 
-import "strings"
+import (
+	"context"
+	"strings"
+)
 
 // T3SessionID maps a T3 Code provider driver and native thread ID to the
-// stored session ID, or false for an unknown driver or a malformed ID.
-func T3SessionID(driver, nativeID string) (string, bool) {
+// stored session ID, or false for an unknown driver or a malformed ID. ctx
+// bounds the Pi header read.
+func T3SessionID(ctx context.Context, driver, nativeID string) (string, bool) {
 	var agent AgentType
 	switch driver {
 	case "claudeAgent":
@@ -33,7 +37,9 @@ func T3SessionID(driver, nativeID string) (string, bool) {
 	if agent == AgentPi {
 		// T3 names a Pi thread by its session file; the stored ID is the
 		// file header's id, else the file stem, as pi.go derives it.
-		nativeID = parentTranscriptSessionID(nativeID)
+		nativeID = piHeaderLookup(func(p string) (string, bool) {
+			return piSessionHeader(ctx, p)
+		}).transcriptID(nativeID, false)
 	}
 	switch agent {
 	case AgentOpenCode, AgentPi, AgentMuse:

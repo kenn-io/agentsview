@@ -59,12 +59,12 @@ func ReadT3Delegations(ctx context.Context, path string) ([]T3Delegation, error)
 		if err := rows.Scan(&parentDriver, &parentID, &childDriver, &childID); err != nil {
 			return nil, err
 		}
-		child, ok := T3SessionID(childDriver.String, childID.String)
+		child, ok := T3SessionID(ctx, childDriver.String, childID.String)
 		if !ok || seen[child] {
 			continue
 		}
 		seen[child] = true // claim first: an unreadable earliest parent leaves the child unlinked
-		if parent, ok := T3SessionID(parentDriver.String, parentID.String); ok {
+		if parent, ok := T3SessionID(ctx, parentDriver.String, parentID.String); ok {
 			out = append(out, T3Delegation{Parent: parent, Child: child})
 		}
 	}
