@@ -3600,6 +3600,14 @@ describe("SessionsStore", () => {
       expect(sessions.activeSessionId).toBe(canonical);
       expect(sessions.activeSessionNotFound).toBe(false);
     });
+    it("keeps a missing plain ID missing without a raw lookup", async () => {
+      router.navigateToSession("missing");
+      await sessions.navigateToSession("missing");
+      expect(SessionsService.getApiV1SessionIdsResolve).not.toHaveBeenCalled();
+      expect(sessions.activeSessionId).toBe("missing");
+      expect(sessions.activeSessionNotFound).toBe(true);
+      expect(router.sessionId).toBe("missing");
+    });
     it("does not resolve an exact Claude UUID hit", async () => {
       vi.mocked(api.getSession)
         .mockReset()

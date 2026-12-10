@@ -46,7 +46,11 @@ import {
   sidebarIndexRowToSession,
 } from "./sessionRows.js";
 import { router } from "./router.svelte.js";
-import { resolveRawLookup, sessionLookupPartial } from "../utils/go-to-session.js";
+import {
+  isRawLookupInput,
+  resolveRawLookup,
+  sessionLookupPartial,
+} from "../utils/go-to-session.js";
 import { LatestRead } from "../utils/latest-read.js";
 
 type SidebarIndexParams = NonNullable<
@@ -854,7 +858,7 @@ class SessionsStore {
           this.markActiveSessionFound(id);
         }
       } catch (err) {
-        if (isNotFoundError(err)) {
+        if (isNotFoundError(err) && isRawLookupInput(id)) {
           try {
             const { ids } = await SessionsService.getApiV1SessionIdsResolve(
               { partial: sessionLookupPartial(id), raw_suffix: true, limit: 2 },
