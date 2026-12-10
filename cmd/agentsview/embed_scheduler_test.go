@@ -546,6 +546,74 @@ func TestEmbedSchedulerNotificationsDoNotRenewPendingRetry(t *testing.T) {
 	})
 }
 
+func TestEmbedSchedulerUnapprovedLocalDownloadWaitsForNewWork(t *testing.T) {
+	notApproved := fmt.Errorf("prepare: %w", errLocalDownloadNotApproved)
+	t.Run("one attempt per signal and one log line", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			logs := captureLogOutput(t)
+			fake := &fakeEmbedManager{results: []fakeTryBuildResult{
+				{started: true, err: notApproved},
+				{started: true, err: notApproved},
+				{started: true, err: notApproved},
+				{started: true},
+				{started: true, err: notApproved},
+			}}
+			ticks := make(chan time.Time, 1)
+			s := newEmbedScheduler(fake, 30*time.Second, 0, false, nil)
+			go s.run(t.Context(), ticks)
+			defer s.Stop()
+
+			s.Notify()
+			synctest.Sleep(10 * time.Minute)
+			synctest.Wait()
+			assert.Equal(t, 1, fake.callCount(), "an unapproved download must not retry on its own")
+
+			s.Notify()
+			synctest.Sleep(30 * time.Second)
+			synctest.Wait()
+			ticks <- time.Now()
+			synctest.Sleep(10 * time.Minute)
+			synctest.Wait()
+			assert.Equal(t, 3, fake.callCount(), "each notification or tick gets one attempt")
+			assert.Equal(t, 1, strings.Count(logs.String(), errLocalDownloadNotApproved.Error()),
+				"repeated attempts log the approval error once")
+
+			s.Notify()
+			synctest.Sleep(30 * time.Second)
+			synctest.Wait()
+			s.Notify()
+			synctest.Sleep(30 * time.Second)
+			synctest.Wait()
+			assert.Equal(t, 5, fake.callCount())
+			assert.Equal(t, 2, strings.Count(logs.String(), errLocalDownloadNotApproved.Error()),
+				"a successful build re-arms the approval log")
+		})
+	})
+	t.Run("releases the idle lease", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			fake := &fakeEmbedManager{results: []fakeTryBuildResult{{started: true, err: notApproved}}}
+			idled := make(chan struct{})
+			ctx, cancel := context.WithCancel(t.Context())
+			tracker := server.NewIdleTracker(time.Minute, func() {
+				close(idled)
+				cancel()
+			})
+			s := newEmbedScheduler(fake, 30*time.Second, 0, false, tracker)
+			s.Notify()
+			go tracker.Run(ctx)
+			go s.Run(ctx)
+			defer s.Stop()
+
+			select {
+			case <-idled:
+			case <-time.After(2 * time.Minute):
+				require.Fail(t, "daemon never idled after an unapproved download")
+			}
+			assert.Equal(t, 1, fake.callCount())
+		})
+	})
+}
+
 func TestEmbedSchedulerLaterBackstopStartsFreshLifecycle(t *testing.T) {
 	buildErr := errors.New("embedding request rejected")
 	fake := &fakeEmbedManager{results: []fakeTryBuildResult{

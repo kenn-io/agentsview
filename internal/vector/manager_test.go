@@ -220,6 +220,34 @@ func TestManagerResolvesBuildTargetForEveryPass(t *testing.T) {
 	assert.Equal(t, newGeneration.Fingerprint(), m.Status().LastResult.Fingerprint)
 }
 
+func TestManagerPrepareFailureSkipsSourceScan(t *testing.T) {
+	ix := openTestIndex(t)
+	src := twoDocSource()
+	notReady := errors.New("encoder cannot start")
+	encoders := soloEncoders(fakeBuildEncoder())
+	me := encoders.ByName["test"]
+	me.Prepare = func(context.Context) error { return notReady }
+	encoders.ByName["test"] = me
+	m := NewManager(ix, src, encoders, fakeGeneration("fake-model"))
+
+	started, err := m.TryBuild(t.Context(), BuildRequest{})
+	require.ErrorIs(t, err, notReady)
+	assert.True(t, started)
+	assert.Empty(t, src.gotSince)
+	assert.False(t, src.gotIncludeAutomated)
+	gens, err := ix.Generations(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, gens, "a failed prepare must not start a generation")
+
+	me.Prepare = func(context.Context) error { return nil }
+	encoders.ByName["test"] = me
+	m = NewManager(ix, src, encoders, fakeGeneration("fake-model"))
+	started, err = m.TryBuild(t.Context(), BuildRequest{IncludeAutomated: true})
+	require.NoError(t, err)
+	assert.True(t, started)
+	assert.True(t, src.gotIncludeAutomated, "a ready encoder proceeds to the scan")
+}
+
 func TestManagerBuildUnknownUsingFailsBeforeStarting(t *testing.T) {
 	ix := openTestIndex(t)
 	src := twoDocSource()
