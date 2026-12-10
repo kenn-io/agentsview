@@ -588,10 +588,10 @@ On the machine that runs T3 Code, you can also paste a T3 Code thread link or
 thread ID. AgentsView opens the session that ran in that thread, or the latest
 one when a delegated thread was resumed. Lookup reads T3 Code's
 `statev2.sqlite` and covers agents whose T3 reference is their session ID, plus
-Pi-family threads, which T3 records by source-file path: those open only when
-the archived session at that path has the same session ID as the file on this
-machine. A `/sessions/` URL accepts a bare thread ID, or a link percent-encoded
-as one path segment. The `agentsview token-use` and `agentsview session usage` commands
+Pi-family threads, which T3 records by source-file path: those match archived
+sessions at that path from any machine, until AgentsView marks the file missing.
+A `/sessions/` URL accepts a bare thread ID, or a link percent-encoded as one
+path segment. The `agentsview token-use` and `agentsview session usage` commands
 skip the T3 Code lookup.
 
 ![Open a session by ID or UUID](/docs/assets/generated/screenshots/open-session.png)

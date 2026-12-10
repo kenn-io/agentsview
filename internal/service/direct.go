@@ -239,22 +239,12 @@ func (b *directBackend) FindSessionIDsByRawSuffix(
 	return b.rawSuffixIDs(ctx, native, limit)
 }
 
-// piSourceIDs resolves the transcript path T3 recorded for a Pi thread. The
-// path alone can match a row restored from another machine's archive, so the
-// session ID the Pi parser reads from the file on this machine must also match
-// the stored row's ID. An unreadable file misses, so a Pi session whose
-// transcript has been removed can't be resolved from its T3 thread link; it
-// stays reachable by its own session ID.
+// piSourceIDs finds the archived Pi-family sessions read from the transcript
+// path T3 recorded. A row restored from another machine's archive can share
+// the path; every match is returned, so the caller sees the ambiguity.
 func (b *directBackend) piSourceIDs(
 	ctx context.Context, path string, limit int,
 ) ([]string, error) {
-	if b.local == nil {
-		return nil, nil
-	}
-	raw, ok := parser.PiTranscriptSessionID(ctx, path)
-	if !ok {
-		return nil, ctx.Err()
-	}
 	var ids []string
 	for _, def := range parser.Registry {
 		if !parser.IsPiRawCaptureAgent(def.Type) {
@@ -264,14 +254,8 @@ func (b *directBackend) piSourceIDs(
 		if err != nil {
 			return nil, err
 		}
-		for _, id := range found {
-			if parser.ProviderRawSessionIDFromFull(def, id) == raw {
-				ids = append(ids, id)
-			}
-		}
+		ids = append(ids, found...)
 	}
-	slices.Sort(ids)
-	ids = slices.Compact(ids)
 	if limit > 0 && len(ids) > limit {
 		ids = ids[:limit]
 	}

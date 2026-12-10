@@ -47,7 +47,6 @@ export function sessionLookupPartial(input: string): string {
  * answer even when it doesn't end in the input.
  */
 export function resolveRawLookup(ids: readonly string[]): SessionIdResolution {
-  const unique = [...new Set(ids)];
-  if (unique.length === 1) return { kind: "resolved", id: unique[0]! };
-  return { kind: unique.length > 1 ? "ambiguous" : "unknown" };
+  if (ids.length === 1) return { kind: "resolved", id: ids[0]! };
+  return { kind: ids.length > 1 ? "ambiguous" : "unknown" };
 }

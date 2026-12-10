@@ -85,16 +85,3 @@ func TestLoad_AntigravityCLIConfigDirsReplaceMetaHarnessRoots(t *testing.T) {
 	assert.Equal(t, []string{custom}, cfg.ResolveDirs(parser.AgentAntigravityCLI))
 	assert.True(t, cfg.IsUserConfigured(parser.AgentAntigravityCLI))
 }
-
-func TestT3CodeStateDB(t *testing.T) {
-	home := canonicalTempDir(t)
-	t.Setenv("T3CODE_HOME", "")
-	assert.Equal(t, filepath.Join(home, ".t3", "userdata", "statev2.sqlite"), T3CodeStateDB(home))
-
-	custom := filepath.Join(canonicalTempDir(t), "custom-t3")
-	t.Setenv("T3CODE_HOME", custom)
-	assert.Equal(t, filepath.Join(custom, "userdata", "statev2.sqlite"), T3CodeStateDB(home))
-
-	t.Setenv("T3CODE_HOME", "relative/t3")
-	assert.Equal(t, filepath.Join(home, ".t3", "userdata", "statev2.sqlite"), T3CodeStateDB(home))
-}

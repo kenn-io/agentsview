@@ -102,10 +102,10 @@ func TestFindSessionIDsByRawSuffixT3Thread(t *testing.T) {
 	})
 	ids, err = svc.FindSessionIDsByRawSuffix(t.Context(), "pi-thread", 2)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"omp:" + w.PiID, "pi:" + w.PiID}, ids)
+	assert.ElementsMatch(t, []string{"omp:" + w.PiID, "pi:" + w.PiID}, ids)
 	ids, err = svc.FindSessionIDsByRawSuffix(t.Context(), "pi-thread", 1)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"omp:" + w.PiID}, ids)
+	assert.Len(t, ids, 1)
 }
 
 func TestFindSessionIDsByRawSuffixT3TrashedMapped(t *testing.T) {
@@ -135,45 +135,30 @@ func TestFindSessionIDsByRawSuffixT3PiPath(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("T3CODE_HOME", home)
-	writePi := func(name, id string) string {
-		p := filepath.Join(home, name+".jsonl")
-		require.NoError(t, os.WriteFile(p,
-			[]byte(`{"type":"session","id":"`+id+`","cwd":"/x","timestamp":"2026-01-01T00:00:00Z"}`+"\n"), 0o644))
-		return p
-	}
-	same := writePi("same", "pi-real")
-	foreign := writePi("foreign", "pi-new")
-	gone := filepath.Join(home, "gone.jsonl")
-	t3test.Write(t, home,
-		t3test.Row{ThreadID: "same", Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: same},
-		t3test.Row{ThreadID: "foreign", Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: foreign},
-		t3test.Row{ThreadID: "gone", Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: gone},
-		t3test.Row{ThreadID: "unarchived", Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: filepath.Join(home, "none.jsonl")},
-	)
+	// Stored machine labels can't prove locality, so every label matches by
+	// path, and the transcript need not still exist on disk.
+	machines := []string{"this-box", "", "local", "older-id"}
+	var rows []t3test.Row
 	d := dbtest.OpenTestDB(t)
-	seed := func(id, machine, file string) {
-		dbtest.SeedSession(t, d, id, "p1", func(s *db.Session) {
+	for i, machine := range machines {
+		file := filepath.Join(home, fmt.Sprintf("pi-%d.jsonl", i))
+		rows = append(rows, t3test.Row{ThreadID: fmt.Sprint(i), Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: file})
+		dbtest.SeedSession(t, d, fmt.Sprintf("pi:s%d", i), "p1", func(s *db.Session) {
 			s.Agent, s.Machine, s.FilePath = "pi", machine, &file
 		})
 	}
-	// A restored foreign archive holds the same path under another session ID.
-	seed("pi:pi-real", "other-box", same)
-	seed("pi:pi-old", "other-box", foreign)
-	seed("pi:pi-lost", "local", gone)
+	rows = append(rows, t3test.Row{ThreadID: "unarchived", Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: filepath.Join(home, "none.jsonl")})
+	t3test.Write(t, home, rows...)
 	svc := service.NewDirectBackend(d, nil, service.WithConfiguredT3Code())
 
-	ids, err := svc.FindSessionIDsByRawSuffix(t.Context(), "same", 2)
-	require.NoError(t, err)
-	assert.Equal(t, []string{"pi:pi-real"}, ids)
-	// Same path, but the file on this machine is a different session.
-	ids, err = svc.FindSessionIDsByRawSuffix(t.Context(), "foreign", 2)
+	for i, machine := range machines {
+		ids, err := svc.FindSessionIDsByRawSuffix(t.Context(), fmt.Sprint(i), 2)
+		require.NoError(t, err)
+		assert.Equal(t, []string{fmt.Sprintf("pi:s%d", i)}, ids, machine)
+	}
+	ids, err := svc.FindSessionIDsByRawSuffix(t.Context(), "unarchived", 2)
 	require.NoError(t, err)
 	assert.Empty(t, ids)
-	for _, miss := range []string{"gone", "unarchived"} {
-		ids, err = svc.FindSessionIDsByRawSuffix(t.Context(), miss, 2)
-		require.NoError(t, err)
-		assert.Empty(t, ids, miss)
-	}
 }
 
 func TestFindSessionIDsByRawSuffixT3ReadError(t *testing.T) {

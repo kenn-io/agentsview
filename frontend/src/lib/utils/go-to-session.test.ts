@@ -78,7 +78,6 @@ describe("resolveRawLookup", () => {
 
   it("reports several sessions as ambiguous and none as unknown", () => {
     expect(resolveRawLookup(["a", "b"])).toEqual({ kind: "ambiguous" });
-    expect(resolveRawLookup(["a", "a"])).toEqual({ kind: "resolved", id: "a" });
     expect(resolveRawLookup([])).toEqual({ kind: "unknown" });
   });
 });
