@@ -42,22 +42,34 @@ var defaultMetaHarnessRoots = []metaHarnessRoot{
 	},
 }
 
+// base returns the meta-harness base directory: the environment override when
+// it is absolute, else HomeRelBase under home.
+func (r metaHarnessRoot) base(home string) string {
+	if r.EnvVar != "" {
+		if envVal := os.Getenv(r.EnvVar); envVal != "" && filepath.IsAbs(envVal) {
+			return envVal
+		}
+	}
+	return filepath.Join(home, filepath.FromSlash(r.HomeRelBase))
+}
+
+// T3StateDBPath returns T3 Code's state database, or "" when no home
+// directory resolves.
+func T3StateDBPath() string {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return ""
+	}
+	return filepath.Join(defaultMetaHarnessRoots[0].base(home), "userdata", "statev2.sqlite")
+}
+
 func resolveMetaHarnessDefaultDirs(agent parser.AgentType, home string) []string {
 	var dirs []string
 	for _, entry := range defaultMetaHarnessRoots {
 		if entry.Agent != agent {
 			continue
 		}
-		base := ""
-		if entry.EnvVar != "" {
-			if envVal := os.Getenv(entry.EnvVar); envVal != "" && filepath.IsAbs(envVal) {
-				base = envVal
-			}
-		}
-		if base == "" {
-			base = filepath.Join(home, filepath.FromSlash(entry.HomeRelBase))
-		}
-		dir := filepath.Join(base, filepath.FromSlash(entry.Subpath))
+		dir := filepath.Join(entry.base(home), filepath.FromSlash(entry.Subpath))
 		if !slices.Contains(dirs, dir) {
 			dirs = append(dirs, dir)
 		}

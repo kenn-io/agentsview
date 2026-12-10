@@ -2138,7 +2138,7 @@ func upsertSessionExec(
 			return sessionUpsertResult{}, err
 		}
 	}
-	if err := saveLaunchedRuns(ctx, exec, queryRow, s.ID, s.LaunchedRuns); err != nil {
+	if _, err := saveLaunchedRuns(ctx, exec, queryRow, s.ID, s.LaunchedRuns); err != nil {
 		return sessionUpsertResult{}, err
 	}
 	return result, nil

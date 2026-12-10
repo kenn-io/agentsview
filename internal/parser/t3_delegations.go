@@ -1,0 +1,78 @@
+package parser
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"os"
+)
+
+// T3Delegation records that the Parent session started the Child session
+// through T3 Code's delegate tool. Both are stored session IDs.
+type T3Delegation struct{ Parent, Child string }
+
+const t3DelegationsQuery = `
+SELECT json_extract(pt.payload_json, '$.nativeThreadRef.driver'),
+       json_extract(pt.payload_json, '$.nativeThreadRef.nativeId'),
+       json_extract(ct.payload_json, '$.nativeThreadRef.driver'),
+       json_extract(ct.payload_json, '$.nativeThreadRef.nativeId')
+FROM orchestration_v2_projection_subagents s
+JOIN orchestration_v2_projection_runs r ON r.run_id = s.run_id
+JOIN orchestration_v2_projection_provider_threads pt ON pt.provider_thread_id = r.provider_thread_id
+JOIN orchestration_v2_projection_provider_threads ct ON ct.thread_id = s.child_thread_id
+WHERE s.origin = 'app_owned' AND s.child_thread_id IS NOT NULL
+  AND json_valid(pt.payload_json) AND json_valid(ct.payload_json)`
+
+// ReadT3Delegations returns the session pairs T3 Code's delegate tool
+// recorded, from the parent session that ran the delegating turn to each
+// session of the delegated thread. A missing, empty, or older state database
+// yields none.
+func ReadT3Delegations(ctx context.Context, path string) ([]T3Delegation, error) {
+	info, err := os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || info.Size() == 0 {
+		return nil, nil
+	}
+	store, err := openSQLiteReadOnly(path, sqliteReadOptions{busyTimeoutMS: 50})
+	if err != nil {
+		return nil, err
+	}
+	defer store.Close()
+	var tables int
+	err = store.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN (
+		'orchestration_v2_projection_subagents', 'orchestration_v2_projection_runs',
+		'orchestration_v2_projection_provider_threads')`).Scan(&tables)
+	if err != nil || tables < 3 {
+		return nil, err
+	}
+	rows, err := store.QueryContext(ctx, t3DelegationsQuery)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	seen := make(map[T3Delegation]bool)
+	var out []T3Delegation
+	for rows.Next() {
+		var parentDriver, parentID, childDriver, childID sql.NullString
+		if err := rows.Scan(&parentDriver, &parentID, &childDriver, &childID); err != nil {
+			return nil, err
+		}
+		parent, ok := T3SessionID(parentDriver.String, parentID.String)
+		if !ok {
+			continue
+		}
+		child, ok := T3SessionID(childDriver.String, childID.String)
+		pair := T3Delegation{Parent: parent, Child: child}
+		if !ok || parent == child || seen[pair] {
+			continue
+		}
+		seen[pair] = true
+		out = append(out, pair)
+	}
+	return out, rows.Err()
+}
