@@ -79,7 +79,7 @@ func TestResolveSessionIDsEndpointT3Link(t *testing.T) {
 		t3test.Row{ThreadID: delegated, Ordinal: 2, UpdatedAt: "2026-01-03", NativeID: resumed},
 	)
 	t3test.AddSubagents(t, path, t3test.Subagent{
-		ChildThreadID: subThread, Provider: "claudeAgent", Origin: "provider_native", TaskID: "ab0d788a9cd0dc3f1",
+		ChildThreadID: subThread, Driver: "claudeAgent", Origin: "provider_native", TaskID: "ab0d788a9cd0dc3f1",
 	})
 	te := setup(t)
 	te.seedSession(t, "antigravity-cli:"+native, "alpha", 1)

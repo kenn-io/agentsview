@@ -2917,7 +2917,7 @@ func TestSearchSessionsByT3Thread(t *testing.T) {
 	dbtest.SeedSession(t, d, "antigravity-cli:"+native, "proj")
 	dbtest.SeedSession(t, d, "claude:"+resumed, "proj")
 	t3test.AddSubagents(t, path, t3test.Subagent{
-		ChildThreadID: subThread, Provider: "claudeAgent", Origin: "provider_native", TaskID: "ab0d788a9cd0dc3f1",
+		ChildThreadID: subThread, Driver: "claudeAgent", Origin: "provider_native", TaskID: "ab0d788a9cd0dc3f1",
 	})
 	dbtest.SeedSession(t, d, "agent-ab0d788a9cd0dc3f1", "proj")
 	ts := &toolset{

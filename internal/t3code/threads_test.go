@@ -43,9 +43,10 @@ func TestNativeSession(t *testing.T) {
 		t3test.Row{ThreadID: "resumed", Ordinal: 2, UpdatedAt: "2026-01-02", NoNativeID: true},
 	)
 	t3test.AddSubagents(t, path,
-		t3test.Subagent{ChildThreadID: subThread, Provider: "claudeAgent", Origin: "provider_native", TaskID: "ab0d788a9cd0dc3f1"},
-		t3test.Subagent{ChildThreadID: "app-owned", Provider: "claudeAgent", Origin: "app_owned", TaskID: "x1"},
-		t3test.Subagent{ChildThreadID: "codex-sub", Provider: "codex", Origin: "provider_native", TaskID: "x2"},
+		t3test.Subagent{ChildThreadID: subThread, Driver: "claudeAgent", Origin: "provider_native", TaskID: "ab0d788a9cd0dc3f1"},
+		t3test.Subagent{ChildThreadID: "custom-instance", Driver: "claudeAgent", Provider: "claude-work", Origin: "provider_native", TaskID: "c9"},
+		t3test.Subagent{ChildThreadID: "app-owned", Driver: "claudeAgent", Origin: "app_owned", TaskID: "x1"},
+		t3test.Subagent{ChildThreadID: "codex-sub", Driver: "codex", Origin: "provider_native", TaskID: "x2"},
 	)
 	escapedLink := "https://app.t3.codes/threads/inst/thread%3Adelegated-task%3Acommand%253Amcp%253Aabc"
 
@@ -58,6 +59,7 @@ func TestNativeSession(t *testing.T) {
 		{"only-null", "lone"},
 		{"resumed", ""},
 		{subThread, "agent-ab0d788a9cd0dc3f1"},
+		{"custom-instance", "agent-c9"},
 		{"pending", ""},
 		{"app-owned", ""},
 		{"codex-sub", ""},
@@ -74,17 +76,10 @@ func TestNativeSessionMissingState(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, got)
 
-	// An older T3 without the subagents table still resolves provider threads.
+	// An older T3 without orchestration v2 has no tables to read.
 	path := t3test.Write(t, t.TempDir(),
 		t3test.Row{ThreadID: thread, Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: native})
 	require.NoError(t, exec(t, path, `DROP TABLE orchestration_v2_projection_subagents`))
-	got, err = t3code.NativeSession(t.Context(), path, thread)
-	require.NoError(t, err)
-	assert.Equal(t, native, got)
-	got, err = t3code.NativeSession(t.Context(), path, "unknown")
-	require.NoError(t, err)
-	assert.Empty(t, got)
-
 	require.NoError(t, exec(t, path, `DROP TABLE orchestration_v2_projection_provider_threads`))
 	got, err = t3code.NativeSession(t.Context(), path, thread)
 	require.NoError(t, err)

@@ -83,7 +83,7 @@ func TestFindSessionIDsByRawSuffixT3Thread(t *testing.T) {
 		t3test.Row{ThreadID: "unarchived", Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: "never-synced"},
 	)
 	t3test.AddSubagents(t, path, t3test.Subagent{
-		ChildThreadID: subThread, Provider: "claudeAgent", Origin: "provider_native", TaskID: "ab0d788a9cd0dc3f1",
+		ChildThreadID: subThread, Driver: "claudeAgent", Origin: "provider_native", TaskID: "ab0d788a9cd0dc3f1",
 	})
 	d := dbtest.OpenTestDB(t)
 	dbtest.SeedSession(t, d, "antigravity-cli:"+native, "p1")

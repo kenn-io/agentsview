@@ -69,11 +69,19 @@ func NativeSession(ctx context.Context, statePath, input string) (string, error)
 		return "", err
 	}
 	defer db.Close()
+	// T3 creates both tables in one migration; a database without them predates
+	// orchestration v2.
+	var exists bool
+	if err := db.QueryRowContext(ctx,
+		`SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'orchestration_v2_projection_provider_threads')`,
+	).Scan(&exists); err != nil || !exists {
+		return "", err
+	}
 	// A resumed thread has one row per run; the highest ordinal is the newest.
 	// SQLite sorts NULL lowest, so a NULL ordinal comes last under DESC. The
 	// newest run is chosen before its native ID is read: if it has none yet,
 	// the thread misses rather than opening an older run.
-	native, err := queryNative(ctx, db, "orchestration_v2_projection_provider_threads", `
+	native, err := queryNative(ctx, db, `
 		SELECT json_extract(payload_json, '$.nativeThreadRef.nativeId')
 		FROM orchestration_v2_projection_provider_threads
 		WHERE thread_id = ?
@@ -83,25 +91,20 @@ func NativeSession(ctx context.Context, statePath, input string) (string, error)
 		return native, err
 	}
 	// A Claude subagent thread has no provider-thread row; Claude names its
-	// transcript after the task ID.
-	return queryNative(ctx, db, "orchestration_v2_projection_subagents", `
+	// transcript after the task ID. The provider column holds the instance ID,
+	// which a custom instance renames, so the driver comes from the task ref.
+	return queryNative(ctx, db, `
 		SELECT 'agent-' || json_extract(payload_json, '$.nativeTaskRef.nativeId')
 		FROM orchestration_v2_projection_subagents
 		WHERE child_thread_id = ?
-			AND provider = 'claudeAgent'
+			AND json_extract(payload_json, '$.nativeTaskRef.driver') = 'claudeAgent'
 			AND origin = 'provider_native'
 			AND json_extract(payload_json, '$.nativeTaskRef.nativeId') IS NOT NULL
 		LIMIT 1`, thread)
 }
 
-// queryNative runs query on thread when table exists; an older T3 may lack it.
-func queryNative(ctx context.Context, db *sql.DB, table, query, thread string) (string, error) {
-	var exists bool
-	if err := db.QueryRowContext(ctx,
-		`SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?)`,
-		table).Scan(&exists); err != nil || !exists {
-		return "", err
-	}
+// queryNative returns the single string column of query for thread.
+func queryNative(ctx context.Context, db *sql.DB, query, thread string) (string, error) {
 	var native sql.NullString
 	err := db.QueryRowContext(ctx, query, thread).Scan(&native)
 	if errors.Is(err, sql.ErrNoRows) {

@@ -24,8 +24,10 @@ type Row struct {
 }
 
 // Subagent is one subagent row; ChildThreadID is the thread T3 shows for it.
+// Provider is the provider instance ID, which may differ from Driver.
 type Subagent struct {
 	ChildThreadID string
+	Driver        string
 	Provider      string
 	Origin        string
 	TaskID        string
@@ -89,10 +91,13 @@ func AddSubagents(tb testing.TB, path string, subs ...Subagent) {
 	require.NoError(tb, err)
 	defer db.Close()
 	for i, s := range subs {
+		if s.Provider == "" {
+			s.Provider = s.Driver
+		}
 		_, err = db.ExecContext(tb.Context(),
 			`INSERT INTO orchestration_v2_projection_subagents VALUES (?,?,?,?,?,?,?)`,
 			"sub-"+string(rune('a'+i)), "parent-thread", s.Provider, s.ChildThreadID,
-			s.Origin, "2026-01-01", `{"nativeTaskRef":{"driver":"`+s.Provider+`","nativeId":"`+s.TaskID+`"}}`,
+			s.Origin, "2026-01-01", `{"nativeTaskRef":{"driver":"`+s.Driver+`","nativeId":"`+s.TaskID+`"}}`,
 		)
 		require.NoError(tb, err)
 	}
