@@ -299,6 +299,14 @@ func (p *piProvider) Parse(
 		p.parentHeaderLookup(ctx, resolver), resolver,
 	)
 	if err != nil {
+		// Hosted raw capture uploads physical .jsonl files without header filtering,
+		// so non-session or malformed files skip cleanly during materialized replay.
+		if errors.Is(err, errNotPiSession) && p.Config.StableSourceSnapshots && p.Config.PathRewriter != nil {
+			return ParseOutcome{
+				ResultSetComplete: true,
+				SkipReason:        SkipNoSession,
+			}, nil
+		}
 		return ParseOutcome{}, err
 	}
 	if sess == nil {

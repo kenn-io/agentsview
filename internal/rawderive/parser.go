@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/rawpath"
 	"go.kenn.io/agentsview/internal/rawsync"
 )
 
@@ -511,6 +512,7 @@ type stablePathMap struct {
 	piFamily       bool
 	windowsSource  bool
 	windowsReverse map[string]string
+	windowsLocal   map[string]string
 	prefix         string
 }
 
@@ -706,8 +708,15 @@ func (m *stablePathMap) resolve(stable string) (string, bool) {
 	}
 	if m.windowsReverse != nil {
 		if key, isWin := windowsLookupKey(stable); isWin {
-			local, ok = m.windowsReverse[key]
-			return local, ok
+			if local, ok := m.windowsReverse[key]; ok {
+				return local, true
+			}
+		}
+	}
+	if m.windowsLocal != nil {
+		if key, ok := materializedRelativeKey(m.root, stable); ok {
+			local, found := m.windowsLocal[key]
+			return local, found
 		}
 	}
 	return "", false
@@ -734,6 +743,35 @@ func (m *stablePathMap) indexWindowsPaths() {
 		}
 		m.windowsReverse[key] = local
 	}
+	m.windowsLocal = make(map[string]string, len(m.forward))
+	ambiguousLocal := make(map[string]struct{})
+	for local := range m.forward {
+		key, ok := materializedRelativeKey(m.root, local)
+		if !ok {
+			continue
+		}
+		if _, dup := ambiguousLocal[key]; dup {
+			continue
+		}
+		if prev, exists := m.windowsLocal[key]; exists && prev != local {
+			delete(m.windowsLocal, key)
+			ambiguousLocal[key] = struct{}{}
+			continue
+		}
+		m.windowsLocal[key] = local
+	}
+}
+
+func materializedRelativeKey(root, candidate string) (string, bool) {
+	if root == "" || candidate == "" {
+		return "", false
+	}
+	rel, err := filepath.Rel(root, filepath.Clean(candidate))
+	if err != nil || rel == "." || rel == ".." ||
+		strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", false
+	}
+	return rawpath.PlatformKey(filepath.ToSlash(rel)), true
 }
 
 func isWindowsClientPath(value string) bool {

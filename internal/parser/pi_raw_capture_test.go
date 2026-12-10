@@ -221,6 +221,7 @@ func TestPiRawCaptureDiscoveryErrorsAndSymlinkCycles(t *testing.T) {
 			var incomplete DiscoveryIncompleteError
 			require.ErrorAs(t, err, &incomplete)
 			require.NotErrorIs(t, err, sentinel)
+			assert.True(t, OnlyRawCaptureOmissions(err), "unsafe symlink skip should be classified as an omission so backfill uploads healthy siblings")
 			assert.False(t, discovery.Complete)
 			require.Len(t, discovery.Sources, 1)
 			assert.Equal(t, healthy, discovery.Sources[0].DisplayPath)
@@ -359,17 +360,27 @@ func TestPiRawCaptureParentSafetyAndValidation(t *testing.T) {
 		})
 	}
 
-	t.Run("escaping primary file symlink rejected by plan validation", func(t *testing.T) {
+	t.Run("escaping primary file symlink omitted from changed path and rejected by plan validation", func(t *testing.T) {
 		root := t.TempDir()
 		outside := filepath.Join(t.TempDir(), "outside.jsonl")
 		writePiRawFixture(t, outside, `{"type":"session","id":"outside"}`+"\n")
 		unsafe := filepath.Join(root, "unsafe.jsonl")
-		link(t, outside, unsafe)
+		// Discover as a regular file first, then swap to an escaping symlink to
+		// verify PlanRawCapture still rejects a TOCTOU escape.
+		writePiRawFixture(t, unsafe, `{"type":"session","id":"initial"}`+"\n")
 		provider, ok := NewProvider(AgentPi, ProviderConfig{Roots: []string{root}})
 		require.True(t, ok)
 		sources, err := RawCaptureSourcesForChangedPath(t.Context(), provider, ChangedPathRequest{Path: unsafe})
 		require.NoError(t, err)
 		require.Len(t, sources, 1)
+
+		require.NoError(t, os.Remove(unsafe))
+		link(t, outside, unsafe)
+
+		changed, err := RawCaptureSourcesForChangedPath(t.Context(), provider, ChangedPathRequest{Path: unsafe})
+		require.NoError(t, err)
+		assert.Empty(t, changed, "escaping symlink changed path should yield no source so watch audits without failing the batch")
+
 		_, _, err = ResolveRawCapturePlan(t.Context(), provider, sources[0])
 		require.ErrorIs(t, err, ErrInvalidRawCapturePlan)
 	})

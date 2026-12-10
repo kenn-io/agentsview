@@ -97,14 +97,14 @@ func (p *piProvider) DiscoverRawCaptureSourcesEach(
 					"points outside configured root %s; remove the symlink or point it inside %s",
 					root, root,
 				))
-				return invalidRawCapturePlan("pi raw discovery directory escapes its configured root")
+				return rawCaptureOmittedSourceError{reason: "pi raw discovery directory escapes its configured root"}
 			}
 			if active[resolved] {
 				warnPiRawSkip(p.Def.Type, dir, fmt.Sprintf(
 					"symlink cycle inside configured root %s; remove the symlink",
 					root,
 				))
-				return invalidRawCapturePlan("pi raw discovery directory contains a symlink cycle")
+				return rawCaptureOmittedSourceError{reason: "pi raw discovery directory contains a symlink cycle"}
 			}
 			active[resolved] = true
 			defer delete(active, resolved)
@@ -122,7 +122,7 @@ func (p *piProvider) DiscoverRawCaptureSourcesEach(
 						"points outside configured root %s; remove the symlink or point it inside %s",
 						root, root,
 					))
-					resolveErr = invalidRawCapturePlan("pi raw source escapes its configured root")
+					resolveErr = rawCaptureOmittedSourceError{reason: "pi raw source escapes its configured root"}
 				}
 			}
 			if resolveErr != nil {
@@ -175,7 +175,42 @@ func (p *piProvider) RawCaptureSourcesForChangedPath(
 		return p.SourcesForChangedPath(ctx, req)
 	}
 	// Raw custody includes invalid physical bytes; normalized discovery still filters headers.
-	return p.sources.SourcesForChangedPath(ctx, req)
+	sources, err := p.sources.SourcesForChangedPath(ctx, req)
+	if err != nil || len(sources) == 0 {
+		return sources, err
+	}
+	filtered := sources[:0]
+	for _, source := range sources {
+		src, ok := source.Opaque.(JSONLSource)
+		if !ok {
+			continue
+		}
+		canonicalRoot, rootErr := filepath.EvalSymlinks(src.Root)
+		resolved, pathErr := filepath.EvalSymlinks(src.Path)
+		if pathErr != nil {
+			if errors.Is(pathErr, fs.ErrNotExist) && jsonlMissingPathFallbackAllowed(req) {
+				filtered = append(filtered, source)
+			}
+			continue
+		}
+		if rootErr != nil {
+			continue
+		}
+		if _, within := relUnder(canonicalRoot, resolved); !within {
+			// Returning no source routes the watch event to audit, where discovery
+			// skips the symlink as incomplete while healthy siblings still upload.
+			warnPiRawSkip(p.Def.Type, src.Path, fmt.Sprintf(
+				"points outside configured root %s; remove the symlink or point it inside %s",
+				src.Root, src.Root,
+			))
+			continue
+		}
+		filtered = append(filtered, source)
+	}
+	if len(filtered) == 0 {
+		return nil, nil
+	}
+	return filtered, nil
 }
 
 func (p *piProvider) PlanRawCapture(ctx context.Context, source SourceRef) (RawCapturePlan, error) {

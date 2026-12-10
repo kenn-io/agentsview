@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"net/url"
@@ -18,6 +19,8 @@ import (
 
 	"go.kenn.io/agentsview/internal/ctxio"
 )
+
+var errNotPiSession = errors.New("not a pi session")
 
 func parsePiLikeSession(
 	ctx context.Context,
@@ -59,20 +62,23 @@ func parsePiLikeSessionContext(
 	// skip it too (matching IsPiSessionFile) and keep its title.
 	headerLine, slotTitle, ok := piHeaderCandidate(lr.next)
 	if !ok {
+		if err := lr.Err(); err != nil {
+			return nil, nil, fmt.Errorf("reading pi %s: %w", path, err)
+		}
 		return nil, nil, fmt.Errorf(
-			"not a pi session: missing session header in %s", path,
+			"%w: missing session header in %s", errNotPiSession, path,
 		)
 	}
 
 	if !gjson.Valid(headerLine) {
 		return nil, nil, fmt.Errorf(
-			"not a pi session: invalid JSON header in %s", path,
+			"%w: invalid JSON header in %s", errNotPiSession, path,
 		)
 	}
 
 	if gjson.Get(headerLine, "type").Str != "session" {
 		return nil, nil, fmt.Errorf(
-			"not a pi session: missing session header in %s", path,
+			"%w: missing session header in %s", errNotPiSession, path,
 		)
 	}
 

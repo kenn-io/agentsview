@@ -256,6 +256,40 @@ func TestProviderParserHostedPiWindowsAndPOSIXParentLookup(t *testing.T) {
 		})
 	}
 
+	t.Run("windows subagent resolves case-differing structural parent", func(t *testing.T) {
+		for _, agent := range []parser.AgentType{parser.AgentPi, parser.AgentOMO} {
+			t.Run(string(agent), func(t *testing.T) {
+				primary := "project/parent/task/run-0/session.jsonl"
+				parent := "project/Parent.jsonl"
+				manifest, objects := hostedCaseManifest(t, agent, `C:\captures\`+strings.ReplaceAll(primary, "/", `\`), map[string]string{
+					primary: `{"type":"session","id":"child","parentSession":` + strconv.Quote(`C:\captures\project\Parent.jsonl`) + "}\n",
+					parent:  `{"type":"session","id":"stored-parent-header"}` + "\n",
+				})
+				materialized, err := (Materializer{Store: &materializerStore{objects: objects}, BaseDir: t.TempDir(), MaxTotalBytes: 1 << 20}).Materialize(t.Context(), manifest)
+				require.NoError(t, err)
+				t.Cleanup(func() { require.NoError(t, materialized.Cleanup()) })
+
+				paths := newStablePathMap(manifest, materialized)
+				lowerStructural := filepath.Join(materialized.Root(), "project", "parent.jsonl")
+				wantParent, err := materialized.EntryPath(parent)
+				require.NoError(t, err)
+				resolved, ok := paths.resolve(lowerStructural)
+				require.True(t, ok, "windows source must fold case for materialized structural parent paths")
+				assert.Equal(t, wantParent, resolved)
+
+				dispatch, err := NewProviderParser(parser.ProviderFactories(), "hosted-worker")
+				require.NoError(t, err)
+				hosted, err := dispatch.Parse(t.Context(), manifest, materialized)
+				require.NoError(t, err)
+				require.Len(t, hosted.Outcome.Results, 1)
+				provider, _ := parser.NewProvider(agent, parser.ProviderConfig{})
+				got := hosted.Outcome.Results[0].Result.Session
+				assert.Equal(t, provider.Definition().IDPrefix+"stored-parent-header", got.ParentSessionID)
+				assert.Equal(t, parser.RelSubagent, got.RelationshipType)
+			})
+		}
+	})
+
 	t.Run("posix leading double-slash stays case-sensitive", func(t *testing.T) {
 		for _, agent := range []parser.AgentType{parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode} {
 			t.Run(string(agent), func(t *testing.T) {
@@ -271,7 +305,34 @@ func TestProviderParserHostedPiWindowsAndPOSIXParentLookup(t *testing.T) {
 				require.NoError(t, err)
 				_, err = dispatch.Parse(t.Context(), manifest, materialized)
 				require.ErrorIs(t, err, rawsync.ErrInvalid)
+
+				paths := newStablePathMap(manifest, materialized)
+				_, ok := paths.resolve(filepath.Join(materialized.Root(), "other", "Parent-File.jsonl"))
+				assert.False(t, ok, "posix sources must keep materialized lookups case-sensitive")
 			})
 		}
 	})
+}
+
+func TestProviderParserHostedPiMalformedOrEmptySkipsNoSession(t *testing.T) {
+	for _, agent := range []parser.AgentType{parser.AgentPi, parser.AgentOMP} {
+		for _, tc := range []struct {
+			name string
+			body string
+		}{
+			{"empty", ""},
+			{"invalid json", "not valid json\n"},
+			{"missing session header", `{"type":"message","id":"u1","message":{"role":"user","content":"orphan"}}` + "\n"},
+		} {
+			t.Run(string(agent)+"/"+tc.name, func(t *testing.T) {
+				manifest, objects := hostedCaseManifest(t, agent, "/captures/project/malformed.jsonl", map[string]string{
+					"project/malformed.jsonl": tc.body,
+				})
+				hosted := derivePiManifest(t, manifest, objects)
+				assert.Empty(t, hosted.Outcome.Results)
+				assert.True(t, hosted.Outcome.ResultSetComplete)
+				assert.Equal(t, parser.SkipNoSession, hosted.Outcome.SkipReason)
+			})
+		}
+	}
 }
