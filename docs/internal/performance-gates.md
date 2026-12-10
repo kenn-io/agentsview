@@ -78,7 +78,7 @@ runner noise and fail loudly:
   — root-derived project info is built once per root, not once per source.
 - `internal/server/broadcaster_test.go` — SSE emits coalesce to at most one
   broadcast per window.
-- `TestWatcherBatchesPathsAndEnforcesDispatchFloor`,
+- `TestWatcherSchedulerSustainedEventsProgress`,
   `TestWatcherSustainedWritesProgress`,
   `TestWatcherContinuesIntakeDuringCallback`, and
   `TestWatcherOverflowRunsFullSyncThenRetainsLaterBatch`

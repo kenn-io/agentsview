@@ -2888,6 +2888,9 @@ type fileWatcher struct {
 	unwatchedDirs []string
 }
 
+// newFileWatcher is replaced by tests that check the watcher's settings.
+var newFileWatcher = sync.NewWatcherWithCallback
+
 // startFileWatcher watches cfg's session roots and delivers change batches
 // whose starts are at least minInterval apart.
 func startFileWatcher(
@@ -2902,7 +2905,7 @@ func startFileWatcher(
 	if engine != nil && options.OnNativeEventsLost == nil {
 		options.OnNativeEventsLost = engine.InvalidateEventDependentTrust
 	}
-	watcher, err := sync.NewWatcherWithCallback(
+	watcher, err := newFileWatcher(
 		watcherBatchDelay,
 		minInterval,
 		onChange,
@@ -4061,8 +4064,12 @@ type remoteSyncRunner func(
 	bool,
 ) (remotesync.SyncStats, error)
 
-// remoteHostSyncFunc owns the HTTP cleanup registry and supplies the archive
-// write turn to the transport without acquiring the registry recursively.
+const scheduledRemoteSyncTimeout = time.Hour
+
+// remoteHostSyncFunc owns the HTTP cleanup registry, bounds each scheduled
+// pull to scheduledRemoteSyncTimeout after registry admission, and supplies
+// the archive write turn to the transport without acquiring the registry
+// recursively.
 func remoteHostSyncFunc(
 	ctx context.Context,
 	cfg config.Config,
@@ -4070,26 +4077,28 @@ func remoteHostSyncFunc(
 	runner remoteSyncExclusiveRunner,
 	rh config.RemoteHost,
 	runRemote remoteSyncRunner,
-) func() (int, error) {
-	return func() (int, error) {
+) func() (bool, error) {
+	return func() (bool, error) {
 		if runner == nil {
-			return 0, errors.New("scheduled remote sync missing exclusive runner")
+			return false, errors.New("scheduled remote sync missing exclusive runner")
 		}
-		stats, err := httpRemoteCleanupRegistry.Run(func() (remotesync.SyncStats, error) {
-			return runRemote(sync.WithWriteTurn(ctx, runner.HoldExclusiveCtx), cfg, database, rh, false)
+		stats, err := httpRemoteCleanupRegistry.RunCtx(ctx, func() (remotesync.SyncStats, error) {
+			attemptCtx, cancel := context.WithTimeout(ctx, scheduledRemoteSyncTimeout)
+			defer cancel()
+			return runRemote(sync.WithWriteTurn(attemptCtx, runner.HoldExclusiveCtx), cfg, database, rh, false)
 		})
-		return stats.SessionsSynced, err
+		return stats.ChangedArchive(), err
 	}
 }
 
-// runRemoteHostSyncLoop drives the per-host sync ticker. syncFn returns
-// the number of sessions synced so we only emit when data changed.
+// runRemoteHostSyncLoop drives the per-host sync ticker. syncFn reports
+// whether the archive changed so we only emit when data changed.
 // When done is non-nil, closing it stops the loop.
 func runRemoteHostSyncLoop(
 	ctx context.Context,
 	host string,
 	interval time.Duration,
-	syncFn func() (int, error),
+	syncFn func() (bool, error),
 	emitter sync.Emitter,
 	idleTracker *server.IdleTracker,
 	done <-chan struct{},
@@ -4110,17 +4119,17 @@ func runRemoteHostSyncLoop(
 			log.Printf("scheduled remote sync %s skipped: daemon is shutting down", host)
 			continue
 		}
-		var synced int
+		var changed bool
 		var err error
 		func() {
 			defer finishWork()
-			synced, err = syncFn()
+			changed, err = syncFn()
 		}()
 		if err != nil {
 			log.Printf("scheduled remote sync %s: %v", host, err)
 			continue
 		}
-		if synced > 0 && emitter != nil {
+		if changed && emitter != nil {
 			emitter.Emit("sessions")
 		}
 	}

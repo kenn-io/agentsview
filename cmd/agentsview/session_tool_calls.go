@@ -24,7 +24,7 @@ func newSessionToolCallsCommand() *cobra.Command {
 		Args:         cobra.ExactArgs(1),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			svc, cleanup, err := resolveService(cmd)
+			svc, cleanup, err := resolveSavedReadService(cmd)
 			if err != nil {
 				return err
 			}

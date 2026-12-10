@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-01
+last_edited: 2026-12-09
 ---
 
 # Session Format Source Inventory
@@ -2724,8 +2724,9 @@ fixtures retain this field; missing identities remain source-local.
 
 ## OpenCode (`opencode`)
 
-**V2 cost check (2026-12-08, issue #3686):** Cloned upstream at `0afceeb6baa0a3fce32a61ab2f961b4351d5fd13`.
-Each v2 assistant row holds one model request. When the step ends, the
+**V2 cost check (2026-12-08, issue #3686):** Cloned upstream at
+`0afceeb6baa0a3fce32a61ab2f961b4351d5fd13`. Each v2 assistant row holds one
+model request. When the step ends, the
 [message updater](https://github.com/anomalyco/opencode/blob/0afceeb6baa0a3fce32a61ab2f961b4351d5fd13/packages/core/src/session/message-updater.ts#L276)
 copies the step's `cost` and `tokens` onto the row.
 [`SessionUsage.record`](https://github.com/anomalyco/opencode/blob/0afceeb6baa0a3fce32a61ab2f961b4351d5fd13/packages/core/src/session/usage.ts#L57)
@@ -2734,8 +2735,8 @@ GitHub Copilot's charge comes from its `total_nano_aiu`
 ([billing](https://github.com/anomalyco/opencode/blob/0afceeb6baa0a3fce32a61ab2f961b4351d5fd13/packages/ai/src/protocols/shared.ts#L74)). Other endpoints
 get the catalog estimate. ChatGPT subscription models have no rates
 ([chatgpt.ts](https://github.com/anomalyco/opencode/blob/0afceeb6baa0a3fce32a61ab2f961b4351d5fd13/packages/core/src/plugin/provider/chatgpt.ts#L344)), so
-they record $0. Completed and failed compaction rows store the summary
-request's `cost` and `tokens` in
+they record $0. Completed and failed compaction rows store the summary request's
+`cost` and `tokens` in
 [`CompactionUsage`](https://github.com/anomalyco/opencode/blob/0afceeb6baa0a3fce32a61ab2f961b4351d5fd13/packages/schema/src/session-message.ts#L259).
 Completed ones also store its `model`
 ([compaction.ts](https://github.com/anomalyco/opencode/blob/0afceeb6baa0a3fce32a61ab2f961b4351d5fd13/packages/core/src/session/compaction.ts#L976)).
@@ -2747,14 +2748,14 @@ publishes
 [`cost: 0`](https://github.com/anomalyco/opencode/blob/dff8fbc149fb7492e4f07b713ac31ea70d9a541c/packages/core/src/session/runner/llm.ts#L338)
 for every step. Builds from v2.0.27 (`5caf1f9f6f5f30e13fc50a788ad953d97ae3748f`,
 "promote v2 to dev") compute the catalog cost. Builds from v2.2.0
-(`4cba1b7f5ded9b9fb3a3336baa1510b1ed3378aa`) prefer the reported charge.
-Kilo's current v2 writer still
+(`4cba1b7f5ded9b9fb3a3336baa1510b1ed3378aa`) prefer the reported charge. Kilo's
+current v2 writer still
 [hardcodes 0](https://github.com/Kilo-Org/kilocode/blob/1f7d26fa15a776228f1e51668d606bae74b56790/packages/core/src/session/runner/llm.ts#L344).
 `time.streamed` separates the two kinds of row. The
-[updater](https://github.com/anomalyco/opencode/blob/0afceeb6baa0a3fce32a61ab2f961b4351d5fd13/packages/core/src/session/message-updater.ts#L268) stamps
-it when a step streams. It first appears at
-`91028a690be4ae763141878b6c3f57b43c585d80` on the v2 branch, where the step
-cost is
+[updater](https://github.com/anomalyco/opencode/blob/0afceeb6baa0a3fce32a61ab2f961b4351d5fd13/packages/core/src/session/message-updater.ts#L268)
+stamps it when a step streams. It first appears at
+`91028a690be4ae763141878b6c3f57b43c585d80` on the v2 branch, where the step cost
+is
 [already calculated](https://github.com/anomalyco/opencode/blob/91028a690be4ae763141878b6c3f57b43c585d80/packages/core/src/session/runner/llm.ts#L397).
 Neither the hardcoding writers nor Kilo ever set it. Agentsview therefore keeps
 an assistant row's `cost` as a recorded cost when it is above zero, or when it
@@ -2763,13 +2764,13 @@ is zero on a row with `time.streamed`. Rows the
 copied carry the legacy message cost and no `time.streamed`, so their positive
 costs are kept and their zeros are not. A completed compaction with a model
 becomes a hidden usage-only assistant row placed before its boundary, carrying
-that request's tokens and recorded cost. A failed compaction names no model,
-so its usage is left out. As for v1, a recorded cost prices a row only when the
+that request's tokens and recorded cost. A failed compaction names no model, so
+its usage is left out. As for v1, a recorded cost prices a row only when the
 catalog has no rate. Data version 215 reparses the four OpenCode-family
 providers in place. `TestOpenCodeV2RecordedCost`,
 `TestOpenCodeV2CompactionUsage`, and `TestOpenCodeV2RecordedCostsReachUsage`
-cover parsing through pricing. The synthetic corpus input
-`opencode-v2-cost.db` guards the stored output.
+cover parsing through pricing. The synthetic corpus input `opencode-v2-cost.db`
+guards the stored output.
 
 **Part rows check (2026-12-01):** OpenCode
 [v2.4.0](https://github.com/anomalyco/opencode/releases/tag/v2.4.0) saves each
@@ -3033,10 +3034,11 @@ preservation of archived messages for OpenCode, Kilo, MiMoCode, and Icodemate.
   costs as a recorded cost (data version 176), which prices the message only
   when the catalog has no rate for its model. The message `cost` is not used,
   because Kilo and MiMo Code add costs that belong to other requests to it.
-  The v2 path's recorded costs are described in the V2 cost check above. Reverified 2026-09-07: the pinned `message-v2.ts`
-  hydrates message data independently of its part rows. Agentsview retains
-  model identity even when no recognized token fields are available;
-  usage-only resync guards check model loss before checking token counts.
+  The v2 path's recorded costs are described in the V2 cost check above.
+  Reverified 2026-09-07: the pinned `message-v2.ts` hydrates message data
+  independently of its part rows. Agentsview retains model identity even when
+  no recognized token fields are available; usage-only resync guards check
+  model loss before checking token counts.
 
 - **Usage-only records (checked 2026-11-11 at `v1.19.5`, the last release that
   writes the v1 tables):** On every `step-finish`,
@@ -3878,6 +3880,20 @@ schemas keep their existing ordering behavior.
 
 ## Pi (`pi`)
 
+- **Raw capture (2026-12-09):** Reverified against the pinned upstream sources
+  and synthetic capture, upload, and hosted replay fixtures across Pi, Oh My
+  Pi, OMO, StepCode, and Prime Agent. Raw plans preserve primary physical
+  JSONL bytes (including malformed files) and include valid in-root parent
+  transcripts consulted for fork or subagent lineage, omitting non-session,
+  unreadable, out-of-root, unsafe symlink, and case-colliding dependencies.
+  Hosted replay confines parent header reads via `os.Root` and derives project
+  and skill metadata lexically without touching worker filesystems. Coverage:
+  `TestPiRawCaptureFamily`, `TestPiRawCaptureDiscoveryErrorsAndSymlinkCycles`,
+  `TestPiRawCaptureParentSafetyAndValidation`,
+  `TestProviderParserHostedPiFamilyParents`,
+  `TestProviderParserHostedStoredParentReference`,
+  `TestLocalReparseKeepsPiParentLinks`, `TestImporterKeepsPiParentLinks`, and
+  `TestPiRawSyncCaptureUploadDeriveLifecycle`.
 - **Dialogue projection:** Reverified 2026-10-17 against Pi block-order and
   ingest fixtures. Text blocks retain quoted markers, thinking blocks populate
   `thinking_text`, and tool calls retain their separate inputs and results.
@@ -4028,6 +4044,12 @@ schemas keep their existing ordering behavior.
 
 ## Prime Agent (`prime-agent`)
 
+- **Raw capture (2026-12-09):** Reverified for flat session roots and
+  path-valued fork parents using the shared Pi-family raw capture planner
+  (`internal/parser/pi_raw_capture.go`). Coverage: `TestPiRawCaptureFamily`,
+  `TestProviderParserHostedPiFamilyParents`, and
+  `TestPiRawSyncCaptureUploadDeriveLifecycle`.
+
 - **Format:** Pi-family, tree-structured JSONL with current saved sessions
   stored directly under a flat session directory.
 
@@ -4073,6 +4095,12 @@ schemas keep their existing ordering behavior.
 
 ## OMO (`omo`)
 
+- **Raw capture (2026-12-09):** Reverified for recursive sessions, structural
+  subagent parents, and Pi-compatible fork headers using the shared Pi-family
+  raw capture planner. Coverage: `TestPiRawCaptureFamily`,
+  `TestProviderParserHostedPiFamilyParents`, and
+  `TestPiRawSyncCaptureUploadDeriveLifecycle`.
+
 - **Format:** Pi-family, tree-structured JSONL, one file per session under an
   encoded working-directory folder below `~/.omo/agent/sessions/`.
 
@@ -4106,6 +4134,13 @@ schemas keep their existing ordering behavior.
   that pointed at `~/.omo` keep their `pi:` rows.
 
 ## Oh My Pi (`omp`)
+
+- **Raw capture (2026-12-09):** Reverified for project sessions, nested
+  structural subagent parents, leading title slots, and explicit path-valued
+  parents using the shared Pi-family raw capture planner. Coverage:
+  `TestPiRawCaptureFamily`, `TestProviderParserHostedPiFamilyParents`,
+  `TestProviderParserHostedStoredParentReference`, and
+  `TestPiRawSyncCaptureUploadDeriveLifecycle`.
 
 - **Format:** Pi-family JSONL with Oh My Pi session entry and persistence
   extensions.
@@ -4160,6 +4195,12 @@ schemas keep their existing ordering behavior.
   the URI in the Pi-family read path and decodes the name before storing it.
 
 ## StepCode (`stepcode`)
+
+- **Raw capture (2026-12-09):** Reverified for recursive project sessions and
+  Pi-compatible parent headers using the shared Pi-family raw capture planner.
+  Coverage: `TestPiRawCaptureFamily`,
+  `TestProviderParserHostedPiFamilyParents`, and
+  `TestPiRawSyncCaptureUploadDeriveLifecycle`.
 
 - **Format:** Pi-family JSONL. StepCode distributes the Pi coding-agent harness
   as a product, so it reuses Pi's session file, entry types, and tree
@@ -7187,7 +7228,7 @@ schemas keep their existing ordering behavior.
   skipped with a log while the transcript imports. Unreadable usage contributes
   a stable fingerprint marker so restoring access triggers a reparse. Tool
   results and status attach to calls without separate transcript rows.
-  For Friction Log retry links, data version 218 marks the result source
+  For Friction Log retry links, data version 219 marks the result source
   only for local `read_file` and `edit_file` calls with a unique valid call
   identity, valid JSON arguments, and a single matching explicit success or
   failure. The complete nonempty text must fit in the recorded preview and

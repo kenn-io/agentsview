@@ -980,18 +980,21 @@ warning to stderr until a successful authoritative pass clears the marker.
 agentsview report usage daily [flags]
 ```
 
-| Flag          | Default       | Description                                                              |
-| ------------- | ------------- | ------------------------------------------------------------------------ |
-| `--format`    | `human`       | Output format: `human` or `json`                                         |
-| `--json`      | `false`       | Alias for `--format json`                                                |
-| `--since`     | `30 days ago` | Start of window, a duration like `28d` or a `YYYY-MM-DD` date, inclusive |
-| `--until`     |               | End of window, a duration like `28d` or a `YYYY-MM-DD` date, inclusive   |
-| `--all`       | `false`       | Include all history; overrides the default 30-day window                 |
-| `--agent`     |               | Filter by agent name (e.g. `claude`, `codex`)                            |
-| `--breakdown` | `false`       | Show indented per-model sub-rows under each day                          |
-| `--offline`   | `false`       | Read the archive directly without sync or pricing fetches                |
-| `--no-sync`   | `false`       | Skip source refresh; daemon may collect in the background                |
-| `--timezone`  | system        | IANA timezone name used for date bucketing                               |
+| Flag                  | Default       | Description                                                              |
+| --------------------- | ------------- | ------------------------------------------------------------------------ |
+| `--format`            | `human`       | Output format: `human` or `json`                                         |
+| `--json`              | `false`       | Alias for `--format json`                                                |
+| `--since`             | `30 days ago` | Start of window, a duration like `28d` or a `YYYY-MM-DD` date, inclusive |
+| `--until`             |               | End of window, a duration like `28d` or a `YYYY-MM-DD` date, inclusive   |
+| `--all`               | `false`       | Include all history; overrides the default 30-day window                 |
+| `--agent`             |               | Filter by agent name (e.g. `claude`, `codex`)                            |
+| `--breakdown`         | `false`       | Show indented per-model sub-rows under each day                          |
+| `--offline`           | `false`       | Read the archive directly without sync or pricing fetches                |
+| `--no-sync`           | `false`       | Skip source refresh; daemon may collect in the background                |
+| `--timezone`          | system        | IANA timezone name used for date bucketing                               |
+| `--local`             | `false`       | Read the local archive instead of the saved remote                       |
+| `--server`            |               | Remote daemon URL                                                        |
+| `--server-token-file` |               | File containing bearer token for explicit `--server` requests            |
 
 The default 30-day window applies only when you omit `--since`, `--until`, and
 `--all`. Passing only `--until` leaves the start open so you can query
@@ -1370,7 +1373,8 @@ style = "bold green"
 The offline flags read the existing archive without starting a daemon or
 syncing source files, leaving a separate `agentsview serve` process or periodic
 `agentsview source sync` to keep the archive fresh. Cache preparation can still
-take time.
+take time. `usage statusline` always reads the local archive even when a
+[default remote](/docs/configuration/#default-remote-reads) is configured.
 
 ## Source freshness
 

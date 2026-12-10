@@ -23,6 +23,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/server"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
@@ -39,23 +40,24 @@ func writeRestartSession(t *testing.T, cfg config.Config, id string) string {
 // runtime record is published.
 func startRestartServe(t *testing.T, cfg config.Config, opts serveOptions) string {
 	t.Helper()
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan error, 1)
-	go func() { done <- runServe(ctx, cfg, opts, 0) }()
-	t.Cleanup(func() {
-		cancel()
-		select {
-		case <-done:
-		case <-time.After(30 * time.Second):
-			assert.Fail(t, "server did not stop")
-		}
-	})
-	return fmt.Sprintf("http://127.0.0.1:%d", waitForRestartRuntime(t, cfg.DataDir).Port)
+	base, _ := startRestartServeOnEvents(t, cfg, opts)
+	return base
 }
 
 func restartGet(t *testing.T, url string) string {
 	t.Helper()
-	resp, err := restartTestRequest(t, http.MethodGet, url, "", "")
+	return restartGetBody(t, 10*time.Second, url)
+}
+
+// restartUntimedGet reads a 200 response body with no client time limit.
+func restartUntimedGet(t *testing.T, url string) string {
+	t.Helper()
+	return restartGetBody(t, 0, url)
+}
+
+func restartGetBody(t *testing.T, timeout time.Duration, url string) string {
+	t.Helper()
+	resp, err := restartRequest(t, timeout, http.MethodGet, url, "", "")
 	require.NoError(t, err)
 	defer resp.Body.Close()
 	body, err := io.ReadAll(resp.Body)
@@ -71,12 +73,64 @@ func restartContents(t *testing.T, url string) []string {
 			Content string `json:"content"`
 		} `json:"messages"`
 	}
-	require.NoError(t, json.Unmarshal([]byte(restartGet(t, url)), &response))
+	require.NoError(t, json.Unmarshal([]byte(restartUntimedGet(t, url)), &response))
 	contents := make([]string, 0, len(response.Messages))
 	for _, message := range response.Messages {
 		contents = append(contents, message.Content)
 	}
 	return contents
+}
+
+// startRestartServeOnEvents runs an ordinary serve and returns its base URL
+// once the runtime write returns, plus a channel closed when the server exits.
+// No clock bounds the start or the stop: a failed runtime write fails the test
+// with its error, and a hang ends in the package's go test timeout.
+func startRestartServeOnEvents(t *testing.T, cfg config.Config, opts serveOptions) (string, <-chan struct{}) {
+	t.Helper()
+	type published struct {
+		base string
+		err  error
+	}
+	ready := make(chan published, 1)
+	original := writeDaemonRuntimeWithAuthAndNoSync
+	writeDaemonRuntimeWithAuthAndNoSync = func(lifetime *daemonLifetime, dataDir, host string, port int, version, browserURL string, readOnly, requireAuth, noSync bool, explicitPort *int, caddyPID ...int) (string, error) {
+		path, err := original(lifetime, dataDir, host, port, version, browserURL, readOnly, requireAuth, noSync, explicitPort, caddyPID...)
+		select {
+		case ready <- published{fmt.Sprintf("http://%s:%d", host, port), err}:
+		default:
+		}
+		return path, err
+	}
+	t.Cleanup(func() { writeDaemonRuntimeWithAuthAndNoSync = original })
+	ctx, cancel := context.WithCancel(t.Context())
+	exited := make(chan struct{})
+	var serveErr error
+	go func() {
+		defer close(exited)
+		serveErr = runServe(ctx, cfg, opts, 0)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-exited
+	})
+	select {
+	case p := <-ready:
+		require.NoError(t, p.err, "runtime record write failed")
+		return p.base, exited
+	case <-exited:
+		require.FailNow(t, "server exited before publishing its address", "%v", serveErr)
+	}
+	return "", nil
+}
+
+// waitRestartEvent waits for an event, failing at once if the server exits first.
+func waitRestartEvent(t *testing.T, event <-chan struct{}, exited <-chan struct{}, what string) {
+	t.Helper()
+	select {
+	case <-event:
+	case <-exited:
+		require.FailNow(t, "server exited before "+what)
+	}
 }
 
 func TestSettledDaemonAuditsChangedSessions(t *testing.T) {
@@ -114,12 +168,12 @@ func TestSettledDaemonAuditsChangedSessions(t *testing.T) {
 
 func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 	for _, tc := range []struct {
-		name                          string
-		scoped, skip, fail, persisted bool
+		name                  string
+		skip, fail, persisted bool
 	}{
-		{name: "scoped upgrade", scoped: true},
-		{name: "persisted scoped upgrade with skip initial sync", scoped: true, skip: true, persisted: true},
-		{name: "scoped upgrade with incomplete pass", scoped: true, fail: true},
+		{name: "scoped upgrade"},
+		{name: "persisted scoped upgrade with skip initial sync", skip: true, persisted: true},
+		{name: "scoped upgrade with incomplete pass", fail: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			isolateServeTestHome(t)
@@ -139,29 +193,27 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 			require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
 			var seed bytes.Buffer
 			require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, &seed))
-			if tc.scoped {
-				require.Contains(t, db.ScopedDataVersionProviders(scopedUpgradeFixtureVersion, db.CurrentDataVersion()),
-					parser.AgentClaude, "fixture must exercise a scoped upgrade that reparses Claude")
-				conn, err := sql.Open("sqlite3", cfg.DBPath)
+			require.Contains(t, db.ScopedDataVersionProviders(scopedUpgradeFixtureVersion, db.CurrentDataVersion()),
+				parser.AgentClaude, "fixture must exercise a scoped upgrade that reparses Claude")
+			conn, err := sql.Open("sqlite3", cfg.DBPath)
+			require.NoError(t, err)
+			_, err = conn.ExecContext(t.Context(), `UPDATE messages SET content='old transcript' WHERE session_id IN (SELECT id FROM sessions WHERE agent='claude') AND content LIKE 'visible-seed-%'`)
+			require.NoError(t, err)
+			if tc.persisted {
+				_, err = conn.ExecContext(t.Context(), `UPDATE sessions SET data_version=? WHERE agent='claude'`, scopedUpgradeFixtureVersion)
 				require.NoError(t, err)
-				_, err = conn.ExecContext(t.Context(), `UPDATE messages SET content='old transcript' WHERE session_id IN (SELECT id FROM sessions WHERE agent='claude') AND content LIKE 'visible-seed-%'`)
+				_, err = conn.ExecContext(t.Context(), `INSERT OR REPLACE INTO stats(key, value) VALUES ('scoped_upgrade_pending', ?)`, db.CurrentDataVersion())
 				require.NoError(t, err)
-				if tc.persisted {
-					_, err = conn.ExecContext(t.Context(), `UPDATE sessions SET data_version=? WHERE agent='claude'`, scopedUpgradeFixtureVersion)
-					require.NoError(t, err)
-					_, err = conn.ExecContext(t.Context(), `INSERT OR REPLACE INTO stats(key, value) VALUES ('scoped_upgrade_pending', ?)`, db.CurrentDataVersion())
-					require.NoError(t, err)
-					var version int
-					require.NoError(t, conn.QueryRowContext(t.Context(), `PRAGMA user_version`).Scan(&version))
-					require.Equal(t, db.CurrentDataVersion(), version)
-				} else {
-					_, err = conn.ExecContext(t.Context(), `UPDATE sessions SET data_version=?`, scopedUpgradeFixtureVersion)
-					require.NoError(t, err)
-					_, err = conn.ExecContext(t.Context(), fmt.Sprintf(`PRAGMA user_version=%d`, scopedUpgradeFixtureVersion))
-					require.NoError(t, err)
-				}
-				require.NoError(t, conn.Close())
+				var version int
+				require.NoError(t, conn.QueryRowContext(t.Context(), `PRAGMA user_version`).Scan(&version))
+				require.Equal(t, db.CurrentDataVersion(), version)
+			} else {
+				_, err = conn.ExecContext(t.Context(), `UPDATE sessions SET data_version=?`, scopedUpgradeFixtureVersion)
+				require.NoError(t, err)
+				_, err = conn.ExecContext(t.Context(), fmt.Sprintf(`PRAGMA user_version=%d`, scopedUpgradeFixtureVersion))
+				require.NoError(t, err)
 			}
+			require.NoError(t, conn.Close())
 			writeRestartSession(t, cfg, "before-worker")
 			if tc.fail {
 				f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
@@ -191,72 +243,86 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 				return decodeSingleResult(t, &out), err
 			})
 			t.Cleanup(restore)
-			base := startRestartServe(t, cfg, serveOptions{SkipInitialSync: tc.skip})
+			// The first search repair task begins only after startup
+			// reconciliation completes, and its return means the owed index
+			// repair finished. One-shot closes keep the wrapper from blocking
+			// when the repair loop runs again.
+			startupDone, repairReturned := make(chan struct{}), make(chan struct{})
+			var startupOnce, repairOnce sync.Once
+			prevDeferredTask := runDeferredArchiveTaskFn
+			runDeferredArchiveTaskFn = func(ctx context.Context, idleTracker *server.IdleTracker, name string, task func(context.Context) error) error {
+				if name != "search index repair" {
+					return prevDeferredTask(ctx, idleTracker, name, task)
+				}
+				startupOnce.Do(func() { close(startupDone) })
+				err := prevDeferredTask(ctx, idleTracker, name, task)
+				repairOnce.Do(func() { close(repairReturned) })
+				return err
+			}
+			t.Cleanup(func() { runDeferredArchiveTaskFn = prevDeferredTask })
+			// The report pings the daemon record; a missed ping on a slow
+			// runner would skip the live daemon.
+			lengthenRuntimeProbeForTest(t)
+			base, exited := startRestartServeOnEvents(t, cfg, serveOptions{SkipInitialSync: tc.skip})
 			select {
 			case request := <-started:
 				require.Equal(t, "startup", request.Mode)
-			case <-time.After(30 * time.Second):
-				require.FailNow(t, "worker did not start")
+			case <-exited:
+				require.FailNow(t, "server exited before the worker started")
 			}
-			require.Contains(t, restartGet(t, base+"/api/v1/sessions/sidebar-index?limit=500"), "visible-seed-0")
-			statusBody := restartGet(t, base+"/api/v1/sync/status")
+			require.Contains(t, restartUntimedGet(t, base+"/api/v1/sessions/sidebar-index?limit=500"), "visible-seed-0")
+			statusBody := restartUntimedGet(t, base+"/api/v1/sync/status")
 			require.Contains(t, statusBody, `"startup_pending":true`)
-			if tc.scoped {
-				var status struct {
-					WritesPaused bool `json:"writes_paused"`
-				}
-				require.NoError(t, json.Unmarshal([]byte(statusBody), &status))
-				assert.True(t, status.WritesPaused)
+			var paused struct {
+				WritesPaused bool `json:"writes_paused"`
 			}
-			if tc.scoped && !tc.persisted && !tc.fail {
-				require.Eventually(t, func() bool {
-					status := restartGet(t, base+"/api/v1/sync/status")
-					return strings.Contains(status, `"upgrade_pending":true`)
-				}, 30*time.Second, 100*time.Millisecond)
+			require.NoError(t, json.Unmarshal([]byte(statusBody), &paused))
+			assert.True(t, paused.WritesPaused)
+			if !tc.persisted && !tc.fail {
+				// The worker launches only after the pending upgrade is
+				// recorded, so one read after it started is enough.
+				require.Contains(t, restartUntimedGet(t, base+"/api/v1/sync/status"), `"upgrade_pending":true`)
+				// A report that waits on the held worker never returns; the
+				// failure is the package's go test timeout, since no clock
+				// bounds this wait.
 				var stdout, stderr bytes.Buffer
-				done := make(chan error, 1)
+				reportDone := make(chan error, 1)
 				go func() {
-					done <- executeCLIWithLegacyFlagCompat([]string{"report", "usage", "daily", "--all", "--json", "--timezone", "UTC"}, &stdout, &stderr)
+					reportDone <- executeCLIWithLegacyFlagCompat([]string{"report", "usage", "daily", "--all", "--json", "--timezone", "UTC"}, &stdout, &stderr)
 				}()
 				select {
-				case err := <-done:
+				case err := <-reportDone:
 					require.NoError(t, err)
-				case <-time.After(time.Second):
-					close(release)
-					<-done
-					require.FailNow(t, "daily report waited for the startup worker")
+				case <-exited:
+					require.FailNow(t, "server exited before the daily report returned")
 				}
 				assert.Contains(t, stdout.String(), `"inputTokens": 1234`)
 			}
-			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-			defer cancel()
-			req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/v1/events", nil)
-			require.NoError(t, err)
-			resp, err := http.DefaultClient.Do(req)
+			resp, err := restartRequest(t, 0, http.MethodGet, base+"/api/v1/events", "", "")
 			require.NoError(t, err)
 			defer resp.Body.Close()
 			scanner := bufio.NewScanner(resp.Body)
 			require.True(t, scanner.Scan())
 			require.Contains(t, scanner.Text(), "events_ready")
-			if tc.fail {
-				close(release)
-				require.Eventually(t, func() bool {
-					status := restartGet(t, base+"/api/v1/sync/status")
-					return strings.Contains(status, `"startup_pending":true`) &&
-						strings.Contains(status, `"aborted":true`) &&
-						strings.Contains(status, `"writes_paused":false`)
-				}, 30*time.Second, 100*time.Millisecond)
-				found := false
+			readSyncEvent := func() bool {
 				for scanner.Scan() {
 					if strings.Contains(scanner.Text(), `"scope":"sync"`) {
-						found = true
-						break
+						return true
 					}
 				}
-				require.True(t, found, "failed worker should invalidate session details: %v", scanner.Err())
+				return false
+			}
+			if tc.fail {
+				close(release)
+				waitRestartEvent(t, startupDone, exited, "startup reconciliation")
+				status := restartUntimedGet(t, base+"/api/v1/sync/status")
+				require.Contains(t, status, `"startup_pending":true`)
+				require.Contains(t, status, `"aborted":true`)
+				require.Contains(t, status, `"writes_paused":false`)
+				require.True(t, readSyncEvent(), "failed worker should invalidate session details: %v", scanner.Err())
 				require.Contains(t, restartContents(t,
 					base+"/api/v1/sessions/"+sessionID+"/messages"), "partial-commit")
-				response, err := restartTestRequest(t, http.MethodPut,
+				response, err := restartRequest(t, 0, http.MethodPut,
 					base+"/api/v1/sessions/missing/star", "{}", "")
 				require.NoError(t, err)
 				assert.Equal(t, http.StatusNotFound, response.StatusCode,
@@ -265,32 +331,22 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 				return
 			}
 			close(release)
-			found := false
-			for scanner.Scan() {
-				if strings.Contains(scanner.Text(), `"scope":"sync"`) {
-					found = true
-					break
-				}
-			}
-			require.True(t, found, "committed sessions should emit an event: %v", scanner.Err())
-			require.Eventually(t, func() bool {
-				stale, _, _, err := db.ArchiveResyncState(t.Context(), cfg.DBPath)
-				status := restartGet(t, base+"/api/v1/sync/status")
-				return err == nil && !stale && strings.Contains(status, `"startup_pending":false`) &&
-					strings.Contains(status, `"writes_paused":false`)
-			}, 30*time.Second, 100*time.Millisecond)
-			if tc.scoped {
-				require.Eventually(t, func() bool {
-					conn, err := sql.Open("sqlite3", cfg.DBPath)
-					if err != nil {
-						return false
-					}
-					defer conn.Close()
-					var state string
-					return conn.QueryRowContext(t.Context(), "SELECT value FROM stats WHERE key='tool_substring_index_ready'").Scan(&state) == nil && state == "1:ready"
-				}, 30*time.Second, 100*time.Millisecond)
-			}
-			require.Contains(t, restartGet(t, base+"/api/v1/sessions/sidebar-index?limit=500"), "before-worker")
+			require.True(t, readSyncEvent(), "committed sessions should emit an event: %v", scanner.Err())
+			waitRestartEvent(t, startupDone, exited, "startup reconciliation")
+			stale, _, _, err := db.ArchiveResyncState(t.Context(), cfg.DBPath)
+			require.NoError(t, err)
+			require.False(t, stale)
+			status := restartUntimedGet(t, base+"/api/v1/sync/status")
+			require.Contains(t, status, `"startup_pending":false`)
+			require.Contains(t, status, `"writes_paused":false`)
+			waitRestartEvent(t, repairReturned, exited, "search index repair")
+			conn, err = sql.Open("sqlite3", cfg.DBPath)
+			require.NoError(t, err)
+			defer conn.Close()
+			var state string
+			require.NoError(t, conn.QueryRowContext(t.Context(), "SELECT value FROM stats WHERE key='tool_substring_index_ready'").Scan(&state))
+			require.Equal(t, "1:ready", state)
+			require.Contains(t, restartUntimedGet(t, base+"/api/v1/sessions/sidebar-index?limit=500"), "before-worker")
 			contents := restartContents(t, base+"/api/v1/sessions/"+sessionID+"/messages")
 			require.Contains(t, contents, sessionID)
 			require.NotContains(t, contents, "old transcript")

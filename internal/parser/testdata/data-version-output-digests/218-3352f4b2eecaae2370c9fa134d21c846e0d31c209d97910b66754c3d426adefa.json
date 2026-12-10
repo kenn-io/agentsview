@@ -1,7 +1,7 @@
 {
   "version": 218,
   "bump": true,
-  "digest": "52d8429dc6f015eff1e087059360e4c690e35de99ccbce341c1dd248e41d107c",
+  "digest": "3352f4b2eecaae2370c9fa134d21c846e0d31c209d97910b66754c3d426adefa",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "a78a35821ddca790da949aadc0217d71c285fad5d3e90496e2f3613f61b1cc6d"
@@ -124,8 +124,8 @@
       "demo/desktop-v2.db#demo-thread": "a416eef2b93d58c06fa8fa0d3af98210a152f5c728f0a994582abf89ea362dd6"
     },
     "fx": {
-      "child-session/events.jsonl": "99edf276d27119a5700d2d3a1dd9743f3e7c8b195012088eb422e2b56e9f978c",
-      "parent-session/events.jsonl": "77eac5d5c5792c8ea05a27d6db12e891418ce6d16946983bd45edfac0bc003bd"
+      "child-session/events.jsonl": "af656e09c9c2acfad2bf1e1fb9b05d5b61097f28612d666a948de9348a949491",
+      "parent-session/events.jsonl": "0639eb030fc0840fd41ed4cdcd4104ed91b77c6844cd4e480976f73ddf23fb76"
     },
     "gemini": {
       "tmp/project/chats/session-2026-06-19T12-00-session.json": "dcc53f0ff3ab778241e723eb50a86ac7bbe97834db319e86fbbdee9f96fb1a67"

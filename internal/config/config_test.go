@@ -2903,6 +2903,19 @@ func TestValidateRemoteHosts(t *testing.T) {
 	}
 }
 
+func TestValidateAutomaticRemoteHosts(t *testing.T) {
+	t.Parallel()
+	require.NoError(t, Config{RemoteHosts: []RemoteHost{
+		{Host: "manual"},
+		{Host: "a", Transport: RemoteTransportSSH, Interval: time.Minute},
+	}}.ValidateAutomaticRemoteHosts())
+	err := Config{RemoteHosts: []RemoteHost{
+		{Host: "a"},
+		{Host: "a", Transport: RemoteTransportSSH, Interval: time.Minute},
+	}}.ValidateAutomaticRemoteHosts()
+	requireErrorContains(t, err, "duplicate host")
+}
+
 func TestLoadFile_SyncIncludeCwdPrefixes(t *testing.T) {
 	f := newConfigFixture(t)
 	f.WriteConfigText(t, `sync_include_cwd_prefixes = ["/home/me/work", "/home/me/oss"]

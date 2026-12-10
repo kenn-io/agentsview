@@ -131,7 +131,7 @@ func newSessionListCommand() *cobra.Command {
 			}
 			f.OrderBy = db.FormatSortSpec(keys)
 
-			svc, cleanup, err := resolveService(cmd)
+			svc, cleanup, err := resolveSavedReadService(cmd)
 			if err != nil {
 				return err
 			}

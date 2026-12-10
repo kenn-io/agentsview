@@ -91,9 +91,10 @@ default_server = "local"          # server used for query encoding and unnamed b
 endpoint = "http://localhost:11434/v1"  # OpenAI-compatible base URL; "/embeddings" is appended
 api_key_env = "OPENAI_API_KEY"    # name of an env var holding the key; omit for anonymous access
 # api_key_file = "~/.config/agentsview/embeddings-key" # or a private file holding it
-batch_size = 32                   # inputs per HTTP call (default 32; 8 for a built-in server)
+# batch_size = 32                 # inputs per HTTP call (default 32; 8 for a built-in server or a loopback Ollama)
 max_batch_tokens = 120000         # optional provider cap across all inputs in one call
-concurrency = 4                   # documents embedded in parallel during a build (default 4; 1 for a built-in server)
+# concurrency = 4                 # documents embedded in parallel during a build (default 4; 1 for a built-in server or a loopback Ollama)
+                                   # see "Built-in defaults" for a GPU Ollama and ollama_cpu_fallback
 timeout = "30s"                   # per-HTTP-call timeout (default "30s"; "5m" for a built-in server)
 max_retries = 3                   # attempts on 408/5xx/network errors; other 4xx fail fast (default 3)
                                    # document builds retry a 429 until it clears (or the daemon
@@ -317,6 +318,39 @@ server with `local = true`. It runs one of two programs:
 A built-in server defaults to `batch_size = 8`, `concurrency = 1`, and
 `timeout = "5m"`. A server with an `endpoint` defaults to 32, 4, and `"30s"`.
 
+A loopback Ollama endpoint (`localhost` or a loopback IP address such as
+`127.0.0.1` or `[::1]`, on port 11434) that sets none of `batch_size`,
+`concurrency`, or `ollama_cpu_fallback` also fills 8 inputs per call,
+one request at a time. On a CPU, that keeps a search question from waiting
+behind a queue of large requests. With automatic Recall embedding on, the
+Recall fill runs on its own and may send another 8-input request to the same
+Ollama while the message index fills, so a search question can also wait
+behind one Recall batch. On a GPU, it makes builds slower, because
+Ollama can embed bigger batches together. `ollama_cpu_fallback` exists only for
+Ollama on Apple Metal, so a server with `ollama_cpu_fallback = true` keeps the
+endpoint defaults of 32 and 4. If your Ollama uses a GPU without that option,
+write both values on its server to restore the endpoint defaults:
+
+```toml
+[vector.embeddings.servers.ollama]
+endpoint = "http://localhost:11434/v1"
+batch_size = 32
+concurrency = 4
+```
+
+Writing only one of them keeps the endpoint default for the other.
+
+An Ollama on another port or host keeps the endpoint defaults (32 and 4). If
+that Ollama runs on a CPU, set `batch_size = 8` and `concurrency = 1` on its
+server to get the same CPU-sized fill:
+
+```toml
+[vector.embeddings.servers.ollama-cpu]
+endpoint = "http://localhost:11435/v1"
+batch_size = 8
+concurrency = 1
+```
+
 The built-in defaults are sized for Kit's server on a CPU. A request of 8 full
 chunks takes about 20 seconds on a recent laptop, so a 5-minute timeout leaves
 headroom for slower machines. Sending one request at a time with 8 inputs per
@@ -327,8 +361,8 @@ Those defaults come with a few trade-offs:
 
 - **Ollama runs slower than it could.** Automatic discovery may pick up Ollama
   instead of Kit's server, and the built-in defaults leave its GPU underused.
-  To get the endpoint defaults, configure Ollama as a named server with
-  `endpoint = "http://localhost:11434/v1"`.
+  A named server at `http://localhost:11434/v1` gets the same 8 and 1 unless it
+  sets `batch_size` and `concurrency`, as shown above.
 - **A hung server takes a long time to fail.** The 5-minute timeout applies to
   each attempt, and retries and batch splits add more attempts. A search makes
   up to `max_retries` attempts (3 by default), so it can wait about 15

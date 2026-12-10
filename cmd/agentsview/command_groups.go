@@ -26,7 +26,7 @@ func commandMoves() []commandMove {
 		{"chrome", "source chrome", newChromeCommand, "agentsview source chrome setup"},
 		{"raw-sync", "source raw", newRawSyncCommand, "agentsview source raw status"},
 		{"projects", "project list", newProjectsCommand, "agentsview project list --json"},
-		{"health", "session health", newHealthCommand, "agentsview session health --limit 10 --json"},
+		{"health", "session health", newSessionHealthCommand, "agentsview session health --limit 10 --json"},
 		{"prune", "session prune", newPruneCommand, "agentsview session prune --project scratch --dry-run"},
 		{"stats", "report stats", newStatsCommand, "agentsview report stats --json"},
 		{"activity", "report activity", newActivityReportCommand, "agentsview report activity --preset week"},
