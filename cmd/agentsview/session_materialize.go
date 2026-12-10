@@ -16,10 +16,10 @@ func newSessionMaterializeCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "materialize <id>",
 		Short: "Install original session files for native resume",
-		Long: "Install a Claude or Pi session and its companions from configured local, mirror, or S3 sources for a local checkout, then print a resume command. " +
+		Long: "Install a Claude or Pi session and its companions, or a Codex thread and its history, from configured local, mirror, or S3 sources for a local checkout, then print a resume command. " +
 			"Requires a local archive with conversation content; the original files must total at most 512 MiB. " +
-			"End the running Claude session and wait for any S3 uploader to finish before materializing. " +
-			"Retained and attached captures and Codex are not yet supported.",
+			"End the running session and wait for any S3 uploader to finish before materializing. " +
+			"Retained and attached captures are not yet supported.",
 		Example: "  agentsview session materialize <id> --cwd <path>",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
