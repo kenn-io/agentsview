@@ -250,7 +250,6 @@ describe("AppHeader export actions", () => {
     vi.spyOn(settings, "load").mockImplementation(async () => {
       settings.host = "0.0.0.0";
       settings.port = 8080;
-      settings.loaded = true;
     });
     component = mount(AppHeader, { target: document.body });
     await tick();
@@ -267,12 +266,7 @@ describe("AppHeader export actions", () => {
 
   it("copies nothing when settings fail to load", async () => {
     vi.stubGlobal("location", new URL("https://agentsview.example.invalid/"));
-    onTestFinished(() => {
-      vi.unstubAllGlobals();
-      settings.host = "";
-      settings.port = 0;
-    });
-    settings.host = "";
+    onTestFinished(() => vi.unstubAllGlobals());
     settings.port = 0;
     const load = vi.spyOn(settings, "load").mockResolvedValue(undefined);
     component = mount(AppHeader, { target: document.body });
@@ -294,6 +288,7 @@ describe("AppHeader export actions", () => {
       settings.port = 0;
     });
     settings.port = 0;
+    mocks.getMarkdownExportUrl.mockImplementationOnce((id: string) => `/api/v1/sessions/${id}/md`);
     vi.spyOn(settings, "load").mockImplementation(async () => {
       sessions.activeSessionId = "sess-456";
       settings.host = "0.0.0.0";
