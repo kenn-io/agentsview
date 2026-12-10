@@ -2233,6 +2233,41 @@ func TestCopySessionMetadataFromPreservesRecoveredRemoteOverUnknown(t *testing.T
 		RemoteResolution:     export.ProjectResolutionResolved,
 		ObservedAt:           now,
 	}))
+	insertSession(t, oldDB, "wt-assigned", "parser-app", func(s *Session) {
+		s.Machine = "local"
+		s.Cwd = "/t3code/worktrees/parser-app/wt-old"
+		s.StartedAt = Ptr("2026-07-28T10:05:00Z")
+		s.EndedAt = Ptr("2026-07-28T10:06:00Z")
+	})
+	require.NoError(t, oldDB.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{
+		SessionID:            "wt-assigned",
+		Project:              "parser-app",
+		Machine:              "local",
+		RootPath:             "/t3code/worktrees/parser-app/wt-old",
+		RepositoryPath:       "/work/repo-a",
+		WorktreeRelationship: export.WorktreeLinked,
+		GitRemote:            "https://example.com/acme/repo-a.git",
+		GitRemoteName:        "origin",
+		RemoteResolution:     export.ProjectResolutionResolved,
+		ObservedAt:           now,
+	}))
+	// Give wt-assigned a manual project assignment and an independent historical
+	// aggregate-only observation for repo-b under that assigned project so rebuild
+	// cleanup removes the provisional parser-app aggregate without deleting
+	// the independent assigned_app historical observation.
+	_, err = oldDB.AssignSessionProject(ctx, "wt-assigned", "assigned_app")
+	require.NoError(t, err)
+	require.NoError(t, oldDB.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{
+		Project:              "assigned_app",
+		Machine:              "local",
+		RootPath:             "/t3code/worktrees/parser-app/wt-old",
+		RepositoryPath:       "/work/repo-b",
+		WorktreeRelationship: export.WorktreeLinked,
+		GitRemote:            "https://example.com/acme/repo-b.git",
+		GitRemoteName:        "origin",
+		RemoteResolution:     export.ProjectResolutionResolved,
+		ObservedAt:           now,
+	}))
 	insertSession(t, oldDB, "wt-symlink", "symlink-app", func(s *Session) {
 		s.Machine = "local"
 		s.Cwd = "/alias/.claude/worktrees/gone"
@@ -2306,6 +2341,25 @@ func TestCopySessionMetadataFromPreservesRecoveredRemoteOverUnknown(t *testing.T
 		ObservedAt:            now.Add(time.Minute),
 		RecoveredFromNeighbor: true,
 	}))
+	insertSession(t, newDB, "wt-assigned", "parser-app", func(s *Session) {
+		s.Machine = "local"
+		s.Cwd = "/t3code/worktrees/parser-app/wt-old"
+		s.StartedAt = Ptr("2026-07-28T10:05:00Z")
+		s.EndedAt = Ptr("2026-07-28T10:06:00Z")
+	})
+	seedMessage(t, newDB, "wt-assigned", 0, "user", "2026-07-28T10:05:00Z", "")
+	require.NoError(t, newDB.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{
+		SessionID:             "wt-assigned",
+		Project:               "parser-app",
+		Machine:               "local",
+		RootPath:              "/t3code/worktrees/parser-app/wt-old",
+		RepositoryPath:        "/work/repo-b",
+		WorktreeRelationship:  export.WorktreeLinked,
+		GitRemote:             "https://example.com/acme/repo-b.git",
+		RemoteResolution:      export.ProjectResolutionResolved,
+		ObservedAt:            now.Add(time.Minute),
+		RecoveredFromNeighbor: true,
+	}))
 	insertSession(t, newDB, "wt-symlink", "symlink-app", func(s *Session) {
 		s.Machine = "local"
 		s.Cwd = "/alias/.claude/worktrees/gone"
@@ -2330,11 +2384,16 @@ func TestCopySessionMetadataFromPreservesRecoveredRemoteOverUnknown(t *testing.T
 
 	require.NoError(t, newDB.CopySessionMetadataFrom(ctx, oldPath))
 
-	projectMap, err := newDB.BuildProjectIdentityMap(ctx, []string{"conflict-app", "symlink-app"})
+	projectMap, err := newDB.BuildProjectIdentityMap(ctx, []string{"conflict-app", "parser-app", "assigned_app", "symlink-app"})
 	require.NoError(t, err)
 	require.NotNil(t, projectMap["conflict-app"].Identity)
 	assert.Equal(t, export.ProjectKindGitRemote, projectMap["conflict-app"].Identity.Kind)
 	assert.Equal(t, "example.com/acme/repo-a", projectMap["conflict-app"].Identity.NormalizedRemote)
+	// Provisional parser-app aggregate was removed once wt-assigned moved back
+	// to assigned_app, while assigned_app retains both repo-a and the independent
+	// historical aggregate-only repo-b observation.
+	assert.Equal(t, export.ProjectResolutionUnknown, projectMap["parser-app"].Resolution)
+	assert.Equal(t, export.ProjectResolutionAmbiguous, projectMap["assigned_app"].Resolution)
 	require.NotNil(t, projectMap["symlink-app"].Identity)
 	assert.Equal(t, export.ProjectKindGitRemote, projectMap["symlink-app"].Identity.Kind)
 	assert.Equal(t, "example.com/acme/symlink-app", projectMap["symlink-app"].Identity.NormalizedRemote)

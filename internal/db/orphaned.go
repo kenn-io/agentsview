@@ -1915,17 +1915,6 @@ func (d *DB) CopySessionMetadataFrom(
 		if oldDBHasColumn(ctx, tx, "session_project_identity_snapshots", "recorded_git_remote") {
 			recordedRemote = "recorded_git_remote"
 		}
-		provisionalFilter := ""
-		if oldHasObservations {
-			provisionalFilter = `
-				AND NOT EXISTS (
-					SELECT 1 FROM old_db.project_identity_observations o
-					WHERE o.project IN (fresh.project, s.project)
-					  AND o.machine = fresh.machine
-					  AND o.root_path = fresh.root_path
-					  AND o.git_remote = fresh.git_remote
-				)`
-		}
 		provRows, err := tx.QueryContext(ctx, `
 			SELECT DISTINCT fresh.session_id, fresh.machine, fresh.root_path,
 				fresh.git_remote, fresh.project, s.project, old.project
@@ -1938,10 +1927,8 @@ func (d *DB) CopySessionMetadataFrom(
 				FROM old_db.session_project_identity_snapshots snapshot
 				LEFT JOIN _codex_page_metadata mapped ON mapped.source_id = snapshot.session_id
 			) old ON old.target_id = fresh.session_id
-			WHERE trim(fresh.git_remote_name) = ''
-			  AND trim(fresh.recorded_git_remote) = ''
-			  AND (fresh.git_remote != '' OR fresh.remote_resolution = 'ambiguous')
-			  AND (old.machine != fresh.machine OR old.root_path != fresh.root_path OR old.git_remote != fresh.git_remote)`+provisionalFilter)
+			WHERE (fresh.git_remote != '' OR fresh.remote_resolution = 'ambiguous')
+			  AND (old.machine != fresh.machine OR old.root_path != fresh.root_path OR old.git_remote != fresh.git_remote)`)
 		if err != nil {
 			return fmt.Errorf("listing provisional project identity aggregates: %w", err)
 		}
@@ -2024,16 +2011,11 @@ func (d *DB) CopySessionMetadataFrom(
 					OR (trim(excluded.repository_path) != '' AND excluded.repository_path = session_project_identity_snapshots.repository_path)
 					OR (
 						trim(excluded.root_path) != '' AND trim(session_project_identity_snapshots.root_path) != ''
-						AND substr(replace(rtrim(session_project_identity_snapshots.root_path, '/\'), '\', '/'), 1, length(replace(rtrim(excluded.root_path, '/\'), '\', '/')) + 1)
-							= replace(rtrim(excluded.root_path, '/\'), '\', '/') || '/'
+						AND `+sqlPathDescendant("session_project_identity_snapshots.root_path", "excluded.root_path")+`
 						AND EXISTS (
 							SELECT 1 FROM main.sessions s
 							WHERE s.id = session_project_identity_snapshots.session_id
-							  AND (
-								replace(rtrim(s.cwd, '/\'), '\', '/') = replace(rtrim(session_project_identity_snapshots.root_path, '/\'), '\', '/')
-								OR substr(replace(rtrim(s.cwd, '/\'), '\', '/'), 1, length(replace(rtrim(session_project_identity_snapshots.root_path, '/\'), '\', '/')) + 1)
-									= replace(rtrim(session_project_identity_snapshots.root_path, '/\'), '\', '/') || '/'
-							  )
+							  AND `+sqlPathWithin("s.cwd", "session_project_identity_snapshots.root_path")+`
 						)
 					)
 				)
@@ -2050,27 +2032,16 @@ func (d *DB) CopySessionMetadataFrom(
 				AND trim(excluded.root_path) != ''
 				AND trim(session_project_identity_snapshots.root_path) != ''
 				AND (
-					replace(rtrim(excluded.root_path, '/\'), '\', '/')
-						= replace(rtrim(session_project_identity_snapshots.root_path, '/\'), '\', '/')
-					OR substr(
-						replace(rtrim(excluded.root_path, '/\'), '\', '/'),
-						1,
-						length(replace(rtrim(session_project_identity_snapshots.root_path, '/\'), '\', '/')) + 1
-					) = replace(rtrim(session_project_identity_snapshots.root_path, '/\'), '\', '/') || '/'
+					(
+						length(`+sqlNormPath("session_project_identity_snapshots.root_path")+`) > 0
+						AND `+sqlPathWithin("excluded.root_path", "session_project_identity_snapshots.root_path")+`
+					)
 					OR (
-						length(replace(rtrim(excluded.root_path, '/\'), '\', '/')) > 0
+						length(`+sqlNormPath("excluded.root_path")+`) > 0
 						AND EXISTS (
 							SELECT 1 FROM main.sessions s
 							WHERE s.id = session_project_identity_snapshots.session_id
-							  AND (
-								replace(rtrim(s.cwd, '/\'), '\', '/')
-									= replace(rtrim(excluded.root_path, '/\'), '\', '/')
-								OR substr(
-									replace(rtrim(s.cwd, '/\'), '\', '/'),
-									1,
-									length(replace(rtrim(excluded.root_path, '/\'), '\', '/')) + 1
-								) = replace(rtrim(excluded.root_path, '/\'), '\', '/') || '/'
-							  )
+							  AND `+sqlPathWithin("s.cwd", "excluded.root_path")+`
 						)
 					)
 				)
@@ -2296,9 +2267,42 @@ func (d *DB) CopySessionMetadataFrom(
 			).Scan(&currentProject); err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return fmt.Errorf("reading session project for provisional aggregate reconciliation: %w", err)
 			}
+			candidates := []string{item.freshProject, item.freshSessionProject, item.oldProject, currentProject}
+			seenProjects := make(map[string]struct{}, len(candidates))
+			var projectsToReconcile []string
+			for _, project := range candidates {
+				project = strings.TrimSpace(project)
+				if project == "" {
+					continue
+				}
+				if _, ok := seenProjects[project]; ok {
+					continue
+				}
+				seenProjects[project] = struct{}{}
+				if oldHasObservations {
+					var exists int
+					err := tx.QueryRowContext(ctx, `
+						SELECT 1 FROM old_db.project_identity_observations
+						WHERE project = ? AND machine = ?
+						  AND root_path = ? AND git_remote = ?
+						LIMIT 1`,
+						project, item.machine, item.rootPath, item.gitRemote,
+					).Scan(&exists)
+					if err == nil {
+						continue
+					}
+					if !errors.Is(err, sql.ErrNoRows) {
+						return fmt.Errorf("checking old project identity aggregate before reconciliation: %w", err)
+					}
+				}
+				projectsToReconcile = append(projectsToReconcile, project)
+			}
+			if len(projectsToReconcile) == 0 {
+				continue
+			}
 			if err := reconcileProjectIdentityAggregateKeyExec(
 				ctx, tx, item.machine, item.rootPath, item.gitRemote,
-				[]string{item.freshProject, item.freshSessionProject, item.oldProject, currentProject},
+				projectsToReconcile,
 			); err != nil {
 				return fmt.Errorf("reconciling overwritten provisional project identity aggregate: %w", err)
 			}
@@ -3784,4 +3788,20 @@ func copyLegacyVSCodePinsTx(ctx context.Context, tx *sql.Tx) error {
 		}
 	}
 	return nil
+}
+
+func sqlNormPath(expr string) string {
+	return `replace(rtrim(` + expr + `, '/\'), '\', '/')`
+}
+
+func sqlPathWithin(child, parent string) string {
+	c := sqlNormPath(child)
+	p := sqlNormPath(parent)
+	return `substr(` + c + ` || '/', 1, length(` + p + `) + 1) = ` + p + ` || '/'`
+}
+
+func sqlPathDescendant(child, parent string) string {
+	c := sqlNormPath(child)
+	p := sqlNormPath(parent)
+	return `substr(` + c + `, 1, length(` + p + `) + 1) = ` + p + ` || '/'`
 }

@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -400,37 +399,31 @@ func discoverLocalGitIdentityWithBoundary(
 			// unrelated enclosing repository or assume a neighbor worktree.
 			return localGitIdentity{}
 		}
-		if bound := selectWorktreeDiscoveryBoundary(cleaned, customBoundary, worktree.MatchKnownLayout(cleaned)); bound.path != "" {
-			surviving, fullResolved, dangling := survivingAncestorWithinBoundary(cleaned, bound.path, mayProbe)
-			if dangling {
-				return localGitIdentity{}
-			}
-			if surviving != "" {
-				if fullResolved != "" && fullResolved != cleaned {
-					if targetBound := selectWorktreeDiscoveryBoundary(fullResolved, customBoundary, worktree.MatchKnownLayout(fullResolved)); targetBound.path != "" && !worktree.PathWithinRoot(surviving, targetBound.path) {
-						return discoverDeletedWorktreeGitIdentity(targetBound.match, mayProbe)
-					}
-				}
-				// A surviving ancestor inside bound.path means the checkout root
-				// itself still exists on disk; apply live tool/mapping boundaries
-				// so missing files beneath an existing generic hosting path still
-				// resolve to their enclosing repository.
-				liveBound := selectWorktreeDiscoveryBoundary(cleaned, customBoundary, worktree.MatchToolLayout(cleaned)).path
-				return discoverGitIdentityWithinBoundary(surviving, liveBound, customBoundary, mayProbe)
-			}
-			return discoverDeletedWorktreeGitIdentity(bound.match, mayProbe)
-		}
 		surviving, fullResolved, ok := resolveMissingPathPrefix(cleaned, mayProbe)
 		if !ok {
 			return localGitIdentity{}
 		}
-		if fullResolved != "" && fullResolved != cleaned {
-			if bound := selectWorktreeDiscoveryBoundary(fullResolved, customBoundary, worktree.MatchKnownLayout(fullResolved)); bound.path != "" {
-				if worktree.PathWithinRoot(surviving, bound.path) {
-					liveBound := selectWorktreeDiscoveryBoundary(fullResolved, customBoundary, worktree.MatchToolLayout(fullResolved)).path
-					return discoverGitIdentityWithinBoundary(surviving, liveBound, customBoundary, mayProbe)
+		if bound := selectWorktreeDiscoveryBoundary(fullResolved, customBoundary, worktree.MatchKnownLayout(fullResolved)); bound.path != "" {
+			if worktree.PathWithinRoot(surviving, bound.path) {
+				// A surviving ancestor inside bound.path means the checkout root
+				// itself still exists on disk; apply live tool/mapping boundaries
+				// so missing files beneath an existing generic hosting path still
+				// resolve to their enclosing repository.
+				liveBound := selectWorktreeDiscoveryBoundary(fullResolved, customBoundary, worktree.MatchToolLayout(fullResolved)).path
+				if liveBound == "" && customBoundary != nil {
+					liveBound = customBoundary(cleaned)
 				}
-				return discoverDeletedWorktreeGitIdentity(bound.match, mayProbe)
+				return discoverGitIdentityWithinBoundary(surviving, liveBound, customBoundary, mayProbe)
+			}
+			return discoverDeletedWorktreeGitIdentity(bound.match, mayProbe)
+		}
+		if customBoundary != nil {
+			if cleanedCustom := customBoundary(cleaned); cleanedCustom != "" {
+				resolvedCustom := resolveBoundaryPath(cleanedCustom, mayProbe)
+				if !worktree.PathWithinRoot(surviving, resolvedCustom) {
+					return localGitIdentity{}
+				}
+				return discoverGitIdentityWithinBoundary(surviving, cleanedCustom, customBoundary, mayProbe)
 			}
 		}
 		return discoverGitIdentityWithinBoundary(surviving, "", customBoundary, mayProbe)
@@ -525,35 +518,6 @@ func discoverGitIdentityFromRoot(
 	return result
 }
 
-func survivingAncestorWithinBoundary(
-	cleaned, boundary string, mayProbe func(string) bool,
-) (surviving, fullResolved string, dangling bool) {
-	cur := filepath.Dir(cleaned)
-	missingParts := []string{filepath.Base(cleaned)}
-	for worktree.PathWithinRoot(cur, boundary) {
-		if mayProbe(cur) {
-			if _, err := os.Lstat(cur); err == nil {
-				resolved, evalErr := filepath.EvalSymlinks(cur)
-				if evalErr != nil {
-					return "", "", true
-				}
-				full := resolved
-				for _, missingPart := range slices.Backward(missingParts) {
-					full = filepath.Join(full, missingPart)
-				}
-				return resolved, full, false
-			}
-		}
-		parent := filepath.Dir(cur)
-		if parent == cur {
-			break
-		}
-		missingParts = append(missingParts, filepath.Base(cur))
-		cur = parent
-	}
-	return "", "", false
-}
-
 // resolveMissingPathPrefix walks upward from a missing path to the nearest
 // existing entry, preserving the missing relative suffix. If an entry exists
 // only as a dangling symlink (Lstat succeeds while EvalSymlinks fails), it
@@ -563,7 +527,6 @@ func resolveMissingPathPrefix(
 	cleaned string, mayProbe func(string) bool,
 ) (surviving, fullResolved string, ok bool) {
 	cur := filepath.Dir(cleaned)
-	missingParts := []string{filepath.Base(cleaned)}
 	for cur != "" && cur != "." {
 		if export.IsAutomountNamespacePath(runtime.GOOS, cur) || !mayProbe(cur) {
 			return "", "", false
@@ -573,11 +536,7 @@ func resolveMissingPathPrefix(
 			if evalErr != nil {
 				return "", "", false
 			}
-			full := resolved
-			for _, missingPart := range slices.Backward(missingParts) {
-				full = filepath.Join(full, missingPart)
-			}
-			return resolved, full, true
+			return resolved, filepath.Join(resolved, strings.TrimPrefix(cleaned, cur)), true
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return "", "", false
 		}
@@ -585,7 +544,6 @@ func resolveMissingPathPrefix(
 		if parent == cur {
 			break
 		}
-		missingParts = append(missingParts, filepath.Base(cur))
 		cur = parent
 	}
 	return "", "", false

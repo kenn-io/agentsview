@@ -390,6 +390,52 @@ func TestDiscoverDeletedWorktreeIdentity(t *testing.T) {
 		assert.Empty(t, id.rootPath)
 	})
 
+	t.Run("deleted worktree beneath symlinked worktrees container uses resolved target layout", func(t *testing.T) {
+		base := t.TempDir()
+		repoA := filepath.Join(base, "repo-a")
+		require.NoError(t, os.MkdirAll(filepath.Join(repoA, ".git"), 0o755))
+		require.NoError(t, os.WriteFile(
+			filepath.Join(repoA, ".git", "config"),
+			[]byte("[remote \"origin\"]\n\turl = https://example.com/acme/repo-a.git\n"),
+			0o644,
+		))
+		repoB := filepath.Join(base, "repo-b")
+		require.NoError(t, os.MkdirAll(filepath.Join(repoB, ".git", "worktrees", "live-1"), 0o755))
+		require.NoError(t, os.WriteFile(
+			filepath.Join(repoB, ".git", "config"),
+			[]byte("[remote \"origin\"]\n\turl = https://example.com/acme/repo-b.git\n"),
+			0o644,
+		))
+		require.NoError(t, os.WriteFile(
+			filepath.Join(repoB, ".git", "worktrees", "live-1", "commondir"),
+			[]byte("../..\n"),
+			0o644,
+		))
+		targetContainer := filepath.Join(base, "storage", ".t3code", "worktrees", "repo-b")
+		liveWT := filepath.Join(targetContainer, "live-1")
+		require.NoError(t, os.MkdirAll(liveWT, 0o755))
+		require.NoError(t, os.WriteFile(
+			filepath.Join(liveWT, ".git"),
+			[]byte("gitdir: "+filepath.Join(repoB, ".git", "worktrees", "live-1")+"\n"),
+			0o644,
+		))
+		require.NoError(t, os.MkdirAll(filepath.Join(repoA, ".claude"), 0o755))
+		if err := os.Symlink(targetContainer, filepath.Join(repoA, ".claude", "worktrees")); err != nil {
+			t.Skipf("symlink not supported: %v", err)
+		}
+
+		resolvedRepoB, err := filepath.EvalSymlinks(repoB)
+		require.NoError(t, err)
+		resolvedContainer, err := filepath.EvalSymlinks(targetContainer)
+		require.NoError(t, err)
+
+		gone := filepath.Join(repoA, ".claude", "worktrees", "gone-1", "src")
+		id := discoverLocalGitIdentity(gone, allowAll)
+		assert.Equal(t, filepath.Join(resolvedContainer, "gone-1"), id.rootPath)
+		assert.Equal(t, resolvedRepoB, id.repositoryPath)
+		assert.Equal(t, "https://example.com/acme/repo-b.git", id.remotes["origin"])
+	})
+
 	t.Run("dangling symlink inside enclosing repo stops without climbing", func(t *testing.T) {
 		base := t.TempDir()
 		outer := filepath.Join(base, "outer")

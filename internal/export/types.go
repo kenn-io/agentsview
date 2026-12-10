@@ -161,7 +161,7 @@ type ProjectReference struct {
 	Worktree                   WorktreeReference `json:"worktree"`
 	Checkout                   CheckoutReference `json:"checkout"`
 	LocalAncestorRootKeys      []string          `json:"local_ancestor_root_keys,omitempty"`
-	LocalRecoveredFromNeighbor bool              `json:"local_recovered_from_neighbor,omitempty"`
+	LocalRecoveredFromNeighbor bool              `json:"local_recovered_from_neighbor,omitzero"`
 	ReadOnly                   bool              `json:"read_only,omitzero"`
 }
 

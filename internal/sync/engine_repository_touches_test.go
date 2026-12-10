@@ -1131,24 +1131,13 @@ func TestRepositoryTouchesRespectDeletedWorktreeBoundaryAndRecovery(t *testing.T
 	sess := db.Session{ID: "touch-wt", Project: "app", Machine: "local", Agent: "claude"}
 
 	// Deleted worktree with a surviving sibling recovers app rather than dotfiles
-	// and marks the touch as neighbor-recovered so saved touches win on conflict.
+	// and marks the touch as neighbor-recovered.
 	goneFile := filepath.Join(container, "gone-1", "src", "main.go")
 	ref, ok := obs.reference(sess, goneFile)
 	require.True(t, ok)
 	require.NotNil(t, ref.Identity)
 	assert.Equal(t, "example.com/acme/app", ref.Identity.NormalizedRemote)
 	assert.True(t, ref.LocalRecoveredFromNeighbor)
-
-	saved := ref
-	savedIdentity := *ref.Identity
-	savedIdentity.NormalizedRemote = "example.com/acme/original"
-	savedIdentity.Key = "p1:sha256:original"
-	savedIdentity.RepositoryKey = "repo1:sha256:original"
-	saved.Identity = &savedIdentity
-	saved.LocalRecoveredFromNeighbor = false
-	merged := db.MergeRepositoryTouchEvidence([]export.ProjectReference{saved}, []export.ProjectReference{ref})
-	require.Len(t, merged, 1)
-	assert.Equal(t, "example.com/acme/original", merged[0].Identity.NormalizedRemote)
 
 	// Deleted bare roborev CI barrier stays unattributed rather than climbing into dotfiles.
 	bareCIFile := filepath.Join(dotfiles, ".roborev", "ci-worktrees", "roborev-ci-99-123456", "src", "main.go")

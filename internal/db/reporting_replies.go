@@ -376,7 +376,7 @@ func reconcileTouchSessionReferences(
 					reconciled.ReadOnly = touchRef.ReadOnly
 					updatedTouches[j].reference = reconciled
 				}
-				if isResolvedRemote {
+				if isResolvedRemote && !touchRef.LocalRecoveredFromNeighbor {
 					if !touches[j].readOnly {
 						hasAttributingTouch[rootKey] = true
 					}

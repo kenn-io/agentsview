@@ -323,7 +323,6 @@ func saveObservedRepositoryTouches(tx transactionQueries, sessionID string, msgs
 func MergeRepositoryTouchEvidence(saved, observed []export.ProjectReference) []export.ProjectReference {
 	matched := make([]int, len(observed))
 	replaced := make([]bool, len(saved))
-	kept := make([]bool, len(observed))
 	for i, old := range saved {
 		if old.Identity == nil || old.Identity.RootKey == "" {
 			continue
@@ -336,9 +335,6 @@ func MergeRepositoryTouchEvidence(saved, observed []export.ProjectReference) []e
 				same := fresh.Identity.RootKey == old.Identity.RootKey
 				if exact && same || !exact && slices.Contains(fresh.LocalAncestorRootKeys, old.Identity.RootKey) {
 					matched[j], replaced[i] = i+1, true
-					if fresh.LocalRecoveredFromNeighbor {
-						kept[j] = true
-					}
 					break
 				}
 			}
@@ -347,10 +343,10 @@ func MergeRepositoryTouchEvidence(saved, observed []export.ProjectReference) []e
 			}
 		}
 	}
-	return mergeOrderedRepositoryTouches(saved, observed, matched, replaced, kept)
+	return mergeOrderedRepositoryTouches(saved, observed, matched, replaced)
 }
 
-func mergeOrderedRepositoryTouches(saved, observed []export.ProjectReference, matched []int, replaced, kept []bool) []export.ProjectReference {
+func mergeOrderedRepositoryTouches(saved, observed []export.ProjectReference, matched []int, replaced []bool) []export.ProjectReference {
 	var result []export.ProjectReference
 	next := 0
 	if !slices.ContainsFunc(matched, func(index int) bool { return index != 0 }) {
@@ -371,7 +367,7 @@ func mergeOrderedRepositoryTouches(saved, observed []export.ProjectReference, ma
 				}
 				next++
 			}
-			if kept[i] && matched[i] > 0 && matched[i] <= len(saved) {
+			if fresh.LocalRecoveredFromNeighbor && matched[i] > 0 && matched[i] <= len(saved) {
 				result = append(result, saved[matched[i]-1])
 			} else {
 				result = append(result, fresh)
