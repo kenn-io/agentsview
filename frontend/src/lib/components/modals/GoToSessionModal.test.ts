@@ -163,6 +163,26 @@ describe("GoToSessionModal", () => {
     expect(ui.activeModal).toBeNull();
   });
 
+  it.each([
+    ["a resumed delegated thread", "thread:delegated-task:command%3Amcp%3Aabc", "claude:9f3b1c2d"],
+    ["a Claude subagent thread", "7c1e2f3a-0000-4000-8000-00000000c1d0", "agent-ab0d788a9cd0dc3f1"],
+  ])("opens the session mapped from %s", async (_name, thread, mapped) => {
+    await open();
+    harness.resolveSessionIds
+      .mockResolvedValueOnce({ ids: [] })
+      .mockResolvedValueOnce({ ids: [mapped] });
+    await setInput(thread);
+
+    await pressKey("Enter");
+
+    expect(harness.resolveSessionIds).toHaveBeenLastCalledWith(
+      { partial: thread, raw_suffix: true, limit: 2 },
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+    expect(harness.sessions.navigateToSession).toHaveBeenCalledExactlyOnceWith(mapped);
+    expect(ui.activeModal).toBeNull();
+  });
+
   it("shows not found for an unknown T3 thread", async () => {
     await open();
     await setInput("thread:delegated-task:command%3Amcp%3Aunknown");

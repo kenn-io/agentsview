@@ -16,70 +16,95 @@ import (
 const (
 	thread    = "04d9fffc-1111-4222-8333-444455556666"
 	native    = "ed025b1d-aaaa-4bbb-8ccc-ddddeeeeffff"
-	delegated = "thread:delegated-task:command:mcp:abc"
+	delegated = "thread:delegated-task:command%3Amcp%3Aabc"
+	subThread = "7c1e2f3a-0000-4000-8000-00000000c1d0"
 )
 
 func TestThreadID(t *testing.T) {
 	link := "https://app.t3.codes/threads/56b46e7a-0000-0000-0000-000000000000/" + thread
-	assert.True(t, t3code.IsLink(link))
 	assert.Equal(t, thread, t3code.ThreadID(link))
 	assert.Equal(t, thread, t3code.ThreadID("  "+thread+" "))
-	assert.False(t, t3code.IsLink(thread))
-	assert.False(t, t3code.IsLink("https://example.com/other/a/b"))
+	assert.Equal(t, "https://example.com/other/a/b", t3code.ThreadID("https://example.com/other/a/b"))
 	escaped := "https://t3.example/threads/inst/thread%3Adelegated-task%3Acommand%253Amcp%253Aabc"
-	assert.Equal(t, "thread:delegated-task:command%3Amcp%3Aabc", t3code.ThreadID(escaped))
+	assert.Equal(t, delegated, t3code.ThreadID(escaped))
 }
 
-func TestLatestSession(t *testing.T) {
-	home := t.TempDir()
-	path := t3test.Write(t, home,
+func TestNativeSession(t *testing.T) {
+	path := t3test.Write(t, t.TempDir(),
 		t3test.Row{ThreadID: thread, Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: native},
 		t3test.Row{ThreadID: delegated, Ordinal: 1, UpdatedAt: "2026-01-03", NativeID: "first"},
 		t3test.Row{ThreadID: delegated, Ordinal: 3, UpdatedAt: "2026-01-02", NativeID: "third"},
 		t3test.Row{ThreadID: delegated, Ordinal: 2, UpdatedAt: "2026-01-04", NativeID: "second"},
+		t3test.Row{ThreadID: "null-ordinal", NullOrdinal: true, UpdatedAt: "2026-01-05", NativeID: "unordered"},
+		t3test.Row{ThreadID: "null-ordinal", Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: "ordered"},
+		t3test.Row{ThreadID: "only-null", NullOrdinal: true, UpdatedAt: "2026-01-01", NativeID: "lone"},
 		t3test.Row{ThreadID: "pending", Ordinal: 1, UpdatedAt: "2026-01-01", NoNativeID: true},
 		t3test.Row{ThreadID: "resumed", Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: "older"},
 		t3test.Row{ThreadID: "resumed", Ordinal: 2, UpdatedAt: "2026-01-02", NoNativeID: true},
 	)
-	link := "https://app.t3.codes/threads/inst/" + thread
+	t3test.AddSubagents(t, path,
+		t3test.Subagent{ChildThreadID: subThread, Provider: "claudeAgent", Origin: "provider_native", TaskID: "ab0d788a9cd0dc3f1"},
+		t3test.Subagent{ChildThreadID: "app-owned", Provider: "claudeAgent", Origin: "app_owned", TaskID: "x1"},
+		t3test.Subagent{ChildThreadID: "codex-sub", Provider: "codex", Origin: "provider_native", TaskID: "x2"},
+	)
+	escapedLink := "https://app.t3.codes/threads/inst/thread%3Adelegated-task%3Acommand%253Amcp%253Aabc"
 
-	for _, in := range []string{thread, link} {
-		got, ok, err := t3code.LatestSession(t.Context(), path, in)
-		require.NoError(t, err)
-		assert.True(t, ok)
-		assert.Equal(t, native, got)
-	}
-	got, ok, err := t3code.LatestSession(t.Context(), path, delegated)
-	require.NoError(t, err)
-	assert.True(t, ok)
-	assert.Equal(t, "third", got)
-
-	for _, in := range []string{"unknown", "pending", "resumed"} {
-		_, ok, err = t3code.LatestSession(t.Context(), path, in)
-		require.NoError(t, err)
-		assert.False(t, ok)
+	for _, tc := range []struct{ input, want string }{
+		{thread, native},
+		{"https://app.t3.codes/threads/inst/" + thread, native},
+		{delegated, "third"},
+		{escapedLink, "third"},
+		{"null-ordinal", "ordered"},
+		{"only-null", "lone"},
+		{"resumed", "older"},
+		{subThread, "agent-ab0d788a9cd0dc3f1"},
+		{"pending", ""},
+		{"app-owned", ""},
+		{"codex-sub", ""},
+		{"unknown", ""},
+	} {
+		got, err := t3code.NativeSession(t.Context(), path, tc.input)
+		require.NoError(t, err, tc.input)
+		assert.Equal(t, tc.want, got, tc.input)
 	}
 }
 
-func TestLatestSessionMissingState(t *testing.T) {
-	_, ok, err := t3code.LatestSession(t.Context(), filepath.Join(t.TempDir(), "none.sqlite"), thread)
+func TestNativeSessionMissingState(t *testing.T) {
+	got, err := t3code.NativeSession(t.Context(), filepath.Join(t.TempDir(), "none.sqlite"), thread)
 	require.NoError(t, err)
-	assert.False(t, ok)
+	assert.Empty(t, got)
 
-	// A database without the provider-threads table.
-	empty := t3test.Write(t, t.TempDir())
-	require.NoError(t, dropTable(empty))
-	_, ok, err = t3code.LatestSession(t.Context(), empty, thread)
+	// An older T3 without the subagents table still resolves provider threads.
+	path := t3test.Write(t, t.TempDir(),
+		t3test.Row{ThreadID: thread, Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: native})
+	require.NoError(t, exec(t, path, `DROP TABLE orchestration_v2_projection_subagents`))
+	got, err = t3code.NativeSession(t.Context(), path, thread)
 	require.NoError(t, err)
-	assert.False(t, ok)
+	assert.Equal(t, native, got)
+	got, err = t3code.NativeSession(t.Context(), path, "unknown")
+	require.NoError(t, err)
+	assert.Empty(t, got)
+
+	require.NoError(t, exec(t, path, `DROP TABLE orchestration_v2_projection_provider_threads`))
+	got, err = t3code.NativeSession(t.Context(), path, thread)
+	require.NoError(t, err)
+	assert.Empty(t, got)
 }
 
-func dropTable(path string) error {
+func TestNativeSessionMalformedJSON(t *testing.T) {
+	path := t3test.Write(t, t.TempDir(),
+		t3test.Row{ThreadID: thread, Ordinal: 1, UpdatedAt: "2026-01-01", Payload: `{not json`})
+	_, err := t3code.NativeSession(t.Context(), path, thread)
+	require.Error(t, err)
+}
+
+func exec(t *testing.T, path, stmt string) error {
+	t.Helper()
 	db, err := sql.Open("sqlite3", path)
 	if err != nil {
 		return err
 	}
 	defer db.Close()
-	_, err = db.Exec(`DROP TABLE orchestration_v2_projection_provider_threads`)
+	_, err = db.ExecContext(t.Context(), stmt)
 	return err
 }

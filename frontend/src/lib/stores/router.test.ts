@@ -152,6 +152,15 @@ describe("parsePath", () => {
     expect(window.location.pathname).toBe(path);
   });
 
+  it.each([
+    "04d9fffc-1111-4222-8333-444455556666",
+    "https://app.t3.codes/threads/56b46e7a-0000-0000-0000-000000000000/04d9fffc-1111-4222-8333-444455556666",
+    "https://app.t3.codes/threads/inst/thread%3Adelegated-task%3Acommand%253Amcp%253Aabc",
+  ])("reads a T3 thread ID or one-segment encoded link as %s", (id) => {
+    setURL(`/sessions/${encodeURIComponent(id)}`);
+    expect(parsePath().sessionId).toBe(id);
+  });
+
   it("falls back to raw segment on malformed percent encoding", () => {
     setURL("/sessions/foo%");
     const result = parsePath();

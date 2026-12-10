@@ -25426,7 +25426,7 @@ type GetAPIV1SessionIdsResolveQuery struct {
 	// Limit Maximum number of matching IDs
 	Limit *int64 `json:"limit,omitempty" validate:"omitempty,gte=0,lte=1000"`
 
-	// RawSuffix Use literal exact, colon-suffix, or host-tilde-suffix matching
+	// RawSuffix Use literal exact, colon-suffix, or host-tilde-suffix matching; a T3 Code thread link or ID also resolves on a local archive
 	RawSuffix *bool `json:"raw_suffix,omitempty"`
 }
 

@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"math"
 	"path/filepath"
 	"slices"
@@ -223,7 +222,25 @@ func (b *directBackend) FindSessionIDsByPartial(
 func (b *directBackend) FindSessionIDsByRawSuffix(
 	ctx context.Context, raw string, limit int,
 ) ([]string, error) {
-	// An exact trashed ID must not resolve to another session's suffix.
+	ids, err := b.rawSuffixIDs(ctx, raw, limit)
+	if err != nil || len(ids) > 0 || b.t3State == "" {
+		return ids, err
+	}
+	native, err := t3code.NativeSession(ctx, b.t3State, raw)
+	if err != nil {
+		return nil, fmt.Errorf("t3 thread lookup: %w", err)
+	}
+	if native == "" {
+		return ids, nil
+	}
+	return b.rawSuffixIDs(ctx, native, limit)
+}
+
+// rawSuffixIDs finds sessions whose ID ends in raw. An exact trashed ID must
+// not resolve to another session's suffix.
+func (b *directBackend) rawSuffixIDs(
+	ctx context.Context, raw string, limit int,
+) ([]string, error) {
 	session, err := b.db.GetSessionFull(ctx, raw)
 	if err != nil {
 		identity, ok := errors.AsType[*db.SessionIdentityError](err)
@@ -234,40 +251,7 @@ func (b *directBackend) FindSessionIDsByRawSuffix(
 	if session != nil && session.ID == raw && session.DeletedAt != nil {
 		return nil, db.ErrSessionTrashed
 	}
-	link := b.t3State != "" && t3code.IsLink(raw)
-	if link {
-		if ids, ok := b.findT3Session(ctx, raw, limit); ok {
-			return ids, nil
-		}
-	}
-	ids, err := b.db.FindSessionIDsByRawSuffix(ctx, raw, limit)
-	if err != nil || len(ids) > 0 || b.t3State == "" || link {
-		return ids, err
-	}
-	if t3ids, ok := b.findT3Session(ctx, raw, limit); ok {
-		return t3ids, nil
-	}
-	return ids, nil
-}
-
-// findT3Session maps a T3 Code thread link or ID to the agent's session ID and
-// runs the normal raw-ID lookup on it. T3 read errors count as not found.
-func (b *directBackend) findT3Session(
-	ctx context.Context, raw string, limit int,
-) ([]string, bool) {
-	native, ok, err := t3code.LatestSession(ctx, b.t3State, raw)
-	if err != nil {
-		log.Printf("t3code thread lookup: %v", err)
-		return nil, false
-	}
-	if !ok {
-		return nil, false
-	}
-	ids, err := b.db.FindSessionIDsByRawSuffix(ctx, native, limit)
-	if err != nil || len(ids) == 0 {
-		return nil, false
-	}
-	return ids, true
+	return b.db.FindSessionIDsByRawSuffix(ctx, raw, limit)
 }
 
 // buildSessionDetail wraps a db.Session with its computed health

@@ -14,7 +14,7 @@ export type GetApiV1SessionIdsResolveParams = {
    */
   limit?: number;
   /**
-   * Use literal exact, colon-suffix, or host-tilde-suffix matching
+   * Use literal exact, colon-suffix, or host-tilde-suffix matching; a T3 Code thread link or ID also resolves on a local archive
    */
   raw_suffix?: boolean;
 };

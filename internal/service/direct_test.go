@@ -70,19 +70,25 @@ func TestFindSessionIDsByRawSuffixT3Thread(t *testing.T) {
 		native    = "ed025b1d-aaaa-4bbb-8ccc-ddddeeeeffff"
 		delegated = "thread:delegated-task:command%3Amcp%3Aabc"
 		resumed   = "9f3b1c2d-0000-4000-8000-000000000001"
+		subThread = "7c1e2f3a-0000-4000-8000-00000000c1d0"
 	)
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("T3CODE_HOME", home)
-	t3test.Write(t, home,
+	path := t3test.Write(t, home,
 		t3test.Row{ThreadID: thread, Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: native},
 		t3test.Row{ThreadID: delegated, Ordinal: 1, UpdatedAt: "2026-01-02", NativeID: "older"},
 		t3test.Row{ThreadID: delegated, Ordinal: 2, UpdatedAt: "2026-01-03", NativeID: resumed},
+		t3test.Row{ThreadID: "unarchived", Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: "never-synced"},
 	)
+	t3test.AddSubagents(t, path, t3test.Subagent{
+		ChildThreadID: subThread, Provider: "claudeAgent", Origin: "provider_native", TaskID: "ab0d788a9cd0dc3f1",
+	})
 	d := dbtest.OpenTestDB(t)
 	dbtest.SeedSession(t, d, "antigravity-cli:"+native, "p1")
 	dbtest.SeedSession(t, d, resumed, "p1")
+	dbtest.SeedSession(t, d, "agent-ab0d788a9cd0dc3f1", "p1")
 	dbtest.SeedSession(t, d, "claude:other", "p1")
 	svc := service.NewDirectBackend(d, nil, service.WithConfiguredT3Code())
 	link := "https://app.t3.codes/threads/56b46e7a-0000-0000-0000-000000000000/"
@@ -92,6 +98,7 @@ func TestFindSessionIDsByRawSuffixT3Thread(t *testing.T) {
 		{"bare thread", thread, "antigravity-cli:" + native},
 		{"delegated thread", delegated, resumed},
 		{"delegated link", link + "thread%3Adelegated-task%3Acommand%253Amcp%253Aabc", resumed},
+		{"claude subagent thread", subThread, "agent-ab0d788a9cd0dc3f1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ids, err := svc.FindSessionIDsByRawSuffix(t.Context(), tc.input, 2)
@@ -100,13 +107,52 @@ func TestFindSessionIDsByRawSuffixT3Thread(t *testing.T) {
 		})
 	}
 
-	ids, err := svc.FindSessionIDsByRawSuffix(t.Context(), "unknown-thread", 2)
-	require.NoError(t, err)
-	assert.Empty(t, ids)
+	for _, unknown := range []string{"unknown-thread", "unarchived"} {
+		ids, err := svc.FindSessionIDsByRawSuffix(t.Context(), unknown, 2)
+		require.NoError(t, err)
+		assert.Empty(t, ids)
+	}
 
 	plain := service.NewDirectBackend(d, nil)
-	ids, err = plain.FindSessionIDsByRawSuffix(t.Context(), thread, 2)
+	ids, err := plain.FindSessionIDsByRawSuffix(t.Context(), thread, 2)
 	require.NoError(t, err)
+	assert.Empty(t, ids)
+}
+
+func TestFindSessionIDsByRawSuffixT3TrashedMapped(t *testing.T) {
+	const (
+		thread = "04d9fffc-1111-4222-8333-444455556666"
+		native = "ed025b1d-aaaa-4bbb-8ccc-ddddeeeeffff"
+	)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("T3CODE_HOME", home)
+	t3test.Write(t, home,
+		t3test.Row{ThreadID: thread, Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: native})
+	d := dbtest.OpenTestDB(t)
+	dbtest.SeedSession(t, d, native, "p1")
+	dbtest.SeedSession(t, d, "codex:"+native, "p1")
+	require.NoError(t, d.SoftDeleteSession(t.Context(), native))
+	svc := service.NewDirectBackend(d, nil, service.WithConfiguredT3Code())
+
+	ids, err := svc.FindSessionIDsByRawSuffix(t.Context(), thread, 2)
+	require.ErrorIs(t, err, db.ErrSessionTrashed)
+	assert.Empty(t, ids)
+}
+
+func TestFindSessionIDsByRawSuffixT3ReadError(t *testing.T) {
+	const thread = "04d9fffc-1111-4222-8333-444455556666"
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("T3CODE_HOME", home)
+	t3test.Write(t, home,
+		t3test.Row{ThreadID: thread, Ordinal: 1, UpdatedAt: "2026-01-01", Payload: `{not json`})
+	svc := service.NewDirectBackend(dbtest.OpenTestDB(t), nil, service.WithConfiguredT3Code())
+
+	ids, err := svc.FindSessionIDsByRawSuffix(t.Context(), thread, 2)
+	require.ErrorContains(t, err, "t3 thread lookup")
 	assert.Empty(t, ids)
 }
 
