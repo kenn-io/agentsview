@@ -28,8 +28,9 @@ func TestIsHarnessMessage(t *testing.T) {
 	for _, text := range harnessDeliveries {
 		assert.True(t, isHarnessMessage(text), text)
 		assert.True(t, isHarnessMessage(" \ufeff"+text), text)
-		assert.True(t, isHarnessMessage("Context handoff\n\nUser message:\n"+text), text)
+		assert.True(t, isHarnessMessage("Context handoff (manual_context):\nCoverage: full\nearlier turns\n\nUser message:\n"+text), text)
 		assert.False(t, isHarnessMessage("Please quote: "+text), text)
+		assert.False(t, isHarnessMessage("Context handoff (manual_context):\nx\n\nUser message:\nPlease quote: "+text), text)
 		assert.False(t, isHarnessMessage("What does this mean?\n"+text), text)
 	}
 	for _, text := range []string{
@@ -83,7 +84,7 @@ func TestHarnessMessagesKeepUserCount(t *testing.T) {
 				assert.Equal(t, texts[i], msg.Content)
 				assert.False(t, msg.IsSystem)
 				if i == 0 {
-					assert.True(t, CountsAsPrompt(msg.SourceSubtype))
+					assert.Empty(t, msg.SourceSubtype)
 				} else {
 					assert.Equal(t, SourceSubtypeHarnessMessage, msg.SourceSubtype, texts[i])
 				}

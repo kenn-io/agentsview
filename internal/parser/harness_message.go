@@ -26,15 +26,13 @@ var harnessOpening = regexp.MustCompile(`^(?:` +
 // past the first line does not match.
 func isHarnessMessage(content string) bool {
 	text := trimClaudeSystemMessagePrefix(content)
-	text, _ = strings.CutPrefix(text, "Context handoff\n\nUser message:\n")
+	if strings.HasPrefix(text, "Context handoff") {
+		if _, rest, ok := strings.Cut(text, "\n\nUser message:\n"); ok {
+			text = rest
+		}
+	}
 	line, _, _ := strings.Cut(text, "\n")
 	return harnessOpening.MatchString(line)
-}
-
-// CountsAsPrompt reports whether a message subtype counts as a typed prompt
-// in Activity message counts.
-func CountsAsPrompt(subtype string) bool {
-	return subtype != SourceSubtypeToolResult && subtype != SourceSubtypeHarnessMessage
 }
 
 func harnessSubtypeFor(content string) string {
