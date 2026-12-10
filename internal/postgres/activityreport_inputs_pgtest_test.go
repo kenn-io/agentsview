@@ -218,19 +218,30 @@ func TestPGActivityReportInputClock(t *testing.T) {
 	assert.Len(t, counter.usageReads, 1)
 }
 
-// TestPGActivityReportInputRangeSwitchAfterPush pins that the inputs memo,
-// at its production cap, keeps three ranges whose combined inputs exceed
-// 128 MiB, so a push reads only the new session's delta for each. Each range
-// reports 60 MiB, which makes 180 MiB together; a cap of 128 MiB would evict
-// one range and the post-push read would reach back to session a.
+// TestPGActivityReportInputRangeSwitchAfterPush pins that the inputs memo
+// keeps three ranges at once, so a push reads only the new session's delta for
+// each. A first run at the production cap measures the three ranges' peak
+// bytes. A second run scales the cap down in the same proportion as a 180 MiB
+// peak sits to 256 MiB, so a production cap that shrinks below what the old
+// 210 MiB fixture needed evicts a range here.
 func TestPGActivityReportInputRangeSwitchAfterPush(t *testing.T) {
 	t.Parallel()
-	const reported = 60 << 20
+	const anchor = 180 << 20
+	peak, productionCap := rangeSwitchAfterPush(t, 0)
+	rangeSwitchAfterPush(t, productionCap*peak/anchor)
+}
+
+// rangeSwitchAfterPush builds three ranges, pushes a second session, and
+// requires every range to read only that session afterwards. A zero maxBytes
+// keeps the production cap. It returns the peak bytes the retained ranges
+// reached and the production cap.
+func rangeSwitchAfterPush(t *testing.T, maxBytes int64) (int64, int64) {
+	t.Helper()
 	local, syncer, store := newUsageJournalFixture(t)
 	memo := &store.runtimeState().activityInputs
-	memo.Size = func(pgActivityInputs) int64 { return reported }
-	memo.Shrink = func(rows []pgActivityInputs, size int64) ([]pgActivityInputs, int64) {
-		return rows, size
+	productionCap := memo.MaxBytes
+	if maxBytes > 0 {
+		memo.MaxBytes = maxBytes
 	}
 	counter := &activityInputReadCounter{storeExecutor: store.pg}
 	store.pg = counter
@@ -238,6 +249,17 @@ func TestPGActivityReportInputRangeSwitchAfterPush(t *testing.T) {
 	pgKeptPush(t, syncer, false)
 	now := time.Date(2026, 6, 14, 12, 0, 0, 0, time.UTC)
 	f := db.AnalyticsFilter{Timezone: "UTC"}
+	var peak int64
+	retained := func() int64 {
+		var total int64
+		for _, slot := range memo.Snapshot() {
+			for _, row := range slot.Rows {
+				total += pgActivityInputBytes(row)
+			}
+		}
+		peak = max(peak, total)
+		return total
+	}
 	var queries []activity.Query
 	for _, input := range []activity.QueryInput{
 		{Preset: "week", Date: "2026-06-14", Timezone: "UTC"},
@@ -248,6 +270,7 @@ func TestPGActivityReportInputRangeSwitchAfterPush(t *testing.T) {
 		require.NoError(t, err)
 		queries = append(queries, q)
 		pgKeptBuild(t, store, f, q, true)
+		retained()
 	}
 	pgKeptSession(t, local, "b", "project-a", "2026-06-14")
 	pgKeptPush(t, syncer, false)
@@ -257,6 +280,7 @@ func TestPGActivityReportInputRangeSwitchAfterPush(t *testing.T) {
 	for _, q := range queries {
 		got := pgKeptBuild(t, store, f, q, true)
 		requirePGKeptEqual(t, pgKeptBuild(t, fresh, f, q, true), got)
+		retained()
 	}
 	require.Len(t, counter.transcriptReads, 6)
 	for _, ids := range counter.transcriptReads[3:] {
@@ -266,13 +290,8 @@ func TestPGActivityReportInputRangeSwitchAfterPush(t *testing.T) {
 	for _, ids := range counter.usageReads[3:] {
 		assert.Equal(t, []string{"b"}, ids)
 	}
-	slots := memo.Snapshot()
-	require.Len(t, slots, 3)
-	var total int64
-	for _, slot := range slots {
-		total += reported * int64(len(slot.Rows))
-	}
-	assert.Greater(t, total, int64(128<<20))
+	require.Len(t, memo.Snapshot(), 3)
+	return peak, productionCap
 }
 
 func TestPGActivityReportInputRetry(t *testing.T) {
