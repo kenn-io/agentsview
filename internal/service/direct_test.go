@@ -24,6 +24,7 @@ import (
 	"go.kenn.io/agentsview/internal/secrets"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/t3code/t3test"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -60,6 +61,52 @@ func TestFindSessionIDsByRawSuffixTrashedExact(t *testing.T) {
 	require.NoError(t, env.db.SoftDeleteSession(t.Context(), "abc"))
 	ids, err := svc.FindSessionIDsByRawSuffix(t.Context(), "abc", 5)
 	require.ErrorIs(t, err, db.ErrSessionTrashed)
+	assert.Empty(t, ids)
+}
+
+func TestFindSessionIDsByRawSuffixT3Thread(t *testing.T) {
+	const (
+		thread    = "04d9fffc-1111-4222-8333-444455556666"
+		native    = "ed025b1d-aaaa-4bbb-8ccc-ddddeeeeffff"
+		delegated = "thread:delegated-task:command%3Amcp%3Aabc"
+		resumed   = "9f3b1c2d-0000-4000-8000-000000000001"
+	)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("T3CODE_HOME", home)
+	t3test.Write(t, home,
+		t3test.Row{ThreadID: thread, Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: native},
+		t3test.Row{ThreadID: delegated, Ordinal: 1, UpdatedAt: "2026-01-02", NativeID: "older"},
+		t3test.Row{ThreadID: delegated, Ordinal: 2, UpdatedAt: "2026-01-03", NativeID: resumed},
+	)
+	d := dbtest.OpenTestDB(t)
+	dbtest.SeedSession(t, d, "antigravity-cli:"+native, "p1")
+	dbtest.SeedSession(t, d, resumed, "p1")
+	dbtest.SeedSession(t, d, "claude:other", "p1")
+	svc := service.NewDirectBackend(d, nil, service.WithConfiguredT3Code())
+	link := "https://app.t3.codes/threads/56b46e7a-0000-0000-0000-000000000000/"
+
+	for _, tc := range []struct{ name, input, want string }{
+		{"link", link + thread, "antigravity-cli:" + native},
+		{"bare thread", thread, "antigravity-cli:" + native},
+		{"delegated thread", delegated, resumed},
+		{"delegated link", link + "thread%3Adelegated-task%3Acommand%253Amcp%253Aabc", resumed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ids, err := svc.FindSessionIDsByRawSuffix(t.Context(), tc.input, 2)
+			require.NoError(t, err)
+			assert.Equal(t, []string{tc.want}, ids)
+		})
+	}
+
+	ids, err := svc.FindSessionIDsByRawSuffix(t.Context(), "unknown-thread", 2)
+	require.NoError(t, err)
+	assert.Empty(t, ids)
+
+	plain := service.NewDirectBackend(d, nil)
+	ids, err = plain.FindSessionIDsByRawSuffix(t.Context(), thread, 2)
+	require.NoError(t, err)
 	assert.Empty(t, ids)
 }
 

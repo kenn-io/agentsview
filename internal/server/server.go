@@ -314,7 +314,9 @@ func New(
 	var sessions service.SessionService
 	if local, ok := database.(*db.DB); ok {
 		local.SetArchiveContent(cfg.ArchiveContent)
-		sessions = service.NewDirectBackend(local, engine, backendOptions...)
+		sessions = service.NewDirectBackend(
+			local, engine, append(backendOptions, service.WithConfiguredT3Code())...,
+		)
 	} else {
 		sessions = service.NewReadOnlyBackend(database, backendOptions...)
 	}

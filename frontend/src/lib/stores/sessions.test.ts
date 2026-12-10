@@ -3588,6 +3588,17 @@ describe("SessionsStore", () => {
       expect(sessions.activeSessionNotFound).toBe(true);
       expect(router.sessionId).toBe(uuid);
     });
+    it("resolves a missing delegated T3 thread through the raw lookup", async () => {
+      const thread = "thread:delegated-task:command%3Amcp%3Aabc";
+      router.navigateToSession(thread);
+      await sessions.navigateToSession(thread);
+      expect(SessionsService.getApiV1SessionIdsResolve).toHaveBeenCalledExactlyOnceWith(
+        { partial: thread, raw_suffix: true, limit: 2 },
+        { signal: expect.any(AbortSignal) },
+      );
+      expect(sessions.activeSessionId).toBe(canonical);
+      expect(sessions.activeSessionNotFound).toBe(false);
+    });
     it("does not resolve an exact Claude UUID hit", async () => {
       vi.mocked(api.getSession)
         .mockReset()

@@ -60,6 +60,12 @@ func T3StateDBPath() string {
 	if err != nil || home == "" {
 		return ""
 	}
+	return T3CodeStateDB(home)
+}
+
+// T3CodeStateDB returns the path of T3 Code's state database, which holds the
+// thread-to-session mapping. T3CODE_HOME, when absolute, replaces ~/.t3.
+func T3CodeStateDB(home string) string {
 	for _, entry := range defaultMetaHarnessRoots {
 		if entry.EnvVar == "T3CODE_HOME" {
 			return filepath.Join(entry.base(home), "userdata", "statev2.sqlite")

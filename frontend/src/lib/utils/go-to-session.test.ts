@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
-import { resolveSessionId, sessionLookupPartial } from "./go-to-session.js";
+import {
+  isRawLookupRef,
+  isT3ThreadRef,
+  resolveRawLookup,
+  resolveSessionId,
+  sessionLookupPartial,
+} from "./go-to-session.js";
 
 const UUID = "123e4567-e89b-12d3-a456-426614174000";
 
@@ -65,5 +71,36 @@ describe("resolveSessionId", () => {
     const candidates = Array.from({ length: 999 }, (_, index) => `other-${index}`);
     candidates.push(`codex:${UUID}`);
     expect(resolveSessionId(UUID, candidates, true)).toEqual({ kind: "capped" });
+  });
+});
+
+const T3_LINK = `https://app.t3.codes/threads/56b46e7a-0000-0000-0000-000000000000/${UUID}`;
+
+describe("T3 thread refs", () => {
+  it("recognizes a T3 link and a delegated thread ID", () => {
+    expect(isT3ThreadRef(` ${T3_LINK} `)).toBe(true);
+    expect(isT3ThreadRef("thread:delegated-task:command%3Amcp%3Aabc")).toBe(true);
+    expect(isT3ThreadRef(UUID)).toBe(false);
+    expect(isT3ThreadRef("https://example.com/sessions/abc")).toBe(false);
+    expect(isRawLookupRef(UUID)).toBe(true);
+    expect(isRawLookupRef(T3_LINK)).toBe(true);
+    expect(isRawLookupRef("session-name")).toBe(false);
+  });
+
+  it("resolves the one session the server mapped from a T3 ref", () => {
+    expect(resolveRawLookup(T3_LINK, ["antigravity-cli:ed025b1d"])).toEqual({
+      kind: "resolved",
+      id: "antigravity-cli:ed025b1d",
+    });
+    expect(resolveRawLookup(T3_LINK, ["a", "b"])).toEqual({ kind: "ambiguous" });
+    expect(resolveRawLookup(T3_LINK, [])).toEqual({ kind: "unknown" });
+  });
+
+  it("still filters a UUID lookup by its suffix", () => {
+    expect(resolveRawLookup(UUID, [`codex:${UUID}`])).toEqual({
+      kind: "resolved",
+      id: `codex:${UUID}`,
+    });
+    expect(resolveRawLookup(UUID, ["codex:other"])).toEqual({ kind: "unknown" });
   });
 });

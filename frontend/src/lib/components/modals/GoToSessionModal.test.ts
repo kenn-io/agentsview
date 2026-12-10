@@ -129,6 +129,38 @@ describe("GoToSessionModal", () => {
     expect(harness.sessions.navigateToSession).toHaveBeenCalledExactlyOnceWith(canonical);
   });
 
+  it("falls back to the raw lookup for a pasted T3 link", async () => {
+    await open();
+    const link = `https://app.t3.codes/threads/56b46e7a-0000-0000-0000-000000000000/${UUID}`;
+    harness.resolveSessionIds
+      .mockResolvedValueOnce({ ids: [] })
+      .mockResolvedValueOnce({ ids: ["antigravity-cli:ed025b1d"] });
+    await setInput(link);
+
+    await pressKey("Enter");
+
+    expect(harness.resolveSessionIds).toHaveBeenLastCalledWith(
+      { partial: link, raw_suffix: true, limit: 2 },
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+    expect(harness.sessions.navigateToSession).toHaveBeenCalledExactlyOnceWith(
+      "antigravity-cli:ed025b1d",
+    );
+    expect(ui.activeModal).toBeNull();
+  });
+
+  it("shows not found for an unknown T3 thread", async () => {
+    await open();
+    await setInput("thread:delegated-task:command%3Amcp%3Aunknown");
+
+    await pressKey("Enter");
+
+    expect(harness.resolveSessionIds).toHaveBeenCalledTimes(2);
+    expect(harness.sessions.navigateToSession).not.toHaveBeenCalled();
+    expect(ui.activeModal).toBe("goToSession");
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("No session matches");
+  });
+
   it("resolves an opaque session ID", async () => {
     const id = "test-session-project-reclassification-nested";
     await open();
@@ -307,6 +339,7 @@ describe("GoToSessionModal", () => {
     await open();
     harness.resolveSessionIds
       .mockResolvedValueOnce({ ids: [] })
+      .mockResolvedValueOnce({ ids: [] })
       .mockResolvedValueOnce({ ids: [`codex:${UUID}`] });
     await setInput(UUID);
     await pressKey("Enter");
@@ -314,7 +347,7 @@ describe("GoToSessionModal", () => {
 
     await pressKey("Enter");
 
-    expect(harness.resolveSessionIds).toHaveBeenCalledTimes(2);
+    expect(harness.resolveSessionIds).toHaveBeenCalledTimes(3);
     expect(harness.sessions.navigateToSession).toHaveBeenCalledExactlyOnceWith(`codex:${UUID}`);
   });
 

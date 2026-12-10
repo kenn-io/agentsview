@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"math"
 	"path/filepath"
 	"slices"
@@ -21,6 +22,7 @@ import (
 	"go.kenn.io/agentsview/internal/sessionwatch"
 	"go.kenn.io/agentsview/internal/signals"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/t3code"
 	"go.kenn.io/agentsview/internal/timeutil"
 	"golang.org/x/sync/errgroup"
 )
@@ -38,6 +40,7 @@ import (
 // on local+engine replace runtime type assertions.
 type directBackend struct {
 	docbank        *docbank.Client
+	t3State        string
 	modelGroups    ModelGroups
 	db             db.Store
 	local          *db.DB
@@ -231,7 +234,39 @@ func (b *directBackend) FindSessionIDsByRawSuffix(
 	if session != nil && session.ID == raw && session.DeletedAt != nil {
 		return nil, db.ErrSessionTrashed
 	}
-	return b.db.FindSessionIDsByRawSuffix(ctx, raw, limit)
+	if b.t3State != "" && t3code.IsLink(raw) {
+		if ids, ok := b.findT3Session(ctx, raw, limit); ok {
+			return ids, nil
+		}
+	}
+	ids, err := b.db.FindSessionIDsByRawSuffix(ctx, raw, limit)
+	if err != nil || len(ids) > 0 || b.t3State == "" {
+		return ids, err
+	}
+	if t3ids, ok := b.findT3Session(ctx, raw, limit); ok {
+		return t3ids, nil
+	}
+	return ids, nil
+}
+
+// findT3Session maps a T3 Code thread link or ID to the agent's session ID and
+// runs the normal raw-ID lookup on it. T3 read errors count as not found.
+func (b *directBackend) findT3Session(
+	ctx context.Context, raw string, limit int,
+) ([]string, bool) {
+	native, ok, err := t3code.LatestSession(ctx, b.t3State, raw)
+	if err != nil {
+		log.Printf("t3code thread lookup: %v", err)
+		return nil, false
+	}
+	if !ok {
+		return nil, false
+	}
+	ids, err := b.db.FindSessionIDsByRawSuffix(ctx, native, limit)
+	if err != nil || len(ids) == 0 {
+		return nil, false
+	}
+	return ids, true
 }
 
 // buildSessionDetail wraps a db.Session with its computed health

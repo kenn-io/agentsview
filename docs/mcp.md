@@ -248,6 +248,10 @@ any session whose activity overlaps the requested UTC days. Either bound can be
 omitted, and omitting both keeps date matching unrestricted. Malformed dates or
 a `date_from` after `date_to` return an error.
 
+`search_sessions` also takes a T3 Code thread link or thread ID as `session_id`
+on the machine that ran T3 Code, and returns the session that ran in that
+thread (the latest one for a resumed delegated thread).
+
 When a browser address is available, HTTP-backed session and search results
 include a `web_url` field that preserves the server's base path. Use that URL
 when citing a session. Direct PostgreSQL reads omit `web_url`.

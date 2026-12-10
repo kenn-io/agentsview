@@ -22,6 +22,7 @@ import (
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/servicehttp"
+	"go.kenn.io/agentsview/internal/t3code/t3test"
 )
 
 // fixedNow is the deterministic clock used in tests so the 10-minute
@@ -2893,4 +2894,43 @@ func TestSearchContentTimeoutAdvice(t *testing.T) {
 	_, _, err := ts.searchContent(t.Context(), nil, searchContentIn{Pattern: "needle", IncludeActive: true})
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	assert.ErrorContains(t, err, "date_from, project, or session_id")
+}
+
+func TestSearchSessionsByT3Thread(t *testing.T) {
+	const (
+		thread    = "04d9fffc-1111-4222-8333-444455556666"
+		native    = "ed025b1d-aaaa-4bbb-8ccc-ddddeeeeffff"
+		delegated = "thread:delegated-task:command%3Amcp%3Aabc"
+		resumed   = "9f3b1c2d-0000-4000-8000-000000000001"
+	)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("T3CODE_HOME", home)
+	t3test.Write(t, home,
+		t3test.Row{ThreadID: thread, Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: native},
+		t3test.Row{ThreadID: delegated, Ordinal: 1, UpdatedAt: "2026-01-02", NativeID: "older"},
+		t3test.Row{ThreadID: delegated, Ordinal: 2, UpdatedAt: "2026-01-03", NativeID: resumed},
+	)
+	d := dbtest.OpenTestDB(t)
+	dbtest.SeedSession(t, d, "antigravity-cli:"+native, "proj")
+	dbtest.SeedSession(t, d, "claude:"+resumed, "proj")
+	ts := &toolset{
+		svc: service.NewDirectBackend(d, nil, service.WithConfiguredT3Code()),
+		now: func() time.Time { return fixedNow },
+	}
+
+	for input, want := range map[string]string{
+		"https://app.t3.codes/threads/56b46e7a-0000-0000-0000-000000000000/" + thread: "antigravity-cli:" + native,
+		thread:    "antigravity-cli:" + native,
+		delegated: "claude:" + resumed,
+	} {
+		_, out, err := ts.searchSessions(t.Context(), nil, searchSessionsIn{SessionID: input})
+		require.NoError(t, err, input)
+		require.Len(t, out.Results, 1, input)
+		assert.Equal(t, want, out.Results[0].SessionID, input)
+	}
+
+	_, _, err := ts.searchSessions(t.Context(), nil, searchSessionsIn{SessionID: "unknown-thread"})
+	require.ErrorIs(t, err, service.ErrSessionNotFound)
 }
