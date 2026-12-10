@@ -273,7 +273,9 @@ type VectorEmbeddingsServerConfig struct {
 	// [vector] section loads. It is the alternative to APIKeyEnv.
 	APIKeyFile string `toml:"api_key_file" json:"api_key_file,omitempty"`
 	// BatchSize is the number of inputs sent per HTTP call. Default 32, or 8
-	// for a built-in server (no endpoint).
+	// for a built-in server (no endpoint). Builds against a loopback Ollama
+	// endpoint (port 11434) with neither this nor Concurrency set use 8
+	// (see FillShape).
 	BatchSize int `toml:"batch_size" json:"batch_size"`
 	// MaxBatchTokens is the provider's maximum total input tokens per HTTP
 	// call. When set with ModelContextTokens, builds reduce BatchSize so the
@@ -283,7 +285,9 @@ type VectorEmbeddingsServerConfig struct {
 	// build against this server. Sequential requests leave a build
 	// round-trip-bound against remote endpoints, so the default is 4;
 	// servers that process one request at a time simply queue the extras.
-	// A built-in server runs on the CPU, so its default is 1.
+	// A built-in server runs on the CPU, so its default is 1, as is a build
+	// against a loopback Ollama endpoint with neither value set (see
+	// FillShape).
 	Concurrency int `toml:"concurrency" json:"concurrency"`
 	// Timeout is a parseable duration string applied to each HTTP
 	// call. Default "30s", or "5m" for a built-in server (no endpoint).
@@ -299,6 +303,22 @@ type VectorEmbeddingsServerConfig struct {
 	// or AGENTSVIEW_EMBEDDINGS_API_KEY_FILE for the deployment server; it
 	// takes precedence over APIKeyEnv.
 	apiKey string
+
+	// cpuFill marks a config-file server on a loopback host at Ollama's port
+	// whose file sets neither batch_size, concurrency, nor
+	// ollama_cpu_fallback.
+	cpuFill bool
+}
+
+// FillShape returns the batch size and concurrency a build uses against this
+// server. A loopback Ollama endpoint with neither value written works one
+// request at a time on the CPU, so it gets the built-in server's 8 and 1;
+// every other server gets BatchSize and Concurrency.
+func (s VectorEmbeddingsServerConfig) FillShape() (batchSize, concurrency int) {
+	if s.cpuFill {
+		return defaultBuiltinEmbeddingsBatchSize, defaultBuiltinEmbeddingsConcurrency
+	}
+	return s.BatchSize, s.Concurrency
 }
 
 const (
@@ -399,12 +419,17 @@ func normalizedEmbeddingsServers(
 			concurrency = defaultBuiltinEmbeddingsConcurrency
 			timeout = defaultBuiltinEmbeddingsTimeout.String()
 		}
-		if !meta.IsDefined("vector", "embeddings", "servers", name, "batch_size") {
+		batchSet := meta.IsDefined("vector", "embeddings", "servers", name, "batch_size")
+		concurrencySet := meta.IsDefined("vector", "embeddings", "servers", name, "concurrency")
+		if !batchSet {
 			s.BatchSize = batchSize
 		}
-		if !meta.IsDefined("vector", "embeddings", "servers", name, "concurrency") {
+		if !concurrencySet {
 			s.Concurrency = concurrency
 		}
+		s.cpuFill = !batchSet && !concurrencySet && !s.OllamaCPUFallback &&
+			meta.IsDefined("vector", "embeddings", "servers", name) &&
+			isLoopbackOllamaEndpoint(s.Endpoint)
 		if s.Timeout == "" {
 			s.Timeout = timeout
 		}
@@ -414,6 +439,23 @@ func normalizedEmbeddingsServers(
 		out[name] = s
 	}
 	return out
+}
+
+// IsOllamaDefaultPort reports whether endpoint names Ollama's default port.
+func IsOllamaDefaultPort(endpoint string) bool {
+	u, err := url.Parse(endpoint)
+	return err == nil && u.Port() == "11434"
+}
+
+// isLoopbackOllamaEndpoint reports whether endpoint names a loopback host on
+// Ollama's default port. Hosts match case-insensitively with one optional
+// trailing dot.
+func isLoopbackOllamaEndpoint(endpoint string) bool {
+	u, err := url.Parse(endpoint)
+	if err != nil || !IsOllamaDefaultPort(endpoint) {
+		return false
+	}
+	return isLoopbackHost(strings.TrimSuffix(strings.ToLower(u.Hostname()), "."))
 }
 
 // sortedServerNames returns the configured server names in sorted order,
