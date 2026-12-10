@@ -114,7 +114,8 @@ func openerCandidatesFor(goos string) []openerCandidate {
 		}
 		candidates := []openerCandidate{{
 			"explorer", "Explorer", "files",
-			[]string{systemRoot + `\explorer.exe`, "explorer"}, "",
+			[]string{systemRoot + `\explorer.exe`, "explorer"},
+			"",
 		}}
 		for _, c := range openerCandidates {
 			if c.kind != "files" {
