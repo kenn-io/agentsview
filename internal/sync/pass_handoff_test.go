@@ -595,12 +595,13 @@ func TestFlushDrainRetriesFailedPath(t *testing.T) {
 // test holds the engine lock as the pass's owner. The first result is already
 // observed when it returns.
 type turnTestPass struct {
-	engine   *Engine
-	jobs     []syncJob
-	results  chan syncJob
-	observed chan struct{}
-	finished chan SyncStats
-	unlock   func()
+	engine       *Engine
+	jobs         []syncJob
+	results      chan syncJob
+	closeResults func()
+	observed     chan struct{}
+	finished     chan SyncStats
+	unlock       func()
 }
 
 func startTurnTestPass(t *testing.T, turn time.Duration) turnTestPass {
@@ -622,8 +623,21 @@ func startTurnTestPass(t *testing.T, turn time.Duration) turnTestPass {
 	engine.syncMu.Lock()
 	p.unlock = sync.OnceFunc(engine.syncMu.Unlock)
 	t.Cleanup(p.unlock)
+	p.closeResults = sync.OnceFunc(func() { close(p.results) })
+	collected := make(chan struct{})
+	// Runs before the unlock and engine close. The test context is canceled
+	// by then, so closing the results lets a collector stuck draining exit.
+	t.Cleanup(func() {
+		p.closeResults()
+		select {
+		case <-collected:
+		case <-time.After(10 * time.Second):
+			t.Error("collector did not exit")
+		}
+	})
 	p.results <- p.jobs[0]
 	go func() {
+		defer close(collected)
 		p.finished <- engine.collectAndBatchWithOptions(ctx, p.results, 3, 3, nil, syncWriteDefault, collectAndBatchOptions{observeResult: func(syncJob) { p.observed <- struct{}{} }})
 	}()
 	requireReceiveWithin(t, p.observed, 10*time.Second)
@@ -653,7 +667,7 @@ func TestPassKeepsItsTurnAfterLiveHandoff(t *testing.T) {
 	p.results <- p.jobs[1]
 	requireReceiveWithin(t, p.observed, 10*time.Second)
 	p.results <- p.jobs[2]
-	close(p.results)
+	p.closeResults()
 	assert.Zero(t, requireReceiveWithin(t, p.finished, 10*time.Second).Failed)
 	select {
 	case <-next:
@@ -671,7 +685,7 @@ func TestPassHandsOffWhenItsTurnEnds(t *testing.T) {
 	requireReceiveWithin(t, lockLiveOnce(p.engine), 10*time.Second)
 	p.results <- p.jobs[1]
 	p.results <- p.jobs[2]
-	close(p.results)
+	p.closeResults()
 	assert.Zero(t, requireReceiveWithin(t, p.finished, 10*time.Second).Failed)
 }
 
@@ -721,6 +735,10 @@ func TestPassGateAdmitsReadsDuringTurn(t *testing.T) {
 func TestPassHandsOffAfterItsTurnWhenArrivalWasConsumed(t *testing.T) {
 	p := startTurnTestPass(t, time.Second)
 	holding, release := make(chan struct{}), make(chan struct{})
+	releaseOnce := sync.OnceFunc(func() { close(release) })
+	// The suspended pass waits for this caller, so release it before the
+	// pass's cleanup joins the collector.
+	t.Cleanup(releaseOnce)
 	go func() {
 		p.engine.syncMu.LockLive()
 		close(holding)
@@ -736,11 +754,11 @@ func TestPassHandsOffAfterItsTurnWhenArrivalWasConsumed(t *testing.T) {
 	case <-p.engine.syncMu.liveArrivals():
 	default:
 	}
-	close(release)
+	releaseOnce()
 	// No result arrives, so only the pass's own check can hand off to it.
 	requireReceiveWithin(t, later, 10*time.Second)
 	p.results <- p.jobs[1]
 	p.results <- p.jobs[2]
-	close(p.results)
+	p.closeResults()
 	assert.Zero(t, requireReceiveWithin(t, p.finished, 10*time.Second).Failed)
 }
