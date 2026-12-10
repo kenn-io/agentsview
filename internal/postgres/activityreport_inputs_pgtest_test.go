@@ -229,27 +229,33 @@ type rangeSwitchSizes struct {
 
 // TestPGActivityReportInputRangeSwitchAfterPush pins that the inputs memo
 // keeps three ranges at once, so a push reads only the new session's delta for
-// each. The first run measures the ranges' sizes at the production cap. The
-// second run caps the memo between the shrunk and unshrunk sizes, so the
-// ranges only stay retained by dropping their priced rows.
+// each. The first run, at the production cap, charges each range 70 MiB, the
+// original fixture's roughly 210 MiB across three, so a production cap below
+// that evicts a range; it also measures the ranges' real sizes. The second
+// run caps the memo between the real shrunk and unshrunk sizes, so the ranges
+// only stay retained by dropping their priced rows.
 func TestPGActivityReportInputRangeSwitchAfterPush(t *testing.T) {
 	t.Parallel()
-	first := rangeSwitchAfterPush(t, 0)
+	first := rangeSwitchAfterPush(t, 0, 70<<20)
 	require.Less(t, first.unpriced, first.full)
-	second := rangeSwitchAfterPush(t, first.unpriced+(first.full-first.unpriced)/2)
+	second := rangeSwitchAfterPush(t, first.unpriced+(first.full-first.unpriced)/2, 0)
 	assert.True(t, second.shrunk, "the scaled cap must force shrinking")
 }
 
 // rangeSwitchAfterPush builds three ranges, pushes a second session, and
 // requires every range to read only that session afterwards. A zero maxBytes
-// keeps the production cap.
-func rangeSwitchAfterPush(t *testing.T, maxBytes int64) rangeSwitchSizes {
+// keeps the production cap; a positive charge makes the memo count each range
+// as that many bytes, keeping the real shrink.
+func rangeSwitchAfterPush(t *testing.T, maxBytes, charge int64) rangeSwitchSizes {
 	t.Helper()
 	local, syncer, store := newUsageJournalFixture(t)
 	memo := &store.runtimeState().activityInputs
 	var sizes rangeSwitchSizes
 	if maxBytes > 0 {
 		memo.MaxBytes = maxBytes
+	}
+	if charge > 0 {
+		memo.Size = func(pgActivityInputs) int64 { return charge }
 	}
 	counter := &activityInputReadCounter{storeExecutor: store.pg}
 	store.pg = counter
