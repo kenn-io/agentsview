@@ -427,16 +427,29 @@ func TestVectorFlushHandlesKeysOverOneStatementsLimit(t *testing.T) {
 // statements carry a doc_key condition on top of their session_id filter.
 func TestVectorEvictionReadsOnlyTheSessionsKeyRanges(t *testing.T) {
 	t.Parallel()
-	const rows = 200_000
+	// Four-row granules let one part of 64 rows hold 16 granules, so pruning
+	// shows without the 8192-row default granularity.
+	const rows, granularity = 64, 4
 	local, target := seedFixture(t)
 	s := newTestSync(t, local, target, storage.PusherOptions{})
 	conn := chtest.Open(t, target.URL, target.Database)
-	_, err := conn.ExecContext(t.Context(), `
+	spec, ok := tableByName("vector_chunks")
+	require.True(t, ok)
+	// ClickHouse cannot alter index_granularity in place, so recreate the table.
+	_, err := conn.ExecContext(t.Context(), "DROP TABLE vector_chunks SYNC")
+	require.NoError(t, err)
+	_, err = conn.ExecContext(t.Context(),
+		spec.createSQL()+fmt.Sprintf(" SETTINGS index_granularity = %d", granularity))
+	require.NoError(t, err)
+	_, err = conn.ExecContext(t.Context(), `
 		INSERT INTO vector_chunks (generation_fingerprint, doc_key, chunk_index, session_id, embedding, push_version)
 		SELECT ?, concat('u:', sid, ':d'), 0, sid, [0.5], 1
 		FROM (SELECT concat('session-', leftPad(toString(number), 8, '0')) AS sid FROM numbers(?))`,
 		vectorFixtureFP, rows)
 	require.NoError(t, err)
+	require.Equal(t, 1, chtest.Count(t, conn, "system.parts",
+		"database = currentDatabase() AND table = 'vector_chunks' AND active"),
+		"one part, so pruning happens between granules")
 	comment := "vector-eviction-pruning-" + target.Database
 	ctx := chdriver.Context(t.Context(), chdriver.WithSettings(chdriver.Settings{"log_comment": comment}))
 	evicted := fmt.Sprintf("session-%08d", rows/2)
