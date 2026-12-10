@@ -2020,9 +2020,11 @@ Print the project that sessions started in a directory are recorded under,
 along with its project key. Without a path, the command resolves the current
 directory. A linked Git worktree resolves to its repository's project, and a
 project mapping rule on this machine takes precedence over the repository. Pass
-the key to `session list` or `session search` with `--project-key`. The command
-fails when the selected archive is a read-only mirror, or when `--server` names
-a daemon on another machine, because the path belongs to this machine.
+the key to `session list` or `session search` with `--project-key`. Like those
+commands, it follows the configured default remote unless you pass `--local`,
+so the key matches the archive they read. The command fails when the selected
+archive is a read-only mirror, or when the selected daemon runs on another
+machine, because the path belongs to this machine.
 
 ```bash
 agentsview project resolve [path] [flags]

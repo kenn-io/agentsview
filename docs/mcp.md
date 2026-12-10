@@ -148,8 +148,11 @@ linked Git worktree resolves to its repository's project, and a project mapping
 rule on this machine takes precedence. Pass `project_key` to `list_sessions`,
 `search_sessions`, or `search_content` instead of guessing a `project` name from
 a directory; the two cannot be combined. The path is read on the machine that
-owns the archive, so a server on another machine or a read-only mirror refuses
-the call. The tool is not part of the `memory` profile.
+owns the archive, so a daemon on another machine or a read-only mirror refuses
+the call. An HTTP listener that requires a bearer token, because it binds a
+non-loopback address or `require_auth` is set, does not offer the tool, since
+its callers may be on another machine. The tool is not part of the `memory`
+profile.
 
 With Docbank and every optional tool enabled, the full tool list is about 99 KB.
 `TestNewServer_CatalogFitsBudget` fails if it grows past 100 KB.

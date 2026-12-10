@@ -36,7 +36,7 @@ func newProjectResolveCommand() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("resolving %s: %w", path, err)
 			}
-			svc, cleanup, err := resolveService(cmd)
+			svc, cleanup, err := resolveSavedReadService(cmd)
 			if err != nil {
 				return err
 			}

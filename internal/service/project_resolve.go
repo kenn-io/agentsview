@@ -92,7 +92,6 @@ func (b *directBackend) ResolveProject(ctx context.Context, cwd string) (Project
 	if b.local == nil {
 		return ProjectResolution{}, ErrProjectResolveUnsupported
 	}
-	cwd = strings.TrimSpace(cwd)
 	if !filepath.IsAbs(cwd) {
 		return ProjectResolution{}, &ProjectFilterError{Msg: "cwd must be an absolute path"}
 	}
@@ -149,6 +148,11 @@ func projectKeyFilter(ctx context.Context, store db.Store, project, key string) 
 	label, ok := byKey[key]
 	if !ok {
 		return "", &ProjectFilterError{Msg: "unknown project key"}
+	}
+	// Filters read an empty project as no filter, so this key would select
+	// every project.
+	if label == "" {
+		return "", &ProjectFilterError{Msg: "project key names sessions without a project, which filters cannot select"}
 	}
 	return label, nil
 }

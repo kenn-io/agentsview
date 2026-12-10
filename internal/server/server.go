@@ -310,6 +310,7 @@ func New(
 	modelGroups := service.NewModelGroups(cfg.ModelAliases)
 	backendOptions := []service.DirectBackendOption{
 		service.WithModelGroups(modelGroups), service.WithConfiguredDocbank(cfg),
+		service.WithLocalMachine(cfg.LocalSessionMachine()),
 	}
 	var sessions service.SessionService
 	if local, ok := database.(*db.DB); ok {

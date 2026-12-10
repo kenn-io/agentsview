@@ -165,3 +165,33 @@ func TestResolveProjectNeedsTheSourceArchive(t *testing.T) {
 	_, err := service.ResolveProject(t.Context(), svc, t.TempDir())
 	require.ErrorIs(t, err, service.ErrProjectResolveUnsupported)
 }
+
+// Sessions with no project share the empty label, which the catalog still
+// keys. Filters treat an empty project as no filter, so that key must be
+// refused rather than widen the selection to every project.
+func TestProjectKeyForEmptyLabelIsRefused(t *testing.T) {
+	d := dbtest.OpenTestDB(t)
+	dbtest.SeedSession(t, d, "unnamed-session", "")
+	dbtest.SeedSession(t, d, "widgets-session", "widgets")
+	svc := service.NewDirectBackend(d, nil)
+	catalog, err := d.BuildProjectIdentityMap(t.Context(), []string{""})
+	require.NoError(t, err)
+	key := catalog[""].ProjectKey
+	require.NotEmpty(t, key)
+
+	_, err = svc.List(t.Context(), service.ListFilter{ProjectKey: key, IncludeOneShot: true})
+	var filterErr *service.ProjectFilterError
+	require.ErrorAs(t, err, &filterErr)
+}
+
+// A directory name may end in a space; trimming it would resolve a
+// different directory than the one sync records.
+func TestResolveProjectKeepsTrailingSpaceInDirectoryName(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "widgets ")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	svc := service.NewDirectBackend(dbtest.OpenTestDB(t), nil)
+
+	resolution, err := service.ResolveProject(t.Context(), svc, dir)
+	require.NoError(t, err)
+	assert.Equal(t, dir, resolution.Cwd)
+}
