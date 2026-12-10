@@ -25,13 +25,7 @@ var harnessOpening = regexp.MustCompile(`^(?:` +
 // delegated-task report, or a T3 pull-request watch notice. A marker quoted
 // past the first line does not match.
 func isHarnessMessage(content string) bool {
-	text := trimClaudeSystemMessagePrefix(content)
-	if strings.HasPrefix(text, "Context handoff") {
-		if _, rest, ok := strings.Cut(text, "\n\nUser message:\n"); ok {
-			text = rest
-		}
-	}
-	line, _, _ := strings.Cut(text, "\n")
+	line, _, _ := strings.Cut(content, "\n")
 	return harnessOpening.MatchString(line)
 }
 
