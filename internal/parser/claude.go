@@ -463,6 +463,10 @@ func claudeParseFile(
 			allHaveUUID = false
 		}
 
+		if lineage != nil && uuid != "" && uuid == lineage.branchRoot {
+			line = `{"isMeta":true,` + strings.TrimPrefix(strings.TrimSpace(line), "{")
+		}
+
 		ts := extractTimestamp(line)
 
 		entries = append(entries, dagEntry{

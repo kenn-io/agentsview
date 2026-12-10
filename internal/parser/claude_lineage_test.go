@@ -1381,6 +1381,24 @@ func TestClaudeMarkedForkDropsCopiedPromptAcrossBranches(t *testing.T) {
 	assert.Contains(t, own, "branch two")
 }
 
+func TestClaudeMarkedForkDropsCopiedPromptAtBranchPoint(t *testing.T) {
+	t.Parallel()
+	_, path := writeLineageFixture(t, "unused.jsonl", "", "c.jsonl", strings.Join([]string{
+		markedForkLine(lineageUserLine("u1", "", "2026-01-01T10:00:00Z", "c", "", "copied prompt"), "parent"),
+		lineageAssistantLine("a1", "u1", "2026-01-01T10:00:05Z", "c", "", "m1", "answer one", 1),
+		lineageAssistantLine("a2", "u1", "2026-01-01T10:00:06Z", "c", "", "m2", "answer two", 1),
+	}, "\n")+"\n")
+	results, _, err := claudeParseFile(t.Context(), path, "project", "local", claudeParseOptions{siblingLineage: true})
+	require.NoError(t, err)
+	require.NotEmpty(t, results)
+	for _, r := range results {
+		for _, m := range r.Messages {
+			assert.NotEqual(t, "copied prompt", m.Content)
+		}
+		assert.Zero(t, r.Session.UserMessageCount)
+	}
+}
+
 func TestClaudeMarkedForkKeepsRowsWhenCopyIsUnprovable(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {

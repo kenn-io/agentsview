@@ -132,6 +132,10 @@ type claudeLineagePlan struct {
 	// dropUUIDs holds the dropped uuids so retained entries whose
 	// parentUuid points into the dropped region can be re-rooted.
 	dropUUIDs map[string]struct{}
+	// branchRoot is the copied row a marked fork keeps as the single root
+	// its branches hang off; its content is hidden so a copied prompt is
+	// not counted again.
+	branchRoot string
 	// marked is true when the copied prefix is identified by forkedFrom
 	// markers, so it is dropped even at a branched boundary and the fork
 	// stays listed with its parent before it writes anything of its own.
@@ -639,7 +643,7 @@ func claudeDerivedFromLauncher(line []byte, sessionID string) string {
 // entries carry forkedFrom markers, or returns nil when the head shows none.
 // The copied run is the leading uuid-bearing lines up to the first unmarked
 // one, so it needs no parent transcript; the last marker names the parent. A
-// branched boundary keeps the copies, as the other trims do.
+// branched boundary keeps its last copied row as a hidden root.
 func claudeResolveMarkedForkLineage(
 	ctx context.Context, path string,
 ) (*claudeLineagePlan, error) {
@@ -687,13 +691,15 @@ scan:
 	}
 	// The markers identify the copies, so they are dropped even at a
 	// branched boundary. There the last copied row stays as the single root
-	// the branches hang off, so the DAG keeps its branch semantics.
+	// the branches hang off, so the DAG keeps its branch semantics, and its
+	// content is hidden.
 	var ok bool
 	plan.dropCount = markedThrough
 	plan.dropUUIDs, ok = claudeReplayTrim(forkSeq, markedThrough)
 	if !ok {
 		plan.dropCount--
-		delete(plan.dropUUIDs, forkSeq[markedThrough-1].uuid)
+		plan.branchRoot = forkSeq[markedThrough-1].uuid
+		delete(plan.dropUUIDs, plan.branchRoot)
 	}
 	return plan, nil
 }
