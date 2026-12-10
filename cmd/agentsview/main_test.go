@@ -1275,27 +1275,37 @@ func TestStartFileWatcherUsesSyncInterval(t *testing.T) {
 	project := filepath.Join(projects, "project-a")
 	require.NoError(t, os.MkdirAll(project, 0o700))
 	cfg := config.Config{
-		SyncInterval: time.Second,
+		SyncInterval: time.Hour,
 		AgentDirs:    map[parser.AgentType][]string{parser.AgentClaude: {projects}},
 	}
-	calls := make(chan time.Time, 8)
-	watcher := startFileWatcher(cfg, cfg.SyncInterval, nil,
-		func(context.Context, agentsync.WatchBatch) error {
-			calls <- time.Now()
-			return nil
-		}, agentsync.WatcherOptions{})
-	t.Cleanup(watcher.stop)
-	require.Empty(t, watcher.unwatchedDirs)
-	watcher.openDispatch()
-	path := filepath.Join(project, "active.jsonl")
-	require.NoError(t, os.WriteFile(path, []byte("first\n"), 0o600))
-	first := receiveArchiveTest(t, calls)
-	require.NoError(t, os.WriteFile(path, []byte("second\n"), 0o600))
-	gap := receiveArchiveTest(t, calls).Sub(first)
-	// Callback timestamps follow dispatch; allow scheduling delay before the first timestamp.
-	const dispatchJitter = 250 * time.Millisecond
-	assert.GreaterOrEqual(t, gap, cfg.SyncInterval-dispatchJitter)
-	assert.Less(t, gap, 4*time.Second)
+	watch := func(interval time.Duration) <-chan []string {
+		calls := make(chan []string, 8)
+		watcher := startFileWatcher(cfg, interval, nil,
+			func(_ context.Context, batch agentsync.WatchBatch) error {
+				calls <- batch.Paths
+				return nil
+			}, agentsync.WatcherOptions{})
+		t.Cleanup(watcher.stop)
+		require.Empty(t, watcher.unwatchedDirs)
+		watcher.openDispatch()
+		return calls
+	}
+	paced := watch(cfg.SyncInterval)
+	unpaced := watch(cfg.SyncInterval)
+	write := func(name string) {
+		path := filepath.Join(project, name)
+		require.NoError(t, os.WriteFile(path, []byte(name), 0o600))
+		for !slices.Contains(receiveArchiveTest(t, unpaced), path) {
+		}
+	}
+
+	write("first.jsonl")
+	receiveArchiveTest(t, paced)
+	// The unpaced watcher syncs two more changes while the paced one,
+	// seeing the same files, must still be holding them.
+	write("second.jsonl")
+	write("third.jsonl")
+	assert.Empty(t, paced, "a change synced before the sync interval elapsed")
 }
 
 func TestCollectWatchRootsPreservesDirsSharingWatchRoot(t *testing.T) {
