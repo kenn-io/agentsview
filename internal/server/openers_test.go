@@ -197,3 +197,17 @@ func TestLaunchOpenerEditorBundleUsesOpenA(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "-a\n"+bundle+"\n"+dir+"\n", string(got))
 }
+
+func TestLaunchOpenerReportsOpenFailure(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("test fixture uses a POSIX executable script")
+	}
+	bindir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(bindir, "open"), []byte(
+		"#!/bin/sh\necho 'Unable to find application' >&2\nexit 1\n"), 0o755))
+	t.Setenv("PATH", bindir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	err := launchOpener(t.Context(),
+		Opener{Kind: "editor", Bin: "/Applications/Gone.app"}, t.TempDir())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "Unable to find application")
+}
