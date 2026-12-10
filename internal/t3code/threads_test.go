@@ -47,11 +47,13 @@ func TestNativeSession(t *testing.T) {
 		t3test.Subagent{ChildThreadID: "app-owned", Driver: "claudeAgent", Origin: "app_owned", TaskID: "x1"},
 		t3test.Subagent{ChildThreadID: "codex-sub", Driver: "codex", Origin: "provider_native", TaskID: "x2"},
 	)
+	escapedLink := "https://app.t3.codes/threads/inst/thread%3Adelegated-task%3Acommand%253Amcp%253Aabc"
 
 	for _, tc := range []struct{ input, want string }{
 		{thread, native},
 		{"https://app.t3.codes/threads/inst/" + thread, native},
 		{delegated, "third"},
+		{escapedLink, "third"},
 		{"null-ordinal", "ordered"},
 		{"only-null", "lone"},
 		{"resumed", ""},
@@ -109,6 +111,7 @@ func TestNativeSessionMissingState(t *testing.T) {
 	// An older T3 without orchestration v2 has no tables to read.
 	path := t3test.Write(t, t.TempDir(),
 		t3test.Row{ThreadID: thread, Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: native})
+	require.NoError(t, exec(t, path, `DROP TABLE orchestration_v2_projection_subagents`))
 	require.NoError(t, exec(t, path, `DROP TABLE orchestration_v2_projection_provider_threads`))
 	got, err = t3code.NativeSession(t.Context(), path, thread)
 	require.NoError(t, err)

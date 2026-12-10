@@ -87,3 +87,14 @@ func TestResolveSessionIDsEndpointT3Link(t *testing.T) {
 		assert.Equal(t, want, resp.IDs, input)
 	}
 }
+
+func TestSessionsRouteServesEncodedT3Link(t *testing.T) {
+	te := setup(t)
+	link := "https://app.t3.codes/threads/56b46e7a-0000-0000-0000-000000000000/04d9fffc-1111-4222-8333-444455556666"
+	plain := te.get(t, "/sessions/04d9fffc-1111-4222-8333-444455556666")
+	assertStatus(t, plain, http.StatusOK)
+	w := te.get(t, "/sessions/"+url.PathEscape(link))
+	assertStatus(t, w, http.StatusOK)
+	assert.Empty(t, w.Header().Get("Location"))
+	assert.Equal(t, plain.Body.String(), w.Body.String())
+}

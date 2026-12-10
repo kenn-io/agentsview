@@ -65,34 +65,47 @@ func TestFindSessionIDsByRawSuffixTrashedExact(t *testing.T) {
 }
 
 func TestFindSessionIDsByRawSuffixT3Thread(t *testing.T) {
-	const (
-		thread = "04d9fffc-1111-4222-8333-444455556666"
-		native = "ed025b1d-aaaa-4bbb-8ccc-ddddeeeeffff"
-	)
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
-	t.Setenv("T3CODE_HOME", home)
-	t3test.Write(t, home,
-		t3test.Row{ThreadID: thread, Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: native},
-		t3test.Row{ThreadID: "unarchived", Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: "never-synced"},
-	)
+	w := t3test.WriteWalk(t, home)
 	d := dbtest.OpenTestDB(t)
-	dbtest.SeedSession(t, d, "antigravity-cli:"+native, "p1")
+	for _, id := range w.Archived {
+		dbtest.SeedSession(t, d, id, "p1")
+	}
+	dbtest.SeedSession(t, d, "pi:"+w.PiID, "p1", func(s *db.Session) {
+		s.Agent, s.FilePath = "pi", &w.PiPath
+	})
 	svc := service.NewDirectBackend(d, nil, service.WithConfiguredT3Code())
 
-	ids, err := svc.FindSessionIDsByRawSuffix(t.Context(), thread, 2)
-	require.NoError(t, err)
-	assert.Equal(t, []string{"antigravity-cli:" + native}, ids)
-
-	ids, err = svc.FindSessionIDsByRawSuffix(t.Context(), "unarchived", 2)
-	require.NoError(t, err)
-	assert.Empty(t, ids)
+	for _, tc := range w.Cases {
+		t.Run(tc.Name, func(t *testing.T) {
+			ids, err := svc.FindSessionIDsByRawSuffix(t.Context(), tc.Input, 2)
+			require.NoError(t, err)
+			if tc.Want == "" {
+				assert.Empty(t, ids)
+				return
+			}
+			assert.Equal(t, []string{tc.Want}, ids)
+		})
+	}
 
 	// Without T3 configured, a thread ID is not found.
-	ids, err = service.NewDirectBackend(d, nil).FindSessionIDsByRawSuffix(t.Context(), thread, 2)
+	ids, err := service.NewDirectBackend(d, nil).FindSessionIDsByRawSuffix(t.Context(), w.Cases[1].Input, 2)
 	require.NoError(t, err)
 	assert.Empty(t, ids)
+
+	// A second archived row at the same path makes the lookup ambiguous;
+	// limit 1 still returns one ID.
+	dbtest.SeedSession(t, d, "omp:"+w.PiID, "p1", func(s *db.Session) {
+		s.Agent, s.FilePath = "omp", &w.PiPath
+	})
+	ids, err = svc.FindSessionIDsByRawSuffix(t.Context(), "pi-thread", 2)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"omp:" + w.PiID, "pi:" + w.PiID}, ids)
+	ids, err = svc.FindSessionIDsByRawSuffix(t.Context(), "pi-thread", 1)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"omp:" + w.PiID}, ids)
 }
 
 func TestFindSessionIDsByRawSuffixT3TrashedMapped(t *testing.T) {
@@ -172,18 +185,6 @@ func TestFindSessionIDsByRawSuffixT3PiPath(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, want, ids, thread)
 	}
-
-	// A second archived row at the same path makes the lookup ambiguous;
-	// limit 1 still returns one ID.
-	dbtest.SeedSession(t, d, "omp:pi-real", "p1", func(s *db.Session) {
-		s.Agent, s.FilePath = "omp", &same
-	})
-	ids, err := svc.FindSessionIDsByRawSuffix(t.Context(), "same", 2)
-	require.NoError(t, err)
-	assert.Equal(t, []string{"omp:pi-real", "pi:pi-real"}, ids)
-	ids, err = svc.FindSessionIDsByRawSuffix(t.Context(), "same", 1)
-	require.NoError(t, err)
-	assert.Equal(t, []string{"omp:pi-real"}, ids)
 }
 
 func TestFindSessionIDsByRawSuffixT3ReadError(t *testing.T) {

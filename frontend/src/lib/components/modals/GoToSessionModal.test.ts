@@ -130,26 +130,33 @@ describe("GoToSessionModal", () => {
   });
 
   it.each([
-    ["a pasted T3 link", `https://app.t3.codes/threads/56b46e7a-0000-0000-0000-000000000000/${UUID}`],
-    ["a bare thread UUID", UUID],
-    ["a resumed delegated thread", "thread:delegated-task:command%3Amcp%3Aabc"],
-  ])("falls back to the raw lookup for %s and opens the one session it maps to", async (_name, input) => {
-    await open();
-    const mapped = "antigravity-cli:ed025b1d";
-    harness.resolveSessionIds
-      .mockResolvedValueOnce({ ids: [] })
-      .mockResolvedValueOnce({ ids: [mapped] });
-    await setInput(input);
+    [
+      "a pasted T3 link",
+      `https://app.t3.codes/threads/56b46e7a-0000-0000-0000-000000000000/${UUID}`,
+      "antigravity-cli:ed025b1d",
+    ],
+    ["a bare thread UUID", UUID, "antigravity-cli:ed025b1d"],
+    ["a resumed delegated thread", "thread:delegated-task:command%3Amcp%3Aabc", "claude:9f3b1c2d"],
+    ["a Claude subagent thread", "7c1e2f3a-0000-4000-8000-00000000c1d0", "agent-ab0d788a9cd0dc3f1"],
+  ])(
+    "falls back to the raw lookup for %s and opens the one session it maps to",
+    async (_name, input, mapped) => {
+      await open();
+      harness.resolveSessionIds
+        .mockResolvedValueOnce({ ids: [] })
+        .mockResolvedValueOnce({ ids: [mapped] });
+      await setInput(input);
 
-    await pressKey("Enter");
+      await pressKey("Enter");
 
-    expect(harness.resolveSessionIds).toHaveBeenLastCalledWith(
-      { partial: input, raw_suffix: true, limit: 2 },
-      expect.objectContaining({ signal: expect.any(AbortSignal) }),
-    );
-    expect(harness.sessions.navigateToSession).toHaveBeenCalledExactlyOnceWith(mapped);
-    expect(ui.activeModal).toBeNull();
-  });
+      expect(harness.resolveSessionIds).toHaveBeenLastCalledWith(
+        { partial: input, raw_suffix: true, limit: 2 },
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      );
+      expect(harness.sessions.navigateToSession).toHaveBeenCalledExactlyOnceWith(mapped);
+      expect(ui.activeModal).toBeNull();
+    },
+  );
 
   it("resolves an opaque session ID", async () => {
     const id = "test-session-project-reclassification-nested";
