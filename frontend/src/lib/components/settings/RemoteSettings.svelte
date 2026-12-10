@@ -72,23 +72,9 @@
 
   onDestroy(() => versionRead.cancel());
 
-  let selectionError: string | null = $state(null);
-
-  /**
-   * Saves the choice before announcing it and reloading into it. The actions
-   * hold the remote-change lock until the reload, so a second choice cannot
-   * race the first.
-   */
+  /** Saves the choice, then announces it and reloads into it, still holding the lock. */
   async function applySelection(serverUrl: string, token: string, message: string) {
-    if (!remoteChange.begin()) return;
-    selectionError = null;
-    try {
-      await commitRemoteSelection({ serverUrl, token });
-    } catch {
-      selectionError = m.app_auth_save_failed();
-      remoteChange.end();
-      return;
-    }
+    if (!(await remoteChange.save(() => commitRemoteSelection({ serverUrl, token })))) return;
     saveMsg = message;
     setTimeout(() => window.location.reload(), 500);
   }
@@ -192,12 +178,6 @@
           {m.settings_remote_disconnect()}
         </Button>
       </div>
-      {#if selectionError}
-        <p class="msg error control-offset" role="alert">{selectionError}</p>
-      {/if}
-      {#if saveMsg}
-        <p class="msg success control-offset">{saveMsg}</p>
-      {/if}
     {:else}
       <div class="setting-row">
         <label class="setting-label" for="remote-url">{m.settings_remote_server_url()}</label>
@@ -247,13 +227,13 @@
           {result.message}
         </p>
       {/each}
+    {/if}
 
-      {#if selectionError}
-        <p class="msg error control-offset" role="alert">{selectionError}</p>
-      {/if}
-      {#if saveMsg}
-        <p class="msg success control-offset">{saveMsg}</p>
-      {/if}
+    {#if remoteChange.error}
+      <p class="msg error control-offset" role="alert">{remoteChange.error}</p>
+    {/if}
+    {#if saveMsg}
+      <p class="msg success control-offset">{saveMsg}</p>
     {/if}
   </div>
 </div>

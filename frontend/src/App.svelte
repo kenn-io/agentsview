@@ -76,30 +76,15 @@
     needsAuth: settings.needsAuth,
     sessionId: router.sessionId,
   }));
-  let globalAuthError: string | null = $state(null);
   async function handleGlobalAuth() {
     const token = globalAuthToken.trim();
-    if (!token || !remoteChange.begin()) return;
-    globalAuthError = null;
-    try {
-      await commitAuthToken(token);
-    } catch {
-      globalAuthError = m.app_auth_save_failed();
-      remoteChange.end();
-      return;
-    }
+    if (!token || !(await remoteChange.save(() => commitAuthToken(token)))) return;
     // Full reload ensures all stores (settings, sessions, starred,
     // sync, pins, etc.) reinitialize with the new credentials.
     window.location.reload();
   }
   async function handleGlobalDisconnect() {
-    if (!remoteChange.begin()) return;
-    globalAuthError = null;
-    try {
-      await commitRemoteSelection({ serverUrl: "", token: "" });
-    } catch {
-      globalAuthError = m.app_auth_save_failed();
-      remoteChange.end();
+    if (!(await remoteChange.save(() => commitRemoteSelection({ serverUrl: "", token: "" })))) {
       return;
     }
     settings.needsAuth = false;
@@ -867,8 +852,8 @@
           {m.app_auth_authenticate()}
         </button>
       </div>
-      {#if globalAuthError}
-        <p class="auth-card-error" role="alert">{globalAuthError}</p>
+      {#if remoteChange.error}
+        <p class="auth-card-error" role="alert">{remoteChange.error}</p>
       {/if}
       <button
         class="auth-card-disconnect"

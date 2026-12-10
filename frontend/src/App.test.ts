@@ -22,6 +22,7 @@ import { ui } from "./lib/stores/ui.svelte.js";
 import { usage } from "./lib/stores/usage.svelte.js";
 import { yokedDates } from "./lib/stores/yokedDates.svelte.js";
 import { remoteChange } from "./lib/stores/remoteChange.svelte.js";
+import { stubPendingDesktopSave } from "./lib/test-support/desktop-save.js";
 import type { DbMessage as Message } from "./lib/api/generated/index.js";
 import { hasVisibleSegments } from "./lib/utils/content-parser.js";
 import { SessionsService } from "./lib/api/generated/index.js";
@@ -2383,23 +2384,7 @@ it("saves a remote server's new auth token before reloading", async () => {
   router.route = "sessions";
   settings.needsAuth = true;
   localStorage.setItem("agentsview-server-url", "https://remote.example.test");
-  const reload = vi.fn();
-  const originalLocation = window.location;
-  let finishWrite!: () => void;
-  const invoke = vi.fn(
-    () =>
-      new Promise<void>((resolve) => {
-        finishWrite = resolve;
-      }),
-  );
-  vi.stubGlobal("__TAURI__", { core: { invoke } });
-  Object.defineProperty(window, "location", {
-    value: { reload },
-    writable: true,
-  });
-  onTestFinished(() => {
-    Object.defineProperty(window, "location", { value: originalLocation, writable: true });
-  });
+  const { invoke, reload, finishSave } = stubPendingDesktopSave();
   component = mount(App, { target: document.body });
   await flushEffects();
 
@@ -2422,7 +2407,7 @@ it("saves a remote server's new auth token before reloading", async () => {
   await flushEffects();
   expect(invoke).toHaveBeenCalledOnce();
 
-  finishWrite();
+  finishSave();
   await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
   expect(localStorage.getItem("agentsview-auth-token::https://remote.example.test")).toBe(
     "fresh-token",
@@ -2434,23 +2419,7 @@ it("ignores authentication while a disconnect is saving", async () => {
   router.route = "sessions";
   settings.needsAuth = true;
   localStorage.setItem("agentsview-server-url", "https://remote.example.test");
-  const reload = vi.fn();
-  const originalLocation = window.location;
-  let finishWrite!: () => void;
-  const invoke = vi.fn(
-    () =>
-      new Promise<void>((resolve) => {
-        finishWrite = resolve;
-      }),
-  );
-  vi.stubGlobal("__TAURI__", { core: { invoke } });
-  Object.defineProperty(window, "location", {
-    value: { reload },
-    writable: true,
-  });
-  onTestFinished(() => {
-    Object.defineProperty(window, "location", { value: originalLocation, writable: true });
-  });
+  const { invoke, reload, finishSave } = stubPendingDesktopSave();
   component = mount(App, { target: document.body });
   await flushEffects();
 
@@ -2471,7 +2440,7 @@ it("ignores authentication while a disconnect is saving", async () => {
     selection: { serverUrl: "", token: "" },
   });
 
-  finishWrite();
+  finishSave();
   await vi.waitFor(() => expect(localStorage.getItem("agentsview-server-url")).toBeNull());
   expect(invoke).toHaveBeenCalledOnce();
   expect(reload).not.toHaveBeenCalled();
@@ -2483,23 +2452,7 @@ it("keeps a Settings token save from being undone after leaving Settings", async
   settings.needsAuth = true;
   settings.loaded = true;
   localStorage.setItem("agentsview-server-url", "https://remote.example.test");
-  const reload = vi.fn();
-  const originalLocation = window.location;
-  let finishWrite!: () => void;
-  const invoke = vi.fn(
-    () =>
-      new Promise<void>((resolve) => {
-        finishWrite = resolve;
-      }),
-  );
-  vi.stubGlobal("__TAURI__", { core: { invoke } });
-  Object.defineProperty(window, "location", {
-    value: { reload },
-    writable: true,
-  });
-  onTestFinished(() => {
-    Object.defineProperty(window, "location", { value: originalLocation, writable: true });
-  });
+  const { invoke, reload, finishSave } = stubPendingDesktopSave();
   component = mount(App, { target: document.body });
   await flushEffects();
 
@@ -2519,7 +2472,7 @@ it("keeps a Settings token save from being undone after leaving Settings", async
   await flushEffects();
   expect(invoke).toHaveBeenCalledOnce();
 
-  finishWrite();
+  finishSave();
   await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
   expect(localStorage.getItem("agentsview-server-url")).toBe("https://remote.example.test");
   expect(localStorage.getItem("agentsview-auth-token::https://remote.example.test")).toBe(

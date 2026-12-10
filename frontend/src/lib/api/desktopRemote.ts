@@ -20,7 +20,6 @@ export interface RemoteSelection {
 type DesktopInvoke = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
 
 function desktopInvoke(): DesktopInvoke | undefined {
-  if (typeof window === "undefined") return;
   const tauri = (window as Window & { __TAURI__?: { core?: { invoke?: DesktopInvoke } } })
     .__TAURI__;
   return tauri?.core?.invoke;
@@ -83,13 +82,10 @@ export async function commitRemoteSelection(selection: RemoteSelection): Promise
 }
 
 /** Records a new token for the currently selected server. */
-export function commitAuthToken(token: string): Promise<void> {
+export async function commitAuthToken(token: string): Promise<void> {
   const serverUrl = getServerUrl();
+  if (serverUrl) return commitRemoteSelection({ serverUrl, token });
   // The local backend's token is not part of the remote choice, so only this
   // origin stores it.
-  if (!serverUrl) {
-    setAuthToken(token);
-    return Promise.resolve();
-  }
-  return commitRemoteSelection({ serverUrl, token });
+  setAuthToken(token);
 }

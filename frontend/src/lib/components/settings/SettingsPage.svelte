@@ -105,39 +105,16 @@
     settings.load();
   });
 
-  let remoteSaveError: string | null = $state(null);
-
   async function handleAuthSubmit() {
     const token = authTokenInput.trim();
-    if (!token || !remoteChange.begin()) return;
-    remoteSaveError = null;
-    try {
-      await commitAuthToken(token);
-    } catch {
-      remoteSaveError = m.app_auth_save_failed();
-      remoteChange.end();
-      return;
+    if (token && (await remoteChange.save(() => commitAuthToken(token)))) {
+      window.location.reload();
     }
-    window.location.reload();
   }
 
-  /**
-   * Returns to the local backend; false when another action is running or the
-   * choice could not be saved. On success the caller still holds the
-   * remote-change lock and releases it when it leaves the authentication prompt.
-   */
-  async function disconnectRemote(): Promise<boolean> {
-    if (!remoteChange.begin()) return false;
-    remoteSaveError = null;
-    try {
-      await commitRemoteSelection({ serverUrl: "", token: "" });
-      return true;
-    } catch {
-      remoteSaveError = m.app_auth_save_failed();
-      remoteChange.end();
-      return false;
-    }
-  }
+  /** Returns to the local backend; see `remoteChange.save` for the result. */
+  const disconnectRemote = () =>
+    remoteChange.save(() => commitRemoteSelection({ serverUrl: "", token: "" }));
 </script>
 
 <div
@@ -164,8 +141,8 @@
             >
               {m.app_auth_disconnect_reset()}
             </button>
-            {#if remoteSaveError}
-              <p class="auth-error" role="alert">{remoteSaveError}</p>
+            {#if remoteChange.error}
+              <p class="auth-error" role="alert">{remoteChange.error}</p>
             {/if}
           {/if}
         </div>
@@ -194,8 +171,8 @@
               {m.app_auth_authenticate()}
             </button>
           </div>
-          {#if remoteSaveError}
-            <p class="auth-error" role="alert">{remoteSaveError}</p>
+          {#if remoteChange.error}
+            <p class="auth-error" role="alert">{remoteChange.error}</p>
           {/if}
           <button
             class="auth-disconnect"

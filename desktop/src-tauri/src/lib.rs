@@ -667,19 +667,17 @@ mod remote_selection_tests {
     }
 
     #[test]
-    fn remote_choice_round_trips_with_exact_token() {
-        let config = tempfile::tempdir().expect("config dir");
+    fn remote_choice_round_trips_with_exact_token_into_a_new_directory() {
+        let root = tempfile::tempdir().expect("root");
+        let config = root.path().join("nested").join("config");
         let remote = selection(
             "https://remote.example.test/archive",
             "token \"quoted\" \\ </script>",
         );
 
-        save_remote_selection(config.path(), &remote).expect("save");
+        save_remote_selection(&config, &remote).expect("save");
 
-        assert_eq!(
-            load_remote_selection(config.path()).expect("load"),
-            Some(remote)
-        );
+        assert_eq!(load_remote_selection(&config).expect("load"), Some(remote));
     }
 
     #[test]
@@ -728,20 +726,6 @@ mod remote_selection_tests {
 
         let err = load_remote_selection(config.path()).expect_err("corrupt file must fail");
         assert_eq!(err.kind(), io::ErrorKind::InvalidData);
-    }
-
-    #[test]
-    fn save_creates_a_missing_config_directory() {
-        let root = tempfile::tempdir().expect("root");
-        let config = root.path().join("nested").join("config");
-
-        save_remote_selection(&config, &selection("https://remote.example.test", "t"))
-            .expect("save");
-
-        assert_eq!(
-            load_remote_selection(&config).expect("load"),
-            Some(selection("https://remote.example.test", "t"))
-        );
     }
 
     #[cfg(unix)]
@@ -1231,18 +1215,15 @@ fn load_remote_selection(config_dir: &Path) -> io::Result<Option<RemoteSelection
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(err) => return Err(err),
     };
-    let mut selection: RemoteSelection = serde_json::from_str(&content)
-        .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
-    if selection.server_url.trim().is_empty() {
-        selection.server_url.clear();
-        selection.token.clear();
-    }
-    Ok(Some(selection))
+    serde_json::from_str(&content)
+        .map(Some)
+        .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))
 }
 
-/// Records the choice atomically with owner-only permissions. Disconnecting
-/// writes an empty `server_url` rather than deleting the file, so a WebView
-/// origin that still remembers an older remote server cannot bring it back.
+/// Records the choice atomically, with the owner-only modes the desktop logs
+/// use, because the file holds a bearer token. Disconnecting writes an empty
+/// `server_url` rather than deleting the file, so a WebView origin that still
+/// remembers an older remote server cannot bring it back.
 fn save_remote_selection(config_dir: &Path, selection: &RemoteSelection) -> io::Result<()> {
     let mut selection = selection.clone();
     if selection.server_url.trim().is_empty() {
@@ -1250,10 +1231,10 @@ fn save_remote_selection(config_dir: &Path, selection: &RemoteSelection) -> io::
         selection.token.clear();
     }
     fs::create_dir_all(config_dir)?;
-    set_private_directory_permissions(config_dir)?;
+    tighten_desktop_log_dir_permissions(config_dir)?;
     let content = serde_json::to_vec(&selection).map_err(io::Error::other)?;
     let mut temp = tempfile::NamedTempFile::new_in(config_dir)?;
-    set_private_file_permissions(temp.as_file())?;
+    tighten_desktop_log_file_permissions(temp.as_file())?;
     temp.as_file_mut().write_all(&content)?;
     temp.as_file_mut().sync_all()?;
     temp.persist(remote_settings_path(config_dir))
@@ -3805,17 +3786,6 @@ fn tighten_desktop_log_file_permissions(file: &fs::File) -> io::Result<()> {
 #[cfg(not(unix))]
 fn tighten_desktop_log_file_permissions(_file: &fs::File) -> io::Result<()> {
     Ok(())
-}
-
-/// The remote settings file holds a bearer token on every platform. Unix uses
-/// the same owner-only mode as desktop logs; Windows' current user profile
-/// ACL is the platform equivalent for a file created there.
-fn set_private_file_permissions(file: &fs::File) -> io::Result<()> {
-    tighten_desktop_log_file_permissions(file)
-}
-
-fn set_private_directory_permissions(path: &Path) -> io::Result<()> {
-    tighten_desktop_log_dir_permissions(path)
 }
 
 fn write_labeled_log_record(file: &mut fs::File, label: &str, record: &str) -> io::Result<()> {

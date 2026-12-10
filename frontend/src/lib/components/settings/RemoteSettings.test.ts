@@ -6,6 +6,7 @@ import { tick } from "svelte";
 import { initI18n } from "../../i18n/index.js";
 import { settings } from "../../stores/settings.svelte.js";
 import { remoteChange } from "../../stores/remoteChange.svelte.js";
+import { stubPendingDesktopSave } from "../../test-support/desktop-save.js";
 import RemoteSettings from "./RemoteSettings.svelte";
 
 beforeEach(() => {
@@ -83,19 +84,9 @@ describe("RemoteSettings", () => {
   });
 
   it("reloads only after the desktop has recorded the new server", async () => {
-    const originalLocation = window.location;
-    const reload = vi.fn();
-    let finishWrite!: () => void;
-    const invoke = vi.fn(
-      () =>
-        new Promise<void>((resolve) => {
-          finishWrite = resolve;
-        }),
-    );
-    vi.stubGlobal("__TAURI__", { core: { invoke } });
+    const { invoke, reload, finishSave } = stubPendingDesktopSave();
     vi.useFakeTimers();
     try {
-      Object.defineProperty(window, "location", { value: { reload }, writable: true });
       const view = render(RemoteSettings);
       await fireEvent.input(view.getByLabelText("Server URL"), {
         target: { value: "https://remote.example.test/" },
@@ -112,7 +103,7 @@ describe("RemoteSettings", () => {
       expect(reload).not.toHaveBeenCalled();
       expect(localStorage.getItem("agentsview-server-url")).toBeNull();
 
-      finishWrite();
+      finishSave();
       await vi.advanceTimersByTimeAsync(0);
       expect((view.getByRole("button", { name: "Connect" }) as HTMLButtonElement).disabled).toBe(
         true,
@@ -123,19 +114,15 @@ describe("RemoteSettings", () => {
       expect(reload).toHaveBeenCalledOnce();
     } finally {
       vi.useRealTimers();
-      Object.defineProperty(window, "location", { value: originalLocation, writable: true });
     }
   });
 
   it("stays on the remote server and reports the failure when disconnecting cannot be saved", async () => {
-    const originalLocation = window.location;
-    const reload = vi.fn();
     localStorage.setItem("agentsview-server-url", "https://remote.example.test");
-    const invoke = vi.fn().mockRejectedValue(new Error("disk full"));
-    vi.stubGlobal("__TAURI__", { core: { invoke } });
+    const { invoke, reload } = stubPendingDesktopSave();
+    invoke.mockRejectedValue(new Error("disk full"));
     vi.useFakeTimers();
     try {
-      Object.defineProperty(window, "location", { value: { reload }, writable: true });
       const view = render(RemoteSettings);
       await fireEvent.click(view.getByRole("button", { name: "Disconnect" }));
       await vi.advanceTimersByTimeAsync(1_000);
@@ -143,11 +130,13 @@ describe("RemoteSettings", () => {
       expect(view.getByRole("alert").textContent).toBe(
         "Couldn't save the server choice, so nothing changed. Try again.",
       );
+      expect((view.getByRole("button", { name: "Disconnect" }) as HTMLButtonElement).disabled).toBe(
+        false,
+      );
       expect(localStorage.getItem("agentsview-server-url")).toBe("https://remote.example.test");
       expect(reload).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
-      Object.defineProperty(window, "location", { value: originalLocation, writable: true });
     }
   });
 
