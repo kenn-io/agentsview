@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -68,27 +67,24 @@ var darwinOpenerCandidates = []openerCandidate{
 	// File manager is always Finder on macOS — use "open" command
 	{"finder", "Finder", "files", []string{"open"}, ""},
 
-	// Editors (GUI only — CLI editors like vim need a TTY). The shell
-	// command is only on PATH after the editor's install-command step, so
-	// also look inside the app bundle.
+	// Editors (GUI only — CLI editors like vim need a TTY)
+	// An editor dragged into /Applications has no PATH command until
+	// its "Install command in PATH" step runs, so fall back to the
+	// .app bundle, which launches through `open -a`.
 	{"cursor", "Cursor", "editor", []string{
 		"cursor",
-		"/Applications/Cursor.app/Contents/Resources/app/bin/cursor",
-		"/Applications/Cursor.app/Contents/Resources/app/bin/code",
-		"/Applications/Grok Build.app/Contents/Resources/app/bin/code",
+		"/Applications/Cursor.app",
+		"/Applications/Grok Build.app",
 	}, ""},
 	{"vscode", "VS Code", "editor", []string{
 		"code",
-		"/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code",
+		"/Applications/Visual Studio Code.app",
 	}, ""},
-	{"zed", "Zed", "editor", []string{
-		"zed",
-		"/Applications/Zed.app/Contents/MacOS/cli",
-	}, ""},
+	{"zed", "Zed", "editor", []string{"zed", "/Applications/Zed.app"}, ""},
 	{"xcode", "Xcode", "editor", []string{"xed"}, ""},
 	{"sublime", "Sublime Text", "editor", []string{
 		"subl",
-		"/Applications/Sublime Text.app/Contents/SharedSupport/bin/subl",
+		"/Applications/Sublime Text.app",
 	}, ""},
 
 	// Claude Desktop — detected via app bundle. Uses claude:// URL
@@ -152,7 +148,21 @@ var (
 	openerCacheTTL = 60 * time.Second
 )
 
-// findOpeners returns the candidates installed on this machine.
+func detectOpeners() []Opener {
+	openerCacheMu.Lock()
+	defer openerCacheMu.Unlock()
+
+	if time.Since(openerCacheAt) < openerCacheTTL && openerCache != nil {
+		return openerCache
+	}
+
+	result := findOpeners(openerCandidatesFor(runtime.GOOS))
+
+	openerCache = result
+	openerCacheAt = time.Now()
+	return result
+}
+
 func findOpeners(candidates []openerCandidate) []Opener {
 	var result []Opener
 	for _, c := range candidates {
@@ -168,11 +178,19 @@ func findOpeners(candidates []openerCandidate) []Opener {
 				continue
 			}
 		}
-		// Fall back to PATH-based binary detection.
+		// Fall back to PATH-based binary detection. An .app entry
+		// is an on-disk bundle, checked with os.Stat.
 		for _, bin := range c.bins {
-			path, err := exec.LookPath(bin)
-			if err != nil {
-				continue
+			path := bin
+			if isAppBundle(bin) {
+				if _, err := os.Stat(bin); err != nil {
+					continue
+				}
+			} else {
+				var err error
+				if path, err = exec.LookPath(bin); err != nil {
+					continue
+				}
 			}
 			result = append(result, Opener{
 				ID:   c.id,
@@ -183,21 +201,7 @@ func findOpeners(candidates []openerCandidate) []Opener {
 			break // found one binary for this candidate
 		}
 	}
-	return result
-}
 
-func detectOpeners() []Opener {
-	openerCacheMu.Lock()
-	defer openerCacheMu.Unlock()
-
-	if time.Since(openerCacheAt) < openerCacheTTL && openerCache != nil {
-		return openerCache
-	}
-
-	result := findOpeners(openerCandidatesFor(runtime.GOOS))
-
-	openerCache = result
-	openerCacheAt = time.Now()
 	return result
 }
 
@@ -221,7 +225,11 @@ func launchOpener(ctx context.Context, o Opener, dir string) error {
 			cmd = filesOpenerCommand(ctx, o.Bin, dir)
 		}
 	case "editor":
-		cmd = editorCommand(ctx, o, dir)
+		if isAppBundle(o.Bin) {
+			cmd = consolewindow.CommandContext(ctx, "open", "-a", o.Bin, dir)
+		} else {
+			cmd = consolewindow.CommandContext(ctx, o.Bin, dir)
+		}
 	case "terminal":
 		cmd = launchTerminalInDir(ctx, o, dir)
 	default:
@@ -241,33 +249,6 @@ func launchOpener(ctx context.Context, o Opener, dir string) error {
 	}
 	go func() { _ = cmd.Wait() }()
 	return nil
-}
-
-// cursorBundleApp returns the .app bundle that owns Cursor's bundled `code`
-// or `cursor` launcher script, or "" when bin is anything else. The script
-// reparses its arguments with eval, so a folder containing spaces splits
-// into several paths.
-func cursorBundleApp(bin string) string {
-	if resolved, err := filepath.EvalSymlinks(bin); err == nil {
-		bin = resolved
-	}
-	const marker = ".app/Contents/Resources/app/bin/"
-	i := strings.Index(bin, marker)
-	if i < 0 {
-		return ""
-	}
-	return bin[:i+len(".app")]
-}
-
-// editorCommand builds the launch command for an editor. Cursor's launcher
-// script is bypassed through `open -a` so the folder arrives as one path.
-func editorCommand(ctx context.Context, o Opener, dir string) *exec.Cmd {
-	if o.ID == "cursor" && runtime.GOOS == "darwin" {
-		if app := cursorBundleApp(o.Bin); app != "" {
-			return consolewindow.CommandContext(ctx, "open", "-a", app, dir)
-		}
-	}
-	return consolewindow.CommandContext(ctx, o.Bin, dir)
 }
 
 // isAppBundle returns true if the path looks like a macOS .app bundle.

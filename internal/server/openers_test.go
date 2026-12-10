@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -121,111 +122,75 @@ func TestDetectOpenersFindsExplorerWithoutPath(t *testing.T) {
 	assert.Equal(t, "files", explorer.Kind)
 }
 
-func writeFakeEditor(t *testing.T, path string) {
-	t.Helper()
-	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
-	require.NoError(t, os.WriteFile(path, []byte("#!/bin/sh\n"), 0o755))
-}
-
-// rootedCandidate returns the shipped macOS candidate with id, with its
-// absolute bundle paths moved under root.
-func rootedCandidate(t *testing.T, id, root string) openerCandidate {
-	t.Helper()
-	for _, c := range darwinOpenerCandidates {
-		if c.id != id {
-			continue
-		}
+func TestFindOpenersMacEditorBundles(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("PATH", t.TempDir())
+	rooted := func(c openerCandidate) openerCandidate {
 		bins := make([]string, len(c.bins))
 		for i, b := range c.bins {
-			bins[i] = b
-			if filepath.IsAbs(b) {
-				bins[i] = filepath.Join(root, b)
-			}
+			bins[i] = strings.Replace(b, "/Applications", root, 1)
 		}
 		c.bins = bins
 		return c
 	}
-	t.Fatalf("no macOS candidate %q", id)
-	return openerCandidate{}
-}
-
-func TestDarwinEditorsFoundAndLaunchedFromAppBundle(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("test fixture uses a POSIX executable script")
-	}
-	for _, tc := range []struct{ name, id, bundle string }{
-		{"vscode", "vscode", "/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code"},
-		{"cursor", "cursor", "/Applications/Cursor.app/Contents/Resources/app/bin/cursor"},
-		{"cursor-bundled-code", "cursor", "/Applications/Cursor.app/Contents/Resources/app/bin/code"},
-		{"cursor-grok-build", "cursor", "/Applications/Grok Build.app/Contents/Resources/app/bin/code"},
-		{"zed", "zed", "/Applications/Zed.app/Contents/MacOS/cli"},
-		{"sublime", "sublime", "/Applications/Sublime Text.app/Contents/SharedSupport/bin/subl"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			root := t.TempDir()
-			t.Setenv("PATH", filepath.Join(root, "empty"))
-			c := rootedCandidate(t, tc.id, root)
-			bin := filepath.Join(root, tc.bundle)
-			require.NoError(t, os.MkdirAll(filepath.Dir(bin), 0o755))
-			out := filepath.Join(root, "launched")
-			require.NoError(t, os.WriteFile(bin,
-				[]byte("#!/bin/sh\nprintf %s \"$1\" > \""+out+"\"\n"), 0o755))
-
-			got := findOpeners([]openerCandidate{c})
-
-			require.Len(t, got, 1)
-			assert.Equal(t, tc.id, got[0].ID)
-			assert.Equal(t, bin, got[0].Bin)
-			if tc.id == "cursor" && runtime.GOOS == "darwin" {
-				return // launched through `open -a`; see the Cursor test below
+	for _, c := range darwinOpenerCandidates {
+		if c.kind != "editor" {
+			continue
+		}
+		for _, bin := range c.bins {
+			if !isAppBundle(bin) {
+				continue
 			}
-			dir := t.TempDir()
-			require.NoError(t, launchOpener(t.Context(), got[0], dir))
-			require.Eventually(t, func() bool {
-				b, err := os.ReadFile(out)
-				return err == nil && string(b) == dir
-			}, 5*time.Second, 5*time.Millisecond)
-		})
+			t.Run(c.id+"/"+filepath.Base(bin), func(t *testing.T) {
+				cand := rooted(c)
+				bundle := strings.Replace(bin, "/Applications", root, 1)
+				require.NoError(t, os.MkdirAll(bundle, 0o755))
+				t.Cleanup(func() { _ = os.RemoveAll(bundle) })
+				got := findOpeners([]openerCandidate{cand})
+				require.Len(t, got, 1)
+				assert.Equal(t, bundle, got[0].Bin)
+			})
+		}
 	}
 }
 
-func TestDarwinEditorPrefersPathCommand(t *testing.T) {
+func TestFindOpenersPrefersPathCommand(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("test fixture uses a POSIX executable script")
 	}
 	root := t.TempDir()
-	pathDir := filepath.Join(root, "bin")
-	t.Setenv("PATH", pathDir)
-	onPath := filepath.Join(pathDir, "subl")
-	writeFakeEditor(t, onPath)
-	writeFakeEditor(t, filepath.Join(root,
-		"/Applications/Sublime Text.app/Contents/SharedSupport/bin/subl"))
-
-	got := findOpeners([]openerCandidate{rootedCandidate(t, "sublime", root)})
-
+	bindir := t.TempDir()
+	t.Setenv("PATH", bindir)
+	subl := filepath.Join(bindir, "subl")
+	require.NoError(t, os.WriteFile(subl, []byte("#!/bin/sh\n"), 0o755))
+	bundle := filepath.Join(root, "Sublime Text.app")
+	require.NoError(t, os.MkdirAll(bundle, 0o755))
+	got := findOpeners([]openerCandidate{
+		{"sublime", "Sublime Text", "editor", []string{"subl", bundle}, ""},
+	})
 	require.Len(t, got, 1)
-	assert.Equal(t, onPath, got[0].Bin)
+	assert.Equal(t, subl, got[0].Bin)
 }
 
-func TestCursorBundledLauncherKeepsFolderWithSpacesIntact(t *testing.T) {
+func TestLaunchOpenerEditorBundleUsesOpenA(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("test fixture uses a POSIX executable script")
+	}
 	root := t.TempDir()
-	bin := filepath.Join(root, "Applications/Cursor.app/Contents/Resources/app/bin/code")
-	writeFakeEditor(t, bin)
-	link := filepath.Join(root, "bin", "cursor")
-	require.NoError(t, os.MkdirAll(filepath.Dir(link), 0o755))
-	require.NoError(t, os.Symlink(bin, link))
-	dir := "/work/my project"
-	app := filepath.Join(root, "Applications/Cursor.app")
-
-	for _, b := range []string{bin, link} {
-		assert.Equal(t, app, cursorBundleApp(b))
-	}
-	assert.Equal(t, "", cursorBundleApp("/usr/local/bin/cursor"))
-
-	if runtime.GOOS == "darwin" {
-		cmd := editorCommand(t.Context(), Opener{ID: "cursor", Bin: link}, dir)
-		assert.Equal(t, []string{"open", "-a", app, dir}, cmd.Args)
-	}
-	cmd := editorCommand(t.Context(), Opener{ID: "vscode", Bin: bin}, dir)
-	assert.Equal(t, []string{bin, dir}, cmd.Args)
+	bindir := t.TempDir()
+	out := filepath.Join(root, "args")
+	require.NoError(t, os.WriteFile(filepath.Join(bindir, "open"), []byte(
+		"#!/bin/sh\nprintf '%s\\n' \"$@\" > \""+out+"\"\n"), 0o755))
+	t.Setenv("PATH", bindir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	dir := filepath.Join(root, "my project")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	bundle := "/Applications/Visual Studio Code.app"
+	require.NoError(t, launchOpener(t.Context(), Opener{Kind: "editor", Bin: bundle}, dir))
+	require.Eventually(t, func() bool {
+		_, err := os.Stat(out)
+		return err == nil
+	}, 5*time.Second, 5*time.Millisecond)
+	got, err := os.ReadFile(out)
+	require.NoError(t, err)
+	assert.Equal(t, "-a\n"+bundle+"\n"+dir+"\n", string(got))
 }
