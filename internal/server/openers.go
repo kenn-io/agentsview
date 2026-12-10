@@ -68,9 +68,7 @@ var darwinOpenerCandidates = []openerCandidate{
 	{"finder", "Finder", "files", []string{"open"}, ""},
 
 	// Editors (GUI only — CLI editors like vim need a TTY)
-	// An editor dragged into /Applications has no PATH command until
-	// its "Install command in PATH" step runs, so fall back to the
-	// .app bundle, which launches through `open -a`.
+	// Without the editor's PATH command, fall back to its .app bundle.
 	{"cursor", "Cursor", "editor", []string{
 		"cursor",
 		"/Applications/Cursor.app",
@@ -166,15 +164,29 @@ func detectOpeners() []Opener {
 func findOpeners(candidates []openerCandidate) []Opener {
 	var result []Opener
 	for _, c := range candidates {
-		// Try app bundle path first (macOS GUI apps), then each
-		// binary or bundle in order.
-		bins := c.bins
+		// Try app bundle path first (macOS GUI apps).
 		if c.appPath != "" {
-			bins = append([]string{c.appPath}, c.bins...)
+			if _, err := os.Stat(c.appPath); err == nil {
+				result = append(result, Opener{
+					ID:   c.id,
+					Name: c.name,
+					Kind: c.kind,
+					Bin:  c.appPath,
+				})
+				continue
+			}
 		}
-		for _, bin := range bins {
-			path, ok := resolveBin(bin)
-			if !ok {
+		// Fall back to PATH-based binary detection, or an .app bundle
+		// listed among the binaries.
+		for _, bin := range c.bins {
+			path := bin
+			var err error
+			if isAppBundle(bin) {
+				_, err = os.Stat(bin)
+			} else {
+				path, err = exec.LookPath(bin)
+			}
+			if err != nil {
 				continue
 			}
 			result = append(result, Opener{
@@ -188,17 +200,6 @@ func findOpeners(candidates []openerCandidate) []Opener {
 	}
 
 	return result
-}
-
-// resolveBin reports where bin lives: an .app entry is an on-disk
-// bundle checked with os.Stat; anything else is looked up on PATH.
-func resolveBin(bin string) (string, bool) {
-	if isAppBundle(bin) {
-		_, err := os.Stat(bin)
-		return bin, err == nil
-	}
-	path, err := exec.LookPath(bin)
-	return path, err == nil
 }
 
 type openRequest struct {
