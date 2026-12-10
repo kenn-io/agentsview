@@ -101,7 +101,6 @@ func TestT3DelegationsJob(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, late.ParentSessionID)
 	assert.Equal(t, t3JobOrchestrator, *late.ParentSessionID, "a stored link applies when the run arrives")
-
 }
 
 func markCleared(t *testing.T, dir, id string) {
