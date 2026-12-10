@@ -1,6 +1,18 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from "vite-plus/test";
-import { mount as mountComponent, unmount as unmountComponent, tick } from "svelte";
+import {
+  describe,
+  it,
+  expect,
+  vi,
+  beforeEach,
+  afterEach,
+  onTestFinished,
+} from "vite-plus/test";
+import {
+  mount as mountComponent,
+  unmount as unmountComponent,
+  tick,
+} from "svelte";
 import { createClassComponent as createLegacyComponent } from "svelte/legacy";
 // @ts-ignore
 import SessionBreadcrumb from "./SessionBreadcrumb.svelte";
@@ -17,6 +29,7 @@ import { sessionTiming } from "../../stores/sessionTiming.svelte.js";
 import { sessions } from "../../stores/sessions.svelte.js";
 import { setLocale } from "../../i18n/index.js";
 import { router } from "../../stores/router.svelte.js";
+import { joinLabelFilterParam } from "../../stores/sessionRouteParams.js";
 import { sync } from "../../stores/sync.svelte.js";
 import { ui } from "../../stores/ui.svelte.js";
 import { testMoney } from "../../test/money.js";
@@ -30,7 +43,9 @@ const { generateForSession, getTiming } = vi.hoisted(() => ({
 }));
 
 vi.mock("../../api/generated/sessions/sessions.js", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../../api/generated/sessions/sessions.js")>()),
+  ...(await importOriginal<
+    typeof import("../../api/generated/sessions/sessions.js")
+  >()),
   getApiV1SessionsByIdTiming: getTiming,
 }));
 
@@ -52,7 +67,8 @@ vi.mock("../../utils/clipboard.js", () => ({
 }));
 
 vi.mock("../../api/generated/index", async (importOriginal) => {
-  const orig = await importOriginal<typeof import("../../api/generated/index")>();
+  const orig =
+    await importOriginal<typeof import("../../api/generated/index")>();
   return {
     ...orig,
     OpenersService: {
@@ -178,7 +194,9 @@ function makeUsage(overrides: Partial<SessionUsage> = {}): SessionUsage {
 
 // Call rows render only inside an expanded sequence, so expand it before reading their text.
 async function expandedSequenceText(): Promise<string> {
-  const row = document.querySelector<HTMLButtonElement>(".tool-sequences-panel .sequence-row");
+  const row = document.querySelector<HTMLButtonElement>(
+    ".tool-sequences-panel .sequence-row",
+  );
   if (row?.getAttribute("aria-expanded") === "false") {
     row.click();
     await tick();
@@ -232,7 +250,10 @@ function makeToolSequences(
 }
 
 // The timing view's snapshot, measuring the one Grep call at message 3.
-function makeTiming(sessionId: string, durationMs: number | null): DbSessionTiming {
+function makeTiming(
+  sessionId: string,
+  durationMs: number | null,
+): DbSessionTiming {
   return {
     session_id: sessionId,
     running: true,
@@ -288,11 +309,14 @@ async function passSequenceInterval() {
 }
 
 function panelBusy(): string | null | undefined {
-  return document.querySelector(".tool-sequences-panel")?.getAttribute("aria-busy");
+  return document
+    .querySelector(".tool-sequences-panel")
+    ?.getAttribute("aria-busy");
 }
 
 async function openUsageBreakdown(): Promise<void> {
-  const details = document.querySelector<HTMLDetailsElement>(".usage-breakdown");
+  const details =
+    document.querySelector<HTMLDetailsElement>(".usage-breakdown");
   expect(details).not.toBeNull();
   details!.open = true;
   details!.dispatchEvent(new Event("toggle"));
@@ -351,15 +375,21 @@ async function submitMenuRename(value: string) {
   const input = document.querySelector<HTMLInputElement>(".rename-input")!;
   input.value = value;
   input.dispatchEvent(new Event("input", { bubbles: true }));
-  input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  input.dispatchEvent(
+    new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+  );
 }
 
 beforeEach(() => {
   generateForSession.mockReset();
   vi.mocked(copyToClipboard).mockReset().mockResolvedValue(true);
   openersService.getApiV1Openers.mockReset().mockResolvedValue({ openers: [] });
-  sessionsService.getApiV1SessionsByIdDirectory.mockReset().mockResolvedValue({ path: "" });
-  sessionsService.getApiV1SessionsByIdUsage.mockReset().mockResolvedValue(makeUsage());
+  sessionsService.getApiV1SessionsByIdDirectory
+    .mockReset()
+    .mockResolvedValue({ path: "" });
+  sessionsService.getApiV1SessionsByIdUsage
+    .mockReset()
+    .mockResolvedValue(makeUsage());
   sessionsService.getApiV1SessionsByIdToolSequences
     .mockReset()
     .mockResolvedValue(makeToolSequences());
@@ -390,7 +420,9 @@ const unmount: typeof unmountComponent = (instance, options) => {
   return unmountComponent(instance, options);
 };
 
-const createClassComponent = ((options: Parameters<typeof createLegacyComponent>[0]) => {
+const createClassComponent = ((
+  options: Parameters<typeof createLegacyComponent>[0],
+) => {
   const instance = createLegacyComponent(options);
   const destroy = instance.$destroy.bind(instance);
   instance.$destroy = () => {
@@ -415,11 +447,18 @@ afterEach(() => {
 
 describe("SessionBreadcrumb", () => {
   it("copies the session ID", async () => {
-    const clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    const clipboardDescriptor = Object.getOwnPropertyDescriptor(
+      navigator,
+      "clipboard",
+    );
     const writeText = vi.fn().mockResolvedValue(undefined);
-    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
     onTestFinished(() => {
-      if (clipboardDescriptor) Object.defineProperty(navigator, "clipboard", clipboardDescriptor);
+      if (clipboardDescriptor)
+        Object.defineProperty(navigator, "clipboard", clipboardDescriptor);
       else Reflect.deleteProperty(navigator, "clipboard");
     });
     mount(SessionBreadcrumb, {
@@ -431,7 +470,9 @@ describe("SessionBreadcrumb", () => {
     await flushPromises();
     await flushPromises();
     expect(writeText).toHaveBeenCalledWith("123456789abcdef");
-    expect(document.querySelector('.session-id [role="status"]')?.textContent).toContain("Copied!");
+    expect(
+      document.querySelector('.session-id [role="status"]')?.textContent,
+    ).toContain("Copied!");
   });
 
   it("keeps a rejected rename for retry", async () => {
@@ -447,24 +488,38 @@ describe("SessionBreadcrumb", () => {
     await submitMenuRename("My new name");
     await tick();
     await tick();
-    expect(document.querySelector<HTMLInputElement>(".rename-input")?.value).toBe("My new name");
-    expect(document.querySelector('[role="alert"]')?.textContent).toContain("retry shortly");
+    expect(
+      document.querySelector<HTMLInputElement>(".rename-input")?.value,
+    ).toBe("My new name");
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+      "retry shortly",
+    );
     document
       .querySelector<HTMLInputElement>(".rename-input")!
-      .dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      .dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+      );
     await tick();
     await tick();
-    expect(rename).toHaveBeenLastCalledWith("run:123456789abcdef", "My new name");
+    expect(rename).toHaveBeenLastCalledWith(
+      "run:123456789abcdef",
+      "My new name",
+    );
     expect(document.querySelector(".rename-input")).toBeNull();
   });
   it("does not restore a failed rename on another session", async () => {
     const pending = deferred<void>();
-    const rename = vi.spyOn(sessions, "renameSession").mockReturnValueOnce(pending.promise);
+    const rename = vi
+      .spyOn(sessions, "renameSession")
+      .mockReturnValueOnce(pending.promise);
     onTestFinished(() => rename.mockRestore());
     const component = createClassComponent({
       component: SessionBreadcrumb,
       target: document.body,
-      props: { session: makeSession("claude", { id: "first" }), onBack: () => {} },
+      props: {
+        session: makeSession("claude", { id: "first" }),
+        onBack: () => {},
+      },
     });
     await submitMenuRename("First title");
     component.$set({ session: makeSession("claude", { id: "second" }) });
@@ -492,7 +547,10 @@ describe("SessionBreadcrumb", () => {
     });
     await tick();
     const time = () =>
-      document.querySelector(".session-time")?.textContent?.replace(/\s+/g, " ").trim();
+      document
+        .querySelector(".session-time")
+        ?.textContent?.replace(/\s+/g, " ")
+        .trim();
     expect(time()).not.toContain("2026");
     ui.toggleAlwaysShowYear();
     await tick();
@@ -515,7 +573,8 @@ describe("SessionBreadcrumb", () => {
     const expandButton = controls?.querySelector<HTMLButtonElement>(
       'button[aria-label="Open sidebar"]',
     );
-    const filterButton = controls?.querySelector<HTMLButtonElement>(".filter-btn");
+    const filterButton =
+      controls?.querySelector<HTMLButtonElement>(".filter-btn");
 
     expect(controls).not.toBeNull();
     expect(expandButton).not.toBeNull();
@@ -544,7 +603,9 @@ describe("SessionBreadcrumb", () => {
     await tick();
 
     expect(document.querySelector(".sidebar-controls")).toBeNull();
-    expect(document.querySelector('button[aria-label="Open sidebar"]')).toBeNull();
+    expect(
+      document.querySelector('button[aria-label="Open sidebar"]'),
+    ).toBeNull();
 
     await unmount(component);
   });
@@ -580,7 +641,8 @@ describe("SessionBreadcrumb", () => {
     });
     await tick();
 
-    const backButton = document.querySelector<HTMLButtonElement>(".breadcrumb-link");
+    const backButton =
+      document.querySelector<HTMLButtonElement>(".breadcrumb-link");
     expect(backButton?.textContent?.trim()).toBe("会话");
     expect(backButton?.getAttribute("title")).toBe("返回会话列表");
 
@@ -592,7 +654,8 @@ describe("SessionBreadcrumb", () => {
     expect(findButton?.getAttribute("aria-label")).toBe("在会话中查找");
     expect(findButton?.getAttribute("title")).toBe("在会话中查找 (/)");
 
-    const resumeButton = document.querySelector<HTMLButtonElement>(".resume-btn");
+    const resumeButton =
+      document.querySelector<HTMLButtonElement>(".resume-btn");
     expect(resumeButton?.textContent?.replace(/\s+/g, " ").trim()).toBe("继续");
     resumeButton?.click();
     await tick();
@@ -603,7 +666,8 @@ describe("SessionBreadcrumb", () => {
     expect(document.body.textContent).toContain("打开方式");
     expect(document.body.textContent).toContain("VS Code");
 
-    const actionsButton = document.querySelector<HTMLButtonElement>(".actions-btn");
+    const actionsButton =
+      document.querySelector<HTMLButtonElement>(".actions-btn");
     expect(actionsButton?.getAttribute("aria-label")).toBe("会话操作");
     actionsButton?.click();
     await tick();
@@ -628,7 +692,9 @@ describe("SessionBreadcrumb", () => {
     });
 
     await vi.waitFor(() => {
-      expect(document.querySelector(".model-badge")?.textContent?.trim()).toBe("model-test high");
+      expect(document.querySelector(".model-badge")?.textContent?.trim()).toBe(
+        "model-test high",
+      );
     });
     unmount(component);
   });
@@ -657,7 +723,9 @@ describe("SessionBreadcrumb", () => {
     document.querySelector<HTMLButtonElement>(".resume-btn")?.click();
     await tick();
     await vi.waitFor(() => {
-      expect(document.querySelector('[data-testid="claude-code-link"]')).toBeTruthy();
+      expect(
+        document.querySelector('[data-testid="claude-code-link"]'),
+      ).toBeTruthy();
     });
 
     const copyPathButton = Array.from(
@@ -703,7 +771,8 @@ describe("SessionBreadcrumb", () => {
     document.querySelector<HTMLButtonElement>(".resume-btn")?.click();
     await tick();
 
-    const resumeItem = document.querySelector<HTMLButtonElement>(".open-menu-item");
+    const resumeItem =
+      document.querySelector<HTMLButtonElement>(".open-menu-item");
     expect(resumeItem).toBeTruthy();
     resumeItem!.click();
     await Promise.resolve();
@@ -746,7 +815,9 @@ describe("SessionBreadcrumb", () => {
     ).find((button) => button.textContent?.includes("Default terminal"));
     defaultTerminal?.click();
     await vi.waitFor(() => {
-      expect(copyToClipboard).toHaveBeenCalledWith("claude --resume run:123456789abcdef");
+      expect(copyToClipboard).toHaveBeenCalledWith(
+        "claude --resume run:123456789abcdef",
+      );
     });
 
     unmount(component);
@@ -758,7 +829,9 @@ describe("SessionBreadcrumb", () => {
     messages.sessionId = "run:123456789abcdef";
     messages.messages = [makeAssistantMessage("claude sonnet")];
     messages.historyComplete = true;
-    sessionsService.postApiV1SessionsByIdResume.mockRejectedValue(new Error("backend unavailable"));
+    sessionsService.postApiV1SessionsByIdResume.mockRejectedValue(
+      new Error("backend unavailable"),
+    );
 
     const component = mount(SessionBreadcrumb, {
       target: document.body,
@@ -812,7 +885,9 @@ describe("SessionBreadcrumb", () => {
     resume.reject(new Error("backend unavailable"));
 
     await vi.waitFor(() => {
-      expect(copyToClipboard).toHaveBeenCalledWith("claude --resume 'run:123456789abcdef'");
+      expect(copyToClipboard).toHaveBeenCalledWith(
+        "claude --resume 'run:123456789abcdef'",
+      );
     });
 
     component.$destroy();
@@ -825,7 +900,9 @@ describe("SessionBreadcrumb", () => {
     messages.messages = [makeAssistantMessage("claude sonnet")];
     messages.historyComplete = false;
     messages.hasOlder = true;
-    sessionsService.postApiV1SessionsByIdResume.mockRejectedValue(new Error("backend unavailable"));
+    sessionsService.postApiV1SessionsByIdResume.mockRejectedValue(
+      new Error("backend unavailable"),
+    );
 
     const component = mount(SessionBreadcrumb, {
       target: document.body,
@@ -843,9 +920,13 @@ describe("SessionBreadcrumb", () => {
     ).find((button) => button.textContent?.includes("Default terminal"));
     defaultTerminal?.click();
     await vi.waitFor(() => {
-      expect(copyToClipboard).toHaveBeenCalledWith("claude --resume 'run:123456789abcdef'");
+      expect(copyToClipboard).toHaveBeenCalledWith(
+        "claude --resume 'run:123456789abcdef'",
+      );
     });
-    expect(document.querySelector(".model-badge")?.textContent).toBe("claude sonnet");
+    expect(document.querySelector(".model-badge")?.textContent).toBe(
+      "claude sonnet",
+    );
 
     unmount(component);
     messages.clear();
@@ -854,17 +935,23 @@ describe("SessionBreadcrumb", () => {
   it("does not pin a reloading stable model in the resume fallback", async () => {
     vi.mocked(copyToClipboard).mockClear();
     const session = makeSession("claude", { message_count: 1 });
-    vi.mocked(SessionsService.getApiV1SessionsById, { partial: true }).mockResolvedValueOnce({
+    vi.mocked(SessionsService.getApiV1SessionsById, {
+      partial: true,
+    }).mockResolvedValueOnce({
       id: session.id,
       message_count: session.message_count,
     });
-    vi.mocked(SessionsService.getApiV1SessionsByIdMessages).mockResolvedValueOnce({
+    vi.mocked(
+      SessionsService.getApiV1SessionsByIdMessages,
+    ).mockResolvedValueOnce({
       messages: [makeAssistantMessage("claude sonnet")],
       count: 1,
     });
     await messages.loadSession(session.id);
     messages.loading = true;
-    sessionsService.postApiV1SessionsByIdResume.mockRejectedValue(new Error("backend unavailable"));
+    sessionsService.postApiV1SessionsByIdResume.mockRejectedValue(
+      new Error("backend unavailable"),
+    );
 
     const component = mount(SessionBreadcrumb, {
       target: document.body,
@@ -882,9 +969,13 @@ describe("SessionBreadcrumb", () => {
     ).find((button) => button.textContent?.includes("Default terminal"));
     defaultTerminal?.click();
     await vi.waitFor(() => {
-      expect(copyToClipboard).toHaveBeenCalledWith("claude --resume 'run:123456789abcdef'");
+      expect(copyToClipboard).toHaveBeenCalledWith(
+        "claude --resume 'run:123456789abcdef'",
+      );
     });
-    expect(document.querySelector(".model-badge")?.textContent).toBe("claude sonnet");
+    expect(document.querySelector(".model-badge")?.textContent).toBe(
+      "claude sonnet",
+    );
 
     unmount(component);
     messages.clear();
@@ -905,7 +996,9 @@ describe("SessionBreadcrumb", () => {
         },
       ],
     });
-    sessionsService.postApiV1SessionsByIdResume.mockRejectedValue(new Error("backend unavailable"));
+    sessionsService.postApiV1SessionsByIdResume.mockRejectedValue(
+      new Error("backend unavailable"),
+    );
 
     const component = mount(SessionBreadcrumb, {
       target: document.body,
@@ -925,9 +1018,9 @@ describe("SessionBreadcrumb", () => {
       ).find((button) => button.textContent?.includes("Test Terminal"));
       expect(opener).toBeTruthy();
     });
-    const opener = Array.from(document.querySelectorAll<HTMLButtonElement>(".open-menu-item")).find(
-      (button) => button.textContent?.includes("Test Terminal"),
-    );
+    const opener = Array.from(
+      document.querySelectorAll<HTMLButtonElement>(".open-menu-item"),
+    ).find((button) => button.textContent?.includes("Test Terminal"));
     opener!.click();
     await vi.waitFor(() => {
       expect(copyToClipboard).toHaveBeenCalledWith(
@@ -973,12 +1066,14 @@ describe("SessionBreadcrumb", () => {
     await flushPromises();
     document.querySelector<HTMLButtonElement>(".resume-btn")?.click();
     await tick();
-    const opener = Array.from(document.querySelectorAll<HTMLButtonElement>(".open-menu-item")).find(
-      (button) => button.textContent?.includes("Test Terminal"),
-    );
+    const opener = Array.from(
+      document.querySelectorAll<HTMLButtonElement>(".open-menu-item"),
+    ).find((button) => button.textContent?.includes("Test Terminal"));
     opener?.click();
     await vi.waitFor(() => {
-      expect(copyToClipboard).toHaveBeenCalledWith("claude --resume run:123456789abcdef");
+      expect(copyToClipboard).toHaveBeenCalledWith(
+        "claude --resume run:123456789abcdef",
+      );
     });
 
     unmount(component);
@@ -990,7 +1085,9 @@ describe("SessionBreadcrumb", () => {
     messages.sessionId = "run:123456789abcdef";
     messages.messages = [makeAssistantMessage("claude sonnet")];
     messages.historyComplete = true;
-    sessionsService.postApiV1SessionsByIdResume.mockRejectedValue(new Error("backend unavailable"));
+    sessionsService.postApiV1SessionsByIdResume.mockRejectedValue(
+      new Error("backend unavailable"),
+    );
 
     const component = mount(SessionBreadcrumb, {
       target: document.body,
@@ -1043,7 +1140,9 @@ describe("SessionBreadcrumb", () => {
     ).find((button) => button.textContent?.includes("Copy command"));
     copyCommand?.click();
     await vi.waitFor(() => {
-      expect(copyToClipboard).toHaveBeenCalledWith("claude --resume run:123456789abcdef");
+      expect(copyToClipboard).toHaveBeenCalledWith(
+        "claude --resume run:123456789abcdef",
+      );
     });
 
     unmount(component);
@@ -1067,7 +1166,9 @@ describe("SessionBreadcrumb", () => {
     expect(trigger?.textContent ?? "").not.toContain("Resume");
     trigger?.click();
     await tick();
-    expect(document.querySelector(".open-menu")?.textContent ?? "").not.toContain("Copy command");
+    expect(
+      document.querySelector(".open-menu")?.textContent ?? "",
+    ).not.toContain("Copy command");
     await unmount(component);
   });
 
@@ -1092,14 +1193,18 @@ describe("SessionBreadcrumb", () => {
       .find((button) => button.textContent?.includes("Copy command"))
       ?.click();
     await vi.waitFor(() =>
-      expect(document.querySelector(".resume-btn")?.textContent).toContain("Failed"),
+      expect(document.querySelector(".resume-btn")?.textContent).toContain(
+        "Failed",
+      ),
     );
     expect(copyToClipboard).not.toHaveBeenCalled();
     await unmount(component);
   });
 
   it("keeps file actions for an implicit Antigravity session without resume actions", async () => {
-    sessionsService.getApiV1SessionsByIdDirectory.mockResolvedValue({ path: "/work/project" });
+    sessionsService.getApiV1SessionsByIdDirectory.mockResolvedValue({
+      path: "/work/project",
+    });
     const component = mount(SessionBreadcrumb, {
       target: document.body,
       props: {
@@ -1117,15 +1222,23 @@ describe("SessionBreadcrumb", () => {
     expect(trigger?.textContent).toContain("Open");
     trigger?.click();
     await tick();
-    expect(document.querySelector(".open-menu")?.textContent).toContain("Copy directory path");
-    expect(document.querySelector(".open-menu")?.textContent).not.toContain("Copy command");
-    expect(document.querySelector(".open-menu")?.textContent).not.toContain("Default terminal");
+    expect(document.querySelector(".open-menu")?.textContent).toContain(
+      "Copy directory path",
+    );
+    expect(document.querySelector(".open-menu")?.textContent).not.toContain(
+      "Copy command",
+    );
+    expect(document.querySelector(".open-menu")?.textContent).not.toContain(
+      "Default terminal",
+    );
     await unmount(component);
   });
 
   it("omits the open/resume menu for a copied archive", async () => {
     vi.spyOn(sync, "hostSessionActionsAvailable", "get").mockReturnValue(false);
-    sessionsService.getApiV1SessionsByIdDirectory.mockResolvedValue({ path: "" });
+    sessionsService.getApiV1SessionsByIdDirectory.mockResolvedValue({
+      path: "",
+    });
     const component = mount(SessionBreadcrumb, {
       target: document.body,
       props: {
@@ -1157,15 +1270,21 @@ describe("SessionBreadcrumb", () => {
     document.querySelector<HTMLButtonElement>(".resume-btn")?.click();
     await tick();
 
-    const link = document.querySelector<HTMLAnchorElement>('[data-testid="codex-desktop-link"]');
+    const link = document.querySelector<HTMLAnchorElement>(
+      '[data-testid="codex-desktop-link"]',
+    );
     expect(link).toBeTruthy();
-    expect(link?.getAttribute("href")).toBe("codex://threads/terminal-session-123");
+    expect(link?.getAttribute("href")).toBe(
+      "codex://threads/terminal-session-123",
+    );
     expect(link?.textContent).toContain("Codex Desktop");
 
-    const menuLabels = Array.from(document.querySelectorAll(".open-menu-name")).map((node) =>
-      node.textContent?.trim(),
+    const menuLabels = Array.from(
+      document.querySelectorAll(".open-menu-name"),
+    ).map((node) => node.textContent?.trim());
+    const codexMenuIndex = menuLabels.findIndex((label) =>
+      label?.includes("Codex Desktop"),
     );
-    const codexMenuIndex = menuLabels.findIndex((label) => label?.includes("Codex Desktop"));
     expect(codexMenuIndex).toBeLessThan(menuLabels.indexOf("Copy command"));
 
     await unmount(component);
@@ -1178,14 +1297,20 @@ describe("SessionBreadcrumb", () => {
       props: { session: makeSession("claude"), onBack: () => {} },
     });
     await tick();
-    expect(document.querySelector(".session-breadcrumb .view-trigger")).not.toBeNull();
     expect(
-      document.querySelector('.session-breadcrumb button[aria-label="Follow latest messages"]'),
+      document.querySelector(".session-breadcrumb .view-trigger"),
+    ).not.toBeNull();
+    expect(
+      document.querySelector(
+        '.session-breadcrumb button[aria-label="Follow latest messages"]',
+      ),
     ).not.toBeNull();
 
     ui.isMobileViewport = true;
     await tick();
-    expect(document.querySelector(".session-breadcrumb .view-trigger")).toBeNull();
+    expect(
+      document.querySelector(".session-breadcrumb .view-trigger"),
+    ).toBeNull();
     ui.isMobileViewport = false;
     unmount(component);
   });
@@ -1197,11 +1322,17 @@ describe("SessionBreadcrumb", () => {
       props: { session: undefined, onBack: () => {} },
     });
     await tick();
-    expect(document.querySelector(".session-breadcrumb .view-trigger")).not.toBeNull();
     expect(
-      document.querySelector('.session-breadcrumb button[aria-label="Follow latest messages"]'),
+      document.querySelector(".session-breadcrumb .view-trigger"),
     ).not.toBeNull();
-    expect(document.querySelector(".session-breadcrumb .grade-badge")).toBeNull();
+    expect(
+      document.querySelector(
+        '.session-breadcrumb button[aria-label="Follow latest messages"]',
+      ),
+    ).not.toBeNull();
+    expect(
+      document.querySelector(".session-breadcrumb .grade-badge"),
+    ).toBeNull();
     unmount(component);
   });
 
@@ -1212,7 +1343,9 @@ describe("SessionBreadcrumb", () => {
       window.matchMedia = ((query: string) => {
         const min = /min-width:\s*(\d+)px/.exec(query);
         const max = /max-width:\s*(\d+)px/.exec(query);
-        const matches = (!min || width >= Number(min[1])) && (!max || width <= Number(max[1]));
+        const matches =
+          (!min || width >= Number(min[1])) &&
+          (!max || width <= Number(max[1]));
         return {
           matches,
           media: query,
@@ -1240,7 +1373,9 @@ describe("SessionBreadcrumb", () => {
         ),
       );
       return all.flatMap((element) => {
-        const hit = Object.entries(names).find(([selector]) => element.matches(selector));
+        const hit = Object.entries(names).find(([selector]) =>
+          element.matches(selector),
+        );
         return hit ? [hit[1]] : [];
       });
     }
@@ -1249,7 +1384,10 @@ describe("SessionBreadcrumb", () => {
       stubWidth(1280);
       mount(SessionBreadcrumb, {
         target: document.body,
-        props: { session: makeSession("claude", { health_grade: "B" }), onBack: () => {} },
+        props: {
+          session: makeSession("claude", { health_grade: "B" }),
+          onBack: () => {},
+        },
       });
       await tick();
       expect(tabOrder()).toEqual(["view", "actions", "grade", "id"]);
@@ -1259,7 +1397,10 @@ describe("SessionBreadcrumb", () => {
       stubWidth(900);
       mount(SessionBreadcrumb, {
         target: document.body,
-        props: { session: makeSession("claude", { health_grade: "B" }), onBack: () => {} },
+        props: {
+          session: makeSession("claude", { health_grade: "B" }),
+          onBack: () => {},
+        },
       });
       await tick();
       expect(tabOrder()).toEqual(["actions", "view", "grade", "id"]);
@@ -1270,7 +1411,10 @@ describe("SessionBreadcrumb", () => {
       ui.isMobileViewport = true;
       mount(SessionBreadcrumb, {
         target: document.body,
-        props: { session: makeSession("claude", { health_grade: "B" }), onBack: () => {} },
+        props: {
+          session: makeSession("claude", { health_grade: "B" }),
+          onBack: () => {},
+        },
       });
       await tick();
       expect(tabOrder()).toEqual(["grade", "id", "actions"]);
@@ -1278,11 +1422,16 @@ describe("SessionBreadcrumb", () => {
 
     it("keeps the open menu open when the header moves it to the other row", async () => {
       let width = 1280;
-      const lists: Array<{ query: string; listeners: Array<(event: Event) => void> }> = [];
+      const lists: Array<{
+        query: string;
+        listeners: Array<(event: Event) => void>;
+      }> = [];
       const matchesWidth = (query: string) => {
         const min = /min-width:\s*(\d+)px/.exec(query);
         const max = /max-width:\s*(\d+)px/.exec(query);
-        return (!min || width >= Number(min[1])) && (!max || width <= Number(max[1]));
+        return (
+          (!min || width >= Number(min[1])) && (!max || width <= Number(max[1]))
+        );
       };
       window.matchMedia = ((query: string) => {
         const entry = { query, listeners: [] as Array<(event: Event) => void> };
@@ -1297,12 +1446,16 @@ describe("SessionBreadcrumb", () => {
           removeEventListener: () => {},
         } as unknown as MediaQueryList;
       }) as typeof window.matchMedia;
-      sessionsService.getApiV1SessionsByIdDirectory.mockResolvedValue({ path: "/tmp/project" });
+      sessionsService.getApiV1SessionsByIdDirectory.mockResolvedValue({
+        path: "/tmp/project",
+      });
 
       const component = mount(SessionBreadcrumb, {
         target: document.body,
         props: {
-          session: makeSession("claude", { file_path: "/tmp/project/session.jsonl" }),
+          session: makeSession("claude", {
+            file_path: "/tmp/project/session.jsonl",
+          }),
           onBack: () => {},
         },
       });
@@ -1314,7 +1467,9 @@ describe("SessionBreadcrumb", () => {
       expect(document.querySelector(".breadcrumb-meta .open-group")).toBeNull();
       document.querySelector<HTMLButtonElement>(".resume-btn")?.click();
       await tick();
-      expect(document.querySelector('[data-testid="claude-code-link"]')).toBeTruthy();
+      expect(
+        document.querySelector('[data-testid="claude-code-link"]'),
+      ).toBeTruthy();
 
       width = 600;
       for (const entry of lists) {
@@ -1323,8 +1478,12 @@ describe("SessionBreadcrumb", () => {
       await tick();
 
       // Below 641px the actions move into the metadata strip.
-      expect(document.querySelector(".breadcrumb-meta .open-group")).toBeTruthy();
-      expect(document.querySelector('[data-testid="claude-code-link"]')).toBeTruthy();
+      expect(
+        document.querySelector(".breadcrumb-meta .open-group"),
+      ).toBeTruthy();
+      expect(
+        document.querySelector('[data-testid="claude-code-link"]'),
+      ).toBeTruthy();
       unmount(component);
     });
   });
@@ -1379,7 +1538,9 @@ describe("SessionBreadcrumb", () => {
 
   it("keeps the directory read across same-session metadata refreshes", async () => {
     const directory = deferred<{ path: string }>();
-    sessionsService.getApiV1SessionsByIdDirectory.mockReturnValue(directory.promise);
+    sessionsService.getApiV1SessionsByIdDirectory.mockReturnValue(
+      directory.promise,
+    );
 
     const component = createClassComponent({
       component: SessionBreadcrumb,
@@ -1400,7 +1561,9 @@ describe("SessionBreadcrumb", () => {
     });
     await flushPromises();
 
-    expect(sessionsService.getApiV1SessionsByIdDirectory).toHaveBeenCalledOnce();
+    expect(
+      sessionsService.getApiV1SessionsByIdDirectory,
+    ).toHaveBeenCalledOnce();
 
     directory.resolve({ path: "/tmp/refreshed-session" });
     await flushPromises();
@@ -1455,7 +1618,9 @@ describe("SessionBreadcrumb", () => {
     expect(badges[0]?.textContent?.trim()).toBe("triage");
     // The entrypoint is detail: it is in the agent's hover text, not a chip.
     expect(badges[0]?.getAttribute("title")).toBe("triage · sdk-cli");
-    expect(document.querySelector(".breadcrumb-meta")?.textContent).not.toContain("sdk-cli");
+    expect(
+      document.querySelector(".breadcrumb-meta")?.textContent,
+    ).not.toContain("sdk-cli");
 
     unmount(component);
   });
@@ -1474,6 +1639,79 @@ describe("SessionBreadcrumb", () => {
     expect(badge?.getAttribute("title")).toBe(badge?.textContent?.trim());
 
     unmount(component);
+  });
+
+  describe("Copy link to session", () => {
+    const flag = "__KIT_UI_HOST_APP_LINK_BASE__";
+
+    async function copyLink(): Promise<string | undefined> {
+      const component = mount(SessionBreadcrumb, {
+        target: document.body,
+        props: {
+          session: makeSession("claude", { id: "run:123 456" }),
+          onBack: () => {},
+        },
+      });
+      await tick();
+      document
+        .querySelector(".link-btn")!
+        .dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      await tick();
+      unmount(component);
+      return vi.mocked(copyToClipboard).mock.calls.at(-1)?.[0];
+    }
+
+    afterEach(() => {
+      Reflect.deleteProperty(window, flag);
+      localStorage.clear();
+      router.replace("sessions", {});
+      window.history.replaceState(null, "", "/");
+    });
+
+    it("copies a host-base link with the session filters on this computer", async () => {
+      Object.defineProperty(window, flag, {
+        configurable: true,
+        value: "host://app/",
+      });
+      router.replace("sessions", {
+        project: "app",
+        label: "a,b",
+        desktop: "1",
+        msg: "3",
+      });
+      const url = await copyLink();
+      expect(url).toBe(
+        "host://app/sessions/run/123%20456?project=app&label=a%2Cb",
+      );
+    });
+
+    it("keeps repeated labels", async () => {
+      Object.defineProperty(window, flag, {
+        configurable: true,
+        value: "host://app/",
+      });
+      router.replace("sessions", { label: joinLabelFilterParam(["x", "y"]) });
+      expect(await copyLink()).toContain("label=x&label=y");
+    });
+
+    it("copies exactly the router href without the global", async () => {
+      router.replace("sessions", { project: "app", msg: "3" });
+      const expected =
+        window.location.origin + router.buildSessionHref("run:123 456");
+      expect(await copyLink()).toBe(expected);
+    });
+
+    it("copies exactly the router href with a remote server", async () => {
+      Object.defineProperty(window, flag, {
+        configurable: true,
+        value: "host://app/",
+      });
+      localStorage.setItem("agentsview-server-url", "https://other.example");
+      router.replace("sessions", { project: "app", msg: "3" });
+      const expected =
+        window.location.origin + router.buildSessionHref("run:123 456");
+      expect(await copyLink()).toBe(expected);
+    });
   });
 
   describe("copy-link timer", () => {
@@ -1543,7 +1781,9 @@ describe("SessionBreadcrumb", () => {
 
     await tick();
     const tokenBadge = document.querySelector(".token-badge");
-    expect(tokenBadge?.textContent?.replace(/\s+/g, " ").trim()).toBe("2.4K ctx / 180 out");
+    expect(tokenBadge?.textContent?.replace(/\s+/g, " ").trim()).toBe(
+      "2.4K ctx / 180 out",
+    );
 
     unmount(component);
   });
@@ -1585,14 +1825,19 @@ describe("SessionBreadcrumb", () => {
     await tick();
     document.querySelector<HTMLButtonElement>(".actions-btn")!.click();
     await tick();
-    const item = [...document.querySelectorAll<HTMLButtonElement>(".actions-menu-item")].find(
+    const item = [
+      ...document.querySelectorAll<HTMLButtonElement>(".actions-menu-item"),
+    ].find(
       (button) => button.textContent?.trim() === "Analyze tool effectiveness",
     );
     expect(item).toBeTruthy();
     item!.click();
     await tick();
 
-    expect(generateForSession).toHaveBeenCalledWith(session, "tool_effectiveness");
+    expect(generateForSession).toHaveBeenCalledWith(
+      session,
+      "tool_effectiveness",
+    );
     expect(navigateSpy).toHaveBeenCalledWith("recall", { tab: "generated" });
     expect(document.querySelector(".actions-menu")).toBeNull();
 
@@ -1614,8 +1859,8 @@ describe("SessionBreadcrumb", () => {
     await tick();
     document.querySelector<HTMLButtonElement>(".actions-btn")!.click();
     await tick();
-    const labels = [...document.querySelectorAll(".actions-menu-item")].map((b) =>
-      b.textContent?.trim(),
+    const labels = [...document.querySelectorAll(".actions-menu-item")].map(
+      (b) => b.textContent?.trim(),
     );
     expect(labels).not.toContain("Analyze tool effectiveness");
     expect(labels.length).toBeGreaterThan(0);
@@ -1640,7 +1885,9 @@ describe("SessionBreadcrumb", () => {
 
     await tick();
     const tokenBadge = document.querySelector(".token-badge");
-    expect(tokenBadge?.textContent?.replace(/\s+/g, " ").trim()).toBe("— ctx / 180 out");
+    expect(tokenBadge?.textContent?.replace(/\s+/g, " ").trim()).toBe(
+      "— ctx / 180 out",
+    );
 
     unmount(component);
   });
@@ -1662,7 +1909,9 @@ describe("SessionBreadcrumb", () => {
     await tick();
 
     const mobileTokenBadge = document.querySelector(".token-badge--mobile");
-    expect(mobileTokenBadge?.textContent?.replace(/\s+/g, " ").trim()).toBe("2.4K ctx / 180 out");
+    expect(mobileTokenBadge?.textContent?.replace(/\s+/g, " ").trim()).toBe(
+      "2.4K ctx / 180 out",
+    );
 
     unmount(component);
   });
@@ -1681,7 +1930,9 @@ describe("SessionBreadcrumb", () => {
       await tick();
       const badge = document.querySelector(".summary-badge");
       expect(badge).toBeTruthy();
-      expect(badge?.textContent?.trim().toLowerCase()).toContain("summary mode");
+      expect(badge?.textContent?.trim().toLowerCase()).toContain(
+        "summary mode",
+      );
       unmount(component);
     });
 
@@ -1731,7 +1982,9 @@ describe("SessionBreadcrumb", () => {
       const badge = document.querySelector(".malformed-badge");
       expect(badge).toBeTruthy();
       expect(badge?.textContent?.trim()).toBe("3 malformed lines");
-      expect(badge?.getAttribute("title")).toBe("3 lines in the source file could not be parsed");
+      expect(badge?.getAttribute("title")).toBe(
+        "3 lines in the source file could not be parsed",
+      );
       unmount(component);
     });
 
@@ -1748,7 +2001,9 @@ describe("SessionBreadcrumb", () => {
       await tick();
       const badge = document.querySelector(".malformed-badge");
       expect(badge?.textContent?.trim()).toBe("1 malformed line");
-      expect(badge?.getAttribute("title")).toBe("1 line in the source file could not be parsed");
+      expect(badge?.getAttribute("title")).toBe(
+        "1 line in the source file could not be parsed",
+      );
       unmount(component);
     });
 
@@ -1795,7 +2050,9 @@ describe("SessionBreadcrumb", () => {
       await tick();
       const badge = document.querySelector(".decode-badge");
       expect(badge).toBeTruthy();
-      expect(badge?.textContent?.trim().toLowerCase()).toContain("unverified schema");
+      expect(badge?.textContent?.trim().toLowerCase()).toContain(
+        "unverified schema",
+      );
       unmount(component);
     });
 
@@ -1864,13 +2121,23 @@ describe("SessionBreadcrumb", () => {
       const resume = vi.mocked(SessionsService.postApiV1SessionsByIdResume);
       const command = "cd '/home/user/project' && claude --resume abc-123";
       if (fallback) resume.mockRejectedValueOnce(new Error("offline"));
-      else resume.mockResolvedValueOnce({ launched: false, command, cwd: "/home/user/project" });
+      else
+        resume.mockResolvedValueOnce({
+          launched: false,
+          command,
+          cwd: "/home/user/project",
+        });
       openersService.getApiV1Openers.mockResolvedValue({
         openers: [
           { id: "kitty", name: "Kitty", kind: "terminal", bin: "kitty" },
           { id: "code", name: "VS Code", kind: "editor", bin: "code" },
           { id: "finder", name: "Finder", kind: "files", bin: "open" },
-          { id: "claude-desktop", name: "Claude Desktop", kind: "action", bin: "open" },
+          {
+            id: "claude-desktop",
+            name: "Claude Desktop",
+            kind: "action",
+            bin: "open",
+          },
         ],
       });
       const component = mount(SessionBreadcrumb, {
@@ -1887,12 +2154,16 @@ describe("SessionBreadcrumb", () => {
 
       try {
         await flushPromises();
-        const trigger = document.querySelector<HTMLButtonElement>(".resume-btn");
+        const trigger =
+          document.querySelector<HTMLButtonElement>(".resume-btn");
         expect(trigger).not.toBeNull();
         trigger!.click();
         await tick();
         expect(
-          Array.from(document.querySelectorAll(".open-menu-name"), (el) => el.textContent),
+          Array.from(
+            document.querySelectorAll(".open-menu-name"),
+            (el) => el.textContent,
+          ),
         ).toEqual(["Copy command"]);
         expect(document.querySelector(".open-menu-divider")).toBeNull();
         document.dispatchEvent(new KeyboardEvent("keydown", { key: "1" }));
@@ -1908,7 +2179,9 @@ describe("SessionBreadcrumb", () => {
           { id: "devbox1~claude:abc-123" },
           { command_only: true },
         );
-        expect(SessionsService.postApiV1SessionsByIdOpen).not.toHaveBeenCalled();
+        expect(
+          SessionsService.postApiV1SessionsByIdOpen,
+        ).not.toHaveBeenCalled();
         expect(trigger!.textContent).toContain("Command copied!");
       } finally {
         await unmount(component);
@@ -1919,7 +2192,10 @@ describe("SessionBreadcrumb", () => {
   it("hides the remote menu for unsupported agents", async () => {
     const component = mount(SessionBreadcrumb, {
       target: document.body,
-      props: { session: makeSession("unknown", { id: "devbox1~unsupported" }), onBack: () => {} },
+      props: {
+        session: makeSession("unknown", { id: "devbox1~unsupported" }),
+        onBack: () => {},
+      },
     });
     await flushPromises();
     expect(document.querySelector(".resume-btn")).toBeNull();
@@ -1970,17 +2246,27 @@ describe("SessionBreadcrumb", () => {
         { id: "kitty", name: "Kitty", kind: "terminal", bin: "kitty" },
         { id: "code", name: "VS Code", kind: "editor", bin: "code" },
         { id: "finder", name: "Finder", kind: "files", bin: "open" },
-        { id: "claude-desktop", name: "Claude Desktop", kind: "action", bin: "open" },
+        {
+          id: "claude-desktop",
+          name: "Claude Desktop",
+          kind: "action",
+          bin: "open",
+        },
       ],
     });
-    vi.mocked(SessionsService.postApiV1SessionsByIdResume).mockResolvedValueOnce({
+    vi.mocked(
+      SessionsService.postApiV1SessionsByIdResume,
+    ).mockResolvedValueOnce({
       launched: true,
       command: "claude --resume abc-123",
     });
     const component = mount(SessionBreadcrumb, {
       target: document.body,
       props: {
-        session: makeSession("claude", { id: "claude:abc-123", machine: "devbox1~remote" }),
+        session: makeSession("claude", {
+          id: "claude:abc-123",
+          machine: "devbox1~remote",
+        }),
         onBack: () => {},
       },
     });
@@ -1989,7 +2275,10 @@ describe("SessionBreadcrumb", () => {
       document.querySelector<HTMLButtonElement>(".resume-btn")!.click();
       await tick();
       expect(
-        Array.from(document.querySelectorAll(".open-menu-name"), (el) => el.textContent),
+        Array.from(
+          document.querySelectorAll(".open-menu-name"),
+          (el) => el.textContent,
+        ),
       ).toEqual([
         "Kitty",
         "Default terminal",
@@ -2002,7 +2291,9 @@ describe("SessionBreadcrumb", () => {
       ]);
       document.dispatchEvent(new KeyboardEvent("keydown", { key: "1" }));
       await vi.waitFor(() =>
-        expect(SessionsService.postApiV1SessionsByIdResume).toHaveBeenCalledExactlyOnceWith(
+        expect(
+          SessionsService.postApiV1SessionsByIdResume,
+        ).toHaveBeenCalledExactlyOnceWith(
           {
             id: "claude:abc-123",
           },
@@ -2015,13 +2306,15 @@ describe("SessionBreadcrumb", () => {
   });
 
   describe("plan usage", () => {
-    const cloudSession = () => makeSession("codex-cloud", { id: "codex-cloud:thread-a" });
+    const cloudSession = () =>
+      makeSession("codex-cloud", { id: "codex-cloud:thread-a" });
 
     async function openPlanUsage(): Promise<string> {
       await vi.waitFor(() => {
         expect(document.querySelector(".plan-usage-trigger")).not.toBeNull();
       });
-      const details = document.querySelector<HTMLDetailsElement>(".plan-usage")!;
+      const details =
+        document.querySelector<HTMLDetailsElement>(".plan-usage")!;
       details.open = true;
       details.dispatchEvent(new Event("toggle"));
       await tick();
@@ -2085,13 +2378,15 @@ describe("SessionBreadcrumb", () => {
       });
 
       await vi.waitFor(() => {
-        expect(document.querySelector(".plan-usage-trigger")?.textContent).toContain(
-          "Plan usage: 4.13% weekly",
-        );
+        expect(
+          document.querySelector(".plan-usage-trigger")?.textContent,
+        ).toContain("Plan usage: 4.13% weekly");
       });
       // The closed trigger explains its warning icon to sighted and
       // screen-reader users alike.
-      const trigger = document.querySelector<HTMLElement>(".plan-usage-trigger")!;
+      const trigger = document.querySelector<HTMLElement>(
+        ".plan-usage-trigger",
+      )!;
       const missed = `2 turns not captured; plan usage counts the ones that ran before ${formatTimestamp("2026-03-02T09:15:00Z")}`;
       expect(trigger.title.split("\n")).toEqual([
         `Plan usage, as of ${formatTimestamp("2026-03-02T09:15:00Z")}`,
@@ -2103,10 +2398,12 @@ describe("SessionBreadcrumb", () => {
       const menu = await openPlanUsage();
       expect(menu).toContain("4.13% of the weekly Codex limit");
       expect(menu).toContain("0 credits");
-      expect(document.querySelector(".plan-usage-menu tbody tr")?.textContent).toContain(
-        "model-a · high · standard",
+      expect(
+        document.querySelector(".plan-usage-menu tbody tr")?.textContent,
+      ).toContain("model-a · high · standard");
+      expect(menu).toContain(
+        "Credits are shown as OpenAI's usage report gives them.",
       );
-      expect(menu).toContain("Credits are shown as OpenAI's usage report gives them.");
       expect(menu).toContain(missed);
     });
 
@@ -2132,14 +2429,21 @@ describe("SessionBreadcrumb", () => {
       await vi.waitFor(() => {
         expect(document.querySelector(".plan-usage-trigger")).not.toBeNull();
       });
-      const trigger = document.querySelector<HTMLElement>(".plan-usage-trigger")!;
+      const trigger = document.querySelector<HTMLElement>(
+        ".plan-usage-trigger",
+      )!;
       const headline = `Plan usage, as of ${formatTimestamp("2026-03-02T09:15:00Z")}`;
       const stale =
         `Since then: AgentsView could not check plan usage (${formatTimestamp("2026-03-03T10:30:00Z")}). ` +
         "These figures may be out of date.";
       expect(trigger.title.split("\n")).toEqual([headline, stale]);
-      expect(trigger.querySelector(".kit-sr-only")?.textContent).toBe(`, ${headline}, ${stale}`);
-      expect(trigger.querySelector("svg"), "the warning icon shows").not.toBeNull();
+      expect(trigger.querySelector(".kit-sr-only")?.textContent).toBe(
+        `, ${headline}, ${stale}`,
+      );
+      expect(
+        trigger.querySelector("svg"),
+        "the warning icon shows",
+      ).not.toBeNull();
     });
 
     it("links a counted-under thread to its usage root by title", async () => {
@@ -2159,26 +2463,28 @@ describe("SessionBreadcrumb", () => {
           display_name: "Root task",
         }),
       );
-      const navigateSpy = vi.spyOn(router, "navigateToSession").mockImplementation(() => {});
+      const navigateSpy = vi
+        .spyOn(router, "navigateToSession")
+        .mockImplementation(() => {});
       mount(SessionBreadcrumb, {
         target: document.body,
         props: { session: cloudSession(), onBack: () => {} },
       });
 
       await vi.waitFor(() => {
-        expect(document.querySelector<HTMLElement>(".plan-usage-trigger")?.title).toBe(
-          "Counted under chat Root task",
-        );
+        expect(
+          document.querySelector<HTMLElement>(".plan-usage-trigger")?.title,
+        ).toBe("Counted under chat Root task");
       });
       // Screen readers hear where the figures live without opening the menu.
-      expect(document.querySelector(".plan-usage-trigger .kit-sr-only")?.textContent).toBe(
-        ", Counted under chat Root task",
-      );
+      expect(
+        document.querySelector(".plan-usage-trigger .kit-sr-only")?.textContent,
+      ).toBe(", Counted under chat Root task");
       await openPlanUsage();
       await vi.waitFor(() => {
-        expect(document.querySelector(".plan-usage-root")?.textContent?.trim()).toBe(
-          "Counted under chat Root task",
-        );
+        expect(
+          document.querySelector(".plan-usage-root")?.textContent?.trim(),
+        ).toBe("Counted under chat Root task");
       });
       expect(sessionsService.getApiV1SessionsById.mock.lastCall?.[0]).toEqual({
         id: "codex-cloud:root-thread",
@@ -2233,16 +2539,19 @@ describe("SessionBreadcrumb", () => {
       });
 
       await vi.waitFor(() => {
-        expect(document.querySelector(".cost-badge")?.textContent).toContain("$3.00");
+        expect(document.querySelector(".cost-badge")?.textContent).toContain(
+          "$3.00",
+        );
       });
       expect(document.querySelector(".cost-badge")?.getAttribute("title")).toBe(
         "Total cost including 2 subagents",
       );
-      expect(document.querySelector(".cost-badge")?.textContent).toContain("Total");
-      expect(sessionsService.getApiV1SessionsByIdUsage.mock.lastCall?.slice(0, 2)).toEqual([
-        { id: "run:123456789abcdef" },
-        { rollup: true },
-      ]);
+      expect(document.querySelector(".cost-badge")?.textContent).toContain(
+        "Total",
+      );
+      expect(
+        sessionsService.getApiV1SessionsByIdUsage.mock.lastCall?.slice(0, 2),
+      ).toEqual([{ id: "run:123456789abcdef" }, { rollup: true }]);
       unmount(component);
     });
 
@@ -2262,9 +2571,13 @@ describe("SessionBreadcrumb", () => {
       });
 
       await vi.waitFor(() => {
-        expect(document.querySelector(".cost-badge")?.textContent?.trim()).toBe("$1.00");
+        expect(document.querySelector(".cost-badge")?.textContent?.trim()).toBe(
+          "$1.00",
+        );
       });
-      expect(document.querySelector(".cost-badge")?.textContent).not.toContain("Total");
+      expect(document.querySelector(".cost-badge")?.textContent).not.toContain(
+        "Total",
+      );
       unmount(component);
     });
 
@@ -2293,7 +2606,9 @@ describe("SessionBreadcrumb", () => {
         expect(document.querySelector(".cost-badge")).toBeTruthy();
       });
 
-      const groups = Array.from(document.querySelectorAll(".breadcrumb-meta .meta-group"));
+      const groups = Array.from(
+        document.querySelectorAll(".breadcrumb-meta .meta-group"),
+      );
       const contents = groups.map((group) =>
         Array.from(group.children).map((el) => el.classList[0]),
       );
@@ -2304,7 +2619,9 @@ describe("SessionBreadcrumb", () => {
         ["grade-badge", "session-id"],
       ]);
       expect(groups[2]!.querySelector(".token-badge--desktop")).not.toBeNull();
-      expect(groups[3]!.querySelector(".grade-badge")?.textContent?.trim()).toBe("D");
+      expect(
+        groups[3]!.querySelector(".grade-badge")?.textContent?.trim(),
+      ).toBe("D");
 
       unmount(component);
     });
@@ -2328,7 +2645,10 @@ describe("SessionBreadcrumb", () => {
         await tick();
         const item = Array.from(
           document.querySelectorAll<HTMLButtonElement>(".actions-menu-item"),
-        ).find((el) => el.textContent?.trim() === "Session health and tool sequences");
+        ).find(
+          (el) =>
+            el.textContent?.trim() === "Session health and tool sequences",
+        );
         expect(item !== undefined).toBe(offered);
         if (item) {
           item.click();
@@ -2351,14 +2671,18 @@ describe("SessionBreadcrumb", () => {
       });
       await tick();
 
-      const groups = Array.from(document.querySelectorAll(".breadcrumb-meta .meta-group"));
+      const groups = Array.from(
+        document.querySelectorAll(".breadcrumb-meta .meta-group"),
+      );
       expect(groups.map((group) => group.classList[1])).toEqual([
         "meta-identity",
         "meta-time",
         "meta-ref",
       ]);
       expect(document.querySelector(".grade-badge")).toBeNull();
-      expect(document.querySelector(".breadcrumb-meta")?.textContent).not.toContain("--");
+      expect(
+        document.querySelector(".breadcrumb-meta")?.textContent,
+      ).not.toContain("--");
 
       unmount(component);
     });
@@ -2387,7 +2711,9 @@ describe("SessionBreadcrumb", () => {
     });
 
     it("renders no cost badge when the usage request fails", async () => {
-      sessionsService.getApiV1SessionsByIdUsage.mockRejectedValue(new Error("boom"));
+      sessionsService.getApiV1SessionsByIdUsage.mockRejectedValue(
+        new Error("boom"),
+      );
 
       const component = mount(SessionBreadcrumb, {
         target: document.body,
@@ -2463,23 +2789,27 @@ describe("SessionBreadcrumb", () => {
       });
 
       await vi.waitFor(() => {
-        expect(document.querySelector(".usage-breakdown-trigger")?.textContent?.trim()).toBe(
-          "2 steps",
-        );
+        expect(
+          document
+            .querySelector(".usage-breakdown-trigger")
+            ?.textContent?.trim(),
+        ).toBe("2 steps");
       });
       expect(document.querySelectorAll(".usage-breakdown-row")).toHaveLength(0);
-      expect(sessionsService.getApiV1SessionsByIdUsage).toHaveBeenCalledTimes(1);
-      expect(sessionsService.getApiV1SessionsByIdUsage.mock.calls[0]?.slice(0, 2)).toEqual([
-        { id: "run:123456789abcdef" },
-        { rollup: true },
-      ]);
+      expect(sessionsService.getApiV1SessionsByIdUsage).toHaveBeenCalledTimes(
+        1,
+      );
+      expect(
+        sessionsService.getApiV1SessionsByIdUsage.mock.calls[0]?.slice(0, 2),
+      ).toEqual([{ id: "run:123456789abcdef" }, { rollup: true }]);
 
       await openUsageBreakdown();
-      expect(sessionsService.getApiV1SessionsByIdUsage.mock.lastCall?.slice(0, 2)).toEqual([
-        { id: "run:123456789abcdef" },
-        { breakdown: true },
-      ]);
-      const renderedRows = Array.from(document.querySelectorAll(".usage-breakdown-row"));
+      expect(
+        sessionsService.getApiV1SessionsByIdUsage.mock.lastCall?.slice(0, 2),
+      ).toEqual([{ id: "run:123456789abcdef" }, { breakdown: true }]);
+      const renderedRows = Array.from(
+        document.querySelectorAll(".usage-breakdown-row"),
+      );
       expect(renderedRows).toHaveLength(2);
       const first = renderedRows[0]!;
       const second = renderedRows[1]!;
@@ -2549,9 +2879,11 @@ describe("SessionBreadcrumb", () => {
       });
 
       await vi.waitFor(() => {
-        expect(document.querySelector(".usage-breakdown-trigger")?.textContent?.trim()).toBe(
-          "8 steps",
-        );
+        expect(
+          document
+            .querySelector(".usage-breakdown-trigger")
+            ?.textContent?.trim(),
+        ).toBe("8 steps");
       });
       await openUsageBreakdown();
       expect(document.querySelectorAll(".usage-breakdown-row")).toHaveLength(8);
@@ -2563,7 +2895,9 @@ describe("SessionBreadcrumb", () => {
       const rowsFetch = deferred<SessionUsage>();
       sessionsService.getApiV1SessionsByIdUsage.mockImplementation(
         (_path: { id: string }, { breakdown }: { breakdown?: boolean }) =>
-          breakdown ? rowsFetch.promise : Promise.resolve(makeUsage({ breakdown_count: 1 })),
+          breakdown
+            ? rowsFetch.promise
+            : Promise.resolve(makeUsage({ breakdown_count: 1 })),
       );
 
       const component = mount(SessionBreadcrumb, {
@@ -2575,14 +2909,16 @@ describe("SessionBreadcrumb", () => {
       });
 
       await vi.waitFor(() => {
-        expect(document.querySelector(".usage-breakdown-trigger")?.textContent?.trim()).toBe(
-          "1 step",
-        );
+        expect(
+          document
+            .querySelector(".usage-breakdown-trigger")
+            ?.textContent?.trim(),
+        ).toBe("1 step");
       });
       await openUsageBreakdown();
-      expect(document.querySelector(".usage-breakdown-status")?.textContent?.trim()).toBe(
-        "Loading usage...",
-      );
+      expect(
+        document.querySelector(".usage-breakdown-status")?.textContent?.trim(),
+      ).toBe("Loading usage...");
       expect(document.querySelectorAll(".usage-breakdown-row")).toHaveLength(0);
 
       rowsFetch.resolve(
@@ -2629,12 +2965,16 @@ describe("SessionBreadcrumb", () => {
       });
 
       await vi.waitFor(() => {
-        expect(document.querySelector(".usage-breakdown-trigger")?.textContent?.trim()).toBe(
-          "3 steps",
-        );
+        expect(
+          document
+            .querySelector(".usage-breakdown-trigger")
+            ?.textContent?.trim(),
+        ).toBe("3 steps");
       });
       await openUsageBreakdown();
-      expect(document.querySelector(".usage-breakdown-status")?.textContent?.trim()).toBe("Failed");
+      expect(
+        document.querySelector(".usage-breakdown-status")?.textContent?.trim(),
+      ).toBe("Failed");
       expect(document.querySelectorAll(".usage-breakdown-row")).toHaveLength(0);
 
       unmount(component);
@@ -2691,7 +3031,9 @@ describe("SessionBreadcrumb", () => {
         expect(badge?.textContent?.trim()).toBe("$2.00");
       });
       await openUsageBreakdown();
-      expect(document.querySelector(".usage-breakdown-row")?.textContent).toContain("gpt-5.4");
+      expect(
+        document.querySelector(".usage-breakdown-row")?.textContent,
+      ).toContain("gpt-5.4");
 
       // The first session's response arrives late and must not
       // overwrite the newer session's cost or step count.
@@ -2704,19 +3046,27 @@ describe("SessionBreadcrumb", () => {
         }),
       );
       await flushPromises();
-      expect(document.querySelector(".cost-badge")?.textContent?.trim()).toBe("$2.00");
-      expect(document.querySelector(".usage-breakdown-trigger")?.textContent?.trim()).toBe(
-        "1 step",
+      expect(document.querySelector(".cost-badge")?.textContent?.trim()).toBe(
+        "$2.00",
       );
-      expect(document.querySelector(".usage-breakdown-row")?.textContent).toContain("gpt-5.4");
+      expect(
+        document.querySelector(".usage-breakdown-trigger")?.textContent?.trim(),
+      ).toBe("1 step");
+      expect(
+        document.querySelector(".usage-breakdown-row")?.textContent,
+      ).toContain("gpt-5.4");
 
       component.$destroy();
     });
 
     it("refetches when a resync changes context tokens without output movement", async () => {
       sessionsService.getApiV1SessionsByIdUsage
-        .mockResolvedValueOnce(makeUsage({ has_cost: true, cost: testMoney(1) }))
-        .mockResolvedValueOnce(makeUsage({ has_cost: true, cost: testMoney(1.75) }));
+        .mockResolvedValueOnce(
+          makeUsage({ has_cost: true, cost: testMoney(1) }),
+        )
+        .mockResolvedValueOnce(
+          makeUsage({ has_cost: true, cost: testMoney(1.75) }),
+        );
 
       const component = createClassComponent({
         component: SessionBreadcrumb,
@@ -2740,7 +3090,9 @@ describe("SessionBreadcrumb", () => {
         const badge = document.querySelector(".cost-badge");
         expect(badge?.textContent?.trim()).toBe("$1.75");
       });
-      expect(sessionsService.getApiV1SessionsByIdUsage).toHaveBeenCalledTimes(2);
+      expect(sessionsService.getApiV1SessionsByIdUsage).toHaveBeenCalledTimes(
+        2,
+      );
 
       component.$destroy();
     });
@@ -2782,7 +3134,9 @@ describe("SessionBreadcrumb", () => {
         session: makeSession("claude", { id: "run:aaa" }),
       });
       await flushPromises();
-      expect(sessionsService.getApiV1SessionsByIdUsage).toHaveBeenCalledTimes(3);
+      expect(sessionsService.getApiV1SessionsByIdUsage).toHaveBeenCalledTimes(
+        3,
+      );
 
       // B's late response must not be shown on A.
       bRequest.resolve(
@@ -2834,7 +3188,9 @@ describe("SessionBreadcrumb", () => {
         session: makeSession("claude", { message_count: 3 }),
       });
       await flushPromises();
-      expect(sessionsService.getApiV1SessionsByIdUsage).toHaveBeenCalledTimes(2);
+      expect(sessionsService.getApiV1SessionsByIdUsage).toHaveBeenCalledTimes(
+        2,
+      );
 
       second.resolve(makeUsage({ has_cost: true, cost: testMoney(3.5) }));
       await vi.waitFor(() => {
@@ -2844,7 +3200,9 @@ describe("SessionBreadcrumb", () => {
 
       first.resolve(makeUsage({ has_cost: true, cost: testMoney(1) }));
       await flushPromises();
-      expect(document.querySelector(".cost-badge")?.textContent?.trim()).toBe("$3.50");
+      expect(document.querySelector(".cost-badge")?.textContent?.trim()).toBe(
+        "$3.50",
+      );
 
       component.$destroy();
     });
@@ -2882,16 +3240,22 @@ describe("SessionBreadcrumb", () => {
       });
 
       await vi.waitFor(() => {
-        expect(document.querySelector(".cost-badge")?.textContent).toContain("$3.00");
+        expect(document.querySelector(".cost-badge")?.textContent).toContain(
+          "$3.00",
+        );
       });
 
       sessions.activeSessionUsageVersion = 1;
       await flushPromises();
 
       await vi.waitFor(() => {
-        expect(document.querySelector(".cost-badge")?.textContent).toContain("$5.00");
+        expect(document.querySelector(".cost-badge")?.textContent).toContain(
+          "$5.00",
+        );
       });
-      expect(sessionsService.getApiV1SessionsByIdUsage).toHaveBeenCalledTimes(2);
+      expect(sessionsService.getApiV1SessionsByIdUsage).toHaveBeenCalledTimes(
+        2,
+      );
 
       component.$destroy();
     });
@@ -2913,9 +3277,9 @@ describe("SessionBreadcrumb", () => {
       });
 
       await vi.waitFor(() => {
-        expect(document.querySelector(".cost-badge")?.getAttribute("title")).toBe(
-          "Total cost including 1 subagent",
-        );
+        expect(
+          document.querySelector(".cost-badge")?.getAttribute("title"),
+        ).toBe("Total cost including 1 subagent");
       });
 
       unmount(component);
@@ -2930,25 +3294,35 @@ describe("SessionBreadcrumb", () => {
         props: { session, onBack: () => {} },
       });
       await flushPromises();
-      expect(sessionsService.getApiV1SessionsByIdToolSequences).not.toHaveBeenCalled();
+      expect(
+        sessionsService.getApiV1SessionsByIdToolSequences,
+      ).not.toHaveBeenCalled();
 
       ui.signalPanelOpen = true;
       await vi.waitFor(async () => {
         expect(await expandedSequenceText()).toContain("Message 3");
         expect(panelBusy()).toBe("false");
       });
-      expect(sessionsService.getApiV1SessionsByIdToolSequences).toHaveBeenCalledTimes(1);
+      expect(
+        sessionsService.getApiV1SessionsByIdToolSequences,
+      ).toHaveBeenCalledTimes(1);
 
       // Other sessions changing, or this session's metadata moving ahead, says nothing new about the loaded transcript.
       sessions.activeSessionUsageVersion += 1;
-      component.$set({ session: { ...session, transcript_revision: "revision-2" } });
+      component.$set({
+        session: { ...session, transcript_revision: "revision-2" },
+      });
       await flushPromises();
-      expect(sessionsService.getApiV1SessionsByIdToolSequences).toHaveBeenCalledTimes(1);
+      expect(
+        sessionsService.getApiV1SessionsByIdToolSequences,
+      ).toHaveBeenCalledTimes(1);
       component.$destroy();
     });
 
     it("takes durations from live timing and follows a running child with no parent change", async () => {
-      const session = makeSession("claude", { termination_status: "tool_call_pending" });
+      const session = makeSession("claude", {
+        termination_status: "tool_call_pending",
+      });
       showMessages(session.id, "revision-1");
       await loadTiming(session.id, 1000);
       ui.signalPanelOpen = true;
@@ -2957,20 +3331,26 @@ describe("SessionBreadcrumb", () => {
         target: document.body,
         props: { session, onBack: () => {} },
       });
-      await vi.waitFor(async () => expect(await expandedSequenceText()).toContain("1.0s"));
+      await vi.waitFor(async () =>
+        expect(await expandedSequenceText()).toContain("1.0s"),
+      );
 
       // The delegated call's child keeps running: its end time advances while the parent transcript stays put.
       sessionTiming.applyEvent(makeTiming(session.id, 4000));
       await tick();
       expect(document.body.textContent).toContain("4.0s");
       expect(document.body.textContent).not.toContain("1.0s");
-      expect(sessionsService.getApiV1SessionsByIdToolSequences).toHaveBeenCalledTimes(1);
+      expect(
+        sessionsService.getApiV1SessionsByIdToolSequences,
+      ).toHaveBeenCalledTimes(1);
       component.$destroy();
     });
 
     it("refetches when the loaded message revision or the end state changes, at most once per interval", async () => {
       useSequenceClock();
-      const session = makeSession("claude", { termination_status: "tool_call_pending" });
+      const session = makeSession("claude", {
+        termination_status: "tool_call_pending",
+      });
       showMessages(session.id, "revision-1");
       sessionsService.getApiV1SessionsByIdToolSequences
         .mockResolvedValueOnce(makeToolSequences(3, session.id, "revision-1"))
@@ -2991,10 +3371,14 @@ describe("SessionBreadcrumb", () => {
       messages.loadedRevision = "revision-2";
       await flushPromises();
       await vi.advanceTimersByTimeAsync(SEQUENCE_READ_INTERVAL_MS / 2);
-      expect(sessionsService.getApiV1SessionsByIdToolSequences).toHaveBeenCalledTimes(1);
+      expect(
+        sessionsService.getApiV1SessionsByIdToolSequences,
+      ).toHaveBeenCalledTimes(1);
       expect(jumpLink(3)).not.toBeNull();
       await passSequenceInterval();
-      expect(sessionsService.getApiV1SessionsByIdToolSequences).toHaveBeenCalledTimes(2);
+      expect(
+        sessionsService.getApiV1SessionsByIdToolSequences,
+      ).toHaveBeenCalledTimes(2);
       await vi.waitFor(async () => {
         await expandedSequenceText();
         expect(jumpLink(5)).not.toBeNull();
@@ -3006,14 +3390,18 @@ describe("SessionBreadcrumb", () => {
         await expandedSequenceText();
         expect(jumpLink(6)).not.toBeNull();
       });
-      expect(sessionsService.getApiV1SessionsByIdToolSequences).toHaveBeenCalledTimes(3);
+      expect(
+        sessionsService.getApiV1SessionsByIdToolSequences,
+      ).toHaveBeenCalledTimes(3);
       component.$destroy();
     });
 
     it("keeps an expanded sequence and its links while a refresh is in flight", async () => {
       useSequenceClock();
       const refresh = deferred<SessionToolSequencesResponse>();
-      const session = makeSession("claude", { termination_status: "tool_call_pending" });
+      const session = makeSession("claude", {
+        termination_status: "tool_call_pending",
+      });
       showMessages(session.id, "revision-1");
       sessionsService.getApiV1SessionsByIdToolSequences
         .mockResolvedValueOnce(makeToolSequences(3, session.id, "revision-1"))
@@ -3032,10 +3420,14 @@ describe("SessionBreadcrumb", () => {
 
       component.$set({ session: { ...session, termination_status: "clean" } });
       await passSequenceInterval();
-      expect(sessionsService.getApiV1SessionsByIdToolSequences).toHaveBeenCalledTimes(2);
+      expect(
+        sessionsService.getApiV1SessionsByIdToolSequences,
+      ).toHaveBeenCalledTimes(2);
       expect(panelBusy()).toBe("true");
       expect(document.body.textContent).not.toContain("Loading tool sequences");
-      expect(document.querySelector(".sequence-row")?.getAttribute("aria-expanded")).toBe("true");
+      expect(
+        document.querySelector(".sequence-row")?.getAttribute("aria-expanded"),
+      ).toBe("true");
       const scrollToOrdinal = vi.spyOn(ui, "scrollToOrdinal");
       jumpLink(3)!.click();
       expect(scrollToOrdinal).toHaveBeenCalledWith(3, session.id, {
@@ -3047,7 +3439,9 @@ describe("SessionBreadcrumb", () => {
 
       refresh.resolve(makeToolSequences(3, session.id, "revision-1"));
       await vi.waitFor(() => expect(panelBusy()).toBe("false"));
-      expect(document.querySelector(".sequence-row")?.getAttribute("aria-expanded")).toBe("true");
+      expect(
+        document.querySelector(".sequence-row")?.getAttribute("aria-expanded"),
+      ).toBe("true");
       expect(jumpLink(3)).not.toBeNull();
       component.$destroy();
     });
@@ -3057,7 +3451,11 @@ describe("SessionBreadcrumb", () => {
       const session = makeSession("claude");
       showMessages(session.id, "revision-1");
       const conflict = () =>
-        new ApiError(409, "session changed while it was read; try again", "source_changed");
+        new ApiError(
+          409,
+          "session changed while it was read; try again",
+          "source_changed",
+        );
       sessionsService.getApiV1SessionsByIdToolSequences
         .mockResolvedValueOnce(makeToolSequences(3, session.id, "revision-1"))
         .mockRejectedValueOnce(conflict())
@@ -3075,8 +3473,12 @@ describe("SessionBreadcrumb", () => {
 
       messages.loadedRevision = "revision-2";
       await passSequenceInterval();
-      expect(sessionsService.getApiV1SessionsByIdToolSequences).toHaveBeenCalledTimes(2);
-      expect(document.querySelector('.tool-sequences-panel [role="alert"]')).toBeNull();
+      expect(
+        sessionsService.getApiV1SessionsByIdToolSequences,
+      ).toHaveBeenCalledTimes(2);
+      expect(
+        document.querySelector('.tool-sequences-panel [role="alert"]'),
+      ).toBeNull();
       expect(jumpLink(3)).not.toBeNull();
       expect(panelBusy()).toBe("true");
 
@@ -3085,7 +3487,9 @@ describe("SessionBreadcrumb", () => {
         await expandedSequenceText();
         expect(jumpLink(5)).not.toBeNull();
       });
-      expect(sessionsService.getApiV1SessionsByIdToolSequences).toHaveBeenCalledTimes(3);
+      expect(
+        sessionsService.getApiV1SessionsByIdToolSequences,
+      ).toHaveBeenCalledTimes(3);
       component.$destroy();
     });
 
@@ -3094,7 +3498,11 @@ describe("SessionBreadcrumb", () => {
       const session = makeSession("claude");
       showMessages(session.id, "revision-1");
       sessionsService.getApiV1SessionsByIdToolSequences.mockRejectedValue(
-        new ApiError(409, "session changed while it was read; try again", "source_changed"),
+        new ApiError(
+          409,
+          "session changed while it was read; try again",
+          "source_changed",
+        ),
       );
       ui.signalPanelOpen = true;
       const component = createClassComponent({
@@ -3104,12 +3512,18 @@ describe("SessionBreadcrumb", () => {
       });
       await flushPromises();
       await passSequenceInterval();
-      expect(document.querySelector('.tool-sequences-panel [role="alert"]')).toBeNull();
+      expect(
+        document.querySelector('.tool-sequences-panel [role="alert"]'),
+      ).toBeNull();
       await passSequenceInterval();
       await vi.waitFor(() => {
-        expect(document.querySelector('.tool-sequences-panel [role="alert"]')).not.toBeNull();
+        expect(
+          document.querySelector('.tool-sequences-panel [role="alert"]'),
+        ).not.toBeNull();
       });
-      expect(sessionsService.getApiV1SessionsByIdToolSequences).toHaveBeenCalledTimes(3);
+      expect(
+        sessionsService.getApiV1SessionsByIdToolSequences,
+      ).toHaveBeenCalledTimes(3);
       component.$destroy();
     });
 
@@ -3124,7 +3538,9 @@ describe("SessionBreadcrumb", () => {
         props: { session, onBack: () => {} },
       });
       await flushPromises();
-      expect(sessionsService.getApiV1SessionsByIdToolSequences).not.toHaveBeenCalled();
+      expect(
+        sessionsService.getApiV1SessionsByIdToolSequences,
+      ).not.toHaveBeenCalled();
       expect(document.body.textContent).toContain("Loading tool sequences");
 
       messages.loadedRevision = "revision-1";
@@ -3133,7 +3549,9 @@ describe("SessionBreadcrumb", () => {
         await expandedSequenceText();
         expect(jumpLink(3)).not.toBeNull();
       });
-      expect(sessionsService.getApiV1SessionsByIdToolSequences).toHaveBeenCalledTimes(1);
+      expect(
+        sessionsService.getApiV1SessionsByIdToolSequences,
+      ).toHaveBeenCalledTimes(1);
       component.$destroy();
     });
 
@@ -3158,7 +3576,9 @@ describe("SessionBreadcrumb", () => {
       });
       messages.loadedRevision = "revision-2";
       await passSequenceInterval();
-      expect(sessionsService.getApiV1SessionsByIdToolSequences).toHaveBeenCalledTimes(2);
+      expect(
+        sessionsService.getApiV1SessionsByIdToolSequences,
+      ).toHaveBeenCalledTimes(2);
       messages.loadedRevision = "revision-3";
       await passSequenceInterval();
       await vi.waitFor(async () => {
@@ -3187,7 +3607,9 @@ describe("SessionBreadcrumb", () => {
         props: { session, onBack: () => {} },
       });
       await flushPromises();
-      expect(sessionsService.getApiV1SessionsByIdToolSequences).toHaveBeenCalledTimes(1);
+      expect(
+        sessionsService.getApiV1SessionsByIdToolSequences,
+      ).toHaveBeenCalledTimes(1);
 
       ui.signalPanelOpen = false;
       await flushPromises();
@@ -3200,7 +3622,9 @@ describe("SessionBreadcrumb", () => {
       await flushPromises();
       expect(jumpLink(3)).not.toBeNull();
       expect(document.body.textContent).not.toContain("Message 8");
-      expect(sessionsService.getApiV1SessionsByIdToolSequences).toHaveBeenCalledTimes(2);
+      expect(
+        sessionsService.getApiV1SessionsByIdToolSequences,
+      ).toHaveBeenCalledTimes(2);
       component.$destroy();
     });
 
@@ -3217,29 +3641,43 @@ describe("SessionBreadcrumb", () => {
         props: { session, onBack: () => {} },
       });
       await vi.waitFor(() => {
-        expect(document.querySelector('.tool-sequences-panel [role="alert"]')).not.toBeNull();
+        expect(
+          document.querySelector('.tool-sequences-panel [role="alert"]'),
+        ).not.toBeNull();
       });
 
       // A metadata-only session update says nothing new, so the failed read is not repeated on its own.
       component.$set({ session: { ...session, first_message: "hello again" } });
       await flushPromises();
-      expect(sessionsService.getApiV1SessionsByIdToolSequences).toHaveBeenCalledTimes(1);
+      expect(
+        sessionsService.getApiV1SessionsByIdToolSequences,
+      ).toHaveBeenCalledTimes(1);
 
       document
-        .querySelector<HTMLButtonElement>('.tool-sequences-panel [role="alert"] button')!
+        .querySelector<HTMLButtonElement>(
+          '.tool-sequences-panel [role="alert"] button',
+        )!
         .click();
       await vi.waitFor(async () => {
         await expandedSequenceText();
         expect(jumpLink(3)).not.toBeNull();
       });
-      expect(document.querySelector('.tool-sequences-panel [role="alert"]')).toBeNull();
-      expect(sessionsService.getApiV1SessionsByIdToolSequences).toHaveBeenCalledTimes(2);
+      expect(
+        document.querySelector('.tool-sequences-panel [role="alert"]'),
+      ).toBeNull();
+      expect(
+        sessionsService.getApiV1SessionsByIdToolSequences,
+      ).toHaveBeenCalledTimes(2);
       component.$destroy();
     });
 
     it("says tool sequences are unavailable when the archive records no transcript revision", async () => {
       sessionsService.getApiV1SessionsByIdToolSequences.mockRejectedValueOnce(
-        new ApiError(501, "this backend records no transcript revision", "revision_unavailable"),
+        new ApiError(
+          501,
+          "this backend records no transcript revision",
+          "revision_unavailable",
+        ),
       );
       ui.signalPanelOpen = true;
       const component = createClassComponent({
@@ -3248,12 +3686,16 @@ describe("SessionBreadcrumb", () => {
         props: { session: makeSession("claude"), onBack: () => {} },
       });
       await vi.waitFor(() => {
-        expect(document.querySelector(".tool-sequences-panel")?.textContent).toContain(
-          "doesn't record transcript versions",
-        );
+        expect(
+          document.querySelector(".tool-sequences-panel")?.textContent,
+        ).toContain("doesn't record transcript versions");
       });
-      expect(document.querySelector('.tool-sequences-panel [role="alert"]')).toBeNull();
-      expect(sessionsService.getApiV1SessionsByIdToolSequences).toHaveBeenCalledTimes(1);
+      expect(
+        document.querySelector('.tool-sequences-panel [role="alert"]'),
+      ).toBeNull();
+      expect(
+        sessionsService.getApiV1SessionsByIdToolSequences,
+      ).toHaveBeenCalledTimes(1);
       component.$destroy();
     });
 
@@ -3267,7 +3709,10 @@ describe("SessionBreadcrumb", () => {
       const component = createClassComponent({
         component: SessionBreadcrumb,
         target: document.body,
-        props: { session: makeSession("claude", { id: "run:aaa" }), onBack: () => {} },
+        props: {
+          session: makeSession("claude", { id: "run:aaa" }),
+          onBack: () => {},
+        },
       });
       await flushPromises();
       component.$set({ session: makeSession("claude", { id: "run:bbb" }) });
@@ -3289,21 +3734,31 @@ describe("diagnostics close action", () => {
   it.each(["B", undefined])(
     "closes without toggling and returns focus for grade %s",
     async (health_grade) => {
-      const session = makeSession("claude", { health_grade, outcome: "unknown" });
+      const session = makeSession("claude", {
+        health_grade,
+        outcome: "unknown",
+      });
       showMessages(session.id, "revision-1");
       let pendingSignal: AbortSignal | undefined;
-      sessionsService.getApiV1SessionsByIdToolSequences.mockImplementation((_args, options) => {
-        pendingSignal = options.signal;
-        return new Promise(() => {});
-      });
+      sessionsService.getApiV1SessionsByIdToolSequences.mockImplementation(
+        (_args, options) => {
+          pendingSignal = options.signal;
+          return new Promise(() => {});
+        },
+      );
       ui.signalPanelOpen = true;
-      mount(SessionBreadcrumb, { target: document.body, props: { session, onBack() {} } });
+      mount(SessionBreadcrumb, {
+        target: document.body,
+        props: { session, onBack() {} },
+      });
       await vi.waitFor(() => expect(pendingSignal).toBeDefined());
       const close = [...document.querySelectorAll("button")].find(
         (b) => b.textContent?.trim() === "Hide diagnostics",
       )!;
       expect(close).toBeDefined();
-      expect(document.querySelector(".signal-panel .friction-findings")).not.toBeNull();
+      expect(
+        document.querySelector(".signal-panel .friction-findings"),
+      ).not.toBeNull();
       // jsdom has no layout; the mounted breadcrumb controls are visible in a browser.
       const rects = vi
         .spyOn(HTMLElement.prototype, "getClientRects")
@@ -3319,7 +3774,9 @@ describe("diagnostics close action", () => {
       expect(pendingSignal!.aborted).toBe(true);
       await vi.waitFor(() =>
         expect(document.activeElement).toBe(
-          document.querySelector(health_grade ? ".grade-badge" : ".actions-btn"),
+          document.querySelector(
+            health_grade ? ".grade-badge" : ".actions-btn",
+          ),
         ),
       );
       // A stale control cannot reopen the stack after unmount either.
@@ -3329,7 +3786,9 @@ describe("diagnostics close action", () => {
       ui.toggleSignalPanel();
       await tick();
       expect(document.querySelector(".signal-panel")).not.toBeNull();
-      expect(sessionsService.getApiV1SessionsByIdToolSequences).toHaveBeenCalledTimes(2);
+      expect(
+        sessionsService.getApiV1SessionsByIdToolSequences,
+      ).toHaveBeenCalledTimes(2);
     },
   );
 });

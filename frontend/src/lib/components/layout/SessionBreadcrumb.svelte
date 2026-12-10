@@ -25,7 +25,9 @@
   import SessionFilterControl from "../filters/SessionFilterControl.svelte";
   import SidebarToggleButton from "./SidebarToggleButton.svelte";
   import { sessions } from "../../stores/sessions.svelte.js";
-  import { router } from "../../stores/router.svelte.js";
+  import { getBasePath, router } from "../../stores/router.svelte.js";
+  import { SESSION_FILTER_KEYS } from "../../stores/sessionRouteParams.js";
+  import { isRemoteConnection } from "../../api/runtime.js";
   import { insights } from "../../stores/insights.svelte.js";
   import { sync } from "../../stores/sync.svelte.js";
   import { sessionDisplayId } from "../../utils/sessionDisplayId.js";
@@ -100,11 +102,32 @@
   let copiedLinkId = $state("");
   let copiedLinkTimer: ReturnType<typeof setTimeout> | undefined;
 
+  // The host app sets a link base only for the archive it shows on this
+  // computer, so a link built from it opens for whoever the host opens it for.
+  function hostSessionLink(href: string): string | null {
+    const base = (window as { __KIT_UI_HOST_APP_LINK_BASE__?: unknown })
+      .__KIT_UI_HOST_APP_LINK_BASE__;
+    if (typeof base !== "string" || base === "") return null;
+    if (isRemoteConnection()) return null;
+    const parsed = new URL(href, window.location.origin);
+    let path = parsed.pathname;
+    const basePath = getBasePath();
+    if (basePath && path.startsWith(basePath)) path = path.slice(basePath.length);
+    path = path.replace(/^\/+/, "");
+    const query = new URLSearchParams();
+    for (const [key, value] of parsed.searchParams) {
+      if (SESSION_FILTER_KEYS.has(key)) query.append(key, value);
+    }
+    const search = query.toString();
+    const prefix = base.endsWith("/") ? base : `${base}/`;
+    return `${prefix}${path}${search ? `?${search}` : ""}`;
+  }
+
   async function copySessionLink() {
     if (!session) return;
     const id = session.id;
     const href = router.buildSessionHref(id);
-    const url = window.location.origin + href;
+    const url = hostSessionLink(href) ?? window.location.origin + href;
     const ok = await copyToClipboard(url);
     if (!ok) return;
     copiedLinkId = id;
