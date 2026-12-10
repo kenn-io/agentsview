@@ -218,8 +218,6 @@ func TestPGActivityReportInputClock(t *testing.T) {
 	assert.Len(t, counter.usageReads, 1)
 }
 
-const rangeSwitchFixtureRows = 200
-
 // TestPGActivityReportInputRangeSwitchAfterPush pins that the inputs memo
 // keeps three ranges at once, so a push reads only the new session's delta for
 // each. The first run, at the production cap, charges each range 70 MiB, the
