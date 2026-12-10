@@ -48,6 +48,17 @@ class TimingTest(unittest.TestCase):
         self.assertEqual(int(end) - int(start), 1_500_000_000)
         self.assertEqual(json.loads(attributes)["worker"], 2)
 
+    def test_playwright_failures_export_as_errors(self):
+        with tempfile.TemporaryDirectory() as temp:
+            spans = Path(temp) / "spans.tsv"
+            for status in ("passed", "failed", "timedOut", "interrupted", "skipped", "ok"):
+                timing.record(spans, f"capture/{status}", 1, 2, {"status": status})
+            exported = timing.otlp(spans)["resourceSpans"][0]["scopeSpans"][0]["spans"]
+        codes = {span["name"]: span["status"] for span in exported if "status" in span}
+        self.assertEqual(codes, {"passed": {"code": 1}, "ok": {"code": 1},
+                                 "failed": {"code": 2}, "timedOut": {"code": 2},
+                                 "interrupted": {"code": 2}, "skipped": {}})
+
 
 if __name__ == "__main__":
     unittest.main()

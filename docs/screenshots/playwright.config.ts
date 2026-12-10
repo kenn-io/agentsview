@@ -4,8 +4,9 @@ export default defineConfig({
   testDir: './tests',
   timeout: 60_000,
   retries: 0,
-  // Captures share one read-only archive, so they run in parallel. Tests
-  // tagged @serial change server state and run alone after the rest.
+  // Every capture runs at once, each in its own tab of one shared browser.
+  // Tests tagged @serial change server state and run alone after the rest.
+  globalSetup: './global-setup.ts',
   fullyParallel: true,
   workers: Number(process.env.SCREENSHOT_WORKERS) || 4,
   outputDir: '/result/playwright-results',
@@ -17,8 +18,10 @@ export default defineConfig({
     deviceScaleFactor: 1,
     reducedMotion: 'reduce',
     timezoneId: process.env.SCREENSHOT_TIMEZONE,
-    // Partial rasterization can produce different edge pixels after identical loads.
-    launchOptions: { args: ['--disable-partial-raster'] },
+    // Workers start after global setup, which publishes the shared browser.
+    connectOptions: process.env.SCREENSHOT_BROWSER
+      ? { wsEndpoint: process.env.SCREENSHOT_BROWSER }
+      : undefined,
   },
   projects: [
     {

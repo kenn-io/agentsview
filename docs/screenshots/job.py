@@ -80,9 +80,10 @@ def run_together(task, items):
     before the error propagates.
     """
     previous = signal.signal(signal.SIGTERM, interrupt)
-    pool = ThreadPoolExecutor(max_workers=len(items))
-    futures = [pool.submit(task, item) for item in items]
+    pool = None
     try:
+        pool = ThreadPoolExecutor(max_workers=len(items))
+        futures = [pool.submit(task, item) for item in items]
         done, _ = wait(futures, return_when=FIRST_EXCEPTION)
         for future in done:
             future.result()
@@ -91,7 +92,8 @@ def run_together(task, items):
         stop_all()
         raise
     finally:
-        pool.shutdown(wait=True)
+        if pool is not None:
+            pool.shutdown(wait=True)
         signal.signal(signal.SIGTERM, previous)
 
 

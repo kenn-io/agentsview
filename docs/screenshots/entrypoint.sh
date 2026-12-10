@@ -21,7 +21,7 @@ t=$(date +%s%N)
 span environment "$t" "$(python3 /capture/probe.py /state /var/lib/postgresql)"
 printf '%s\n' '11111111111141118111111111111111' > /state/sqlite/telemetry-install-id
 printf '%s\n' 'local_machine_name = "dev-laptop"' > /state/sqlite/config.toml
-cp /capture/playwright.config.ts /work/
+cp /capture/playwright.config.ts /capture/global-setup.ts /work/
 cp /capture/tests/*.ts /work/tests/
 ln -s /opt/playwright/node_modules /work/node_modules
 cd /work
@@ -132,5 +132,5 @@ PG_BASE_URL="http://127.0.0.1:$PG_PORT" PLAYWRIGHT_JSON_OUTPUT_NAME=/result/play
   setpriv --reuid="$CAPTURE_UID" --regid="$CAPTURE_GID" --clear-groups \
     env HOME=/work/home node /opt/playwright/node_modules/@playwright/test/cli.js test \
     --reporter=list,json || status=$?
-span playwright "$t"
+span playwright "$t" "{\"status\": \"$([[ $status == 0 ]] && echo ok || echo failed)\", \"exit_code\": $status}"
 exit "$status"

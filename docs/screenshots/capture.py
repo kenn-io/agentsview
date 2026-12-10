@@ -104,6 +104,9 @@ def run(args):
         "HOME": "/state/home",
         "CAPTURE_UID": str(os.getuid()), "CAPTURE_GID": str(os.getgid()),
     }
+    # Parallel capture workers; captures do not depend on how many run at once.
+    if os.environ.get("SCREENSHOT_WORKERS"):
+        environment["SCREENSHOT_WORKERS"] = os.environ["SCREENSHOT_WORKERS"]
     for name, value in environment.items():
         command += ["-e", f"{name}={value}"]
     command += ["--entrypoint", "/bin/bash", args.image, "/capture/entrypoint.sh"]

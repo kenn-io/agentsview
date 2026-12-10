@@ -172,8 +172,9 @@ content must fail; it must not silently leave an old PNG in the result.
 
 Most captures use a 1440×900 viewport at scale 1, dark mode, and English. The
 corpus supplies the timezone and reference time. Cases run on parallel
-Playwright workers (`SCREENSHOT_WORKERS`, default 4) against one server. A case
-that changes server state is tagged `@serial` and runs alone after the others.
+Playwright workers (`SCREENSHOT_WORKERS`, default 4), each in its own tab of
+one shared browser, against one server. A case that changes server state is
+tagged `@serial` and runs alone after the others.
 Activity captures use the completed previous week so the server's live cutoff
 cannot move between runs. The browser disables partial rasterization to avoid
 different edge pixels after identical page loads. Captures hide session

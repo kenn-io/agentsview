@@ -71,6 +71,15 @@ def _parse_time(value):
     return int(moment.timestamp() * 1e9)
 
 
+def _status(value):
+    # Container steps report ok or failed; Playwright reports its own result names.
+    if value in ("failed", "timedOut", "interrupted"):
+        return {"code": 2}
+    if value in ("ok", "passed"):
+        return {"code": 1}
+    return {}
+
+
 def _identifier(trace, path, size):
     return hashlib.sha256(f"{trace}\0{path}".encode()).hexdigest()[:size * 2]
 
@@ -115,7 +124,7 @@ def otlp(spans, service="docs-screenshots"):
             "startTimeUnixNano": str(start), "endTimeUnixNano": str(end),
             "attributes": [{"key": "capture.path", "value": _value(path)}] +
                           [{"key": key, "value": _value(value)} for key, value in sorted(attributes.items())],
-            "status": {"code": 2 if attributes.get("status") == "failed" else 1},
+            "status": _status(attributes.get("status")),
         })
     return {"resourceSpans": [{
         "resource": {"attributes": [{"key": "service.name", "value": _value(service)}]},

@@ -34,6 +34,11 @@ cleanup() {
     cp "$log" "$output/logs/${name//\//-}"
   done
   [[ -f "$work/job/receipt.json" ]] && cp "$work/job/receipt.json" "$output/logs/capture-job.json"
+  for profile in "$work"/job/run-*/capture/sync-cpu.pprof; do
+    [[ -f "$profile" ]] || continue
+    run="${profile#"$work"/job/}"
+    cp "$profile" "$output/logs/${run%%/*}-sync-cpu.pprof"
+  done
   if [[ -f "$work/job/trace.json" ]]; then
     cp "$work/job/trace.json" "$output/logs/trace.json"
   elif [[ -f "$work/spans.tsv" ]]; then
@@ -47,13 +52,17 @@ cleanup() {
 trap cleanup EXIT
 export DOCS_CAPTURE_SPANS="$work/spans.tsv"
 # Append one span to the job's trace; job.py adds the rest.
+# Python, unlike BSD date, reports nanoseconds on every supported host.
+now() { python3 -c 'import time; print(time.time_ns())'; }
 span() {
-  printf 'span\t%s\t%s\t%s\t{}\n' "$1" "$2" "$(date +%s%N)" >> "$DOCS_CAPTURE_SPANS"
-  echo "<== $1 in $(( ($(date +%s%N) - $2) / 1000000 ))ms" >&2
+  local end
+  end=$(now)
+  printf 'span\t%s\t%s\t%s\t{}\n' "$1" "$2" "$end" >> "$DOCS_CAPTURE_SPANS"
+  echo "<== $1 in $(( (end - $2) / 1000000 ))ms" >&2
 }
 
 echo "==> Building the capture images" >&2
-t=$(date +%s%N)
+t=$(now)
 docker build --quiet --platform linux/amd64 --target builder \
   --iidfile "$work/builder.id" "$script_dir" >/dev/null
 docker build --quiet --platform linux/amd64 --target runtime \
@@ -64,7 +73,7 @@ static_assets_revision="$(git -C "$repo_root" rev-parse FETCH_HEAD)"
 span "build images" "$t"
 
 echo "==> Preparing dependencies for $revision" >&2
-t=$(date +%s%N)
+t=$(now)
 prepared_sha256="$(python3 "$script_dir/prepare.py" prepare \
   --source "$repo_root" \
   --revision "$revision" \
