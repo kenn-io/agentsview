@@ -6207,6 +6207,21 @@ schemas keep their existing ordering behavior.
   `implicit/` sessions) with precedence `conversation_summaries.title`, then
   `annotations/<uuid>.pbtxt`. Evidence remains `no-public-source`.
 
+- **T3 Code delegation links (checked 2026-12-10):** Verified against T3 Code
+  0.1.14 and a local `~/.t3/userdata/statev2.sqlite`. Its delegate tool writes
+  `orchestration_v2_projection_subagents` rows (`origin = 'app_owned'`,
+  `run_id`, `child_thread_id`, `started_at`), whose run and thread resolve
+  through `orchestration_v2_projection_runs` and
+  `orchestration_v2_projection_provider_threads.payload_json`
+  (`nativeThreadRef.driver` and `nativeId`). Observed drivers on disk are
+  `claudeAgent`, `codex`, and `antigravity`. The 0.1.14 binary also names
+  `kiro`, `cursor`, `grok`, `muse`, `opencode`, `pi`, `acpRegistry`,
+  `openaiCompatible`, `fx`, and `remote` drivers;
+  `parser.T3SessionID` maps every driver that has an AgentsView agent and
+  leaves `acpRegistry`, `openaiCompatible`, `fx`, and `remote` runs top-level. The native ID shape
+  of the `kiro`, `cursor`, `grok`, `muse`, `opencode`, and `pi` drivers is
+  unverified against recorded data. Evidence remains `no-public-source`.
+
 ## iFlow CLI (`iflow`)
 
 - **Dialogue projection:** Reverified 2026-10-17 against the observed-format

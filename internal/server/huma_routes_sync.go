@@ -348,6 +348,24 @@ func (s *Server) syncEngineForLocal(ctx context.Context, local *db.DB) *syncpkg.
 	return s.onDemandEngine
 }
 
+// replayT3Delegations links T3 delegated runs after a manual local sync on a
+// daemon with no collector, which registers no background T3 job. Callers
+// have already passed requireSourceSync, so archive-only archives never read
+// T3 state.
+func (s *Server) replayT3Delegations(ctx context.Context) {
+	local, ok := s.db.(*db.DB)
+	if !ok || s.engine != nil {
+		return
+	}
+	moved, err := service.ReplayT3Delegations(ctx, config.T3StateDBPath(), s.dataDir, local)
+	if err != nil {
+		log.Printf("link T3 delegated runs: %v", err)
+	}
+	if moved && s.broadcaster != nil {
+		s.broadcaster.Emit("sessions")
+	}
+}
+
 func (s *Server) humaTriggerSync(
 	ctx context.Context,
 	in *syncInput,
@@ -599,6 +617,9 @@ func (s *Server) finishLocalSync(
 ) (syncpkg.SyncStats, error) {
 	if !stats.ProcessingCompleteOrRetrying() {
 		return stats, requireProcessingComplete(stats)
+	}
+	if !scheduled {
+		s.replayT3Delegations(ctx)
 	}
 	manager := s.archiveSources
 	if manager == nil {
