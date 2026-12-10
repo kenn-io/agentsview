@@ -407,12 +407,11 @@ test-short: pricing-snapshot ensure-embed-dir
 	go test $(GO_TEST_P_FLAG) -tags "fts5" ./... -short
 
 # CI test runner. Prints a compact log, writes go test JSON events to
-# gotestsum/<suite>.json for the CI flake monitor, and reruns failed tests up
-# to twice, recording the reruns in gotestsum/<suite>-reruns.txt.
+# gotestsum/<suite>.json for the CI flake monitor. Failed tests are not rerun:
+# one that depends on test order would pass when run alone.
 # Usage: $(call gotestsum,<suite>,<packages>) <go test flags>
 gotestsum = go tool gotestsum --format pkgname-and-test-fails --format-icons text \
-	--jsonfile gotestsum/$(1).json --rerun-fails=2 \
-	--rerun-fails-report gotestsum/$(1)-reruns.txt --packages "$(2)" --
+	--jsonfile gotestsum/$(1).json --packages "$(2)" --
 
 # Run the quarantined eval-ingest endpoint tests under their build tag.
 # Only internal/server contains evalingest-gated code; every other package is
