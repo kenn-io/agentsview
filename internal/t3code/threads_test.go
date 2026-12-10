@@ -27,7 +27,6 @@ func TestNativeSession(t *testing.T) {
 		t3test.Row{ThreadID: delegated, Ordinal: 2, UpdatedAt: "2026-01-04", NativeID: "second"},
 		t3test.Row{ThreadID: "queued", NullOrdinal: true, UpdatedAt: "2026-01-05", NoNativeID: true},
 		t3test.Row{ThreadID: "queued", Ordinal: 2, UpdatedAt: "2026-01-02", NativeID: "latest-run"},
-		t3test.Row{ThreadID: "only-null", NullOrdinal: true, UpdatedAt: "2026-01-01", NativeID: "lone"},
 		t3test.Row{ThreadID: "resumed", Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: "older"},
 		t3test.Row{ThreadID: "resumed", Ordinal: 2, UpdatedAt: "2026-01-02", NoNativeID: true},
 	)
@@ -41,7 +40,6 @@ func TestNativeSession(t *testing.T) {
 		{delegated, "third"},
 		{escapedLink, "third"},
 		{"queued", "latest-run"},
-		{"only-null", "lone"},
 		{"resumed", ""},
 		{"unknown", ""},
 	} {

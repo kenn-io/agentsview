@@ -62,7 +62,7 @@ func TestResolveSessionIDsEndpointTrashedExact(t *testing.T) {
 	assert.JSONEq(t, `{"ids":[],"raw_suffix":true,"trashed":false}`, w.Body.String())
 }
 
-func TestResolveSessionIDsEndpointT3Link(t *testing.T) {
+func TestResolveSessionIDsEndpointT3Thread(t *testing.T) {
 	const (
 		thread = "3b8f2a61-1111-4222-8333-444455556666"
 		native = "5e7a1c90-aaaa-4bbb-8ccc-ddddeeeeffff"
