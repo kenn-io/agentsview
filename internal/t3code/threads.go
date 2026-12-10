@@ -77,15 +77,15 @@ func NativeSession(ctx context.Context, statePath, input string) (string, error)
 		return "", err
 	}
 	// A resumed thread has one row per run; the highest ordinal is the newest.
-	// SQLite sorts NULL lowest, so a NULL ordinal comes last under DESC. The
-	// newest run is chosen before its native ID is read: if it has none yet,
-	// the thread misses rather than opening an older run.
+	// A NULL ordinal marks a run that hasn't started yet, so it is the newest
+	// and sorts first. The newest run is chosen before its native ID is read:
+	// if it has none yet, the thread misses rather than opening an older run.
 	var native sql.NullString
 	err = db.QueryRowContext(ctx, `
 		SELECT json_extract(payload_json, '$.nativeThreadRef.nativeId')
 		FROM orchestration_v2_projection_provider_threads
 		WHERE thread_id = ?
-		ORDER BY last_run_ordinal DESC
+		ORDER BY last_run_ordinal DESC NULLS FIRST
 		LIMIT 1`, thread).Scan(&native)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil

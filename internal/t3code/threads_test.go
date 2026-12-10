@@ -40,7 +40,7 @@ func TestNativeSession(t *testing.T) {
 		{"https://example.com/other/a/b", ""},
 		{delegated, "third"},
 		{escapedLink, "third"},
-		{"null-ordinal", "ordered"},
+		{"null-ordinal", "unordered"},
 		{"only-null", "lone"},
 		{"resumed", ""},
 		{"unknown", ""},
