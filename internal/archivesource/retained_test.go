@@ -230,6 +230,67 @@ func TestRetainedCodexCompressedAndAncestor(t *testing.T) {
 	assert.ElementsMatch(t, []string{parentName, pageName}, seen)
 }
 
+// Restores of one archive share its identity, so an older restore listed first
+// must not shadow a newer restore that holds the requested session.
+func TestRetainedDirectorySkipsOlderRestoreOfSameArchive(t *testing.T) {
+	const id = "019eb791-cf7d-75c1-8439-9ed74c122e03"
+	ctx := t.Context()
+	inputs := t.TempDir()
+	projects := filepath.Join(inputs, "claude", "projects")
+	original := testjsonl.NewSessionBuilder().AddClaudeUserWithSessionID("2026-01-02T00:00:00Z", "newer restore question", id).String()
+	dbtest.WriteTestFile(t, filepath.Join(projects, "project", id+".jsonl"), []byte(original))
+	backupSourceRoots(t, inputs, []rawarchive.RootSpec{{Provider: "claude", Path: projects}})
+	seed := filepath.Join(inputs, "seed")
+	database, err := db.OpenIsolatedContext(ctx, filepath.Join(seed, "sessions.db"))
+	require.NoError(t, err)
+	archive, err := rawarchive.Open(ctx, database, seed, nil)
+	require.NoError(t, err)
+	_, err = archive.Reparse(ctx, rawarchive.ReparseOptions{All: true, ScratchBytes: 1 << 20})
+	require.NoError(t, err)
+	require.NoError(t, archive.Close())
+	archiveID, err := database.GetArchiveID(ctx)
+	require.NoError(t, err)
+	owner := db.ArchiveSessionProvenance{NativeSessionID: id}
+	owner.Source.ArchiveID = archiveID
+	err = database.Reader().QueryRowContext(ctx, `SELECT b.device_id,b.root_id,b.source_key,s.manifest_id FROM raw_archive_sessions b JOIN raw_archive_sources s ON s.root_id=b.root_id AND s.source_key=b.source_key WHERE b.session_id=?`, id).Scan(&owner.Source.DeviceID, &owner.Source.RootID, &owner.Source.SourceKey, &owner.ManifestID)
+	require.NoError(t, err)
+	owner.Attachment = db.ArchiveAttachmentKey{RepositoryID: "archive:" + archiveID, SnapshotID: "directory:" + archiveID}
+	require.NoError(t, database.Close())
+	prepareDirectoryOwnerLock(t, seed)
+
+	// The older restore has the same archive identity but predates the source.
+	older := t.TempDir()
+	require.NoError(t, os.CopyFS(older, os.DirFS(filepath.Join(seed, rawarchive.Directory, "artifacts"))))
+	require.NoError(t, os.Mkdir(filepath.Join(older, "application"), 0o700))
+	olderDB := filepath.Join(older, "application", "sessions.db")
+	saved, err := os.ReadFile(filepath.Join(seed, "sessions.db"))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(olderDB, saved, 0o600))
+	catalog, err := sql.Open("sqlite3", olderDB)
+	require.NoError(t, err)
+	_, err = catalog.ExecContext(ctx, `DELETE FROM raw_archive_sessions WHERE root_id=? AND source_key=?`, owner.Source.RootID, owner.Source.SourceKey)
+	require.NoError(t, err)
+	_, err = catalog.ExecContext(ctx, `DELETE FROM raw_archive_sources WHERE root_id=? AND source_key=?`, owner.Source.RootID, owner.Source.SourceKey)
+	require.NoError(t, err)
+	require.NoError(t, catalog.Close())
+	prepareDirectoryOwnerLock(t, filepath.Join(older, "application"))
+
+	cfg := config.Config{ArchiveSources: []config.ArchiveSource{{Directory: older}, {Directory: seed}}}
+	tree, primary, source, err := Retained(ctx, cfg, nil, id, sourceDevice, id, "claude", "", []db.ArchiveSessionProvenance{owner}, 1<<20, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "directory:"+archiveID, source)
+	name, err := tree.EntryPath(primary)
+	require.NoError(t, err)
+	got, err := os.ReadFile(name)
+	require.NoError(t, err)
+	assert.Equal(t, original, string(got))
+	require.NoError(t, tree.Cleanup())
+
+	_, _, _, err = Retained(ctx, config.Config{ArchiveSources: []config.ArchiveSource{{Directory: older}}}, nil, id, sourceDevice, id, "claude", "", []db.ArchiveSessionProvenance{owner}, 1<<20, nil)
+	require.ErrorContains(t, err, "owning directory is not configured or unavailable")
+	require.ErrorContains(t, err, "does not hold the saved source")
+}
+
 func TestRetainedMissingVaultNeedsOwner(t *testing.T) {
 	data := t.TempDir()
 	_, _, _, err := Retained(t.Context(), config.Config{DataDir: data}, nil, "session", "device", "native", "claude", "", nil, 1024, nil)

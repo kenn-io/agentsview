@@ -57,7 +57,7 @@ func Retained(ctx context.Context, cfg config.Config, database *db.DB, sessionID
 	var archiveID string
 	var err error
 	if len(owners) != 0 {
-		reader, connection, tx, lock, owner, archiveID, err = openRetainedDirectory(ctx, cfg.ArchiveSources, owners)
+		reader, connection, tx, lock, owner, archiveID, err = openRetainedDirectory(ctx, cfg.ArchiveSources, provider, owners)
 		if err != nil {
 			return nil, "", "", err
 		}
@@ -129,7 +129,7 @@ func Retained(ctx context.Context, cfg config.Config, database *db.DB, sessionID
 }
 
 // openRetainedDirectory checks each configured directory under its own lease.
-func openRetainedDirectory(ctx context.Context, sources []config.ArchiveSource, owners []db.ArchiveSessionProvenance) (*docbank.ContentReader, *sql.DB, *sql.Tx, *flock.Flock, db.ArchiveSessionProvenance, string, error) {
+func openRetainedDirectory(ctx context.Context, sources []config.ArchiveSource, provider string, owners []db.ArchiveSessionProvenance) (*docbank.ContentReader, *sql.DB, *sql.Tx, *flock.Flock, db.ArchiveSessionProvenance, string, error) {
 	var candidateErr error
 	for _, candidate := range sources {
 		if candidate.Directory == "" {
@@ -143,10 +143,22 @@ func openRetainedDirectory(ctx context.Context, sources []config.ArchiveSource, 
 			candidateErr = errors.Join(candidateErr, fmt.Errorf("directory %s: %w", candidate.Directory, err))
 			continue
 		}
+		// Restores of one archive share its identity, so an older restore can
+		// lack the source a newer one holds; select only a catalog with it.
 		for _, owner := range owners {
-			if owner.Attachment.RepositoryID == "archive:"+archiveID && owner.Attachment.SnapshotID == "directory:"+archiveID {
+			if owner.Attachment.RepositoryID != "archive:"+archiveID || owner.Attachment.SnapshotID != "directory:"+archiveID {
+				continue
+			}
+			var held bool
+			err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM raw_archive_sources s JOIN raw_archive_roots r ON r.id=s.root_id WHERE s.manifest_id=? AND s.root_id=? AND s.source_key=? AND r.device_id=? AND r.provider=?)`, owner.ManifestID, owner.Source.RootID, owner.Source.SourceKey, owner.Source.DeviceID, provider).Scan(&held)
+			if err != nil {
+				candidateErr = errors.Join(candidateErr, fmt.Errorf("directory %s: saved source ownership: %w", candidate.Directory, err))
+				break
+			}
+			if held {
 				return reader, connection, tx, lock, owner, archiveID, nil
 			}
+			candidateErr = errors.Join(candidateErr, fmt.Errorf("directory %s does not hold the saved source", candidate.Directory))
 		}
 		rollbackErr := tx.Rollback()
 		if errors.Is(rollbackErr, sql.ErrTxDone) {
