@@ -67,12 +67,29 @@ var darwinOpenerCandidates = []openerCandidate{
 	// File manager is always Finder on macOS — use "open" command
 	{"finder", "Finder", "files", []string{"open"}, ""},
 
-	// Editors (GUI only — CLI editors like vim need a TTY)
-	{"cursor", "Cursor", "editor", []string{"cursor"}, ""},
-	{"vscode", "VS Code", "editor", []string{"code"}, ""},
-	{"zed", "Zed", "editor", []string{"zed"}, ""},
+	// Editors (GUI only — CLI editors like vim need a TTY). The shell
+	// command is only on PATH after the editor's install-command step, so
+	// also look inside the app bundle.
+	{"cursor", "Cursor", "editor", []string{
+		"cursor",
+		"/Applications/Cursor.app/Contents/Resources/app/bin/cursor",
+		"/Applications/Cursor.app/Contents/Resources/app/bin/code",
+		"/Applications/Grok Build.app/Contents/Resources/app/bin/cursor",
+		"/Applications/Grok Build.app/Contents/Resources/app/bin/code",
+	}, ""},
+	{"vscode", "VS Code", "editor", []string{
+		"code",
+		"/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code",
+	}, ""},
+	{"zed", "Zed", "editor", []string{
+		"zed",
+		"/Applications/Zed.app/Contents/MacOS/cli",
+	}, ""},
 	{"xcode", "Xcode", "editor", []string{"xed"}, ""},
-	{"sublime", "Sublime Text", "editor", []string{"subl"}, ""},
+	{"sublime", "Sublime Text", "editor", []string{
+		"subl",
+		"/Applications/Sublime Text.app/Contents/SharedSupport/bin/subl",
+	}, ""},
 
 	// Claude Desktop — detected via app bundle. Uses claude:// URL
 	// scheme for session handoff rather than terminal launch.
@@ -135,16 +152,10 @@ var (
 	openerCacheTTL = 60 * time.Second
 )
 
-func detectOpeners() []Opener {
-	openerCacheMu.Lock()
-	defer openerCacheMu.Unlock()
-
-	if time.Since(openerCacheAt) < openerCacheTTL && openerCache != nil {
-		return openerCache
-	}
-
+// findOpeners returns the candidates installed on this machine.
+func findOpeners(candidates []openerCandidate) []Opener {
 	var result []Opener
-	for _, c := range openerCandidatesFor(runtime.GOOS) {
+	for _, c := range candidates {
 		// Try app bundle path first (macOS GUI apps).
 		if c.appPath != "" {
 			if _, err := os.Stat(c.appPath); err == nil {
@@ -172,6 +183,18 @@ func detectOpeners() []Opener {
 			break // found one binary for this candidate
 		}
 	}
+	return result
+}
+
+func detectOpeners() []Opener {
+	openerCacheMu.Lock()
+	defer openerCacheMu.Unlock()
+
+	if time.Since(openerCacheAt) < openerCacheTTL && openerCache != nil {
+		return openerCache
+	}
+
+	result := findOpeners(openerCandidatesFor(runtime.GOOS))
 
 	openerCache = result
 	openerCacheAt = time.Now()

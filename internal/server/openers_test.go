@@ -120,3 +120,47 @@ func TestDetectOpenersFindsExplorerWithoutPath(t *testing.T) {
 	require.NotNil(t, explorer, "Explorer should be found under SystemRoot")
 	assert.Equal(t, "files", explorer.Kind)
 }
+
+func writeFakeEditor(t *testing.T, path string) {
+	t.Helper()
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(t, os.WriteFile(path, []byte("#!/bin/sh\n"), 0o755))
+}
+
+func TestFindOpenersUsesBundleCLIWhenCommandMissing(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("test fixture uses a POSIX executable script")
+	}
+	root := t.TempDir()
+	t.Setenv("PATH", filepath.Join(root, "empty"))
+	bundle := filepath.Join(root, "Fake.app", "bin", "fake-editor")
+	writeFakeEditor(t, bundle)
+
+	got := findOpeners([]openerCandidate{
+		{"fake", "Fake", "editor", []string{"fake-editor", bundle}, ""},
+	})
+
+	require.Len(t, got, 1)
+	assert.Equal(t, "fake", got[0].ID)
+	assert.Equal(t, bundle, got[0].Bin)
+}
+
+func TestFindOpenersPrefersPathCommand(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("test fixture uses a POSIX executable script")
+	}
+	root := t.TempDir()
+	pathDir := filepath.Join(root, "bin")
+	t.Setenv("PATH", pathDir)
+	onPath := filepath.Join(pathDir, "fake-editor")
+	writeFakeEditor(t, onPath)
+	bundle := filepath.Join(root, "Fake.app", "bin", "fake-editor")
+	writeFakeEditor(t, bundle)
+
+	got := findOpeners([]openerCandidate{
+		{"fake", "Fake", "editor", []string{"fake-editor", bundle}, ""},
+	})
+
+	require.Len(t, got, 1)
+	assert.Equal(t, onPath, got[0].Bin)
+}
