@@ -3,6 +3,7 @@ import { getApiV1Version } from "./generated/metadata/metadata.js";
 import {
   ApiError,
   TransportError,
+  fetchableOrigin,
   isLoopbackHostname,
   isTransient,
   orvalFetch,
@@ -208,5 +209,33 @@ describe("isLoopbackHostname", () => {
     "[2001:db8::1]",
   ])("treats %s as non-loopback", (hostname) => {
     expect(isLoopbackHostname(hostname)).toBe(false);
+  });
+});
+
+describe("fetchableOrigin", () => {
+  const invalid = "https://agentsview.example.invalid";
+
+  it.each([
+    ["0.0.0.0", "http://127.0.0.1:8080"],
+    ["::", "http://127.0.0.1:8080"],
+    ["127.0.0.1", "http://127.0.0.1:8080"],
+    ["::1", "http://[::1]:8080"],
+    ["192.168.1.5", "http://192.168.1.5:8080"],
+  ])("maps listen host %s for an unresolvable page", (host, want) => {
+    expect(fetchableOrigin(invalid, host, 8080)).toBe(want);
+  });
+
+  it("keeps the page origin when the port is unloaded", () => {
+    expect(fetchableOrigin(invalid, "0.0.0.0", 0)).toBe(invalid);
+  });
+
+  it("keeps the page origin when the host is empty", () => {
+    expect(fetchableOrigin(invalid, "", 8080)).toBe(invalid);
+  });
+
+  it("keeps a resolvable page origin", () => {
+    expect(fetchableOrigin("http://localhost:3000", "0.0.0.0", 8080)).toBe(
+      "http://localhost:3000",
+    );
   });
 });

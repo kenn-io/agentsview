@@ -81,6 +81,27 @@ export function isLoopbackHostname(hostname: string): boolean {
   );
 }
 
+/**
+ * Returns the origin a tool on this computer can fetch AgentsView from.
+ * A host app that embeds the page serves it at a reserved `.invalid` name
+ * that never resolves, so the link is built from the server's listen address
+ * instead, with wildcard hosts mapped to loopback. Any other page origin, an
+ * unloaded port, or an empty host returns the page origin unchanged.
+ */
+export function fetchableOrigin(pageOrigin: string, host: string, port: number): string {
+  let hostname = "";
+  try {
+    hostname = new URL(pageOrigin).hostname.toLowerCase().replace(/\.+$/, "");
+  } catch {
+    return pageOrigin;
+  }
+  if (!hostname.endsWith(".invalid") || port <= 0 || host === "") return pageOrigin;
+  let h = host;
+  if (h === "0.0.0.0" || h === "::") h = "127.0.0.1";
+  else if (h.includes(":") && !h.startsWith("[")) h = `[${h}]`;
+  return `http://${h}:${port}`;
+}
+
 export class ApiError extends Error {
   constructor(
     public readonly status: number,

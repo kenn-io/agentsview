@@ -34,6 +34,8 @@
   } from "../../stores/ui.svelte.js";
   import { sessions } from "../../stores/sessions.svelte.js";
   import { sync } from "../../stores/sync.svelte.js";
+  import { settings } from "../../stores/settings.svelte.js";
+  import { fetchableOrigin } from "../../api/runtime.js";
   import { router, type Route } from "../../stores/router.svelte.js";
   import {
     downloadExport,
@@ -92,7 +94,7 @@
     if (!sessions.activeSessionId) return;
     const url = new URL(
       getMarkdownExportUrl(sessions.activeSessionId),
-      window.location.origin,
+      fetchableOrigin(window.location.origin, settings.host, settings.port),
     ).toString();
     const ok = await copyToClipboard(url);
     if (!ok) return;
