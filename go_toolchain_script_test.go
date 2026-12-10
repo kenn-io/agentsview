@@ -12,32 +12,36 @@ import (
 )
 
 // goToolchainFixture is a fake version-manager shim named `go` and a fake
-// GOROOT whose bin/go logs every call, so a test can tell which one ran.
+// GOROOT whose bin/go logs every call, so a test can tell which one ran. Its
+// paths contain a space and an apostrophe, which shell quoting must survive.
 type goToolchainFixture struct {
-	root      string
-	shimDir   string
-	gorootBin string
-	logPath   string
+	root           string
+	shimDir        string
+	gorootBin      string
+	logPath        string
+	reportedGOROOT string
 }
 
 func newGoToolchainFixture(t *testing.T, reportedGOROOT string) goToolchainFixture {
 	t.Helper()
 
-	root := t.TempDir()
+	root := filepath.Join(t.TempDir(), "go's toolchain")
 	f := goToolchainFixture{
 		root:      root,
 		shimDir:   filepath.Join(root, "shim"),
 		gorootBin: filepath.Join(root, "goroot", "bin"),
 		logPath:   filepath.Join(root, "calls.log"),
 	}
+	require.NoError(t, os.MkdirAll(root, 0o755))
 	require.NoError(t, os.WriteFile(f.logPath, nil, 0o644))
 	if reportedGOROOT == "" {
 		reportedGOROOT = filepath.Dir(f.gorootBin)
 	}
+	f.reportedGOROOT = reportedGOROOT
 	writeExecutable(t, filepath.Join(f.shimDir, "go"), `#!/bin/sh
 printf 'shim %s\n' "$*" >> "$CALL_LOG"
 if [ "$1" = env ] && [ "$2" = GOROOT ]; then
-  printf '%s\n' '`+reportedGOROOT+`'
+  printf '%s\n' "$FAKE_GOROOT"
 fi
 `)
 	writeExecutable(t, filepath.Join(f.gorootBin, "go"), `#!/bin/sh
@@ -51,7 +55,7 @@ printf 'real %s\n' "$*" >> "$CALL_LOG"
 func (f goToolchainFixture) env(pathDirs ...string) []string {
 	env := envWithout("PATH", "CALL_LOG", "AGENTSVIEW_GOROOT_BIN")
 	path := strings.Join(append(pathDirs, "/usr/bin", "/bin"), string(os.PathListSeparator))
-	return append(env, "PATH="+path, "CALL_LOG="+f.logPath)
+	return append(env, "PATH="+path, "CALL_LOG="+f.logPath, "FAKE_GOROOT="+f.reportedGOROOT)
 }
 
 func (f goToolchainFixture) calls(t *testing.T) []string {
@@ -125,13 +129,15 @@ printf '[%s]\n' "${AGENTSVIEW_GOROOT_BIN:-}"
 	assert.Equal(t, []string{"shim env GOROOT", "shim version"}, f.calls(t))
 }
 
-func TestMakefileRecipesRunGoFromGOROOT(t *testing.T) {
-	requireUnixShell(t)
+// runMakeCheck parses the repository Makefile and runs a recipe that calls
+// `go version`, so a test sees both the parse-time `go env` calls and a recipe.
+func runMakeCheck(t *testing.T, f goToolchainFixture, env []string) {
+	t.Helper()
+
 	makeBin := filepath.Join("/usr/bin", "make")
 	if _, err := os.Stat(makeBin); err != nil {
 		t.Skip("needs /usr/bin/make")
 	}
-	f := newGoToolchainFixture(t, "")
 	repo, err := os.Getwd()
 	require.NoError(t, err)
 	checkMakefile := filepath.Join(f.root, "check.mk")
@@ -141,16 +147,46 @@ func TestMakefileRecipesRunGoFromGOROOT(t *testing.T) {
 
 	cmd := exec.CommandContext(t.Context(), makeBin, "-s", "-f", checkMakefile, "go-toolchain-check")
 	cmd.Dir = repo
-	cmd.Env = f.env(f.shimDir)
+	cmd.Env = env
 	out, err := cmd.CombinedOutput()
 	require.NoError(t, err, "%s", out)
+}
+
+func TestMakefileRunsGoFromGOROOT(t *testing.T) {
+	requireUnixShell(t)
+	f := newGoToolchainFixture(t, "")
+
+	runMakeCheck(t, f, f.env(f.shimDir))
 
 	calls := f.calls(t)
 	require.NotEmpty(t, calls)
 	assert.Equal(t, "shim env GOROOT", calls[0])
 	for _, call := range calls[1:] {
-		assert.False(t, strings.HasPrefix(call, "shim "),
-			"only the GOROOT lookup may go through the shim, got %q in %v", call, calls)
+		assert.True(t, strings.HasPrefix(call, "real "),
+			"after the GOROOT lookup every go call must reach GOROOT, got %q in %v", call, calls)
 	}
+	assert.Contains(t, calls, "real env GOFLAGS", "parse-time go env must still run")
 	assert.Contains(t, calls, "real version")
+}
+
+func TestMakefileKeepsAnInheritedEarlierGo(t *testing.T) {
+	requireUnixShell(t)
+	f := newGoToolchainFixture(t, "")
+	stubDir := filepath.Join(f.root, "stub")
+	writeExecutable(t, filepath.Join(stubDir, "go"), `#!/bin/sh
+printf 'stub %s\n' "$*" >> "$CALL_LOG"
+`)
+	env := append(f.env(stubDir, f.gorootBin, f.shimDir),
+		"AGENTSVIEW_GOROOT_BIN="+f.gorootBin)
+
+	runMakeCheck(t, f, env)
+
+	calls := f.calls(t)
+	require.NotEmpty(t, calls)
+	for _, call := range calls {
+		assert.True(t, strings.HasPrefix(call, "stub "),
+			"parse-time go env and recipes must both use the inherited earlier go, got %q in %v", call, calls)
+	}
+	assert.Contains(t, calls, "stub env GOFLAGS")
+	assert.Contains(t, calls, "stub version")
 }

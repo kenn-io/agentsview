@@ -11,8 +11,10 @@ export PATH := $(AGENTSVIEW_GOROOT_BIN):$(PATH)
 endif
 endif
 # GNU make before 4.4 does not pass exported variables to $(shell), so the
-# parse-time `go` calls below set PATH themselves.
-GO_SHELL_PATH := $(if $(AGENTSVIEW_GOROOT_BIN),PATH='$(AGENTSVIEW_GOROOT_BIN)':"$$PATH"; export PATH;)
+# parse-time `go` calls below set PATH themselves. They use make's own PATH,
+# the one recipes get, so a `go` a caller put ahead of the toolchain on purpose
+# answers both. Apostrophes are escaped for the single-quoted assignment.
+GO_SHELL_PATH := $(if $(AGENTSVIEW_GOROOT_BIN),PATH='$(subst ','\'',$(PATH))'; export PATH;)
 
 VERSION := $(shell git describe --tags --always --dirty 2>/dev/null || echo "dev")
 COMMIT := $(shell git rev-parse --short HEAD 2>/dev/null || echo "unknown")
