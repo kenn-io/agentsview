@@ -450,7 +450,7 @@ const SessionAnnotationsAPIVersion = 11
 
 // SessionModelFilterAPIVersion is the first daemon API that applies the
 // session model filter; older daemons ignore it.
-const SessionModelFilterAPIVersion = 58
+const SessionModelFilterAPIVersion = 59
 
 // LauncherStartAPIVersion is the first daemon API that respects launcher start times.
 const LauncherStartAPIVersion = 46
