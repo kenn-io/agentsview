@@ -239,6 +239,32 @@ describe("AppHeader export actions", () => {
     );
   });
 
+  it("waits for settings before copying the link when the page origin never resolves", async () => {
+    vi.stubGlobal("location", new URL("https://agentsview.example.invalid/"));
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+      settings.host = "";
+      settings.port = 0;
+    });
+    settings.loaded = false;
+    vi.spyOn(settings, "load").mockImplementation(async () => {
+      settings.host = "0.0.0.0";
+      settings.port = 8080;
+      settings.loaded = true;
+    });
+    component = mount(AppHeader, { target: document.body });
+    await tick();
+
+    await openMoreActions();
+    menuItem("Copy markdown export link")!.click();
+
+    await vi.waitFor(() =>
+      expect(mocks.copyToClipboard).toHaveBeenCalledWith(
+        "http://127.0.0.1:8080/api/v1/sessions/sess-123/md",
+      ),
+    );
+  });
+
   it("copies a loopback markdown export link when the page origin never resolves", async () => {
     vi.stubGlobal("location", new URL("https://agentsview.example.invalid/"));
     onTestFinished(() => {

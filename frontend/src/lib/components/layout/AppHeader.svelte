@@ -92,6 +92,7 @@
 
   async function handleCopyMarkdownExportLink() {
     if (!sessions.activeSessionId) return;
+    if (!settings.loaded) await settings.load();
     const url = new URL(
       getMarkdownExportUrl(sessions.activeSessionId),
       fetchableOrigin(window.location.origin, settings.host, settings.port),
