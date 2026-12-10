@@ -1,18 +1,16 @@
-import { afterEach, describe, expect, it, onTestFinished, vi } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { getApiV1Version } from "./generated/metadata/metadata.js";
 import {
   ApiError,
   TransportError,
   isLoopbackHostname,
   isTransient,
-  listenOrigin,
   orvalFetch,
   getServerUrl,
   responseTimingOf,
   SERVER_URL_CHANGE_EVENT,
   setAuthToken,
   setServerUrl,
-  usesListenAddress,
 } from "./runtime.js";
 import { requestUrl } from "../test-support/request-url.js";
 
@@ -210,37 +208,5 @@ describe("isLoopbackHostname", () => {
     "[2001:db8::1]",
   ])("treats %s as non-loopback", (hostname) => {
     expect(isLoopbackHostname(hostname)).toBe(false);
-  });
-});
-
-describe("listenOrigin", () => {
-  it.each([
-    ["", "http://127.0.0.1:8080"],
-    ["0.0.0.0", "http://127.0.0.1:8080"],
-    ["::", "http://127.0.0.1:8080"],
-    ["::1", "http://[::1]:8080"],
-    ["192.168.1.5", "http://192.168.1.5:8080"],
-  ])("maps listen host %j", (host, want) => {
-    expect(listenOrigin(host, 8080)).toBe(want);
-  });
-
-  it("returns null when the port is unknown", () => {
-    expect(listenOrigin("0.0.0.0", 0)).toBeNull();
-  });
-});
-
-describe("usesListenAddress", () => {
-  it("is true for a page that never resolves", () => {
-    expect(usesListenAddress("https://agentsview.example.invalid")).toBe(true);
-  });
-
-  it("is false for a resolvable page", () => {
-    expect(usesListenAddress("http://localhost:3000")).toBe(false);
-  });
-
-  it("is false for a remote connection", () => {
-    setServerUrl("http://other:9000");
-    onTestFinished(() => setServerUrl(""));
-    expect(usesListenAddress("https://agentsview.example.invalid")).toBe(false);
   });
 });

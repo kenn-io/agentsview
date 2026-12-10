@@ -81,24 +81,6 @@ export function isLoopbackHostname(hostname: string): boolean {
   );
 }
 
-/**
- * A host app that embeds the page can serve it at a name under the reserved
- * `.invalid` suffix, which never resolves. Links built from that origin can't
- * be fetched by a tool on this computer.
- */
-export function usesListenAddress(pageOrigin: string): boolean {
-  return !isRemoteConnection() && new URL(pageOrigin).hostname.endsWith(".invalid");
-}
-
-/** The origin of the server's listen address; wildcard hosts map to loopback. */
-export function listenOrigin(host: string, port: number): string | null {
-  if (port <= 0) return null;
-  let h = host;
-  if (h === "" || h === "0.0.0.0" || h === "::") h = "127.0.0.1";
-  else if (h.includes(":") && !h.startsWith("[")) h = `[${h}]`;
-  return `http://${h}:${port}`;
-}
-
 export class ApiError extends Error {
   constructor(
     public readonly status: number,

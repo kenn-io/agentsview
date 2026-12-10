@@ -146,8 +146,6 @@ class SettingsStore {
     const serverUrl = getServerUrl();
     if (serverUrl !== this.serverUrl) {
       this.serverUrl = serverUrl;
-      this.host = "";
-      this.port = 0;
       insights.resetAgent();
       if (this.frictionEnableServer !== serverUrl) this.clearRestartRecovery();
     }

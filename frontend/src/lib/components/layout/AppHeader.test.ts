@@ -66,6 +66,12 @@ function testSession(overrides: Partial<Session> = {}): Session {
   };
 }
 
+function setHostOrigin(value: string | undefined): void {
+  const w = window as { __EMBED_HOST_LOCAL_ORIGIN__?: string };
+  if (value === undefined) delete w.__EMBED_HOST_LOCAL_ORIGIN__;
+  else w.__EMBED_HOST_LOCAL_ORIGIN__ = value;
+}
+
 async function openMoreActions(): Promise<void> {
   document.querySelector<HTMLButtonElement>('button[aria-label="More actions"]')!.click();
   await tick();
@@ -127,6 +133,8 @@ describe("AppHeader export actions", () => {
     }
     restoreWidths?.();
     restoreWidths = undefined;
+    setHostOrigin(undefined);
+    mocks.getMarkdownExportUrl.mockReturnValue("/api/v1/sessions/sess-123/md");
     document.body.innerHTML = "";
     ui.isMobileViewport = false;
     ui.sidebarOpen = true;
@@ -222,13 +230,7 @@ describe("AppHeader export actions", () => {
     expect(document.querySelector('button[aria-label="Follow latest messages"]')).toBeNull();
   });
 
-  it("copies markdown export link from the actions menu without loading settings", async () => {
-    onTestFinished(() => {
-      load.mockRestore();
-      settings.port = 0;
-    });
-    settings.port = 0;
-    const load = vi.spyOn(settings, "load").mockResolvedValue(undefined);
+  it("copies markdown export link from the actions menu", async () => {
     component = mount(AppHeader, { target: document.body });
     await tick();
 
@@ -236,64 +238,12 @@ describe("AppHeader export actions", () => {
     menuItem("Copy markdown export link")!.click();
     await tick();
 
-    expect(load).not.toHaveBeenCalled();
     expect(mocks.getMarkdownExportUrl).toHaveBeenCalledWith("sess-123");
     expect(mocks.copyToClipboard).toHaveBeenCalledWith(
       "http://localhost:3000/api/v1/sessions/sess-123/md",
     );
     await vi.waitFor(() =>
       expect(mocks.reportTelemetry).toHaveBeenCalledWith("export_run", { format: "markdown_link" }),
-    );
-  });
-
-  it("copies nothing when settings fail to load", async () => {
-    vi.stubGlobal("location", new URL("https://agentsview.example.invalid/"));
-    onTestFinished(() => {
-      vi.unstubAllGlobals();
-      load.mockRestore();
-    });
-    settings.port = 0;
-    const load = vi.spyOn(settings, "load").mockResolvedValue(undefined);
-    component = mount(AppHeader, { target: document.body });
-    await tick();
-
-    await openMoreActions();
-    menuItem("Copy markdown export link")!.click();
-
-    await vi.waitFor(() => expect(load).toHaveBeenCalled());
-    await tick();
-    await tick();
-    expect(mocks.getMarkdownExportUrl).not.toHaveBeenCalled();
-    expect(mocks.copyToClipboard).not.toHaveBeenCalled();
-    expect(mocks.reportTelemetry).not.toHaveBeenCalled();
-  });
-
-  it("copies the clicked session's link once settings have loaded", async () => {
-    vi.stubGlobal("location", new URL("https://agentsview.example.invalid/"));
-    onTestFinished(() => {
-      vi.unstubAllGlobals();
-      load.mockRestore();
-      mocks.getMarkdownExportUrl.mockReset().mockReturnValue("/api/v1/sessions/sess-123/md");
-      settings.host = "";
-      settings.port = 0;
-    });
-    settings.port = 0;
-    mocks.getMarkdownExportUrl.mockImplementationOnce((id: string) => `/api/v1/sessions/${id}/md`);
-    const load = vi.spyOn(settings, "load").mockImplementation(async () => {
-      sessions.activeSessionId = "sess-456";
-      settings.host = "0.0.0.0";
-      settings.port = 8080;
-    });
-    component = mount(AppHeader, { target: document.body });
-    await tick();
-
-    await openMoreActions();
-    menuItem("Copy markdown export link")!.click();
-
-    await vi.waitFor(() =>
-      expect(mocks.copyToClipboard).toHaveBeenCalledWith(
-        "http://127.0.0.1:8080/api/v1/sessions/sess-123/md",
-      ),
     );
   });
 
@@ -307,7 +257,6 @@ describe("AppHeader export actions", () => {
     // The forwarded daemon listens on 8080 on the other computer; here that port is another service.
     settings.host = "127.0.0.1";
     settings.port = 8080;
-    mocks.getMarkdownExportUrl.mockImplementationOnce((id: string) => `/api/v1/sessions/${id}/md`);
     component = mount(AppHeader, { target: document.body });
     await tick();
 
@@ -318,6 +267,30 @@ describe("AppHeader export actions", () => {
     expect(mocks.copyToClipboard).toHaveBeenCalledWith(
       "https://agentsview.example.invalid/api/v1/sessions/sess-123/md",
     );
+  });
+
+  it.each([
+    {
+      name: "puts a relative link on the host app's local origin",
+      url: "/api/v1/sessions/sess-123/md",
+      want: "http://127.0.0.1:8080/api/v1/sessions/sess-123/md",
+    },
+    {
+      name: "keeps a remote server's absolute link",
+      url: "https://remote.example/api/v1/sessions/sess-123/md",
+      want: "https://remote.example/api/v1/sessions/sess-123/md",
+    },
+  ])("when the host app sets a local origin, $name", async ({ url, want }) => {
+    setHostOrigin("http://127.0.0.1:8080");
+    mocks.getMarkdownExportUrl.mockReturnValue(url);
+    component = mount(AppHeader, { target: document.body });
+    await tick();
+
+    await openMoreActions();
+    menuItem("Copy markdown export link")!.click();
+    await tick();
+
+    expect(mocks.copyToClipboard).toHaveBeenCalledWith(want);
   });
 
   it("copies active session source path from the actions menu", async () => {

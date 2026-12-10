@@ -34,8 +34,6 @@
   } from "../../stores/ui.svelte.js";
   import { sessions } from "../../stores/sessions.svelte.js";
   import { sync } from "../../stores/sync.svelte.js";
-  import { settings } from "../../stores/settings.svelte.js";
-  import { listenOrigin, usesListenAddress } from "../../api/runtime.js";
   import { router, type Route } from "../../stores/router.svelte.js";
   import {
     downloadExport,
@@ -91,15 +89,14 @@
   }
 
   async function handleCopyMarkdownExportLink() {
-    const id = sessions.activeSessionId;
-    if (!id) return;
-    let origin: string | null = window.location.origin;
-    if (usesListenAddress(origin)) {
-      if (settings.port <= 0) await settings.load();
-      origin = listenOrigin(settings.host, settings.port);
-      if (!origin) return;
-    }
-    const url = new URL(getMarkdownExportUrl(id), origin).toString();
+    if (!sessions.activeSessionId) return;
+    // A host app sets this only for a daemon running on this computer.
+    const hostOrigin = (window as Window & { __EMBED_HOST_LOCAL_ORIGIN__?: unknown })
+      .__EMBED_HOST_LOCAL_ORIGIN__;
+    const url = new URL(
+      getMarkdownExportUrl(sessions.activeSessionId),
+      typeof hostOrigin === "string" && hostOrigin ? hostOrigin : window.location.origin,
+    ).toString();
     const ok = await copyToClipboard(url);
     if (!ok) return;
     reportTelemetry("export_run", { format: "markdown_link" });
