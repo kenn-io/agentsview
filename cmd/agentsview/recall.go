@@ -49,6 +49,7 @@ func newRecallCommand() *cobra.Command {
 		"server-token-file", "",
 		"File containing bearer token for explicit --server requests",
 	)
+	addLocalReadFlag(cmd, cmd.PersistentFlags())
 
 	cmd.AddCommand(newRecallListCommand())
 	cmd.AddCommand(newRecallGetCommand())
@@ -63,6 +64,14 @@ func newRecallCommand() *cobra.Command {
 func resolveRecallEntryService(
 	cmd *cobra.Command,
 ) (service.SessionService, func(), error) {
+	if err := applySavedRemote(cmd); err != nil {
+		return nil, nil, err
+	}
+	return resolveExplicitRecallEntryService(cmd)
+}
+
+// resolveExplicitRecallEntryService keeps extraction on its explicit/local target.
+func resolveExplicitRecallEntryService(cmd *cobra.Command) (service.SessionService, func(), error) {
 	remote, _ := cmd.Flags().GetString("server")
 	remote = strings.TrimSpace(remote)
 	if remote == "" {
@@ -73,6 +82,26 @@ func resolveRecallEntryService(
 		return nil, nil, err
 	}
 	return servicehttp.NewHTTPBackend(remote, token, false, ""), func() {}, nil
+}
+
+// requireSavedNonRecordingRecall verifies that a saved remote hub honors
+// skip_recording (API version 4+) before sending a default recall query.
+func requireSavedNonRecordingRecall(cmd *cobra.Command) error {
+	if !savedRemoteSelected(cmd) {
+		return nil
+	}
+	remote, token, err := selectedServer(cmd)
+	if err != nil {
+		return err
+	}
+	caps, err := servicehttp.ProbeHTTPServerCapabilities(cmd.Context(), remote, token)
+	if err != nil {
+		return err
+	}
+	if caps.APIVersion < 4 {
+		return fmt.Errorf("server does not support non-recording recall queries (API version %d)", caps.APIVersion)
+	}
+	return nil
 }
 
 // resolveWritableRecallEntryService is the write-capable counterpart of
@@ -383,6 +412,11 @@ func newRecallQueryCommand() *cobra.Command {
 				return err
 			}
 			defer cleanup()
+			// A default read must not leave query events on a shared hub.
+			if err := requireSavedNonRecordingRecall(cmd); err != nil {
+				return err
+			}
+			req.SkipRecording = savedRemoteSelected(cmd)
 			req.Query = args[0]
 			req.Surface = db.RecallQuerySurfaceQuery
 			if err := applyRecallEntryCurrentScope(cmd.Context(),
@@ -548,6 +582,11 @@ func newRecallBriefCommand() *cobra.Command {
 			}
 			defer cleanup()
 			req.Query = args[0]
+			// A default read must not leave query events on a shared hub.
+			if err := requireSavedNonRecordingRecall(cmd); err != nil {
+				return err
+			}
+			req.SkipRecording = savedRemoteSelected(cmd)
 			req.Surface = db.RecallQuerySurfaceBrief
 			req.IncludeContext = true
 			if err := applyRecallEntryCurrentScope(cmd.Context(),

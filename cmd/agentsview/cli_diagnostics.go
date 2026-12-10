@@ -293,6 +293,10 @@ func recoveryCommandName(cmd *cobra.Command) string {
 }
 
 func applyCLIRecovery(cmd *cobra.Command, err error, d *cliDiagnosticError) {
+	if d.kind == "usage" && localSelectorConflict(cmd) {
+		d.display, d.hint = localSelectorConflictText, "choose one read target"
+		return
+	}
 	if _, ok := errors.AsType[toml.ParseError](err); ok {
 		d.hint = configRecoveryHint
 		return
