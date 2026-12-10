@@ -218,21 +218,30 @@ func TestPGActivityReportInputClock(t *testing.T) {
 	assert.Len(t, counter.usageReads, 1)
 }
 
+// TestPGActivityReportInputRangeSwitchAfterPush pins that the inputs memo
+// keeps three ranges at once, so a push reads only the new session's delta for
+// each. It runs at the default cap to measure the three ranges' bytes, then
+// again with a cap 5% above that total.
 func TestPGActivityReportInputRangeSwitchAfterPush(t *testing.T) {
 	t.Parallel()
+	total := rangeSwitchAfterPush(t, 0)
+	rangeSwitchAfterPush(t, total+total/20)
+}
+
+// rangeSwitchAfterPush builds three ranges, pushes a second session, and
+// requires every range to read only that session afterwards. A positive
+// maxBytes caps the memo before the first build. It returns the retained
+// bytes of the three ranges.
+func rangeSwitchAfterPush(t *testing.T, maxBytes int64) int64 {
+	t.Helper()
 	local, syncer, store := newUsageJournalFixture(t)
+	if maxBytes > 0 {
+		store.runtimeState().activityInputs.MaxBytes = maxBytes
+	}
 	counter := &activityInputReadCounter{storeExecutor: store.pg}
 	store.pg = counter
 	pgKeptSession(t, local, "a", "project-a", "2026-06-14")
 	pgKeptPush(t, syncer, false)
-	// Give each range enough real usage rows that all three exceed 128 MiB.
-	_, err := store.DB().ExecContext(t.Context(), `INSERT INTO messages
-		(session_id, ordinal, role, content, timestamp, model, token_usage, claude_message_id, claude_request_id,
-		 usage_output_tokens, usage_web_search_requests)
-		SELECT 'a', i + 1, 'assistant', '', '2026-06-14T10:01:00Z', 'kept-model',
-		'{"output_tokens":1}', repeat('x', 500) || i::text, 'request', 1, 0
-		FROM generate_series(1, 100000) AS i`)
-	require.NoError(t, err)
 	now := time.Date(2026, 6, 14, 12, 0, 0, 0, time.UTC)
 	f := db.AnalyticsFilter{Timezone: "UTC"}
 	var queries []activity.Query
@@ -263,6 +272,15 @@ func TestPGActivityReportInputRangeSwitchAfterPush(t *testing.T) {
 	for _, ids := range counter.usageReads[3:] {
 		assert.Equal(t, []string{"b"}, ids)
 	}
+	slots := store.runtimeState().activityInputs.Snapshot()
+	require.Len(t, slots, 3)
+	var total int64
+	for _, slot := range slots {
+		for _, row := range slot.Rows {
+			total += pgActivityInputBytes(row)
+		}
+	}
+	return total
 }
 
 func TestPGActivityReportInputRetry(t *testing.T) {
