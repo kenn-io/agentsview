@@ -544,6 +544,13 @@ becomes eligible. An incomplete attempt prints current aggregate progress and
 exits with status 2. Fix the unavailable root, local spool capacity, device
 authorization, network, or server rejection, then run the same command again.
 
+For Pi, Oh My Pi, OMO, StepCode, and Prime Agent, a transcript or directory
+symlink that points outside its configured root, or a directory symlink cycle,
+writes a warning to standard error naming the provider and symlink path and
+leaves discovery incomplete for that provider. Healthy transcripts still upload,
+while backfill cannot finish and watch defers deletions until the symlink is
+removed or points inside the root.
+
 Two failures end a run for good. Repeating the run cannot finish it, so start a
 new run ID to capture the affected source again:
 
@@ -694,6 +701,17 @@ hermes: raw capture skipped /data/agents/sessions: it holds its own state.db or 
 | Three profiles, each with a database and 4,095 transcripts  | 4,096 each   | Supported; each profile is separate   |
 | A home with `state.db` and 4,096 transcripts                | 4,097        | Skipped; discovery incomplete         |
 | A 900 MiB `state.db` plus 200 MiB of transcripts            | Within limit | Retained; worker reports `size_limit` |
+
+### Pi-family agents
+
+Pi, Oh My Pi, OMO, StepCode, and Prime Agent support native raw capture and
+hosted parsing. Capture uploads each transcript's physical JSONL bytes (even if
+malformed) along with valid in-root parent transcripts referenced for fork or
+subagent lineage, omitting parents that lack a valid session header, are
+unreadable, lie outside the configured root, or collide by path or letter case
+across platforms. Hosted parsing derives project and skill metadata lexically
+without reading client working directories and reuses existing immutable objects
+when transcripts append. Periodic audits refresh parent dependencies.
 
 ## Laptop raw watch daemon
 

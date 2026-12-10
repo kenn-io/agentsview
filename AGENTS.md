@@ -66,6 +66,11 @@ for project facts, setup, and commands.
   tests with `go test -tags fts5 ./internal/<pkg> -run <Name>` (or
   `make test-short`, `make test`). After changing Go code, run `go fmt ./...`
   and `make vet` (`go vet -tags fts5 ./...`) before committing.
+- **Test cleanup order**: stop a worker, watcher, or server and wait for it to
+  exit in a `t.Cleanup` registered after the cleanups that remove its temp
+  directory and close its database, so it runs before them. Remove that
+  directory and close that database in a `t.Cleanup` too, since a `defer` runs
+  before every cleanup.
 - **Lint, hooks, and docs**: `make lint` (`golangci-lint`, `kennlint`,
   `nilaway`), `make docs-check`, `prek run` (pre-commit: lint config/SQL
   checks and `mdformat`), and `prek run --stage pre-push`.

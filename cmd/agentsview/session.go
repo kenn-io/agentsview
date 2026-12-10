@@ -40,18 +40,11 @@ func newSessionCommand() *cobra.Command {
 		},
 	}
 	registerFormatFlags(cmd.PersistentFlags())
-	cmd.PersistentFlags().String(
-		"server", "",
-		"Remote daemon URL",
-	)
-	cmd.PersistentFlags().String(
-		"server-token-file", "",
-		"File containing bearer token for explicit --server requests",
-	)
 	cmd.PersistentFlags().Bool(
 		"pg", false,
 		"Read session data from configured PostgreSQL",
 	)
+	registerRemoteReadFlags(cmd, cmd.PersistentFlags())
 
 	cmd.AddCommand(newSessionMaterializeCommand())
 	cmd.AddCommand(newSessionGetCommand())
@@ -79,17 +72,11 @@ func newSessionCommand() *cobra.Command {
 func resolveService(
 	cmd *cobra.Command,
 ) (service.SessionService, func(), error) {
-	remote, _ := cmd.Flags().GetString("server")
+	remote, token, err := selectedServer(cmd)
+	if err != nil {
+		return nil, nil, err
+	}
 	if remote != "" {
-		if pgReadRequested(cmd) {
-			return nil, nil, cliUsageError(errors.New(
-				"--server and --pg are mutually exclusive",
-			), "choose --server URL for a daemon, or --pg for a read-only PostgreSQL mirror")
-		}
-		token, err := explicitServerToken(cmd)
-		if err != nil {
-			return nil, nil, err
-		}
 		return servicehttp.NewHTTPBackend(remote, token, false, ""),
 			func() {}, nil
 	}
@@ -173,16 +160,11 @@ func resolveFreshWritableService(
 func resolveWritableServiceWithIntent(
 	ctx context.Context, cmd *cobra.Command, fresh bool,
 ) (service.SessionService, func(), error) {
-	if remote, _ := cmd.Flags().GetString("server"); remote != "" {
-		if pgReadRequested(cmd) {
-			return nil, nil, cliUsageError(errors.New(
-				"--server and --pg are mutually exclusive",
-			), "choose --server URL for a daemon, or --pg for a read-only PostgreSQL mirror")
-		}
-		token, err := explicitServerToken(cmd)
-		if err != nil {
-			return nil, nil, err
-		}
+	remote, token, err := selectedServer(cmd)
+	if err != nil {
+		return nil, nil, err
+	}
+	if remote != "" {
 		return servicehttp.NewHTTPBackend(remote, token, false, ""),
 			func() {}, nil
 	}
@@ -255,9 +237,31 @@ func pgReadRequested(cmd *cobra.Command) bool {
 	return err == nil && v
 }
 
+// selectedServer returns the --server target, explicit or filled from the saved
+// remote, with its token. It refuses --server with --pg before reading any
+// credential. An empty server means no HTTP target was selected.
+func selectedServer(cmd *cobra.Command) (string, string, error) {
+	server, _ := cmd.Flags().GetString("server")
+	if server == "" {
+		return "", "", nil
+	}
+	if pgReadRequested(cmd) {
+		return "", "", cliUsageError(errors.New("--server and --pg are mutually exclusive"),
+			"choose --server URL for a daemon, or --pg for a read-only PostgreSQL mirror")
+	}
+	token, err := explicitServerToken(cmd)
+	if err != nil {
+		return "", "", err
+	}
+	return server, token, nil
+}
+
 func explicitServerToken(cmd *cobra.Command) (string, error) {
 	if cmd == nil {
 		return "", nil
+	}
+	if remote, ok := savedRemote(cmd); ok {
+		return remote.ReadToken()
 	}
 	path, err := cmd.Flags().GetString("server-token-file")
 	if err == nil && strings.TrimSpace(path) != "" {

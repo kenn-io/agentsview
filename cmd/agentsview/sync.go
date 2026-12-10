@@ -637,70 +637,131 @@ func runConfiguredLocalAndRemotes(
 	if full {
 		fullReason = remotesync.FullImportExplicit
 	}
-	outerOwnsHTTP := didResync && len(hosts) > 0
+	failures, retErr = runLocalAndRemotes(ctx, hosts, didResync && len(hosts) > 0,
+		func(work func(forceFull, rebuilt bool) error) error {
+			_, err := runLocalSyncWithRebuildCLI(
+				ctx, appCfg, database, full, progress,
+				func() (sync.RebuildOptions, sync.RebuildCleanup, error) {
+					prepared, err := prepareConfiguredRemoteHosts(
+						ctx, appCfg, database, hosts, fullReason, progress,
+					)
+					if err != nil {
+						return sync.RebuildOptions{}, prepared, err
+					}
+					if prepared == nil {
+						return sync.RebuildOptions{}, nil, nil
+					}
+					options, release, err := prepared.BorrowRebuildOptions(ctx)
+					if err != nil {
+						return sync.RebuildOptions{}, prepared, err
+					}
+					return options,
+						&preparedHTTPRebuildLeaseCLI{
+							prepared: prepared,
+							release:  release,
+						}, nil
+				},
+				work,
+			)
+			return err
+		},
+		progress,
+		func(rh config.RemoteHost, remoteFull bool) error {
+			_, err := runRemoteSyncTransport(ctx, appCfg, database, rh, remoteFull)
+			return err
+		},
+	)
+	return didResync, failures, retErr
+}
 
+func runLocalAndRemotes(
+	ctx context.Context,
+	hosts []config.RemoteHost,
+	outerOwnsHTTP bool,
+	runLocal func(work func(forceFull, rebuilt bool) error) error,
+	progress sync.ProgressFunc,
+	runHost func(config.RemoteHost, bool) error,
+) (failures []remoteHostFailure, retErr error) {
 	run := func() (remotesync.SyncStats, error) {
-		_, err := runLocalSyncWithRebuildCLI(
-			ctx, appCfg, database, full, progress,
-			func() (sync.RebuildOptions, sync.RebuildCleanup, error) {
-				prepared, err := prepareConfiguredRemoteHosts(
-					ctx, appCfg, database, hosts, fullReason, progress,
-				)
-				if err != nil {
-					return sync.RebuildOptions{}, prepared, err
-				}
-				if prepared == nil {
-					return sync.RebuildOptions{}, nil, nil
-				}
-				options, release, err := prepared.BorrowRebuildOptions(ctx)
-				if err != nil {
-					return sync.RebuildOptions{}, prepared, err
-				}
-				return options,
-					&preparedHTTPRebuildLeaseCLI{
-						prepared: prepared,
-						release:  release,
-					}, nil
-			},
-			func(forceFull, rebuilt bool) error {
-				if rebuilt {
-					return nil
-				}
-				var blocked error
-				failures, blocked = runRemoteHosts(
-					hosts, forceFull, progress,
-					func(rh config.RemoteHost, remoteFull bool) error {
-						_, err := runRemoteSyncTransport(
-							ctx, appCfg, database, rh, remoteFull,
-						)
-						return err
-					},
-				)
-				return blocked
-			},
-		)
+		err := runLocal(func(forceFull, rebuilt bool) error {
+			if rebuilt {
+				return nil
+			}
+			var blocked error
+			failures, blocked = runRemoteHosts(hosts, forceFull, progress, runHost)
+			return blocked
+		})
 		return remotesync.SyncStats{}, err
 	}
-
 	var coordinatorErr error
 	if outerOwnsHTTP {
-		_, coordinatorErr = httpRemoteCleanupRegistry.Run(run)
+		_, coordinatorErr = httpRemoteCleanupRegistry.RunCtx(ctx, run)
 	} else {
 		_, coordinatorErr = run()
 	}
 	if coordinatorErr == nil {
-		return didResync, failures, nil
+		return failures, nil
 	}
 	if _, ok := errors.AsType[*remotesync.PendingCleanupError](coordinatorErr); ok {
-		return didResync, failures, coordinatorErr
+		return failures, coordinatorErr
 	}
-	if failure, ok := configuredHTTPCoordinatorFailure(
-		hosts, coordinatorErr,
-	); ok {
+	if failure, ok := configuredHTTPCoordinatorFailure(hosts, coordinatorErr); ok {
 		failures = append(failures, failure)
-		return didResync, failures, nil
+		return failures, nil
 	}
-	return didResync, failures, coordinatorErr
+	return failures, coordinatorErr
+}
+
+func pgWatchStartupSync(cfg config.Config, database *db.DB, hosts []config.RemoteHost, fullPulls *remoteFullPulls) func(context.Context, *sync.Engine, bool) (bool, error) {
+	return func(ctx context.Context, engine *sync.Engine, full bool) (bool, error) {
+		didResync := full || database.NeedsResync()
+		// Request every host's full pull before a rebuild can be installed. A
+		// rebuild that leaves local processing deferred returns before the
+		// remote pulls run, and the next attempt no longer sees full or a
+		// pending resync.
+		if didResync {
+			fullPulls.request(hosts)
+		}
+		var stats sync.SyncStats
+		failures, err := runLocalAndRemotes(ctx, hosts, true,
+			func(work func(forceFull, rebuilt bool) error) error {
+				var syncErr error
+				stats, syncErr = engine.SyncThenRunWithRebuild(ctx, full, nil,
+					func() (sync.RebuildOptions, sync.RebuildCleanup, error) { return sync.RebuildOptions{}, nil, nil },
+					nil,
+					func(_, _ bool) error { return work(false, false) },
+				)
+				return syncErr
+			},
+			nil,
+			func(host config.RemoteHost, _ bool) error {
+				attemptCtx, cancel := context.WithTimeout(ctx, scheduledRemoteSyncTimeout)
+				defer cancel()
+				_, hostErr := fullPulls.run(runRemoteHostSync)(attemptCtx, cfg, database, host, false)
+				if _, ok := errors.AsType[interface {
+					error
+					RetryCleanup() error
+				}](hostErr); ok {
+					return &remotesync.PendingCleanupError{Err: hostErr}
+				}
+				return hostErr
+			},
+		)
+		reportRemoteFailures(failures)
+		if err != nil {
+			return didResync, err
+		}
+		if stats.Aborted {
+			return didResync, sync.ErrUnifiedRebuildAborted
+		}
+		if !stats.AuthoritativeDiscoveryComplete() {
+			return didResync, errors.New("startup sync discovery incomplete")
+		}
+		if !stats.ProcessingComplete() {
+			return didResync, errors.New("startup sync processing incomplete")
+		}
+		return didResync, nil
+	}
 }
 
 var runConfiguredLocalAndRemotesCLI = runConfiguredLocalAndRemotes

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -683,6 +684,29 @@ func TestPiProviderOMPSubagentUsesV1ParentFilenameID(t *testing.T) {
 	assert.Equal(t, RelSubagent, child.RelationshipType)
 }
 
+func TestPiProviderKeepsReadableV1ParentAheadOfStructuralRecovery(t *testing.T) {
+	root := t.TempDir()
+	childPath := filepath.Join(root, "project", "structural-parent", "task", "run-0", "session.jsonl")
+	structuralParent := filepath.Join(root, "project", "structural-parent.jsonl")
+	explicitParent := filepath.Join(root, "explicit", "structural-parent.jsonl")
+	writeSourceFile(t, structuralParent, `{"type":"session","id":"structural-header"}`+"\n")
+	writeSourceFile(t, explicitParent, `{"type":"session"}`+"\n")
+	writeSourceFile(t, childPath, `{"type":"session","id":"child","parentSession":`+strconv.Quote(explicitParent)+"}\n")
+
+	provider, ok := NewProvider(AgentPi, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	sources, err := provider.SourcesForChangedPath(t.Context(), ChangedPathRequest{Path: childPath})
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+	outcome, err := provider.Parse(t.Context(), ParseRequest{Source: sources[0]})
+	require.NoError(t, err)
+	require.Len(t, outcome.Results, 1)
+
+	session := outcome.Results[0].Result.Session
+	assert.Equal(t, "pi:structural-parent", session.ParentSessionID)
+	assert.Equal(t, RelSubagent, session.RelationshipType)
+}
+
 func TestPiProviderOMPSubagentFollowsSymlinkedParent(t *testing.T) {
 	root := t.TempDir()
 	projectDir := filepath.Join(root, "project")
@@ -809,6 +833,7 @@ func TestPiProviderOMPStructuralLineageHonorsExplicitParents(t *testing.T) {
 		name            string
 		parentReference string
 		branchedFrom    string
+		sibling         string
 		wantParent      string
 	}{
 		{
@@ -860,12 +885,28 @@ func TestPiProviderOMPStructuralLineageHonorsExplicitParents(t *testing.T) {
 			branchedFrom:    "/previous/project/branch-source.jsonl",
 			wantParent:      "omp:branch-source",
 		},
+		{
+			name:            "readable sibling wins over a structural parent spelled with another case",
+			parentReference: "/previous/project/Structural-Parent.jsonl",
+			sibling:         "Structural-Parent.jsonl",
+			wantParent:      "omp:sibling-id",
+		},
+		{
+			name:            "exact structural reference precedes a sibling of the same name",
+			parentReference: "../structural-parent.jsonl",
+			sibling:         "structural-parent.jsonl",
+			wantParent:      "omp:structural-id",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
 			projectDir := filepath.Join(root, "project")
 			childPath := filepath.Join(projectDir, "structural-parent", "Worker.jsonl")
+			if tt.sibling != "" {
+				writeSourceFile(t, filepath.Join(filepath.Dir(childPath), tt.sibling),
+					`{"type":"session","version":3,"id":"sibling-id","cwd":"/repos/example"}`+"\n")
+			}
 			writeSourceFile(t, filepath.Join(projectDir, "structural-parent.jsonl"),
 				`{"type":"session","version":3,"id":"structural-id","cwd":"/repos/example"}`+"\n")
 			writeSourceFile(t, filepath.Join(projectDir, "alternate.jsonl"), strings.Join([]string{

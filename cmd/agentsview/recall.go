@@ -49,6 +49,7 @@ func newRecallCommand() *cobra.Command {
 		"server-token-file", "",
 		"File containing bearer token for explicit --server requests",
 	)
+	addLocalReadFlag(cmd, cmd.PersistentFlags())
 
 	cmd.AddCommand(newRecallListCommand())
 	cmd.AddCommand(newRecallGetCommand())
@@ -63,6 +64,14 @@ func newRecallCommand() *cobra.Command {
 func resolveRecallEntryService(
 	cmd *cobra.Command,
 ) (service.SessionService, func(), error) {
+	if err := applySavedRemote(cmd); err != nil {
+		return nil, nil, err
+	}
+	return resolveExplicitRecallEntryService(cmd)
+}
+
+// resolveExplicitRecallEntryService keeps extraction on its explicit/local target.
+func resolveExplicitRecallEntryService(cmd *cobra.Command) (service.SessionService, func(), error) {
 	remote, _ := cmd.Flags().GetString("server")
 	remote = strings.TrimSpace(remote)
 	if remote == "" {
@@ -71,6 +80,37 @@ func resolveRecallEntryService(
 	token, err := explicitServerToken(cmd)
 	if err != nil {
 		return nil, nil, err
+	}
+	return servicehttp.NewHTTPBackend(remote, token, false, ""), func() {}, nil
+}
+
+// resolveRecallQueryService resolves the recall service for query/brief reads.
+// When a saved remote hub is selected, it verifies the hub honors
+// skip_recording (API version 4+) using the same resolved token before
+// returning the backend.
+func resolveRecallQueryService(
+	cmd *cobra.Command,
+) (service.SessionService, func(), error) {
+	if err := applySavedRemote(cmd); err != nil {
+		return nil, nil, err
+	}
+	remote, _ := cmd.Flags().GetString("server")
+	remote = strings.TrimSpace(remote)
+	if remote == "" {
+		return resolveService(cmd)
+	}
+	token, err := explicitServerToken(cmd)
+	if err != nil {
+		return nil, nil, err
+	}
+	if savedRemoteSelected(cmd) {
+		caps, err := servicehttp.ProbeHTTPServerCapabilities(cmd.Context(), remote, token)
+		if err != nil {
+			return nil, nil, err
+		}
+		if caps.APIVersion < 4 {
+			return nil, nil, fmt.Errorf("server does not support non-recording recall queries (API version %d)", caps.APIVersion)
+		}
 	}
 	return servicehttp.NewHTTPBackend(remote, token, false, ""), func() {}, nil
 }
@@ -378,11 +418,13 @@ func newRecallQueryCommand() *cobra.Command {
 		Args:         cobra.ExactArgs(1),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			svc, cleanup, err := resolveRecallEntryService(cmd)
+			// A default read must not leave query events on a shared hub.
+			svc, cleanup, err := resolveRecallQueryService(cmd)
 			if err != nil {
 				return err
 			}
 			defer cleanup()
+			req.SkipRecording = savedRemoteSelected(cmd)
 			req.Query = args[0]
 			req.Surface = db.RecallQuerySurfaceQuery
 			if err := applyRecallEntryCurrentScope(cmd.Context(),
@@ -542,12 +584,14 @@ func newRecallBriefCommand() *cobra.Command {
 		Args:         cobra.ExactArgs(1),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			svc, cleanup, err := resolveRecallEntryService(cmd)
+			// A default read must not leave query events on a shared hub.
+			svc, cleanup, err := resolveRecallQueryService(cmd)
 			if err != nil {
 				return err
 			}
 			defer cleanup()
 			req.Query = args[0]
+			req.SkipRecording = savedRemoteSelected(cmd)
 			req.Surface = db.RecallQuerySurfaceBrief
 			req.IncludeContext = true
 			if err := applyRecallEntryCurrentScope(cmd.Context(),
