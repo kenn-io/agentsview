@@ -179,6 +179,7 @@ func TestLaunchOpenerEditorBundle(t *testing.T) {
 		t.Skip("test fixture uses a POSIX executable script")
 	}
 	fakeOpen := func(t *testing.T, script string) {
+		t.Helper()
 		bindir := t.TempDir()
 		require.NoError(t, os.WriteFile(filepath.Join(bindir, "open"), []byte(script), 0o755))
 		t.Setenv("PATH", bindir+string(os.PathListSeparator)+os.Getenv("PATH"))
