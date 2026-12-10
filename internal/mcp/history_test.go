@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"net"
 	"net/http/httptest"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -170,6 +171,80 @@ func TestGetChildSessions_ListsChildrenWithRelationship(t *testing.T) {
 	res, err = ct.CallTool(t.Context(), callParams(ToolGetChildSessions, map[string]any{"session_id": "missing"}))
 	require.NoError(t, err)
 	assert.True(t, res.IsError)
+}
+
+// TestGetChildSessions_T3DelegatedRuns replays a synthetic T3 state database
+// and reads the links back through the MCP tool and the sidebar tree. A run
+// that already has a transcript parent stays under it.
+func TestGetChildSessions_T3DelegatedRuns(t *testing.T) {
+	const (
+		parent      = "11111111-1111-4111-8111-111111111111"
+		codex       = "codex:22222222-2222-4222-8222-222222222222"
+		agy         = "antigravity-cli:33333333-3333-4333-8333-333333333333"
+		transcribed = "44444444-4444-4444-8444-444444444444"
+		spawner     = "55555555-5555-4555-8555-555555555555"
+	)
+	d := dbtest.OpenTestDB(t)
+	dir := t.TempDir()
+	statePath := filepath.Join(dir, "statev2.sqlite")
+	dbtest.WriteT3Delegations(t, statePath, parent, map[string]dbtest.T3Delegate{
+		"codex":       {Driver: "codex", NativeID: "22222222-2222-4222-8222-222222222222", Started: "2026-01-01T00:00:01Z"},
+		"agy":         {Driver: "antigravity", NativeID: "33333333-3333-4333-8333-333333333333", Started: "2026-01-01T00:00:02Z"},
+		"transcribed": {Driver: "claudeAgent", NativeID: transcribed, Started: "2026-01-01T00:00:03Z"},
+	})
+	dbtest.SeedSession(t, d, parent, "proj")
+	dbtest.SeedSession(t, d, spawner, "proj")
+	dbtest.SeedSession(t, d, codex, "proj", func(s *db.Session) { s.Agent = "codex" })
+	dbtest.SeedSession(t, d, agy, "proj", func(s *db.Session) { s.Agent = "antigravity-cli" })
+	dbtest.SeedSession(t, d, transcribed, "proj", func(s *db.Session) {
+		s.ParentSessionID = new(spawner)
+		s.ParserParentSessionID = new(spawner)
+		s.RelationshipType = "subagent"
+	})
+
+	moved, err := service.ReplayT3Delegations(t.Context(), statePath, dir, d)
+	require.NoError(t, err)
+	require.True(t, moved)
+
+	srv := newServer(ServeOptions{Service: service.NewDirectBackend(d, nil), Now: func() time.Time { return fixedNow }})
+	st, ct := newInMemoryPair(t, srv)
+	defer func() {
+		require.NoError(t, ct.Close())
+		require.NoError(t, st.Wait())
+	}()
+	res, err := ct.CallTool(t.Context(), callParams(ToolGetChildSessions, map[string]any{"session_id": parent}))
+	require.NoError(t, err)
+	out := decodeStructured[struct {
+		Sessions []struct {
+			SessionID    string `json:"session_id"`
+			Agent        string `json:"agent"`
+			Relationship string `json:"relationship"`
+		} `json:"sessions"`
+	}](t, res)
+	got := map[string][2]string{}
+	for _, c := range out.Sessions {
+		got[c.SessionID] = [2]string{c.Agent, c.Relationship}
+	}
+	assert.Equal(t, map[string][2]string{
+		codex: {"codex", "subagent"},
+		agy:   {"antigravity-cli", "subagent"},
+	}, got, "the transcript-parented run is not a child of the T3 parent")
+
+	res, err = ct.CallTool(t.Context(), callParams(ToolGetChildSessions, map[string]any{"session_id": spawner}))
+	require.NoError(t, err)
+	spawned := decodeStructured[childSessionsOut](t, res).Sessions
+	require.Len(t, spawned, 1)
+	assert.Equal(t, transcribed, spawned[0].SessionID)
+
+	index, err := d.GetSidebarSessionIndex(t.Context(), db.SessionFilter{})
+	require.NoError(t, err)
+	parents := map[string]string{}
+	for _, row := range index.Sessions {
+		if row.ParentSessionID != nil {
+			parents[row.ID] = *row.ParentSessionID
+		}
+	}
+	assert.Equal(t, map[string]string{codex: parent, agy: parent, transcribed: spawner}, parents)
 }
 
 type pairwiseRecordingService struct {
