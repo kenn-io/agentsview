@@ -74,8 +74,6 @@ var darwinOpenerCandidates = []openerCandidate{
 		"cursor",
 		"/Applications/Cursor.app/Contents/Resources/app/bin/cursor",
 		"/Applications/Cursor.app/Contents/Resources/app/bin/code",
-		"/Applications/Grok Build.app/Contents/Resources/app/bin/cursor",
-		"/Applications/Grok Build.app/Contents/Resources/app/bin/code",
 	}, ""},
 	{"vscode", "VS Code", "editor", []string{
 		"code",

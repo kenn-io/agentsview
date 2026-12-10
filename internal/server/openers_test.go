@@ -164,3 +164,96 @@ func TestFindOpenersPrefersPathCommand(t *testing.T) {
 	require.Len(t, got, 1)
 	assert.Equal(t, onPath, got[0].Bin)
 }
+
+// rootedCandidate returns the shipped macOS candidate with id, with its
+// absolute bundle paths moved under root.
+func rootedCandidate(t *testing.T, id, root string) openerCandidate {
+	t.Helper()
+	for _, c := range darwinOpenerCandidates {
+		if c.id != id {
+			continue
+		}
+		bins := make([]string, len(c.bins))
+		for i, b := range c.bins {
+			bins[i] = b
+			if filepath.IsAbs(b) {
+				bins[i] = filepath.Join(root, b)
+			}
+		}
+		c.bins = bins
+		return c
+	}
+	t.Fatalf("no macOS candidate %q", id)
+	return openerCandidate{}
+}
+
+func TestDarwinEditorsFoundAndLaunchedFromAppBundle(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("test fixture uses a POSIX executable script")
+	}
+	bundles := map[string]string{
+		"vscode":  "/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code",
+		"cursor":  "/Applications/Cursor.app/Contents/Resources/app/bin/cursor",
+		"zed":     "/Applications/Zed.app/Contents/MacOS/cli",
+		"sublime": "/Applications/Sublime Text.app/Contents/SharedSupport/bin/subl",
+	}
+	for id, bundle := range bundles {
+		t.Run(id, func(t *testing.T) {
+			root := t.TempDir()
+			t.Setenv("PATH", filepath.Join(root, "empty"))
+			c := rootedCandidate(t, id, root)
+			bin := filepath.Join(root, bundle)
+			require.NoError(t, os.MkdirAll(filepath.Dir(bin), 0o755))
+			out := filepath.Join(root, "launched")
+			require.NoError(t, os.WriteFile(bin,
+				[]byte("#!/bin/sh\nprintf %s \"$1\" > \""+out+"\"\n"), 0o755))
+
+			got := findOpeners([]openerCandidate{c})
+
+			require.Len(t, got, 1)
+			assert.Equal(t, id, got[0].ID)
+			assert.Equal(t, bin, got[0].Bin)
+			dir := t.TempDir()
+			require.NoError(t, launchOpener(t.Context(), got[0], dir))
+			require.Eventually(t, func() bool {
+				b, err := os.ReadFile(out)
+				return err == nil && string(b) == dir
+			}, 5*time.Second, 5*time.Millisecond)
+		})
+	}
+}
+
+func TestDarwinCursorFallsBackToBundledCodeCommand(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("test fixture uses a POSIX executable script")
+	}
+	root := t.TempDir()
+	t.Setenv("PATH", filepath.Join(root, "empty"))
+	code := filepath.Join(root,
+		"/Applications/Cursor.app/Contents/Resources/app/bin/code")
+	writeFakeEditor(t, code)
+
+	got := findOpeners([]openerCandidate{rootedCandidate(t, "cursor", root)})
+
+	require.Len(t, got, 1)
+	assert.Equal(t, "Cursor", got[0].Name)
+	assert.Equal(t, code, got[0].Bin)
+}
+
+func TestDarwinEditorPrefersPathCommand(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("test fixture uses a POSIX executable script")
+	}
+	root := t.TempDir()
+	pathDir := filepath.Join(root, "bin")
+	t.Setenv("PATH", pathDir)
+	onPath := filepath.Join(pathDir, "subl")
+	writeFakeEditor(t, onPath)
+	writeFakeEditor(t, filepath.Join(root,
+		"/Applications/Sublime Text.app/Contents/SharedSupport/bin/subl"))
+
+	got := findOpeners([]openerCandidate{rootedCandidate(t, "sublime", root)})
+
+	require.Len(t, got, 1)
+	assert.Equal(t, onPath, got[0].Bin)
+}
