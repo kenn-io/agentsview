@@ -30383,6 +30383,11 @@ func (d DBDistributionBucketV1) Validate() error {
 	return errors
 }
 
+type DBFrictionRetry struct {
+	CallIndex      int64 `json:"call_index"`
+	MessageOrdinal int64 `json:"message_ordinal"`
+}
+
 type DBMachineBreakdown struct {
 	CacheCreationTokens int64      `json:"cacheCreationTokens"`
 	CacheReadTokens     int64      `json:"cacheReadTokens"`
@@ -31887,24 +31892,71 @@ func (f FrictionFilingItem) Validate() error {
 }
 
 type FrictionFindingItem struct {
-	CallIndex      *int64     `json:"call_index"`
-	Detector       string     `json:"detector" validate:"required"`
-	Evidence       string     `json:"evidence" validate:"required"`
-	Fingerprint    string     `json:"fingerprint" validate:"required"`
-	Kind           string     `json:"kind" validate:"required"`
-	Label          string     `json:"label" validate:"required"`
-	MessageOrdinal *int64     `json:"message_ordinal"`
-	OccurredAt     *time.Time `json:"occurred_at" validate:"required"`
-	RulesVersion   string     `json:"rules_version" validate:"required"`
-	Seq            int64      `json:"seq"`
-	SessionID      string     `json:"session_id" validate:"required"`
-	Text           string     `json:"text" validate:"required"`
-	Title          string     `json:"title" validate:"required"`
-	ToolName       string     `json:"tool_name" validate:"required"`
+	CallIndex      *int64           `json:"call_index"`
+	Detector       string           `json:"detector" validate:"required"`
+	Evidence       string           `json:"evidence" validate:"required"`
+	Fingerprint    string           `json:"fingerprint" validate:"required"`
+	Kind           string           `json:"kind" validate:"required"`
+	Label          string           `json:"label" validate:"required"`
+	MessageOrdinal *int64           `json:"message_ordinal"`
+	OccurredAt     *time.Time       `json:"occurred_at" validate:"required"`
+	Retry          *DBFrictionRetry `json:"retry,omitempty"`
+	RulesVersion   string           `json:"rules_version" validate:"required"`
+	Seq            int64            `json:"seq"`
+	SessionID      string           `json:"session_id" validate:"required"`
+	Text           string           `json:"text" validate:"required"`
+	Title          string           `json:"title" validate:"required"`
+	ToolName       string           `json:"tool_name" validate:"required"`
 }
 
 func (f FrictionFindingItem) Validate() error {
-	return runtime.ConvertValidatorError(typesValidator.Struct(f))
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(f.Detector, "required"); err != nil {
+		errors = errors.Append("Detector", err)
+	}
+	if err := typesValidator.Var(f.Evidence, "required"); err != nil {
+		errors = errors.Append("Evidence", err)
+	}
+	if err := typesValidator.Var(f.Fingerprint, "required"); err != nil {
+		errors = errors.Append("Fingerprint", err)
+	}
+	if err := typesValidator.Var(f.Kind, "required"); err != nil {
+		errors = errors.Append("Kind", err)
+	}
+	if err := typesValidator.Var(f.Label, "required"); err != nil {
+		errors = errors.Append("Label", err)
+	}
+	if f.OccurredAt != nil {
+		if err := typesValidator.Var(f.OccurredAt, "required"); err != nil {
+			errors = errors.Append("OccurredAt", err)
+		}
+	}
+	if f.Retry != nil {
+		if v, ok := any(f.Retry).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Retry", err)
+			}
+		}
+	}
+	if err := typesValidator.Var(f.RulesVersion, "required"); err != nil {
+		errors = errors.Append("RulesVersion", err)
+	}
+	if err := typesValidator.Var(f.SessionID, "required"); err != nil {
+		errors = errors.Append("SessionID", err)
+	}
+	if err := typesValidator.Var(f.Text, "required"); err != nil {
+		errors = errors.Append("Text", err)
+	}
+	if err := typesValidator.Var(f.Title, "required"); err != nil {
+		errors = errors.Append("Title", err)
+	}
+	if err := typesValidator.Var(f.ToolName, "required"); err != nil {
+		errors = errors.Append("ToolName", err)
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
 }
 
 type FrictionFindingsResponse struct {

@@ -171,20 +171,21 @@ type frictionFindingsResponse struct {
 }
 
 type frictionFindingItem struct {
-	SessionID      string     `json:"session_id"`
-	Kind           string     `json:"kind"`
-	Detector       string     `json:"detector"`
-	MessageOrdinal *int       `json:"message_ordinal"`
-	CallIndex      *int       `json:"call_index"`
-	ToolName       string     `json:"tool_name"`
-	Label          string     `json:"label"`
-	Text           string     `json:"text"`
-	Evidence       string     `json:"evidence"`
-	Title          string     `json:"title"`
-	Fingerprint    string     `json:"fingerprint"`
-	OccurredAt     *time.Time `json:"occurred_at"`
-	Seq            int        `json:"seq"`
-	RulesVersion   string     `json:"rules_version"`
+	SessionID      string            `json:"session_id"`
+	Kind           string            `json:"kind"`
+	Detector       string            `json:"detector"`
+	MessageOrdinal *int              `json:"message_ordinal"`
+	CallIndex      *int              `json:"call_index"`
+	ToolName       string            `json:"tool_name"`
+	Label          string            `json:"label"`
+	Text           string            `json:"text"`
+	Evidence       string            `json:"evidence"`
+	Title          string            `json:"title"`
+	Fingerprint    string            `json:"fingerprint"`
+	OccurredAt     *time.Time        `json:"occurred_at"`
+	Seq            int               `json:"seq"`
+	RulesVersion   string            `json:"rules_version"`
+	Retry          *db.FrictionRetry `json:"retry,omitempty" doc:"First later call in this session with the same tool and retained input and an explicitly successful outcome, when available."`
 }
 
 type frictionPatternsResponse struct {
@@ -533,7 +534,7 @@ func (s *Server) humaListFrictionFindings(
 			MessageOrdinal: r.MessageOrdinal, CallIndex: r.CallIndex,
 			ToolName: r.ToolName, Label: r.Label, Text: r.Text, Evidence: r.Evidence,
 			Title: r.Title, Fingerprint: r.Fingerprint, OccurredAt: r.OccurredAt,
-			Seq: r.Seq, RulesVersion: r.RulesVersion,
+			Seq: r.Seq, RulesVersion: r.RulesVersion, Retry: r.Retry,
 		})
 	}
 	return &jsonOutput[frictionFindingsResponse]{

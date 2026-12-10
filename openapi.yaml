@@ -1728,6 +1728,19 @@ components:
         - units_total
         - entries
       type: object
+    DbFrictionRetry:
+      additionalProperties: false
+      properties:
+        call_index:
+          format: int64
+          type: integer
+        message_ordinal:
+          format: int64
+          type: integer
+      required:
+        - message_ordinal
+        - call_index
+      type: object
     DbHeatmapEntry:
       additionalProperties: false
       properties:
@@ -5604,6 +5617,9 @@ components:
           type:
             - string
             - "null"
+        retry:
+          $ref: "#/components/schemas/DbFrictionRetry"
+          description: First later call in this session with the same tool and retained input and an explicitly successful outcome, when available.
         rules_version:
           type: string
         seq:

@@ -295,6 +295,14 @@ func TestCompareRawParitySnapshotsEqualAndNormalization(t *testing.T) {
 	assert.Empty(t, diff.Notes)
 }
 
+func TestCompareRawParityIgnoresListTimeFrictionRetry(t *testing.T) {
+	legacy, hosted := sampleRawParitySnapshot(), sampleRawParitySnapshot()
+	hosted.Friction[0].Retry = &db.FrictionRetry{MessageOrdinal: 3, CallIndex: 5}
+	diff, err := compareRawParitySnapshots(legacy, hosted, sampleRawToLegacyMap(), false)
+	require.NoError(t, err)
+	assert.Empty(t, diff.Differing)
+}
+
 func TestCompareRawParityFullStructCoverage(t *testing.T) {
 	// Every exported field of db.Session that is NOT explicitly masked must
 	// trigger a diff when mutated (guarding against the #2573 allowlist bug).
