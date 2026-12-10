@@ -90,9 +90,33 @@ class ComparisonTest(unittest.TestCase):
                 key = next(iter(second[field]))
                 second[field][key] = "different"
                 expected = ("generated asset commits differ" if field == "preview"
-                            else f"{field}: {key}$")
+                            else rf"{field} \({key}\)$")
                 with self.assertRaisesRegex(ValueError, expected):
                     compare(first, second)
+
+    def test_differing_images_are_named(self):
+        first = {
+            "build": {"application_sha256": "a" * 64},
+            "images": {
+                "screenshots/dashboard.png": "b" * 64,
+                "screenshots/settings.png": "c" * 64,
+                "screenshots/usage.png": "d" * 64,
+            },
+            "runtime": {"browser": "Chromium 148"},
+            "capture_files": {"entrypoint.sh": "e" * 64},
+            "preview": {"generated_asset_commit": "f" * 40},
+        }
+        second = copy.deepcopy(first)
+        second["images"]["screenshots/usage.png"] = "0" * 64
+        del second["images"]["screenshots/settings.png"]
+        second["images"]["screenshots/extra.png"] = "1" * 64
+        with self.assertRaises(ValueError) as raised:
+            compare(first, second)
+        self.assertEqual(
+            str(raised.exception),
+            "independent captures differ: images "
+            "(screenshots/extra.png, screenshots/settings.png, screenshots/usage.png)",
+        )
 
 
 if __name__ == "__main__":

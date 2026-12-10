@@ -97,12 +97,22 @@ def run_together(task, items):
         signal.signal(signal.SIGTERM, previous)
 
 
+def differing_keys(first, second):
+    """Name the entries of two mappings that are missing from one or differ."""
+    if not isinstance(first, dict) or not isinstance(second, dict):
+        return []
+    return sorted(key for key in first.keys() | second.keys()
+                  if first.get(key) != second.get(key))
+
+
 def compare(first, second):
     for field in ("build", "images", "runtime", "capture_files"):
         if first[field] != second[field]:
-            names = sorted(name for name in first[field].keys() | second[field].keys()
-                           if first[field].get(name) != second[field].get(name))
-            raise ValueError(f"independent captures differ: {field}: {', '.join(names)}")
+            # Name what differs: a failed job keeps logs but not either run's
+            # files, so this message is the only record of which ones changed.
+            names = differing_keys(first[field], second[field])
+            detail = f" ({', '.join(names)})" if names else ""
+            raise ValueError(f"independent captures differ: {field}{detail}")
     if first["preview"]["generated_asset_commit"] != second["preview"]["generated_asset_commit"]:
         raise ValueError("independent generated asset commits differ")
 
