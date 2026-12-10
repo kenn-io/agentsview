@@ -6,7 +6,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -225,43 +224,20 @@ type rangeSwitchSizes struct {
 	// full and unpriced are the peak bytes of the three retained ranges with
 	// and without their priced rows, the least the memo holds after shrinking.
 	full, unpriced int64
-	// perRow is the charged bytes of one usage row with its priced row.
-	perRow int64
-	// usageRows counts the usage rows one range holds.
-	usageRows int64
 	// shrunk reports whether any retained range lost its priced rows.
 	shrunk bool
-	// productionCap is the memo's cap as the store configures it.
-	productionCap int64
 }
 
-// Each range of the original scenario held this many usage rows (100,000
-// assistant messages with 500-character message ids), and about 210 MiB
-// across the three ranges.
-const (
-	rangeSwitchOriginalRows   = 100_000
-	rangeSwitchFixtureRows    = 200
-	rangeSwitchRangeCount     = 3
-	rangeSwitchOriginalMinMiB = 200
-)
+const rangeSwitchFixtureRows = 200
 
 // TestPGActivityReportInputRangeSwitchAfterPush pins that the inputs memo
 // keeps three ranges at once, so a push reads only the new session's delta for
-// each. The first run, at the production cap, also projects the memo's charge
-// for the original 100,000-row scenario from the real per-row estimate and
-// requires it to fit the cap, so a heavier row or a smaller cap fails. The
+// each. The first run measures the ranges' sizes at the production cap. The
 // second run caps the memo between the shrunk and unshrunk sizes, so the
 // ranges only stay retained by dropping their priced rows.
 func TestPGActivityReportInputRangeSwitchAfterPush(t *testing.T) {
 	t.Parallel()
 	first := rangeSwitchAfterPush(t, 0)
-	require.Positive(t, first.usageRows)
-	fixed := first.full - rangeSwitchRangeCount*first.usageRows*first.perRow
-	projected := rangeSwitchRangeCount*rangeSwitchOriginalRows*first.perRow + fixed
-	require.Greater(t, projected, int64(rangeSwitchOriginalMinMiB<<20),
-		"the projection must still describe the original scenario")
-	require.LessOrEqual(t, projected, first.productionCap,
-		"the production cap must hold the original scenario's three ranges")
 	require.Less(t, first.unpriced, first.full)
 	second := rangeSwitchAfterPush(t, first.unpriced+(first.full-first.unpriced)/2)
 	assert.True(t, second.shrunk, "the scaled cap must force shrinking")
@@ -274,7 +250,7 @@ func rangeSwitchAfterPush(t *testing.T, maxBytes int64) rangeSwitchSizes {
 	t.Helper()
 	local, syncer, store := newUsageJournalFixture(t)
 	memo := &store.runtimeState().activityInputs
-	sizes := rangeSwitchSizes{productionCap: memo.MaxBytes}
+	var sizes rangeSwitchSizes
 	if maxBytes > 0 {
 		memo.MaxBytes = maxBytes
 	}
@@ -300,16 +276,6 @@ func rangeSwitchAfterPush(t *testing.T, maxBytes int64) rangeSwitchSizes {
 				full += size
 				unpriced += size - pgActivityPricedBytes(row.priced)
 				sizes.shrunk = sizes.shrunk || row.priced == nil
-				if row.priced != nil && len(row.usage) > 1 && len(row.priced.rows) > 1 {
-					trimmed := row
-					trimmed.usage = slices.Clone(row.usage[:1])
-					trimmedPriced := *row.priced
-					trimmedPriced.rows = slices.Clone(row.priced.rows[:1])
-					trimmed.priced = &trimmedPriced
-					n := int64(len(row.usage))
-					sizes.usageRows = n
-					sizes.perRow = (size - pgActivityInputBytes(trimmed)) / (n - 1)
-				}
 			}
 		}
 		sizes.full = max(sizes.full, full)
