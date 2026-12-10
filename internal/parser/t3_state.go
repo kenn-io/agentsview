@@ -1,12 +1,6 @@
 package parser
 
-import (
-	"regexp"
-	"strings"
-)
-
-// openCodeNativeID matches OpenCode session IDs, which are case-sensitive.
-var openCodeNativeID = regexp.MustCompile(`^ses_[A-Za-z0-9_-]+$`)
+import "strings"
 
 // T3SessionID maps a T3 Code provider driver and native thread ID to the
 // stored session ID, or false for an unknown driver or a malformed ID.
@@ -36,19 +30,13 @@ func T3SessionID(driver, nativeID string) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	switch agent {
-	case AgentOpenCode:
-		if !openCodeNativeID.MatchString(nativeID) {
-			return "", false
-		}
-	case AgentPi:
+	if agent == AgentPi {
 		// T3 names a Pi thread by its session file; the stored ID is the
 		// file header's id, else the file stem, as pi.go derives it.
 		nativeID = parentTranscriptSessionID(nativeID)
-		if !evenerSafeID(nativeID) {
-			return "", false
-		}
-	case AgentMuse:
+	}
+	switch agent {
+	case AgentOpenCode, AgentPi, AgentMuse:
 		if !evenerSafeID(nativeID) {
 			return "", false
 		}

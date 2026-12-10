@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
@@ -13,15 +12,13 @@ import (
 	"go.kenn.io/agentsview/internal/sync"
 )
 
-var t3DelegationsPollInterval = time.Minute
-
 // t3DelegationsJob lists each run T3 Code's delegate tool started under the
 // session that started it, as a launcher-supplied parent. A run whose parent
 // the user edited with `agentsview session parent` is left alone while the
 // edit marker lasts. active, when set, skips ticks while local collection is
 // paused for idleness.
 func t3DelegationsJob(path, dataDir string, database *db.DB, emitter sync.Emitter, idle *server.IdleTracker, active func() bool) poller.Job {
-	return poller.Job{Name: "t3-delegated-runs", Interval: t3DelegationsPollInterval, RunAtStart: true, Run: func(ctx context.Context) error {
+	return poller.Job{Name: "t3-delegated-runs", Interval: time.Minute, RunAtStart: true, Run: func(ctx context.Context) error {
 		if path == "" || (active != nil && !active()) {
 			return nil
 		}
@@ -57,11 +54,9 @@ func t3DelegationsJob(path, dataDir string, database *db.DB, emitter sync.Emitte
 			return service.PendingLauncherEditedSince(dataDir, id, time.Time{})
 		}
 		moved := false
-		var errs []error
 		for _, parent := range parents {
-			changed, err := database.SaveLaunchedRuns(ctx, parent, runs[parent], skip)
-			if err != nil {
-				errs = append(errs, err)
+			var changed bool
+			if changed, err = database.SaveLaunchedRuns(ctx, parent, runs[parent], skip); err != nil {
 				break
 			}
 			moved = moved || changed
@@ -69,6 +64,6 @@ func t3DelegationsJob(path, dataDir string, database *db.DB, emitter sync.Emitte
 		if moved && emitter != nil {
 			emitter.Emit("sessions")
 		}
-		return errors.Join(errs...)
+		return err
 	}}
 }

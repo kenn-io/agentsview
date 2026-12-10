@@ -160,7 +160,7 @@ func TestT3SessionID(t *testing.T) {
 		{"codex lowercases", "codex", upper, "codex:" + lower, true},
 		{"antigravity", "antigravity", lower, "antigravity-cli:" + lower, true},
 		{"opencode keeps case", "opencode", "ses_2a1B9xyz", "opencode:ses_2a1B9xyz", true},
-		{"opencode needs ses_ prefix", "opencode", lower, "", false},
+		{"opencode malformed", "opencode", "a/b", "", false},
 		{"cursor", "cursor", lower, "cursor:" + lower, true},
 		{"cursor malformed", "cursor", "x", "", false},
 		{"grok", "grok", lower, "grok:" + lower, true},

@@ -64,7 +64,7 @@ func ReadT3Delegations(ctx context.Context, path string) ([]T3Delegation, error)
 			continue
 		}
 		child, ok := T3SessionID(childDriver.String, childID.String)
-		if !ok || parent == child || seen[child] {
+		if !ok || seen[child] {
 			continue
 		}
 		seen[child] = true
