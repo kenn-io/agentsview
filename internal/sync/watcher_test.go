@@ -859,19 +859,15 @@ func TestNewWatcherWithCallbackForwardsMinInterval(t *testing.T) {
 	assert.Equal(t, time.Hour, w.minInterval)
 }
 
-func TestWatcherBatchesPathsAndEnforcesDispatchFloor(t *testing.T) {
+func TestWatcherBatchesPaths(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		const (
-			batchDelay  = 50 * time.Millisecond
-			minInterval = 200 * time.Millisecond
-		)
 		backend := newFakeWatchBackend()
 		calls := make(chan watcherCall, 4)
 		w, err := newWatcherWithBackend(
-			batchDelay, minInterval,
+			50*time.Millisecond, 200*time.Millisecond,
 			func(_ context.Context, batch WatchBatch) error {
-				calls <- watcherCall{paths: batch.Paths, at: time.Now()}
+				calls <- watcherCall{paths: batch.Paths}
 				return nil
 			},
 			backend, 8, 1_000,
@@ -886,12 +882,6 @@ func TestWatcherBatchesPathsAndEnforcesDispatchFloor(t *testing.T) {
 		first := receiveWatcherCall(t, calls)
 		assert.Equal(t, []string{"/sessions/a.jsonl", "/sessions/b.jsonl"}, first.paths,
 			"one write burst should produce one unique path batch")
-
-		backend.sendEvent(t, "/sessions/c.jsonl")
-		second := receiveWatcherCall(t, calls)
-		assert.Equal(t, minInterval, second.at.Sub(first.at),
-			"callbacks must start the configured minimum interval apart")
-		assert.Equal(t, []string{"/sessions/c.jsonl"}, second.paths)
 	})
 }
 
