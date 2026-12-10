@@ -113,6 +113,14 @@ func TestReadT3DelegationsEarliestParent(t *testing.T) {
 			f.providerThread("pt-a", "ta", "", "")
 		}, nil},
 		{"missing provider thread row", func(f *t3Fixture) {}, nil},
+		{"invalid json", func(f *t3Fixture) {
+			_, err := f.db.ExecContext(f.t.Context(), `INSERT INTO orchestration_v2_projection_provider_threads VALUES ('pt-a', 'ta', 'not json')`)
+			require.NoError(f.t, err)
+		}, nil},
+		{"missing run row", func(f *t3Fixture) {
+			_, err := f.db.ExecContext(f.t.Context(), `DELETE FROM orchestration_v2_projection_runs WHERE run_id = 'ra'`)
+			require.NoError(f.t, err)
+		}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path, f := newT3Fixture(t)
@@ -186,6 +194,8 @@ func TestT3SessionID(t *testing.T) {
 		{"muse", "muse", "run-1", "muse:run-1", true},
 		{"muse malformed", "muse", "a/b", "", false},
 		{"pi unreadable", "pi", "/nonexistent/s.jsonl", "", false},
+		{"acpRegistry skipped", "acpRegistry", lower, "", false},
+		{"openaiCompatible skipped", "openaiCompatible", lower, "", false},
 		{"unknown driver", "other", lower, "", false},
 		{"not a uuid", "codex", "thread-1", "", false},
 		{"suffix after uuid", "claudeAgent", lower + "x", "", false},
