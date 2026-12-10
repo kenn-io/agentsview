@@ -668,26 +668,13 @@ func TestRepositoryTouchReadOnlyUpgradeScope(t *testing.T) {
 	}
 }
 
-func TestClaudeForkUpgradeInvalidatesSkippedSourcesThatCanNowYieldASession(t *testing.T) {
+func TestClaudeForkUpgradeInvalidatesClaudeSkippedSources(t *testing.T) {
 	ctx := t.Context()
 	d := testDB(t)
-	dir := t.TempDir()
-	write := func(name, content string) string {
-		path := filepath.Join(dir, name)
-		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
-		return path
-	}
-	marked := write("marked.jsonl", `{"type":"user","uuid":"u1","forkedFrom":{"sessionId":"parent"}}`+"\n")
-	launched := write("launched.jsonl", `{"type":"derived-from","v":1}`+"\n")
-	plain := write("plain.jsonl", `{"type":"user","uuid":"u1"}`+"\n")
-	skips := map[string]int64{
-		marked + "?agent=claude":                           1,
-		launched + "?agent=claude?x=1":                     1,
-		plain + "?agent=claude":                            1,
-		marked + "?agent=codex":                            1,
-		filepath.Join(dir, "gone.jsonl") + "?agent=claude": 1,
-	}
-	require.NoError(t, d.ReplaceSkippedFiles(ctx, skips))
+	require.NoError(t, d.ReplaceSkippedFiles(ctx, map[string]int64{
+		"/a/fork.jsonl?agent=claude": 1,
+		"/a/fork.jsonl?agent=codex":  1,
+	}))
 	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
 		if err := writeUserVersion(ctx, tx, 218); err != nil {
 			return err
@@ -696,8 +683,5 @@ func TestClaudeForkUpgradeInvalidatesSkippedSourcesThatCanNowYieldASession(t *te
 	}))
 	got, err := d.LoadSkippedFiles(ctx)
 	require.NoError(t, err)
-	assert.Equal(t, map[string]int64{
-		plain + "?agent=claude": 1,
-		marked + "?agent=codex": 1,
-	}, got)
+	assert.Equal(t, map[string]int64{"/a/fork.jsonl?agent=codex": 1}, got)
 }

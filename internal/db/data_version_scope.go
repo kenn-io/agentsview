@@ -124,29 +124,6 @@ var dataVersionScopes = map[int][]parser.AgentType{
 var dataVersionSessionScopes = map[int]string{
 	209: transcriptContains("token_usage_record"),
 	212: "(id LIKE 'antigravity-cli:implicit-%' OR id LIKE '%~antigravity-cli:implicit-%') AND message_count = 0",
-	219: transcriptContainsAny(claudeForkTranscriptMarkers),
-}
-
-// claudeForkTranscriptMarkers is the raw transcript text of a Claude fork
-// marker or launcher record, which version 219 parses differently.
-var claudeForkTranscriptMarkers = []string{"forkedFrom", "derived-from"}
-
-// dataVersionSkippedSourceMarkers lists, per conditioned version, the raw
-// transcript text of sources the old parser skipped that the new one can turn
-// into a session. A skipped source has no session row for the session scope to
-// match, so its cache entry is dropped when its transcript may hold a marker.
-// A version applies its markers only while its session scope is the one built
-// from them.
-var dataVersionSkippedSourceMarkers = map[int][]string{
-	219: claudeForkTranscriptMarkers,
-}
-
-func transcriptContainsAny(texts []string) string {
-	terms := make([]string, len(texts))
-	for i, text := range texts {
-		terms[i] = transcriptContains(text)
-	}
-	return "(" + strings.Join(terms, " OR ") + ")"
 }
 
 // dataVersionUsageOnlyScopes limits projection upgrades to usage-only archives.
@@ -487,9 +464,6 @@ func advanceDataVersionForArchive(ctx context.Context, tx *sql.Tx, target int, u
 			if err := invalidateStaleSkippedFiles(ctx, tx, target); err != nil {
 				return err
 			}
-			if err := invalidateSkippedSourcesWithMarkers(ctx, tx, current, target, usageOnly); err != nil {
-				return err
-			}
 		}
 	}
 	return writeUserVersion(ctx, tx, max(current, target))
@@ -523,73 +497,6 @@ func invalidateStaleSkippedFiles(ctx context.Context, tx *sql.Tx, target int) er
 		return fmt.Errorf("invalidating stale source skip cache: %w", err)
 	}
 	return nil
-}
-
-// invalidateSkippedSourcesWithMarkers removes the skip-cache entries of
-// affected sources whose transcript may hold a marker the version's new parser
-// output depends on. Sources the old parser skipped have no stale session
-// row, so invalidateStaleSkippedFiles cannot find them.
-func invalidateSkippedSourcesWithMarkers(ctx context.Context, tx *sql.Tx, current, target int, usageOnly bool) error {
-	var stale []string
-	for version := current + 1; version <= target; version++ {
-		markers := dataVersionSkippedSourceMarkers[version]
-		if len(markers) == 0 || dataVersionSessionScopes[version] != transcriptContainsAny(markers) {
-			continue
-		}
-		var agents []parser.AgentType
-		for _, provider := range versionScopedProviders(version, usageOnly) {
-			agents = append(agents, parser.ProviderStoredAgents(provider)...)
-		}
-		if len(agents) == 0 {
-			continue
-		}
-		rows, err := tx.QueryContext(ctx, "SELECT file_path FROM skipped_files")
-		if err != nil {
-			return fmt.Errorf("listing skipped sources: %w", err)
-		}
-		for rows.Next() {
-			var key string
-			if err := rows.Scan(&key); err != nil {
-				_ = rows.Close()
-				return fmt.Errorf("scanning skipped source: %w", err)
-			}
-			path, qualified, hasAgent := strings.Cut(key, ProviderAgentSkipMarker)
-			candidates := agents
-			if hasAgent {
-				name, _, _ := strings.Cut(qualified, "?")
-				name, _, _ = strings.Cut(name, "&")
-				if !slices.Contains(agents, parser.AgentType(name)) {
-					continue
-				}
-				candidates = []parser.AgentType{parser.AgentType(name)}
-			}
-			if skippedSourceMayHoldMarker(candidates, path, markers) {
-				stale = append(stale, key)
-			}
-		}
-		if err := rows.Err(); err != nil {
-			_ = rows.Close()
-			return fmt.Errorf("listing skipped sources: %w", err)
-		}
-		_ = rows.Close()
-	}
-	for _, key := range stale {
-		if _, err := tx.ExecContext(ctx, "DELETE FROM skipped_files WHERE file_path = ?", key); err != nil {
-			return fmt.Errorf("invalidating skipped source: %w", err)
-		}
-	}
-	return nil
-}
-
-func skippedSourceMayHoldMarker(agents []parser.AgentType, path string, markers []string) bool {
-	for _, agent := range agents {
-		for _, marker := range markers {
-			if transcriptMayContain(string(agent), path, marker) {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // promoteUnaffectedSessions stamps complete unaffected session rows with the
