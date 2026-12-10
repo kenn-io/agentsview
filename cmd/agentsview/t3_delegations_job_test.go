@@ -123,7 +123,7 @@ func TestOpenWriteDBT3ReplayGate(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			home := t.TempDir()
-			t.Setenv("HOME", home)
+			setTestHome(t, home)
 			t.Setenv("T3CODE_HOME", "")
 			statePath := config.T3StateDBPath()
 			require.NoError(t, os.MkdirAll(filepath.Dir(statePath), 0o755))
