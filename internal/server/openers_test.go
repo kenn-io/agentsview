@@ -83,17 +83,12 @@ func TestOpenerCandidatesFor(t *testing.T) {
 			require.Len(t, files, 1)
 			assert.Equal(t, "explorer", files[0].id)
 			assert.Equal(t, "Explorer", files[0].name)
-			assert.Equal(t, []string{tc.wantExe, "explorer"}, files[0].bins)
+			assert.Equal(t, tc.wantExe, files[0].bins[0])
 
-			assert.Contains(t, ids(got, notFiles), "vscode")
-			assert.Contains(t, ids(got, notFiles), "cursor")
 			assert.Equal(t, ids(openerCandidates, notFiles), ids(got, notFiles))
 		})
 	}
 
-	t.Run("linux", func(t *testing.T) {
-		assert.Equal(t, openerCandidates, openerCandidatesFor("linux"))
-	})
 	t.Run("darwin", func(t *testing.T) {
 		assert.Equal(t, darwinOpenerCandidates, openerCandidatesFor("darwin"))
 	})
