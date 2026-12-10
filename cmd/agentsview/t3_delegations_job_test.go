@@ -14,7 +14,9 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/money"
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/service"
+	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
 const (
@@ -189,4 +191,57 @@ func TestT3DelegationsJobUsageRollup(t *testing.T) {
 	rollup, err := service.GetSessionUsageRollup(ctx, database, t3JobOrchestrator, false)
 	require.NoError(t, err)
 	assert.Equal(t, 3, rollup.SubagentCount)
+}
+
+func TestOfflineSyncLinksT3ChildrenIntoFreshArchive(t *testing.T) {
+	ctx := t.Context()
+	dataDir := t.TempDir()
+	home := t.TempDir()
+	t.Setenv("T3CODE_HOME", filepath.Join(home, "t3"))
+	statePath := config.T3StateDBPath()
+	require.NoError(t, os.MkdirAll(filepath.Dir(statePath), 0o755))
+	const codexID = "22222222-2222-4222-8222-222222222222"
+	dbtest.WriteT3Delegations(t, statePath, t3JobOrchestrator, map[string]dbtest.T3Delegate{
+		"codex": {Driver: "codex", NativeID: codexID},
+	})
+
+	claudeRoot := filepath.Join(dataDir, "claude")
+	require.NoError(t, os.MkdirAll(filepath.Join(claudeRoot, "project"), 0o755))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(claudeRoot, "project", t3JobOrchestrator+".jsonl"),
+		[]byte(testjsonl.NewSessionBuilder().
+			AddClaudeUser("2026-07-12T00:00:00Z", "orchestrate").
+			String()),
+		0o600,
+	))
+	codexRoot := filepath.Join(dataDir, "codex")
+	codexDir := filepath.Join(codexRoot, "2026", "07", "12")
+	require.NoError(t, os.MkdirAll(codexDir, 0o755))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(codexDir, "rollout-2026-07-12T00-00-00-"+codexID+".jsonl"),
+		[]byte(testjsonl.CodexSessionMetaJSON(codexID, "/tmp/proj", "codex_cli_rs", "2026-07-12T00:00:00Z")+"\n"+
+			testjsonl.CodexMsgJSON("user", "delegated work", "2026-07-12T00:00:01Z")+"\n"),
+		0o600,
+	))
+
+	cfg := config.Config{
+		DataDir: dataDir,
+		DBPath:  filepath.Join(dataDir, "sessions.db"),
+		AgentDirs: map[parser.AgentType][]string{
+			parser.AgentClaude: {claudeRoot},
+			parser.AgentCodex:  {codexRoot},
+		},
+	}
+	database, lock, err := openWriteDB(ctx, cfg)
+	require.NoError(t, err)
+	t.Cleanup(func() { closeWriteDB(database, lock) })
+	captureStdout(t, func() {
+		_, err = runLocalSync(ctx, cfg, database, false)
+	})
+	require.NoError(t, err)
+
+	children, err := database.GetChildSessions(ctx, t3JobOrchestrator)
+	require.NoError(t, err)
+	require.Len(t, children, 1, "a first offline sync links the delegated run it just ingested")
+	assert.Equal(t, "codex:"+codexID, children[0].ID)
 }
