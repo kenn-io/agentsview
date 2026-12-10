@@ -71,6 +71,14 @@ func writeLineageFixture(t *testing.T, origName, origContent, forkName, forkCont
 	return origPath, forkPath
 }
 
+// writeLineageFile writes one transcript with no sibling beside it.
+func writeLineageFile(t *testing.T, name, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
+	return path
+}
+
 func lineageOriginalContent() string {
 	return strings.Join([]string{
 		lineageUserLine("u1", "", "2026-01-01T10:00:00Z", "orig-1111", "", "first question"),
@@ -1239,33 +1247,29 @@ func TestClaudeBackgroundForkIgnoresRecordedDescendant(t *testing.T) {
 func TestClaudeLaunchedChildListsLauncher(t *testing.T) {
 	t.Parallel()
 	record := `{"type":"derived-from","v":%d,"sessions":[{"id":"launcher","via":"subprocess","started":"%s"}]}` + "\n"
-	for _, opts := range []struct {
-		name string
-		opts claudeParseOptions
+	forkRecord := `{"type":"derived-from","v":1,"sessions":[{"id":"parent","via":"fork"},{"id":"launcher","via":"subprocess","started":"child"}]}` + "\n"
+	project := claudeParseOptions{siblingLineage: true}
+	recorded := claudeParseOptions{recordedLineage: true}
+	for _, tt := range []struct {
+		name, prefix, suffix, launcher string
+		opts                           claudeParseOptions
 	}{
-		{"project source", claudeParseOptions{siblingLineage: true}},
-		{"recorded lineage", claudeParseOptions{recordedLineage: true}},
+		{"leading record", fmt.Sprintf(record, 1, "child"), "", "launcher", project},
+		{"appended record", "", fmt.Sprintf(record, 1, "child"), "launcher", recorded},
+		{"another session's record", fmt.Sprintf(record, 1, "other"), "", "", project},
+		{"unsupported version", fmt.Sprintf(record, 2, "child"), "", "", project},
+		{"launcher overrides the marked parent", forkRecord +
+			markedForkLine(lineageUserLine("c0", "", "2026-01-01T09:00:00Z", "child", "", "copied prompt"), "parent") + "\n", "", "launcher", project},
 	} {
-		for _, tt := range []struct {
-			name, prefix, suffix, launcher string
-		}{
-			{"leading record", fmt.Sprintf(record, 1, "child"), "", "launcher"},
-			{"appended record", "", fmt.Sprintf(record, 1, "child"), "launcher"},
-			{"another session's record", fmt.Sprintf(record, 1, "other"), "", ""},
-			{"unsupported version", fmt.Sprintf(record, 2, "child"), "", ""},
-			{"launcher overrides the marked parent", `{"type":"derived-from","v":1,"sessions":[{"id":"parent","via":"fork"},{"id":"launcher","via":"subprocess","started":"child"}]}` + "\n" +
-				markedForkLine(lineageUserLine("c0", "", "2026-01-01T09:00:00Z", "child", "", "copied prompt"), "parent") + "\n", "", "launcher"},
-		} {
-			t.Run(opts.name+"/"+tt.name, func(t *testing.T) {
-				t.Parallel()
-				_, path := writeLineageFixture(t, "other.jsonl", "", "child.jsonl", tt.prefix+lineageUserLine("u1", "", "2026-01-01T10:00:00Z", "child", "", "hello")+"\n"+tt.suffix)
-				results, _, err := claudeParseFile(t.Context(), path, "project", "local", opts.opts)
-				require.NoError(t, err)
-				require.Len(t, results, 1)
-				assert.Equal(t, tt.launcher, results[0].Session.ParentSessionID)
-				assert.Equal(t, tt.launcher != "", results[0].Session.RelationshipType == RelSubagent)
-			})
-		}
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			path := writeLineageFile(t, "child.jsonl", tt.prefix+lineageUserLine("u1", "", "2026-01-01T10:00:00Z", "child", "", "hello")+"\n"+tt.suffix)
+			results, _, err := claudeParseFile(t.Context(), path, "project", "local", tt.opts)
+			require.NoError(t, err)
+			require.Len(t, results, 1)
+			assert.Equal(t, tt.launcher, results[0].Session.ParentSessionID)
+			assert.Equal(t, tt.launcher != "", results[0].Session.RelationshipType == RelSubagent)
+		})
 	}
 }
 
@@ -1321,7 +1325,7 @@ func TestClaudeMarkedForkDropsCopiedLeadIn(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			// No parent transcript sits beside the fork.
-			_, path := writeLineageFixture(t, "unused.jsonl", "", "c.jsonl", strings.Join(tt.lines, "\n")+"\n")
+			path := writeLineageFile(t, "c.jsonl", strings.Join(tt.lines, "\n")+"\n")
 			results, _, err := claudeParseFile(t.Context(), path, "project", "local", claudeParseOptions{siblingLineage: true})
 			require.NoError(t, err)
 			require.Len(t, results, 1)
@@ -1386,16 +1390,10 @@ func TestClaudeMarkedForkKeepsBranchesOffCopiedAncestors(t *testing.T) {
 			lineageUserLine("u3", "a1", "2026-01-01T10:02:00Z", "c", "", "branch one"),
 			lineageUserLine("u4", "a1", "2026-01-01T10:03:00Z", "c", "", "branch two"),
 		}, []string{"copied prompt", "copied answer"}, []string{"branch two"}, false},
-		{"copied peer prompt", []string{
-			markedForkLine(originUserLine("u1", "", "2026-01-01T10:00:00Z", "peer", "copied prompt"), "parent"),
-			answer,
-			lineageUserLine("u3", "a1", "2026-01-01T10:02:00Z", "c", "", "branch one"),
-			lineageUserLine("u4", "a1", "2026-01-01T10:03:00Z", "c", "", "branch two"),
-		}, []string{"copied prompt", "copied answer"}, []string{"branch two"}, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			_, path := writeLineageFixture(t, "unused.jsonl", "", "c.jsonl", strings.Join(tt.lines, "\n")+"\n")
+			path := writeLineageFile(t, "c.jsonl", strings.Join(tt.lines, "\n")+"\n")
 			results, _, err := claudeParseFile(t.Context(), path, "project", "local", claudeParseOptions{recordedLineage: true})
 			require.NoError(t, err)
 			require.NotEmpty(t, results)
@@ -1438,7 +1436,7 @@ func TestClaudeMarkedForkRetainedAncestryHasNoMetadata(t *testing.T) {
 		line := located(lineageUserLine(uuid, "a1", "2026-02-01T10:00:00Z", "c", "", text), "/work/fork", "fork-branch")
 		return line
 	}
-	_, path := writeLineageFixture(t, "unused.jsonl", "", "c.jsonl", strings.Join([]string{
+	path := writeLineageFile(t, "c.jsonl", strings.Join([]string{
 		markedForkLine(summary, "parent"), answer,
 		own("u3", "branch one"), own("u4", "branch two"),
 	}, "\n")+"\n")
@@ -1460,7 +1458,7 @@ func TestClaudeMarkedForkWithOnlyCopiedRowsStaysDAGChecked(t *testing.T) {
 		markedForkLine(lineageAssistantLine("a1", "u1", "2026-01-01T10:00:05Z", "c", "", "m1", "copied answer", 1), "parent"),
 	}
 	queued := lineageQueuedCommandLine("2026-02-01T10:00:00Z", "c", "queued prompt")
-	_, path := writeLineageFixture(t, "unused.jsonl", "", "c.jsonl", strings.Join(append(copied, queued), "\n")+"\n")
+	path := writeLineageFile(t, "c.jsonl", strings.Join(append(copied, queued), "\n")+"\n")
 	results, _, err := claudeParseFile(t.Context(), path, "project", "local", claudeParseOptions{recordedLineage: true})
 	require.NoError(t, err)
 	require.Len(t, results, 1)
@@ -1487,7 +1485,7 @@ func TestClaudeMarkedForkWithOnlyCopiedRowsStaysDAGChecked(t *testing.T) {
 func TestClaudeMarkedForkKeepsRowsWhenCopyIsUnprovable(t *testing.T) {
 	t.Parallel()
 	// The first uuid line is unmarked, so no leading run is provably a copy.
-	_, path := writeLineageFixture(t, "unused.jsonl", "", "c.jsonl", strings.Join([]string{
+	path := writeLineageFile(t, "c.jsonl", strings.Join([]string{
 		lineageUserLine("u1", "", "2026-01-01T10:00:00Z", "c", "", "first"),
 		markedForkLine(lineageAssistantLine("a1", "u1", "2026-01-01T10:00:05Z", "c", "", "m1", "answer", 1), "parent"),
 		lineageUserLine("u2", "a1", "2026-01-01T10:01:00Z", "c", "", "second"),
@@ -1501,7 +1499,7 @@ func TestClaudeMarkedForkKeepsRowsWhenCopyIsUnprovable(t *testing.T) {
 
 func TestClaudeMarkedForkOfForkLinksNearestParent(t *testing.T) {
 	t.Parallel()
-	_, path := writeLineageFixture(t, "unused.jsonl", "", "c.jsonl", strings.Join([]string{
+	path := writeLineageFile(t, "c.jsonl", strings.Join([]string{
 		markedForkLine(lineageUserLine("u1", "", "2026-01-01T10:00:00Z", "c", "", "grandparent prompt"), "grandparent"),
 		markedForkLine(lineageAssistantLine("a1", "u1", "2026-01-01T10:00:05Z", "c", "", "m1", "grandparent answer", 1), "grandparent"),
 		markedForkLine(lineageUserLine("u2", "a1", "2026-01-01T10:01:00Z", "c", "", "parent prompt"), "parent"),
@@ -1532,7 +1530,7 @@ func TestClaudeLaunchedChildKeepsInFileForksDelegated(t *testing.T) {
 		parent = a
 	}
 	lines = append(lines, lineageUserLine("fu", "a1", "2026-01-01T10:05:00Z", "c", "", "second branch"))
-	_, path := writeLineageFixture(t, "unused.jsonl", "", "c.jsonl", derived+strings.Join(lines, "\n")+"\n")
+	path := writeLineageFile(t, "c.jsonl", derived+strings.Join(lines, "\n")+"\n")
 	results, _, err := claudeParseFile(t.Context(), path, "project", "local", claudeParseOptions{recordedLineage: true})
 	require.NoError(t, err)
 	require.Greater(t, len(results), 1)

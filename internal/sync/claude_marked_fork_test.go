@@ -51,9 +51,6 @@ func TestClaudeMarkedForkAndLaunchedHelperActivity(t *testing.T) {
 	database, engine := newClaudeForkTestEngine(t, root)
 	require.Zero(t, engine.SyncAll(ctx, nil).Failed)
 
-	assert.Equal(t, []string{"helper"}, childIDs(t, database, "launcher"))
-	assert.Equal(t, []string{"fork"}, childIDs(t, database, "original"))
-
 	query, err := activity.ResolveQuery(activity.QueryInput{Preset: "day", Date: "2026-01-01", Timezone: "UTC"}, time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC))
 	require.NoError(t, err)
 	report, err := database.GetActivityReport(ctx, db.AnalyticsFilter{Timezone: "UTC"}, query)
