@@ -1753,6 +1753,7 @@
   "friction_review_summary_unavailable": "此封存無法產生摘要。",
   "insights_page_scope_no_automated": "排除自動化",
   "insights_page_scope_both": "全部",
+  "insights_page_scope_both_chip": "含自動化",
   "insights_page_scope_only_automated": "僅自動化",
   "insights_page_could_not_load_examples": "無法載入示例",
   "insights_page_date_range": "{from} 至 {to}",

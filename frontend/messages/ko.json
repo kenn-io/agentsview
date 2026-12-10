@@ -1755,6 +1755,7 @@
   "friction_review_summary_unavailable": "이 아카이브에서는 요약을 생성할 수 없습니다.",
   "insights_page_scope_no_automated": "자동화 없음",
   "insights_page_scope_both": "둘 다",
+  "insights_page_scope_both_chip": "자동화 포함",
   "insights_page_scope_only_automated": "자동화만",
   "insights_page_could_not_load_examples": "예시를 불러올 수 없습니다",
   "insights_page_date_range": "{from} ~ {to}",

@@ -1822,6 +1822,7 @@
   "friction_review_summary_unavailable": "このアーカイブでは要約を生成できません。",
   "insights_page_scope_no_automated": "自動化なし",
   "insights_page_scope_both": "両方",
+  "insights_page_scope_both_chip": "自動化を含む",
   "insights_page_scope_only_automated": "自動化のみ",
   "insights_page_could_not_load_examples": "例をロードできませんでした",
   "insights_page_date_range": "{from} から {to}",

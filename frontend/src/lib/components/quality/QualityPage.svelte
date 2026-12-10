@@ -105,7 +105,11 @@
   });
   const scopeOptions = $derived([
     { name: "", label: m.insights_page_scope_no_automated() },
-    { name: "all", label: m.insights_page_scope_both() },
+    {
+      name: "all",
+      label: m.insights_page_scope_both(),
+      displayLabel: m.insights_page_scope_both_chip(),
+    },
     { name: "automated", label: m.insights_page_scope_only_automated() },
   ]);
 

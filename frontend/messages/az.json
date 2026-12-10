@@ -1840,6 +1840,7 @@
   "friction_review_summary_unavailable": "Bu arxiv üçün xülasə yaratmaq mümkün deyil.",
   "insights_page_scope_no_automated": "Avtomatlaşdırılmış sessiyalar olmadan",
   "insights_page_scope_both": "Hər ikisi",
+  "insights_page_scope_both_chip": "Avtomatlaşdırılmışlar daxil",
   "insights_page_scope_only_automated": "Yalnız avtomatlaşdırılmış sessiyalar",
   "insights_page_could_not_load_examples": "Nümunələri yükləmək mümkün olmadı",
   "insights_page_date_range": "{from}-{to}",
