@@ -6244,6 +6244,21 @@ schemas keep their existing ordering behavior.
   of the `kiro`, `cursor`, `grok`, `muse`, `opencode`, and `pi` drivers is
   unverified against recorded data. Evidence remains `no-public-source`.
 
+- **T3 Code thread lookup (checked 2026-12-10):** Verified against T3 Code
+  0.1.13 and a local `userdata/statev2.sqlite` (11,337 provider-thread rows).
+  `orchestration_v2_projection_provider_threads` holds one row per run, with
+  `thread_id` (stored verbatim, including literal `%3A` in delegated-task IDs
+  such as `thread:delegated-task:command%3Amcp%3A...`), a nullable
+  `last_run_ordinal`, and `payload_json` whose `nativeThreadRef.nativeId` is
+  the agent's own session ID. Every observed row carries a native ID; the
+  2,485 NULL-ordinal rows each sit alone in their thread. T3's client builds
+  thread links as
+  `/threads/<encodeURIComponent(environmentId)>/<encodeURIComponent(threadId)>`
+  and decodes the thread segment once, so a delegated-task link carries
+  `%253A`. `internal/t3code/threads.go` unescapes the segment once and reads
+  the row with the highest ordinal, live and read-only. Evidence remains
+  `no-public-source`.
+
 ## iFlow CLI (`iflow`)
 
 - **Dialogue projection:** Reverified 2026-10-17 against the observed-format
