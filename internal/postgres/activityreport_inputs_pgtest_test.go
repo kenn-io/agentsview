@@ -222,25 +222,32 @@ const rangeSwitchFixtureRows = 200
 
 // TestPGActivityReportInputRangeSwitchAfterPush pins that the inputs memo
 // keeps three ranges at once, so a push reads only the new session's delta for
-// each. The first run measures the three ranges' real size; the second caps
-// the memo at exactly that size, so evicting any range fails it.
+// each. The first run, at the production cap, charges each range 70 MiB, the
+// original fixture's roughly 210 MiB across three, so a production cap below
+// that evicts a range; it also measures the ranges' real sizes. The second run
+// caps the memo between the real shrunk and unshrunk sizes, so the ranges stay
+// retained only by dropping their priced rows.
 func TestPGActivityReportInputRangeSwitchAfterPush(t *testing.T) {
 	t.Parallel()
-	peak := rangeSwitchAfterPush(t, 0)
-	require.Positive(t, peak)
-	rangeSwitchAfterPush(t, peak)
+	full, unpriced := rangeSwitchAfterPush(t, 0, 70<<20)
+	require.Less(t, unpriced, full)
+	rangeSwitchAfterPush(t, unpriced+(full-unpriced)/2, 0)
 }
 
 // rangeSwitchAfterPush builds three ranges, pushes a second session, and
 // requires every range to read only that session afterwards. A zero maxBytes
-// keeps the production cap. It returns the peak bytes the retained ranges
-// reached.
-func rangeSwitchAfterPush(t *testing.T, maxBytes int64) int64 {
+// keeps the production cap; a positive charge makes the memo count each range
+// as that many bytes, keeping the real shrink. It returns the peak bytes the
+// retained ranges reached with and without their priced rows.
+func rangeSwitchAfterPush(t *testing.T, maxBytes, charge int64) (full, unpriced int64) {
 	t.Helper()
 	local, syncer, store := newUsageJournalFixture(t)
 	memo := &store.runtimeState().activityInputs
 	if maxBytes > 0 {
 		memo.MaxBytes = maxBytes
+	}
+	if charge > 0 {
+		memo.Size = func(pgActivityInputs) int64 { return charge }
 	}
 	counter := &activityInputReadCounter{storeExecutor: store.pg}
 	store.pg = counter
@@ -248,15 +255,16 @@ func rangeSwitchAfterPush(t *testing.T, maxBytes int64) int64 {
 	pgKeptPush(t, syncer, false)
 	now := time.Date(2026, 6, 14, 12, 0, 0, 0, time.UTC)
 	f := db.AnalyticsFilter{Timezone: "UTC"}
-	var peak int64
 	retained := func() {
-		var total int64
+		var f, u int64
 		for _, slot := range memo.Snapshot() {
 			for _, row := range slot.Rows {
-				total += pgActivityInputBytes(row)
+				size := pgActivityInputBytes(row)
+				f += size
+				u += size - pgActivityPricedBytes(row.priced)
 			}
 		}
-		peak = max(peak, total)
+		full, unpriced = max(full, f), max(unpriced, u)
 	}
 	var queries []activity.Query
 	for _, input := range []activity.QueryInput{
@@ -289,7 +297,7 @@ func rangeSwitchAfterPush(t *testing.T, maxBytes int64) int64 {
 		assert.Equal(t, []string{"b"}, ids)
 	}
 	require.Len(t, memo.Snapshot(), 3)
-	return peak
+	return full, unpriced
 }
 
 func TestPGActivityReportInputRetry(t *testing.T) {
