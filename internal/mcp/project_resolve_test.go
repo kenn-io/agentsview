@@ -3,6 +3,7 @@ package mcp
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -44,4 +45,20 @@ func TestResolveProjectKeyScopesListSessions(t *testing.T) {
 	}))
 	require.NoError(t, err)
 	assert.True(t, res.IsError, "combining project and project_key must fail")
+}
+
+// A listener that requires a bearer token may serve callers on other
+// machines, whose paths do not exist on this one.
+func TestResolveProjectToolOnlyOnUnauthenticatedListeners(t *testing.T) {
+	for _, tc := range []struct {
+		token string
+		want  bool
+	}{{"", true}, {"secret", false}} {
+		srv := newServer(ServeOptions{Service: service.NewDirectBackend(dbtest.OpenTestDB(t), nil), Token: tc.token})
+		names := []string{}
+		for _, tool := range listCatalog(t, srv).Tools {
+			names = append(names, tool.Name)
+		}
+		assert.Equal(t, tc.want, slices.Contains(names, ToolResolveProject), "token %q", tc.token)
+	}
 }

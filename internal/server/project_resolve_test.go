@@ -4,9 +4,16 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/service"
 )
 
 // A remote caller's path names its own filesystem, not this server's, so
@@ -36,4 +43,24 @@ func TestResolveProjectRefusesNonLocalCallers(t *testing.T) {
 			assert.Equal(t, http.StatusForbidden, w.Code, "body: %s", w.Body.String())
 		})
 	}
+}
+
+// serve --no-sync runs without a sync engine, but sessions it already holds
+// were classified with this machine's mapping rules, so resolution must apply
+// them too.
+func TestResolveProjectAppliesMappingRulesWithoutSyncEngine(t *testing.T) {
+	dir := t.TempDir()
+	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "test.db"))
+	const machine = "0123456789abcdef0123456789abcdef"
+	_, err := database.CreateWorktreeProjectMapping(t.Context(), db.WorktreeProjectMapping{
+		Machine: machine, PathPrefix: dir, Layout: db.WorktreeMappingLayoutExplicit,
+		Project: "mapped", Enabled: true,
+	})
+	require.NoError(t, err)
+	srv := New(config.Config{Host: "127.0.0.1", DataDir: dir, InstallationID: machine}, database, nil)
+
+	resolution, err := service.ResolveProject(t.Context(), srv.sessions, dir)
+	require.NoError(t, err)
+	assert.Equal(t, "mapped", resolution.Project)
+	assert.Equal(t, service.ProjectSourceMappingRule, resolution.Source)
 }
