@@ -153,18 +153,19 @@ func TestDarwinEditorsFoundAndLaunchedFromAppBundle(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("test fixture uses a POSIX executable script")
 	}
-	bundles := map[string]string{
-		"vscode":  "/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code",
-		"cursor":  "/Applications/Cursor.app/Contents/Resources/app/bin/cursor",
-		"zed":     "/Applications/Zed.app/Contents/MacOS/cli",
-		"sublime": "/Applications/Sublime Text.app/Contents/SharedSupport/bin/subl",
-	}
-	for id, bundle := range bundles {
-		t.Run(id, func(t *testing.T) {
+	for _, tc := range []struct{ name, id, bundle string }{
+		{"vscode", "vscode", "/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code"},
+		{"cursor", "cursor", "/Applications/Cursor.app/Contents/Resources/app/bin/cursor"},
+		{"cursor-bundled-code", "cursor", "/Applications/Cursor.app/Contents/Resources/app/bin/code"},
+		{"cursor-grok-build", "cursor", "/Applications/Grok Build.app/Contents/Resources/app/bin/code"},
+		{"zed", "zed", "/Applications/Zed.app/Contents/MacOS/cli"},
+		{"sublime", "sublime", "/Applications/Sublime Text.app/Contents/SharedSupport/bin/subl"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
 			t.Setenv("PATH", filepath.Join(root, "empty"))
-			c := rootedCandidate(t, id, root)
-			bin := filepath.Join(root, bundle)
+			c := rootedCandidate(t, tc.id, root)
+			bin := filepath.Join(root, tc.bundle)
 			require.NoError(t, os.MkdirAll(filepath.Dir(bin), 0o755))
 			out := filepath.Join(root, "launched")
 			require.NoError(t, os.WriteFile(bin,
@@ -173,7 +174,7 @@ func TestDarwinEditorsFoundAndLaunchedFromAppBundle(t *testing.T) {
 			got := findOpeners([]openerCandidate{c})
 
 			require.Len(t, got, 1)
-			assert.Equal(t, id, got[0].ID)
+			assert.Equal(t, tc.id, got[0].ID)
 			assert.Equal(t, bin, got[0].Bin)
 			dir := t.TempDir()
 			require.NoError(t, launchOpener(t.Context(), got[0], dir))
@@ -183,40 +184,6 @@ func TestDarwinEditorsFoundAndLaunchedFromAppBundle(t *testing.T) {
 			}, 5*time.Second, 5*time.Millisecond)
 		})
 	}
-}
-
-func TestDarwinCursorFallsBackToBundledCodeCommand(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("test fixture uses a POSIX executable script")
-	}
-	root := t.TempDir()
-	t.Setenv("PATH", filepath.Join(root, "empty"))
-	code := filepath.Join(root,
-		"/Applications/Cursor.app/Contents/Resources/app/bin/code")
-	writeFakeEditor(t, code)
-
-	got := findOpeners([]openerCandidate{rootedCandidate(t, "cursor", root)})
-
-	require.Len(t, got, 1)
-	assert.Equal(t, "Cursor", got[0].Name)
-	assert.Equal(t, code, got[0].Bin)
-}
-
-func TestDarwinCursorFindsGrokBuildBundle(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("test fixture uses a POSIX executable script")
-	}
-	root := t.TempDir()
-	t.Setenv("PATH", filepath.Join(root, "empty"))
-	code := filepath.Join(root,
-		"/Applications/Grok Build.app/Contents/Resources/app/bin/code")
-	writeFakeEditor(t, code)
-
-	got := findOpeners([]openerCandidate{rootedCandidate(t, "cursor", root)})
-
-	require.Len(t, got, 1)
-	assert.Equal(t, "Cursor", got[0].Name)
-	assert.Equal(t, code, got[0].Bin)
 }
 
 func TestDarwinEditorPrefersPathCommand(t *testing.T) {
