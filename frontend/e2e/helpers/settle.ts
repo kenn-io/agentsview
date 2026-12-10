@@ -11,6 +11,7 @@ const LOADING = [
   ".archive-state",
   ".outcome-loading",
   ".kit-refresh-control__btn.querying",
+  ".loading-indicator",
 ].join(", ");
 
 /** Waits until nothing reports loading, fonts are ready, and the DOM has
