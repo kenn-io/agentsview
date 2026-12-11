@@ -371,9 +371,11 @@ type traeSessionSnapshot struct {
 // container lists. A session without messages is a legacy draft with nothing
 // to read. Next to the encrypted store it is a stub for a transcript kept
 // there, so the container stays incomplete and keeps its archived members.
+// The store check ignores directory names, which only gate the
+// unsupported-layout warning, so a custom root keeps the same protection.
 func traeSnapshotComplete(root string, snapshot traeSessionSnapshot) bool {
 	return snapshot.complete &&
-		(!snapshot.messageless || !traeEncryptedModularData(root))
+		(!snapshot.messageless || !traeEncryptedStoreBeside(root))
 }
 
 func (s traeSessionSnapshot) record(id string) (traeSessionRecord, bool) {

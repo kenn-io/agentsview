@@ -652,7 +652,8 @@ func TestTraeLegacyDraftsKeepContainerComplete(t *testing.T) {
 // The encrypted layout leaves a stub with no messages where a chat's inline
 // transcript used to be, and keeps the transcript in its encrypted store. The
 // stub cannot prove an archived chat is gone, so the container must not let
-// sync mark that chat missing, alone or beside a readable chat.
+// sync mark that chat missing, alone or beside a readable chat, under the
+// default profile root or a custom one.
 func TestTraeEncryptedStubKeepsArchivedMemberPresent(t *testing.T) {
 	stub := map[string]any{"isCurrent": true, "sessionId": "archived", "messages": []any{}}
 	readable := map[string]any{
@@ -660,8 +661,13 @@ func TestTraeEncryptedStubKeepsArchivedMemberPresent(t *testing.T) {
 		"createdAt": 1715340600000,
 		"messages":  []any{map[string]any{"role": "user", "content": "inline"}},
 	}
+	customRoot := func(t *testing.T) string {
+		t.Helper()
+		return filepath.Join(t.TempDir(), "trae-backup", "profile")
+	}
 	tests := []struct {
 		name         string
+		root         func(t *testing.T) string
 		list         []any
 		wantIDs      []string
 		wantSkip     SkipReason
@@ -671,12 +677,27 @@ func TestTraeEncryptedStubKeepsArchivedMemberPresent(t *testing.T) {
 			// The unsupported-layout skip does not fail the pass, and sync
 			// never lets it mark stored members missing.
 			name:         "stub alone",
+			root:         traeProfileRoot,
 			list:         []any{stub},
 			wantSkip:     SkipUnsupportedSource,
 			wantComplete: true,
 		},
 		{
 			name:     "stub beside readable chat",
+			root:     traeProfileRoot,
+			list:     []any{readable, stub},
+			wantIDs:  []string{"trae:readable"},
+			wantSkip: SkipNone,
+		},
+		{
+			name:     "stub alone under custom root",
+			root:     customRoot,
+			list:     []any{stub},
+			wantSkip: SkipNoSession,
+		},
+		{
+			name:     "stub beside readable chat under custom root",
+			root:     customRoot,
 			list:     []any{readable, stub},
 			wantIDs:  []string{"trae:readable"},
 			wantSkip: SkipNone,
@@ -684,7 +705,7 @@ func TestTraeEncryptedStubKeepsArchivedMemberPresent(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			root := traeProfileRoot(t)
+			root := test.root(t)
 			path := filepath.Join(root, "workspaceStorage", "hash", traeStateDBName)
 			writeTraeDB(t, path, traeStoreValue(t, test.list), "memento/unrelated-chat-storage")
 			writeTraeModularData(t, root, "encrypted header")

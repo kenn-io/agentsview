@@ -3865,9 +3865,10 @@ schemas keep their existing ordering behavior.
   valid empty store. The encrypted layout leaves stubs of the same shape
   (`isCurrent`, `sessionId`, `messages: []`, per issue #1210) and keeps their
   transcripts in an encrypted `ModularData/ai-agent/database.db` beside the
-  profile. When that file is present, a stub keeps its store incomplete, so it
-  never lets sync mark an archived chat missing, and a store that lists only
-  stubs stays the unsupported layout. Coverage:
+  profile. When that file is present, whatever the profile directories are
+  named, a stub keeps its store incomplete, so it never lets sync mark an
+  archived chat missing, and a store that lists only stubs under a default
+  profile root stays the unsupported layout. Coverage:
   `TestTraeLegacyDraftsKeepContainerComplete`,
   `TestTraeEncryptedStubKeepsArchivedMemberPresent`, and
   `TestSyncTraeLegacyDraftsDoNotFailPasses`.
