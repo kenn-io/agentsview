@@ -964,7 +964,7 @@ func TestFrictionBackfillProjectsRowsAfterPolicyTightens(t *testing.T) {
 		"the full-content archive retains the tool error in its finding")
 
 	database.SetArchiveContent(config.ArchiveContentTranscripts)
-	require.NoError(t, database.UpdateSessionSignals(t.Context(), sessionID, db.SessionSignalUpdate{Friction: &db.SessionFrictionUpdate{RulesVersion: "friction-v1"}}))
+	require.NoError(t, database.UpdateSessionSignals(t.Context(), sessionID, db.SessionSignalUpdate{Friction: &db.SessionFrictionUpdate{RulesVersion: "older-rules"}}))
 	processed, err := engine.BackfillFriction(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, 1, processed)

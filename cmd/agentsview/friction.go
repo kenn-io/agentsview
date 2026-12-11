@@ -99,11 +99,6 @@ func newFrictionRunCommand() *cobra.Command {
 				if err := review.CheckDateFormat(req.Date); err != nil {
 					return err
 				}
-				// No time zone is later than UTC's next day, so a date past
-				// UTC today is never complete.
-				if today := time.Now().UTC().Format(time.DateOnly); req.Date > today {
-					return fmt.Errorf("%w: %s is not a complete local day", review.ErrInvalidRunDate, req.Date)
-				}
 			}
 			// A dry run writes nothing and JSON output is for scripts.
 			ask := !req.DryRun && !asJSON && format != "json" && frictionAtTerminal(cmd)

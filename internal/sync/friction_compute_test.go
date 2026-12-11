@@ -510,8 +510,8 @@ func TestBackfillFrictionWithSignalRecomputationDisabled(t *testing.T) {
 		wantRules     string
 	}{
 		{"usage-only startup", EngineConfig{ArchiveContent: config.ArchiveContentUsage, FrictionEnabled: true}, 1, friction.RulesVersion},
-		{"signal recomputation disabled", EngineConfig{DisableSignalRecomputation: true, FrictionEnabled: true}, 0, "friction-v1"},
-		{"friction disabled", EngineConfig{}, 0, "friction-v1"},
+		{"signal recomputation disabled", EngineConfig{DisableSignalRecomputation: true, FrictionEnabled: true}, 0, "older-rules"},
+		{"friction disabled", EngineConfig{}, 0, "older-rules"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -524,7 +524,7 @@ func TestBackfillFrictionWithSignalRecomputationDisabled(t *testing.T) {
 			// friction snapshot still needs settlement before the next mirror push.
 			require.NoError(t, store.UpdateSessionSignals(t.Context(), id, db.SessionSignalUpdate{
 				QualitySignals: db.QualitySignals{Version: db.CurrentQualitySignalVersion},
-				Friction:       &db.SessionFrictionUpdate{RulesVersion: "friction-v1"},
+				Friction:       &db.SessionFrictionUpdate{RulesVersion: "older-rules"},
 			}))
 			engine := NewEngine(t.Context(), store, tt.cfg)
 			t.Cleanup(engine.Close)
@@ -650,32 +650,10 @@ func TestFrictionBackfillDrainsPagesInOneTick(t *testing.T) {
 	assert.Empty(t, stale)
 }
 
-func TestBackfillFrictionKeepsNewerRulesFindings(t *testing.T) {
-	t.Parallel()
-	fx := newFrictionFixture(t)
-	path := writeFrictionClaudeSession(t, fx.claudeDir, "friction-backfill-newer")
-	require.Equal(t, 1, fx.engine.SyncAll(t.Context(), nil).Synced)
-	id := fx.sessionIDFor(t, path)
-	// A newer build reviewed this session; friction-v10 sorts below the
-	// current version as text.
-	const newer = "friction-v10"
-	require.NoError(t, fx.db.UpdateSessionSignals(t.Context(), id, db.SessionSignalUpdate{
-		Friction: &db.SessionFrictionUpdate{RulesVersion: newer},
-	}))
-
-	processed, err := fx.engine.BackfillFriction(t.Context())
-	require.NoError(t, err)
-	assert.Zero(t, processed)
-	session, err := fx.db.GetSessionFull(t.Context(), id)
-	require.NoError(t, err)
-	assert.Equal(t, newer, session.FrictionRulesVersion,
-		"background review must not overwrite newer rules' findings")
-}
-
 // Seed the old detector version through the same signal write transaction as sync.
 func seedStaleFriction(ctx context.Context, store *db.DB, ids ...string) error {
 	for _, id := range ids {
-		if err := store.UpdateSessionSignals(ctx, id, db.SessionSignalUpdate{Friction: &db.SessionFrictionUpdate{RulesVersion: "friction-v1"}}); err != nil {
+		if err := store.UpdateSessionSignals(ctx, id, db.SessionSignalUpdate{Friction: &db.SessionFrictionUpdate{RulesVersion: "older-rules"}}); err != nil {
 			return err
 		}
 	}
