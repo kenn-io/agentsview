@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { mount, tick, unmount } from "svelte";
 import { setLocale } from "../../i18n/index.js";
 import { router } from "../../stores/router.svelte.js";
+import { sync } from "../../stores/sync.svelte.js";
 import type { RecallEntry } from "../../api/types/recall.js";
 
 // @ts-ignore
@@ -235,6 +236,7 @@ describe("RecallCorpusPanel", () => {
     }
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+    sync.serverVersion = null;
     document.body.innerHTML = "";
   });
 
@@ -695,6 +697,57 @@ describe("RecallCorpusPanel", () => {
       expect.stringContaining("/recall/extraction/progress"),
       expect.anything(),
     );
+  });
+
+  it("links an unconfigured extraction card to Recall settings", async () => {
+    const navigate = vi.spyOn(router, "navigate").mockImplementation(() => true);
+    const defaultFetch = fetchMock as unknown as (input: RequestInfo | URL) => Promise<Response>;
+    fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = requestUrl(input);
+      if (url.includes("/recall/extraction/status")) {
+        return new Response(JSON.stringify({ configured: false, source_runs: [] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return defaultFetch(input);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    component = mount(RecallCorpusPanel, { target: document.body });
+    const button = await vi.waitFor(() => {
+      const found = Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find(
+        (item) => item.textContent?.trim() === "Set up recall",
+      );
+      expect(found).toBeDefined();
+      return found!;
+    });
+    button.click();
+
+    expect(navigate).toHaveBeenCalledWith("settings", { panel: "recall" });
+  });
+
+  it("hides Set up recall on a read-only server", async () => {
+    sync.serverVersion = { read_only: true } as typeof sync.serverVersion;
+    const defaultFetch = fetchMock as unknown as (input: RequestInfo | URL) => Promise<Response>;
+    fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = requestUrl(input);
+      if (url.includes("/recall/extraction/status")) {
+        return new Response(JSON.stringify({ configured: false, source_runs: [] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return defaultFetch(input);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    component = mount(RecallCorpusPanel, { target: document.body });
+    await vi.waitFor(() => {
+      expect(document.body.textContent).toContain("Recall extraction is not configured.");
+    });
+
+    expect(document.body.textContent).not.toContain("Set up recall");
   });
 
   it("activates a configured retired generation and retires an abandoned build", async () => {
