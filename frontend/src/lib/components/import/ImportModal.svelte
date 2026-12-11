@@ -597,7 +597,7 @@
                 <CopyCommand command={chromeSetup.folder} width="fill" ariaLabel={m.import_sync_copy_folder()} copiedLabel={m.common_copied()} failedLabel={m.common_copy_failed()} />
               </div>
               <p class="hint">
-                {m.import_sync_setup_load({ url: "chrome://extensions" })}
+                {chromeState === "extension-update" ? m.import_sync_setup_reload({ url: "chrome://extensions" }) : m.import_sync_setup_load({ url: "chrome://extensions" })}
               </p>
             {/if}
             {#if !activeHost && chromeSetup.error}
