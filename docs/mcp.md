@@ -574,7 +574,7 @@ reads under the same daemon policy as the desktop app and prevents a
 long-running MCP process from holding its own archive handle.
 
 Native conversation-memory packages can run `agentsview memory session-start` on
-startup, resume, and clear events. It makes sure the writable local daemon is
+startup, resume, clear, and compact events. It makes sure the writable local daemon is
 available, queues a debounced background reconciliation, and returns within two
 seconds without waiting for the archive pass. With `--hook`, it skips the
 request when no server is running and still records the launcher link. Parallel

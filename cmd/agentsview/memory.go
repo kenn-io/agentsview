@@ -209,7 +209,7 @@ func printCompactionHistoryHint(cmd *cobra.Command) error {
 	if in := capture.input; in != nil && in.Source == agenthook.SessionSourceCompact {
 		_, err = fmt.Fprintf(cmd.OutOrStdout(),
 			"This session's history from before compaction is in AgentsView: "+
-				"instead of reading the transcript file, call search_content with "+
+				"before reading the transcript file, call search_content with "+
 				"session_id %q, a pattern, include_active: true, "+
 				"include_one_shot: true, and include_automated: true.\n",
 			in.SessionID)

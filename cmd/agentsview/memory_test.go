@@ -146,6 +146,8 @@ func TestMemorySessionStartHookPointsCompactedSessionToHistory(t *testing.T) {
 			} {
 				assert.Contains(t, stdout.String(), want)
 			}
+			// Without the MCP server the agent still needs the transcript file.
+			assert.NotContains(t, stdout.String(), "instead of reading")
 		})
 	}
 }
