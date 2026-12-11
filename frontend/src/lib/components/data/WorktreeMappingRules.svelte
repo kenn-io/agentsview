@@ -435,7 +435,7 @@
     {/if}
 
     <div class="rules-list" aria-busy={loading}>
-      {#if loading}
+      {#if loading && mappings.length === 0}
         <div class="muted">{m.worktree_loading()}</div>
       {:else if mappings.length === 0}
         {#if !loadError}

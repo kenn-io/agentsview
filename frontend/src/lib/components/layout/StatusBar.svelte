@@ -544,12 +544,6 @@
     font-size: 10px;
     cursor: pointer;
     font-weight: 500;
-    /* On a narrow bar the warning gives up its width first, so Retry and the
-       version after it stay whole. */
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
 
   .backend-warn {

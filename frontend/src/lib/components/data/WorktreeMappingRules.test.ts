@@ -797,7 +797,8 @@ describe("WorktreeMappingRules", () => {
   it("keeps the old rules after a failed reload and retries the same machine", async () => {
     dataService.getApiV1DataProjectRules.mockResolvedValueOnce(response("remote-host", [rule()]));
     dataService.getApiV1DataProjectRules.mockRejectedValueOnce(new Error("reload down"));
-    dataService.getApiV1DataProjectRules.mockResolvedValue(response("remote-host", [rule()]));
+    const retry = deferred<ReturnType<typeof response>>();
+    dataService.getApiV1DataProjectRules.mockReturnValue(retry.promise);
     settingsService.deleteApiV1SettingsWorktreeMappingsById.mockResolvedValue(undefined);
     component = mountRules();
     await flush();
@@ -815,6 +816,11 @@ describe("WorktreeMappingRules", () => {
     expect(dataService.getApiV1DataProjectRules.mock.lastCall?.[0]).toEqual({
       machine: "remote-host",
     });
+    expect(screen.getByText("/srv/worktrees/example")).toBeTruthy();
+    expect(screen.queryByText("Loading mappings...")).toBeNull();
+
+    retry.resolve(response("remote-host", [rule()]));
+    await flush();
     expect(screen.queryByText("reload down")).toBeNull();
     expect(apply().disabled).toBe(false);
   });
