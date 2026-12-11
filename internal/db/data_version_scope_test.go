@@ -42,6 +42,9 @@ func TestTranscriptContains(t *testing.T) {
 	require.NoError(t, os.WriteFile(claudeFork, []byte(`{"sessionKind":"bg"}`), 0o600))
 	claudeOutput := filepath.Join(root, "claude-output.jsonl")
 	require.NoError(t, os.WriteFile(claudeOutput, []byte(`{"persistedOutputPath":"/tool-results/output"}`), 0o600))
+	// The first Claude read is 32,787 bytes; the escape spans its end.
+	escapedNeedle := filepath.Join(root, "escaped-needle.jsonl")
+	require.NoError(t, os.WriteFile(escapedNeedle, []byte(strings.Repeat("a", 32780)+`{"plan\u0043ontent":"x"}`), 0o600))
 	escaped := filepath.Join(root, "escaped.jsonl")
 	require.NoError(t, os.WriteFile(escaped, []byte(`{"parent\u0053ession":"parent"}`), 0o600))
 	codexTranscript := filepath.Join(root, ".codex", "sessions", "2026", "01", "rollout.jsonl")
@@ -63,6 +66,7 @@ func TestTranscriptContains(t *testing.T) {
 	}{
 		{"crosses read boundary", parser.AgentCodex, path, needle, true},
 		{"absent", parser.AgentCodex, path, "absent", false},
+		{"escaped needle crosses read boundary", parser.AgentClaude, escapedNeedle, "planContent", true},
 		{"fork parent", parser.AgentCodex, fork, "parent-only-marker", true},
 		{"missing", parser.AgentCodex, filepath.Join(root, "missing.jsonl"), "absent", true},
 		{"directory", parser.AgentCodex, directory, "absent", true},

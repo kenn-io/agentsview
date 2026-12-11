@@ -133,6 +133,9 @@ func (db *DB) sessionAndMessagesForStorage(
 func ProjectSessionForStoragePolicy(
 	session Session, messages []Message, policy config.ArchiveContent,
 ) (Session, []Message) {
+	if IsAcceptedPlanSession(messages) {
+		session.SetAcceptedPlanPrompt(true)
+	}
 	switch policy {
 	case config.ArchiveContentUsage:
 		// Some importers do not precompute IsAutomated. Classify from the raw

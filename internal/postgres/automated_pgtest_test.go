@@ -886,15 +886,14 @@ func TestAutomationAuditPGKeepsAcceptedPlanVisible(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	require.NoError(t, ps.EnsureSchema(ctx))
-	const marker = "invoked by roborev to perform this review"
 	const wrapper = "Implement the following plan:\n\n"
 	rows := []struct {
 		id, text, subtype string
 		automated         bool
 	}{
 		{id: "short", text: wrapper + "# Add dark mode", subtype: parser.SourceSubtypeAcceptedPlan},
-		// A plan that quotes a built-in marker is still the user's text.
-		{id: "quoted", text: wrapper + marker, subtype: parser.SourceSubtypeAcceptedPlan},
+		// Past the bounded prefix, the audit rereads the full prompt.
+		{id: "long", text: wrapper + strings.Repeat("x", db.AutomationEvidencePrefixBytes), subtype: parser.SourceSubtypeAcceptedPlan},
 		{id: "pasted", text: wrapper + "# Add dark mode", automated: true},
 	}
 	for _, row := range rows {
@@ -921,7 +920,7 @@ func TestAutomationAuditPGKeepsAcceptedPlanVisible(t *testing.T) {
 	check("bounded audit")
 
 	// A changed hash makes the audit reread every row.
-	_, err = ps.DB().ExecContext(ctx, `UPDATE sessions SET is_automated = true WHERE id = 'short'`)
+	_, err = ps.DB().ExecContext(ctx, `UPDATE sessions SET is_automated = NOT is_automated`)
 	require.NoError(t, err)
 	_, err = ps.DB().ExecContext(ctx, `INSERT INTO sync_metadata(key,value) VALUES($1,'old') ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value`, db.ClassifierHashKey)
 	require.NoError(t, err)

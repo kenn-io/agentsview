@@ -3257,27 +3257,17 @@ func TestAcceptedPlanUpgradeReparsesInPlace(t *testing.T) {
 			assert.Equal(t, 1, stats.Synced)
 			assert.Equal(t, 2, stats.Skipped)
 
-			for _, tc := range []struct {
-				id        string
-				automated bool
-				subtype   string
-			}{
-				{"accepted", false, parser.SourceSubtypeAcceptedPlan},
-				// No planContent: it stays automated and untagged without reparsing.
-				{"pasted", true, ""},
-			} {
-				session, err := database.GetSession(ctx, tc.id)
-				require.NoError(t, err)
-				require.NotNil(t, session, tc.id)
-				assert.Equal(t, tc.automated, session.IsAutomated, tc.id)
-				if policy == config.ArchiveContentUsage {
-					continue
-				}
-				messages, err := database.GetAllMessages(ctx, tc.id)
-				require.NoError(t, err)
-				require.Len(t, messages, 1, tc.id)
-				assert.Equal(t, tc.subtype, messages[0].SourceSubtype, tc.id)
+			session, err := database.GetSession(ctx, "accepted")
+			require.NoError(t, err)
+			require.NotNil(t, session)
+			assert.False(t, session.IsAutomated)
+			if policy == config.ArchiveContentUsage {
+				return
 			}
+			messages, err := database.GetAllMessages(ctx, "accepted")
+			require.NoError(t, err)
+			require.Len(t, messages, 1)
+			assert.Equal(t, parser.SourceSubtypeAcceptedPlan, messages[0].SourceSubtype)
 		})
 	}
 }

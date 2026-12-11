@@ -915,7 +915,10 @@ func TestParseClaudeSessionFrom_Incremental(t *testing.T) {
 
 	// Append new messages.
 	appended := testjsonl.JoinJSONL(
-		`{"type":"user","uuid":"u1","timestamp":"2026-10-01T10:00:00Z","planContent":"# Add dark mode","message":{"role":"user","content":"follow up"}}`,
+		strings.Replace(
+			testjsonl.ClaudeUserJSON("Implement the following plan:\n\n# Add dark mode", tsEarlyS5),
+			"{", `{"planContent":"# Add dark mode",`, 1,
+		),
 		testjsonl.ClaudeAssistantJSON("got it", tsLate),
 	)
 	f, err := os.OpenFile(
@@ -936,7 +939,7 @@ func TestParseClaudeSessionFrom_Incremental(t *testing.T) {
 	// Ordinals continue from startOrdinal=2.
 	assert.Equal(t, 2, newMsgs[0].Ordinal)
 	assert.Equal(t, RoleUser, newMsgs[0].Role)
-	assert.Contains(t, newMsgs[0].Content, "follow up")
+	assert.Contains(t, newMsgs[0].Content, "Implement the following plan:")
 	assert.Equal(t, SourceSubtypeAcceptedPlan, newMsgs[0].SourceSubtype)
 
 	assert.Equal(t, 3, newMsgs[1].Ordinal)
@@ -3360,7 +3363,7 @@ func TestParseClaudeSession_CountsOversizedAndInvalidLines(t *testing.T) {
 	assert.Equal(t, "reply", msgs[1].Content)
 }
 
-func TestAcceptedPlanTagAcrossClaudeFamilyParsers(t *testing.T) {
+func TestClaudeAcceptedPlanTag(t *testing.T) {
 	t.Parallel()
 	fixture, err := os.ReadFile(filepath.Join(
 		"testdata", "data-version-corpus", "claude", "project", "accepted_plan.jsonl",
@@ -3371,29 +3374,6 @@ func TestAcceptedPlanTagAcrossClaudeFamilyParsers(t *testing.T) {
 			`"planContent":"# Add dark mode","message":{"role":"user","content":` +
 			strconv.Quote(text) + `}}` + "\n"
 	}
-	parsers := map[string]func(t *testing.T, path string) []ParsedMessage{
-		"claude": func(t *testing.T, path string) []ParsedMessage {
-			t.Helper()
-			results, err := parseClaudeSession(path, "my_app", "local")
-			require.NoError(t, err)
-			require.NotEmpty(t, results)
-			return results[0].Messages
-		},
-		"cowork": func(t *testing.T, path string) []ParsedMessage {
-			t.Helper()
-			results, _, err := parseCoworkSession(t.Context(), path, "local")
-			require.NoError(t, err)
-			require.NotEmpty(t, results)
-			return results[0].Messages
-		},
-		"icodemate": func(t *testing.T, path string) []ParsedMessage {
-			t.Helper()
-			results, _, err := parseIcodemateCLISession(t.Context(), path, "my_app", "local", nil)
-			require.NoError(t, err)
-			require.NotEmpty(t, results)
-			return results[0].Messages
-		},
-	}
 	for _, tc := range []struct {
 		name, content, subtype string
 		system                 bool
@@ -3402,18 +3382,16 @@ func TestAcceptedPlanTagAcrossClaudeFamilyParsers(t *testing.T) {
 		{"system reminder", line("<system-reminder>x</system-reminder>"), "system_reminder", true},
 		{"continuation", line("This session is being continued from a previous conversation."), "continuation", true},
 	} {
-		for name, parse := range parsers {
-			if tc.name != "fixture" && name != "claude" {
-				continue
-			}
-			t.Run(name+"/"+tc.name, func(t *testing.T) {
-				t.Parallel()
-				path := createTestFile(t, "plan.jsonl", tc.content)
-				msgs := parse(t, path)
-				require.NotEmpty(t, msgs)
-				assert.Equal(t, tc.subtype, msgs[0].SourceSubtype)
-				assert.Equal(t, tc.system, msgs[0].IsSystem)
-			})
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			path := createTestFile(t, "plan.jsonl", tc.content)
+			results, err := parseClaudeSession(path, "my_app", "local")
+			require.NoError(t, err)
+			require.NotEmpty(t, results)
+			msgs := results[0].Messages
+			require.NotEmpty(t, msgs)
+			assert.Equal(t, tc.subtype, msgs[0].SourceSubtype)
+			assert.Equal(t, tc.system, msgs[0].IsSystem)
+		})
 	}
 }

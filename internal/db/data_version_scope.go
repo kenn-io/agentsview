@@ -149,8 +149,9 @@ func versionScopedProviders(version int, usageOnly bool) []parser.AgentType {
 	return dataVersionScopes[version]
 }
 
-// transcriptContains matches raw transcript bytes. Use plain ASCII without JSON
-// escape characters, and test any encoded forms a provider may write.
+// transcriptContains matches transcript bytes after decoding JSON's ASCII
+// Unicode escapes. Use plain ASCII without JSON escape characters, and test any
+// other encoded forms a provider may write.
 func transcriptContains(text string) string {
 	return "agentsview_transcript_may_contain(COALESCE(agent, ''), COALESCE(file_path, ''), CAST(x'" + hex.EncodeToString([]byte(text)) + "' AS TEXT))"
 }
@@ -191,10 +192,10 @@ func transcriptMayContain(agent, path, text string) bool {
 	for {
 		n, err := f.Read(buf[kept : kept+readSize])
 		data := buf[:kept+n]
-		if bytes.Contains(data, needle) {
+		decoded := decodeASCIIUnicodeEscapes(data)
+		if bytes.Contains(decoded, needle) {
 			return true
 		}
-		decoded := decodeASCIIUnicodeEscapes(data)
 		for _, marker := range transcriptDependencyMarkers[agentType] {
 			if bytes.Contains(decoded, marker) {
 				return true
@@ -217,8 +218,8 @@ func codexSupplementaryInputsAbsent(path string) bool {
 	return true
 }
 
-// decodeASCIIUnicodeEscapes exposes dependency keys hidden by JSON's ASCII
-// Unicode escapes. Other bytes remain unchanged for the marker search.
+// decodeASCIIUnicodeEscapes exposes keys hidden by JSON's ASCII Unicode
+// escapes. Other bytes remain unchanged for the needle and marker search.
 func decodeASCIIUnicodeEscapes(data []byte) []byte {
 	if !bytes.Contains(data, []byte(`\u`)) {
 		return data

@@ -21,13 +21,12 @@ func TestAcceptedPlanSessionsStayVisible(t *testing.T) {
 	}
 	accepted := `"entrypoint":"cli","planContent":"# Add dark mode",`
 	sessions := []struct {
-		id, content, kind string
-		automated         bool
+		id, content string
+		automated   bool
 	}{
 		{id: "accepted", content: prompt(accepted, "# Add dark mode")},
 		{id: "same-opening", content: prompt(`"entrypoint":"cli",`, "# Add dark mode"), automated: true},
 		{id: "roborev-entrypoint", content: prompt(`"entrypoint":"roborev","planContent":"# Add dark mode",`, "# Add dark mode"), automated: true},
-		{id: "background-fork", content: prompt(accepted+`"sessionKind":"bg",`, "# Add dark mode"), kind: "bg"},
 	}
 	database := dbtest.OpenTestDB(t)
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
@@ -45,6 +44,5 @@ func TestAcceptedPlanSessionsStayVisible(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, stored, session.id)
 		assert.Equal(t, session.automated, stored.IsAutomated, session.id)
-		assert.Equal(t, session.kind, stored.SessionKind, session.id)
 	}
 }

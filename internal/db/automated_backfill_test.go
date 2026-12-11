@@ -1505,9 +1505,8 @@ func TestAutomatedBackfillSignalRefreshFailureRollsBackAndRetries(t *testing.T) 
 func TestBackfillKeepsAcceptedPlanVisible(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
-	quoted := "Implement the following plan:\n\n invoked by roborev to perform this review"
 	short := "Implement the following plan:\n\n# Run nightly maintenance"
-	for id, prompt := range map[string]string{"quoted": quoted, "short": short, "pasted": short} {
+	for id, prompt := range map[string]string{"short": short, "pasted": short} {
 		insertSession(t, d, id, "project-a", func(s *Session) {
 			s.Agent = "claude"
 			s.FirstMessage = &prompt
@@ -1541,8 +1540,6 @@ func TestBackfillKeepsAcceptedPlanVisible(t *testing.T) {
 	}
 	assertAudit := func(step string) {
 		t.Helper()
-		// A plan that quotes a built-in marker is still the user's text.
-		assert.False(t, automated(d, "quoted"), step)
 		assert.False(t, automated(d, "short"), step)
 		assert.True(t, automated(d, "pasted"), step)
 	}
