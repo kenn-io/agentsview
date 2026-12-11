@@ -193,7 +193,7 @@ func (r *hostedRefs) mapIDs(ctx context.Context, h *HostedStore) error {
 		if len(variants) == 1 {
 			value = variants[0]
 		}
-		if l.field != nil {
+		if l.field != nil && (l.plural == nil || value != "") {
 			*l.field = value
 		}
 		if l.optional != nil {
@@ -212,7 +212,7 @@ func (r *hostedRefs) session(s *db.Session) {
 	r.parent(s.ID, &s.ParentSessionID, &s.ParentSessionIDs)
 	s.ParserParentSessionID = nil
 	if s.ForkedFromSessionID != "" {
-		// A plural slot leaves an ambiguous fork source empty instead of failing the read.
+		// A plural slot keeps an unresolved fork source as stored; looking it up lists any copies.
 		r.links = append(r.links, hostedLink{owner: s.ID, alias: s.ForkedFromSessionID, field: &s.ForkedFromSessionID, plural: new([]string)})
 	}
 }
