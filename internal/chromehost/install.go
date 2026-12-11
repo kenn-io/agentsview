@@ -44,15 +44,13 @@ func MissingLauncherProgram(launcher string) string {
 
 func missingLauncherProgram(launcher, platform string) string {
 	program := launcherProgram(launcher, platform)
-	if program != "" && programMissing(statErr(program)) {
-		return program
+	if program == "" {
+		return ""
 	}
-	return ""
-}
-
-func statErr(path string) error {
-	_, err := os.Stat(path)
-	return err
+	if _, err := os.Stat(program); !programMissing(err) {
+		return ""
+	}
+	return program
 }
 
 func programMissing(err error) bool {
@@ -62,7 +60,7 @@ func programMissing(err error) bool {
 // CheckProgram returns an error when the program is gone, or the stat error
 // when it can't be read for another reason, such as a permission failure.
 func CheckProgram(program string) error {
-	if err := statErr(program); err != nil {
+	if _, err := os.Stat(program); err != nil {
 		if programMissing(err) {
 			return errors.New("AgentsView is running from a program that no longer exists. Quit it, stop the background server (`agentsview serve stop`, or restart your computer), and open it from where it is now.")
 		}
