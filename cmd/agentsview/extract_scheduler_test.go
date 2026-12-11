@@ -530,7 +530,7 @@ func TestExtractSchedulerPreparesOnlyModelPasses(t *testing.T) {
 func seedSettledSessions(t *testing.T, database *db.DB, prefix string, n int) {
 	t.Helper()
 	for i := range n {
-		seedScanVersionSession(t, database, fmt.Sprintf("%s%03d", prefix, i), "", false)
+		seedScanVersionSession(t, database, fmt.Sprintf("%s%03d", prefix, i), "", false, time.Now().Add(-2*time.Hour))
 	}
 }
 
@@ -554,22 +554,14 @@ func TestFullSecretScanClearsSessionsAPageAtATime(t *testing.T) {
 	engine := agentsync.NewEngine(ctx, database, agentsync.EngineConfig{Ephemeral: true})
 	t.Cleanup(engine.Close)
 	for i := range page + 1 {
-		id := fmt.Sprintf("s%03d", i)
-		ended := time.Now().Add(-time.Duration(2+i) * time.Hour).UTC().Format(time.RFC3339)
-		require.NoError(t, database.UpsertSession(ctx, db.Session{
-			ID: id, Project: "proj", Machine: "m", Agent: "claude",
-			EndedAt: &ended, MessageCount: 1, UserMessageCount: 1,
-		}))
-		require.NoError(t, database.ReplaceSessionMessages(ctx, id, []db.Message{
-			{SessionID: id, Ordinal: 0, Role: "user", Content: "refactor the parser"},
-		}))
+		seedScanVersionSession(t, database, fmt.Sprintf("s%03d", i), "", false, time.Now().Add(-time.Duration(4-i)*time.Hour))
 	}
 	scan := fullSecretScan(engine, config.RecallExtractConfig{}, time.Hour, page)
 
 	more, err := scan(ctx)
 	require.NoError(t, err)
 	require.True(t, more)
-	assert.ElementsMatch(t, []string{"s000", "s001"}, scanEligibleIDs(t, database), "the first page scans the newest sessions")
+	assert.ElementsMatch(t, []string{"s001", "s002"}, scanEligibleIDs(t, database), "the first page scans the newest sessions")
 
 	more, err = scan(ctx)
 	require.NoError(t, err)
@@ -601,11 +593,11 @@ func TestFullSecretScanStopsWhenTheTranscriptChangesMidScan(t *testing.T) {
 // seedScanVersionSession adds a settled session and stamps it with a scan
 // version, with one finding when withFinding is set.
 func seedScanVersionSession(
-	t *testing.T, database *db.DB, id, version string, withFinding bool,
+	t *testing.T, database *db.DB, id, version string, withFinding bool, endedAt time.Time,
 ) {
 	t.Helper()
 	ctx := t.Context()
-	ended := time.Now().Add(-2 * time.Hour).UTC().Format(time.RFC3339)
+	ended := endedAt.UTC().Format(time.RFC3339)
 	require.NoError(t, database.UpsertSession(ctx, db.Session{
 		ID: id, Project: "proj", Machine: "m", Agent: "claude",
 		EndedAt: &ended, MessageCount: 1, UserMessageCount: 1,
@@ -637,7 +629,7 @@ func TestFullSecretScanRescansKnownOlderFullScanWithFindings(t *testing.T) {
 	t.Cleanup(engine.Close)
 	// RulesVersion() as the v6 binary stamped it.
 	const v6Full = "5ed31683d8eea0bb1c18862fad98d9bc31b431ae6d63d1459da8e5cdd7df35f2"
-	seedScanVersionSession(t, database, "old-full", v6Full, true)
+	seedScanVersionSession(t, database, "old-full", v6Full, true, time.Now().Add(-2*time.Hour))
 
 	more, err := fullSecretScan(engine, config.RecallExtractConfig{}, time.Hour, extractScanPage)(ctx)
 	require.NoError(t, err)

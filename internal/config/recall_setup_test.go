@@ -228,67 +228,57 @@ func TestSaveRecallExtractWritesKeyToPrivateFile(t *testing.T) {
 	assert.Equal(t, saved.Model, cfg.Recall.Extract.Model)
 }
 
-func TestSaveRecallExtractRemovesReplacedKeyFiles(t *testing.T) {
-	cfg := recallSetupConfig(t, "")
-	require.NoError(t, cfg.SaveRecallExtract(localSetup(new("first"))))
-	first := recallKeyFiles(t, cfg)
-	require.Len(t, first, 1)
-	assert.Equal(t, "first", serverKey(t, reloadRecall(t, cfg), "settings"))
+func TestSaveRecallExtractKeyFileCleanup(t *testing.T) {
+	for _, name := range []string{"replaced", "other recall server", "insights", "hand written"} {
+		t.Run(name, func(t *testing.T) {
+			cfg := recallSetupConfig(t, "")
+			var keyFile string
+			if name == "hand written" {
+				keyFile = filepath.Join(testutil.PrivateTempDir(t), "box.key")
+				require.NoError(t, os.WriteFile(keyFile, []byte("first"), 0o600))
+				content := fmt.Sprintf("[recall.extract]\nserver = \"box\"\n[recall.extract.servers.box]\nendpoint = \"https://box.example/v1\"\napi_key_file = %q\n", keyFile)
+				require.NoError(t, os.WriteFile(cfg.configPath(), []byte(content), 0o600))
+			} else {
+				require.NoError(t, cfg.SaveRecallExtract(localSetup(new("first"))))
+				keyFile = reloadRecall(t, cfg).Servers["settings"].APIKeyFile
+			}
 
-	// Omitting the key keeps the saved one.
-	require.NoError(t, cfg.SaveRecallExtract(RecallExtractSetup{Enabled: true, Model: "m2"}))
-	assert.Equal(t, first, recallKeyFiles(t, cfg))
-	assert.Equal(t, "first", serverKey(t, reloadRecall(t, cfg), "settings"))
+			if name == "replaced" {
+				require.NoError(t, cfg.SaveRecallExtract(RecallExtractSetup{Enabled: true, Model: "m2"}))
+				assert.Equal(t, "first", serverKey(t, reloadRecall(t, cfg), "settings"))
+				assert.Equal(t, []string{keyFile}, recallKeyFiles(t, cfg))
+			} else if name != "hand written" {
+				data, err := os.ReadFile(cfg.configPath())
+				require.NoError(t, err)
+				section := "[insights]"
+				if name == "other recall server" {
+					section = "[recall.extract.servers.other]\nendpoint = \"https://other.example/v1\""
+				}
+				extra := fmt.Sprintf("\n%s\napi_key_file = %q\n", section, keyFile)
+				require.NoError(t, os.WriteFile(cfg.configPath(), append(data, extra...), 0o600))
+			}
 
-	require.NoError(t, cfg.SaveRecallExtract(localSetup(new("second"))))
-	files := recallKeyFiles(t, cfg)
-	require.Len(t, files, 1)
-	assert.NotEqual(t, first[0], files[0])
-	assert.Equal(t, "second", serverKey(t, reloadRecall(t, cfg), "settings"))
-
-	require.NoError(t, cfg.SaveRecallExtract(localSetup(new(""))))
-	assert.Empty(t, recallKeyFiles(t, cfg))
-	assert.Empty(t, serverKey(t, reloadRecall(t, cfg), "settings"))
-}
-
-func TestSaveRecallExtractKeepsKeyFileAnotherServerReads(t *testing.T) {
-	cfg := recallSetupConfig(t, "")
-	require.NoError(t, cfg.SaveRecallExtract(localSetup(new("shared"))))
-	shared := reloadRecall(t, cfg).Servers["settings"].APIKeyFile
-	data, err := os.ReadFile(cfg.configPath())
-	require.NoError(t, err)
-	extra := fmt.Sprintf("\n[recall.extract.servers.other]\nendpoint = \"https://other.example/v1\"\napi_key_file = %q\n", shared)
-	require.NoError(t, os.WriteFile(cfg.configPath(), append(data, extra...), 0o600))
-
-	require.NoError(t, cfg.SaveRecallExtract(localSetup(new("replaced"))))
-	saved := reloadRecall(t, cfg)
-	assert.Equal(t, "replaced", serverKey(t, saved, "settings"))
-	assert.Equal(t, "shared", serverKey(t, saved, "other"))
-}
-
-func TestSaveRecallExtractKeepsKeyFileOtherSettingsRead(t *testing.T) {
-	cfg := recallSetupConfig(t, "")
-	require.NoError(t, cfg.SaveRecallExtract(localSetup(new("shared"))))
-	shared := reloadRecall(t, cfg).Servers["settings"].APIKeyFile
-	data, err := os.ReadFile(cfg.configPath())
-	require.NoError(t, err)
-	extra := fmt.Sprintf("\n[insights]\napi_key_file = %q\n", shared)
-	require.NoError(t, os.WriteFile(cfg.configPath(), append(data, extra...), 0o600))
-
-	require.NoError(t, cfg.SaveRecallExtract(localSetup(new("replaced"))))
-	key, err := os.ReadFile(shared)
-	require.NoError(t, err)
-	assert.Equal(t, "shared", string(key))
-}
-
-func TestSaveRecallExtractLeavesHandWrittenKeyFile(t *testing.T) {
-	keyFile := filepath.Join(testutil.PrivateTempDir(t), "box.key")
-	require.NoError(t, os.WriteFile(keyFile, []byte("hand"), 0o600))
-	cfg := recallSetupConfig(t, fmt.Sprintf("[recall.extract]\nserver = \"box\"\n[recall.extract.servers.box]\nendpoint = \"https://box.example/v1\"\napi_key_file = %q\n", keyFile))
-
-	require.NoError(t, cfg.SaveRecallExtract(RecallExtractSetup{Enabled: true, Model: "m", APIKey: new("typed")}))
-	assert.FileExists(t, keyFile)
-	assert.Equal(t, "typed", serverKey(t, reloadRecall(t, cfg), "box"))
+			require.NoError(t, cfg.SaveRecallExtract(localSetup(new("second"))))
+			saved := reloadRecall(t, cfg)
+			assert.Equal(t, "second", serverKey(t, saved, saved.Server))
+			if name == "replaced" {
+				assert.NoFileExists(t, keyFile)
+				files := recallKeyFiles(t, cfg)
+				require.Len(t, files, 1)
+				assert.NotEqual(t, keyFile, files[0])
+				require.NoError(t, cfg.SaveRecallExtract(localSetup(new(""))))
+				assert.Empty(t, recallKeyFiles(t, cfg))
+				assert.Empty(t, serverKey(t, reloadRecall(t, cfg), "settings"))
+			} else {
+				key, err := os.ReadFile(keyFile)
+				require.NoError(t, err)
+				assert.Equal(t, "first", string(key))
+				if name == "other recall server" {
+					assert.Equal(t, "first", serverKey(t, saved, "other"))
+				}
+			}
+		})
+	}
 }
 
 func TestSaveRecallExtractRejectsKeyFileStartupWouldReject(t *testing.T) {
