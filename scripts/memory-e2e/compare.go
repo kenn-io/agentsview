@@ -663,7 +663,8 @@ func runAttempts(
 			}
 		}
 	}
-	return runs, group.Wait()
+	err = group.Wait()
+	return runs, err
 }
 
 func runCompare(ctx context.Context, cfg compareConfig) error {
