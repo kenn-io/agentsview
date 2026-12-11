@@ -302,6 +302,9 @@ func (e *Engine) scanOneSession(
 	}
 	projectedSession, msgs := e.db.ProjectSessionForStorage(*sess, msgs)
 	findings, leak := scanSecretsFromMessages(projectedSession, msgs, secrets.Scan)
+	if e.afterSecretScanRead != nil {
+		e.afterSecretScanRead(ctx, id)
+	}
 	saved, err := e.db.ReplaceSessionSecretFindingsAtRevision(
 		ctx, id, findings, leak, ver, revision)
 	if err != nil {
