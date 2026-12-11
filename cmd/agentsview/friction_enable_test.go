@@ -124,6 +124,7 @@ func savedFrictionEnabled(t *testing.T, dataDir string) bool {
 func TestFrictionRunTurnsOnRunningServer(t *testing.T) {
 	// lossy forwards the restart request, then drops its response.
 	lossy := func(t *testing.T, url string) string {
+		t.Helper()
 		target, err := neturl.Parse(url)
 		require.NoError(t, err)
 		// Rewrite, unlike NewSingleHostReverseProxy, adds no X-Forwarded-For,
@@ -347,9 +348,11 @@ func TestFrictionRunRefusesServerVersionBeforeAsking(t *testing.T) {
 		check      func(*testing.T, error)
 	}{
 		{"newer API", server.APIVersion + 1, func(t *testing.T, err error) {
+			t.Helper()
 			require.ErrorContains(t, err, "newer than this client supports")
 		}},
 		{"older API", server.FrictionRunDateAPIVersion - 1, func(t *testing.T, err error) {
+			t.Helper()
 			var stderr bytes.Buffer
 			writeCLIDiagnostic(&stderr, contextualizeCLIError(nil, err, false))
 			assert.Equal(t, "fatal: this server is too old to turn on Friction Log for a single date\n"+
