@@ -64,7 +64,6 @@
   const canSync = $derived(open && !isRemoteConnection() && !syncState.readOnly && !chromeRefused);
   let chromeStatus = $state<ChromeStatusOutputBody | null>(null);
   let chromeSetup = $state<{ running: boolean; folder?: string; error?: string }>({ running: false });
-  let chromeSetupRun = 0;
   let signInError = $state<string | null>(null);
   const chromeRead = new LatestRead();
   const projectsRead = new LatestRead();
@@ -220,14 +219,13 @@
   }
 
   async function setUpChrome() {
-    const run = ++chromeSetupRun;
-    chromeSetup = { running: true, folder: chromeSetup.folder };
+    chromeSetup = { running: true };
     try {
       const { folder } = await ImportService.postApiV1ImportClaudeAiChrome();
-      await refreshChrome();
-      if (run === chromeSetupRun) chromeSetup = { running: false, folder };
+      chromeSetup = { running: false, folder };
+      void refreshChrome();
     } catch (e) {
-      if (run === chromeSetupRun) chromeSetup = { running: false, folder: chromeSetup.folder, error: e instanceof Error ? e.message : String(e) };
+      chromeSetup = { running: false, error: e instanceof Error ? e.message : String(e) };
     }
   }
 
@@ -274,8 +272,6 @@
     chromeStatus = null;
     chromeRefused = false;
     signInError = null;
-    chromeSetupRun++;
-    chromeSetup = { running: false };
     untrack(dismissOutcome);
   });
 
@@ -568,7 +564,7 @@
           {#snippet actions()}
             {#if chromeState === "signed-out"}
               <Chip size="xs" tone="warning">{m.import_sync_status_signed_out()}</Chip>
-            {:else if chromeState === "extension-update" && (chromeStatus?.launcher_program_missing || !chromeSetup.folder)}
+            {:else if chromeState === "extension-update"}
               <Chip size="xs" tone="warning">{m.import_sync_status_update()}</Chip>
             {:else if chromeState === "disconnected"}
               <Chip size="xs" tone="muted">{m.import_sync_status_disconnected()}</Chip>
@@ -596,10 +592,10 @@
               <p class="hint">{m.import_sync_tab_note({ site: platform.site })}</p>
             {:else if chromeState === "signed-out"}
               <p class="hint">{m.import_sync_signed_out({ site: platform.site })}</p>
-            {:else if chromeState === "extension-update" && (chromeStatus?.launcher_program_missing || !chromeSetup.folder)}
+            {:else if chromeState === "extension-update" && !chromeSetup.folder}
               <p class="hint">{chromeStatus?.launcher_program_missing ? m.import_sync_launcher_missing() : m.import_sync_update_app()}</p>
             {/if}
-            {#if !activeHost && chromeSetup.folder}
+            {#if needsSetup && chromeSetup.folder}
               <div class="chrome-folder">
                 <p class="hint">{m.import_sync_extension_folder()}</p>
                 <CopyCommand command={chromeSetup.folder} width="fill" ariaLabel={m.import_sync_copy_folder()} copiedLabel={m.common_copied()} failedLabel={m.common_copy_failed()} />

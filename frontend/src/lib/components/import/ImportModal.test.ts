@@ -54,7 +54,7 @@ const setupButton = () =>
   screen.getByRole("button", { name: m.import_sync_setup() }) as HTMLButtonElement;
 const folder = "/home/me/.agentsview/chrome/extension";
 const setupSteps =
-  "Open chrome://extensions. If AgentsView is listed and loaded from this folder, click Reload on it. Otherwise, remove any copy loaded from another folder, turn on Developer mode, choose Load unpacked, and select this folder. Once it's loaded, click Sync.";
+  "Open chrome://extensions. If AgentsView is listed, click Reload on it. Otherwise, turn on Developer mode, choose Load unpacked, and select this folder.";
 async function clickSync() {
   await waitFor(() => expect(syncButton().disabled).toBe(false));
   await fireEvent.click(syncButton());
@@ -188,7 +188,7 @@ it.each([
   }
 });
 
-it("follows live status for the missing launcher after setup and keeps the instruction through a reconnect", async () => {
+it("follows live status for the missing launcher after setup", async () => {
   chromeStatus.mockResolvedValue({ connected: false, launcher_program_missing: true });
   chromeSetup.mockImplementation(async () => {
     chromeStatus.mockResolvedValue({ connected: false });
@@ -203,11 +203,6 @@ it("follows live status for the missing launcher after setup and keeps the instr
   await fireEvent.focus(window);
   await waitFor(() => expect(screen.getByText(m.import_sync_launcher_missing())).toBeTruthy());
   expect(screen.getByText(setupSteps)).toBeTruthy();
-  chromeStatus.mockResolvedValue(ready);
-  await fireEvent.focus(window);
-  await waitFor(() => expect(screen.getByText("Connected")).toBeTruthy());
-  expect(screen.getByText(setupSteps)).toBeTruthy();
-  expect(screen.getByText(m.import_sync_extension_folder())).toBeTruthy();
 });
 
 it("keeps the instruction when Set up Chrome is clicked again", async () => {
@@ -219,58 +214,6 @@ it("keeps the instruction when Set up Chrome is clicked again", async () => {
   await waitFor(() => expect(screen.getByText(setupSteps)).toBeTruthy());
   await fireEvent.click(setupButton());
   await waitFor(() => expect(screen.getByText(setupSteps)).toBeTruthy());
-});
-
-it("keeps the last folder while a retry runs and after it fails", async () => {
-  chromeStatus.mockResolvedValue({ connected: false });
-  chromeSetup.mockResolvedValueOnce({ folder });
-  render(ImportModal, props());
-  await waitFor(() => expect(screen.getByText("Not connected")).toBeTruthy());
-  await fireEvent.click(setupButton());
-  await waitFor(() => expect(screen.getByText(setupSteps)).toBeTruthy());
-
-  let reject!: (e: Error) => void;
-  chromeSetup.mockReturnValueOnce(
-    new Promise((_, r) => {
-      reject = r;
-    }),
-  );
-  await fireEvent.click(setupButton());
-  expect(screen.getByText(setupSteps)).toBeTruthy();
-  reject(new ApiError(500, "extension assets missing"));
-  await waitFor(() =>
-    expect(screen.getByRole("alert").textContent).toContain("extension assets missing"),
-  );
-  expect(screen.getByText(setupSteps)).toBeTruthy();
-  expect(screen.getByText(m.import_sync_extension_folder())).toBeTruthy();
-});
-
-it("clears the instruction on close and drops a setup response that lands after close", async () => {
-  chromeStatus.mockResolvedValue({ connected: false });
-  chromeSetup.mockResolvedValueOnce({ folder });
-  const view = render(ImportModal, props());
-  await waitFor(() => expect(screen.getByText("Not connected")).toBeTruthy());
-  await fireEvent.click(setupButton());
-  await waitFor(() => expect(screen.getByText(setupSteps)).toBeTruthy());
-  await view.rerender({ ...props(), open: false });
-  await view.rerender({ ...props(), open: true });
-  await waitFor(() => expect(screen.getByText("Not connected")).toBeTruthy());
-  expect(screen.queryByText(setupSteps)).toBeNull();
-
-  let resolve!: (out: { folder: string }) => void;
-  chromeSetup.mockReturnValueOnce(
-    new Promise((r) => {
-      resolve = r;
-    }),
-  );
-  await fireEvent.click(setupButton());
-  await view.rerender({ ...props(), open: false });
-  resolve({ folder });
-  await tick();
-  await view.rerender({ ...props(), open: true });
-  await waitFor(() => expect(screen.getByText("Not connected")).toBeTruthy());
-  expect(screen.queryByText(setupSteps)).toBeNull();
-  expect(screen.queryByText(m.import_sync_extension_folder())).toBeNull();
 });
 
 it("hides the Chrome instruction on the desktop account card", async () => {
