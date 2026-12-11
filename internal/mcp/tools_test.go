@@ -509,14 +509,8 @@ func TestQueryRecall_ThreadsVectorModeAndReturnsDistilledEntries(t *testing.T) {
 
 func TestGetSessionOverview_Status(t *testing.T) {
 	old := fixedNow.Add(-2 * time.Hour).Format(time.RFC3339)
-	at := func(m db.Message, ts string) db.Message {
-		m.Timestamp = ts
-		return m
-	}
-	reply := at(dbtest.AsstMsg("s", 1, "done"), old)
 	started := fixedNow.Add(-5 * time.Second).Format(time.RFC3339)
 	recent := fixedNow.Add(-time.Minute).Format(time.RFC3339)
-	exitPrompt := at(dbtest.UserMsg("s", 1, "/exit"), recent)
 	state := func(termination, ended string) func(*db.Session) {
 		return func(s *db.Session) {
 			s.TerminationStatus, s.EndedAt = new(termination), new(ended)
@@ -525,58 +519,48 @@ func TestGetSessionOverview_Status(t *testing.T) {
 	tests := []struct {
 		name    string
 		session func(*db.Session)
-		last    db.Message
+		last    string
 		status  string
 	}{
-		{"clean quiet two hours", state("clean", old), reply, "unknown"},
+		{"clean quiet two hours", state("clean", old), "", "unknown"},
 		{"finished turn automated-looking prompt", func(s *db.Session) {
 			state("awaiting_user", old)(s)
 			s.IsAutomated = true
-		}, reply, "waiting_on_user"},
+		}, "", "waiting_on_user"},
 		{"finished turn non-interactive fork", func(s *db.Session) {
 			state("awaiting_user", old)(s)
 			s.SessionKind = parser.SessionKindNonInteractive
+			// A non-interactive session with no parent could be a user's own
+			// run; the parent marks this one as spawned by another session.
 			s.ParentSessionID, s.RelationshipType = new("parent"), "fork"
-		}, reply, "ended"},
+		}, "", "ended"},
 		{"finished turn subagent", func(s *db.Session) {
 			state("awaiting_user", old)(s)
 			s.RelationshipType = "subagent"
-		}, reply, "ended"},
+		}, "", "ended"},
 		// Only Claude records /exit as a command; elsewhere it's plain prompt text.
 		{"plain exit prompt outside Claude", func(s *db.Session) {
 			state(string(parser.TerminationToolCallPending), recent)(s)
 			s.Agent = string(parser.AgentCodex)
-		}, exitPrompt, "possibly_working"},
+		}, "/exit", "possibly_working"},
 		// A just-started session with no end time is judged by its start.
 		{"no end, recent start", func(s *db.Session) {
 			s.StartedAt = new(started)
-		}, at(dbtest.AsstMsg("s", 1, "done"), started), "possibly_working"},
+		}, "", "possibly_working"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			ts, d := newTestToolset(t)
 			dbtest.SeedSession(t, d, "s", "proj", tc.session)
-			opener := at(dbtest.UserMsg("s", 0, "start"), tc.last.Timestamp)
-			dbtest.SeedMessages(t, d, opener, tc.last)
+			if tc.last != "" {
+				dbtest.SeedMessages(t, d, dbtest.UserMsg("s", 0, tc.last))
+			}
 			_, out, err := ts.sessionOverview(t.Context(), nil, sessionOverviewIn{SessionID: "s"})
 			require.NoError(t, err)
 			assert.Equal(t, tc.status, out.Status)
 			assert.NotEmpty(t, out.StatusGuess)
 		})
 	}
-}
-
-func TestGetSessionOverview_LastMessageAt(t *testing.T) {
-	ts, d := newTestToolset(t)
-	dbtest.SeedSession(t, d, "s", "proj")
-	first := dbtest.UserMsg("s", 0, "start")
-	first.Timestamp = fixedNow.Add(-3 * time.Hour).Format(time.RFC3339)
-	last := dbtest.AsstMsg("s", 1, "done")
-	last.Timestamp = fixedNow.Add(-2 * time.Hour).Format(time.RFC3339)
-	dbtest.SeedMessages(t, d, first, last)
-	_, out, err := ts.sessionOverview(t.Context(), nil, sessionOverviewIn{SessionID: "s"})
-	require.NoError(t, err)
-	assert.Equal(t, last.Timestamp, out.LastMessageAt)
 }
 
 func TestGetSessionOverview(t *testing.T) {
@@ -590,11 +574,13 @@ func TestGetSessionOverview(t *testing.T) {
 		s.FirstMessage = &first
 		s.ForkedFromSessionID = "original"
 	})
+	closed := dbtest.AsstMsg("s1", 3, "closed")
+	closed.Timestamp = fixedNow.Add(-2 * time.Hour).Format(time.RFC3339)
 	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{
 		dbtest.UserMsg("s1", 0, "open the door"),
 		dbtest.AsstMsg("s1", 1, "opening"),
 		dbtest.UserMsg("s1", 2, "now close it"),
-		dbtest.AsstMsg("s1", 3, "closed"),
+		closed,
 	}))
 
 	_, out, err := ts.sessionOverview(t.Context(), nil, sessionOverviewIn{
@@ -612,6 +598,7 @@ func TestGetSessionOverview(t *testing.T) {
 	}
 	// The very last message is surfaced.
 	assert.Equal(t, "closed", out.LastMessages[len(out.LastMessages)-1].Content)
+	assert.Equal(t, closed.Timestamp, out.LastMessageAt)
 }
 
 func TestGetSessionOverview_NotFound(t *testing.T) {
