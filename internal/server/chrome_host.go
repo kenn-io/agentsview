@@ -45,19 +45,20 @@ func (s *Server) ServeChromeHost(ctx context.Context, socketPath string) error {
 		return nil
 	}
 	s.chrome.mu.Lock()
-	serving := s.chrome.stop != nil
-	s.chrome.mu.Unlock()
-	if serving {
+	if s.chrome.stop != nil {
+		s.chrome.mu.Unlock()
 		return nil
 	}
 	dir := filepath.Dir(socketPath)
 	_, err := os.Lstat(dir)
 	createdDir := errors.Is(err, fs.ErrNotExist)
 	if err := safefileio.EnsurePrivateDir(dir); err != nil {
+		s.chrome.mu.Unlock()
 		return err
 	}
 	listener, err := daemon.Listen(ctx, daemon.Endpoint{Network: daemon.NetworkUnix, Address: socketPath})
 	if err != nil {
+		s.chrome.mu.Unlock()
 		return err
 	}
 	stop := sync.OnceFunc(func() {
@@ -73,7 +74,6 @@ func (s *Server) ServeChromeHost(ctx context.Context, socketPath string) error {
 		}
 		removeChromeHostFiles(socketPath, createdDir)
 	})
-	s.chrome.mu.Lock()
 	s.chrome.stop = stop
 	s.chrome.mu.Unlock()
 	context.AfterFunc(ctx, stop)
