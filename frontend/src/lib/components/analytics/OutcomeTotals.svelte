@@ -71,15 +71,13 @@
   <div class="outcome-header">
     <h3 class="chart-title">{m.analytics_outcome_title()}</h3>
     {#if canLoad && githubConfigured && !includePullRequests}
-      <Button
+      <button
         class="outcome-load-prs"
-        size="sm"
-        tone="info"
-        surface="soft"
         title={m.analytics_outcome_include_prs_hint()}
-        label={m.analytics_outcome_include_prs()}
         onclick={onIncludePullRequests}
-      />
+      >
+        {m.analytics_outcome_include_prs()}
+      </button>
     {/if}
   </div>
 
@@ -224,8 +222,7 @@
 
   /* Touch type grows kit-ui's sm text to 15px, louder than the 11px
      sentence; keep the desktop sm size. */
-  .outcome-setup :global(.outcome-add-token),
-  .outcome-header :global(.outcome-load-prs) {
+  .outcome-setup :global(.outcome-add-token) {
     font-size: 12px;
   }
 
