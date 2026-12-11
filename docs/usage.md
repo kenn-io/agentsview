@@ -83,8 +83,8 @@ To include opened and merged pull request totals:
 - With no GitHub token yet, choose **Add GitHub token** in the **Outcomes**
   panel and save a token. The panel starts loading pull request totals right
   away.
-- With a token already added, in the panel or in **Settings**, choose
-  **Include pull requests**.
+- With a token already added, in the panel or in **Settings**, choose **Include
+  pull requests**.
 
 AgentsView then requests GitHub data for each repository, which can take
 minutes. A **Not counted** list names any repository operations that failed, so
