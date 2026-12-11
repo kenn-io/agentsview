@@ -94,6 +94,45 @@ func TestChromeSetup(t *testing.T) {
 	assert.Equal(t, "worker", string(worker))
 }
 
+func TestChromeSetupAppImage(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("AppImage substitution is Linux-only")
+	}
+	assets := fstest.MapFS{
+		"chrome-extension/manifest.json": {Data: []byte(`{"key":"dGVzdA=="}`)},
+		"chrome-extension/worker.js":     {Data: []byte("worker")},
+	}
+	t.Run("uses APPIMAGE when executable is under APPDIR", func(t *testing.T) {
+		appdir := t.TempDir()
+		executable := filepath.Join(appdir, "usr", "bin", "agentsview")
+		require.NoError(t, os.MkdirAll(filepath.Dir(executable), 0o700))
+		require.NoError(t, os.WriteFile(executable, []byte("#!/bin/sh\n"), 0o700))
+		appimage := filepath.Join(t.TempDir(), "agentsview.AppImage")
+		t.Setenv("APPIMAGE", appimage)
+		t.Setenv("APPDIR", appdir)
+		dir := t.TempDir()
+		_, err := setupChrome(dir, t.TempDir(), executable, assets, func(string) error { return nil })
+		require.NoError(t, err)
+		content, err := os.ReadFile(chromehost.LauncherPath(dir))
+		require.NoError(t, err)
+		assert.True(t, strings.Contains(string(content), appimage), "launcher should reference APPIMAGE path")
+		assert.False(t, strings.Contains(string(content), executable), "launcher should not reference temp executable")
+	})
+	t.Run("keeps own path when executable is outside APPDIR", func(t *testing.T) {
+		appdir := t.TempDir()
+		executable := filepath.Join(t.TempDir(), "agentsview")
+		require.NoError(t, os.WriteFile(executable, []byte("#!/bin/sh\n"), 0o700))
+		t.Setenv("APPIMAGE", filepath.Join(t.TempDir(), "agentsview.AppImage"))
+		t.Setenv("APPDIR", appdir)
+		dir := t.TempDir()
+		_, err := setupChrome(dir, t.TempDir(), executable, assets, func(string) error { return nil })
+		require.NoError(t, err)
+		content, err := os.ReadFile(chromehost.LauncherPath(dir))
+		require.NoError(t, err)
+		assert.True(t, strings.Contains(string(content), executable), "launcher should reference executable path")
+	})
+}
+
 func TestChromeHostRelay(t *testing.T) {
 	dir := t.TempDir()
 	require.NoError(t, safefileio.EnsurePrivateDir(dir))
