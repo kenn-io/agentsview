@@ -609,6 +609,7 @@ describe("EmbeddingsSettings", () => {
       expect(embeddingsService.postApiV1EmbeddingsBuild).toHaveBeenCalledWith({});
       expect(document.body.textContent).not.toContain("model crashed");
       expect(document.body.textContent).not.toContain("Retry build");
+      expect(document.body.textContent).toContain("Indexing 10 of");
     } finally {
       unmount(component);
     }
@@ -630,6 +631,7 @@ describe("EmbeddingsSettings", () => {
       expect(getFlashMessage()).toBeFalsy();
       expect(document.body.textContent).not.toContain("model crashed");
       expect(document.body.textContent).not.toContain("Retry build");
+      expect(document.body.textContent).toContain("Indexing 10 of");
     } finally {
       dismissFlash();
       unmount(component);
