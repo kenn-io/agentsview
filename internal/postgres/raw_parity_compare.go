@@ -857,11 +857,6 @@ func compareParityRelationships(
 			}
 		}
 	}
-	legacyUsageRoot := ""
-	if legacy.PlanUsage != nil && legacy.PlanUsage.CountedUnder != "" {
-		legacyUsageRoot = legacyToken(legacy.PlanUsage.CountedUnder)
-	}
-
 	// Capture hosted materialized aliases before applying raw_session_links.
 	// HostedStore starts from the stored alias on sessions / tool_calls /
 	// tool_result_events / session_plan_usage, so both the materialized alias
@@ -894,15 +889,6 @@ func compareParityRelationships(
 			}
 		}
 	}
-	hostedUsageRootAlias := ""
-	hostedUsageRoot := ""
-	if hosted.PlanUsage != nil {
-		hostedUsageRootAlias = hosted.PlanUsage.CountedUnder
-		if hostedUsageRootAlias != "" {
-			hostedUsageRoot = unresolvedToken
-		}
-	}
-
 	// Index resolved source-owned links by (coordinate, target_alias) so each
 	// non-empty materialized alias resolves through its own link without letting
 	// stale links from shorter prefix-folded branches create false mismatches.
@@ -914,7 +900,7 @@ func compareParityRelationships(
 	for _, link := range hosted.RawLinks {
 		key := relCoord{kind: link.Kind}
 		switch link.Kind {
-		case "parent", "usage_root":
+		case "parent", "usage_root", "forked_from":
 		case "call":
 			key.ordinal, key.call = link.Ordinal, link.CallIndex
 		case "event":
@@ -958,11 +944,6 @@ func compareParityRelationships(
 			hostedParents = targets
 		}
 	}
-	if hostedUsageRootAlias != "" {
-		if targets, ok := resolvedByKey[linkKey{coord: relCoord{kind: "usage_root"}, alias: hostedUsageRootAlias}]; ok {
-			hostedUsageRoot = singleTarget(targets)
-		}
-	}
 	for ck, alias := range hostedCallAlias {
 		if alias == "" {
 			continue
@@ -989,10 +970,26 @@ func compareParityRelationships(
 	if !equalStringMap(legacyEvents, hostedEvents) {
 		addDiff("relationships.event_subagent")
 	}
-	if legacyUsageRoot != hostedUsageRoot {
-		addDiff("relationships.usage_root")
+	for _, r := range []struct{ kind, legacy, hosted string }{
+		{"usage_root", usageRootID(legacy), usageRootID(hosted)},
+		{"forked_from", legacy.Session.ForkedFromSessionID, hosted.Session.ForkedFromSessionID},
+	} {
+		got := ""
+		if r.hosted != "" {
+			got = singleTarget(resolvedByKey[linkKey{coord: relCoord{kind: r.kind}, alias: r.hosted}])
+		}
+		if legacyToken(r.legacy) != got {
+			addDiff("relationships." + r.kind)
+		}
 	}
 	return nil
+}
+
+func usageRootID(s rawParitySnapshot) string {
+	if s.PlanUsage == nil {
+		return ""
+	}
+	return s.PlanUsage.CountedUnder
 }
 
 func equalStringMap[K comparable](a, b map[K]string) bool {

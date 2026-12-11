@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -122,7 +123,7 @@ func TestRawParityColumnCoverage(t *testing.T) {
 				cwd = '/work/colcov',
 				git_branch = 'main',
 				source_session_id = 'colcov-src-1',
-				forked_from_session_id = 'colcov-fork-1',
+				forked_from_session_id = $2,
 				source_version = '2.0.0',
 				group_key = 'grp-colcov',
 				transcript_fidelity = 'full',
@@ -134,7 +135,7 @@ func TestRawParityColumnCoverage(t *testing.T) {
 				pr_links = '[{"url":"https://github.com/org/repo/pull/1","repo":"org/repo","number":1,"host":"github.com"}]',
 				friction_count = 1,
 				friction_rules_version = 'fric-v1'
-			WHERE id = $1`, sid)
+			WHERE id = $1`, sid, rawtest.ClaudeID)
 		require.NoError(t, execErr)
 
 		_, execErr = targetDB.ExecContext(t.Context(), `DELETE FROM messages WHERE session_id = $1`, sid)
@@ -264,6 +265,13 @@ func TestRawParityColumnCoverage(t *testing.T) {
 	}
 	seedSide(legacyAdmin, rawtest.ClaudeID)
 	seedSide(hosted.runtime, hostedID)
+	// The seeded fork source needs a source-owned link to resolve on hosted.
+	_, err = hosted.runtime.ExecContext(t.Context(),
+		`INSERT INTO raw_session_links (branch_id, kind, ordinal, call_index, event_index, target_alias)
+		SELECT branch_id, 'forked_from', -1, -1, -1, $2 FROM raw_session_branches WHERE session_id = $1 AND active`,
+		hostedID, rawtest.ClaudeID,
+	)
+	require.NoError(t, err)
 
 	baseline, err := CompareRawParity(t.Context(), legacyAdmin, hosted.runtime, RawParityOptions{ProcessingVersion: version})
 	require.NoError(t, err)
@@ -1196,6 +1204,38 @@ func TestCompareRawParityTwoSchemaEndToEnd(t *testing.T) {
 	require.Len(t, report.Discrepancies, 1)
 	assert.Contains(t, report.Discrepancies[0].Differing, "relationships.parent")
 	_, err = hosted.runtime.ExecContext(t.Context(), `UPDATE sessions SET parent_session_id = $2 WHERE id = $1`, hostedChildID, origParent)
+	require.NoError(t, err)
+
+	// 7b. A fork source resolves through its own source-owned link, and losing
+	// that link is detected while the stored column still matches.
+	const copyParentToFork = `UPDATE sessions SET forked_from_session_id = parent_session_id WHERE id = $1`
+	_, err = legacyAdmin.ExecContext(t.Context(), copyParentToFork, rawtest.ClaudeChildID)
+	require.NoError(t, err)
+	_, err = hosted.runtime.ExecContext(t.Context(), copyParentToFork, hostedChildID)
+	require.NoError(t, err)
+	_, err = hosted.runtime.ExecContext(t.Context(),
+		`INSERT INTO raw_session_links (branch_id, kind, ordinal, call_index, event_index, target_alias)
+		SELECT branch_id, 'forked_from', ordinal, call_index, event_index, target_alias FROM raw_session_links
+		WHERE kind = 'parent' AND branch_id IN (SELECT branch_id FROM raw_session_branches WHERE session_id = $1)`,
+		hostedChildID,
+	)
+	require.NoError(t, err)
+	report, err = CompareRawParity(t.Context(), legacyRO, hostedRO, RawParityOptions{ProcessingVersion: version})
+	require.NoError(t, err)
+	assert.NotContains(t, fmt.Sprint(report.Discrepancies), "forked_from")
+	_, err = hosted.runtime.ExecContext(t.Context(),
+		`DELETE FROM raw_session_links WHERE kind = 'forked_from' AND branch_id IN (SELECT branch_id FROM raw_session_branches WHERE session_id = $1)`,
+		hostedChildID,
+	)
+	require.NoError(t, err)
+	report, err = CompareRawParity(t.Context(), legacyRO, hostedRO, RawParityOptions{ProcessingVersion: version})
+	require.NoError(t, err)
+	require.Len(t, report.Discrepancies, 1)
+	assert.Equal(t, []string{"relationships.forked_from"}, report.Discrepancies[0].Differing)
+	const clearFork = `UPDATE sessions SET forked_from_session_id = '' WHERE id = $1`
+	_, err = legacyAdmin.ExecContext(t.Context(), clearFork, rawtest.ClaudeChildID)
+	require.NoError(t, err)
+	_, err = hosted.runtime.ExecContext(t.Context(), clearFork, hostedChildID)
 	require.NoError(t, err)
 
 	// 8. Break a source-owned parent link on hosted -> detected under relationships.parent.
