@@ -264,7 +264,7 @@
   </div>
 
   <!-- A failed later page keeps the sessions already loaded below its card. -->
-  {#if loadError && nextPageFailed}
+  {#if loadError && nextPageFailed && !loading}
     {@render loadFailure()}
   {/if}
 

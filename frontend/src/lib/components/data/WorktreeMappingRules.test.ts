@@ -825,6 +825,21 @@ describe("WorktreeMappingRules", () => {
     expect(apply().disabled).toBe(false);
   });
 
+  it("disables Edit and Delete while the rules reload", async () => {
+    dataService.getApiV1DataProjectRules.mockResolvedValueOnce(response("remote-host", [rule()]));
+    dataService.getApiV1DataProjectRules.mockReturnValue(new Promise(() => {}));
+    settingsService.deleteApiV1SettingsWorktreeMappingsById.mockResolvedValue(undefined);
+    component = mountRules();
+    await flush();
+    await fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Delete mapping" }));
+    await flush();
+
+    for (const name of ["Edit", "Delete"]) {
+      expect(screen.getByRole<HTMLButtonElement>("button", { name }).disabled).toBe(true);
+    }
+  });
+
   it("keeps a save error when the load Retry succeeds", async () => {
     dataService.getApiV1DataProjectRules.mockResolvedValueOnce(response("remote-host", [rule()]));
     dataService.getApiV1DataProjectRules.mockRejectedValueOnce(new Error("reload down"));

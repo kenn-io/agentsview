@@ -509,12 +509,14 @@
                         <Button
                           size="sm"
                           label={m.worktree_edit()}
+                          disabled={loading}
                           onclick={() => editMapping(mapping)}
                         />
                         <Button
                           size="sm"
                           tone="danger"
                           label={m.worktree_delete()}
+                          disabled={loading}
                           onclick={() => requestDelete(mapping)}
                         />
                       </div>

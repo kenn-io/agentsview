@@ -420,6 +420,35 @@ describe("ProjectWorkspace", () => {
     expect(screen.getByText("3 of 3")).toBeTruthy();
   });
 
+  it("hides the next-page Retry while a filter reload runs", async () => {
+    const reload = deferred<unknown>();
+    api.listSessions.mockImplementation((_path, params) => {
+      if (params.cursor) return Promise.reject(new Error("down"));
+      if (params.include_automated) return reload.promise;
+      return Promise.resolve({
+        sessions: [{ id: "session-1" }, { id: "session-2" }],
+        total: 9,
+        next_cursor: "old-cursor",
+      });
+    });
+    render();
+    await flush();
+    const press = async (name: string) => {
+      await fireEvent.click(screen.getByRole("button", { name }));
+      await flush();
+    };
+    await press(m.data_reclassify_session_preview_next());
+    await press(m.data_reclassify_session_preview_next());
+    expect(screen.getByRole("button", { name: m.shared_retry() })).toBeTruthy();
+
+    await press(m.sidebar_filters_include_automated());
+    expect(screen.queryByRole("button", { name: m.shared_retry() })).toBeNull();
+
+    reload.resolve({ sessions: [{ id: "automated-session" }], total: 1 });
+    await flush();
+    expect(screen.getByText("1 of 1")).toBeTruthy();
+  });
+
   it("reloads the session list on Retry", async () => {
     api.listSessions.mockRejectedValueOnce(new Error("down"));
     render();
