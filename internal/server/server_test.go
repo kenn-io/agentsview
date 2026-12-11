@@ -6477,6 +6477,15 @@ func TestFrictionEnableCapability(t *testing.T) {
 			}
 		})
 	}
+	t.Run("remote caller without auth is not offered", func(t *testing.T) {
+		te := setupWithServerOpts(t, []server.Option{restart})
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/version", nil)
+		req.RemoteAddr = "203.0.113.9:4000"
+		w := httptest.NewRecorder()
+		te.handler.ServeHTTP(w, req)
+		assertStatus(t, w, http.StatusOK)
+		assert.False(t, decode[server.VersionInfo](t, w).FrictionCanEnable)
+	})
 	t.Run("run date is checked before saving", func(t *testing.T) {
 		today := time.Now().UTC().Format(time.DateOnly)
 		past := time.Now().UTC().AddDate(0, 0, -3).Format(time.DateOnly)

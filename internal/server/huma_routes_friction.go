@@ -213,6 +213,16 @@ type frictionRunResponse struct {
 	Reports []frictionRunReport `json:"reports"`
 }
 
+// frictionRunConflictError is a 409 that still lists the days the run built.
+type frictionRunConflictError struct {
+	Message string              `json:"error"`
+	Reports []frictionRunReport `json:"reports"`
+}
+
+func (e *frictionRunConflictError) Error() string { return e.Message }
+
+func (e *frictionRunConflictError) GetStatus() int { return http.StatusConflict }
+
 type frictionRunReport struct {
 	Date    string          `json:"date"`
 	Written bool            `json:"written"`
@@ -612,7 +622,8 @@ func (s *Server) humaRunFrictionReview(
 		return nil, apiError(http.StatusBadRequest, err.Error())
 	}
 	if err != nil && errors.Is(err, review.ErrStaleSubjects) {
-		return nil, apiError(http.StatusConflict, err.Error())
+		// Days built before the stale one stay saved, so report them too.
+		return nil, &frictionRunConflictError{Message: err.Error(), Reports: out}
 	}
 	if handled := handleHumaContextError(err); handled != nil {
 		return nil, handled

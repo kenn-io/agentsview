@@ -23,6 +23,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/friction/review"
+	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/sync"
 )
@@ -106,10 +107,9 @@ func newFrictionRunCommand() *cobra.Command {
 			}
 			// A dry run writes nothing and JSON output is for scripts.
 			ask := !req.DryRun && !asJSON && format != "json" && frictionAtTerminal(cmd)
-			reports, err := runFrictionReview(cmd, req, ask)
-			if err != nil {
-				return err
-			}
+			// A run that fails partway still saved the days it built, so
+			// print those before the error.
+			reports, runErr := runFrictionReview(cmd, req, ask)
 			w := cmd.OutOrStdout()
 			if asJSON || format == "json" {
 				for _, r := range reports {
@@ -122,9 +122,9 @@ func newFrictionRunCommand() *cobra.Command {
 						}
 					}
 				}
-				return nil
+				return runErr
 			}
-			if len(reports) == 0 {
+			if len(reports) == 0 && runErr == nil {
 				_, err := fmt.Fprintln(w, "No complete dates need a digest.")
 				return err
 			}
@@ -137,7 +137,7 @@ func newFrictionRunCommand() *cobra.Command {
 					return err
 				}
 			}
-			return nil
+			return runErr
 		},
 	}
 	cmd.Flags().StringVar(&req.Date, "date", "", "Digest date (YYYY-MM-DD)")
@@ -223,9 +223,9 @@ func runFrictionReview(cmd *cobra.Command, req review.RunRequest, ask bool) ([]f
 	}
 	if runner == nil {
 		if !supported {
-			return nil, errors.New("Friction Log is off; this archive doesn't support it")
+			return nil, errors.New("Friction Log is off; this archive doesn't support it") //nolint:staticcheck // ST1005: Friction Log is the feature's name.
 		}
-		return nil, errors.New("Friction Log is off; set [friction] enabled = true in config.toml")
+		return nil, errors.New("Friction Log is off; set [friction] enabled = true in config.toml") //nolint:staticcheck // ST1005: Friction Log is the feature's name.
 	}
 	if !req.DryRun {
 		engine := sync.NewEngine(cmd.Context(), database, localSyncEngineConfig(cfg))
@@ -273,6 +273,9 @@ func offerFrictionOnDaemon(cmd *cobra.Command, baseURL, token, runDate string) e
 	}
 	if ver.JSON200 == nil || ver.JSON200.FrictionCanEnable == nil || !*ver.JSON200.FrictionCanEnable {
 		return nil
+	}
+	if ver.JSON200.APIVersion > server.APIVersion {
+		return fmt.Errorf("server API version %d is newer than this client supports; upgrade the client", ver.JSON200.APIVersion)
 	}
 	if !confirmFrictionEnable(cmd) {
 		return nil
@@ -351,19 +354,14 @@ func runFrictionReviewHTTP(
 	if resp == nil {
 		return nil, fmt.Errorf("friction run: %w", err)
 	}
-	if resp.StatusCode != http.StatusOK {
-		var apiErr struct {
-			Error string `json:"error"`
-		}
-		msg := strings.TrimSpace(string(resp.Body))
-		if json.Unmarshal(resp.Body, &apiErr) == nil && apiErr.Error != "" {
-			msg = apiErr.Error
-		}
-		return nil, fmt.Errorf("friction run: HTTP %d: %s", resp.StatusCode, msg)
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusConflict {
+		return nil, fmt.Errorf("friction run: HTTP %d: %s", resp.StatusCode, frictionRunErrorText(resp.Body))
 	}
-	if err != nil {
+	// The generated client reports every 409 as an error; its body is read below.
+	if err != nil && resp.StatusCode == http.StatusOK {
 		return nil, fmt.Errorf("friction run: %w", err)
 	}
+	// A 409 also lists the days built before the stale one.
 	var body struct {
 		Reports []struct {
 			Date    string         `json:"date"`
@@ -389,12 +387,25 @@ func runFrictionReviewHTTP(
 		}
 		out = append(out, frictionRunReport{Date: r.Date, Written: r.Written, Summary: summary, Pending: pending})
 	}
+	if resp.StatusCode == http.StatusConflict {
+		return out, fmt.Errorf("friction run: HTTP %d: %s", resp.StatusCode, frictionRunErrorText(resp.Body))
+	}
 	return out, nil
 }
 
 // frictionPendingNote is the shared wording for a dry run that left sessions out.
 func frictionPendingNote(pending int) string {
 	return fmt.Sprintf("incomplete preview, leaves out %d session(s) waiting for review", pending)
+}
+
+func frictionRunErrorText(body []byte) string {
+	var apiErr struct {
+		Error string `json:"error"`
+	}
+	if json.Unmarshal(body, &apiErr) == nil && apiErr.Error != "" {
+		return apiErr.Error
+	}
+	return strings.TrimSpace(string(body))
 }
 
 // frictionRunLine summarizes one report for a terminal.

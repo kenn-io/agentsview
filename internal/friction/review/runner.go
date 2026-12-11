@@ -450,7 +450,7 @@ func (r *Runner) reviewDate(
 		return err
 	}
 	for _, s := range subjects {
-		if s.RulesVersion >= friction.RulesVersion {
+		if friction.RulesVersionCurrent(s.RulesVersion) {
 			continue
 		}
 		if err := ctx.Err(); err != nil {

@@ -393,6 +393,36 @@ func TestFrictionRunRouteReviewsUnreviewedSessions(t *testing.T) {
 	assertBodyContains(t, w, `"sessions_scanned":1`)
 }
 
+func TestFrictionRunRouteReportsBuiltDaysWithStaleDay(t *testing.T) {
+	fixed := time.Date(2026, 9, 16, 2, 30, 0, 0, time.UTC)
+	runner := &review.Runner{Loc: time.UTC, Now: func() time.Time { return fixed }, BackfillDays: 7}
+	te := setupWithServerOpts(t, []server.Option{server.WithFriction(runner, nil)})
+	runner.Store = te.db
+	for id, ended := range map[string]string{"newer": "2026-09-14T12:00:00Z", "b": "2026-09-15T12:00:00Z"} {
+		dbtest.SeedSession(t, te.db, id, "proj", func(s *db.Session) { s.EndedAt = &ended })
+	}
+	require.NoError(t, te.db.UpdateSessionSignals(t.Context(), "newer", db.SessionSignalUpdate{
+		Friction: &db.SessionFrictionUpdate{RulesVersion: "friction-v10", Hash: "h"},
+	}))
+
+	w := te.post(t, "/api/v1/friction/run", `{}`)
+
+	assertStatus(t, w, http.StatusConflict)
+	got := decode[struct {
+		Error   string `json:"error"`
+		Reports []struct {
+			Date string `json:"date"`
+		} `json:"reports"`
+	}](t, w)
+	assert.Contains(t, got.Error, "2026-09-14")
+	var dates []string
+	for _, r := range got.Reports {
+		dates = append(dates, r.Date)
+	}
+	assert.Contains(t, dates, "2026-09-15")
+	assert.NotContains(t, dates, "2026-09-14")
+}
+
 func TestFrictionRunRouteDisabled(t *testing.T) {
 	restart := server.WithDaemonRestart(func(context.Context, config.Config) error { return nil })
 	for _, tc := range []struct {

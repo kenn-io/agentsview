@@ -370,3 +370,41 @@ func TestFrictionRunOffersToTurnOnWithoutServer(t *testing.T) {
 		})
 	}
 }
+
+func TestFrictionRunRefusesNewerServerBeforeAsking(t *testing.T) {
+	atFrictionTerminal(t)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !assert.Equal(t, "/api/v1/version", r.URL.Path, "nothing past the version check") {
+			http.Error(w, "unexpected", http.StatusTeapot)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"api_version":` + strconv.Itoa(server.APIVersion+1) + `,"friction_can_enable":true}`))
+	}))
+	t.Cleanup(ts.Close)
+
+	stdout, err := runFrictionRun(t, "y\n", "--server", ts.URL)
+
+	require.ErrorContains(t, err, "newer than this client supports")
+	assert.NotContains(t, stdout, frictionPrompt)
+}
+
+func TestFrictionRunPrintsBuiltDaysBeforeServerConflict(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		_, _ = w.Write([]byte(`{"error":"friction: findings not yet computed for some sessions: 1 session(s) on 2026-09-14",` +
+			`"reports":[{"date":"2026-09-15","written":true,"summary":{"date":"2026-09-15","sessions_scanned":1}}]}`))
+	}))
+	t.Cleanup(ts.Close)
+
+	var stdout bytes.Buffer
+	root := newRootCommand()
+	root.SetOut(&stdout)
+	root.SetErr(&bytes.Buffer{})
+	root.SetArgs([]string{"friction", "run", "--server", ts.URL})
+	_, err := root.ExecuteC()
+
+	require.ErrorContains(t, err, "1 session(s) on 2026-09-14")
+	assert.Contains(t, stdout.String(), "2026-09-15: 1 session(s) scanned")
+}
