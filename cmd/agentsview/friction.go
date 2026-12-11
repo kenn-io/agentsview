@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/friction/review"
+	"go.kenn.io/agentsview/internal/serdejson"
 	"go.kenn.io/agentsview/internal/service"
 )
 
@@ -94,7 +95,11 @@ func newFrictionRunCommand() *cobra.Command {
 			w := cmd.OutOrStdout()
 			if asJSON || format == "json" {
 				for _, r := range reports {
-					if _, err := w.Write(r.Summary); err != nil {
+					out, err := frictionSummaryWithPending(r)
+					if err != nil {
+						return err
+					}
+					if _, err := w.Write(out); err != nil {
 						return err
 					}
 					if r.Pending > 0 {
@@ -243,6 +248,28 @@ func runFrictionReviewHTTP(
 // frictionPendingNote is the shared wording for a dry run that left sessions out.
 func frictionPendingNote(pending int) string {
 	return fmt.Sprintf("incomplete preview, leaves out %d session(s) waiting for review", pending)
+}
+
+// frictionSummaryWithPending adds sessions_pending to the printed summary of
+// an incomplete preview. Stored digests never carry it.
+func frictionSummaryWithPending(r frictionRunReport) ([]byte, error) {
+	if r.Pending == 0 {
+		return r.Summary, nil
+	}
+	v, err := serdejson.Decode(r.Summary)
+	if err != nil {
+		return nil, err
+	}
+	m, ok := v.(map[string]any)
+	if !ok {
+		return nil, errors.New("friction summary is not a JSON object")
+	}
+	m["sessions_pending"] = r.Pending
+	out, err := serdejson.Pretty(m)
+	if err != nil {
+		return nil, err
+	}
+	return append(out, '\n'), nil
 }
 
 // frictionRunLine summarizes one report for a terminal.
