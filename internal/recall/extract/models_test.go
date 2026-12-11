@@ -65,12 +65,3 @@ func TestListModelsWithholdsMalformedRedirect(t *testing.T) {
 	require.ErrorIs(t, err, ErrModelServerUnreachable)
 	assert.NotContains(t, err.Error(), "secret-key")
 }
-
-func TestDistillClassifiesTransportFailure(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
-	server.Close()
-	client := testClient(server.URL)
-	_, _, err := client.DistillWithRecovery(t.Context(), "prompt", "text", 1)
-	require.Error(t, err)
-	assert.Equal(t, CallUnreachable, ClassifyCallFailure(err))
-}

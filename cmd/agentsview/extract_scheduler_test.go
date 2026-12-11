@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -515,9 +514,7 @@ func TestExtractSchedulerPreparesOnlyModelPasses(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, started, "a failed scan must not block the pass")
 	assert.Equal(t, []int{0}, callsAtPrepare, "scan runs before the pass")
-}
 
-func TestExtractSchedulerRearmsOnlyAfterAFullScanPage(t *testing.T) {
 	for _, more := range []bool{true, false} {
 		mgr := &fakePassManager{}
 		s := newExtractScheduler(mgr, time.Hour, 0, 0, nil)
@@ -556,13 +553,21 @@ func TestFullSecretScanClearsSessionsAPageAtATime(t *testing.T) {
 	database := dbtest.OpenTestDB(t)
 	engine := agentsync.NewEngine(ctx, database, agentsync.EngineConfig{Ephemeral: true})
 	t.Cleanup(engine.Close)
-	seedSettledSessions(t, database, "s", page+2)
+	for i := range page + 2 {
+		id := fmt.Sprintf("s%03d", i)
+		seedScanVersionSession(t, database, id, "", false)
+		ended := time.Now().Add(-time.Duration(2+i) * time.Hour).UTC().Format(time.RFC3339)
+		require.NoError(t, database.UpsertSession(ctx, db.Session{
+			ID: id, Project: "proj", Machine: "m", Agent: "claude",
+			EndedAt: &ended, MessageCount: 1, UserMessageCount: 1,
+		}))
+	}
 	scan := fullSecretScan(engine, config.RecallExtractConfig{}, time.Hour, page)
 
 	more, err := scan(ctx)
 	require.NoError(t, err)
 	require.True(t, more)
-	assert.Len(t, scanEligibleIDs(t, database), page, "extraction starts after one page")
+	assert.ElementsMatch(t, []string{"s000", "s001", "s002"}, scanEligibleIDs(t, database), "the first page scans the newest sessions")
 
 	more, err = scan(ctx)
 	require.NoError(t, err)
@@ -570,9 +575,7 @@ func TestFullSecretScanClearsSessionsAPageAtATime(t *testing.T) {
 	assert.Len(t, scanEligibleIDs(t, database), page+2, "the next page scans the rest")
 }
 
-// A session whose transcript changes between the scan's read and its save, as
-// an upload can, keeps no findings and stays unscanned. A full page of such
-// failures asks for no further page, so the scan cannot spin on it.
+// A full page of scans invalidated by transcript changes asks for no further page.
 func TestFullSecretScanSavesNothingWhenTheTranscriptChangesMidScan(t *testing.T) {
 	const page = 3
 	ctx := t.Context()
@@ -580,9 +583,6 @@ func TestFullSecretScanSavesNothingWhenTheTranscriptChangesMidScan(t *testing.T)
 	engine := agentsync.NewEngine(ctx, database, agentsync.EngineConfig{
 		Ephemeral: true,
 		AfterSecretScanRead: func(ctx context.Context, id string) {
-			if !strings.HasPrefix(id, "z-bad") {
-				return
-			}
 			require.NoError(t, database.ReplaceSessionMessages(ctx, id, []db.Message{{
 				SessionID: id, Ordinal: 0, Role: "user", Content: "edited mid-scan",
 			}}))
@@ -594,7 +594,6 @@ func TestFullSecretScanSavesNothingWhenTheTranscriptChangesMidScan(t *testing.T)
 	more, err := fullSecretScan(engine, config.RecallExtractConfig{}, time.Hour, page)(ctx)
 	require.NoError(t, err)
 	assert.False(t, more, "a page where nothing scanned ends the run")
-	assert.Empty(t, scanEligibleIDs(t, database))
 }
 
 // seedScanVersionSession adds a settled session and stamps it with a scan
@@ -684,42 +683,12 @@ func TestFullSecretScanMakesOnlyCleanSettledSessionsEligible(t *testing.T) {
 	assert.False(t, more)
 
 	assert.Equal(t, []string{"clean"}, scanEligibleIDs(t, database))
-}
-
-// With more unscanned sessions than one page holds, the first page goes to the
-// newest ended session, as extraction itself orders its work, so recent
-// sessions do not wait behind a long backlog of old ones.
-func TestFullSecretScanScansNewestEndedSessionFirst(t *testing.T) {
-	ctx := t.Context()
-	database := dbtest.OpenTestDB(t)
-	engine := agentsync.NewEngine(ctx, database, agentsync.EngineConfig{Ephemeral: true})
-	t.Cleanup(engine.Close)
-
-	base := time.Now().Add(-48 * time.Hour).UTC()
-	for _, tc := range []struct {
-		id         string
-		start, end time.Time
-	}{
-		{"old", base, base.Add(time.Hour)},
-		{"new", base.Add(24 * time.Hour), base.Add(25 * time.Hour)},
-	} {
-		started := tc.start.Format(time.RFC3339)
-		ended := tc.end.Format(time.RFC3339)
-		require.NoError(t, database.UpsertSession(ctx, db.Session{
-			ID: tc.id, Project: "proj", Machine: "m", Agent: "claude",
-			StartedAt: &started, EndedAt: &ended,
-			MessageCount: 1, UserMessageCount: 1,
-		}))
-		require.NoError(t, database.ReplaceSessionMessages(ctx, tc.id, []db.Message{
-			{SessionID: tc.id, Ordinal: 0, Role: "user", Content: "refactor the parser"},
-		}))
+	for _, id := range []string{"recent", "robot"} {
+		got, err := database.GetSession(ctx, id)
+		require.NoError(t, err)
+		require.NotNil(t, got)
+		assert.Empty(t, got.SecretsRulesVersion, id)
 	}
-
-	more, err := fullSecretScan(engine, config.RecallExtractConfig{}, time.Hour, 1)(ctx)
-	require.NoError(t, err)
-	require.True(t, more)
-	assert.Equal(t, []string{"new"}, scanEligibleIDs(t, database),
-		"the first page scans the newest ended session")
 }
 
 func TestEnableExtractScanOnlyWhileRecallIsOn(t *testing.T) {

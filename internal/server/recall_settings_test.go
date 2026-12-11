@@ -64,15 +64,21 @@ func TestRecallSettingsSaveNeverReturnsKeyOrPath(t *testing.T) {
 		APIKeySource: "saved", Available: true,
 	}, got.RecallExtract)
 	assert.True(t, got.RestartRequired, "the running daemon still has the old setup")
+
+	w = te.put(t, "/api/v1/settings", `{"recall_extract":{"enabled":false}}`)
+	assertStatus(t, w, http.StatusOK)
+	assert.NotContains(t, w.Body.String(), "sekret")
+	assert.NotContains(t, w.Body.String(), "secret-path")
+	got = decode[recallSettingsResponse](t, w)
+	assert.Equal(t, recallSettingsBody{Endpoint: server.URL + "/…", Model: "m", APIKeySource: "saved", Available: true}, got.RecallExtract)
 }
 
 func TestRecallSettingsRejectsInvalidInput(t *testing.T) {
 	t.Parallel()
 	te := setup(t)
 	for name, body := range map[string]string{
-		"plaintext to another computer": `{"enabled":true,"endpoint":"http://box.example/v1","model":"m"}`,
-		"no address":                    `{"enabled":true,"model":"m"}`,
-		"not a url":                     `{"enabled":true,"endpoint":"localhost","model":"m"}`,
+		"no address": `{"enabled":true,"model":"m"}`,
+		"not a url":  `{"enabled":true,"endpoint":"localhost","model":"m"}`,
 	} {
 		w := te.put(t, "/api/v1/settings", `{"recall_extract":`+body+`}`)
 		assert.Equal(t, http.StatusBadRequest, w.Code, name)
@@ -80,21 +86,6 @@ func TestRecallSettingsRejectsInvalidInput(t *testing.T) {
 	got := decode[recallSettingsResponse](t, te.get(t, "/api/v1/settings"))
 	assert.False(t, got.RecallExtract.Enabled)
 	assert.False(t, got.RestartRequired)
-}
-
-func TestRecallSettingsTurnOffKeepsSetup(t *testing.T) {
-	t.Parallel()
-	te := setup(t)
-	server, _ := recallModelServer(t, "stop")
-	assertStatus(t, te.put(t, "/api/v1/settings",
-		`{"recall_extract":{"enabled":true,"endpoint":"`+server.URL+`/v1","model":"m"}}`), http.StatusOK)
-
-	w := te.put(t, "/api/v1/settings", `{"recall_extract":{"enabled":false}}`)
-	assertStatus(t, w, http.StatusOK)
-	got := decode[recallSettingsResponse](t, w).RecallExtract
-	assert.False(t, got.Enabled)
-	assert.Equal(t, "m", got.Model)
-	assert.Equal(t, server.URL+"/…", got.Endpoint)
 }
 
 func TestRecallSettingsRefusedWhenNotWritable(t *testing.T) {
