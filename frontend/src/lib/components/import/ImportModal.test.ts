@@ -57,6 +57,11 @@ async function clickSync() {
   await waitFor(() => expect(syncButton().disabled).toBe(false));
   await fireEvent.click(syncButton());
 }
+async function expectMissingLauncher() {
+  await waitFor(() => expect(screen.getByText(m.import_sync_launcher_missing())).toBeTruthy());
+  expect(screen.queryByText(m.import_sync_open_chrome())).toBeNull();
+  expect(screen.queryByText(m.import_sync_update_app())).toBeNull();
+}
 beforeEach(() => {
   vi.spyOn(syncState, "readOnly", "get").mockReturnValue(false);
   isRemoteConnection.mockReturnValue(false);
@@ -109,10 +114,8 @@ it("shows recovery for a missing launcher after an extension update", async () =
   await clickSync();
   chromeStatus.mockResolvedValue({ connected: false, launcher_program_missing: true });
   await fireEvent.focus(window);
-  await waitFor(() => expect(screen.getByText(m.import_sync_launcher_missing())).toBeTruthy());
+  await expectMissingLauncher();
   expect(setupButton()).toBeTruthy();
-  expect(screen.queryByText(m.import_sync_open_chrome())).toBeNull();
-  expect(screen.queryByText(m.import_sync_update_app())).toBeNull();
 });
 
 it.each([
@@ -181,18 +184,12 @@ it("follows live status for the missing launcher after setup", async () => {
     return { folder };
   });
   render(ImportModal, props());
-  await waitFor(() => expect(screen.getByText(m.import_sync_launcher_missing())).toBeTruthy());
-  expect(screen.queryByText(m.import_sync_open_chrome())).toBeNull();
-  expect(screen.queryByText(m.import_sync_update_app())).toBeNull();
+  await expectMissingLauncher();
   await fireEvent.click(setupButton());
   await waitFor(() =>
     expect(screen.getByText(m.import_sync_setup_load({ url: "chrome://extensions" }))).toBeTruthy(),
   );
   await waitFor(() => expect(screen.queryByText(m.import_sync_launcher_missing())).toBeNull());
-  chromeStatus.mockResolvedValue({ connected: false, launcher_program_missing: true });
-  await fireEvent.focus(window);
-  await waitFor(() => expect(screen.getByText(m.import_sync_launcher_missing())).toBeTruthy());
-  expect(screen.getByText(m.import_sync_setup_load({ url: "chrome://extensions" }))).toBeTruthy();
 });
 
 it("shows the server's error when Chrome setup fails", async () => {

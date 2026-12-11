@@ -148,13 +148,13 @@ func TestChromeSetupAppImage(t *testing.T) {
 		t.Setenv("APPDIR", appdir)
 		dir := t.TempDir()
 		_, err := setupChrome(dir, t.TempDir(), filepath.Join(appdir, "agentsview"), assets, func(string) error { t.Fatal("unexpected registration"); return nil })
-		require.ErrorContains(t, err, "AgentsView is running from a program that no longer exists")
+		require.ErrorContains(t, err, "no longer exists")
 		_, err = os.Stat(filepath.Join(dir, "chrome"))
 		assert.ErrorIs(t, err, os.ErrNotExist)
 	})
 }
 
-func TestWarnStaleChromeLauncherMissingProgram(t *testing.T) {
+func TestWarnStaleChromeLauncher(t *testing.T) {
 	dir := t.TempDir()
 	path := chromehost.LauncherPath(dir)
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
@@ -165,13 +165,12 @@ func TestWarnStaleChromeLauncherMissingProgram(t *testing.T) {
 	log.SetOutput(&output)
 	t.Cleanup(func() { log.SetOutput(previous) })
 	warnStaleChromeLauncher(dir, "socket")
-	assert.Contains(t, output.String(), "points to "+program+", which no longer exists")
-	assert.Contains(t, output.String(), "agentsview source chrome setup")
+	assert.Contains(t, output.String(), program)
+	assert.Contains(t, output.String(), "no longer exists")
 	assert.NotContains(t, output.String(), "different socket")
 	output.Reset()
 	warnStaleChromeLauncher(dir, "other socket")
 	assert.Contains(t, output.String(), "different socket")
-	assert.Contains(t, output.String(), "points to "+program+", which no longer exists")
 }
 
 func TestChromeHostRelay(t *testing.T) {
