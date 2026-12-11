@@ -91,8 +91,10 @@ supported. Set up Chrome once:
 
 Keep Chrome open while Sync runs. If your executable path or data directory
 changes, rerun setup and reload the extension at `chrome://extensions`. After
-moving an AppImage, stop the background daemon with `agentsview serve stop`,
-reopen the app, and click **Set up Chrome**. After
+moving an AppImage, stop its background server, reopen the app, then click **Set
+up Chrome**. With the CLI installed, run `agentsview serve stop`. With only the
+AppImage, run `kill <pid>`, where `<pid>` is the `pid` in
+`~/.agentsview/daemon.*.json`. After
 an upgrade, Sync may report that the extension needs an update. Click **Set up
 Chrome**, reload the extension, and click **Sync** again. If you use the command
 instead, restart AgentsView first so the running server matches the extension
