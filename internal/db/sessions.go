@@ -1821,16 +1821,13 @@ func (s *Session) SetAcceptedPlanPrompt(accepted bool) {
 }
 
 func sessionIsAutomated(s Session) bool {
-	if s.acceptedPlanPrompt {
-		// Ingest already applied the user's rules to the transcript.
-		return s.IsAutomated ||
-			IsAutomatedSessionMetadata(s.SessionKind, s.Entrypoint)
-	}
 	return s.IsAutomated ||
 		IsAutomatedSessionMetadata(s.SessionKind, s.Entrypoint) ||
 		(s.UserMessageCount <= 1 &&
 			s.FirstMessage != nil &&
-			IsAutomatedSession(*s.FirstMessage))
+			SnapshotAutomationClassifier().patterns.matches(
+				*s.FirstMessage, s.acceptedPlanPrompt,
+			))
 }
 
 func parserParentSessionID(s Session) *string {

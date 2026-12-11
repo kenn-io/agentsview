@@ -1546,7 +1546,8 @@ func TestBackfillKeepsAcceptedPlanVisible(t *testing.T) {
 	}
 	assertAudit := func(step string) {
 		t.Helper()
-		assert.False(t, automated(d, "long"), step)
+		// A built-in substring past the wrapper still applies.
+		assert.True(t, automated(d, "long"), step)
 		assert.False(t, automated(d, "short"), step)
 		assert.True(t, automated(d, "pasted"), step)
 	}
@@ -1561,6 +1562,13 @@ func TestBackfillKeepsAcceptedPlanVisible(t *testing.T) {
 	backfill()
 	assertAudit("full audit")
 
+	// A user prefix equal to the wrapper still hides an accepted plan.
+	SetUserAutomationPrefixes([]string{acceptedPlanWrapper})
+	setStale()
+	backfill()
+	assert.True(t, automated(d, "short"), "wrapper prefix rule")
+	SetUserAutomationPrefixes(nil)
+
 	// The user's own rules still apply to an accepted plan.
 	SetUserAutomationSubstrings([]string{"nightly maintenance"})
 	t.Cleanup(func() { SetUserAutomationSubstrings(nil) })
@@ -1568,7 +1576,7 @@ func TestBackfillKeepsAcceptedPlanVisible(t *testing.T) {
 	_, err = d.getWriter().Exec(ctx, `UPDATE stats SET value = 'old-classifier' WHERE key = ?`, ClassifierHashKey)
 	require.NoError(t, err)
 	backfill()
-	assert.False(t, automated(d, "long"), "user rule")
+	assert.True(t, automated(d, "long"), "user rule")
 	assert.True(t, automated(d, "short"), "user rule")
 }
 
@@ -1584,4 +1592,41 @@ func TestUsageOnlyProjectionKeepsAcceptedPlanVisible(t *testing.T) {
 	}
 	assert.False(t, project(parser.SourceSubtypeAcceptedPlan).IsAutomated)
 	assert.True(t, project("").IsAutomated)
+}
+
+func TestAcceptedPlanSkipsOnlyWrapperPrefix(t *testing.T) {
+	SetUserAutomationPrefixes([]string{acceptedPlanWrapper})
+	t.Cleanup(func() { SetUserAutomationPrefixes(nil) })
+	assert.Equal(t, []string{acceptedPlanWrapper}, UserAutomationPrefixes())
+	SetUserAutomationPrefixes([]string{"# Fix Request"})
+	assert.Empty(t, UserAutomationPrefixes(), "other built-in duplicates drop")
+	SetUserAutomationPrefixes(nil)
+	plain := snapshotAutomationPatterns()
+	withRule := automationPatternSnapshot{
+		userPrefixes:    []string{acceptedPlanWrapper},
+		userPrefixBytes: automationPatternsAsBytes([]string{acceptedPlanWrapper}),
+	}
+	for _, tc := range []struct {
+		name     string
+		patterns automationPatternSnapshot
+		text     string
+		plan     bool
+		want     bool
+	}{
+		{"wrapper, scripted", plain, acceptedPlanWrapper + "\n\n# Do it", false, true},
+		{"wrapper, accepted", plain, acceptedPlanWrapper + "\n\n# Do it", true, false},
+		{"user wrapper rule, accepted", withRule, acceptedPlanWrapper + "\n\n# Do it", true, true},
+		{"user wrapper rule, scripted", withRule, acceptedPlanWrapper + "\n\n# Do it", false, true},
+		{"other prefix", plain, "# Fix Request\nx", true, true},
+		{"substring", plain, acceptedPlanWrapper + " invoked by roborev to perform this review", true, true},
+		{"exact", plain, "Warmup", true, true},
+	} {
+		assert.Equal(t, tc.want, tc.patterns.matches(tc.text, tc.plan), tc.name)
+		got, conclusive := tc.patterns.verdictFromPrefix([]byte(tc.text), int64(len(tc.text)), tc.plan)
+		assert.True(t, conclusive, tc.name)
+		assert.Equal(t, tc.want, got, tc.name)
+		evidence := AutomationTextEvidence{Prefix: []byte(tc.text), FullByteLength: int64(len(tc.text)), Valid: true}
+		got, _ = tc.patterns.verdictFromEvidence(1, evidence, AutomationTextEvidence{}, tc.plan)
+		assert.Equal(t, tc.want, got, tc.name)
+	}
 }

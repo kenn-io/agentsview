@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -3356,4 +3357,31 @@ func TestParseClaudeSession_CountsOversizedAndInvalidLines(t *testing.T) {
 	require.Len(t, msgs, 2)
 	assert.Equal(t, "hello", msgs[0].Content)
 	assert.Equal(t, "reply", msgs[1].Content)
+}
+
+func TestClaudeAcceptedPlanPromptIsTagged(t *testing.T) {
+	t.Parallel()
+	line := func(extra, text string) string {
+		return `{"type":"user","uuid":"u1","timestamp":"2026-10-01T10:00:00Z",` + extra +
+			`"message":{"role":"user","content":` + strconv.Quote(text) + `}}` + "\n"
+	}
+	wrapper := "Implement the following plan:\n\n# Add dark mode"
+	plan := `"planContent":"# Add dark mode",`
+	for _, tc := range []struct {
+		name, content, subtype string
+		system                 bool
+	}{
+		{"accepted", line(plan, wrapper), SourceSubtypeAcceptedPlan, false},
+		{"blank planContent", line(`"planContent":" ",`, wrapper), "", false},
+		{"scripted", line("", wrapper), "", false},
+		{"system reminder", line(plan, "<system-reminder>x</system-reminder>"), "system_reminder", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, msgs := runClaudeParserTest(t, "", tc.content)
+			require.NotEmpty(t, msgs)
+			assert.Equal(t, tc.subtype, msgs[0].SourceSubtype)
+			assert.Equal(t, tc.system, msgs[0].IsSystem)
+		})
+	}
 }

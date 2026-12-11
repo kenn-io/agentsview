@@ -792,8 +792,8 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (219: drop a marked Claude fork's copied lead-in and link subprocess
 // launchers; reparse Claude in place.)
 // (220: tag the prompt of a session started by accepting a Claude plan so the
-// built-in automation patterns skip it. Re-parse Claude and iCodeMate sources
-// that contain one in place; source and session identities are unchanged.)
+// built-in wrapper prefix skips it. Re-parse Claude, Cowork, Qoder, and
+// Icodemate sessions that may contain one in place; source and session identities are unchanged.)
 const (
 	codexUsageClassificationDataVersion = 204
 	dataVersion                         = 220

@@ -895,8 +895,9 @@ func TestAutomationAuditPGKeepsAcceptedPlanVisible(t *testing.T) {
 		discarded         bool
 		automated         bool
 	}{
-		{id: "short", text: wrapper + marker, subtype: parser.SourceSubtypeAcceptedPlan},
-		{id: "long", text: wrapper + strings.Repeat("x", db.AutomationEvidencePrefixBytes) + " " + marker, subtype: parser.SourceSubtypeAcceptedPlan},
+		{id: "short", text: wrapper + "# Add dark mode", subtype: parser.SourceSubtypeAcceptedPlan},
+		// A built-in substring past the wrapper still applies.
+		{id: "long", text: wrapper + strings.Repeat("x", db.AutomationEvidencePrefixBytes) + " " + marker, subtype: parser.SourceSubtypeAcceptedPlan, automated: true},
 		{id: "pasted", text: wrapper + "# Add dark mode", automated: true},
 	}
 	for _, row := range rows {
@@ -923,7 +924,7 @@ func TestAutomationAuditPGKeepsAcceptedPlanVisible(t *testing.T) {
 	check("bounded audit")
 
 	// A changed hash makes the audit reread every row.
-	_, err = ps.DB().ExecContext(ctx, `UPDATE sessions SET is_automated = true WHERE id IN ('short', 'long')`)
+	_, err = ps.DB().ExecContext(ctx, `UPDATE sessions SET is_automated = true WHERE id = 'short'`)
 	require.NoError(t, err)
 	_, err = ps.DB().ExecContext(ctx, `INSERT INTO sync_metadata(key,value) VALUES($1,'old') ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value`, db.ClassifierHashKey)
 	require.NoError(t, err)
