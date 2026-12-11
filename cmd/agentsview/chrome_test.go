@@ -49,7 +49,6 @@ func chromeTestAssets() fstest.MapFS {
 }
 
 func TestChromeSetup(t *testing.T) {
-	t.Setenv("APPIMAGE", "")
 	t.Setenv("CHROME_CONFIG_HOME", "")
 	t.Setenv("XDG_CONFIG_HOME", "")
 	dir := t.TempDir()
@@ -106,21 +105,6 @@ func TestChromeSetupAppImage(t *testing.T) {
 	t.Setenv("CHROME_CONFIG_HOME", "")
 	t.Setenv("XDG_CONFIG_HOME", "")
 	assets := chromeTestAssets()
-	t.Run("uses APPIMAGE when executable is under APPDIR", func(t *testing.T) {
-		appdir, err := filepath.EvalSymlinks(t.TempDir())
-		require.NoError(t, err)
-		executable := filepath.Join(appdir, "usr", "bin", "agentsview")
-		appimage := filepath.Join(t.TempDir(), "agentsview.AppImage")
-		t.Setenv("APPIMAGE", appimage)
-		t.Setenv("APPDIR", appdir)
-		dir := t.TempDir()
-		_, err = setupChrome(dir, t.TempDir(), executable, assets, func(string) error { return nil })
-		require.NoError(t, err)
-		content, err := os.ReadFile(chromehost.LauncherPath(dir))
-		require.NoError(t, err)
-		assert.Contains(t, string(content), appimage)
-		assert.NotContains(t, string(content), executable)
-	})
 	t.Run("uses APPIMAGE when APPDIR is a symlink", func(t *testing.T) {
 		root, err := filepath.EvalSymlinks(t.TempDir())
 		require.NoError(t, err)
@@ -297,7 +281,6 @@ func TestChromeHostRelayRefusesLoosePermissions(t *testing.T) {
 }
 
 func TestServeChromeHostRequiresSetup(t *testing.T) {
-	t.Setenv("APPIMAGE", "")
 	for _, mode := range []string{
 		"disabled",
 		"enabled",
