@@ -529,6 +529,7 @@ func TestGetSessionOverview_Status(t *testing.T) {
 		{"finished turn non-interactive run", func(s *db.Session) {
 			state("awaiting_user", old)(s)
 			s.SessionKind = parser.SessionKindNonInteractive
+			s.IsAutomated = true
 		}, "", "ended"},
 		{"finished turn subagent", func(s *db.Session) {
 			state("awaiting_user", old)(s)
