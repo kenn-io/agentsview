@@ -30,6 +30,7 @@ import { router } from "../../stores/router.svelte.js";
 import { browserSync } from "../../stores/browserSync.svelte.js";
 import { setLocale } from "../../i18n/index.js";
 import type { Session } from "../../api/types.js";
+import { stubMatchMediaWidth } from "../../test/media.js";
 
 // @ts-ignore
 import AppHeader from "./AppHeader.svelte";
@@ -612,6 +613,59 @@ describe("AppHeader export actions", () => {
 
     expect(document.body.textContent).toContain("Sessions");
     expect(document.body.textContent).toContain("Recall");
+  });
+
+  describe("at phone width", () => {
+    const original = window.matchMedia;
+
+    beforeEach(() => {
+      sessions.activeSessionId = null;
+    });
+
+    afterEach(() => {
+      window.matchMedia = original;
+    });
+
+    const button = (label: string) =>
+      document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+
+    it("moves Theme and Settings into More actions", async () => {
+      stubMatchMediaWidth(390);
+      component = mount(AppHeader, { target: document.body });
+      await tick();
+
+      expect(button("Toggle theme")).toBeNull();
+      expect(button("Settings")).toBeNull();
+      expect(button("Keyboard shortcuts")).not.toBeNull();
+
+      const theme = ui.theme;
+      onTestFinished(() => {
+        ui.theme = theme;
+      });
+      await openMoreActions();
+      menuItem("Toggle theme")!.click();
+      await tick();
+      expect(ui.theme).not.toBe(theme);
+
+      await openMoreActions();
+      menuItem("Settings")!.click();
+      await tick();
+      expect(router.route).toBe("settings");
+    });
+
+    // 560px is above the 480px gate but below kit-ui's 640px compact
+    // breakpoint, so a wider gate fails here.
+    it("keeps Theme and Settings as buttons above 480px", async () => {
+      stubMatchMediaWidth(560);
+      component = mount(AppHeader, { target: document.body });
+      await tick();
+
+      expect(button("Toggle theme")).not.toBeNull();
+      expect(button("Settings")).not.toBeNull();
+      await openMoreActions();
+      expect(menuItem("Toggle theme")).toBeUndefined();
+      expect(menuItem("Settings")).toBeUndefined();
+    });
   });
 
   it("renders translated shell navigation when locale is Simplified Chinese", async () => {

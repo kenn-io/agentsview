@@ -12,6 +12,7 @@
     TopBar,
     type TopBarTab,
   } from "@kenn-io/kit-ui";
+  import { MediaQuery } from "svelte/reactivity";
   import {
     FileDownIcon,
     CopyIcon,
@@ -56,6 +57,10 @@
   /** True while TopBar has collapsed the nav tabs into its dropdown —
    * side-region snippets read it to drop their labels. */
   let navCollapsed = $state(false);
+
+  /** Phone widths can't fit every right-region button beside the nav
+   * dropdown, so Theme and Settings move into the More actions menu. */
+  const compact = new MediaQuery("(max-width: 480px)");
 
   const frictionNavVisible = $derived(sync.serverVersion?.friction_readable === true);
 
@@ -291,6 +296,19 @@
             ? m.header_actions_import_unavailable()
             : m.header_actions_import_conversations()}
         </MenuItem>
+        {#if compact.current}
+          <MenuSeparator />
+          <MenuItem onselect={() => ui.toggleTheme()}>
+            {#snippet icon()}
+              {#if ui.theme === "light"}<MoonIcon size="14" />{:else}<SunIcon size="14" />{/if}
+            {/snippet}
+            {m.header_actions_toggle_theme()}
+          </MenuItem>
+          <MenuItem onselect={() => router.navigate("settings")}>
+            {#snippet icon()}<SettingsIcon size="14" />{/snippet}
+            {m.header_actions_settings()}
+          </MenuItem>
+        {/if}
       </MenuContent>
     </Menu>
 
@@ -321,30 +339,32 @@
       </button>
     {/if}
 
-    <span class="header-divider"></span>
+    {#if !compact.current}
+      <span class="header-divider"></span>
 
-    <button
-      class="header-btn"
-      onclick={() => ui.toggleTheme()}
-      title={m.header_actions_toggle_theme()}
-      aria-label={m.header_actions_toggle_theme()}
-    >
-      {#if ui.theme === "light"}
-        <MoonIcon size="16" aria-hidden="true" />
-      {:else}
-        <SunIcon size="16" aria-hidden="true" />
-      {/if}
-    </button>
+      <button
+        class="header-btn"
+        onclick={() => ui.toggleTheme()}
+        title={m.header_actions_toggle_theme()}
+        aria-label={m.header_actions_toggle_theme()}
+      >
+        {#if ui.theme === "light"}
+          <MoonIcon size="16" aria-hidden="true" />
+        {:else}
+          <SunIcon size="16" aria-hidden="true" />
+        {/if}
+      </button>
 
-    <button
-      class="header-btn"
-      class:active={router.route === "settings"}
-      onclick={() => router.navigate("settings")}
-      title={m.header_actions_settings()}
-      aria-label={m.header_actions_settings()}
-    >
-      <SettingsIcon size="16" aria-hidden="true" />
-    </button>
+      <button
+        class="header-btn"
+        class:active={router.route === "settings"}
+        onclick={() => router.navigate("settings")}
+        title={m.header_actions_settings()}
+        aria-label={m.header_actions_settings()}
+      >
+        <SettingsIcon size="16" aria-hidden="true" />
+      </button>
+    {/if}
 
     <button
       class="header-btn help-btn"

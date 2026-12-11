@@ -20,6 +20,7 @@ import { router } from "../../stores/router.svelte.js";
 import { sync } from "../../stores/sync.svelte.js";
 import { ui } from "../../stores/ui.svelte.js";
 import { testMoney } from "../../test/money.js";
+import { matchesWidth, stubMatchMediaWidth } from "../../test/media.js";
 import type { Money } from "../../money.js";
 import { copyToClipboard } from "../../utils/clipboard.js";
 import { formatTimestamp } from "../../utils/format.js";
@@ -1208,20 +1209,6 @@ describe("SessionBreadcrumb", () => {
   describe("focus order follows the visual rows", () => {
     const original = window.matchMedia;
 
-    function stubWidth(width: number) {
-      window.matchMedia = ((query: string) => {
-        const min = /min-width:\s*(\d+)px/.exec(query);
-        const max = /max-width:\s*(\d+)px/.exec(query);
-        const matches = (!min || width >= Number(min[1])) && (!max || width <= Number(max[1]));
-        return {
-          matches,
-          media: query,
-          addEventListener: () => {},
-          removeEventListener: () => {},
-        } as unknown as MediaQueryList;
-      }) as typeof window.matchMedia;
-    }
-
     afterEach(() => {
       window.matchMedia = original;
     });
@@ -1246,7 +1233,7 @@ describe("SessionBreadcrumb", () => {
     }
 
     it("puts the title-row controls before the metadata from 1100px", async () => {
-      stubWidth(1280);
+      stubMatchMediaWidth(1280);
       mount(SessionBreadcrumb, {
         target: document.body,
         props: { session: makeSession("claude", { health_grade: "B" }), onBack: () => {} },
@@ -1256,7 +1243,7 @@ describe("SessionBreadcrumb", () => {
     });
 
     it("puts the actions first and the transcript controls ahead of the metadata below 1100px", async () => {
-      stubWidth(900);
+      stubMatchMediaWidth(900);
       mount(SessionBreadcrumb, {
         target: document.body,
         props: { session: makeSession("claude", { health_grade: "B" }), onBack: () => {} },
@@ -1266,7 +1253,7 @@ describe("SessionBreadcrumb", () => {
     });
 
     it("keeps the phone strip order with the actions last", async () => {
-      stubWidth(400);
+      stubMatchMediaWidth(400);
       ui.isMobileViewport = true;
       mount(SessionBreadcrumb, {
         target: document.body,
@@ -1279,17 +1266,12 @@ describe("SessionBreadcrumb", () => {
     it("keeps the open menu open when the header moves it to the other row", async () => {
       let width = 1280;
       const lists: Array<{ query: string; listeners: Array<(event: Event) => void> }> = [];
-      const matchesWidth = (query: string) => {
-        const min = /min-width:\s*(\d+)px/.exec(query);
-        const max = /max-width:\s*(\d+)px/.exec(query);
-        return (!min || width >= Number(min[1])) && (!max || width <= Number(max[1]));
-      };
       window.matchMedia = ((query: string) => {
         const entry = { query, listeners: [] as Array<(event: Event) => void> };
         lists.push(entry);
         return {
           get matches() {
-            return matchesWidth(query);
+            return matchesWidth(query, width);
           },
           media: query,
           addEventListener: (_type: string, listener: (event: Event) => void) =>

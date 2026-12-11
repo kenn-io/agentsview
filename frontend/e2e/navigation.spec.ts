@@ -264,6 +264,87 @@ test.describe("Top bar current tab", () => {
   });
 });
 
+test.describe("phone top bar", () => {
+  test.use({ hasTouch: true, isMobile: true });
+
+  // Answers Sync here, so a tap starts no sync on the shared server.
+  async function stubSync(page: import("@playwright/test").Page) {
+    await page.route("**/api/v1/sync", (route) =>
+      route.fulfill({ status: 200, contentType: "text/event-stream", body: "" }),
+    );
+  }
+
+  // Taps Sync and Keyboard shortcuts after checking no top-bar control
+  // runs past the right edge. A tap the collapsed nav dropdown
+  // intercepted would fail here.
+  async function tapHeaderActions(page: import("@playwright/test").Page) {
+    const bar = page.locator(".kit-top-bar");
+    await expect(bar.locator(".kit-top-bar__nav-select")).toBeVisible();
+
+    // FitStages keeps its wider search stage as a hidden probe.
+    const offscreen = await bar.evaluate((el) =>
+      Array.from(el.querySelectorAll("button"))
+        .filter((b) => b.getClientRects().length > 0 && getComputedStyle(b).visibility !== "hidden")
+        .filter((b) => b.getBoundingClientRect().right > window.innerWidth + 0.5)
+        .map((b) => b.getAttribute("aria-label") ?? b.textContent?.trim()),
+    );
+    expect(offscreen).toEqual([]);
+
+    const syncRequest = page.waitForRequest(
+      (request) => request.method() === "POST" && request.url().endsWith("/api/v1/sync"),
+    );
+    await bar.getByRole("button", { name: "Sync sessions", exact: true }).tap();
+    await syncRequest;
+
+    await bar.getByRole("button", { name: "Keyboard shortcuts", exact: true }).tap();
+    const shortcuts = page.getByRole("dialog", { name: "Keyboard shortcuts" });
+    await expect(shortcuts).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(shortcuts).toBeHidden();
+  }
+
+  for (const width of [360, 390, 430, 480]) {
+    test(`every header control takes its own taps at ${width}px`, async ({ page }) => {
+      await stubSync(page);
+      await page.setViewportSize({ width, height: 844 });
+      await page.goto("/sessions");
+      await tapHeaderActions(page);
+
+      const bar = page.locator(".kit-top-bar");
+      await bar.getByRole("button", { name: "More actions" }).tap();
+      await expect(page.getByRole("menuitem", { name: "Import conversations" })).toBeVisible();
+    });
+  }
+
+  test("a running browser import keeps every header control tappable at 360px", async ({
+    page,
+  }) => {
+    await stubSync(page);
+    await page.route("**/api/v1/import/claude-ai/chrome", (route) =>
+      route.fulfill({ json: { connected: true } }),
+    );
+    // Never answered, so the browser import stays running.
+    await page.route("**/api/v1/import/claude-ai/sync*", () => {});
+    await page.setViewportSize({ width: 360, height: 844 });
+    await page.goto("/sessions");
+    const bar = page.locator(".kit-top-bar");
+
+    await bar.getByRole("button", { name: "More actions" }).tap();
+    await page.getByRole("menuitem", { name: "Import conversations" }).tap();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("button", { name: "Claude.ai" }).tap();
+    await dialog.getByRole("button", { name: "Sync", exact: true }).tap();
+    await expect(dialog.getByRole("button", { name: "Stop" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(bar.locator(".import-btn")).toBeVisible();
+
+    await tapHeaderActions(page);
+    await bar.getByRole("button", { name: "More actions" }).tap();
+    await expect(page.getByRole("menuitem", { name: "Import conversations" })).toBeVisible();
+  });
+});
+
 test.describe("Project picker", () => {
   const projects = Array.from({ length: 60 }, (_, i) => ({
     name: `project-${String(i).padStart(2, "0")}`,
