@@ -505,7 +505,7 @@ func TestUpsertSessionFrictionFreshness(t *testing.T) {
 func TestStaleFrictionSessions(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
-	for _, id := range []string{"a", "b", "c", "empty"} {
+	for _, id := range []string{"a", "b", "c", "c-skipped", "empty"} {
 		insertSession(t, d, id, "proj")
 	}
 	_, err := d.getWriter().Exec(ctx, `UPDATE sessions SET message_count = 0 WHERE id = 'empty'`)
@@ -514,13 +514,16 @@ func TestStaleFrictionSessions(t *testing.T) {
 		friction.RulesVersion, FrictionHash(nil, friction.RulesVersion)))
 	require.NoError(t, d.replaceSessionFriction(ctx, "c", nil,
 		"friction-v1", FrictionHash(nil, "friction-v1")))
+	require.NoError(t, d.replaceSessionFriction(ctx, "c-skipped", nil,
+		"friction-v1:skipped", FrictionHash(nil, "friction-v1:skipped")))
 	insertSession(t, d, "skipped", "proj")
 	skipped := SkippedFriction()
 	require.NoError(t, d.replaceSessionFriction(ctx, "skipped", nil,
 		skipped.RulesVersion, skipped.Hash))
 
 	// Text order puts friction-v10 below friction-v3; newer rules still win.
-	for _, newer := range []string{"friction-v10", "friction-v10:skipped", "friction-v4"} {
+	// An unrecognized version may come from a newer build, so it stays too.
+	for _, newer := range []string{"friction-v10", "friction-v10:skipped", "friction-v4", "friction-v10:future", "friction-vX"} {
 		insertSession(t, d, newer, "proj")
 		require.NoError(t, d.replaceSessionFriction(ctx, newer, nil,
 			newer, FrictionHash(nil, newer)))
@@ -528,11 +531,11 @@ func TestStaleFrictionSessions(t *testing.T) {
 
 	ids, err := d.StaleFrictionSessions(ctx, 10)
 	require.NoError(t, err)
-	assert.ElementsMatch(t, []string{"a", "c", "empty"}, ids,
-		"stale means older rules; skipped and newer are current; empty sessions still settle once")
+	assert.ElementsMatch(t, []string{"a", "c", "c-skipped", "empty"}, ids,
+		"stale means older rules; skipped, newer, and unknown are current; empty sessions still settle once")
 	count, err := d.CountStaleFrictionSessions(ctx)
 	require.NoError(t, err)
-	assert.Equal(t, 3, count, "progress includes every stale session across all pages")
+	assert.Equal(t, 4, count, "progress includes every stale session across all pages")
 
 	ids, err = d.StaleFrictionSessions(ctx, 1)
 	require.NoError(t, err)
