@@ -796,9 +796,11 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // Codex sources in place; source and session identities are unchanged.)
 // (221: keep the fork source of a launched Claude fork in
 // forked_from_session_id; reparse Claude in place.)
+// (222: preserve evidence of complete local file-tool results in fx. Re-parse
+// fx sources in place; source and session identities are unchanged.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 221
+	dataVersion                         = 222
 )
 
 const archiveOnlyVersionBase = 1 << 20
