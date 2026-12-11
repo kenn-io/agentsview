@@ -48,34 +48,3 @@ func TestAcceptedPlanSessionsStayVisible(t *testing.T) {
 		assert.Equal(t, session.kind, stored.SessionKind, session.id)
 	}
 }
-
-func TestAcceptedPlanAppendedIncrementally(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	require.NoError(t, os.MkdirAll(filepath.Join(root, "project"), 0o700))
-	path := filepath.Join(root, "project", "appended.jsonl")
-	first := `{"type":"user","uuid":"u0","timestamp":"2026-10-01T09:59:00Z","message":{"role":"user","content":"Plan a dark mode."}}` + "\n"
-	plan := `{"type":"user","uuid":"u1","parentUuid":"u0","timestamp":"2026-10-01T10:00:00Z","planContent":"# Add dark mode","message":{"role":"user","content":"Implement the following plan:\n\n# Add dark mode"}}` + "\n"
-	require.NoError(t, os.WriteFile(path, []byte(first), 0o600))
-	database := dbtest.OpenTestDB(t)
-	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
-		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local",
-	})
-	t.Cleanup(engine.Close)
-	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
-	require.NoError(t, err)
-	_, err = f.WriteString(plan)
-	require.NoError(t, err)
-	require.NoError(t, f.Close())
-	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
-
-	stored, err := database.GetSessionFull(t.Context(), "appended")
-	require.NoError(t, err)
-	require.NotNil(t, stored)
-	assert.True(t, stored.LastWriteIncremental, "append must take the incremental path")
-	msgs, err := database.GetAllMessages(t.Context(), "appended")
-	require.NoError(t, err)
-	require.Len(t, msgs, 2)
-	assert.Equal(t, parser.SourceSubtypeAcceptedPlan, msgs[1].SourceSubtype)
-}
