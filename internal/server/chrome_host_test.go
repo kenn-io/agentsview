@@ -511,6 +511,20 @@ func TestChromeHostServeConcurrent(t *testing.T) {
 	require.NoError(t, again.Close())
 }
 
+// A second Set up Chrome click returns nil and leaves the connected extension
+// alone: the first endpoint keeps its socket and connection.
+func TestChromeHostServeTwice(t *testing.T) {
+	srv := testServer(t, 5*time.Second)
+	socket, conn := testChromeConnection(t, srv)
+	require.NoError(t, srv.ServeChromeHost(t.Context(), socket))
+	assert.True(t, srv.chrome.Connected())
+	// A dropped connection reads EOF; a kept one times out.
+	require.NoError(t, conn.SetReadDeadline(time.Now().Add(200*time.Millisecond)))
+	_, err := conn.Read(make([]byte, 1))
+	timeout, ok := errors.AsType[net.Error](err)
+	require.True(t, ok && timeout.Timeout(), "connection dropped: %v", err)
+}
+
 func TestChromeHostCloseRemovesEndpointFiles(t *testing.T) {
 	for _, tt := range []struct {
 		name                   string
