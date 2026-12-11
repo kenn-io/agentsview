@@ -56,7 +56,6 @@ jobs:
           persist-credentials: false
 
       - uses: actions/setup-go@v7.0.0
-        id: setup_go
         with:
           go-version-file: go.mod
           cache: false
@@ -87,7 +86,7 @@ jobs:
       - name: Restore macOS linter cache
         uses: $/.github/actions/go-cache-restore
         with:
-          group: lint-${{ runner.os }}-${{ runner.arch }}-${{ steps.linter_version.outputs.version }}-${{ hashFiles('.custom-gcl.yml') }}-${{ steps.setup_go.outputs.go-version }}
+          group: lint-${{ runner.os }}-${{ runner.arch }}-${{ steps.linter_version.outputs.version }}-${{ hashFiles('.custom-gcl.yml') }}
           include-go-cache: "false"
           owner: "true"
           extra-path: ${{ runner.temp }}/golangci-lint
