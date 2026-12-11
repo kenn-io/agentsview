@@ -99,6 +99,34 @@ func TestChromeSetup(t *testing.T) {
 	assert.Equal(t, "worker", string(worker))
 }
 
+func TestChromeSetupExecutablePermissionError(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("directory permissions require Unix semantics")
+	}
+	t.Setenv("APPIMAGE", "")
+	dir := t.TempDir()
+	parent := filepath.Join(dir, "restricted")
+	require.NoError(t, os.Mkdir(parent, 0o700))
+	executable := filepath.Join(parent, "agentsview")
+	require.NoError(t, os.WriteFile(executable, nil, 0o700))
+	require.NoError(t, os.Chmod(parent, 0))
+	t.Cleanup(func() { assert.NoError(t, os.Chmod(parent, 0o700)) })
+	_, statErr := os.Stat(executable)
+	if !os.IsPermission(statErr) {
+		t.Skip("filesystem does not enforce directory permissions")
+	}
+
+	dataDir := filepath.Join(dir, "data")
+	_, err := setupChrome(dataDir, dir, executable, chromeTestAssets(), func(string) error {
+		t.Fatal("unexpected registration")
+		return nil
+	})
+	assert.ErrorIs(t, err, os.ErrPermission)
+	assert.ErrorContains(t, err, executable)
+	_, err = os.Stat(dataDir)
+	assert.ErrorIs(t, err, os.ErrNotExist)
+}
+
 func TestChromeSetupAppImage(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("AppImage is a Linux format")
