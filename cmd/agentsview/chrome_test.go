@@ -49,7 +49,6 @@ func chromeTestAssets() fstest.MapFS {
 }
 
 func TestChromeSetup(t *testing.T) {
-	t.Setenv("APPIMAGE", "")
 	t.Setenv("CHROME_CONFIG_HOME", "")
 	t.Setenv("XDG_CONFIG_HOME", "")
 	dir := t.TempDir()
