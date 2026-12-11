@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/friction/review"
 	"go.kenn.io/agentsview/internal/server"
+	"go.kenn.io/agentsview/internal/service"
 )
 
 func readFrictionGolden(t *testing.T, name string) []byte {
@@ -204,6 +206,19 @@ func TestFrictionRunThroughDaemon(t *testing.T) {
 	jsonPatterns, _, err := runInsightCommand(t, "friction", "patterns", "--server", ts.URL, "--json")
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"patterns":[],"next_cursor":""}`, jsonPatterns)
+}
+
+func TestFrictionFindingsRetryColumn(t *testing.T) {
+	var out strings.Builder
+	require.NoError(t, printFrictionFindings(&out, &service.FrictionFindingPage{Findings: []service.FrictionFindingView{
+		{SessionID: "linked", MessageOrdinal: new(3), Retry: &db.FrictionRetry{MessageOrdinal: 11, CallIndex: 1}},
+		{SessionID: "unlinked"},
+	}}))
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	require.Len(t, lines, 3)
+	assert.Equal(t, []string{"SESSION", "MSG", "RETRY", "KIND", "DETECTOR", "TITLE"}, strings.Fields(lines[0]))
+	assert.Equal(t, []string{"linked", "3", "11:1"}, strings.Fields(lines[1]))
+	assert.Equal(t, []string{"unlinked", "-", "-"}, strings.Fields(lines[2]))
 }
 
 func TestFrictionFindingsAndPatterns(t *testing.T) {

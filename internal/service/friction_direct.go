@@ -130,7 +130,7 @@ func (b *directBackend) FrictionFindings(
 			MessageOrdinal: r.MessageOrdinal, CallIndex: r.CallIndex, ToolName: r.ToolName,
 			Label: r.Label, Text: r.Text, Evidence: r.Evidence, Title: r.Title,
 			Fingerprint: r.Fingerprint, OccurredAt: r.OccurredAt, Seq: r.Seq,
-			RulesVersion: r.RulesVersion,
+			RulesVersion: r.RulesVersion, Retry: r.Retry,
 		})
 	}
 	return page, nil

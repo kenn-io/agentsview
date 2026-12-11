@@ -341,6 +341,7 @@ var (
 
 	rawParityMaskedFrictionFindingFields = map[string]bool{
 		"SessionID": true,
+		"Retry":     true, // list-time projection, not a stored friction_findings field
 	}
 )
 
