@@ -35,20 +35,3 @@ func TestCanonicalSummaryJSON(t *testing.T) {
 	_, err = CanonicalSummaryJSON([]byte("{"))
 	require.Error(t, err)
 }
-
-func TestCanonicalSummaryJSONWith(t *testing.T) {
-	golden, err := os.ReadFile(filepath.Join("testdata", "golden", "summary.json"))
-	require.NoError(t, err)
-
-	out, err := CanonicalSummaryJSONWith(golden, map[string]any{"sessions_pending": 2})
-	require.NoError(t, err)
-	assert.Contains(t, string(out), "\"sessions_pending\": 2")
-	assert.Equal(t, byte('\n'), out[len(out)-1])
-
-	plain, err := CanonicalSummaryJSONWith(golden, nil)
-	require.NoError(t, err)
-	assert.Equal(t, string(golden), string(plain))
-
-	_, err = CanonicalSummaryJSONWith([]byte("[]"), map[string]any{"k": 1})
-	require.Error(t, err)
-}

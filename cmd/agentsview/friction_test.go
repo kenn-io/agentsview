@@ -201,7 +201,7 @@ func TestFrictionRunDryRunReportsPendingSessions(t *testing.T) {
 		canonical, err := friction.CanonicalSummaryJSON([]byte(stdout))
 		require.NoError(t, err)
 		assert.Equal(t, string(canonical), stdout, "stdout stays canonical summary JSON")
-		assert.Contains(t, stdout, "\"sessions_pending\": 1")
+		assert.NotContains(t, stdout, "sessions_pending")
 		assert.Equal(t, note, stderr)
 	})
 	t.Run("server", func(t *testing.T) {
@@ -218,7 +218,7 @@ func TestFrictionRunDryRunReportsPendingSessions(t *testing.T) {
 
 		stdout, stderr, err := runInsightCommand(t, "friction", "run", "--server", ts.URL, "--date", "2026-09-14", "--dry-run", "--json")
 		require.NoError(t, err)
-		assert.Contains(t, stdout, "\"sessions_pending\": 1")
+		assert.NotContains(t, stdout, "sessions_pending")
 		assert.Equal(t, note, stderr)
 	})
 }

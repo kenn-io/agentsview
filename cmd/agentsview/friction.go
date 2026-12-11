@@ -94,11 +94,7 @@ func newFrictionRunCommand() *cobra.Command {
 			w := cmd.OutOrStdout()
 			if asJSON || format == "json" {
 				for _, r := range reports {
-					out, err := frictionSummaryWithPending(r)
-					if err != nil {
-						return err
-					}
-					if _, err := w.Write(out); err != nil {
+					if _, err := w.Write(r.Summary); err != nil {
 						return err
 					}
 					if r.Pending > 0 {
@@ -247,15 +243,6 @@ func runFrictionReviewHTTP(
 // frictionPendingNote is the shared wording for a dry run that left sessions out.
 func frictionPendingNote(pending int) string {
 	return fmt.Sprintf("incomplete preview, leaves out %d session(s) waiting for review", pending)
-}
-
-// frictionSummaryWithPending adds sessions_pending to the printed summary of
-// an incomplete preview. Stored digests never carry it.
-func frictionSummaryWithPending(r frictionRunReport) ([]byte, error) {
-	if r.Pending == 0 {
-		return r.Summary, nil
-	}
-	return friction.CanonicalSummaryJSONWith(r.Summary, map[string]any{"sessions_pending": r.Pending})
 }
 
 // frictionRunLine summarizes one report for a terminal.
