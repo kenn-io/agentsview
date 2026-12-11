@@ -47,14 +47,22 @@ func sqliteBytes(pages int, declared int) []byte {
 	return b
 }
 
-// fakeRsync installs a sqlite3_rsync stand-in. Its argv is --ssh WRAPPER -v
-// ORIGIN REPLICA. It records the argv and a copy of the ssh wrapper, then runs
-// body, which sees the replica as $REPLICA.
+// fakeRsync installs a sqlite3_rsync stand-in and a recording ssh. The
+// stand-in's argv is --ssh WRAPPER -v ORIGIN REPLICA. It records its argv,
+// runs the WRAPPER it was given the way the real tool does (as the ssh
+// program), then runs body, which sees the replica as $REPLICA. The recording
+// ssh, which the wrapper resolves through PATH, writes one received argument
+// per line to ssh-argv in the returned directory.
 func fakeRsync(t *testing.T, body string) string {
 	t.Helper()
 	dir := t.TempDir()
+	sshBin := filepath.Join(dir, "bin")
+	require.NoError(t, os.MkdirAll(sshBin, 0o755))
+	sshScript := "#!/bin/sh\nprintf '%s\\n' \"$@\" >> " + dir + "/ssh-argv\n"
+	require.NoError(t, os.WriteFile(filepath.Join(sshBin, "ssh"), []byte(sshScript), 0o755))
+	t.Setenv("PATH", sshBin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	bin := filepath.Join(dir, "sqlite3_rsync")
-	script := "#!/bin/sh\nREPLICA=\"$5\"\necho \"$@\" >> " + dir + "/argv\ncp \"$2\" " + dir + "/wrapper\n" + body + "\n"
+	script := "#!/bin/sh\nREPLICA=\"$5\"\necho \"$@\" >> " + dir + "/argv\n\"$2\" fake-origin-host sqlite3_rsync --origin\n" + body + "\n"
 	require.NoError(t, os.WriteFile(bin, []byte(script), 0o755))
 	old := sqlite3RsyncPath
 	sqlite3RsyncPath = func() (string, error) { return bin, nil }
@@ -106,11 +114,14 @@ func TestRsyncSQLiteSnapshotsReplacesArchiveFetchForStateDB(t *testing.T) {
 	fields := strings.Fields(string(argv))
 	require.Len(t, fields, 5)
 	assert.Equal(t, []string{"--ssh", "-v", "ok-host-1:" + hermesStateDB, local}, []string{fields[0], fields[2], fields[3], fields[4]})
-	wrapper, err := os.ReadFile(filepath.Join(argvDir, "wrapper"))
+	sshArgs, err := os.ReadFile(filepath.Join(argvDir, "ssh-argv"))
 	require.NoError(t, err)
-	for _, want := range []string{"'BatchMode=yes'", "'ConnectTimeout=10'", "'ServerAliveInterval=15'", "'ServerAliveCountMax=4'", `"$@"`} {
-		assert.Contains(t, string(wrapper), want, "sqlite3_rsync must connect with the same ssh safeguards as the rest of remote sync")
-	}
+	assert.Equal(t, []string{
+		"-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
+		"-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4",
+		"fake-origin-host", "sqlite3_rsync", "--origin",
+	}, strings.Split(strings.TrimSpace(string(sshArgs)), "\n"),
+		"sqlite3_rsync must connect with the same ssh safeguards as the rest of remote sync, and the wrapper must pass its own arguments on")
 	assert.NoFileExists(t, fields[1], "the ssh wrapper is removed afterwards")
 	delta, err := diffManifest(mirror, Manifest{Files: manifest.Files[:1]})
 	require.NoError(t, err)
