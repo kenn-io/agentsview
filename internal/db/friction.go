@@ -351,20 +351,12 @@ func (db *DB) StaleFrictionSessions(ctx context.Context, limit int) ([]string, e
 
 // Separate version ranges let SQLite seek the version index past current
 // sessions instead of scanning the archive. Versions compare as text, so
-// friction-v10 sorts below friction-v3; the last clause keeps only an empty
-// version or an older friction-vN, as friction.RulesVersionCurrent does.
+// friction-v10 sorts below friction-v3; the last clause compares their numbers,
+// as friction.RulesVersionCurrent does. CAST stops at a :skipped tag.
 const staleFrictionSessionsWhere = `(friction_rules_version < ?1
 	   OR (friction_rules_version > ?1 AND friction_rules_version < ?2)
 	   OR friction_rules_version > ?2)
-	   AND (friction_rules_version = ''
-	   OR (` + frictionRulesBase + ` GLOB 'friction-v[0-9]*'
-	   AND substr(` + frictionRulesBase + `, 11) NOT GLOB '*[^0-9]*'
-	   AND CAST(substr(` + frictionRulesBase + `, 11) AS INTEGER) < CAST(substr(?1, 11) AS INTEGER)))`
-
-// frictionRulesBase is the stored rules version without its :skipped tag.
-const frictionRulesBase = `(CASE WHEN friction_rules_version GLOB '*:skipped'
-	   THEN substr(friction_rules_version, 1, length(friction_rules_version) - 8)
-	   ELSE friction_rules_version END)`
+	   AND CAST(substr(friction_rules_version, 11) AS INTEGER) < CAST(substr(?1, 11) AS INTEGER)`
 
 const staleFrictionSessionsSQL = `SELECT id FROM sessions
 	WHERE ` + staleFrictionSessionsWhere + `

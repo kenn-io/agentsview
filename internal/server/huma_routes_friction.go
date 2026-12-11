@@ -624,7 +624,7 @@ func (s *Server) humaRunFrictionReview(
 		return nil, apiError(http.StatusBadRequest, err.Error())
 	}
 	if err != nil && errors.Is(err, review.ErrStaleSubjects) {
-		// Days built before the stale one stay saved, so report them too.
+		// Days the run built stay saved, so report them too.
 		return nil, &frictionRunConflictError{
 			Status: http.StatusConflict, Message: err.Error(), Reports: out,
 		}

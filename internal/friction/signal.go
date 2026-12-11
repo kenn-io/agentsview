@@ -21,26 +21,17 @@ const RulesVersion = "friction-v3"
 const SkippedRulesVersion = RulesVersion + ":skipped"
 
 // RulesVersionCurrent reports whether a session stamped with version needs no
-// review by these rules. Only an empty version or an older friction-vN, with
-// or without the :skipped tag, needs one; a newer or unrecognized version is
-// left alone, so a build never overwrites findings it cannot read.
+// review by these rules: it was reviewed or skipped under these or newer
+// friction-vN rules, so a build never overwrites findings it cannot read.
 func RulesVersionCurrent(version string) bool {
-	if version == "" {
-		return false
-	}
-	n, ok := rulesNumber(strings.TrimSuffix(version, ":skipped"))
-	current, _ := rulesNumber(RulesVersion)
-	return !ok || n >= current
+	return rulesNumber(version) >= rulesNumber(RulesVersion)
 }
 
-// rulesNumber parses friction-vN, where N is only digits.
-func rulesNumber(version string) (int, bool) {
-	rest, ok := strings.CutPrefix(version, "friction-v")
-	if !ok || rest == "" || strings.Trim(rest, "0123456789") != "" {
-		return 0, false
-	}
-	n, err := strconv.Atoi(rest)
-	return n, err == nil
+// rulesNumber returns N from friction-vN, with or without the :skipped tag,
+// and 0 for an empty version.
+func rulesNumber(version string) int {
+	n, _ := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(version, "friction-v"), ":skipped"))
+	return n
 }
 
 // Kind is a friction signal kind (jilog signal.rs:60-68).

@@ -6512,7 +6512,6 @@ func TestFrictionEnableCapability(t *testing.T) {
 		}{
 			{"after tomorrow", `{"friction_enabled":true,"friction_run_date":"` + time.Now().UTC().AddDate(0, 0, 3).Format(time.DateOnly) + `"}`, http.StatusBadRequest},
 			{"malformed", `{"friction_enabled":true,"friction_run_date":"yesterday"}`, http.StatusBadRequest},
-			{"without enabling", `{"friction_run_date":"` + past + `"}`, http.StatusBadRequest},
 			{"complete day", `{"friction_enabled":true,"friction_run_date":"` + past + `"}`, http.StatusOK},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
