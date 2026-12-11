@@ -92,6 +92,45 @@ class ComparisonTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     compare(first, second)
 
+    def test_every_difference_is_named(self):
+        first = {
+            "build": {
+                "application_sha256": "a" * 64,
+                "frontend": {
+                    "assets/app.js": {"sha256": "1" * 64, "executable": False},
+                    "assets/old.css": {"sha256": "2" * 64, "executable": False},
+                    "index.html": {"sha256": "3" * 64, "executable": False},
+                },
+            },
+            "images": {
+                "screenshots/dashboard.png": "b" * 64,
+                "screenshots/settings.png": "c" * 64,
+                "screenshots/usage.png": "d" * 64,
+            },
+            "runtime": {"browser": "Chromium 148"},
+            "capture_files": {"entrypoint.sh": "e" * 64},
+            "preview": {"generated_asset_commit": "f" * 40},
+        }
+        second = copy.deepcopy(first)
+        second["build"]["application_sha256"] = "9" * 64
+        second["build"]["frontend"]["assets/app.js"]["sha256"] = "8" * 64
+        del second["build"]["frontend"]["assets/old.css"]
+        second["build"]["frontend"]["assets/new.css"] = {"sha256": "7" * 64, "executable": False}
+        second["images"]["screenshots/usage.png"] = "0" * 64
+        del second["images"]["screenshots/settings.png"]
+        second["images"]["screenshots/extra.png"] = "1" * 64
+        second["preview"]["generated_asset_commit"] = "6" * 40
+        with self.assertRaises(ValueError) as raised:
+            compare(first, second)
+        self.assertEqual(
+            str(raised.exception),
+            "independent captures differ: "
+            "build (application_sha256, frontend/assets/app.js, frontend/assets/new.css, "
+            "frontend/assets/old.css); "
+            "images (screenshots/extra.png, screenshots/settings.png, screenshots/usage.png); "
+            "generated asset commit",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

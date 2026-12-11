@@ -70,12 +70,43 @@ def preview(prepared, assets, output, reference_now):
     }
 
 
+def is_file_record(value):
+    return isinstance(value, dict) and ("sha256" in value or "link" in value)
+
+
+def differing_keys(first, second, prefix=""):
+    """Name the entries of two receipts that differ or exist in only one.
+
+    Nested mappings, such as the frontend file inventory in a build receipt,
+    are named by path; a file record counts as a single entry.
+    """
+    if not isinstance(first, dict) or not isinstance(second, dict):
+        return []
+    names = []
+    for key in sorted(first.keys() | second.keys()):
+        a, b = first.get(key), second.get(key)
+        if a == b:
+            continue
+        if (isinstance(a, dict) and isinstance(b, dict)
+                and not is_file_record(a) and not is_file_record(b)):
+            names += differing_keys(a, b, f"{prefix}{key}/")
+        else:
+            names.append(f"{prefix}{key}")
+    return names
+
+
 def compare(first, second):
+    # Report every difference at once: a failed job keeps logs but not either
+    # run's files, so this message is the only record of what changed.
+    problems = []
     for field in ("build", "images", "runtime", "capture_files"):
         if first[field] != second[field]:
-            raise ValueError(f"independent captures differ: {field}")
+            names = differing_keys(first[field], second[field])
+            problems.append(f"{field} ({', '.join(names)})" if names else field)
     if first["preview"]["generated_asset_commit"] != second["preview"]["generated_asset_commit"]:
-        raise ValueError("independent generated asset commits differ")
+        problems.append("generated asset commit")
+    if problems:
+        raise ValueError("independent captures differ: " + "; ".join(problems))
 
 
 def run(args):
