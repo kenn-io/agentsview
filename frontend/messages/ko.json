@@ -3360,7 +3360,6 @@
   ],
   "settings_recall_test_works": "모델이 작동합니다",
   "settings_recall_toggle_label": "리콜",
-  "settings_recall_turn_on": "리콜 켜기",
   "settings_recall_save": "저장",
   "settings_recall_saving": "저장 중…",
   "settings_recall_save_failed": "리콜 설정을 저장하지 못했습니다.",

@@ -3507,7 +3507,6 @@
   ],
   "settings_recall_test_works": "Le modèle fonctionne",
   "settings_recall_toggle_label": "Rappel",
-  "settings_recall_turn_on": "Activer le rappel",
   "settings_recall_save": "Enregistrer",
   "settings_recall_saving": "Enregistrement…",
   "settings_recall_save_failed": "Impossible d’enregistrer les réglages du rappel.",

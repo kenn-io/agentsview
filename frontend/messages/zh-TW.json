@@ -3357,7 +3357,6 @@
   ],
   "settings_recall_test_works": "模型可用",
   "settings_recall_toggle_label": "召回",
-  "settings_recall_turn_on": "開啟召回",
   "settings_recall_save": "儲存",
   "settings_recall_saving": "正在儲存…",
   "settings_recall_save_failed": "無法儲存召回設定。",

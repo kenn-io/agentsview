@@ -3507,7 +3507,6 @@
   ],
   "settings_recall_test_works": "El modelo funciona",
   "settings_recall_toggle_label": "Recordar",
-  "settings_recall_turn_on": "Activar Recordar",
   "settings_recall_save": "Guardar",
   "settings_recall_saving": "Guardando…",
   "settings_recall_save_failed": "No se pudo guardar la configuración de Recordar.",

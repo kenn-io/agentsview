@@ -3430,7 +3430,6 @@
   ],
   "settings_recall_test_works": "モデルは動作します",
   "settings_recall_toggle_label": "リコール",
-  "settings_recall_turn_on": "リコールをオンにする",
   "settings_recall_save": "保存",
   "settings_recall_saving": "保存中…",
   "settings_recall_save_failed": "リコールの設定を保存できませんでした。",

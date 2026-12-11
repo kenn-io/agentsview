@@ -3481,7 +3481,6 @@
   ],
   "settings_recall_test_works": "Model works",
   "settings_recall_toggle_label": "Recall",
-  "settings_recall_turn_on": "Turn on Recall",
   "settings_recall_save": "Save",
   "settings_recall_saving": "Saving…",
   "settings_recall_save_failed": "Couldn't save Recall settings.",
