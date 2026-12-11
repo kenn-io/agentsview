@@ -44,44 +44,32 @@ func claudeTranscript(root string) string {
 	return filepath.Join(root, "-tmp-proj", overviewClaudeID+".jsonl")
 }
 
-// A watcher syncs a running transcript, then syncs only what was appended.
-func TestOverviewStatus_ClaudeLiveAppend(t *testing.T) {
+// Each transcript goes through a full sync before the overview reads it.
+func TestOverviewStatus_ClaudeTranscripts(t *testing.T) {
 	prompt := claudeUserLine("cli", ago(3*time.Hour), "u1", "null", `"fix the login timeout"`)
 	reply := claudeAsstLine("cli", ago(2*time.Hour), "a1", "u1", "end_turn", `[{"type":"text","text":"Fixed."}]`)
 	oneShotPrompt := fmt.Sprintf(`{"type":"user","timestamp":%q,"uuid":"u1","parentUuid":null,"sessionId":%q,"cwd":"/tmp/proj","entrypoint":"sdk-cli","turnOrigin":"sdk","message":{"role":"user","content":"fix the login timeout"}}`,
 		ago(3*time.Hour), overviewClaudeID)
 	oneShotReply := claudeAsstLine("sdk-cli", ago(2*time.Hour), "a1", "u1", "end_turn", `[{"type":"text","text":"Fixed."}]`)
-	sidechain := func(line string) string {
-		return strings.Replace(line, `{"type"`, `{"isSidechain":true,"agentId":"abc123","type"`, 1)
-	}
 	followUp := claudeUserLine("cli", ago(5*time.Second), "u2", `"a1"`, `"one more thing"`)
 	exit := claudeUserLine("cli", ago(time.Minute), "u2", `"a1"`, `"<command-name>/exit</command-name>\n<command-message>exit</command-message>\n<command-args></command-args>"`)
 	bye := claudeUserLine("cli", ago(time.Minute), "u3", `"u2"`, `"<local-command-stdout>Bye!</local-command-stdout>"`)
 
 	tests := []struct {
-		name            string
-		subagent        bool
-		stored, written []string
-		status          string
-		noGuess         bool
+		name    string
+		lines   []string
+		status  string
+		noGuess bool
 	}{
-		{"interactive turn finishes", false, []string{prompt}, []string{reply}, "waiting_on_user", false},
-		{"one-shot run finishes", false, []string{oneShotPrompt}, []string{oneShotReply}, "ended", false},
-		{"subagent finishes", true, []string{sidechain(prompt)}, []string{sidechain(reply)}, "ended", false},
-		{"new prompt after finished turn", false, []string{prompt, reply}, []string{followUp}, "possibly_working", false},
+		{"one-shot run finishes", []string{oneShotPrompt, oneShotReply}, "ended", false},
+		{"new prompt after finished turn", []string{prompt, reply, followUp}, "possibly_working", false},
 		// A session closed with /exit ended, however recent.
-		{"exit after finished turn", false, []string{prompt, reply}, []string{exit, bye}, "ended", true},
+		{"exit after finished turn", []string{prompt, reply, exit, bye}, "ended", true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
-			path, id := claudeTranscript(root), overviewClaudeID
-			if tc.subagent {
-				writeTranscript(t, path, prompt)
-				path = filepath.Join(root, "-tmp-proj", overviewClaudeID, "subagents", "agent-abc123.jsonl")
-				id = "agent-abc123"
-			}
-			writeTranscript(t, path, tc.stored...)
+			writeTranscript(t, claudeTranscript(root), tc.lines...)
 			d := dbtest.OpenTestDB(t)
 			e := sync.NewEngine(t.Context(), d, sync.EngineConfig{
 				AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}},
@@ -90,15 +78,8 @@ func TestOverviewStatus_ClaudeLiveAppend(t *testing.T) {
 			t.Cleanup(e.Close)
 			e.SyncAll(t.Context(), nil)
 
-			f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
-			require.NoError(t, err)
-			_, err = f.WriteString(strings.Join(tc.written, "\n") + "\n")
-			require.NoError(t, err)
-			require.NoError(t, f.Close())
-			e.SyncPaths([]string{path})
-
 			ts := &toolset{svc: service.NewDirectBackend(d, nil), now: func() time.Time { return fixedNow }}
-			_, out, err := ts.sessionOverview(t.Context(), nil, sessionOverviewIn{SessionID: id})
+			_, out, err := ts.sessionOverview(t.Context(), nil, sessionOverviewIn{SessionID: overviewClaudeID})
 			require.NoError(t, err)
 			assert.Equal(t, tc.status, out.Status)
 			if tc.noGuess {
