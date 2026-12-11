@@ -189,12 +189,10 @@ func publishChromeExtension(tmp, folder string) error {
 		moved = false
 	}
 	if err := atomicfile.RenameNoReplace(filepath.Join(tmp, "new"), folder); err != nil {
-		if !moved {
-			_ = os.RemoveAll(tmp)
-			return err
-		}
-		if restoreErr := atomicfile.RenameNoReplace(backup, folder); restoreErr != nil {
-			return fmt.Errorf("%w; restoring the previous extension failed: %w; it is kept in %s", err, restoreErr, backup)
+		if moved {
+			if restoreErr := atomicfile.RenameNoReplace(backup, folder); restoreErr != nil {
+				return fmt.Errorf("%w; restoring the previous extension failed: %w; it is kept in %s", err, restoreErr, backup)
+			}
 		}
 		_ = os.RemoveAll(tmp)
 		return err
@@ -236,7 +234,6 @@ func setupChrome(dataDir, home, executable string, assets fs.FS, register func(s
 	if err != nil {
 		return "", err
 	}
-	staged := filepath.Join(tmp, "new")
 	if err := fs.WalkDir(assets, "chrome-extension", func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -245,7 +242,7 @@ func setupChrome(dataDir, home, executable string, assets fs.FS, register func(s
 		if path == "chrome-extension" {
 			relative = ""
 		}
-		target := filepath.Join(staged, relative)
+		target := filepath.Join(tmp, "new", relative)
 		if entry.IsDir() {
 			return os.MkdirAll(target, 0o700)
 		}
