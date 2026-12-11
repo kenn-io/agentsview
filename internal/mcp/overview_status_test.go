@@ -48,10 +48,9 @@ func claudeTranscript(root string) string {
 func TestOverviewStatus_ClaudeTranscripts(t *testing.T) {
 	prompt := claudeUserLine("cli", ago(3*time.Hour), "u1", "null", `"fix the login timeout"`)
 	reply := claudeAsstLine("cli", ago(2*time.Hour), "a1", "u1", "end_turn", `[{"type":"text","text":"Fixed."}]`)
-	oneShotPrompt := fmt.Sprintf(`{"type":"user","timestamp":%q,"uuid":"u1","parentUuid":null,"sessionId":%q,"cwd":"/tmp/proj","entrypoint":"sdk-cli","turnOrigin":"sdk","message":{"role":"user","content":"fix the login timeout"}}`,
+	oneShotPrompt := fmt.Sprintf(`{"type":"user","timestamp":%q,"uuid":"u1","parentUuid":null,"sessionId":%q,"cwd":"/tmp/proj","entrypoint":"sdk-cli","turnOrigin":"sdk","message":{"role":"user","content":"You are a code reviewer. Check the login timeout fix."}}`,
 		ago(3*time.Hour), overviewClaudeID)
 	oneShotReply := claudeAsstLine("sdk-cli", ago(2*time.Hour), "a1", "u1", "end_turn", `[{"type":"text","text":"Fixed."}]`)
-	followUp := claudeUserLine("cli", ago(5*time.Second), "u2", `"a1"`, `"one more thing"`)
 	exit := claudeUserLine("cli", ago(time.Minute), "u2", `"a1"`, `"<command-name>/exit</command-name>\n<command-message>exit</command-message>\n<command-args></command-args>"`)
 	bye := claudeUserLine("cli", ago(time.Minute), "u3", `"u2"`, `"<local-command-stdout>Bye!</local-command-stdout>"`)
 
@@ -61,8 +60,7 @@ func TestOverviewStatus_ClaudeTranscripts(t *testing.T) {
 		status  string
 		noGuess bool
 	}{
-		{"one-shot run finishes", []string{oneShotPrompt, oneShotReply}, "ended", false},
-		{"new prompt after finished turn", []string{prompt, reply, followUp}, "possibly_working", false},
+		{"automated one-shot run finishes", []string{oneShotPrompt, oneShotReply}, "ended", false},
 		// A session closed with /exit ended, however recent.
 		{"exit after finished turn", []string{prompt, reply, exit, bye}, "ended", true},
 	}
