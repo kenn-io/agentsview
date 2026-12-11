@@ -238,7 +238,7 @@ func runFrictionReviewHTTP(
 		if r.Pending != nil {
 			pending = *r.Pending
 		} else if req.DryRun {
-			return nil, errors.New("friction run: TODO server predates sessions_pending; upgrade or restart it")
+			return nil, errors.New("friction run: the server is too old to report whether a dry run is complete; update agentsview on the server, then try again")
 		}
 		out = append(out, frictionRunReport{Date: r.Date, Written: r.Written, Summary: summary, Pending: pending})
 	}
@@ -247,7 +247,7 @@ func runFrictionReviewHTTP(
 
 // frictionPendingNote is the shared wording for a dry run that left sessions out.
 func frictionPendingNote(pending int) string {
-	return fmt.Sprintf("incomplete preview, leaves out %d session(s) waiting for review", pending)
+	return fmt.Sprintf("incomplete preview, leaves out %d session(s) waiting for review; rerun once review finishes", pending)
 }
 
 // frictionSummaryWithPending adds sessions_pending to the printed summary of

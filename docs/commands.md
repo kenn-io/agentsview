@@ -2981,7 +2981,9 @@ agentsview friction unlink <fingerprint>
   to compute without writing. It prints one summary line per day, or the
   summary JSON with `--json`. When sessions on a day are still waiting for
   review, a dry run says its preview is incomplete and how many sessions it
-  leaves out.
+  leaves out, and with `--json` that preview's summary carries
+  `sessions_pending`. A dry run against a server too old to report that count
+  fails.
 - `friction digest` prints the latest digest as Markdown unless you pass
   `--date` or a range; pass `--format json` to print the stored summary JSON.
 - `friction findings` lists stored findings, while `friction patterns` ranks
