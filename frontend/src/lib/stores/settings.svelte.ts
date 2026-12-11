@@ -19,6 +19,7 @@ import {
   type ApiRequestOptions,
 } from "../api/runtime.js";
 import { DEFAULT_CHART_PALETTE, isChartPalette, type ChartPalette } from "../utils/chartPalette.js";
+import { hidePaths } from "../utils/hidePaths.js";
 import { insights } from "./insights.svelte.js";
 import { ui } from "./ui.svelte.js";
 
@@ -395,7 +396,8 @@ class SettingsStore {
       this.applySaved(patch, data);
       return true;
     } catch (e) {
-      this.saveError = e instanceof Error ? e.message : m.settings_save_failed();
+      // Every panel and the app-wide error message show this text.
+      this.saveError = (e instanceof Error && hidePaths(e.message)) || m.settings_save_failed();
       return false;
     }
   }

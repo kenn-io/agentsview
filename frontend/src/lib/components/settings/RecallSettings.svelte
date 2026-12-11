@@ -109,7 +109,7 @@
     const ok = await settings.save({ recall_extract: body });
     saving = false;
     if (!ok) {
-      saveError = hidePaths(settings.saveError ?? "") || m.settings_recall_save_failed();
+      saveError = settings.saveError || m.settings_recall_save_failed();
       toggleRevision++;
       return;
     }
@@ -172,7 +172,8 @@
           bind:value={keyInput}
           oninput={editedServer}
         />
-        {#if saved.api_key_source === "saved"}
+        <!-- A typed key or server replaces the saved key. -->
+        {#if saved.api_key_source === "saved" && !keyInput && !endpoint}
           <p class="setting-hint">
             {#if !removeKey}
               {m.settings_recall_key_saved()}
