@@ -20,7 +20,7 @@ import { router } from "../../stores/router.svelte.js";
 import { sync } from "../../stores/sync.svelte.js";
 import { ui } from "../../stores/ui.svelte.js";
 import { testMoney } from "../../test/money.js";
-import { stubMatchMediaWidth } from "../../test/media.js";
+import { matchesWidth, stubMatchMediaWidth } from "../../test/media.js";
 import type { Money } from "../../money.js";
 import { copyToClipboard } from "../../utils/clipboard.js";
 import { formatTimestamp } from "../../utils/format.js";
@@ -1266,17 +1266,12 @@ describe("SessionBreadcrumb", () => {
     it("keeps the open menu open when the header moves it to the other row", async () => {
       let width = 1280;
       const lists: Array<{ query: string; listeners: Array<(event: Event) => void> }> = [];
-      const matchesWidth = (query: string) => {
-        const min = /min-width:\s*(\d+)px/.exec(query);
-        const max = /max-width:\s*(\d+)px/.exec(query);
-        return (!min || width >= Number(min[1])) && (!max || width <= Number(max[1]));
-      };
       window.matchMedia = ((query: string) => {
         const entry = { query, listeners: [] as Array<(event: Event) => void> };
         lists.push(entry);
         return {
           get matches() {
-            return matchesWidth(query);
+            return matchesWidth(query, width);
           },
           media: query,
           addEventListener: (_type: string, listener: (event: Event) => void) =>
