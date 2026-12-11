@@ -367,7 +367,8 @@ func TestMemorySessionStartRecordsLauncherFromLateInput(t *testing.T) {
 		t.Cleanup(func() { runMemorySessionStart = original })
 		database := stubLaunchArchive(t)
 		runMemorySessionStart = func(context.Context, memorySessionStartRequest) error {
-			return nil
+			time.Sleep(memorySessionStartTimeout)
+			return errors.New("refresh failed")
 		}
 		stubLaunchProcesses(t, fakeProcess{name: "sh"},
 			fakeProcess{name: "claude", env: []string{"CLAUDE_CODE_SESSION_ID=" + claudeLauncherID}},
@@ -375,7 +376,8 @@ func TestMemorySessionStartRecordsLauncherFromLateInput(t *testing.T) {
 		input, harness := io.Pipe()
 		defer input.Close()
 		go func() {
-			time.Sleep(3 * time.Second)
+			// The input deadline starts after the refresh.
+			time.Sleep(memoryHookInputTimeout + 500*time.Millisecond)
 			_, _ = io.WriteString(harness, sessionStartPayload("startup"))
 			_ = harness.Close()
 		}()

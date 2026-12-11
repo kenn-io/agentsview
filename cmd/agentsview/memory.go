@@ -126,11 +126,6 @@ func runMemorySessionStartCommand(
 	cmd *cobra.Command, pluginRoot string, hook bool,
 ) error {
 	started := time.Now()
-	if hook {
-		if err := printCompactionHistoryHint(cmd); err != nil {
-			fmt.Fprintf(cmd.ErrOrStderr(), "agentsview memory hook: history hint: %v\n", err)
-		}
-	}
 	if err := applyMemorySessionEnv(cmd); err != nil {
 		return err
 	}
@@ -158,12 +153,19 @@ func runMemorySessionStartCommand(
 	if err := req.validate(strings.TrimSpace(serverTokenFile) != ""); err != nil {
 		return err
 	}
-	// A hosted reader has no archive of its own to record the launcher in.
-	if hook && req.Mode != memoryModeHostedReader {
+	// Hook input is read after the refresh so a late payload doesn't delay it.
+	if hook {
 		defer func() {
-			captureCtx, captureCancel := context.WithTimeout(cmd.Context(), 6*time.Second)
-			defer captureCancel()
-			if err := captureLaunchParent(captureCtx, cmd, started); err != nil {
+			inputCtx, inputCancel := context.WithTimeout(cmd.Context(), memoryHookInputTimeout)
+			defer inputCancel()
+			if err := printCompactionHistoryHint(inputCtx, cmd); err != nil {
+				fmt.Fprintf(cmd.ErrOrStderr(), "agentsview memory hook: history hint: %v\n", err)
+			}
+			// A hosted reader has no archive of its own to record the launcher in.
+			if req.Mode == memoryModeHostedReader {
+				return
+			}
+			if err := captureLaunchParent(inputCtx, cmd, started); err != nil {
 				fmt.Fprintf(cmd.ErrOrStderr(), "agentsview memory hook: launcher link: %v\n", err)
 			}
 		}()
@@ -191,9 +193,7 @@ func runMemorySessionStartCommand(
 // printCompactionHistoryHint tells a session that just compacted how to search
 // its earlier history. Claude Code and Codex add a SessionStart hook's stdout to
 // the agent's context. It leaves the hook input in place for later readers.
-func printCompactionHistoryHint(cmd *cobra.Command) error {
-	ctx, cancel := context.WithTimeout(cmd.Context(), memoryHookInputTimeout)
-	defer cancel()
+func printCompactionHistoryHint(ctx context.Context, cmd *cobra.Command) error {
 	data, err := readHookInput(ctx, cmd.InOrStdin())
 	cmd.SetIn(bytes.NewReader(data))
 	if err != nil || len(data) == 0 {
