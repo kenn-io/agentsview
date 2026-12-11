@@ -3,7 +3,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -18,6 +17,7 @@ import (
 	"go.kenn.io/kit/agenthook"
 
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/postgres"
 	"go.kenn.io/agentsview/internal/requestsign"
 	"go.kenn.io/agentsview/internal/servicehttp"
@@ -150,25 +150,15 @@ func runMemorySessionStartCommand(
 		PG:     pg,
 		Hook:   hook,
 	}
-	if err := req.validate(strings.TrimSpace(serverTokenFile) != ""); err != nil {
-		return err
-	}
+	err := req.validate(strings.TrimSpace(serverTokenFile) != "")
 	// Hook input is read after the refresh so a late payload doesn't delay it.
+	// The hint runs even when the refresh settings are rejected, since the
+	// search tool doesn't read them.
 	if hook {
-		defer func() {
-			inputCtx, inputCancel := context.WithTimeout(cmd.Context(), memoryHookInputTimeout)
-			defer inputCancel()
-			if err := printCompactionHistoryHint(inputCtx, cmd); err != nil {
-				fmt.Fprintf(cmd.ErrOrStderr(), "agentsview memory hook: history hint: %v\n", err)
-			}
-			// A hosted reader has no archive of its own to record the launcher in.
-			if req.Mode == memoryModeHostedReader {
-				return
-			}
-			if err := captureLaunchParent(inputCtx, cmd, started); err != nil {
-				fmt.Fprintf(cmd.ErrOrStderr(), "agentsview memory hook: launcher link: %v\n", err)
-			}
-		}()
+		defer runSessionStartHook(cmd, started, err == nil && req.Mode != memoryModeHostedReader)
+	}
+	if err != nil {
+		return err
 	}
 	if os.Getenv("AGENTSVIEW_DISABLE_AUTO_SYNC") == "1" {
 		fmt.Fprintln(cmd.ErrOrStderr(),
@@ -190,30 +180,68 @@ func runMemorySessionStartCommand(
 	return runMemorySessionStart(ctx, req)
 }
 
+// runSessionStartHook reads the SessionStart input once for the compaction
+// hint and the launcher link. The launcher is found before the input is read,
+// so the process lookup doesn't eat into the time left after a late payload. A
+// hosted reader has no archive of its own to record the launcher in.
+func runSessionStartHook(cmd *cobra.Command, started time.Time, recordLauncher bool) {
+	ctx, cancel := context.WithTimeout(cmd.Context(), memoryHookInputTimeout)
+	defer cancel()
+	var parent launchParent
+	var parentErr error
+	if recordLauncher {
+		parent, parentErr = findLaunchParent(ctx)
+	}
+	agent := agenthook.AgentClaude
+	if parent.childAgent != "" {
+		agent = agenthook.Agent(parent.childAgent)
+	}
+	in, err := readSessionStartInput(ctx, cmd.InOrStdin(), agent)
+	if err != nil {
+		fmt.Fprintf(cmd.ErrOrStderr(), "agentsview memory hook: %v\n", err)
+	}
+	if err := printCompactionHistoryHint(cmd.OutOrStdout(), in); err != nil {
+		fmt.Fprintf(cmd.ErrOrStderr(), "agentsview memory hook: history hint: %v\n", err)
+	}
+	if parentErr == nil && err == nil {
+		parentErr = parent.record(ctx, cmd, in, started)
+	}
+	if parentErr != nil {
+		fmt.Fprintf(cmd.ErrOrStderr(), "agentsview memory hook: launcher link: %v\n", parentErr)
+	}
+}
+
 // printCompactionHistoryHint tells a session that just compacted how to search
 // its earlier history. Claude Code and Codex add a SessionStart hook's stdout to
-// the agent's context. It leaves the hook input in place for later readers.
-func printCompactionHistoryHint(ctx context.Context, cmd *cobra.Command) error {
-	data, err := readHookInput(ctx, cmd.InOrStdin())
-	cmd.SetIn(bytes.NewReader(data))
-	if err != nil || len(data) == 0 {
-		return err
+// the agent's context.
+func printCompactionHistoryHint(w io.Writer, in *agenthook.SessionStartInput) error {
+	if in == nil || in.Source != agenthook.SessionSourceCompact {
+		return nil
 	}
-	// Claude Code and Codex name these fields alike.
-	capture := &sessionStartCapture{}
-	if err := agenthook.Handle(
-		ctx, agenthook.AgentClaude, bytes.NewReader(data), io.Discard, capture,
-	); err != nil {
-		return err
+	sessions := []string{fmt.Sprintf("session_id %q", in.SessionID)}
+	page := parser.CodexSessionUUIDFromFilename(filepath.Base(in.TranscriptPath))
+	// After a revert, Codex writes the thread's later turns to a file that
+	// AgentsView stores as its own session.
+	if page != "" && page != in.SessionID {
+		sessions[0] = fmt.Sprintf("session_id %q (turns since a revert, which "+
+			"override the other sessions where they disagree)", page)
+		sessions = append(sessions, fmt.Sprintf("session_id %q", in.SessionID))
 	}
-	if in := capture.input; in != nil && in.Source == agenthook.SessionSourceCompact {
-		_, err = fmt.Fprintf(cmd.OutOrStdout(),
-			"This session's history from before compaction is in AgentsView: "+
-				"before reading the transcript file, call search_content with "+
-				"session_id %q, a pattern, include_active: true, "+
-				"include_one_shot: true, and include_automated: true.\n",
-			in.SessionID)
+	// A Codex fork stores only its own turns; the rest is in the thread it
+	// was forked from, up to the fork.
+	if page != "" {
+		if origin, forkedAt, err := parser.CodexForkOrigin(in.TranscriptPath); err == nil &&
+			origin != "" && origin != in.SessionID {
+			sessions = append(sessions, fmt.Sprintf("session_id %q (the session "+
+				"this one was forked from: only its matches before %s)", origin, forkedAt))
+		}
 	}
+	_, err := fmt.Fprintf(w,
+		"This session's history from before compaction is in AgentsView: "+
+			"before reading the transcript file, call search_content with "+
+			"%s, a pattern, include_active: true, "+
+			"include_one_shot: true, and include_automated: true.\n",
+		strings.Join(sessions, ", then with "))
 	return err
 }
 

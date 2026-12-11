@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -24,6 +25,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/skills"
 	"go.kenn.io/agentsview/internal/storage"
+	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
 func TestMemorySessionStartUsesPluginEnvironment(t *testing.T) {
@@ -115,18 +117,33 @@ func TestMemorySessionStartHookPointsCompactedSessionToHistory(t *testing.T) {
 	}
 	// Codex sends a null transcript_path when it keeps no rollout file.
 	codex := `{"session_id":"` + childSessionID + `","hook_event_name":"SessionStart","source":"compact","cwd":"/tmp","transcript_path":null,"model":"m","permission_mode":"default"}`
+	// After a revert, Codex writes later turns to <thread>_<rollout>.jsonl.
+	const revertPage = "22222222-2222-4222-8222-222222222222"
+	reverted := `{"session_id":"` + childSessionID + `","hook_event_name":"SessionStart","source":"compact","cwd":"/tmp","transcript_path":"/tmp/rollout-2026-09-01T12-00-00-` + childSessionID + `_` + revertPage + `.jsonl","model":"m","permission_mode":"default"}`
+	// A fork's rollout names the thread it came from.
+	const forkParent = "44444444-4444-4444-8444-444444444444"
+	forkFile := filepath.Join(t.TempDir(), "rollout-2026-09-01T11-00-00-"+childSessionID+".jsonl")
+	require.NoError(t, os.WriteFile(forkFile, []byte(testjsonl.CodexSessionMetaWithFieldsJSON(
+		childSessionID, "/tmp", "codex_cli_rs", "2026-09-01T11:00:00Z",
+		map[string]any{"forked_from_id": forkParent})+"\n"), 0o600))
+	forked := `{"session_id":"` + childSessionID + `","hook_event_name":"SessionStart","source":"compact","cwd":"/tmp","transcript_path":` + strconv.Quote(forkFile) + `,"model":"m","permission_mode":"default"}`
 	for _, tc := range []struct {
 		name, payload string
 		wantHint      bool
+		mode          string
 	}{
-		{"claude compact", sessionStartPayload("compact"), true},
-		{"codex compact", codex, true},
-		{"startup", sessionStartPayload("startup"), false},
-		{"resume", sessionStartPayload("resume"), false},
-		{"clear", sessionStartPayload("clear"), false},
-		{"no input", "", false},
+		{name: "claude compact", payload: sessionStartPayload("compact"), wantHint: true},
+		{name: "codex compact", payload: codex, wantHint: true},
+		{name: "codex compact after revert", payload: reverted, wantHint: true},
+		{name: "codex fork compact", payload: forked, wantHint: true},
+		{name: "rejected memory mode", payload: sessionStartPayload("compact"), wantHint: true, mode: "hosted_reader"},
+		{name: "startup", payload: sessionStartPayload("startup")},
+		{name: "resume", payload: sessionStartPayload("resume")},
+		{name: "clear", payload: sessionStartPayload("clear")},
+		{name: "no input"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("AGENTSVIEW_MEMORY_MODE", tc.mode)
 			stubLaunchProcesses(t, fakeProcess{name: "sh"})
 			var stdout bytes.Buffer
 			cmd := newMemorySessionStartCommand()
@@ -145,6 +162,16 @@ func TestMemorySessionStartHookPointsCompactedSessionToHistory(t *testing.T) {
 				"include_active: true", "include_one_shot: true", "include_automated: true",
 			} {
 				assert.Contains(t, stdout.String(), want)
+			}
+			if tc.payload == reverted {
+				assert.Contains(t, stdout.String(), `session_id "`+childSessionID+`_`+revertPage+`" (turns since a revert`)
+			} else {
+				assert.NotContains(t, stdout.String(), "revert")
+			}
+			if tc.payload == forked {
+				assert.Contains(t, stdout.String(), `session_id "`+forkParent+`" (the session this one was forked from: only its matches before 2026-09-01T11:00:00Z)`)
+			} else {
+				assert.NotContains(t, stdout.String(), "forked")
 			}
 			// Without the MCP server the agent still needs the transcript file.
 			assert.NotContains(t, stdout.String(), "instead of reading")
