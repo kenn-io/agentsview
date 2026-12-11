@@ -982,20 +982,23 @@ func writeClaudeCompactSeparator(b *strings.Builder, first *bool) {
 	b.WriteByte(',')
 }
 
+// lastAssistantMessage returns the most recent non-system assistant message.
+func lastAssistantMessage(messages []ParsedMessage) (ParsedMessage, bool) {
+	for _, m := range slices.Backward(messages) {
+		if !m.IsSystem && m.Role == RoleAssistant {
+			return m, true
+		}
+	}
+	return ParsedMessage{}, false
+}
+
 // lastAssistantStopReason returns the StopReason of the most
 // recent assistant message in the slice, or "" when there is
 // none. Used by Classify to decide between awaiting_user and
 // clean for sessions that ended without an orphan tool_use.
 func lastAssistantStopReason(messages []ParsedMessage) string {
-	for _, v := range slices.Backward(messages) {
-		if v.IsSystem {
-			continue
-		}
-		if v.Role == RoleAssistant {
-			return v.StopReason
-		}
-	}
-	return ""
+	m, _ := lastAssistantMessage(messages)
+	return m.StopReason
 }
 
 // stopReason reads how the last turn stopped. Other agents share this
@@ -1013,16 +1016,11 @@ func (o claudeParseOptions) stopReason(messages []ParsedMessage) string {
 // "stop_sequence". That counts as a finished turn. A real model's
 // stop_sequence doesn't.
 func claudeStopReason(messages []ParsedMessage) string {
-	for _, m := range slices.Backward(messages) {
-		if m.IsSystem || m.Role != RoleAssistant {
-			continue
-		}
-		if m.Model == "<synthetic>" && m.StopReason == "stop_sequence" {
-			return "end_turn"
-		}
-		return m.StopReason
+	m, _ := lastAssistantMessage(messages)
+	if m.Model == "<synthetic>" && m.StopReason == "stop_sequence" {
+		return "end_turn"
 	}
-	return ""
+	return m.StopReason
 }
 
 // claudeParseSessionFrom parses only new lines from a Claude JSONL
