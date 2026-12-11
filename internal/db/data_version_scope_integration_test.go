@@ -3273,3 +3273,51 @@ func TestAcceptedPlanUpgradeReparsesInPlace(t *testing.T) {
 		assert.Equal(t, tc.subtype, messages[0].SourceSubtype, tc.id)
 	}
 }
+
+func TestAcceptedPlanUsageOnlyUpgradeReparsesInPlace(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	line := `{"type":"user","uuid":"u1","timestamp":"2026-10-01T10:00:00Z",%s"message":{"role":"user","content":"Implement the following plan:\n\n# Add dark mode"}}` + "\n"
+	dbtest.WriteTestFile(t, filepath.Join(root, "project", "accepted.jsonl"), fmt.Appendf(nil, line, `"planContent":"# Add dark mode",`))
+	dbtest.WriteTestFile(t, filepath.Join(root, "project", "pasted.jsonl"), fmt.Appendf(nil, line, ""))
+	dbtest.WriteTestFile(t, filepath.Join(root, "project", "unrelated.jsonl"), []byte(`{"type":"user","uuid":"u1","timestamp":"2026-10-01T10:00:00Z","planContent":"unrelated","message":{"role":"user","content":"Ordinary prompt"}}`+"\n"))
+
+	database := dbtest.OpenTestDB(t)
+	database.SetArchiveContent(config.ArchiveContentUsage)
+	cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, DisableFilesystemProjectDiscovery: true}
+	engine := sync.NewEngine(ctx, database, cfg)
+	require.Equal(t, 3, engine.SyncAll(ctx, nil).Synced)
+	engine.Close()
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE sessions SET is_automated = 1 WHERE id IN ('accepted', 'pasted')`)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE sessions SET data_version = 221`)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `PRAGMA user_version = 221`)
+		return err
+	}))
+	path := database.Path()
+	require.NoError(t, database.Close())
+	database, err := db.OpenIsolatedWithArchiveContent(ctx, path, config.ArchiveContentUsage)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	engine = sync.NewEngine(ctx, database, cfg)
+	t.Cleanup(engine.Close)
+	stats := engine.SyncAll(ctx, nil)
+	require.Zero(t, stats.Failed)
+	assert.Equal(t, 1, stats.Synced)
+	assert.Equal(t, 2, stats.Skipped)
+	for _, tc := range []struct {
+		id        string
+		automated bool
+	}{{"accepted", false}, {"pasted", true}} {
+		session, err := database.GetSession(ctx, tc.id)
+		require.NoError(t, err)
+		require.NotNil(t, session)
+		assert.Equal(t, tc.automated, session.IsAutomated, tc.id)
+	}
+}
