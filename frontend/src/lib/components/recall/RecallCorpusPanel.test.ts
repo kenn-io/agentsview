@@ -408,6 +408,65 @@ describe("RecallCorpusPanel", () => {
     expect((await queryTimeline()).names).toEqual(["Entries", "Extraction status"]);
   });
 
+  it("shows extraction progress as it lands without a manual refresh", async () => {
+    const defaultFetch = fetchMock as unknown as (input: RequestInfo | URL) => Promise<Response>;
+    let statusRequests = 0;
+    let entryRequests = 0;
+    const json = (body: unknown) =>
+      new Response(JSON.stringify(body), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = requestUrl(input);
+      if (url.includes("/recall/extraction/status")) {
+        statusRequests++;
+        return json({
+          configured: true,
+          fingerprint: "generation-active",
+          source_runs: ["generation-active"],
+          generations: [],
+          stats: {
+            pending: statusRequests > 1 ? 1 : 3,
+            partial: 0,
+            done: statusRequests > 1 ? 2 : 0,
+            failed: 0,
+            units_done: 0,
+            units_total: 0,
+            entries: statusRequests > 1 ? 1 : 0,
+          },
+          eligible_backlog: 3,
+        });
+      }
+      if (url.includes("/recall/entries?")) {
+        entryRequests++;
+        if (entryRequests === 1) return json({ entries: [], trusted_only: false });
+        return json({
+          entries: [reviewFixture({ id: "recall-first", title: "First distilled entry" })],
+          trusted_only: false,
+        });
+      }
+      return defaultFetch(input);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    try {
+      component = mount(RecallCorpusPanel, { target: document.body });
+      await vi.waitFor(() => {
+        expect(document.body.textContent).toContain("0 done");
+      });
+
+      await vi.advanceTimersByTimeAsync(60_000);
+
+      await vi.waitFor(() => {
+        expect(document.body.textContent).toContain("2 done");
+        expect(document.body.textContent).toContain("First distilled entry");
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps the previous query timing when a refresh's status request fails", async () => {
     // The clock stands still during the first load, so it measures 0 ms. It
     // jumps by 500 ms while the refresh's entries request is in flight, so a

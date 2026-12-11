@@ -22,6 +22,8 @@
   let removeKey = $state(false);
   let model = $state(settings.recallExtract?.model ?? "");
   let models = $state<string[]>([]);
+  // Set once a server lists no models, so the model's name is typed.
+  let typeModel = $state(false);
   let testState = $state<"idle" | "testing" | "listed" | "works" | "failed">("idle");
   let testError = $state("");
   let saving = $state(false);
@@ -63,6 +65,7 @@
   function editedServer(): void {
     clearTest();
     models = [];
+    typeModel = false;
     model = saved?.model ?? "";
   }
 
@@ -77,7 +80,7 @@
     // The first Test lists models; once one is picked, Test checks it.
     // Dropping the key changes nothing else, so Test checks the saved model.
     const keyRemovedOnly = removeKey && !endpoint && !keyInput && !!model && model === saved?.model;
-    const checkModel = !!model && (models.length > 0 || keyRemovedOnly);
+    const checkModel = !!model && (models.length > 0 || typeModel || keyRemovedOnly);
     testState = "testing";
     testError = "";
     try {
@@ -91,11 +94,13 @@
         return;
       }
       models = res.models ?? [];
+      typeModel = models.length === 0;
       if (!models.includes(model)) model = models.length === 1 ? models[0]! : "";
       testState = "listed";
     } catch (e) {
       testError = hidePaths(generatedErrorMessage(e)) || m.settings_recall_test_failed();
       testState = "failed";
+      if (!checkModel) typeModel = true;
     }
   }
 
@@ -201,16 +206,30 @@
     <div class="setting-row">
       <span class="setting-label">{m.settings_recall_model_label()}</span>
       <div class="control-stack">
-        <Typeahead
-          options={modelOptions}
-          value={model}
-          disabled={unavailable || busy || modelChoices.length === 0}
-          fallbackLabel={model || modelPlaceholder}
-          placeholder={modelPlaceholder}
-          title={m.settings_recall_model_label()}
-          emptyLabel={m.settings_recall_model_none()}
-          onselect={chooseModel}
-        />
+        {#if typeModel}
+          <TextInput
+            class="setting-input"
+            size="md"
+            block
+            autocomplete="off"
+            ariaLabel={m.settings_recall_model_label()}
+            disabled={unavailable || busy}
+            bind:value={model}
+            oninput={clearTest}
+          />
+          <p class="setting-hint">{m.settings_recall_model_type_hint()}</p>
+        {:else}
+          <Typeahead
+            options={modelOptions}
+            value={model}
+            disabled={unavailable || busy || modelChoices.length === 0}
+            fallbackLabel={model || modelPlaceholder}
+            placeholder={modelPlaceholder}
+            title={m.settings_recall_model_label()}
+            emptyLabel={m.settings_recall_model_none()}
+            onselect={chooseModel}
+          />
+        {/if}
       </div>
     </div>
 
