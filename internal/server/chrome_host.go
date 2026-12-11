@@ -28,6 +28,7 @@ type chromeConnection struct {
 
 type chromeHost struct {
 	syncMu     sync.Mutex
+	serveMu    sync.Mutex
 	mu         sync.Mutex
 	connection *chromeConnection
 	// stop closes the endpoint and removes its files; nil until served.
@@ -36,10 +37,24 @@ type chromeHost struct {
 	setup  func() (string, error)
 }
 
-// ServeChromeHost binds the private endpoint before starting its accept loop.
+// ServeChromeHost serves the private endpoint once. A later call keeps the
+// endpoint already serving, so setting up Chrome twice stays harmless.
+func (s *Server) ServeChromeHost(ctx context.Context, socketPath string) error {
+	s.chrome.serveMu.Lock()
+	defer s.chrome.serveMu.Unlock()
+	s.chrome.mu.Lock()
+	serving := s.chrome.stop != nil
+	s.chrome.mu.Unlock()
+	if serving {
+		return nil
+	}
+	return s.listenChromeHost(ctx, socketPath)
+}
+
+// listenChromeHost binds the private endpoint before starting its accept loop.
 // The endpoint closes when ctx ends or the server shuts down. Closing removes
 // the socket, its lock file, and the socket directory if this call created it.
-func (s *Server) ServeChromeHost(ctx context.Context, socketPath string) error {
+func (s *Server) listenChromeHost(ctx context.Context, socketPath string) error {
 	if _, local := s.db.(*db.DB); !local || s.db.ReadOnly() {
 		return nil
 	}

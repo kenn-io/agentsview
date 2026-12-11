@@ -20,6 +20,7 @@ import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/chromehost"
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/web"
 	"go.kenn.io/kit/atomicfile"
 	"go.kenn.io/kit/safefileio"
@@ -44,6 +45,18 @@ func newChromeCommand() *cobra.Command {
 		return nil
 	}})
 	return cmd
+}
+
+// chromeSetupServing runs setup, then starts the Chrome host on the running
+// server so Chrome can connect without a restart.
+func chromeSetupServing(ctx context.Context, dataDir string, srv func() *server.Server, setup func(string) (string, error)) func() (string, error) {
+	return func() (string, error) {
+		folder, err := setup(dataDir)
+		if err != nil {
+			return "", err
+		}
+		return folder, startChromeHost(ctx, dataDir, srv())
+	}
 }
 
 func newChromeHostCommand() *cobra.Command {
