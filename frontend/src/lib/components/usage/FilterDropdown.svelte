@@ -13,6 +13,8 @@
   interface FilterItem {
     id?: string;
     name: string;
+    /** Display label when name is an opaque identity (e.g. branch tokens). */
+    label?: string;
     count?: number;
     description?: string;
   }
@@ -21,8 +23,10 @@
     label: string;
     selectedLabel?: string;
     items: FilterItem[];
-    /** Comma-separated list of excluded item IDs. */
+    /** Separator-joined list of excluded item IDs. */
     excludedCsv: string;
+    /** List separator; branch tokens can contain commas. */
+    separator?: string;
     onToggle: (id: string) => void;
     onSelectAll?: () => void;
     onDeselectAll?: () => void;
@@ -37,6 +41,7 @@
     selectedLabel = "",
     items,
     excludedCsv,
+    separator = ",",
     onToggle,
     onSelectAll,
     onDeselectAll,
@@ -50,7 +55,7 @@
   }
 
   const filterSet = $derived(
-    new Set(excludedCsv ? excludedCsv.split(",") : []),
+    new Set(excludedCsv ? excludedCsv.split(separator) : []),
   );
 
   const listedFilteredCount = $derived(
@@ -70,11 +75,25 @@
     items.length - listedFilteredCount,
   );
 
+  function singleItemLabel(item: FilterItem): string {
+    const display = item.label ?? item.name;
+    const maxLen = 20;
+    if (display.length > maxLen) {
+      return `${label}: ${display.slice(0, maxLen)}...`;
+    }
+    return `${label}: ${display}`;
+  }
+
   const buttonLabel = $derived.by(() => {
     if (selectedLabel) return `${label}: ${selectedLabel}`;
     if (filteredCount === 0) return m.usage_filter_all({ label });
     if (mode === "include") {
-      if (filteredCount === 1) return `${label}: ${excludedCsv}`;
+      if (filteredCount === 1) {
+        // Resolve the display label: the name can be an opaque token
+        // (branch tokens embed a control-character separator).
+        const selected = items.find((item) => filterSet.has(itemId(item)));
+        if (selected) return singleItemLabel(selected);
+      }
       return m.usage_filter_selected({
         label,
         countLabel: formatCount(filteredCount),
@@ -84,13 +103,7 @@
       const visible = items.find(
         (item) => !filterSet.has(itemId(item)),
       );
-      if (visible) {
-        const maxLen = 20;
-        if (visible.name.length > maxLen) {
-          return `${label}: ${visible.name.slice(0, maxLen)}...`;
-        }
-        return `${label}: ${visible.name}`;
-      }
+      if (visible) return singleItemLabel(visible);
     }
     if (visibleCount === 0 && unlistedFilteredCount === 0) {
       return m.usage_filter_none({ label });
@@ -135,7 +148,7 @@
           : !filterSet.has(id);
       return {
         id,
-        label: item.name,
+        label: item.label ?? item.name,
         description: item.description,
         active: included,
         count: item.count,

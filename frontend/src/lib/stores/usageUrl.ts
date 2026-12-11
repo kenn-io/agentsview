@@ -27,6 +27,7 @@ export interface UsageUrlState {
   excludedProjects: string;
   excludedProjectKeys: string;
   excludedAgents: string;
+  selectedGitBranch: string;
   excludedModels: string;
 }
 
@@ -57,6 +58,11 @@ export function buildUsageUrlParams(state: UsageUrlState): Record<string, string
   // set. Keep them in live request state only; URLs outlive that scope.
   if (state.excludedAgents) {
     params["exclude_agent"] = state.excludedAgents;
+  }
+  // "branch" (not "git_branch") because session filters already own the
+  // git_branch key when usage and session params merge into one URL.
+  if (state.selectedGitBranch) {
+    params["branch"] = state.selectedGitBranch;
   }
   return params;
 }

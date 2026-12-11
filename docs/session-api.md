@@ -132,6 +132,7 @@ metadata endpoints:
 GET /api/v1/projects
 GET /api/v1/machines
 GET /api/v1/branches
+GET /api/v1/branch-names
 GET /api/v1/agents
 ```
 
@@ -143,8 +144,9 @@ sessions. Without a selector, the response omits `resolved_machines`. Visibility
 flags never limit resolution. Unknown or ambiguous selectors return HTTP 400
 along with known choices.
 
-`GET /api/v1/branches` returns distinct `(project, branch)` pairs and an opaque
-`token` field:
+`GET /api/v1/branches` preserves the stable project-qualified metadata
+contract. It returns distinct `(project, branch)` pairs, ordered by project and
+branch, plus an opaque token for exact filtering:
 
 ```json
 {
@@ -163,6 +165,36 @@ branch-aware endpoints. Treat it as opaque and URL-encode it in manual HTTP
 calls. Because the token is scoped to both project and branch, `app-a/main` and
 `app-b/main` stay distinct, and an empty branch stays distinct from a literal
 `unknown` branch.
+
+`GET /api/v1/branch-names` is the bounded name-search contract used by filter
+pickers. It deduplicates same-named branches after applying project scope and
+orders names by the most recent matching session activity, then branch name.
+Search is case-insensitive and matches branch-name substrings.
+
+| Query parameter | Meaning |
+|-----------------|---------|
+| `search` | Optional case-insensitive branch-name substring |
+| `projects` | Optional repeated project filter applied before branch-name deduplication |
+| `scope` | `roots` by default; `all` also includes subagent and fork sessions |
+| `limit` | Maximum branch names, from 1 through 100; default 100 |
+| `include_one_shot` | Include one-shot sessions; default false |
+| `include_automated` | Include automated sessions; default false |
+
+```json
+{
+  "branches": [
+    {
+      "branch": "main"
+    }
+  ],
+  "has_more": false
+}
+```
+
+`has_more` is true when additional matching names exist beyond the requested
+limit. Branch-aware endpoints accept these names directly in `git_branch` for
+name-based filtering, or the token from `/api/v1/branches` for an exact
+project/branch identity.
 
 ## Commands
 
@@ -353,7 +385,7 @@ therefore appears on both dates.
 | `--project`           | `project`           | string                                                                                                                                                                            |
 | `--exclude-project`   | `exclude_project`   | string                                                                                                                                                                            |
 | `--machine`           | `machine`           | string                                                                                                                                                                            |
-| —                     | `git_branch`        | opaque token from `GET /api/v1/branches`                                                                                                                                          |
+| `--branch`            | `git_branch`        | Branch name; the CLI requires `--project` and sends an exact opaque token. Direct HTTP callers may use a name or token                                                            |
 | `--agent`             | `agent`             | string                                                                                                                                                                            |
 | `--date`              | `date`              | `YYYY-MM-DD`                                                                                                                                                                      |
 | `--date-from`         | `date_from`         | `YYYY-MM-DD`                                                                                                                                                                      |
@@ -1012,7 +1044,7 @@ filters and exempts child sessions from the one-shot exclusion.
 | `--project`           | `project`              | string                                                                                                                                                                            |
 | `--exclude-project`   | `exclude_project`      | string                                                                                                                                                                            |
 | `--machine`           | `machine`              | string                                                                                                                                                                            |
-| —                     | `git_branch`           | opaque token from `GET /api/v1/branches`                                                                                                                                          |
+| `--branch`            | `git_branch`           | Branch name; requires `--project`. The HTTP param takes an opaque token from `GET /api/v1/branches`, which the flag encodes                                                       |
 | `--agent`             | `agent`                | string                                                                                                                                                                            |
 | `--date`              | `date`                 | `YYYY-MM-DD`                                                                                                                                                                      |
 | `--date-from`         | `date_from`            | `YYYY-MM-DD`                                                                                                                                                                      |
@@ -1543,7 +1575,7 @@ subject to the ordinary 30-second operation timeout.
 | `timezone`   | IANA timezone name; default `UTC`                          |
 | `bucket`     | Optional bucket override: `5m`, `15m`, `1h`, `1d`, or `1w` |
 | `project`    | Filter by project                                          |
-| `git_branch` | Filter by opaque branch token from `GET /api/v1/branches`  |
+| `git_branch` | Branch name or opaque project/branch token from `GET /api/v1/branches`; the CLI `--branch` flag encodes the token |
 | `agent`      | Filter by agent                                            |
 | `machine`    | Exact ID, alias, ID/alias list, or unique whole display label; unknown or ambiguous values return HTTP 400 |
 | `automation` | `all`, `interactive`, or `automated`; default `all`        |
@@ -1654,6 +1686,7 @@ Response excerpt:
   "by_project": [{"key": "agentsview", "agent_minutes": 96.4, "cost": {"microdollars": 4200000}}],
   "by_model": [{"key": "claude-sonnet-4-6", "agent_minutes": 80.0, "cost": {"microdollars": 3100000}}],
   "by_agent": [{"key": "codex", "agent_minutes": 64.0, "cost": {"microdollars": 2850000}}],
+  "by_branch": [{"project": "agentsview", "branch": "main", "agent_minutes": 96.4, "cost": {"microdollars": 4200000}}],
   "by_session": [
     {
       "session_id": "codex:abc",
@@ -1675,9 +1708,11 @@ Response excerpt:
 ```
 
 Breakdown rows include total, automated, interactive, and subagent minutes and
-costs. Session rows without reliable timestamped activity report
-`"timing_quality": "untimed"` and `agent_minutes: null`, though they can still
-contribute cost and output tokens when usage rows exist.
+costs. `by_branch` rows carry `project` and `branch` as separate fields; an
+empty `branch` means no recorded branch. Session rows without reliable
+timestamped activity report `"timing_quality": "untimed"` and
+`agent_minutes: null`, though they can still contribute cost and output tokens
+when usage rows exist.
 
 Schema v6 returns at most the first 200 session rows in `by_session` and no
 longer returns raw activity intervals. To fetch later pages, alternate sorts,

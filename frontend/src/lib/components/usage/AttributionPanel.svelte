@@ -6,6 +6,10 @@
   import { Button, overlayScrollbars } from "@kenn-io/kit-ui";
   import { seriesSwatchBackground, type SeriesStyle } from "@kenn-io/kit-ui/utils/palette";
   import { shortenId } from "../../utils/shortId.js";
+  import {
+    branchFilterToken,
+    branchLabel,
+  } from "../../branchFilters.js";
   import Treemap from "./Treemap.svelte";
   import { TREEMAP_SCALES, type TreemapScale } from "./treemapScale.js";
   import { m } from "../../i18n/index.js";
@@ -37,6 +41,9 @@
   const view = $derived(usage.toggles.attribution.view);
   const tileScale = $derived(usage.toggles.attribution.tileScale);
   const isTokenMode = $derived(usage.mode === "token");
+  const noBranchLabel = $derived(m.shared_no_branch());
+  const UNATTRIBUTED_ID = "__unattributed__";
+  const OTHER_ID = "__attribution_other__";
 
   interface Row {
     id: string;
@@ -47,6 +54,7 @@
     pct: number;
     // Billed only as plan usage: no tokens or cost to show.
     planOnly: boolean;
+    selectable: boolean;
   }
 
   let panel: HTMLElement;
@@ -99,12 +107,7 @@
     const s = usage.attributionSummary ?? usage.summary;
     if (!s && !zoomedProject) return [];
 
-    let items: Array<{
-      id: string;
-      label: string;
-      value: number;
-      planOnly?: boolean;
-    }> = [];
+    let items: RowItem[] = [];
 
     if (zoomedProject && groupBy === "project") {
       const zoomRows = usage.zoomRows ?? [];
@@ -140,6 +143,27 @@
           m.inputTokens + m.outputTokens + m.cacheCreationTokens + m.cacheReadTokens === 0 &&
           (isTokenMode || m.cost.microdollars === 0),
       }));
+    } else if (groupBy === "branch") {
+      items = s!.branchTotals.map((b) => ({
+        id: branchFilterToken(b.project_key, b.branch),
+        label: branchLabel(b.project, b.branch, noBranchLabel),
+        value: isTokenMode
+          ? sumSelectedTokens(b, usage.selectedTokenTypes)
+          : b.cost.microdollars,
+      }));
+      const attributed = items.reduce((sum, item) => sum + item.value, 0);
+      const total = isTokenMode
+        ? sumSelectedTokens(s!.totals, usage.selectedTokenTypes)
+        : s!.totals.totalCost.microdollars;
+      const unattributed = Math.max(0, total - attributed);
+      if (unattributed > 0) {
+        items.push({
+          id: UNATTRIBUTED_ID,
+          label: m.usage_unattributed(),
+          value: unattributed,
+          selectable: false,
+        });
+      }
     } else {
       items = s!.agentTotals.map((a) => ({
         id: a.agent,
@@ -151,8 +175,70 @@
     }
 
     items.sort((a, b) => b.value - a.value);
-    return items;
+    return groupBy === "branch" && !zoomedProject ? foldBranchItems(items) : items;
   });
+
+  // An archive can hold thousands of (project, branch) pairs, and branch
+  // cost has a long tail: on one 90-day archive of 1,900 pairs the largest
+  // 39 held half the cost and the largest 200 three quarters. The rail and
+  // list name the largest 199 and sum the rest into one row, so the totals
+  // still add up without rendering every pair. The branch filter reaches any
+  // branch the panel does not name.
+  const BRANCH_ROW_LIMIT = 200;
+  // One SVG group is drawn per tile, and tiles past the largest few dozen
+  // are too small to read, so the treemap folds sooner than the rows do.
+  const TREEMAP_MAX_TILES = 40;
+
+  // Rows past the tile cap join the Other tile, or start one, so the treemap
+  // still covers the whole total. Unattributed keeps its own tile.
+  function foldTreemapRows(all: Row[]): Row[] {
+    const aggregates = all.filter((row) => row.id === OTHER_ID || row.id === UNATTRIBUTED_ID);
+    const named = all.filter((row) => row.id !== OTHER_ID && row.id !== UNATTRIBUTED_ID);
+    const cap = TREEMAP_MAX_TILES - 1 - aggregates.filter((row) => row.id === UNATTRIBUTED_ID).length;
+    if (named.length + aggregates.length <= TREEMAP_MAX_TILES) return all;
+    const omitted = named.slice(cap);
+    const other = aggregates.find((row) => row.id === OTHER_ID);
+    const value = omitted.reduce((sum, row) => sum + row.value, other?.value ?? 0);
+    const total = all.reduce((sum, row) => sum + row.value, 0);
+    return [
+      ...named.slice(0, cap),
+      {
+        id: OTHER_ID,
+        label: m.shared_other(),
+        value,
+        ...styleFields(undefined),
+        pct: total > 0 ? value / total : 0,
+        planOnly: false,
+        selectable: false,
+      },
+      ...aggregates.filter((row) => row.id === UNATTRIBUTED_ID),
+    ];
+  }
+
+  interface RowItem {
+    id: string;
+    label: string;
+    value: number;
+    planOnly?: boolean;
+    selectable?: boolean;
+  }
+
+  function foldBranchItems(sorted: RowItem[]): RowItem[] {
+    const named = sorted.filter((item) => item.id !== UNATTRIBUTED_ID);
+    const unattributed = sorted.filter((item) => item.id === UNATTRIBUTED_ID);
+    if (named.length <= BRANCH_ROW_LIMIT) return [...named, ...unattributed];
+    const omitted = named.slice(BRANCH_ROW_LIMIT - 1);
+    return [
+      ...named.slice(0, BRANCH_ROW_LIMIT - 1),
+      {
+        id: OTHER_ID,
+        label: m.shared_other(),
+        value: omitted.reduce((sum, item) => sum + item.value, 0),
+        selectable: false,
+      },
+      ...unattributed,
+    ];
+  }
 
   function styleFields(style: SeriesStyle | undefined): Pick<Row, "style" | "swatch"> {
     const resolved = style ?? MUTED_STYLE;
@@ -172,28 +258,36 @@
       ),
       pct: total > 0 ? d.value / total : 0,
       planOnly: d.planOnly ?? false,
+      selectable: d.selectable ?? true,
     }));
   });
 
-  const treemapItems = $derived(
-    rows.map((r) => ({
+  // Zoomed rows are sessions, not attribution items, so they never select.
+  function isInteractive(row: Row): boolean {
+    return !zoomedProject && row.selectable;
+  }
+
+  const treemapItems = $derived.by(() => {
+    const total = rows.reduce((sum, item) => sum + item.value, 0);
+    const tiles = groupBy === "branch" && !zoomedProject ? foldTreemapRows(rows) : rows;
+    return tiles.map((r) => ({
       id: r.id,
       label: r.label,
       value: r.value,
       style: r.style,
       // Zoomed tiles cannot be selected, so the title names them; selectable
       // tiles take their name from the label and describe the click instead.
-      title: zoomedProject ? rowTitle(r.id, r.label) : undefined,
-      hint: zoomedProject ? undefined : rowTitle(r.id, r.label),
+      title: isInteractive(r) ? undefined : rowTitle(r.id, r.label),
+      hint: isInteractive(r) ? rowTitle(r.id, r.label) : undefined,
       selected: usage.isSelected(groupBy, r.id),
-      dimmed: !zoomedProject && hasSelection && !usage.isSelected(groupBy, r.id),
-      meta: fmtPct(r.value, rows.reduce(
-        (sum, item) => sum + item.value, 0,
-      )),
-    })),
-  );
+      dimmed: isInteractive(r) && hasSelection && !usage.isSelected(groupBy, r.id),
+      meta: fmtPct(r.value, total),
+      selectable: r.selectable,
+    }));
+  });
 
   function rowTitle(id: string, label: string): string {
+    if (id === UNATTRIBUTED_ID || id === OTHER_ID) return label;
     if (zoomedProject) {
       const row = usage.zoomRows?.find((row) => zoomRowId(row) === id);
       return row ? zoomRowText(row, usage.zoomRows!).title : label;
@@ -202,6 +296,7 @@
   }
 
   function handleSelect(id: string) {
+    if (id === UNATTRIBUTED_ID || id === OTHER_ID) return;
     usage.toggleSelection(groupBy, id);
   }
 
@@ -325,6 +420,13 @@
         >
           {m.analytics_col_agent()}
         </button>
+        <button
+          class="toggle-btn"
+          class:active={groupBy === "branch"}
+          onclick={() => handleGroupByChange("branch")}
+        >
+          {m.usage_branch()}
+        </button>
       </div>
       <div class="segment-toggle">
         <button
@@ -386,7 +488,7 @@
         </div>
         <div class="side-rail" {@attach overlayScrollbars({ axis: "y" })}>
           {#each rows as row, i (row.id)}
-            {#if zoomedProject}
+            {#if !isInteractive(row)}
               <div
                 class="rail-row"
                 data-row-id={row.id}
@@ -419,7 +521,7 @@
       <div class="list-view-frame">
       <div class="list-view">
         {#each rows as row, i (row.id)}
-          {#if zoomedProject}
+          {#if !isInteractive(row)}
             <div
               class="list-row"
               data-row-id={row.id}
@@ -552,6 +654,7 @@
     line-height: 1.45;
     border-radius: var(--radius-sm);
     transition: background 0.1s;
+    box-sizing: border-box;
   }
 
   .rail-row.selectable:hover {
@@ -666,6 +769,7 @@
     padding: 3px 6px;
     border-radius: var(--radius-sm);
     transition: background 0.1s;
+    box-sizing: border-box;
   }
 
   .list-row.selectable:hover {

@@ -133,19 +133,21 @@ has not linked it in `filing`. Both tools report
 [Friction Log](/docs/configuration/#friction-log) heuristics rather than ground
 truth.
 
-With `list_sessions`, you can filter by `labels` (every listed label must match),
-`model` (an exact model name recorded on a session's messages or usage events; matched over the whole session, while date filters select by session activity; each row lists its `models`), `include_children` (also return subagent and fork sessions, each matched on its own models),
-and `pr` (`owner/repo`, `owner/repo#123`, or `github.com::owner/repo#123`). Each
-returned row includes the session's labels, pull request links, and parent
-session. For details, see [labels](/docs/session-api/#agentsview-session-label)
-and [pull request links](/docs/session-api/#pull-request-links). The response
-sets `models_available` to `false` when the upstream server predates model
-reporting, so an empty `models` list there means unknown. Connection
-instructions use the `pr` filter before `search_content` finds references in
-tool results.
+With `list_sessions`, you can filter by `labels` (every listed label must
+match), `model` (an exact model name recorded on a session's messages or usage
+events; matched over the whole session, while date filters select by session
+activity; each row lists its `models`), `include_children` (also return subagent
+and fork sessions, each matched on its own models), and `pr` (`owner/repo`,
+`owner/repo#123`, or `github.com::owner/repo#123`). Each returned row includes
+the session's labels, pull request links, and parent session. For details, see
+[labels](/docs/session-api/#agentsview-session-label) and
+[pull request links](/docs/session-api/#pull-request-links). The response sets
+`models_available` to `false` when the upstream server predates model reporting,
+so an empty `models` list there means unknown. Connection instructions use the
+`pr` filter before `search_content` finds references in tool results.
 
-With Docbank and every optional tool enabled, the full tool list is about 98 KB.
-`TestNewServer_CatalogFitsBudget` fails if it grows past 98.5 KB.
+With Docbank and every optional tool enabled, the full tool list is about 100
+KB. `TestNewServer_CatalogFitsBudget` fails if it grows past 100.1 KB.
 
 Call `agentsview_skills` with `{}` to list the bundled guides, or with
 `{"name":"agentsview-finding-history"}` to read the conversation-history
@@ -477,6 +479,13 @@ both sides share any optional date range, agent, and machine filters you
 provide. The response returns each side's cost, tokens, and session count along
 with the differences, and like `get_usage_summary`, it includes one-shot
 sessions.
+
+`get_usage_summary` and `list_sessions` accept `git_branch` with `project` to
+narrow results to one branch of one project; a branch name alone returns an
+error. Pass `by_branch: true` to `get_usage_summary` to get cost per
+`(project, branch)` in `branchTotals` and in each day's `branchBreakdowns`. Both
+lists are empty without it. Usage that no session owns, such as account-level
+billing rows, appears in the totals but under no branch.
 
 `get_session_usage` reports tokens and cost for one session, matching the
 figures from

@@ -1,4 +1,5 @@
 import type { UsageSummaryResponse } from "../api/generated/index";
+import { branchFilterToken } from "../branchFilters.js";
 
 // Derives the summary for a sub-range of the window a loaded summary covers,
 // from its daily entries, so a chart selection shows totals before the
@@ -12,6 +13,7 @@ export function summaryForDateRange(
   const projectTotals = new Map<string, UsageSummaryResponse["projectTotals"][number]>();
   const modelTotals = new Map<string, UsageSummaryResponse["modelTotals"][number]>();
   const agentTotals = new Map<string, UsageSummaryResponse["agentTotals"][number]>();
+  const branchTotals = new Map<string, UsageSummaryResponse["branchTotals"][number]>();
   let inputTokens = 0;
   let outputTokens = 0;
   let cacheCreationTokens = 0;
@@ -76,6 +78,28 @@ export function summaryForDateRange(
       total.cost.microdollars += item.cost.microdollars;
       agentTotals.set(item.agent, total);
     }
+
+    // Branch totals exist only when the window was fetched with branch
+    // breakdowns, matching how the server folds them from the same days.
+    for (const item of day.branchBreakdowns ?? []) {
+      const key = branchFilterToken(item.project_key, item.branch);
+      const total = branchTotals.get(key) ?? {
+        project_key: item.project_key,
+        project: item.project,
+        branch: item.branch,
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheCreationTokens: 0,
+        cacheReadTokens: 0,
+        cost: { microdollars: 0 },
+      };
+      total.inputTokens += item.inputTokens;
+      total.outputTokens += item.outputTokens;
+      total.cacheCreationTokens += item.cacheCreationTokens;
+      total.cacheReadTokens += item.cacheReadTokens;
+      total.cost.microdollars += item.cost.microdollars;
+      branchTotals.set(key, total);
+    }
   }
 
   // Plan-only sessions have no usage events, so daily entries cannot place
@@ -123,6 +147,13 @@ export function summaryForDateRange(
     ),
     agentTotals: [...agentTotals.values()].sort(
       (a, b) => byCost(a, b) || a.agent.localeCompare(b.agent),
+    ),
+    branchTotals: [...branchTotals.values()].sort(
+      (a, b) =>
+        byCost(a, b) ||
+        a.project_key.localeCompare(b.project_key) ||
+        a.project.localeCompare(b.project) ||
+        a.branch.localeCompare(b.branch),
     ),
     cacheStats: {
       cacheReadTokens,

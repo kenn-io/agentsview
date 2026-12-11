@@ -22,6 +22,12 @@
   import { Card, EmptyState, overlayScrollbars, Typeahead, type TypeaheadOption } from "@kenn-io/kit-ui";
   import LoadError from "../shared/LoadError.svelte";
   import RefreshControl from "../shared/RefreshControl.svelte";
+  import BranchPicker from "../shared/BranchPicker.svelte";
+  import { searchBranches } from "../../api/client.js";
+  import {
+    branchPickerValues,
+    reconcileBranchFilterValues,
+  } from "../../branchFilters.js";
   import {
     addDays,
     endOfMonth,
@@ -216,6 +222,23 @@
       }),
     ];
   });
+  const branchProjects = $derived(activity.project ? [activity.project] : []);
+  const selectedBranchNames = $derived(
+    branchPickerValues(activity.branch ? [activity.branch] : []),
+  );
+
+  function searchActivityBranches(params: {
+    projects?: string[];
+    search: string;
+    limit: number;
+  }) {
+    return searchBranches({
+      ...params,
+      includeOneShot: true,
+      includeAutomated: true,
+      scope: "all",
+    });
+  }
   const automationOptions: TypeaheadOption[] = $derived([
     {
       name: "",
@@ -373,6 +396,14 @@
     activity.load();
   }
 
+  function onBranchChange(values: string[]) {
+    activity.setBranch(reconcileBranchFilterValues(
+      activity.branch ? [activity.branch] : [],
+      values,
+    )[0] ?? "");
+    activity.load();
+  }
+
   function onAutomationChange(value: string) {
     activity.setAutomation((value || "all") as Automation);
     activity.load();
@@ -459,6 +490,23 @@
         onselect={onMachineChange}
       />
     </FilterChip>
+
+    <BranchPicker
+      mode="single"
+      selected={selectedBranchNames}
+      projects={branchProjects}
+      search={searchActivityBranches}
+      label={m.activity_filter_by_branch()}
+      allLabel={m.activity_all_branches()}
+      idleLabel={m.activity_branch()}
+      placeholder={m.activity_filter_branches_placeholder()}
+      clearSearchLabel={m.shared_branch_clear_search()}
+      loadingLabel={m.shared_branch_loading()}
+      emptyLabel={m.shared_branch_no_match()}
+      refineLabel={m.shared_branch_refine()}
+      noBranchLabel={m.shared_no_branch()}
+      onChange={onBranchChange}
+    />
 
     <FilterChip active={activity.automation !== "all"}>
       <Typeahead

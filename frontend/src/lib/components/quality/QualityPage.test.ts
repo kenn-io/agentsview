@@ -11,6 +11,7 @@ import { events } from "../../stores/events.svelte.js";
 import { AnalyticsService, MetadataService } from "../../api/generated/index.js";
 import type { DbSignalsAnalyticsResponse as SignalsAnalyticsResponse } from "../../api/generated/index.js";
 import { sync } from "../../stores/sync.svelte.js";
+import { branchFilterToken } from "../../branchFilters.js";
 
 // @ts-ignore
 import QualityPage from "./QualityPage.svelte";
@@ -42,6 +43,8 @@ describe("QualityPage", () => {
     analytics.errors.signals = null;
     router.route = "sessions";
     router.params = {};
+    sessions.filters.branch = "";
+    analytics.branch = "";
     sync.serverVersion = null;
     vi.restoreAllMocks();
   });
@@ -165,6 +168,34 @@ describe("QualityPage", () => {
     component = mount(QualityPage, { target: document.body });
     await tick();
     expect(reportErrorShown).toHaveBeenCalledExactlyOnceWith("analytics");
+  });
+
+  it("loads signals for the branch filter set before the page opened", async () => {
+    const main = branchFilterToken("pl1:sha256:alpha", "main");
+    sessions.filters.branch = main;
+    const branchAtFetch: string[] = [];
+    vi.mocked(analytics.fetchSignalsForQuality).mockImplementation(async () => {
+      branchAtFetch.push(analytics.branch);
+    });
+
+    component = mount(QualityPage, { target: document.body });
+    await tick();
+
+    expect(analytics.branch).toBe(main);
+    expect(branchAtFetch.at(-1)).toBe(main);
+  });
+
+  it("reloads signals when only the branch filter changes", async () => {
+    component = mount(QualityPage, { target: document.body });
+    await tick();
+    vi.mocked(analytics.fetchSignalsForQuality).mockClear();
+
+    const dev = branchFilterToken("pl1:sha256:alpha", "dev");
+    sessions.filters.branch = dev;
+    await tick();
+
+    expect(analytics.branch).toBe(dev);
+    expect(analytics.fetchSignalsForQuality).toHaveBeenCalledTimes(1);
   });
 
   it("shows refresh activity while a filtered quality query is running", async () => {

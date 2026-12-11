@@ -28,6 +28,7 @@ const api = vi.hoisted(() => ({
   getProjects: vi.fn(),
   getAgents: vi.fn(),
   getMachines: vi.fn(),
+  getBranches: vi.fn(),
   deleteSession: vi.fn(),
   batchDeleteSessions: vi.fn(),
   restoreSession: vi.fn(),
@@ -96,6 +97,7 @@ vi.mock("../api/generated/index", () => ({
     getApiV1Projects: vi.fn((params) => api.getProjects(params)),
     getApiV1Agents: vi.fn((params) => api.getAgents(params)),
     getApiV1Machines: vi.fn((params) => api.getMachines(params)),
+    getApiV1Branches: vi.fn((params) => api.getBranches(params)),
     getApiV1Stats: vi.fn((params) => api.getStats(params)),
   },
 }));
@@ -1934,6 +1936,7 @@ describe("SessionsStore", () => {
       const f: Filters = {
         project: "myproj",
         machine: "host-a",
+        branch: "myproj\u001ffeature",
         agent: "claude",
         termination: "unclean",
         date: "2024-06-15",
@@ -1953,6 +1956,7 @@ describe("SessionsStore", () => {
       expect(filtersToParams(f)).toEqual({
         project: "myproj",
         machine: "host-a",
+        git_branch: "myproj\u001ffeature",
         agent: "claude",
         termination: "unclean",
         date: "2024-06-15",
@@ -1974,6 +1978,7 @@ describe("SessionsStore", () => {
       const original: Filters = {
         project: "myproj",
         machine: "host-a",
+        branch: "myproj\u001ffeature",
         agent: "claude",
         termination: "unclean",
         date: "2024-06-15",

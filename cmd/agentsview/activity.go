@@ -34,6 +34,7 @@ type ActivityReportConfig struct {
 	Timezone            string
 	Bucket              string
 	Project             string
+	Branch              string
 	Agent               string
 	Machine             string
 	JSON                bool
@@ -70,6 +71,10 @@ func runActivityReport(ctx context.Context, cfg ActivityReportConfig) error {
 			return cliValidationError(err,
 				"Use --date YYYY-MM-DD, or --preset custom with --from/--to RFC3339; use an IANA --timezone and --bucket 5m, 15m, 1h, 1d, or 1w. Run `agentsview activity report --help` for details.")
 		}
+	}
+	if _, err := branchFilterToken(cfg.Project, cfg.Branch); err != nil {
+		return cliValidationError(err,
+			"Pass --project with --branch; a branch name alone can match several projects.")
 	}
 	backend, cleanup, err := resolveArchiveQueryBackend(ctx, archiveQueryPolicy{
 		Command:              cfg.cmd,
@@ -145,6 +150,13 @@ func fetchHTTPActivityReport(
 			return activity.Report{}, err
 		}
 		q.Date = &runtime.Date{Time: date}
+	}
+	gitBranch, err := branchFilterToken(cfg.Project, cfg.Branch)
+	if err != nil {
+		return activity.Report{}, err
+	}
+	if gitBranch != "" {
+		q.GitBranch = new(gitBranch)
 	}
 	api, err := apiclient.NewHTTPClient(tr.URL, authToken, &http.Client{Timeout: 0})
 	if err != nil {
@@ -318,6 +330,7 @@ type cliActivityCursorQuery struct {
 type cliActivityCursorFilter struct {
 	Timezone         string `json:"timezone"`
 	Project          string `json:"project,omitempty"`
+	GitBranch        string `json:"git_branch,omitempty"`
 	Agent            string `json:"agent,omitempty"`
 	Machine          string `json:"machine,omitempty"`
 	ExcludeOneShot   bool   `json:"exclude_one_shot"`
@@ -487,9 +500,14 @@ func resolveCLIActivitySelection(
 		return activity.Query{}, db.AnalyticsFilter{}, err
 	}
 
+	gitBranch, err := branchFilterToken(cfg.Project, cfg.Branch)
+	if err != nil {
+		return activity.Query{}, db.AnalyticsFilter{}, err
+	}
 	f := db.AnalyticsFilter{
 		Timezone:         tz,
 		Project:          cfg.Project,
+		GitBranch:        gitBranch,
 		Agent:            cfg.Agent,
 		Machine:          cfg.Machine,
 		ExcludeOneShot:   false,
@@ -533,7 +551,8 @@ func (cursor cliActivitySessionCursor) selection() (
 	}
 	f := db.AnalyticsFilter{
 		Timezone: cursor.Filter.Timezone, Project: cursor.Filter.Project,
-		Agent: cursor.Filter.Agent, Machine: cursor.Filter.Machine,
+		GitBranch: cursor.Filter.GitBranch,
+		Agent:     cursor.Filter.Agent, Machine: cursor.Filter.Machine,
 		ExcludeOneShot:   cursor.Filter.ExcludeOneShot,
 		ExcludeAutomated: cursor.Filter.ExcludeAutomated,
 	}
@@ -557,8 +576,8 @@ func newCLIActivitySessionCursor(
 			Bucket: q.Bucket, GapCapSeconds: q.GapCapSeconds,
 		},
 		Filter: cliActivityCursorFilter{
-			Timezone: f.Timezone, Project: f.Project, Agent: f.Agent,
-			Machine: f.Machine, ExcludeOneShot: f.ExcludeOneShot,
+			Timezone: f.Timezone, Project: f.Project, GitBranch: f.GitBranch,
+			Agent: f.Agent, Machine: f.Machine, ExcludeOneShot: f.ExcludeOneShot,
 			ExcludeAutomated: f.ExcludeAutomated,
 		},
 	}
@@ -603,6 +622,7 @@ func printActivityReportTo(w io.Writer, r activity.Report) {
 	printKeyMinutes(w, "By project", r.ByProject)
 	printKeyMinutes(w, "By model", r.ByModel)
 	printKeyMinutes(w, "By agent", r.ByAgent)
+	printBranchKeyMinutes(w, "By branch", r.ByBranch)
 	printActivitySessions(w, r.BySession)
 }
 
@@ -635,9 +655,34 @@ func printKeyMinutes(writer io.Writer, label string, rows []activity.KeyMinutes)
 		return
 	}
 	w := tabwriter.NewWriter(writer, 0, 4, 2, ' ', 0)
-	for _, row := range topKeyMinutes(rows, 5) {
+	for _, row := range firstN(rows, 5) {
 		fmt.Fprintf(w, "  %s\t%.1f min\n",
 			sanitizeTerminal(row.Key), row.AgentMinutes)
+	}
+	w.Flush()
+	fmt.Fprintln(writer)
+}
+
+func printBranchKeyMinutes(
+	writer io.Writer, label string, rows []activity.BranchKeyMinutes,
+) {
+	fmt.Fprintf(writer, "%s (top 5):\n", label)
+	if len(rows) == 0 {
+		fmt.Fprintln(writer, "  (none)")
+		fmt.Fprintln(writer)
+		return
+	}
+	w := tabwriter.NewWriter(writer, 0, 4, 2, ' ', 0)
+	for _, row := range firstN(rows, 5) {
+		branch := row.Branch
+		if branch == "" {
+			branch = "(no branch)"
+		}
+		key := branch
+		if row.Project != "" {
+			key = row.Project + "/" + branch
+		}
+		fmt.Fprintf(w, "  %s\t%.1f min\n", sanitizeTerminal(key), row.AgentMinutes)
 	}
 	w.Flush()
 	fmt.Fprintln(writer)
@@ -652,8 +697,7 @@ func printActivitySessions(writer io.Writer, rows []activity.SessionRow) {
 	}
 	w := tabwriter.NewWriter(writer, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(w, "  TITLE\tPROJECT\tAGENT\tMINUTES\tCOST")
-	limit := min(len(rows), 5)
-	for _, s := range rows[:limit] {
+	for _, s := range firstN(rows, 5) {
 		fmt.Fprintf(w, "  %s\t%s\t%s\t%s\t%s\n",
 			sanitizeTerminal(s.Title), sanitizeTerminal(s.Project),
 			sanitizeTerminal(s.Agent),
@@ -663,8 +707,7 @@ func printActivitySessions(writer io.Writer, rows []activity.SessionRow) {
 	w.Flush()
 }
 
-// topKeyMinutes returns the first n rows of rows (already sorted by the query).
-func topKeyMinutes(rows []activity.KeyMinutes, n int) []activity.KeyMinutes {
+func firstN[T any](rows []T, n int) []T {
 	return rows[:min(len(rows), n)]
 }
 

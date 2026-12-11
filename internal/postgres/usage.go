@@ -185,7 +185,8 @@ SELECT
 	'' AS usage_dedup_key,
 	s.project,
 	s.agent,
-	s.machine%s
+	s.machine,
+	s.git_branch%s
 FROM %s m
 JOIN sessions s ON m.session_id = s.id
 WHERE %s`
@@ -219,7 +220,8 @@ SELECT
 	END AS usage_dedup_key,
 	s.project,
 	s.agent,
-	s.machine%s
+	s.machine,
+	s.git_branch%s
 FROM %s ue
 JOIN sessions s ON s.id = ue.session_id
 WHERE %s`
@@ -377,6 +379,7 @@ type pgDailyUsageScanRow struct {
 	project                  string
 	agent                    string
 	machine                  string
+	gitBranch                string
 }
 
 func (r pgDailyUsageScanRow) UsageIdentity() activity.UsageIdentity {
@@ -449,13 +452,6 @@ func pgDailyUsageRowSelectFromRowsWithMachine(
 ) string {
 	return pgDailyUsageRowSelectFromRowsWithSession(
 		rowsSQL, includeMachine, "u.session_id", false, false, "")
-}
-
-func pgDailyUsageRowSelectFromSnapshotRowsWithMachine(
-	rowsSQL string, includeMachine bool,
-) string {
-	return pgDailyUsageRowSelectFromRowsWithSession(
-		rowsSQL, includeMachine, "u.snapshot_attribution_session_id", true, false, "")
 }
 
 func pgDailyUsageRowSelectFromRowsWithSession(
@@ -672,7 +668,8 @@ SELECT
 	cu.dedup_key AS usage_dedup_key,
 	'' AS project,
 	cu.agent,
-	'' AS machine
+	'' AS machine,
+	'' AS git_branch
 FROM %s cu
 WHERE %s AND %s
 `
@@ -684,10 +681,7 @@ func pgCursorUsageRowsSQLForBounds(
 	// Account usage rows carry no project or git branch and bypass the session
 	// filter, so any filter they cannot satisfy (project, machine, branch)
 	// must exclude them entirely rather than let them leak into totals.
-	if len(f.ProjectFilterLabels()) > 0 ||
-		len(f.ExcludedProjectFilterLabels()) > 0 ||
-		len(db.CSVFilterValues(f.Machine)) > 0 || f.GitBranch != "" || f.MinUserMessages > 0 ||
-		f.ExcludeOneShot || hasTermFilter || f.ActiveSince != "" {
+	if f.RequiresSessionScope() || hasTermFilter {
 		return "", false
 	}
 	where := "1=1"
@@ -734,9 +728,19 @@ func pgDailyUsageRowQuery(pb *paramBuilder, f db.UsageFilter, hasCursorTable boo
 		}
 	}
 	rowsSQL, filterWhere := pgSnapshotRankedDailyUsageRowsSQL(pb, rowsSQL, f, dialect)
-	return pgDailyUsageRowSelectFromSnapshotRowsWithMachine(
-		rowsSQL, f.Breakdowns) + "\nAND (" + filterWhere + ")"
+	branchColumn := ""
+	if f.BranchBreakdowns {
+		branchColumn = pgDailyUsageAttributedBranchColumn
+	}
+	return pgDailyUsageRowSelectFromRowsWithSession(
+		rowsSQL, f.Breakdowns, "u.snapshot_attribution_session_id", true, false, branchColumn,
+	) + "\nAND (" + filterWhere + ")"
 }
+
+// pgDailyUsageAttributedBranchColumn charges a deduplicated Claude snapshot to
+// the branch of the session that owns it, like project, agent, and machine.
+const pgDailyUsageAttributedBranchColumn = `,
+	CASE WHEN attributed.id IS NULL THEN u.git_branch ELSE attributed.git_branch END AS git_branch`
 
 func pgTopSessionsUsageRowQuery(pb *paramBuilder, f db.UsageFilter, includeSessionGroups bool, dialect db.QueryDialect) string {
 	bounds := pgUsageBoundsForFilter(pb, f)
@@ -1634,6 +1638,12 @@ type pgDailyUsageKey struct {
 	machine    string
 	model      string
 	providerID string
+	// gitBranch stays empty unless branch breakdowns are requested, so other
+	// reads keep one bucket per (date, project, agent, machine, model).
+	// branchAttributed separates a session with no recorded branch from
+	// account rows, which have no session to attribute.
+	gitBranch        string
+	branchAttributed bool
 }
 type pgDailyUsageBucket struct {
 	inputTok  int
@@ -1708,7 +1718,15 @@ func (s *Store) readDirectDailyUsage(ctx context.Context, f db.UsageFilter) (db.
 	var totalSavings money.Money
 
 	for rows.Next() {
-		r, scanErr := scanPGDailyUsageRowWithMachine(rows, f.Breakdowns)
+		var r pgDailyUsageScanRow
+		var scanErr error
+		if f.BranchBreakdowns {
+			var gitBranch string
+			r, scanErr = scanPGDailyUsageRowWithMachine(rows, f.Breakdowns, &gitBranch)
+			r.gitBranch = gitBranch
+		} else {
+			r, scanErr = scanPGDailyUsageRowWithMachine(rows, f.Breakdowns)
+		}
 		if scanErr != nil {
 			return db.DailyUsageResult{},
 				fmt.Errorf("scanning daily usage row: %w", scanErr)
@@ -1768,6 +1786,10 @@ func (s *Store) readDirectDailyUsage(ctx context.Context, f db.UsageFilter) (db.
 			date: date, project: r.project,
 			agent: r.agent, machine: r.machine, model: r.model,
 			providerID: r.providerID,
+		}
+		if f.BranchBreakdowns && r.sessionID != "" {
+			key.gitBranch = r.gitBranch
+			key.branchAttributed = true
 		}
 		b, ok := accum[key]
 		if !ok {
@@ -1829,7 +1851,13 @@ func (s *Store) readDirectDailyUsage(ctx context.Context, f db.UsageFilter) (db.
 				if a.providerID != b.providerID {
 					return a.providerID < b.providerID
 				}
-				return a.model < b.model
+				if a.model != b.model {
+					return a.model < b.model
+				}
+				if a.gitBranch != b.gitBranch {
+					return a.gitBranch < b.gitBranch
+				}
+				return !a.branchAttributed && b.branchAttributed
 			})
 			weights := make([]money.Money, len(keys))
 			for i, key := range keys {
@@ -1867,7 +1895,7 @@ func (s *Store) readDirectDailyUsage(ctx context.Context, f db.UsageFilter) (db.
 		}
 	}
 
-	if !f.Breakdowns {
+	if !f.Breakdowns && !f.BranchBreakdowns {
 		type dateModelKey struct {
 			date  string
 			model string
@@ -2024,6 +2052,19 @@ func (s *Store) readDirectDailyUsage(ctx context.Context, f db.UsageFilter) (db.
 		projects map[string]pgDailyUsageBucket
 		agents   map[string]pgDailyUsageBucket
 		machines map[string]pgDailyUsageBucket
+		branches map[[2]string]pgDailyUsageBucket // keyed by (project, branch)
+	}
+	addBucket := func(cur pgDailyUsageBucket, b *pgDailyUsageBucket, dimension string) (pgDailyUsageBucket, error) {
+		cur.inputTok += b.inputTok
+		cur.outputTok += b.outputTok
+		cur.cacheCr += b.cacheCr
+		cur.cacheRd += b.cacheRd
+		var err error
+		cur.cost, err = money.Add(cur.cost, b.cost)
+		if err != nil {
+			return cur, fmt.Errorf("summing pg %s breakdown cost: %w", dimension, err)
+		}
+		return cur, nil
 	}
 	days := make(map[string]*dayMaps, 64)
 	for key, b := range accum {
@@ -2034,56 +2075,32 @@ func (s *Store) readDirectDailyUsage(ctx context.Context, f db.UsageFilter) (db.
 				projects: make(map[string]pgDailyUsageBucket, 8),
 				agents:   make(map[string]pgDailyUsageBucket, 4),
 				machines: make(map[string]pgDailyUsageBucket, 4),
+				branches: make(map[[2]string]pgDailyUsageBucket),
 			}
 			days[key.date] = dm
 		}
-		cur := dm.models[key.model]
-		cur.inputTok += b.inputTok
-		cur.outputTok += b.outputTok
-		cur.cacheCr += b.cacheCr
-		cur.cacheRd += b.cacheRd
-		cur.cost, err = money.Add(cur.cost, b.cost)
-		if err != nil {
-			return db.DailyUsageResult{}, fmt.Errorf(
-				"summing pg model breakdown cost: %w", err)
+		if dm.models[key.model], err = addBucket(dm.models[key.model], b, "model"); err != nil {
+			return db.DailyUsageResult{}, err
 		}
-		dm.models[key.model] = cur
-
-		cur = dm.projects[key.project]
-		cur.inputTok += b.inputTok
-		cur.outputTok += b.outputTok
-		cur.cacheCr += b.cacheCr
-		cur.cacheRd += b.cacheRd
-		cur.cost, err = money.Add(cur.cost, b.cost)
-		if err != nil {
-			return db.DailyUsageResult{}, fmt.Errorf(
-				"summing pg project breakdown cost: %w", err)
+		// A branch-only read keeps project, agent, and machine lists empty,
+		// matching the cached read path in internal/db.
+		if f.Breakdowns {
+			if dm.projects[key.project], err = addBucket(dm.projects[key.project], b, "project"); err != nil {
+				return db.DailyUsageResult{}, err
+			}
+			if dm.agents[key.agent], err = addBucket(dm.agents[key.agent], b, "agent"); err != nil {
+				return db.DailyUsageResult{}, err
+			}
+			if dm.machines[key.machine], err = addBucket(dm.machines[key.machine], b, "machine"); err != nil {
+				return db.DailyUsageResult{}, err
+			}
 		}
-		dm.projects[key.project] = cur
-
-		cur = dm.agents[key.agent]
-		cur.inputTok += b.inputTok
-		cur.outputTok += b.outputTok
-		cur.cacheCr += b.cacheCr
-		cur.cacheRd += b.cacheRd
-		cur.cost, err = money.Add(cur.cost, b.cost)
-		if err != nil {
-			return db.DailyUsageResult{}, fmt.Errorf(
-				"summing pg agent breakdown cost: %w", err)
+		if f.BranchBreakdowns && key.branchAttributed {
+			branch := [2]string{key.project, key.gitBranch}
+			if dm.branches[branch], err = addBucket(dm.branches[branch], b, "branch"); err != nil {
+				return db.DailyUsageResult{}, err
+			}
 		}
-		dm.agents[key.agent] = cur
-
-		cur = dm.machines[key.machine]
-		cur.inputTok += b.inputTok
-		cur.outputTok += b.outputTok
-		cur.cacheCr += b.cacheCr
-		cur.cacheRd += b.cacheRd
-		cur.cost, err = money.Add(cur.cost, b.cost)
-		if err != nil {
-			return db.DailyUsageResult{}, fmt.Errorf(
-				"summing pg machine breakdown cost: %w", err)
-		}
-		dm.machines[key.machine] = cur
 	}
 
 	dateKeys := make([]string, 0, len(days))
@@ -2197,6 +2214,21 @@ func (s *Store) readDirectDailyUsage(ctx context.Context, f db.UsageFilter) (db.
 		})
 		entry.MachineBreakdowns = machineBreakdowns
 
+		branchBreakdowns := make([]db.BranchBreakdown, 0, len(dm.branches))
+		for branch, b := range dm.branches {
+			branchBreakdowns = append(branchBreakdowns, db.BranchBreakdown{
+				Project:             branch[0],
+				Branch:              branch[1],
+				InputTokens:         b.inputTok,
+				OutputTokens:        b.outputTok,
+				CacheCreationTokens: b.cacheCr,
+				CacheReadTokens:     b.cacheRd,
+				Cost:                b.cost,
+			})
+		}
+		db.SortBranchBreakdowns(branchBreakdowns)
+		entry.BranchBreakdowns = branchBreakdowns
+
 		daily = append(daily, entry)
 		totals.InputTokens += entry.InputTokens
 		totals.OutputTokens += entry.OutputTokens
@@ -2215,10 +2247,8 @@ func (s *Store) readDirectDailyUsage(ctx context.Context, f db.UsageFilter) (db.
 	totals.CacheSavings = totalSavings
 
 	var aiCredits float64
-	for _, d := range daily {
-		for _, ab := range d.AgentBreakdowns {
-			aiCredits += db.AICreditsFromCost(ab.Agent, ab.Cost)
-		}
+	for key, b := range accum {
+		aiCredits += db.AICreditsFromCost(key.agent, b.cost)
 	}
 	if aiCredits > 0 {
 		totals.CopilotAICredits = aiCredits

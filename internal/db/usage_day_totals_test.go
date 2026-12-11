@@ -258,6 +258,12 @@ func usageDayTotalsFilterCases() []struct {
 	}{
 		{"unfiltered", func(f *UsageFilter) {}},
 		{"breakdowns", func(f *UsageFilter) { f.Breakdowns = true }},
+		{"branch breakdowns", func(f *UsageFilter) { f.Breakdowns = true; f.BranchBreakdowns = true }},
+		{"branch breakdowns alone", func(f *UsageFilter) { f.BranchBreakdowns = true }},
+		{"branch breakdowns in one branch", func(f *UsageFilter) {
+			f.BranchBreakdowns = true
+			f.GitBranch = EncodeBranchFilterToken("project-0", "branch-0")
+		}},
 		{"project", func(f *UsageFilter) { f.Project = "project-0" }},
 		{"project labels", func(f *UsageFilter) { f.ProjectLabels = []string{"project-0", "project-1"} }},
 		{"agent", func(f *UsageFilter) { f.Agent = "claude" }},

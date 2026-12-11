@@ -25,6 +25,7 @@ function emptyUsageSummary(): UsageSummaryResponse {
     projectTotals: [],
     modelTotals: [],
     agentTotals: [],
+    branchTotals: [],
     sessionCounts: { total: 0, byProject: {}, byAgent: {} },
     cacheStats: {
       cacheReadTokens: 0,

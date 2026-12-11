@@ -136,7 +136,10 @@ type UsageFilter struct {
 	ProjectLabels        []string
 	ExcludeProjectLabels []string
 	// GitBranch is a branchListSep-joined list of opaque (project, branch) tokens (EncodeBranchFilterToken).
-	GitBranch          string
+	GitBranch string
+	// ExcludeGitBranch is a branchListSep-joined list of opaque (project, branch)
+	// tokens to exclude. Empty excludes nothing.
+	ExcludeGitBranch   string
 	Model              string // "" for all; supports comma-separated
 	ExcludeProject     string // comma-separated projects to exclude
 	ExcludeAgent       string // comma-separated agents to exclude
@@ -149,6 +152,7 @@ type UsageFilter struct {
 	ActiveSince        string // RFC3339 session recency cutoff
 	Termination        string // "", "clean", "unclean", "active", or "stale"
 	Breakdowns         bool   // populate Project/AgentBreakdowns per day
+	BranchBreakdowns   bool   // populate BranchBreakdowns per day
 	PairwiseSides      bool   // request ranking-derived comparison metadata
 	SkipSessionCounts  bool   // skip distinct session counts when callers do not need them
 	TopSessionsByGroup bool   // merge runs by project and group before ranking
@@ -193,6 +197,20 @@ func (f UsageFilter) ExcludedProjectFilterLabels() []string {
 		return nil
 	}
 	return CSVFilterValues(f.ExcludeProject)
+}
+
+// RequiresSessionScope reports whether any session-scoped filter is set;
+// cursor-imported usage rows carry no session attributes and cannot
+// satisfy such filters, so backends must drop them entirely. Termination
+// is session-scoped too, but each backend checks it separately because
+// its predicate compilation differs per backend.
+func (f UsageFilter) RequiresSessionScope() bool {
+	return len(f.ProjectFilterLabels()) > 0 ||
+		len(f.ExcludedProjectFilterLabels()) > 0 ||
+		len(CSVFilterValues(f.Machine)) > 0 || f.GitBranch != "" || f.ExcludeGitBranch != "" ||
+		f.MinUserMessages > 0 ||
+		f.ExcludeOneShot ||
+		f.ActiveSince != ""
 }
 
 func (f UsageFilter) appendUsageBranchFilterClauses(
@@ -475,7 +493,8 @@ SELECT
 	'' AS usage_dedup_key,
 	s.project,
 	s.agent,
-	s.machine
+	s.machine,
+	s.git_branch
 FROM messages m
 JOIN sessions s ON m.session_id = s.id
 WHERE %s
@@ -510,7 +529,8 @@ SELECT
 	END AS usage_dedup_key,
 	s.project,
 	s.agent,
-	s.machine
+	s.machine,
+	s.git_branch
 FROM usage_events ue
 JOIN sessions s ON s.id = ue.session_id
 WHERE %s`
@@ -541,7 +561,8 @@ SELECT
 	'' AS usage_dedup_key,
 	s.project,
 	s.agent,
-	s.machine
+	s.machine,
+	s.git_branch
 FROM %s m
 JOIN sessions s ON m.session_id = s.id
 WHERE %s`
@@ -575,7 +596,8 @@ SELECT
 	END AS usage_dedup_key,
 	s.project,
 	s.agent,
-	s.machine
+	s.machine,
+	s.git_branch
 FROM %s ue
 JOIN sessions s ON s.id = ue.session_id
 WHERE %s`
@@ -754,6 +776,7 @@ type dailyUsageScanRow struct {
 	project                  string
 	agent                    string
 	machine                  string
+	gitBranch                string
 }
 
 func (r dailyUsageScanRow) UsageIdentity() activity.UsageIdentity {
@@ -819,7 +842,7 @@ func usageRowSelect() string {
 }
 
 func dailyUsageRowSelectFromRows(rowsSQL string) string {
-	return dailyUsageRowSelectFromRowsWithMachine(rowsSQL, false)
+	return dailyUsageRowSelectFromRowsWithBreakdowns(rowsSQL, false, false)
 }
 
 // dailyUsageRowColumns names the per-row sources the daily usage select
@@ -831,44 +854,52 @@ type dailyUsageRowColumns struct {
 	project   string
 	agent     string
 	machine   string
+	gitBranch string
 }
 
-func dailyUsageRowSelectFromRowsWithMachine(
-	rowsSQL string, includeMachine bool,
+func dailyUsageRowSelectFromRowsWithBreakdowns(
+	rowsSQL string, includeBreakdowns, includeBranchBreakdowns bool,
 ) string {
 	return dailyUsageRowSelectFromRowsWithColumns(
-		rowsSQL, includeMachine, dailyUsageRowColumns{
+		rowsSQL, includeBreakdowns, includeBranchBreakdowns, dailyUsageRowColumns{
 			session:   "u.session_id",
 			webSearch: "u.usage_web_search_requests",
 			project:   "u.project",
 			agent:     "u.agent",
 			machine:   "u.machine",
+			gitBranch: "u.git_branch",
 		})
 }
 
-// dailyUsageRowSelectFromSnapshotRowsWithMachine reads rows produced by
+// dailyUsageRowSelectFromSnapshotRowsWithBreakdowns reads rows produced by
 // snapshotRankedDailyUsageRowsSQL, which already carry the attributed
 // session, its metadata, and the partition-wide web-search count (NULL
 // for rows that were not ranked, which the scanner parses in Go).
-func dailyUsageRowSelectFromSnapshotRowsWithMachine(
-	rowsSQL string, includeMachine bool,
+func dailyUsageRowSelectFromSnapshotRowsWithBreakdowns(
+	rowsSQL string, includeBreakdowns, includeBranchBreakdowns bool,
 ) string {
 	return dailyUsageRowSelectFromRowsWithColumns(
-		rowsSQL, includeMachine, dailyUsageRowColumns{
+		rowsSQL, includeBreakdowns, includeBranchBreakdowns, dailyUsageRowColumns{
 			session:   "u.snapshot_attribution_session_id",
 			webSearch: "u.snapshot_web_search_requests",
 			project:   "u.snapshot_project",
 			agent:     "u.snapshot_agent",
 			machine:   "u.snapshot_machine",
+			gitBranch: "u.snapshot_git_branch",
 		})
 }
 
 func dailyUsageRowSelectFromRowsWithColumns(
-	rowsSQL string, includeMachine bool, cols dailyUsageRowColumns,
+	rowsSQL string, includeBreakdowns, includeBranchBreakdowns bool,
+	cols dailyUsageRowColumns,
 ) string {
 	machineColumn := ""
-	if includeMachine {
-		machineColumn = ",\n\t" + cols.machine + " AS machine"
+	if includeBreakdowns {
+		machineColumn = ",\n	" + cols.machine + " AS machine"
+	}
+	branchColumn := ""
+	if includeBranchBreakdowns {
+		branchColumn = ",\n	" + cols.gitBranch + " AS git_branch"
 	}
 	return `
 SELECT
@@ -894,7 +925,7 @@ SELECT
 	u.source_uuid,
 	u.usage_dedup_key,
 	` + cols.project + ` AS project,
-	` + cols.agent + ` AS agent` + machineColumn + `
+	` + cols.agent + ` AS agent` + machineColumn + branchColumn + `
 FROM (` + rowsSQL + `) u
 WHERE 1=1`
 }
@@ -1098,7 +1129,9 @@ func topSessionsUsageRowQuery(f UsageFilter) (string, []any) {
 		usageSnapshotInputFilter(f), bounds)
 	rowsSQL, args := snapshotRankedDailyUsageRowsSQL(
 		rowsSQL, rowsArgs, f, bounds)
-	return dailyUsageRowSelectFromSnapshotRowsWithMachine(rowsSQL, false), args
+	return dailyUsageRowSelectFromSnapshotRowsWithBreakdowns(
+		rowsSQL, false, false,
+	), args
 }
 
 func usageSnapshotInputFilter(f UsageFilter) UsageFilter {
@@ -1131,22 +1164,21 @@ SELECT
 	cu.dedup_key AS usage_dedup_key,
 	'' AS project,
 	cu.agent AS agent,
-	'' AS machine
+	'' AS machine,
+	'' AS git_branch
 FROM cursor_usage_events cu
 WHERE %s`
 
 func cursorUsageRowsSQLForBounds(
 	f UsageFilter, b usageBounds,
 ) (string, []any, bool) {
+	// A termination filter only counts when it compiles to a predicate;
+	// unrecognized values are ignored, matching the session-row path.
 	termPred, _ := buildUsageTerminationPredSQLite(f.Termination)
-	// Account usage rows carry no project or git branch and bypass the session
-	// filter, so any filter they cannot satisfy (project, machine, branch)
-	// must exclude them entirely rather than let them leak into totals.
-	if len(f.ProjectFilterLabels()) > 0 ||
-		len(f.ExcludedProjectFilterLabels()) > 0 ||
-		len(CSVFilterValues(f.Machine)) > 0 || f.GitBranch != "" || f.MinUserMessages > 0 ||
-		f.ExcludeOneShot || termPred != "" ||
-		f.ActiveSince != "" {
+	// Account usage rows carry no session, so any session-scoped filter
+	// (project, machine, branch) must exclude them entirely rather than let
+	// them leak into totals.
+	if f.RequiresSessionScope() || termPred != "" {
 		return "", nil, false
 	}
 	where := "1=1"
@@ -1277,6 +1309,7 @@ func snapshotRankedDailyUsageRowsSQL(
 				FIRST_VALUE(u.project) OVER attribution AS snapshot_project,
 				FIRST_VALUE(u.agent) OVER attribution AS snapshot_agent,
 				FIRST_VALUE(u.machine) OVER attribution AS snapshot_machine,
+				FIRST_VALUE(u.git_branch) OVER attribution AS snapshot_git_branch,
 				MAX(u.usage_web_search_requests) OVER (
 					ranking ROWS BETWEEN UNBOUNDED PRECEDING
 						AND UNBOUNDED FOLLOWING
@@ -1304,6 +1337,7 @@ func snapshotRankedDailyUsageRowsSQL(
 				u.project AS snapshot_project,
 				u.agent AS snapshot_agent,
 				u.machine AS snapshot_machine,
+				u.git_branch AS snapshot_git_branch,
 				NULL AS snapshot_web_search_requests,
 				1 AS snapshot_rank
 			FROM (%[4]s) u
@@ -1477,11 +1511,11 @@ func scanUsageRow(rows *sql.Rows) (usageScanRow, error) {
 }
 
 func scanDailyUsageRow(rows *sql.Rows) (dailyUsageScanRow, error) {
-	return scanDailyUsageRowWithMachine(rows, false)
+	return scanDailyUsageRowWithBreakdowns(rows, false, false)
 }
 
-func scanDailyUsageRowWithMachine(
-	rows *sql.Rows, includeMachine bool,
+func scanDailyUsageRowWithBreakdowns(
+	rows *sql.Rows, includeBreakdowns, includeBranchBreakdowns bool,
 ) (dailyUsageScanRow, error) {
 	var r dailyUsageScanRow
 	dest := []any{
@@ -1509,8 +1543,11 @@ func scanDailyUsageRowWithMachine(
 		&r.project,
 		&r.agent,
 	}
-	if includeMachine {
+	if includeBreakdowns {
 		dest = append(dest, &r.machine)
+	}
+	if includeBranchBreakdowns {
+		dest = append(dest, &r.gitBranch)
 	}
 	err := rows.Scan(dest...)
 	if err == nil && r.usageSource == "message" {
@@ -1832,6 +1869,7 @@ type DailyUsageEntry struct {
 	ProjectBreakdowns   []ProjectBreakdown `json:"projectBreakdowns"`
 	AgentBreakdowns     []AgentBreakdown   `json:"agentBreakdowns"`
 	MachineBreakdowns   []MachineBreakdown `json:"machineBreakdowns"`
+	BranchBreakdowns    []BranchBreakdown  `json:"branchBreakdowns"`
 }
 
 func (e DailyUsageEntry) MarshalJSON() ([]byte, error) {
@@ -1851,6 +1889,9 @@ func (e DailyUsageEntry) MarshalJSON() ([]byte, error) {
 	}
 	if out.MachineBreakdowns == nil {
 		out.MachineBreakdowns = []MachineBreakdown{}
+	}
+	if out.BranchBreakdowns == nil {
+		out.BranchBreakdowns = []BranchBreakdown{}
 	}
 	return json.Marshal(out)
 }
@@ -1894,6 +1935,32 @@ type MachineBreakdown struct {
 	CacheCreationTokens int         `json:"cacheCreationTokens"`
 	CacheReadTokens     int         `json:"cacheReadTokens"`
 	Cost                money.Money `json:"cost"`
+}
+
+// BranchBreakdown is keyed by the raw (project, branch) pair.
+type BranchBreakdown struct {
+	ProjectKey          string      `json:"project_key"`
+	Project             string      `json:"project"`
+	Branch              string      `json:"branch"`
+	InputTokens         int         `json:"inputTokens"`
+	OutputTokens        int         `json:"outputTokens"`
+	CacheCreationTokens int         `json:"cacheCreationTokens"`
+	CacheReadTokens     int         `json:"cacheReadTokens"`
+	Cost                money.Money `json:"cost"`
+}
+
+// SortBranchBreakdowns orders breakdowns by cost descending, then project,
+// then branch. All backends must emit breakdowns in this order.
+func SortBranchBreakdowns(bbd []BranchBreakdown) {
+	sort.Slice(bbd, func(i, j int) bool {
+		if bbd[i].Cost.Microdollars != bbd[j].Cost.Microdollars {
+			return bbd[i].Cost.Microdollars > bbd[j].Cost.Microdollars
+		}
+		if bbd[i].Project != bbd[j].Project {
+			return bbd[i].Project < bbd[j].Project
+		}
+		return bbd[i].Branch < bbd[j].Branch
+	})
 }
 
 // UsageTotals holds aggregate token and cost totals.
@@ -2069,6 +2136,11 @@ func SanitizeDailyUsageProjectLabelsWithCatalog(
 			raw := result.Daily[i].ProjectBreakdowns[j].Project
 			result.Daily[i].ProjectBreakdowns[j].ProjectKey = export.ProjectKeyForEntry(projects[raw])
 			result.Daily[i].ProjectBreakdowns[j].Project = export.SafeProjectDisplayLabel(raw)
+		}
+		for j := range result.Daily[i].BranchBreakdowns {
+			raw := result.Daily[i].BranchBreakdowns[j].Project
+			result.Daily[i].BranchBreakdowns[j].ProjectKey = export.ProjectKeyForEntry(projects[raw])
+			result.Daily[i].BranchBreakdowns[j].Project = export.SafeProjectDisplayLabel(raw)
 		}
 	}
 	if result.SessionCounts.ByProject != nil {
@@ -2301,8 +2373,38 @@ func PaddedUTCBound(ts string, hours int) string {
 	return padded.Format(time.RFC3339)
 }
 
+// UsageBucket accumulates token counts and cost for one aggregation key.
+// It is shared across backends so their aggregation paths stay identical.
+type UsageBucket struct {
+	InputTok  int
+	OutputTok int
+	CacheCr   int
+	CacheRd   int
+	Cost      money.Money
+}
+
+// AddUsageBucket adds b into the bucket stored under key, field by field.
+func AddUsageBucket[K comparable](m map[K]UsageBucket, key K, b UsageBucket) error {
+	cur := m[key]
+	cur.InputTok += b.InputTok
+	cur.OutputTok += b.OutputTok
+	cur.CacheCr += b.CacheCr
+	cur.CacheRd += b.CacheRd
+	var err error
+	cur.Cost, err = money.Add(cur.Cost, b.Cost)
+	if err != nil {
+		return fmt.Errorf("summing daily usage breakdown cost: %w", err)
+	}
+	m[key] = cur
+	return nil
+}
+
 // getDailyUsageLegacy is the wide-row test oracle for the facts-backed path.
 // Production callers enter through GetDailyUsage in usage_cache_daily.go.
+// It scans messages with non-empty token_usage JSON blobs,
+// parses them in Go (faster than SQLite's json_extract per row),
+// joins against an in-memory pricing map, and buckets by
+// local date.
 func (db *DB) getDailyUsageLegacy(
 	ctx context.Context, f UsageFilter,
 ) (DailyUsageResult, error) {
@@ -2323,8 +2425,9 @@ func (db *DB) getDailyUsageLegacy(
 	query, rowsArgs := dailyUsageRowsSQLForBounds(
 		f, bounds, db.hasCursorUsageTable(ctx))
 	query, args := snapshotRankedDailyUsageRowsSQL(query, rowsArgs, f, bounds)
-	query = dailyUsageRowSelectFromSnapshotRowsWithMachine(
-		query, f.Breakdowns)
+	query = dailyUsageRowSelectFromSnapshotRowsWithBreakdowns(
+		query, f.Breakdowns, f.BranchBreakdowns,
+	)
 	query += ` ORDER BY u.ts ASC, u.session_id ASC,
 		COALESCE(u.message_ordinal, -1) ASC`
 
@@ -2335,19 +2438,12 @@ func (db *DB) getDailyUsageLegacy(
 	}
 	defer rows.Close()
 
-	type bucket struct {
-		inputTok  int
-		outputTok int
-		cacheCr   int
-		cacheRd   int
-		cost      money.Money
-	}
 	type sessionCost struct {
 		estimated     map[usageCostAllocationKey]money.Money
 		authoritative *money.Money
 	}
 
-	accum := make(map[usageCostAllocationKey]*bucket)
+	accum := make(map[usageCostAllocationKey]*UsageBucket)
 	sessionCosts := make(map[string]sessionCost)
 	useAuthoritativeCost := !f.HasModelFilter()
 
@@ -2366,7 +2462,9 @@ func (db *DB) getDailyUsageLegacy(
 	var totalSavings money.Money
 
 	for rows.Next() {
-		r, scanErr := scanDailyUsageRowWithMachine(rows, f.Breakdowns)
+		r, scanErr := scanDailyUsageRowWithBreakdowns(
+			rows, f.Breakdowns, f.BranchBreakdowns,
+		)
 		if scanErr != nil {
 			return DailyUsageResult{},
 				fmt.Errorf("scanning daily usage row: %w", scanErr)
@@ -2408,20 +2506,29 @@ func (db *DB) getDailyUsageLegacy(
 				"summing daily usage cache savings: %w", priceErr)
 		}
 
+		// Leave gitBranch out of the accumulator key unless breakdowns are
+		// requested, so a plain totals query still sums one row per
+		// (date, project, agent, model) instead of splitting by branch too.
+		gitBranch := ""
+		branchAttributed := f.BranchBreakdowns && r.usageSource != "cursor"
+		if branchAttributed {
+			gitBranch = r.gitBranch
+		}
 		key := usageCostAllocationKey{
 			date: date, project: r.project,
 			agent: r.agent, machine: r.machine, model: r.model,
 			providerID: r.providerID,
+			gitBranch:  gitBranch, branchAttributed: branchAttributed,
 		}
 		b, ok := accum[key]
 		if !ok {
-			b = &bucket{}
+			b = &UsageBucket{}
 			accum[key] = b
 		}
-		b.inputTok += inputTok
-		b.outputTok += outputTok
-		b.cacheCr += cacheCrTok
-		b.cacheRd += cacheRdTok
+		b.InputTok += inputTok
+		b.OutputTok += outputTok
+		b.CacheCr += cacheCrTok
+		b.CacheRd += cacheRdTok
 
 		sc := sessionCosts[r.sessionID]
 		if sc.estimated == nil {
@@ -2456,10 +2563,10 @@ func (db *DB) getDailyUsageLegacy(
 			for key, cost := range costs {
 				b := accum[key]
 				if b == nil {
-					b = &bucket{}
+					b = &UsageBucket{}
 					accum[key] = b
 				}
-				b.cost, err = money.Add(b.cost, cost)
+				b.Cost, err = money.Add(b.Cost, cost)
 				if err != nil {
 					return DailyUsageResult{}, fmt.Errorf(
 						"summing allocated daily usage cost: %w", err)
@@ -2469,10 +2576,10 @@ func (db *DB) getDailyUsageLegacy(
 			for key, cost := range sc.estimated {
 				b := accum[key]
 				if b == nil {
-					b = &bucket{}
+					b = &UsageBucket{}
 					accum[key] = b
 				}
-				b.cost, err = money.Add(b.cost, cost)
+				b.Cost, err = money.Add(b.Cost, cost)
 				if err != nil {
 					return DailyUsageResult{}, fmt.Errorf(
 						"summing estimated daily usage cost: %w", err)
@@ -2484,9 +2591,9 @@ func (db *DB) getDailyUsageLegacy(
 	// Two paths: without breakdowns (CLI, fast) and with breakdowns
 	// (web UI). The fast path uses the original (date, model)
 	// grouping with no extra column reads. The breakdown path adds
-	// project/agent dimensions and builds three decomposition slices.
+	// project/agent/branch dimensions and builds four decomposition slices.
 
-	if !f.Breakdowns {
+	if !f.Breakdowns && !f.BranchBreakdowns {
 		// Fast path: group by (date, model) only.
 		type dateModelKey struct {
 			date  string
@@ -2507,11 +2614,11 @@ func (db *DB) getDailyUsageLegacy(
 				ma = &modelAccum{}
 				dm[dmk] = ma
 			}
-			ma.inputTok += b.inputTok
-			ma.outputTok += b.outputTok
-			ma.cacheCr += b.cacheCr
-			ma.cacheRd += b.cacheRd
-			ma.cost, err = money.Add(ma.cost, b.cost)
+			ma.inputTok += b.InputTok
+			ma.outputTok += b.OutputTok
+			ma.cacheCr += b.CacheCr
+			ma.cacheRd += b.CacheRd
+			ma.cost, err = money.Add(ma.cost, b.Cost)
 			if err != nil {
 				return DailyUsageResult{}, fmt.Errorf(
 					"summing daily model cost: %w", err)
@@ -2615,7 +2722,7 @@ func (db *DB) getDailyUsageLegacy(
 
 		var aiCredits float64
 		for key, b := range accum {
-			aiCredits += AICreditsFromCost(key.agent, b.cost)
+			aiCredits += AICreditsFromCost(key.agent, b.Cost)
 		}
 		if aiCredits > 0 {
 			totals.CopilotAICredits = aiCredits
@@ -2648,72 +2755,53 @@ func (db *DB) getDailyUsageLegacy(
 		}, nil
 	}
 
-	// Breakdown path: single walk builds model/project/agent maps.
+	// Breakdown path: single walk builds model/project/agent/branch maps.
+	type branchMapKey struct {
+		project string
+		branch  string
+	}
 	type dayMaps struct {
-		models   map[string]bucket
-		projects map[string]bucket
-		agents   map[string]bucket
-		machines map[string]bucket
+		models   map[string]UsageBucket
+		projects map[string]UsageBucket
+		agents   map[string]UsageBucket
+		machines map[string]UsageBucket
+		branches map[branchMapKey]UsageBucket
 	}
 	days := make(map[string]*dayMaps, 64)
 	for key, b := range accum {
 		dm, ok := days[key.date]
 		if !ok {
 			dm = &dayMaps{
-				models:   make(map[string]bucket, 4),
-				projects: make(map[string]bucket, 8),
-				agents:   make(map[string]bucket, 4),
-				machines: make(map[string]bucket, 4),
+				models:   make(map[string]UsageBucket, 4),
+				projects: make(map[string]UsageBucket, 8),
+				agents:   make(map[string]UsageBucket, 4),
+				machines: make(map[string]UsageBucket, 4),
+				branches: make(map[branchMapKey]UsageBucket, 8),
 			}
 			days[key.date] = dm
 		}
-		cur := dm.models[key.model]
-		cur.inputTok += b.inputTok
-		cur.outputTok += b.outputTok
-		cur.cacheCr += b.cacheCr
-		cur.cacheRd += b.cacheRd
-		cur.cost, err = money.Add(cur.cost, b.cost)
-		if err != nil {
-			return DailyUsageResult{}, fmt.Errorf(
-				"summing daily model breakdown cost: %w", err)
+		if err := AddUsageBucket(dm.models, key.model, *b); err != nil {
+			return DailyUsageResult{}, err
 		}
-		dm.models[key.model] = cur
-
-		cur = dm.projects[key.project]
-		cur.inputTok += b.inputTok
-		cur.outputTok += b.outputTok
-		cur.cacheCr += b.cacheCr
-		cur.cacheRd += b.cacheRd
-		cur.cost, err = money.Add(cur.cost, b.cost)
-		if err != nil {
-			return DailyUsageResult{}, fmt.Errorf(
-				"summing daily project breakdown cost: %w", err)
+		if f.Breakdowns {
+			if err := AddUsageBucket(dm.projects, key.project, *b); err != nil {
+				return DailyUsageResult{}, err
+			}
+			if err := AddUsageBucket(dm.agents, key.agent, *b); err != nil {
+				return DailyUsageResult{}, err
+			}
+			if err := AddUsageBucket(dm.machines, key.machine, *b); err != nil {
+				return DailyUsageResult{}, err
+			}
 		}
-		dm.projects[key.project] = cur
-
-		cur = dm.agents[key.agent]
-		cur.inputTok += b.inputTok
-		cur.outputTok += b.outputTok
-		cur.cacheCr += b.cacheCr
-		cur.cacheRd += b.cacheRd
-		cur.cost, err = money.Add(cur.cost, b.cost)
-		if err != nil {
-			return DailyUsageResult{}, fmt.Errorf(
-				"summing daily agent breakdown cost: %w", err)
+		if f.BranchBreakdowns && key.branchAttributed {
+			if err := AddUsageBucket(dm.branches, branchMapKey{
+				project: key.project,
+				branch:  key.gitBranch,
+			}, *b); err != nil {
+				return DailyUsageResult{}, err
+			}
 		}
-		dm.agents[key.agent] = cur
-
-		cur = dm.machines[key.machine]
-		cur.inputTok += b.inputTok
-		cur.outputTok += b.outputTok
-		cur.cacheCr += b.cacheCr
-		cur.cacheRd += b.cacheRd
-		cur.cost, err = money.Add(cur.cost, b.cost)
-		if err != nil {
-			return DailyUsageResult{}, fmt.Errorf(
-				"summing daily machine breakdown cost: %w", err)
-		}
-		dm.machines[key.machine] = cur
 	}
 
 	dateKeys := make([]string, 0, len(days))
@@ -2740,8 +2828,8 @@ func (db *DB) getDailyUsageLegacy(
 		sort.Slice(modelNames, func(i, j int) bool {
 			left := dm.models[modelNames[i]]
 			right := dm.models[modelNames[j]]
-			ci := left.cost
-			cj := right.cost
+			ci := left.Cost
+			cj := right.Cost
 			if ci.Microdollars != cj.Microdollars {
 				return ci.Microdollars > cj.Microdollars
 			}
@@ -2756,22 +2844,22 @@ func (db *DB) getDailyUsageLegacy(
 			if !ok {
 				continue
 			}
-			entry.InputTokens += b.inputTok
-			entry.OutputTokens += b.outputTok
-			entry.CacheCreationTokens += b.cacheCr
-			entry.CacheReadTokens += b.cacheRd
-			entry.TotalCost, err = money.Add(entry.TotalCost, b.cost)
+			entry.InputTokens += b.InputTok
+			entry.OutputTokens += b.OutputTok
+			entry.CacheCreationTokens += b.CacheCr
+			entry.CacheReadTokens += b.CacheRd
+			entry.TotalCost, err = money.Add(entry.TotalCost, b.Cost)
 			if err != nil {
 				return DailyUsageResult{}, fmt.Errorf(
 					"summing daily breakdown entry cost: %w", err)
 			}
 			mbd = append(mbd, ModelBreakdown{
 				ModelName:           m,
-				InputTokens:         b.inputTok,
-				OutputTokens:        b.outputTok,
-				CacheCreationTokens: b.cacheCr,
-				CacheReadTokens:     b.cacheRd,
-				Cost:                b.cost,
+				InputTokens:         b.InputTok,
+				OutputTokens:        b.OutputTok,
+				CacheCreationTokens: b.CacheCr,
+				CacheReadTokens:     b.CacheRd,
+				Cost:                b.Cost,
 			})
 		}
 		entry.ModelBreakdowns = mbd
@@ -2782,11 +2870,11 @@ func (db *DB) getDailyUsageLegacy(
 		for p, b := range dm.projects {
 			pbd = append(pbd, ProjectBreakdown{
 				Project:             p,
-				InputTokens:         b.inputTok,
-				OutputTokens:        b.outputTok,
-				CacheCreationTokens: b.cacheCr,
-				CacheReadTokens:     b.cacheRd,
-				Cost:                b.cost,
+				InputTokens:         b.InputTok,
+				OutputTokens:        b.OutputTok,
+				CacheCreationTokens: b.CacheCr,
+				CacheReadTokens:     b.CacheRd,
+				Cost:                b.Cost,
 			})
 		}
 		sort.Slice(pbd, func(i, j int) bool {
@@ -2803,11 +2891,11 @@ func (db *DB) getDailyUsageLegacy(
 		for a, b := range dm.agents {
 			abd = append(abd, AgentBreakdown{
 				Agent:               a,
-				InputTokens:         b.inputTok,
-				OutputTokens:        b.outputTok,
-				CacheCreationTokens: b.cacheCr,
-				CacheReadTokens:     b.cacheRd,
-				Cost:                b.cost,
+				InputTokens:         b.InputTok,
+				OutputTokens:        b.OutputTok,
+				CacheCreationTokens: b.CacheCr,
+				CacheReadTokens:     b.CacheRd,
+				Cost:                b.Cost,
 			})
 		}
 		sort.Slice(abd, func(i, j int) bool {
@@ -2824,11 +2912,11 @@ func (db *DB) getDailyUsageLegacy(
 		for machine, b := range dm.machines {
 			machineBreakdowns = append(machineBreakdowns, MachineBreakdown{
 				MachineName:         machine,
-				InputTokens:         b.inputTok,
-				OutputTokens:        b.outputTok,
-				CacheCreationTokens: b.cacheCr,
-				CacheReadTokens:     b.cacheRd,
-				Cost:                b.cost,
+				InputTokens:         b.InputTok,
+				OutputTokens:        b.OutputTok,
+				CacheCreationTokens: b.CacheCr,
+				CacheReadTokens:     b.CacheRd,
+				Cost:                b.Cost,
 			})
 		}
 		sort.Slice(machineBreakdowns, func(i, j int) bool {
@@ -2838,6 +2926,23 @@ func (db *DB) getDailyUsageLegacy(
 			return machineBreakdowns[i].MachineName < machineBreakdowns[j].MachineName
 		})
 		entry.MachineBreakdowns = machineBreakdowns
+
+		bbd := make(
+			[]BranchBreakdown, 0, len(dm.branches),
+		)
+		for bk, b := range dm.branches {
+			bbd = append(bbd, BranchBreakdown{
+				Project:             bk.project,
+				Branch:              bk.branch,
+				InputTokens:         b.InputTok,
+				OutputTokens:        b.OutputTok,
+				CacheCreationTokens: b.CacheCr,
+				CacheReadTokens:     b.CacheRd,
+				Cost:                b.Cost,
+			})
+		}
+		SortBranchBreakdowns(bbd)
+		entry.BranchBreakdowns = bbd
 
 		daily = append(daily, entry)
 
@@ -2859,10 +2964,8 @@ func (db *DB) getDailyUsageLegacy(
 	totals.CacheSavings = totalSavings
 
 	var aiCredits float64
-	for _, d := range daily {
-		for _, ab := range d.AgentBreakdowns {
-			aiCredits += AICreditsFromCost(ab.Agent, ab.Cost)
-		}
+	for key, b := range accum {
+		aiCredits += AICreditsFromCost(key.agent, b.Cost)
 	}
 	if aiCredits > 0 {
 		totals.CopilotAICredits = aiCredits

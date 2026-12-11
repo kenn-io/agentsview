@@ -12,6 +12,7 @@ import {
 export interface Filters {
   project: string;
   machine: string;
+  branch: string;
   agent: string;
   termination: string;
   date: string;
@@ -35,6 +36,7 @@ export function defaultFilters(): Filters {
   return {
     project: "",
     machine: "",
+    branch: "",
     agent: "",
     termination: "",
     date: "",
@@ -132,6 +134,7 @@ export function filtersToParams(f: Filters): Record<string, string> {
   const p: Record<string, string> = {};
   if (f.project) p["project"] = f.project;
   if (f.machine) p["machine"] = f.machine;
+  if (f.branch) p["git_branch"] = f.branch;
   if (f.agent) p["agent"] = f.agent;
   if (f.termination) p["termination"] = f.termination;
   if (f.date) p["date"] = f.date;
@@ -201,6 +204,7 @@ export function parseFiltersFromParams(params: Record<string, string>): Filters 
   return {
     project,
     machine: params["machine"] ?? "",
+    branch: params["git_branch"] ?? "",
     agent: params["agent"] ?? "",
     termination: params["termination"] ?? "",
     date: params["date"] ?? "",

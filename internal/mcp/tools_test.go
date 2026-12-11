@@ -897,6 +897,51 @@ func (r *recordingService) UsageSummary(
 	return &service.UsageSummaryResult{From: req.From, To: req.To}, nil
 }
 
+func TestUsageSummary_BranchRequest(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name         string
+		in           usageSummaryIn
+		wantBranch   string
+		wantByBranch bool
+		wantErr      string
+	}{
+		{name: "no branch options", in: usageSummaryIn{Project: "p"}},
+		{
+			name:       "branch scoped to its project",
+			in:         usageSummaryIn{Project: "p", GitBranch: "main"},
+			wantBranch: db.EncodeBranchFilterToken("p", "main"),
+		},
+		{name: "per-branch totals", in: usageSummaryIn{ByBranch: true}, wantByBranch: true},
+		{
+			name:    "branch without project",
+			in:      usageSummaryIn{GitBranch: "main"},
+			wantErr: "git_branch requires project",
+		},
+		{
+			name:    "branch with several projects",
+			in:      usageSummaryIn{Project: "p,q", GitBranch: "main"},
+			wantErr: "git_branch requires a single project",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			rec := &recordingService{}
+			ts := &toolset{svc: rec, now: func() time.Time { return fixedNow }}
+			_, _, err := ts.usageSummary(t.Context(), nil, tt.in)
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantBranch, rec.lastUsage.GitBranch)
+			require.NotNil(t, rec.lastUsage.BranchBreakdowns)
+			assert.Equal(t, tt.wantByBranch, *rec.lastUsage.BranchBreakdowns)
+		})
+	}
+}
+
 // get_usage_summary must request one-shot sessions (matching the REST
 // /usage/summary default), since cost analysis wants every session.
 func TestUsageSummary_RequestsOneShotSessions(t *testing.T) {

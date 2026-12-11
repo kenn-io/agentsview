@@ -24,6 +24,8 @@
     hint?: string;
     selected?: boolean;
     dimmed?: boolean;
+    // Aggregate tiles (such as an "Other" remainder) are not selectable.
+    selectable?: boolean;
   }
 
   interface Props {
@@ -144,10 +146,12 @@
             {@const tileWidth = node.x1 - node.x0}
             {@const tileHeight = node.y1 - node.y0}
             {@const clipId = `${uid}-tile-${index}`}
+            {@const select = (tile.selectable ?? true) ? onSelect : undefined}
+            {@const open = (tile.selectable ?? true) ? onOpen : undefined}
             <clipPath id={clipId}>
               <rect x={node.x0} y={node.y0} width={tileWidth} height={tileHeight} />
             </clipPath>
-            {#if onSelect}
+            {#if select}
               <!-- The name comes from <title>, not aria-label: it starts with
                    the visible label even when the tile truncates it or
                    draws it as separate text runs. -->
@@ -162,8 +166,8 @@
                 tabindex="0"
                 role="button"
                 aria-pressed={tile.selected ?? false}
-                onclick={(event) => { if (event.detail < 2 || !onOpen) onSelect(tile.id); }}
-                ondblclick={onOpen ? () => onOpen(tile.id) : undefined}
+                onclick={(event) => { if (event.detail < 2 || !open) select(tile.id); }}
+                ondblclick={open ? () => open(tile.id) : undefined}
                 onkeydown={(event) => handleKey(event, tile.id)}
               >
                 <title>{tileName(tile)}</title>

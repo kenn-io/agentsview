@@ -15,6 +15,8 @@ import type {
   DbProjectInfo as ProjectInfo,
   DbAgentInfo as AgentInfo,
 } from "../api/generated/index.js";
+import { BRANCH_LIST_SEP } from "../branchFilters.js";
+import { toggleListValue } from "../utils/lists.js";
 import { sync } from "./sync.svelte.js";
 import { events } from "./events.svelte.js";
 import { starred } from "./starred.svelte.js";
@@ -216,6 +218,7 @@ class SessionsStore {
       project: f.project || undefined,
       exclude_project: exclude,
       machine: f.machine || undefined,
+      git_branch: f.branch || undefined,
       agent: f.agent || undefined,
       termination: f.termination || undefined,
       date: f.date || undefined,
@@ -1143,6 +1146,25 @@ class SessionsStore {
       : [this.filters.machine];
   }
 
+  setBranchFilters(values: string[]) {
+    this.filters.branch = values.join(BRANCH_LIST_SEP);
+    this.setActiveSession(null);
+    void this.load();
+  }
+
+  toggleBranchFilter(token: string) {
+    this.setBranchFilters(
+      toggleListValue(this.filters.branch, token, BRANCH_LIST_SEP)
+        .split(BRANCH_LIST_SEP)
+        .filter(Boolean),
+    );
+  }
+
+  get selectedBranches(): string[] {
+    if (!this.filters.branch) return [];
+    return this.filters.branch.split(BRANCH_LIST_SEP);
+  }
+
   setAgentFilter(agent: string) {
     if (this.filters.agent === agent) {
       this.filters.agent = "";
@@ -1289,6 +1311,7 @@ class SessionsStore {
     const f = this.filters;
     return !!(
       f.machine ||
+      f.branch ||
       f.agent ||
       f.termination ||
       f.recentlyActive ||

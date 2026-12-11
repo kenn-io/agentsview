@@ -14,6 +14,7 @@ function day(entry: Partial<DbDailyUsageEntry> & { date: string }): DbDailyUsage
     ...tokens(0, 0),
     totalCost: { microdollars: 0 },
     agentBreakdowns: [],
+    branchBreakdowns: [],
     machineBreakdowns: [],
     modelBreakdowns: [],
     modelsUsed: [],
@@ -88,6 +89,7 @@ function window(): UsageSummaryResponse {
       { model: "m3", ...tokens(0, 0), cost: { microdollars: 0 }, planOnlySessions: 2 },
     ],
     agentTotals: [],
+    branchTotals: [],
     cacheStats: {
       ...tokens(0, 0),
       uncachedInputTokens: 0,

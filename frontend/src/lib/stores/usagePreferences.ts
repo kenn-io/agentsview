@@ -3,7 +3,7 @@ import { isTreemapScale, type TreemapScale } from "../components/usage/treemapSc
 // Usage page choices remembered in localStorage: chart and attribution
 // toggles, and the picker exclusions.
 
-export type GroupBy = "project" | "model" | "agent";
+export type GroupBy = "project" | "model" | "agent" | "branch";
 export type TimeSeriesView = "smooth" | "lines" | "bars";
 export type AttributionView = "treemap" | "list" | "bars";
 
@@ -22,7 +22,7 @@ function defaultToggles(): Toggles {
 }
 
 function isGroupBy(value: unknown): value is GroupBy {
-  return value === "project" || value === "model" || value === "agent";
+  return value === "project" || value === "model" || value === "agent" || value === "branch";
 }
 
 function isTimeSeriesView(value: unknown): value is TimeSeriesView {
@@ -79,6 +79,7 @@ export interface UsageFilterState {
   excludedProjects: string;
   excludedProjectKeys?: string;
   excludedAgents: string;
+  selectedGitBranch: string;
   excludedModels: string;
 }
 
@@ -91,6 +92,7 @@ export function loadUsageFilters(): UsageFilterState {
         excludedProjects: saved.excludedProjects ?? "",
         excludedProjectKeys: "",
         excludedAgents: saved.excludedAgents ?? "",
+        selectedGitBranch: saved.selectedGitBranch ?? "",
         excludedModels: saved.excludedModels ?? "",
       };
     }
@@ -101,6 +103,7 @@ export function loadUsageFilters(): UsageFilterState {
     excludedProjects: "",
     excludedProjectKeys: "",
     excludedAgents: "",
+    selectedGitBranch: "",
     excludedModels: "",
   };
 }
@@ -110,6 +113,7 @@ export function saveUsageFilters(f: UsageFilterState): void {
     const data: UsageFilterState = {
       excludedProjects: f.excludedProjects,
       excludedAgents: f.excludedAgents,
+      selectedGitBranch: f.selectedGitBranch,
       excludedModels: f.excludedModels,
     };
     localStorage.setItem(USAGE_FILTERS_KEY, JSON.stringify(data));
