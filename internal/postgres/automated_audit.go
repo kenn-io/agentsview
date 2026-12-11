@@ -26,29 +26,20 @@ const fullAutomationCandidatesPG = `SELECT
 	s.user_message_count,
 	s.is_automated,
 	s.prompt_evidence_discarded,
-	(
-		SELECT m.content
-		FROM messages m
-		WHERE m.session_id = s.id
-		  AND m.role = 'user'
-		  AND m.source_subtype <> 'tool_result'
-		  AND m.is_system = false
-		  AND btrim(m.content) <> ''
-		ORDER BY m.ordinal
-		LIMIT 1
-	) AS first_user_message,
-	(
-		SELECT m.source_subtype
-		FROM messages m
-		WHERE m.session_id = s.id
-		  AND m.role = 'user'
-		  AND m.source_subtype <> 'tool_result'
-		  AND m.is_system = false
-		  AND btrim(m.content) <> ''
-		ORDER BY m.ordinal
-		LIMIT 1
-	) AS first_user_subtype
- FROM sessions s`
+	first_user.content AS first_user_message,
+	first_user.source_subtype AS first_user_subtype
+ FROM sessions s
+ LEFT JOIN LATERAL (
+	SELECT m.content, m.source_subtype
+	FROM messages m
+	WHERE m.session_id = s.id
+	  AND m.role = 'user'
+	  AND m.source_subtype <> 'tool_result'
+	  AND m.is_system = false
+	  AND btrim(m.content) <> ''
+	ORDER BY m.ordinal
+	LIMIT 1
+ ) first_user ON true`
 
 func backfillIsAutomatedPGWithProgress(
 	ctx context.Context, pg *sql.DB,

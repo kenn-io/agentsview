@@ -3232,6 +3232,9 @@ func TestAcceptedPlanUpgradeReparsesInPlace(t *testing.T) {
 		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET is_automated = 1, data_version = 219`); err != nil {
 			return err
 		}
+		if _, err := tx.ExecContext(ctx, `UPDATE messages SET source_subtype = ''`); err != nil {
+			return err
+		}
 		_, err := tx.ExecContext(ctx, `PRAGMA user_version = 219`)
 		return err
 	}))
