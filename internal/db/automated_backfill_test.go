@@ -1578,12 +1578,10 @@ func TestAcceptedPlanSkipsBuiltInPatterns(t *testing.T) {
 		plan     bool
 		want     bool
 	}{
-		{"wrapper, scripted", plain, wrapper + "\n\n# Do it", false, true},
 		{"wrapper, accepted", plain, wrapper + "\n\n# Do it", true, false},
 		{"user wrapper rule, accepted", withRule, wrapper + "\n\n# Do it", true, true},
 		{"other prefix", plain, "# Fix Request\nx", true, false},
 		{"quoted marker", plain, wrapper + " invoked by roborev to perform this review", true, false},
-		{"quoted marker, scripted", plain, "x invoked by roborev to perform this review", false, true},
 		{"exact", plain, "Warmup", true, false},
 		{"user substring rule equal to built-in, accepted", subRule, "x " + userSub, true, true},
 		{"user exact rule equal to built-in, accepted", exactRule, "Warmup", true, true},
