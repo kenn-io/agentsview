@@ -88,9 +88,9 @@
   const shownProgress = $derived(browserSync.running ? browserSync.progress : progressStats);
   const chromeState = $derived(
     browserSync.running ? "connected" :
-    browserSync.flag === "chrome_host_update_required" ? "extension-update" :
     !activeHost && !chromeStatus ? "checking" :
     !activeHost && !chromeStatus?.connected ? "disconnected" :
+    browserSync.flag === "chrome_host_update_required" ? "extension-update" :
     browserSync.flag === "browser_sync_auth_required" ? "signed-out" : "connected",
   );
   const needsSetup = $derived(!activeHost && (chromeState === "disconnected" || chromeState === "extension-update"));
