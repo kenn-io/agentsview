@@ -302,19 +302,23 @@ func (d *daemonIngestion) StartLiveActivity() {
 }
 
 // collectionGap is the shortest time a background poller may leave between
-// passes: none while someone holds a live sync interval, the background sync
-// interval while nobody does, and collectionPaused during an idle pause.
+// passes. It follows the watcher's minimum interval: the background sync
+// interval while nobody holds a live interval, the shorter of sync_interval
+// and the held interval while someone does, and collectionPaused during an
+// idle pause.
 func (d *daemonIngestion) collectionGap() time.Duration {
 	d.mu.Lock()
 	paused := d.paused
 	d.mu.Unlock()
-	switch {
-	case paused:
+	if paused {
 		return collectionPaused
-	case d.syncInterval.Value() > 0:
-		return 0
 	}
-	return d.Config().BackgroundSyncFloor()
+	cfg := d.Config()
+	gap := cfg.BackgroundSyncFloor()
+	if held := d.syncInterval.Value(); held > 0 {
+		gap = min(gap, held, cfg.SyncInterval)
+	}
+	return gap
 }
 
 // Active admits scheduled work while collection is not paused.
