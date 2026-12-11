@@ -479,6 +479,19 @@ func TestChromeHostAcceptRetries(t *testing.T) {
 	})
 }
 
+// A second Set up Chrome click serves the host again; the endpoint already
+// listening keeps its socket and connection.
+func TestChromeHostServeTwice(t *testing.T) {
+	srv := testServer(t, 5*time.Second)
+	socket, conn := testChromeConnection(t, srv)
+	require.NoError(t, srv.ServeChromeHost(t.Context(), socket))
+	assert.True(t, srv.chrome.Connected())
+	again, err := (&net.Dialer{}).DialContext(t.Context(), "unix", socket)
+	require.NoError(t, err)
+	require.NoError(t, again.Close())
+	require.NoError(t, conn.Close())
+}
+
 func TestChromeHostCloseRemovesEndpointFiles(t *testing.T) {
 	for _, tt := range []struct {
 		name                   string
