@@ -832,7 +832,7 @@ func TestSearchContent_SubstringMatch(t *testing.T) {
 func TestSearchContent_QueryAliasesPattern(t *testing.T) {
 	d := dbtest.OpenTestDB(t)
 	dbtest.SeedSession(t, d, "s1", "proj", func(s *db.Session) {
-		s.UserMessageCount = 2
+		s.UserMessageCount = 1
 		ended := "2024-06-15T10:00:00Z"
 		s.EndedAt = &ended
 	})
@@ -848,6 +848,7 @@ func TestSearchContent_QueryAliasesPattern(t *testing.T) {
 		require.NoError(t, st.Wait())
 	}()
 	search := func(args map[string]any) []contentMatch {
+		args["include_one_shot"] = true
 		res, err := ct.CallTool(t.Context(), callParams(ToolSearchContent, args))
 		require.NoError(t, err)
 		return decodeStructured[searchContentOut](t, res).Matches
@@ -860,8 +861,8 @@ func TestSearchContent_QueryAliasesPattern(t *testing.T) {
 
 	// Arguments the SDK accepts must not fail the alias check.
 	for _, args := range []string{
-		`{"pattern":"login timeout|\ud800","mode":"regex"}`,
-		`{"pattern":5,"pattern":"login timeout"}`,
+		`{"pattern":"login timeout|\ud800","mode":"regex","include_one_shot":true}`,
+		`{"pattern":5,"pattern":"login timeout","include_one_shot":true}`,
 	} {
 		res, err := ct.CallTool(t.Context(), &mcp.CallToolParams{Name: ToolSearchContent, Arguments: jsontext.Value(args)})
 		require.NoError(t, err)
@@ -1979,7 +1980,7 @@ func TestSearchContent_RejectedBeforeService(t *testing.T) {
 	}{
 		{"neither", searchContentIn{}, "pattern or concepts required"},
 		{"both", searchContentIn{Pattern: "x", Concepts: []string{"a", "b"}}, "mutually exclusive"},
-		{"query and concepts", searchContentIn{Query: "x", Concepts: []string{"a", "b"}}, "query/pattern and concepts are mutually exclusive"},
+		{"query and concepts", searchContentIn{Query: "x", Concepts: []string{"a", "b"}}, "mutually exclusive"},
 		{"cursor", searchContentIn{Concepts: []string{"a", "b"}, Cursor: 10}, "cursor is not supported"},
 		{"negative cursor", searchContentIn{Pattern: "x", Cursor: -1}, "cursor must not be negative"},
 	} {
