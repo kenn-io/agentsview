@@ -423,25 +423,34 @@ func (r *Runner) CatchUp(ctx context.Context) ([]Report, error) {
 }
 
 // reviewDate reviews the sessions a build of date would read that have no
-// rules version: new ones, and ones sync marked as changed. Findings stamped
-// by any rules version, newer ones included, are left alone. Each session
-// takes exclusive separately, so sync waits for at most one review.
+// rules version or an older one. Findings stamped by a newer rules version are
+// left alone, so a downgrade never overwrites them. A single date without a
+// rebuild returns its saved digest unchanged, so nothing is reviewed for it.
+// Each session takes exclusive separately, so sync waits for at most one review.
 func (r *Runner) reviewDate(
 	ctx context.Context, date string, includeDigested bool,
 	exclusive func(func() error) error,
 	reviewSession func(context.Context, string) error,
 ) error {
 	var subjects []db.FrictionSubject
+	skip := false
 	err := runExclusive(exclusive, func() error {
+		if !includeDigested {
+			existing, err := r.Store.GetFrictionDigest(ctx, date)
+			if err != nil || existing != nil {
+				skip = err == nil
+				return err
+			}
+		}
 		var err error
 		subjects, err = r.Store.FrictionSubjectsForDate(ctx, date, r.loc(), includeDigested)
 		return err
 	})
-	if err != nil {
+	if err != nil || skip {
 		return err
 	}
 	for _, s := range subjects {
-		if s.RulesVersion != "" {
+		if s.RulesVersion >= friction.RulesVersion {
 			continue
 		}
 		if err := ctx.Err(); err != nil {

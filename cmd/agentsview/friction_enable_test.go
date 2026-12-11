@@ -184,6 +184,20 @@ func TestFrictionRunRejectsMalformedDateBeforeAsking(t *testing.T) {
 	}
 }
 
+func TestFrictionRunRejectsFutureDateBeforeEnabling(t *testing.T) {
+	atFrictionTerminal(t)
+	dataDir := testDataDir(t)
+	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
+	dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
+	future := time.Now().UTC().AddDate(0, 0, 3).Format(time.DateOnly)
+
+	stdout, err := runFrictionRun(t, "y\n", "--date", future)
+
+	require.ErrorIs(t, err, review.ErrInvalidRunDate)
+	assert.NotContains(t, stdout, frictionPrompt)
+	assert.False(t, savedFrictionEnabled(t, dataDir))
+}
+
 func TestFrictionRunExplainsRestartFailure(t *testing.T) {
 	atFrictionTerminal(t)
 	dataDir := testDataDir(t)

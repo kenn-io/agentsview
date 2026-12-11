@@ -110,6 +110,32 @@ func TestRunnerRunReviewsUnreviewedSessions(t *testing.T) {
 			assert.Empty(t, reviewed)
 		})
 	}
+	t.Run("older_rules_are_reviewed_before_the_day_builds", func(t *testing.T) {
+		d, r := setup(t, map[string]string{"old": "2026-09-14"})
+		stamp(t, d, "old", "friction-v2")
+		var reviewed []string
+		reports, err := runReports(t, r, RunRequest{Date: "2026-09-14", ReviewSession: reviewer(t, d, &reviewed)})
+		require.NoError(t, err)
+		assert.Equal(t, []string{"old"}, reviewed)
+		assert.Equal(t, map[string]int{"2026-09-14": 1}, scanned(reports))
+	})
+	t.Run("existing_digest_is_returned_without_reviewing_late_sessions", func(t *testing.T) {
+		d, r := setup(t, map[string]string{"a": "2026-09-14"})
+		var reviewed []string
+		req := RunRequest{Date: "2026-09-14", ReviewSession: reviewer(t, d, &reviewed)}
+		_, err := runReports(t, r, req)
+		require.NoError(t, err)
+		ended := "2026-09-14T13:00:00Z"
+		dbtest.SeedSession(t, d, "late", "proj", func(s *db.Session) { s.EndedAt = &ended })
+		reviewed = nil
+		_, err = runReports(t, r, req)
+		require.NoError(t, err)
+		assert.Empty(t, reviewed)
+		req.Rebuild = true
+		_, err = runReports(t, r, req)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"late"}, reviewed)
+	})
 	t.Run("newer_rules_are_kept_and_later_days_still_build", func(t *testing.T) {
 		d, r := setup(t, map[string]string{"newer": "2026-09-14", "b": "2026-09-15"})
 		newer := friction.RulesVersion + "-newer"

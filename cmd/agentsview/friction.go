@@ -98,6 +98,11 @@ func newFrictionRunCommand() *cobra.Command {
 				if err := review.CheckDateFormat(req.Date); err != nil {
 					return err
 				}
+				// No time zone is later than UTC's next day, so a date past
+				// UTC today is never complete.
+				if today := time.Now().UTC().Format(time.DateOnly); req.Date > today {
+					return fmt.Errorf("%w: %s is not a complete local day", review.ErrInvalidRunDate, req.Date)
+				}
 			}
 			// A dry run writes nothing and JSON output is for scripts.
 			ask := !req.DryRun && !asJSON && format != "json" && frictionAtTerminal(cmd)
@@ -196,6 +201,17 @@ func runFrictionReview(cmd *cobra.Command, req review.RunRequest, ask bool) ([]f
 	}
 	defer closeWriteDB(database, lock)
 	supported := review.Supported(database, database.ReadOnly())
+	if ask && supported && !cfg.Friction.Enabled && req.Date != "" {
+		// Refuse a date that is not complete yet before changing any setting.
+		probe := cfg
+		probe.Friction.Enabled = true
+		if runner, err := newFrictionRunner(probe, database, time.Now); err != nil {
+			return nil, err
+		} else if runner != nil && req.Date > runner.LatestCompleteDate() {
+			return nil, fmt.Errorf("%w: %s is not a complete local day (latest is %s)",
+				review.ErrInvalidRunDate, req.Date, runner.LatestCompleteDate())
+		}
+	}
 	if ask && supported && !cfg.Friction.Enabled && confirmFrictionEnable(cmd) {
 		if err := cfg.SaveSettings(map[string]any{"friction_enabled": true}); err != nil {
 			return nil, fmt.Errorf("turning on Friction Log: %w", err)
