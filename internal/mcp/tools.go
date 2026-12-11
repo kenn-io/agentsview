@@ -1181,9 +1181,6 @@ func (t *toolset) searchContent(
 	if err := checkQueryAlias(call); err != nil {
 		return nil, searchContentOut{}, err
 	}
-	if in.Pattern == "" && in.Query != "" && len(in.Concepts) > 0 {
-		return nil, searchContentOut{}, errors.New("query and concepts are mutually exclusive")
-	}
 	in.Pattern = cmp.Or(in.Pattern, in.Query)
 	listing := strings.TrimSpace(in.Pattern) == "" && len(in.Concepts) == 0 && in.SessionID != ""
 	if listing {

@@ -1934,7 +1934,7 @@ func TestSearchContent_RejectedBeforeService(t *testing.T) {
 	}{
 		{"neither", searchContentIn{}, "pattern or concepts required"},
 		{"both", searchContentIn{Pattern: "x", Concepts: []string{"a", "b"}}, "mutually exclusive"},
-		{"query and concepts", searchContentIn{Query: "x", Concepts: []string{"a", "b"}}, "query and concepts are mutually exclusive"},
+		{"query and concepts", searchContentIn{Query: "x", Concepts: []string{"a", "b"}}, "pattern and concepts are mutually exclusive"},
 		{"cursor", searchContentIn{Concepts: []string{"a", "b"}, Cursor: 10}, "cursor is not supported"},
 		{"negative cursor", searchContentIn{Pattern: "x", Cursor: -1}, "cursor must not be negative"},
 	} {
@@ -1949,6 +1949,16 @@ func TestSearchContent_RejectedBeforeService(t *testing.T) {
 			assert.Empty(t, fake.lastReq.Pattern, "a rejected request must not reach the service")
 		})
 	}
+}
+
+func TestSearchContent_BlankQueryWithConceptsSearchesConcepts(t *testing.T) {
+	fake := &fakeContentSearchService{result: &service.ContentSearchResult{}}
+	ts := &toolset{svc: fake, now: func() time.Time { return fixedNow }}
+	_, _, err := ts.searchContent(t.Context(), nil, searchContentIn{
+		Query: "  ", Concepts: []string{"a", "b"}, IncludeActive: true,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"a", "b"}, fake.lastReq.Concepts)
 }
 
 func TestSearchContent_OutOfRangeLimitUsesDefault(t *testing.T) {
