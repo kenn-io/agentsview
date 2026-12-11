@@ -490,8 +490,8 @@ it.each(["browser_sync_auth_required", "chrome_host_update_required"])(
     if (code === "chrome_host_update_required") {
       chromeStatus.mockResolvedValue({ connected: false });
       await fireEvent.focus(window);
-      await tick();
-      expect(screen.getByText("Restart AgentsView if you upgraded it.")).toBeTruthy();
+      await waitFor(() => expect(screen.getByText("Not connected")).toBeTruthy());
+      expect(syncButton().disabled).toBe(true);
       chromeSetup.mockResolvedValue({ folder });
       await fireEvent.click(setupButton());
       await waitFor(() =>
@@ -501,8 +501,11 @@ it.each(["browser_sync_auth_required", "chrome_host_update_required"])(
           ),
         ).toBeTruthy(),
       );
-      expect(screen.getByText("Restart AgentsView if you upgraded it.")).toBeTruthy();
       expect(screen.getByRole("button", { name: m.import_sync_copy_folder() })).toBeTruthy();
+      chromeStatus.mockResolvedValue(ready);
+      await fireEvent.focus(window);
+      await waitFor(() => expect(screen.getByText("Update needed")).toBeTruthy());
+      expect(screen.getByText("Restart AgentsView if you upgraded it.")).toBeTruthy();
     }
     expect(syncButton().disabled).toBe(false);
     await clickSync();
