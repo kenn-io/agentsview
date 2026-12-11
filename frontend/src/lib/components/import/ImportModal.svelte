@@ -574,7 +574,7 @@
               {#if activeHost || chromeState === "signed-out"}
                 <Button size="sm" label={m.import_sync_connect()} ariaLabel={activeHost ? undefined : m.import_sync_signed_out({ site: platform.site })} tone={chromeState === "signed-out" ? "info" : "neutral"} surface={chromeState === "signed-out" ? "soft" : "outline"} disabled={busy} onclick={connect} />
               {/if}
-              {#if needsSetup}
+              {#if needsSetup || (!activeHost && chromeSetup.error)}
                 <Button size="sm" label={m.import_sync_setup()} tone={chromeSetup.folder ? "neutral" : "info"} surface={chromeSetup.folder ? "outline" : "soft"} disabled={chromeSetup.running} onclick={setUpChrome} />
               {/if}
               <Button size="sm" label={m.import_sync()} tone={chromeState === "signed-out" || needsSetup ? "neutral" : "info"} surface={chromeState === "signed-out" || needsSetup ? "outline" : "soft"} disabled={syncDisabled} onclick={() => sync(syncProvider)} />

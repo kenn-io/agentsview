@@ -157,15 +157,16 @@ it("shows the server's error when Chrome setup fails", async () => {
 });
 
 it.each([
-  ["folder", () => ({ folder }), () => screen.getByText(m.import_sync_extension_folder())],
+  ["folder", () => ({ folder }), () => screen.getByText(m.import_sync_extension_folder()), false],
   [
     "error",
     () => {
       throw new ApiError(500, "extension assets missing");
     },
     () => screen.getByText(m.import_sync_setup_failed()),
+    true,
   ],
-])("keeps the setup %s when Chrome connects while setup runs", async (_, result, shown) => {
+])("keeps the setup %s when Chrome connects while setup runs", async (_, result, shown, retry) => {
   chromeStatus.mockResolvedValue({ connected: false });
   let finish!: () => void;
   chromeSetup.mockReturnValue(
@@ -181,7 +182,8 @@ it.each([
   await waitFor(() => expect(screen.getByText("Connected")).toBeTruthy());
   finish();
   await waitFor(() => expect(shown()).toBeTruthy());
-  expect(screen.queryByRole("button", { name: m.import_sync_setup() })).toBeNull();
+  if (retry) expect(setupButton().disabled).toBe(false);
+  else expect(screen.queryByRole("button", { name: m.import_sync_setup() })).toBeNull();
 });
 
 it("keeps a setup running across close and reopen, and clears its result on the next close", async () => {
