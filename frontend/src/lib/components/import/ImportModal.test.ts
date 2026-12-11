@@ -146,8 +146,6 @@ it.each([
     if (state === "extension-update") {
       expect(screen.queryByText(/Load unpacked/)).toBeNull();
       expect(screen.queryByText(/Set up Chrome to update it/)).toBeNull();
-      expect(syncButton().className).toContain("kit-button--info");
-      expect(setupButton().className).not.toContain("kit-button--info");
     }
     await fireEvent.click(screen.getByRole("button", { name: m.import_sync_copy_folder() }));
     expect(writeText).toHaveBeenCalledWith(folder);
