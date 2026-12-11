@@ -2930,7 +2930,7 @@ func TestSessionLookupMissSyncs(t *testing.T) {
 		wantErr string
 	}{
 		// A raw UUID respects --no-sync on the server, while a full Codex ID would not.
-		{name: "full Codex ID", id: "codex:" + raw, detail: &service.SessionDetail{Session: db.Session{ID: "codex:" + raw}}, wantID: raw},
+		{name: "full Codex ID", id: "codex:" + raw, detail: &service.SessionDetail{ID: "codex:" + raw}, wantID: raw},
 		{name: "other error", id: raw, err: errors.New("archive is stale"), wantID: raw, wantErr: "archive is stale"},
 		{name: "read-only", id: raw, err: fmt.Errorf("sync: %w", db.ErrReadOnly), wantID: raw},
 		{name: "not found", id: raw, err: fmt.Errorf("sync: %w", service.ErrSessionNotFound), wantID: raw},
