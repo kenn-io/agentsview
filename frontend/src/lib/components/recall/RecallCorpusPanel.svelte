@@ -285,11 +285,14 @@
     try {
       const next = await RecallService.getApiV1RecallExtractionStatus({ signal });
       if (!statusRead.isCurrent(signal)) return;
+      // A list load in flight predates this count; keep the old count so the
+      // next poll still sees the change and refetches.
+      if (entriesLoading) return;
       const entriesChanged = next.stats?.entries !== status?.stats?.entries;
       status = next;
       statusUpdatedAt = Date.now();
       // Leave a list the user paged past its first page alone.
-      if (entriesChanged && !entriesLoading && entries.length <= ENTRIES_PAGE) {
+      if (entriesChanged && entries.length <= ENTRIES_PAGE) {
         void loadEntries();
       }
     } catch {
