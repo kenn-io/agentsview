@@ -361,12 +361,21 @@ func TestSecretScanCandidates(t *testing.T) {
 	} {
 		insertSession(t, d, tc.id, tc.project, func(s *Session) { s.MessageCount = 1; s.EndedAt = &tc.ended })
 	}
-	got, err := d.SecretScanCandidates(ctx, SecretScanCandidateFilter{
-		EndedBefore: time.Date(2021, 1, 1, 0, 0, 0, 0, time.UTC),
-		Projects:    []string{"included", "excluded"}, ExcludeProjects: []string{"excluded"},
-	})
-	require.NoError(t, err)
-	assert.Equal(t, []string{"old"}, got)
+	cutoff := time.Date(2021, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name   string
+		filter SecretScanCandidateFilter
+		want   []string
+	}{
+		{"included projects", SecretScanCandidateFilter{EndedBefore: cutoff, Projects: []string{"included"}}, []string{"old"}},
+		{"excluded projects", SecretScanCandidateFilter{EndedBefore: cutoff, ExcludeProjects: []string{"excluded", "other"}}, []string{"old"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := d.SecretScanCandidates(ctx, tc.filter)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
+	}
 }
 
 func TestSecretScanCandidatesReplaceableVersions(t *testing.T) {

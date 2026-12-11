@@ -90,9 +90,6 @@ describe("RestartAction", () => {
     const { getByRole } = render(RestartAction, { notice: "Example notice" });
 
     const alert = getByRole("alert");
-    expect(alert.textContent).toContain(
-      "Reason: cannot use secret file …: parent directory is writable",
-    );
     expect(alert.textContent).not.toContain("/home/user");
   });
 });

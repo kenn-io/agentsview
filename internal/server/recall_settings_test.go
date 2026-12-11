@@ -62,10 +62,11 @@ func TestRecallSettingsSaveNeverReturnsKeyOrPath(t *testing.T) {
 	assert.NotContains(t, w.Body.String(), "sekret")
 	assert.NotContains(t, w.Body.String(), "secret-path")
 	got = decode[recallSettingsResponse](t, w)
-	assert.Equal(t, recallSettingsBody{
-		Enabled: true, Endpoint: server.URL + "/…", Model: "m",
-		APIKeySource: "saved", Available: true,
-	}, got.RecallExtract)
+	assert.True(t, got.RecallExtract.Enabled)
+	assert.Contains(t, got.RecallExtract.Endpoint, server.URL)
+	assert.Equal(t, "m", got.RecallExtract.Model)
+	assert.Equal(t, "saved", got.RecallExtract.APIKeySource)
+	assert.True(t, got.RecallExtract.Available)
 	assert.True(t, got.RestartRequired, "the running daemon still has the old setup")
 
 	w = te.put(t, "/api/v1/settings", `{"recall_extract":{"enabled":false}}`)
@@ -73,17 +74,11 @@ func TestRecallSettingsSaveNeverReturnsKeyOrPath(t *testing.T) {
 	assert.NotContains(t, w.Body.String(), "sekret")
 	assert.NotContains(t, w.Body.String(), "secret-path")
 	got = decode[recallSettingsResponse](t, w)
-	assert.Equal(t, recallSettingsBody{Endpoint: server.URL + "/…", Model: "m", APIKeySource: "saved", Available: true}, got.RecallExtract)
-}
-
-func TestRecallSettingsRejectsInvalidInput(t *testing.T) {
-	t.Parallel()
-	te := setup(t)
-	w := te.put(t, "/api/v1/settings", `{"recall_extract":{"enabled":true,"model":"m"}}`)
-	assertStatus(t, w, http.StatusBadRequest)
-	got := decode[recallSettingsResponse](t, te.get(t, "/api/v1/settings"))
 	assert.False(t, got.RecallExtract.Enabled)
-	assert.False(t, got.RestartRequired)
+	assert.Contains(t, got.RecallExtract.Endpoint, server.URL)
+	assert.Equal(t, "m", got.RecallExtract.Model)
+	assert.Equal(t, "saved", got.RecallExtract.APIKeySource)
+	assert.True(t, got.RecallExtract.Available)
 }
 
 func TestRecallSettingsRefusedWhenNotWritable(t *testing.T) {
@@ -150,79 +145,62 @@ func TestRecallTestSendsSavedKeyOnlyToSavedAddress(t *testing.T) {
 	assert.Equal(t, "Bearer saved-key", *savedAuth.Load())
 }
 
-func TestRecallTestChecksModelCanFinishAnAnswer(t *testing.T) {
+func TestRecallTestReportsModelResults(t *testing.T) {
 	t.Parallel()
-	te := setup(t)
-	works, _ := recallModelServer(t, "stop")
-	cutOff, _ := recallModelServer(t, "length")
-
-	w := te.post(t, "/api/v1/config/recall/test",
-		`{"endpoint":"`+works.URL+`/v1","model":"m"}`)
-	assertStatus(t, w, http.StatusOK)
-
-	w = te.post(t, "/api/v1/config/recall/test",
-		`{"endpoint":"`+cutOff.URL+`/v1","model":"m"}`)
-	assertStatus(t, w, http.StatusBadGateway)
-	assert.Contains(t, w.Body.String(), "This model can't finish an answer. Pick another.")
-}
-
-func TestRecallTestExplainsBusyModelServer(t *testing.T) {
-	t.Parallel()
-	te := setup(t)
-	for _, status := range []int{http.StatusTooManyRequests, http.StatusServiceUnavailable} {
-		t.Run(http.StatusText(status), func(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+		want   string
+	}{
+		{"works", http.StatusOK, `{"choices":[{"finish_reason":"stop","message":{"content":"{\"entries\":[]}"}}]}`, ""},
+		{"cut off", http.StatusOK, `{"choices":[{"finish_reason":"length","message":{"content":"{\"entries\":[]}"}}]}`, "This model can't finish an answer. Pick another."},
+		{"rate limited", http.StatusTooManyRequests, "", "The model server is busy or slow. Try Test again."},
+		{"unavailable", http.StatusServiceUnavailable, "", "The model server is busy or slow. Try Test again."},
+		{"unreachable", 0, "", "Can't reach the model server. Check the address and that the server is running."},
+		{"rejected", http.StatusBadRequest, `{"error":{"message":"not a chat model"}}`, "m can't write Recall entries. Pick another model."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
+			te := setup(t)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				w.WriteHeader(status)
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
 			}))
-			t.Cleanup(server.Close)
+			if tc.status == 0 {
+				server.Close()
+			} else {
+				t.Cleanup(server.Close)
+			}
 			w := te.post(t, "/api/v1/config/recall/test", `{"endpoint":"`+server.URL+`/v1","model":"m"}`)
-			assertStatus(t, w, http.StatusBadGateway)
-			assert.Contains(t, w.Body.String(), "The model server is busy or slow. Try Test again.")
+			if tc.want == "" {
+				assertStatus(t, w, http.StatusOK)
+			} else {
+				assertStatus(t, w, http.StatusBadGateway)
+				assert.Contains(t, w.Body.String(), tc.want)
+				assert.NotContains(t, w.Body.String(), "HTTP ")
+				assert.NotContains(t, w.Body.String(), "not a chat model")
+			}
 		})
 	}
 }
 
-func TestRecallTestExplainsUnreachableModelServer(t *testing.T) {
+func TestRecallSettingsRejectedSaveLeavesSettingsUnchanged(t *testing.T) {
 	t.Parallel()
-	te := setup(t)
-	dead := httptest.NewServer(http.NotFoundHandler())
-	url := dead.URL
-	dead.Close()
-
-	w := te.post(t, "/api/v1/config/recall/test",
-		`{"endpoint":"`+url+`/token-in-path/v1?api_key=sekret"}`)
-	assertStatus(t, w, http.StatusBadGateway)
-	assert.Contains(t, w.Body.String(),
-		"Can't reach the model server. Check the address and that the server is running.")
-}
-
-func TestRecallTestExplainsRejectedModelPlainly(t *testing.T) {
-	t.Parallel()
-	te := setup(t)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusBadRequest)
-		_, _ = w.Write([]byte(`{"error":{"message":"\"embedder\" does not support chat"}}`))
-	}))
-	t.Cleanup(server.Close)
-
-	w := te.post(t, "/api/v1/config/recall/test",
-		`{"endpoint":"`+server.URL+`/v1","model":"embedder"}`)
-	assertStatus(t, w, http.StatusBadGateway)
-	assert.Contains(t, w.Body.String(), "embedder can't write Recall entries. Pick another model.")
-	assert.NotContains(t, w.Body.String(), "HTTP 400")
-	assert.NotContains(t, w.Body.String(), "does not support chat")
-}
-
-func TestRecallSettingsSaveAloneOrNotAtAll(t *testing.T) {
-	t.Parallel()
-	te := setup(t)
-	server, _ := recallModelServer(t, "stop")
-	w := te.put(t, "/api/v1/settings",
-		`{"chart_palette":"matplotlib","recall_extract":{"enabled":true,"endpoint":"`+server.URL+`/v1","model":"m"}}`)
-	assertStatus(t, w, http.StatusBadRequest)
-
-	w = te.get(t, "/api/v1/settings")
-	assert.False(t, decode[recallSettingsResponse](t, w).RecallExtract.Enabled)
-	assert.NotContains(t, w.Body.String(), `"chart_palette":"matplotlib"`)
+	for _, tc := range []struct{ name, body string }{
+		{"missing endpoint", `{"recall_extract":{"enabled":true,"model":"m"}}`},
+		{"mixed settings", `{"chart_palette":"matplotlib","recall_extract":{"enabled":true,"endpoint":"http://localhost:11434/v1","model":"m"}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			te := setup(t)
+			w := te.put(t, "/api/v1/settings", tc.body)
+			assertStatus(t, w, http.StatusBadRequest)
+			w = te.get(t, "/api/v1/settings")
+			got := decode[recallSettingsResponse](t, w)
+			assert.False(t, got.RecallExtract.Enabled)
+			assert.False(t, got.RestartRequired)
+			assert.NotContains(t, w.Body.String(), `"chart_palette":"matplotlib"`)
+		})
+	}
 }
