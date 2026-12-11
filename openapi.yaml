@@ -7053,7 +7053,7 @@ components:
         enabled:
           type: boolean
         endpoint:
-          description: Saved model server with credentials, query values, and path parts other than API versions and routes masked, for display only
+          description: Saved model server as its scheme and host, with any path, query, or fragment shown as /…, for display only
           type: string
         model:
           type: string
