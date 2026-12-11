@@ -200,6 +200,36 @@ describe("OutcomeTotals", () => {
     expect(onIncludePullRequests).not.toHaveBeenCalled();
   });
 
+  it("keeps keyboard focus on the form after saving", async () => {
+    vi.spyOn(ConfigService, "postApiV1ConfigGithub").mockResolvedValue({} as never);
+    const onIncludePullRequests = vi.fn();
+    const props = { ...setupProps, onIncludePullRequests };
+    const { rerender } = renderComponent(OutcomeTotals, { props });
+    await fireEvent.click(screen.getByRole("button", { name: "Add GitHub token" }));
+    const input = screen.getByLabelText<HTMLInputElement>("Add GitHub token");
+    await fireEvent.input(input, { target: { value: "ghp_example" } });
+    const save = screen.getByRole("button", { name: "Save token" });
+    save.focus();
+    await fireEvent.click(save);
+    await vi.waitFor(() => expect(onIncludePullRequests).toHaveBeenCalledTimes(1));
+    await rerender({ ...props, githubConfigured: true, includePullRequests: true });
+
+    expect(save.isConnected).toBe(true);
+    expect(document.activeElement).toBe(save);
+    expect(screen.queryByText("GitHub token saved.")).not.toBeNull();
+  });
+
+  it("saves the token on Enter", async () => {
+    const post = vi.spyOn(ConfigService, "postApiV1ConfigGithub").mockResolvedValue({} as never);
+    renderComponent(OutcomeTotals, { props: { ...setupProps, onIncludePullRequests: vi.fn() } });
+    await fireEvent.click(screen.getByRole("button", { name: "Add GitHub token" }));
+    const input = screen.getByLabelText<HTMLInputElement>("Add GitHub token");
+    await fireEvent.input(input, { target: { value: "ghp_example" } });
+    await fireEvent.keyDown(input, { key: "Enter" });
+
+    expect(post).toHaveBeenCalledWith({ token: "ghp_example" });
+  });
+
   it.each(["filtered", "unmounted"])("starts no lookup when the save finishes %s", async (when) => {
     let finishSave!: () => void;
     vi.spyOn(ConfigService, "postApiV1ConfigGithub").mockImplementation(

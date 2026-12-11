@@ -83,34 +83,33 @@
     {/if}
   </div>
 
-  {#if backendAvailable === true && !githubConfigured}
-    <!-- Offer the token only when totals can load after the save; an
-         open form stays through a filter change. -->
-    {#if canLoad}
-      <div class="outcome-setup" class:with-action={!addingToken}>
-        <span class="outcome-empty">{m.analytics_outcome_configure_github()}</span>
-        {#if !addingToken}
-          <Button
-            class="outcome-add-token"
-            size="sm"
-            tone="info"
-            surface="soft"
-            label={m.analytics_outcome_add_github_token()}
-            onclick={() => (addingToken = true)}
-          />
-        {/if}
-      </div>
-    {/if}
-    {#if addingToken}
-      <div class="outcome-token-form">
-        <GithubTokenForm
-          autofocus
-          onsaved={() => {
-            if (canLoad) onIncludePullRequests();
-          }}
+  <!-- Offer the token only when totals can load after the save. An open
+       form stays through a filter change and after the save, so keyboard
+       focus stays on its button. -->
+  {#if canLoad && !githubConfigured}
+    <div class="outcome-setup" class:with-action={!addingToken}>
+      <span class="outcome-empty">{m.analytics_outcome_configure_github()}</span>
+      {#if !addingToken}
+        <Button
+          class="outcome-add-token"
+          size="sm"
+          tone="info"
+          surface="soft"
+          label={m.analytics_outcome_add_github_token()}
+          onclick={() => (addingToken = true)}
         />
-      </div>
-    {/if}
+      {/if}
+    </div>
+  {/if}
+  {#if addingToken}
+    <div class="outcome-token-form">
+      <GithubTokenForm
+        autofocus
+        onsaved={() => {
+          if (canLoad) onIncludePullRequests();
+        }}
+      />
+    </div>
   {/if}
 
   {#if backendAvailable === false}
@@ -223,12 +222,6 @@
     margin-bottom: 4px;
   }
 
-  /* More than the form's own field-to-error gap, so an error stays
-     with the field rather than the cards. */
-  .outcome-token-form {
-    margin-bottom: 8px;
-  }
-
   /* Touch type grows kit-ui's sm text to 15px, louder than the 11px
      sentence; keep the desktop sm size. */
   .outcome-setup :global(.outcome-add-token),
@@ -237,8 +230,11 @@
   }
 
   /* Settings' width and control text size for the field and button,
-     rather than the panel's full width and touch type. */
+     rather than the panel's full width and touch type. The bottom margin
+     is more than the form's own field-to-error gap, so an error stays
+     with the field rather than the cards. */
   .outcome-token-form {
+    margin-bottom: 8px;
     max-width: 480px;
     --kit-control-font-size: 12px;
   }

@@ -58,19 +58,20 @@
       ariaLabel={m.analytics_outcome_add_github_token()}
       {autofocus}
       bind:value={tokenInput}
+      onkeydown={(e) => {
+        if (e.key === "Enter") handleSave();
+      }}
     />
     <Button
       tone="info"
       surface="solid"
       disabled={saving || settings.saving || !tokenInput.trim()}
+      focusableWhenDisabled
+      busy={saving}
+      busyLabel={m.settings_github_saving()}
       onclick={handleSave}
     >
-      <!-- Both labels share one cell, so the button keeps the wider
-           label's width and the field doesn't jump while saving. -->
-      <span class="save-labels">
-        <span class:inactive={saving} aria-hidden={saving}>{m.settings_github_save_token()}</span>
-        <span class:inactive={!saving} aria-hidden={!saving}>{m.settings_github_saving()}</span>
-      </span>
+      {m.settings_github_save_token()}
     </Button>
   </div>
 
@@ -107,18 +108,6 @@
        field's fixed height. */
     height: auto;
     font-family: var(--font-mono, monospace);
-  }
-
-  .save-labels {
-    display: inline-grid;
-  }
-
-  .save-labels > span {
-    grid-area: 1 / 1;
-  }
-
-  .save-labels > .inactive {
-    visibility: hidden;
   }
 
   .msg {

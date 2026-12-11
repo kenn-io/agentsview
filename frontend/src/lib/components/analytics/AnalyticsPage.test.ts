@@ -271,7 +271,9 @@ describe("AnalyticsPage outcome window", () => {
         .map(([url]) => requestUrl(url))
         .filter((url) => url.includes("include_github_outcomes=true")),
     ).toHaveLength(1);
-    expect(document.querySelector(".outcome-container input")).toBeNull();
+    expect(document.querySelector(".outcome-container")?.textContent).toContain(
+      "GitHub token saved.",
+    );
   });
 
   it("ignores a settings read that started before the token was saved", async () => {
@@ -298,7 +300,9 @@ describe("AnalyticsPage outcome window", () => {
 
     expect(settings.githubConfigured).toBe(true);
     expect(document.querySelector(".outcome-add-token")).toBeNull();
-    expect(document.querySelector(".outcome-container input")).toBeNull();
+    expect(document.querySelector(".outcome-container")?.textContent).toContain(
+      "GitHub token saved.",
+    );
     answers[1]!(true);
     await vi.waitFor(() => expect(settings.loading).toBe(false));
   });
