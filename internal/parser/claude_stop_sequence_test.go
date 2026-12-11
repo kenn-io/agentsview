@@ -29,17 +29,17 @@ func TestClaudeStopSequenceTermination(t *testing.T) {
 			path := filepath.Join(root, "project", "stop.jsonl")
 			writeSourceFile(t, path, prompt+reply(tc.model))
 
-			results, _, err := claudeParseFile(t.Context(), path, "project", "local", claudeParseOptions{claudeCode: true})
-			require.NoError(t, err)
-			require.Len(t, results, 1)
-			assert.Equal(t, tc.want, results[0].Session.TerminationStatus, "full parse")
-			assert.Equal(t, "stop_sequence", results[0].Messages[1].StopReason, "stored stop reason")
-
 			provider, ok := NewProvider(AgentClaude, ProviderConfig{Roots: []string{root}, Machine: "local"})
 			require.True(t, ok)
 			source, found, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: "stop"})
 			require.NoError(t, err)
 			require.True(t, found)
+			full, err := provider.Parse(t.Context(), ParseRequest{Source: source, Machine: "local"})
+			require.NoError(t, err)
+			require.Len(t, full.Results, 1)
+			assert.Equal(t, tc.want, full.Results[0].Result.Session.TerminationStatus, "full parse")
+			assert.Equal(t, "stop_sequence", full.Results[0].Result.Messages[1].StopReason, "stored stop reason")
+
 			info, err := os.Stat(path)
 			require.NoError(t, err)
 			outcome, status, err := provider.ParseIncremental(t.Context(), IncrementalRequest{

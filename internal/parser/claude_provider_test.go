@@ -1102,6 +1102,62 @@ func TestClaudeProviderFirstPromptReparseEligibleKinds(t *testing.T) {
 	}
 }
 
+// A live sync reads only the new lines, so it can't tell whether every tool
+// call has been answered. Tool results turn a "tool call pending" status
+// unknown; so does a plain prompt typed after the call.
+func TestClaudeProviderParseIncrementalPendingToolCalls(t *testing.T) {
+	const (
+		prompt      = `{"type":"user","uuid":"u1","timestamp":"2024-01-01T10:00:00Z","message":{"role":"user","content":"Read both files"}}`
+		twoCalls    = `{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2024-01-01T10:00:01Z","message":{"id":"msg_a1","role":"assistant","model":"claude-x","stop_reason":"tool_use","content":[{"type":"tool_use","id":"toolu_1","name":"Read","input":{"file_path":"a.txt"}},{"type":"tool_use","id":"toolu_2","name":"Read","input":{"file_path":"b.txt"}}]}}`
+		firstResult = `{"type":"user","uuid":"r1","parentUuid":"a1","timestamp":"2024-01-01T10:00:02Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"alpha"}]}}`
+		lastResult  = `{"type":"user","uuid":"r2","parentUuid":"r1","timestamp":"2024-01-01T10:00:03Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_2","content":"beta"}]}}`
+		newPrompt   = `{"type":"user","uuid":"u2","parentUuid":"a1","timestamp":"2024-01-01T10:00:04Z","message":{"role":"user","content":"Never mind, do something else"}}`
+	)
+	for _, tc := range []struct {
+		name    string
+		appends []string // each is parsed on its own, like one live sync
+	}{
+		{"parallel calls answered in separate syncs", []string{firstResult, lastResult}},
+		{"plain prompt after a pending call", []string{newPrompt}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			path := filepath.Join(root, "project", "pending.jsonl")
+			content := prompt + "\n" + twoCalls + "\n"
+			writeSourceFile(t, path, content)
+			provider, ok := NewProvider(AgentClaude, ProviderConfig{Roots: []string{root}, Machine: "local"})
+			require.True(t, ok)
+			source, found, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: "pending"})
+			require.NoError(t, err)
+			require.True(t, found)
+
+			offset := int64(len(content))
+			lastUUID, ordinal := "a1", 2
+			for _, line := range tc.appends {
+				f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
+				require.NoError(t, err)
+				_, err = f.WriteString(line + "\n")
+				require.NoError(t, err)
+				require.NoError(t, f.Close())
+				info, err := os.Stat(path)
+				require.NoError(t, err)
+
+				outcome, status, err := provider.ParseIncremental(t.Context(), IncrementalRequest{
+					Source: source, Fingerprint: SourceFingerprint{Key: path, Size: info.Size()},
+					SessionID: "pending", Offset: offset, StartOrdinal: ordinal,
+					LastEntryUUID: lastUUID, StoredUserMessageCount: 1,
+				})
+				require.NoError(t, err)
+				require.Equal(t, IncrementalApplied, status)
+				require.NotNil(t, outcome.TerminationStatus)
+				assert.Equal(t, TerminationStatus(""), *outcome.TerminationStatus)
+				offset, ordinal = info.Size(), ordinal+len(outcome.Messages)
+				lastUUID = gjson.Get(line, "uuid").String()
+			}
+		})
+	}
+}
+
 func TestClaudeProviderParseIncrementalWebSearchResultNeedsFullParse(t *testing.T) {
 	root := t.TempDir()
 	sourcePath := filepath.Join(
