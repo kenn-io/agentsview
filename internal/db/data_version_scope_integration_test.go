@@ -3216,7 +3216,7 @@ func TestAcceptedPlanUpgradeReparsesInPlace(t *testing.T) {
 	dbtest.WriteTestFile(t, filepath.Join(root, "project", "accepted.jsonl"), fmt.Appendf(nil, line, `"planContent":"# Add dark mode",`))
 	dbtest.WriteTestFile(t, filepath.Join(root, "project", "pasted.jsonl"), fmt.Appendf(nil, line, ""))
 	for i := range 20 {
-		dbtest.WriteTestFile(t, filepath.Join(root, "project", fmt.Sprintf("unrelated-%d.jsonl", i)), fmt.Appendf(nil, line, ""))
+		dbtest.WriteTestFile(t, filepath.Join(root, "project", fmt.Sprintf("unrelated-%d.jsonl", i)), []byte(`{"type":"user","uuid":"u1","timestamp":"2026-10-01T10:00:00Z","planContent":"unrelated","message":{"role":"user","content":"Ordinary prompt"}}`+"\n"))
 	}
 
 	database := dbtest.OpenTestDB(t)
@@ -3276,6 +3276,6 @@ func TestAcceptedPlanUpgradeReparsesInPlace(t *testing.T) {
 		session, err := database.GetSession(ctx, id)
 		require.NoError(t, err)
 		require.NotNil(t, session, id)
-		assert.True(t, session.IsAutomated, id)
+		assert.False(t, session.IsAutomated, id)
 	}
 }
