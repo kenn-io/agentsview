@@ -2894,3 +2894,63 @@ func TestSearchContentTimeoutAdvice(t *testing.T) {
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	assert.ErrorContains(t, err, "date_from, project, or session_id")
 }
+
+// lookupSyncService has no stored sessions and answers every sync with the
+// same result, recording the ID it was asked for.
+type lookupSyncService struct {
+	service.SessionService
+	detail *service.SessionDetail
+	err    error
+	gotID  *string
+}
+
+func (lookupSyncService) Get(context.Context, string) (*service.SessionDetail, error) {
+	return nil, nil
+}
+
+func (lookupSyncService) FindSessionIDsByRawSuffix(context.Context, string, int) ([]string, error) {
+	return nil, nil
+}
+
+func (s lookupSyncService) Sync(_ context.Context, in service.SyncInput) (*service.SessionDetail, error) {
+	*s.gotID = in.ID
+	return s.detail, s.err
+}
+
+// A lookup the archive misses asks Sync to index it, and reports a miss as
+// "session not found" with the reason kept only when it explains something.
+func TestSessionLookupMissSyncs(t *testing.T) {
+	const raw = "6f7a8b9c-0d1e-4f2a-8b3c-5d6e7f8091a2"
+	for _, tc := range []struct {
+		name    string
+		id      string
+		detail  *service.SessionDetail
+		err     error
+		wantID  string
+		wantErr string
+	}{
+		// A raw UUID respects --no-sync on the server, while a full Codex ID would not.
+		{name: "full Codex ID", id: "codex:" + raw, detail: &service.SessionDetail{ID: "codex:" + raw}, wantID: raw},
+		{name: "other error", id: raw, err: errors.New("archive is stale"), wantID: raw, wantErr: "archive is stale"},
+		{name: "read-only", id: raw, err: fmt.Errorf("sync: %w", db.ErrReadOnly), wantID: raw},
+		{name: "not found", id: raw, err: fmt.Errorf("sync: %w", service.ErrSessionNotFound), wantID: raw},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var gotID string
+			ts := &toolset{svc: lookupSyncService{detail: tc.detail, err: tc.err, gotID: &gotID}, now: time.Now}
+			detail, err := ts.resolveSession(t.Context(), tc.id)
+			assert.Equal(t, tc.wantID, gotID)
+			if tc.detail != nil {
+				require.NoError(t, err)
+				assert.Equal(t, tc.id, detail.ID)
+				return
+			}
+			require.ErrorIs(t, err, service.ErrSessionNotFound)
+			if tc.wantErr != "" {
+				assert.ErrorContains(t, err, tc.wantErr)
+			} else {
+				assert.EqualError(t, err, service.ErrSessionNotFound.Error()+": "+raw)
+			}
+		})
+	}
+}

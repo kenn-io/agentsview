@@ -3017,8 +3017,8 @@ ______________________________________________________________________
 
 ### `agentsview mcp`
 
-Run a read-only Model Context Protocol server for assistant clients that can call
-MCP tools. The server exposes session search, listing, overview, message
+Run a Model Context Protocol server for assistant clients that can call MCP
+tools. The server exposes session search, listing, overview, message
 retrieval, content search, and usage-summary tools over the same service layer
 as the CLI and HTTP API. For setup examples and operational guidance, see
 [MCP Server](/docs/mcp/).
