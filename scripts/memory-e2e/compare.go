@@ -184,10 +184,10 @@ func clientConfigDirs(getenv func(string) string, home string) []string {
 }
 
 // preflight checks, before any model runs, that reads can be traced here
-// and that the archive holds no client's own state.
+// and that the archive holds no client's own state or the run's output.
 func preflight(
 	goos string, lookPath func(string) (string, error), probe func([]string) error,
-	probeLog, archive string, configDirs []string,
+	probeLog, archive, outputParent string, configDirs []string,
 ) error {
 	if goos != "linux" {
 		return fmt.Errorf("memory-e2e compare: needs Linux with strace; this is %s", goos)
@@ -200,6 +200,10 @@ func preflight(
 	}
 	if info, err := os.Stat(probeLog); err != nil || info.Size() == 0 {
 		return errors.New("memory-e2e compare: strace left no log")
+	}
+	if newPathSet([]string{archive}).has(resolvePath(outputParent)) {
+		return fmt.Errorf("memory-e2e compare: output would be created inside --archive (%s); "+
+			"pick another --output or TMPDIR, since scratch state there counts as direct reads", outputParent)
 	}
 	for _, dir := range configDirs {
 		if newPathSet([]string{archive}).has(resolvePath(dir)) {
@@ -682,6 +686,15 @@ func runAttempts(
 	return runs, err
 }
 
+// outputParent is the directory the run's output directory is created in:
+// the parent of --output, else the temporary directory.
+func outputParent(outputDir string) string {
+	if outputDir == "" {
+		return os.TempDir()
+	}
+	return filepath.Dir(outputDir)
+}
+
 func runCompare(ctx context.Context, cfg compareConfig) error {
 	probeDir, err := os.MkdirTemp("", "memory-e2e-probe-*")
 	if err != nil {
@@ -694,7 +707,7 @@ func runCompare(ctx context.Context, cfg compareConfig) error {
 		return err
 	}
 	if err := preflight(runtime.GOOS, exec.LookPath, probe, filepath.Join(probeDir, "probe.log"),
-		cfg.archive, clientConfigDirs(os.Getenv, home)); err != nil {
+		cfg.archive, outputParent(cfg.outputDir), clientConfigDirs(os.Getenv, home)); err != nil {
 		return err
 	}
 	questions, err := loadQuestions(cfg.questions, cfg.set)

@@ -175,32 +175,43 @@ func TestPreflight(t *testing.T) {
 	writeLog := func(argv []string) error {
 		return os.WriteFile(argv[slices.Index(argv, "-o")+1], []byte("1<true> read() = 1\n"), 0o600)
 	}
-	archive := t.TempDir()
+	archive := resolvePath(t.TempDir())
+	out := t.TempDir()
 	clientDirs := []string{filepath.Join(t.TempDir(), ".claude")}
 
-	err := preflight("darwin", found, writeLog, filepath.Join(t.TempDir(), "p.log"), archive, clientDirs)
+	err := preflight("darwin", found, writeLog, filepath.Join(t.TempDir(), "p.log"), archive, out, clientDirs)
 	require.ErrorContains(t, err, "needs Linux")
 
 	missing := func(string) (string, error) { return "", errors.New("not found") }
-	err = preflight("linux", missing, writeLog, filepath.Join(t.TempDir(), "p.log"), archive, clientDirs)
+	err = preflight("linux", missing, writeLog, filepath.Join(t.TempDir(), "p.log"), archive, out, clientDirs)
 	require.ErrorContains(t, err, "strace is not on PATH")
 
 	failing := func([]string) error { return errors.New("ptrace denied") }
-	err = preflight("linux", found, failing, filepath.Join(t.TempDir(), "p.log"), archive, clientDirs)
+	err = preflight("linux", found, failing, filepath.Join(t.TempDir(), "p.log"), archive, out, clientDirs)
 	require.ErrorContains(t, err, "cannot trace")
 
 	silent := func([]string) error { return nil }
-	err = preflight("linux", found, silent, filepath.Join(t.TempDir(), "p.log"), archive, clientDirs)
+	err = preflight("linux", found, silent, filepath.Join(t.TempDir(), "p.log"), archive, out, clientDirs)
 	require.ErrorContains(t, err, "no log")
 
-	err = preflight("linux", found, writeLog, filepath.Join(t.TempDir(), "p.log"), archive,
+	err = preflight("linux", found, writeLog, filepath.Join(t.TempDir(), "p.log"), archive, out,
 		[]string{filepath.Join(archive, ".claude")})
 	require.ErrorContains(t, err, "contains client config")
+
+	link := filepath.Join(t.TempDir(), "link")
+	require.NoError(t, os.Symlink(archive, link))
+	for _, parent := range []string{archive, filepath.Join(archive, "nested"), link} {
+		err = preflight("linux", found, writeLog, filepath.Join(t.TempDir(), "p.log"), archive, parent, clientDirs)
+		require.ErrorContains(t, err, "inside --archive", parent)
+	}
+	t.Setenv("TMPDIR", archive)
+	assert.Equal(t, archive, outputParent(""))
+	assert.Equal(t, filepath.Join(archive, "nested"), outputParent(filepath.Join(archive, "nested", "out")))
 
 	var probed []string
 	log := filepath.Join(t.TempDir(), "p.log")
 	record := func(argv []string) error { probed = argv; return writeLog(argv) }
-	require.NoError(t, preflight("linux", found, record, log, archive, clientDirs))
+	require.NoError(t, preflight("linux", found, record, log, archive, out, clientDirs))
 	agent := []string{"claude", "-p", "question"}
 	run := traceArgs(log, agent)
 	assert.Equal(t, run[:len(run)-len(agent)], probed[:len(probed)-1])
