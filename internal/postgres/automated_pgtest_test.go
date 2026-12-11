@@ -896,8 +896,8 @@ func TestAutomationAuditPGKeepsAcceptedPlanVisible(t *testing.T) {
 		automated         bool
 	}{
 		{id: "short", text: wrapper + "# Add dark mode", subtype: parser.SourceSubtypeAcceptedPlan},
-		// A built-in substring past the wrapper still applies.
-		{id: "long", text: wrapper + strings.Repeat("x", db.AutomationEvidencePrefixBytes) + " " + marker, subtype: parser.SourceSubtypeAcceptedPlan, automated: true},
+		// A plan that quotes a built-in marker is still the user's text.
+		{id: "long", text: wrapper + strings.Repeat("x", db.AutomationEvidencePrefixBytes) + " " + marker, subtype: parser.SourceSubtypeAcceptedPlan},
 		{id: "pasted", text: wrapper + "# Add dark mode", automated: true},
 	}
 	for _, row := range rows {

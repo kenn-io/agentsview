@@ -240,17 +240,17 @@ func IsAutomatedSession(firstMessage string) bool {
 }
 
 // matches reports whether firstMessage matches an automation pattern.
-// acceptedPlan skips the built-in wrapper prefix, for a prompt Claude Code
-// wrote when the user accepted a plan; every other pattern still applies.
+// acceptedPlan skips every built-in pattern, for a prompt Claude Code wrote
+// when the user accepted a plan: the plan body is the user's own text. User
+// patterns still apply.
 func (patterns automationPatternSnapshot) matches(
 	firstMessage string, acceptedPlan bool,
 ) bool {
-	for _, prefix := range automatedPrefixes {
-		if acceptedPlan && prefix == acceptedPlanWrapper {
-			continue
-		}
-		if strings.HasPrefix(firstMessage, prefix) {
-			return true
+	if !acceptedPlan {
+		for _, prefix := range automatedPrefixes {
+			if strings.HasPrefix(firstMessage, prefix) {
+				return true
+			}
 		}
 	}
 	for _, prefix := range patterns.userPrefixes {
@@ -258,9 +258,11 @@ func (patterns automationPatternSnapshot) matches(
 			return true
 		}
 	}
-	for _, sub := range automatedSubstrings {
-		if strings.Contains(firstMessage, sub) {
-			return true
+	if !acceptedPlan {
+		for _, sub := range automatedSubstrings {
+			if strings.Contains(firstMessage, sub) {
+				return true
+			}
 		}
 	}
 	for _, sub := range patterns.userSubstrings {
@@ -269,7 +271,7 @@ func (patterns automationPatternSnapshot) matches(
 		}
 	}
 	trimmed := strings.TrimSpace(firstMessage)
-	if slices.Contains(automatedExactMatches, trimmed) {
+	if !acceptedPlan && slices.Contains(automatedExactMatches, trimmed) {
 		return true
 	}
 	return slices.Contains(patterns.userExactMatches, trimmed)
@@ -290,12 +292,11 @@ func AutomationVerdictFromPrefix(
 func (patterns automationPatternSnapshot) verdictFromPrefix(
 	prefix []byte, fullByteLength int64, acceptedPlan bool,
 ) (matched, conclusive bool) {
-	for i, pattern := range automatedPrefixBytes {
-		if acceptedPlan && automatedPrefixes[i] == acceptedPlanWrapper {
-			continue
-		}
-		if bytes.HasPrefix(prefix, pattern) {
-			return true, true
+	if !acceptedPlan {
+		for _, pattern := range automatedPrefixBytes {
+			if bytes.HasPrefix(prefix, pattern) {
+				return true, true
+			}
 		}
 	}
 	for _, pattern := range patterns.userPrefixBytes {
@@ -303,9 +304,11 @@ func (patterns automationPatternSnapshot) verdictFromPrefix(
 			return true, true
 		}
 	}
-	for _, pattern := range automatedSubstringBytes {
-		if bytes.Contains(prefix, pattern) {
-			return true, true
+	if !acceptedPlan {
+		for _, pattern := range automatedSubstringBytes {
+			if bytes.Contains(prefix, pattern) {
+				return true, true
+			}
 		}
 	}
 	for _, pattern := range patterns.userSubstringBytes {
@@ -317,7 +320,8 @@ func (patterns automationPatternSnapshot) verdictFromPrefix(
 		return false, false
 	}
 	trimmed := strings.TrimSpace(string(prefix))
-	return slices.Contains(automatedExactMatches, trimmed) ||
+	return (!acceptedPlan &&
+		slices.Contains(automatedExactMatches, trimmed)) ||
 		slices.Contains(patterns.userExactMatches, trimmed), true
 }
 
@@ -330,7 +334,7 @@ type AutomationTextEvidence struct {
 }
 
 // VerdictFromEvidence classifies bounded evidence using this snapshot.
-// acceptedPlan skips the built-in wrapper prefix, for a session whose
+// acceptedPlan skips every built-in pattern, for a session whose
 // first prompt is an accepted plan.
 func (classifier AutomationClassifier) VerdictFromEvidence(
 	userMessageCount int,
@@ -429,7 +433,7 @@ func isAutomatedFromTextCandidates(
 
 // IsAutomatedFromTextCandidates applies the authoritative transcript fallback
 // order to storage values shared by the SQLite and PostgreSQL audits.
-// acceptedPlan skips the built-in wrapper prefix, for a session whose
+// acceptedPlan skips every built-in pattern, for a session whose
 // first prompt is an accepted plan.
 func IsAutomatedFromTextCandidates(
 	userMessageCount int,

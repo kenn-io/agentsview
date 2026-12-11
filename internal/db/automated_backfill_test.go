@@ -1546,8 +1546,8 @@ func TestBackfillKeepsAcceptedPlanVisible(t *testing.T) {
 	}
 	assertAudit := func(step string) {
 		t.Helper()
-		// A built-in substring past the wrapper still applies.
-		assert.True(t, automated(d, "long"), step)
+		// A plan that quotes a built-in marker is still the user's text.
+		assert.False(t, automated(d, "long"), step)
 		assert.False(t, automated(d, "short"), step)
 		assert.True(t, automated(d, "pasted"), step)
 	}
@@ -1576,7 +1576,7 @@ func TestBackfillKeepsAcceptedPlanVisible(t *testing.T) {
 	_, err = d.getWriter().Exec(ctx, `UPDATE stats SET value = 'old-classifier' WHERE key = ?`, ClassifierHashKey)
 	require.NoError(t, err)
 	backfill()
-	assert.True(t, automated(d, "long"), "user rule")
+	assert.False(t, automated(d, "long"), "user rule not in text")
 	assert.True(t, automated(d, "short"), "user rule")
 }
 
@@ -1594,7 +1594,7 @@ func TestUsageOnlyProjectionKeepsAcceptedPlanVisible(t *testing.T) {
 	assert.True(t, project("").IsAutomated)
 }
 
-func TestAcceptedPlanSkipsOnlyWrapperPrefix(t *testing.T) {
+func TestAcceptedPlanSkipsBuiltInPatterns(t *testing.T) {
 	SetUserAutomationPrefixes([]string{acceptedPlanWrapper})
 	t.Cleanup(func() { SetUserAutomationPrefixes(nil) })
 	assert.Equal(t, []string{acceptedPlanWrapper}, UserAutomationPrefixes())
@@ -1617,9 +1617,10 @@ func TestAcceptedPlanSkipsOnlyWrapperPrefix(t *testing.T) {
 		{"wrapper, accepted", plain, acceptedPlanWrapper + "\n\n# Do it", true, false},
 		{"user wrapper rule, accepted", withRule, acceptedPlanWrapper + "\n\n# Do it", true, true},
 		{"user wrapper rule, scripted", withRule, acceptedPlanWrapper + "\n\n# Do it", false, true},
-		{"other prefix", plain, "# Fix Request\nx", true, true},
-		{"substring", plain, acceptedPlanWrapper + " invoked by roborev to perform this review", true, true},
-		{"exact", plain, "Warmup", true, true},
+		{"other prefix", plain, "# Fix Request\nx", true, false},
+		{"quoted marker", plain, acceptedPlanWrapper + " invoked by roborev to perform this review", true, false},
+		{"quoted marker, scripted", plain, "x invoked by roborev to perform this review", false, true},
+		{"exact", plain, "Warmup", true, false},
 	} {
 		assert.Equal(t, tc.want, tc.patterns.matches(tc.text, tc.plan), tc.name)
 		got, conclusive := tc.patterns.verdictFromPrefix([]byte(tc.text), int64(len(tc.text)), tc.plan)
