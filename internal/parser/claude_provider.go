@@ -437,20 +437,30 @@ func (p *claudeProvider) ParseIncremental(
 	if req.StoredUserMessageCount == 0 && req.StoredSessionKind == "" && req.StoredEntrypoint == "sdk-cli" && slices.ContainsFunc(newMsgs, isRealClaudeUserMessage) {
 		return IncrementalOutcome{ForceReplace: true, FullParseReason: "first real prompt"}, IncrementalNeedsFullParse, nil
 	}
+	outcome := claudeAppendOutcome(newMsgs)
+	outcome.SessionID, outcome.SubagentLinks = req.SessionID, links
+	outcome.EndedAt, outcome.ConsumedBytes = endedAt, consumed
+	return outcome, IncrementalApplied, nil
+}
+
+// claudeAppendOutcome reports what appended messages add to a session.
+// A non-system row says how the last turn stopped; system rows leave the
+// stored status in place.
+func claudeAppendOutcome(newMsgs []ParsedMessage) IncrementalOutcome {
 	totalOut, peakCtx, hasTotalOut, hasPeakCtx := claudeProviderTokenTotals(newMsgs)
-	return IncrementalOutcome{
-		SessionID:            req.SessionID,
+	outcome := IncrementalOutcome{
 		Messages:             newMsgs,
-		SubagentLinks:        links,
-		EndedAt:              endedAt,
-		ConsumedBytes:        consumed,
 		MessageCount:         len(newMsgs),
 		UserMessageCount:     claudeProviderUserMessageCount(newMsgs),
 		TotalOutputTokens:    totalOut,
 		PeakContextTokens:    peakCtx,
 		HasTotalOutputTokens: hasTotalOut,
 		HasPeakContextTokens: hasPeakCtx,
-	}, IncrementalApplied, nil
+	}
+	if slices.ContainsFunc(newMsgs, func(m ParsedMessage) bool { return !m.IsSystem }) {
+		outcome.TerminationStatus = new(Classify(newMsgs, claudeStopReason(newMsgs), false))
+	}
+	return outcome
 }
 
 type claudeSource struct {

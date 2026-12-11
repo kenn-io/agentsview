@@ -8844,7 +8844,6 @@ func TestUpdateSessionIncrementalTerminationStatus(t *testing.T) {
 		name              string
 		terminationStatus *string
 		wantStatus        string
-		wantNull          bool
 	}{
 		{
 			name:              "stores authoritative status",
@@ -8852,8 +8851,8 @@ func TestUpdateSessionIncrementalTerminationStatus(t *testing.T) {
 			wantStatus:        "awaiting_user",
 		},
 		{
-			name:     "nil clears status",
-			wantNull: true,
+			name:       "nil keeps stored status",
+			wantStatus: "tool_call_pending",
 		},
 	}
 
@@ -8876,10 +8875,6 @@ func TestUpdateSessionIncrementalTerminationStatus(t *testing.T) {
 			got, err := d.GetSessionFull(t.Context(), "incremental-status")
 			require.NoError(t, err, "read updated session")
 			require.NotNil(t, got, "updated session")
-			if tt.wantNull {
-				assert.Nil(t, got.TerminationStatus, "termination_status")
-				return
-			}
 			require.NotNil(t, got.TerminationStatus, "termination_status")
 			assert.Equal(t, tt.wantStatus, *got.TerminationStatus, "termination_status")
 		})
