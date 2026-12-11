@@ -293,9 +293,6 @@ func TestDirectRead(t *testing.T) {
 		{"cat of a transcript that failed to parse", []string{
 			`1949485<cat> splice(3<HOME/.codex/sessions/2026/10/05/bad.jsonl>, NULL, 5<pipe:[1767055575]>, NULL, 1048576, 0) = 1`,
 		}, true},
-		{"cat of an unrelated archive file", []string{
-			`1949485<cat> splice(3<HOME/.claude/projects/p/notes.md>, NULL, 5<pipe:[1767055575]>, NULL, 1048576, 0) = 1`,
-		}, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

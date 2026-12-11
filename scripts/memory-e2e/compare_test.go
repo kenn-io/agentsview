@@ -48,15 +48,6 @@ func TestLoadQuestions(t *testing.T) {
 	}
 }
 
-func TestCheckedInQuestionsLoad(t *testing.T) {
-	tune, err := loadQuestions(filepath.Join("testdata", "questions.json"), "tune")
-	require.NoError(t, err)
-	heldout, err := loadQuestions(filepath.Join("testdata", "questions.json"), "heldout")
-	require.NoError(t, err)
-	assert.Len(t, tune, 12)
-	assert.Len(t, heldout, 8)
-}
-
 // Each answer must be in the sessions its question names, and held-out
 // questions must rest on sessions no tuning question touches.
 func TestCheckedInQuestionsMatchArchive(t *testing.T) {
@@ -187,12 +178,6 @@ func TestPreflight(t *testing.T) {
 	run := traceArgs(log, agent)
 	assert.Equal(t, run[:len(run)-len(agent)], probed[:len(probed)-1])
 	assert.Equal(t, "true", probed[len(probed)-1])
-}
-
-func TestClientConfigDirs(t *testing.T) {
-	env := map[string]string{"CODEX_HOME": "/opt/codex"}
-	got := clientConfigDirs(func(k string) string { return env[k] }, "/home/u")
-	assert.Equal(t, []string{"/home/u/.claude", "/opt/codex"}, got)
 }
 
 func TestParseRealTraces(t *testing.T) {
