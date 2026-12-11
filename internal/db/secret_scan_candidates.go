@@ -28,6 +28,10 @@ type SecretScanCandidateFilter struct {
 	ExcludeAutomated bool
 	// Limit caps the number of IDs returned; zero returns all.
 	Limit int
+	// AfterID resumes after that session in the result order, so a caller
+	// can page past sessions whose scan failed. An unknown ID returns
+	// nothing.
+	AfterID string
 }
 
 // SecretScanCandidates returns session IDs needing a secret scan, oldest first
@@ -69,6 +73,12 @@ func (db *DB) SecretScanCandidates(
 	if f.ExcludeAutomated {
 		preds = append(preds, "is_automated = 0")
 	}
+	const orderKey = "COALESCE(NULLIF(started_at, ''), created_at)"
+	if f.AfterID != "" {
+		preds = append(preds, "("+orderKey+", id) > (SELECT "+orderKey+
+			", id FROM sessions WHERE id = ?)")
+		args = append(args, f.AfterID)
+	}
 	limit := ""
 	if f.Limit > 0 {
 		limit = " LIMIT ?"
@@ -76,7 +86,7 @@ func (db *DB) SecretScanCandidates(
 	}
 	rows, err := db.getReader().QueryContext(ctx,
 		"SELECT id FROM sessions WHERE "+strings.Join(preds, " AND ")+
-			" ORDER BY COALESCE(NULLIF(started_at, ''), created_at) ASC, id ASC"+limit,
+			" ORDER BY "+orderKey+" ASC, id ASC"+limit,
 		args...)
 	if err != nil {
 		return nil, fmt.Errorf("secret scan candidates: %w", err)

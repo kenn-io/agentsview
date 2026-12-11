@@ -301,14 +301,20 @@ func enableExtractScan(
 
 // fullSecretScan runs the full secret scan on up to extractScanPage sessions
 // in Recall's projects that ended before the quiet period and lack a current
-// scan, and reports more when it filled the page. Extraction
-// accepts no others, and sync runs only the definite rules. Skipping sessions
-// still inside the quiet period keeps a growing session from being rescanned
-// on every pass. Automated sessions are skipped because extraction rejects
-// them.
+// scan, and reports more when the page filled. Extraction accepts no others,
+// and sync runs only the definite rules. Skipping sessions still inside the
+// quiet period keeps a growing session from being rescanned on every pass.
+// Automated sessions are skipped because extraction rejects them.
+//
+// Each call resumes after the last session the previous one attempted, so a
+// page of sessions that fail to scan cannot hold back the ones behind it. A
+// failed session stays unscanned; the scan returns to the start once it
+// reaches the end, and tries it again then. A failed or canceled scan leaves
+// the position where it was.
 func fullSecretScan(
 	engine *sync.Engine, cfg config.RecallExtractConfig, quiet time.Duration,
 ) func(context.Context) (bool, error) {
+	var after string
 	return func(ctx context.Context) (bool, error) {
 		sum, err := engine.ScanSecrets(ctx, sync.SecretScanInput{
 			Backfill:         true,
@@ -317,8 +323,17 @@ func fullSecretScan(
 			ExcludeProjects:  cfg.ExcludeProjects,
 			ExcludeAutomated: true,
 			Limit:            extractScanPage,
+			AfterID:          after,
 		}, nil)
-		return sum.Scanned == extractScanPage, err
+		if err != nil {
+			return false, err
+		}
+		if sum.Visited < extractScanPage {
+			after = ""
+			return false, nil
+		}
+		after = sum.LastID
+		return true, nil
 	}
 }
 

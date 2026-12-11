@@ -163,6 +163,8 @@ type SecretScanInput struct {
 	ExcludeAutomated bool
 	// Limit caps the sessions one scan visits; zero visits all.
 	Limit int
+	// AfterID resumes after that session in scan order.
+	AfterID string
 }
 
 // SecretScanProgress is one progress tick.
@@ -182,6 +184,10 @@ type SecretScanSummary struct {
 	TotalFindings     int `json:"total_findings"`
 	DefiniteFindings  int `json:"definite_findings"`
 	CandidateFindings int `json:"candidate_findings"`
+	// Visited counts the candidates attempted, failed ones included, and
+	// LastID is the last of them: a caller pages on with it as AfterID.
+	Visited int    `json:"visited"`
+	LastID  string `json:"last_id"`
 }
 
 // ScanSecrets scans candidate sessions and persists their findings, invoking
@@ -206,6 +212,7 @@ func (e *Engine) ScanSecrets(
 		Projects:    in.Projects, ExcludeProjects: in.ExcludeProjects,
 		ExcludeAutomated: in.ExcludeAutomated,
 		Limit:            in.Limit,
+		AfterID:          in.AfterID,
 	})
 	if err != nil {
 		return SecretScanSummary{}, err
@@ -216,6 +223,7 @@ func (e *Engine) ScanSecrets(
 		if ctx.Err() != nil {
 			return sum, ctx.Err()
 		}
+		sum.Visited, sum.LastID = i+1, id
 		nf, leak, ok := e.scanOneSession(ctx, id, ver)
 		if ok {
 			sum.Scanned++
