@@ -171,7 +171,7 @@ func TestWarnStaleChromeLauncherMissingProgram(t *testing.T) {
 	output.Reset()
 	warnStaleChromeLauncher(dir, "other socket")
 	assert.Contains(t, output.String(), "different socket")
-	assert.NotContains(t, output.String(), "no longer exists")
+	assert.Contains(t, output.String(), program+" no longer exists")
 }
 
 func TestChromeHostRelay(t *testing.T) {

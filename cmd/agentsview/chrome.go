@@ -293,7 +293,7 @@ func warnStaleChromeLauncher(dataDir, socket string) {
 	if !chromehost.LauncherTargets(string(launcher), socket, runtime.GOOS) {
 		log.Printf("Chrome sync will not connect: %s points to a different socket than %s. Run `agentsview source chrome setup`, then reload the extension at chrome://extensions", path, socket)
 	}
-	if program := chromehost.MissingLauncherProgram(string(launcher), socket); program != "" {
+	if program := chromehost.MissingLauncherProgram(string(launcher)); program != "" {
 		log.Printf("Chrome sync will not connect: %s no longer exists. Run `agentsview source chrome setup`, or click Set up Chrome in Import conversations, from the install you want to keep.", program)
 	}
 }
