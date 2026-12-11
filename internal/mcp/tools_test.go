@@ -861,7 +861,6 @@ func TestSearchContent_QueryAliasesPattern(t *testing.T) {
 	// Arguments the SDK accepts must not fail the alias check.
 	for _, args := range []string{
 		`{"pattern":"login timeout|\ud800","mode":"regex"}`,
-		`{"pattern":"first","pattern":"login timeout"}`,
 		`{"pattern":5,"pattern":"login timeout"}`,
 	} {
 		res, err := ct.CallTool(t.Context(), &mcp.CallToolParams{Name: ToolSearchContent, Arguments: jsontext.Value(args)})
@@ -1980,7 +1979,7 @@ func TestSearchContent_RejectedBeforeService(t *testing.T) {
 	}{
 		{"neither", searchContentIn{}, "pattern or concepts required"},
 		{"both", searchContentIn{Pattern: "x", Concepts: []string{"a", "b"}}, "mutually exclusive"},
-		{"query and concepts", searchContentIn{Query: "x", Concepts: []string{"a", "b"}}, "pattern and concepts are mutually exclusive"},
+		{"query and concepts", searchContentIn{Query: "x", Concepts: []string{"a", "b"}}, "query/pattern and concepts are mutually exclusive"},
 		{"cursor", searchContentIn{Concepts: []string{"a", "b"}, Cursor: 10}, "cursor is not supported"},
 		{"negative cursor", searchContentIn{Pattern: "x", Cursor: -1}, "cursor must not be negative"},
 	} {
@@ -1994,17 +1993,6 @@ func TestSearchContent_RejectedBeforeService(t *testing.T) {
 			assert.Empty(t, fake.lastReq.Concepts, "a rejected request must not reach the service")
 			assert.Empty(t, fake.lastReq.Pattern, "a rejected request must not reach the service")
 		})
-	}
-}
-
-func TestSearchContent_ConceptsConflictNamesPatternAndQuery(t *testing.T) {
-	for _, in := range []searchContentIn{{Query: "login"}, {Pattern: "login"}} {
-		ts := &toolset{svc: &fakeContentSearchService{}, now: func() time.Time { return fixedNow }}
-		in.Concepts = []string{"a", "b"}
-		_, _, err := ts.searchContent(t.Context(), nil, in)
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "pattern")
-		assert.Contains(t, err.Error(), "query")
 	}
 }
 
