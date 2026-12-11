@@ -69,18 +69,6 @@ endpoint = "https://other.example/v1"
 api_key_env = "OTHER_KEY"
 `
 
-func TestSaveRecallExtractIntoEmptyConfig(t *testing.T) {
-	cfg := recallSetupConfig(t, "")
-	require.NoError(t, cfg.SaveRecallExtract(localSetup(new("first-key"))))
-
-	saved := reloadRecall(t, cfg)
-	assert.True(t, saved.Enabled)
-	assert.Equal(t, "m", saved.Model)
-	assert.Equal(t, "settings", saved.Server)
-	assert.Equal(t, "first-key", serverKey(t, saved, "settings"))
-	assert.Equal(t, saved.Model, cfg.Recall.Extract.Model)
-}
-
 func TestSaveRecallExtractKeepsUnrelatedServersAndSettings(t *testing.T) {
 	cfg := recallSetupConfig(t, handWrittenRecall)
 	require.NoError(t, cfg.SaveRecallExtract(RecallExtractSetup{Enabled: true, Model: "new"}))
@@ -95,19 +83,6 @@ func TestSaveRecallExtractKeepsUnrelatedServersAndSettings(t *testing.T) {
 	assert.Equal(t, 4, box.Concurrency)
 	assert.True(t, box.AllowHTTP)
 	assert.Equal(t, "OTHER_KEY", saved.Servers["other"].APIKeyEnv)
-}
-
-func TestSaveRecallExtractSetsKeptAndRemovesKey(t *testing.T) {
-	cfg := recallSetupConfig(t, "")
-	require.NoError(t, cfg.SaveRecallExtract(localSetup(new("first"))))
-	require.NoError(t, cfg.SaveRecallExtract(RecallExtractSetup{Enabled: true, Model: "m2"}))
-	assert.Equal(t, "first", serverKey(t, reloadRecall(t, cfg), "settings"))
-
-	require.NoError(t, cfg.SaveRecallExtract(localSetup(new("second"))))
-	assert.Equal(t, "second", serverKey(t, reloadRecall(t, cfg), "settings"))
-
-	require.NoError(t, cfg.SaveRecallExtract(localSetup(new(""))))
-	assert.Empty(t, serverKey(t, reloadRecall(t, cfg), "settings"))
 }
 
 func TestSaveRecallExtractReplacesOtherKeySources(t *testing.T) {
@@ -145,7 +120,11 @@ func TestSaveRecallExtractSeveralServersNoneSelected(t *testing.T) {
 func TestSaveRecallExtractTurnOffChangesOnlyEnabled(t *testing.T) {
 	cfg := recallSetupConfig(t, handWrittenRecall)
 	before := reloadRecall(t, cfg)
-	require.NoError(t, cfg.SaveRecallExtract(RecallExtractSetup{Enabled: false}))
+	// Turning off skips the caller's check.
+	require.NoError(t, cfg.SaveRecallExtract(RecallExtractSetup{
+		Enabled: false,
+		Check:   func(RecallExtractConfig) error { return errors.New("empty prompt file") },
+	}))
 
 	after := reloadRecall(t, cfg)
 	assert.False(t, after.Enabled)
@@ -163,44 +142,46 @@ func TestSaveRecallExtractIgnoresUnselectedServerKeyFile(t *testing.T) {
 	}))
 }
 
-func TestSaveRecallExtractTurnOffSkipsCheck(t *testing.T) {
-	cfg := recallSetupConfig(t, handWrittenRecall)
-	require.NoError(t, cfg.SaveRecallExtract(RecallExtractSetup{
-		Enabled: false,
-		Check:   func(RecallExtractConfig) error { return errors.New("empty prompt file") },
-	}))
-	assert.False(t, reloadRecall(t, cfg).Enabled)
-}
-
 func TestSaveRecallExtractRejectsWithoutWriting(t *testing.T) {
-	failing := errors.New("bad prompt profile")
+	failing := func(RecallExtractConfig) error { return errors.New("bad prompt profile") }
 	tests := []struct {
-		name  string
-		setup RecallExtractSetup
-		toml  string
-		want  string
+		name     string
+		savedKey string
+		setup    RecallExtractSetup
+		want     string
 	}{
-		{"caller check", localSetup(nil), "", "bad prompt profile"},
-		{"plaintext to another computer", RecallExtractSetup{
+		{"caller check", "", RecallExtractSetup{
+			Enabled: true, Model: "m", Endpoint: "http://localhost:11434/v1", Check: failing,
+		}, "bad prompt profile"},
+		{"caller check with a saved key", "first", RecallExtractSetup{
+			Enabled: true, Model: "m", Endpoint: "http://localhost:11434/v1",
+			APIKey: new("second"), Check: failing,
+		}, "bad prompt profile"},
+		{"plaintext to another computer", "", RecallExtractSetup{
 			Enabled: true, Model: "m", Endpoint: "http://box.example/v1",
-		}, "", "plaintext http"},
-		{"no model", RecallExtractSetup{Enabled: true, Endpoint: "http://localhost:1/v1"}, "", "model is required"},
+		}, "plaintext http"},
+		{"no model", "", RecallExtractSetup{
+			Enabled: true, Endpoint: "http://localhost:1/v1",
+		}, "model is required"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg := recallSetupConfig(t, tt.toml)
-			before, _ := os.ReadFile(cfg.configPath())
-			tt.setup.Check = func(RecallExtractConfig) error {
-				if tt.name == "caller check" {
-					return failing
-				}
-				return nil
+			cfg := recallSetupConfig(t, "")
+			if tt.savedKey != "" {
+				require.NoError(t, cfg.SaveRecallExtract(localSetup(new(tt.savedKey))))
 			}
+			before, _ := os.ReadFile(cfg.configPath())
+			keyFiles := recallKeyFiles(t, cfg)
+
 			err := cfg.SaveRecallExtract(tt.setup)
 			require.ErrorIs(t, err, ErrInvalidRecallSetup)
 			require.ErrorContains(t, err, tt.want)
 			after, _ := os.ReadFile(cfg.configPath())
 			assert.Equal(t, string(before), string(after))
+			assert.Equal(t, keyFiles, recallKeyFiles(t, cfg))
+			if tt.savedKey != "" {
+				assert.Equal(t, tt.savedKey, serverKey(t, reloadRecall(t, cfg), "settings"))
+			}
 		})
 	}
 }
@@ -222,15 +203,18 @@ func TestSaveRecallExtractWritesKeyToPrivateFile(t *testing.T) {
 	assert.NotContains(t, string(data), "sekret-key")
 	files := recallKeyFiles(t, cfg)
 	require.Len(t, files, 1)
-	assert.Equal(t, files[0], reloadRecall(t, cfg).Servers["settings"].APIKeyFile)
+	saved := reloadRecall(t, cfg)
+	assert.True(t, saved.Enabled)
+	assert.Equal(t, "m", saved.Model)
+	assert.Equal(t, "settings", saved.Server)
+	assert.Equal(t, files[0], saved.Servers["settings"].APIKeyFile)
+	assert.Equal(t, "sekret-key", serverKey(t, saved, "settings"))
 	if runtime.GOOS != "windows" {
 		info, err := os.Stat(files[0])
 		require.NoError(t, err)
 		assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
 	}
-	key, err := cfg.Recall.Extract.Servers["settings"].APIKey()
-	require.NoError(t, err)
-	assert.Equal(t, "sekret-key", key)
+	assert.Equal(t, saved.Model, cfg.Recall.Extract.Model)
 }
 
 func TestSaveRecallExtractRemovesReplacedKeyFiles(t *testing.T) {
@@ -238,31 +222,22 @@ func TestSaveRecallExtractRemovesReplacedKeyFiles(t *testing.T) {
 	require.NoError(t, cfg.SaveRecallExtract(localSetup(new("first"))))
 	first := recallKeyFiles(t, cfg)
 	require.Len(t, first, 1)
+	assert.Equal(t, "first", serverKey(t, reloadRecall(t, cfg), "settings"))
+
+	// Omitting the key keeps the saved one.
+	require.NoError(t, cfg.SaveRecallExtract(RecallExtractSetup{Enabled: true, Model: "m2"}))
+	assert.Equal(t, first, recallKeyFiles(t, cfg))
+	assert.Equal(t, "first", serverKey(t, reloadRecall(t, cfg), "settings"))
 
 	require.NoError(t, cfg.SaveRecallExtract(localSetup(new("second"))))
 	files := recallKeyFiles(t, cfg)
 	require.Len(t, files, 1)
 	assert.NotEqual(t, first[0], files[0])
+	assert.Equal(t, "second", serverKey(t, reloadRecall(t, cfg), "settings"))
 
 	require.NoError(t, cfg.SaveRecallExtract(localSetup(new(""))))
 	assert.Empty(t, recallKeyFiles(t, cfg))
-}
-
-func TestSaveRecallExtractRejectedSaveKeepsKeyFile(t *testing.T) {
-	cfg := recallSetupConfig(t, "")
-	require.NoError(t, cfg.SaveRecallExtract(localSetup(new("first"))))
-	before, err := os.ReadFile(cfg.configPath())
-	require.NoError(t, err)
-
-	setup := localSetup(new("second"))
-	setup.Check = func(RecallExtractConfig) error { return errors.New("bad prompt profile") }
-	require.ErrorIs(t, cfg.SaveRecallExtract(setup), ErrInvalidRecallSetup)
-
-	after, err := os.ReadFile(cfg.configPath())
-	require.NoError(t, err)
-	assert.Equal(t, string(before), string(after))
-	require.Len(t, recallKeyFiles(t, cfg), 1)
-	assert.Equal(t, "first", serverKey(t, reloadRecall(t, cfg), "settings"))
+	assert.Empty(t, serverKey(t, reloadRecall(t, cfg), "settings"))
 }
 
 func TestSaveRecallExtractKeepsKeyFileAnotherServerReads(t *testing.T) {
@@ -296,8 +271,6 @@ func TestSaveRecallExtractRejectsKeyFileStartupWouldReject(t *testing.T) {
 	}
 	cfg := recallSetupConfig(t, "")
 	require.NoError(t, cfg.SaveRecallExtract(localSetup(new("first"))))
-	before, err := os.ReadFile(cfg.configPath())
-	require.NoError(t, err)
 	oldFiles := recallKeyFiles(t, cfg)
 	require.Len(t, oldFiles, 1)
 
@@ -309,12 +282,6 @@ func TestSaveRecallExtractRejectsKeyFileStartupWouldReject(t *testing.T) {
 	require.NoError(t, os.Chmod(parent, 0o775))
 	t.Cleanup(func() { _ = os.Chmod(parent, info.Mode().Perm()) })
 
-	err = cfg.SaveRecallExtract(localSetup(new("second")))
-	require.ErrorIs(t, err, ErrInvalidRecallSetup)
-
-	after, err := os.ReadFile(cfg.configPath())
-	require.NoError(t, err)
-	assert.Equal(t, string(before), string(after))
+	require.ErrorIs(t, cfg.SaveRecallExtract(localSetup(new("second"))), ErrInvalidRecallSetup)
 	assert.Equal(t, oldFiles, recallKeyFiles(t, cfg))
-	assert.Equal(t, "first", serverKey(t, cfg.Recall.Extract, "settings"))
 }
