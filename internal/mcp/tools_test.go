@@ -8,9 +8,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -22,12 +19,9 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
-	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/servicehttp"
-	"go.kenn.io/agentsview/internal/sync"
-	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
 // fixedNow is the deterministic clock used in tests so the 10-minute
@@ -2901,186 +2895,62 @@ func TestSearchContentTimeoutAdvice(t *testing.T) {
 	assert.ErrorContains(t, err, "date_from, project, or session_id")
 }
 
-// newUnindexedToolset returns a toolset over a sync engine whose Claude and
-// Codex folders are empty when the engine starts, so transcripts written
-// afterwards stand in for sessions started after the last sync.
-func newUnindexedToolset(t *testing.T) (ts *toolset, d *db.DB, claudeRoot, codexRoot string) {
-	t.Helper()
-	d = dbtest.OpenTestDB(t)
-	claudeRoot, codexRoot = t.TempDir(), t.TempDir()
-	engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{
-		AgentDirs: map[parser.AgentType][]string{
-			parser.AgentClaude: {claudeRoot},
-			parser.AgentCodex:  {codexRoot},
-		},
-		Machine: "local",
-	})
-	t.Cleanup(engine.Close)
-	return &toolset{svc: service.NewDirectBackend(d, engine), now: time.Now}, d, claudeRoot, codexRoot
-}
-
-func writeClaudeTranscript(t *testing.T, root, id, text string) string {
-	t.Helper()
-	path := filepath.Join(root, "-work-project", id+".jsonl")
-	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
-	content := testjsonl.JoinJSONL(
-		testjsonl.ClaudeUserWithSessionIDJSON(text, "2026-12-10T12:00:00Z", id, "/work/project"),
-		testjsonl.ClaudeAssistantJSON([]map[string]any{{"type": "text", "text": "Done."}}, "2026-12-10T12:00:05Z"),
-	)
-	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
-	return path
-}
-
-func writeCodexTranscript(t *testing.T, root, id, text string) {
-	t.Helper()
-	path := filepath.Join(root, "2026", "12", "10", "rollout-2026-12-10T12-00-00-"+id+".jsonl")
-	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
-	content := testjsonl.JoinJSONL(
-		testjsonl.CodexSessionMetaJSON(id, "/work/project", "codex_cli_rs", "2026-12-10T12:00:00Z"),
-		testjsonl.CodexMsgJSON("user", text, "2026-12-10T12:00:01Z"),
-	)
-	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
-}
-
-// A session whose transcript was written after the last sync is indexed when
-// a session tool asks for it by plain UUID, while an excluded session whose
-// transcript still exists keeps returning "session not found".
-func TestSessionToolsIndexUnindexedSession(t *testing.T) {
-	const claudeID = "0b5e8c1a-4f2d-4a6b-9c3e-1d2f3a4b5c6d"
-	const codexID = "7e6d5c4b-3a29-4180-8f7e-6d5c4b3a2918"
-	const excludedID = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
-	ts, d, claudeRoot, codexRoot := newUnindexedToolset(t)
-	writeClaudeTranscript(t, claudeRoot, claudeID, "Claude started minutes ago")
-	writeCodexTranscript(t, codexRoot, codexID, "Codex started minutes ago")
-
-	for _, tc := range []struct{ raw, stored, text string }{
-		{claudeID, claudeID, "Claude started minutes ago"},
-		{codexID, "codex:" + codexID, "Codex started minutes ago"},
-	} {
-		t.Run(tc.stored, func(t *testing.T) {
-			_, overview, err := ts.sessionOverview(t.Context(), nil, sessionOverviewIn{SessionID: tc.raw})
-			require.NoError(t, err)
-			assert.Equal(t, tc.stored, overview.Session.SessionID)
-			assert.Equal(t, tc.text, overview.FirstMessage)
-		})
-	}
-
-	t.Run("excluded", func(t *testing.T) {
-		path := writeClaudeTranscript(t, claudeRoot, excludedID, "indexed once")
-		_, err := ts.svc.Sync(t.Context(), service.SyncInput{Path: path})
-		require.NoError(t, err)
-		require.NoError(t, d.DeleteSession(t.Context(), excludedID))
-
-		_, _, err = ts.sessionOverview(t.Context(), nil, sessionOverviewIn{SessionID: excludedID})
-		require.ErrorContains(t, err, "session not found")
-	})
-}
-
-// A Freebuff session found through the shared Codebuff folder is indexed and
-// returned on the first lookup by its raw ID.
-func TestSessionLookupIndexesFreebuffByRawID(t *testing.T) {
-	const raw = "project-0:2026-07-15T10-00-00.000Z"
-	d := dbtest.OpenTestDB(t)
-	root := t.TempDir()
-	dir := filepath.Join(root, "project-0", "chats", "2026-07-15T10-00-00.000Z")
-	require.NoError(t, os.MkdirAll(dir, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "chat-messages.json"),
-		[]byte(`[{"id":"user-1","variant":"user","content":"Freebuff started minutes ago","timestamp":"03:04 PM"}]`), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "run-state.json"),
-		[]byte(`{"sessionState":{"mainAgentState":{"agentType":"base2-free-deepseek"}}}`), 0o600))
-	engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{
-		AgentDirs: map[parser.AgentType][]string{parser.AgentCodebuff: {root}},
-		Machine:   "local",
-	})
-	t.Cleanup(engine.Close)
-	ts := &toolset{svc: service.NewDirectBackend(d, engine), now: time.Now}
-
-	detail, err := ts.resolveSession(t.Context(), raw)
-	require.NoError(t, err)
-	assert.Equal(t, "freebuff:"+raw, detail.ID)
-}
-
-// failingSyncService has no stored sessions and fails every sync.
-type failingSyncService struct {
+// lookupSyncService has no stored sessions and answers every sync with the
+// same result, recording the ID it was asked for.
+type lookupSyncService struct {
 	service.SessionService
-	err error
+	detail *service.SessionDetail
+	err    error
+	gotID  *string
 }
 
-func (failingSyncService) Get(context.Context, string) (*service.SessionDetail, error) {
+func (lookupSyncService) Get(context.Context, string) (*service.SessionDetail, error) {
 	return nil, nil
 }
 
-func (failingSyncService) FindSessionIDsByRawSuffix(context.Context, string, int) ([]string, error) {
+func (lookupSyncService) FindSessionIDsByRawSuffix(context.Context, string, int) ([]string, error) {
 	return nil, nil
 }
 
-func (s failingSyncService) Sync(context.Context, service.SyncInput) (*service.SessionDetail, error) {
-	return nil, s.err
+func (s lookupSyncService) Sync(_ context.Context, in service.SyncInput) (*service.SessionDetail, error) {
+	*s.gotID = in.ID
+	return s.detail, s.err
 }
 
-// A lookup whose indexing fails still reports "session not found", with the
-// reason indexing failed.
-func TestSessionLookupReportsSyncFailure(t *testing.T) {
-	ts := &toolset{svc: failingSyncService{err: errors.New("archive is stale")}, now: time.Now}
-	_, err := ts.resolveSession(t.Context(), "6f7a8b9c-0d1e-4f2a-8b3c-5d6e7f8091a2")
-	require.ErrorIs(t, err, service.ErrSessionNotFound)
-	assert.ErrorContains(t, err, "archive is stale")
-}
-
-// A server that cannot index, such as --pg or a read-only daemon, reports a
-// lookup miss as a plain miss.
-func TestSessionLookupOnReadOnlyServerIsPlainMiss(t *testing.T) {
-	const id = "6f7a8b9c-0d1e-4f2a-8b3c-5d6e7f8091a2"
-	ts := &toolset{svc: failingSyncService{err: fmt.Errorf("sync: %w", db.ErrReadOnly)}, now: time.Now}
-	_, err := ts.resolveSession(t.Context(), id)
-	require.ErrorIs(t, err, service.ErrSessionNotFound)
-	assert.EqualError(t, err, service.ErrSessionNotFound.Error()+": "+id)
-}
-
-// A lookup by full Codex ID indexes the session only on a server that
-// collects, and a lookup over HTTP for an ID with no transcript reads as a
-// plain miss.
-func TestSessionLookupFullCodexIDRespectsNoSync(t *testing.T) {
-	const id = "8f7e6d5c-4b3a-4291-8e7f-6d5c4b3a2910"
-	for _, noSync := range []bool{false, true} {
-		t.Run("no_sync="+strconv.FormatBool(noSync), func(t *testing.T) {
-			d := dbtest.OpenTestDB(t)
-			codexRoot := t.TempDir()
-			writeCodexTranscript(t, codexRoot, id, "Codex started minutes ago")
-			agentDirs := map[parser.AgentType][]string{parser.AgentCodex: {codexRoot}}
-			var engine *sync.Engine
-			if !noSync {
-				// A collecting server always runs its own engine.
-				engine = sync.NewEngine(t.Context(), d, sync.EngineConfig{AgentDirs: agentDirs, Machine: "local"})
-				t.Cleanup(engine.Close)
-			}
-			httpServer := httptest.NewUnstartedServer(nil)
-			srv := server.New(config.Config{
-				Host: "127.0.0.1", Port: httpServer.Listener.Addr().(*net.TCPAddr).Port,
-				DataDir: t.TempDir(), WriteTimeout: 30 * time.Second, NoSync: noSync,
-				AgentDirs: agentDirs,
-			}, d, engine)
-			httpServer.Config.Handler = srv.Handler()
-			httpServer.Start()
-			t.Cleanup(httpServer.Close)
-			ts := &toolset{svc: servicehttp.NewHTTPBackend(httpServer.URL, "", false, ""), now: time.Now}
-
-			_, overview, err := ts.sessionOverview(t.Context(), nil, sessionOverviewIn{SessionID: "codex:" + id})
-			stored, getErr := d.GetSession(t.Context(), "codex:"+id)
-			require.NoError(t, getErr)
-			if noSync {
-				require.ErrorContains(t, err, "session not found")
-				assert.Nil(t, stored)
+// A lookup the archive misses asks Sync to index it, and reports a miss as
+// "session not found" with the reason kept only when it explains something.
+func TestSessionLookupMissSyncs(t *testing.T) {
+	const raw = "6f7a8b9c-0d1e-4f2a-8b3c-5d6e7f8091a2"
+	for _, tc := range []struct {
+		name    string
+		id      string
+		detail  *service.SessionDetail
+		err     error
+		wantID  string
+		wantErr string
+	}{
+		// A raw UUID respects --no-sync on the server, while a full Codex ID would not.
+		{name: "full Codex ID", id: "codex:" + raw, detail: &service.SessionDetail{Session: db.Session{ID: "codex:" + raw}}, wantID: raw},
+		{name: "other error", id: raw, err: errors.New("archive is stale"), wantID: raw, wantErr: "archive is stale"},
+		{name: "read-only", id: raw, err: fmt.Errorf("sync: %w", db.ErrReadOnly), wantID: raw},
+		{name: "not found", id: raw, err: fmt.Errorf("sync: %w", service.ErrSessionNotFound), wantID: raw},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var gotID string
+			ts := &toolset{svc: lookupSyncService{detail: tc.detail, err: tc.err, gotID: &gotID}, now: time.Now}
+			detail, err := ts.resolveSession(t.Context(), tc.id)
+			assert.Equal(t, tc.wantID, gotID)
+			if tc.detail != nil {
+				require.NoError(t, err)
+				assert.Equal(t, tc.id, detail.ID)
 				return
 			}
-			require.NoError(t, err)
-			assert.Equal(t, "Codex started minutes ago", overview.FirstMessage)
-			assert.NotNil(t, stored)
-
-			const missingID = "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
-			_, err = ts.resolveSession(t.Context(), missingID)
 			require.ErrorIs(t, err, service.ErrSessionNotFound)
-			assert.EqualError(t, err, service.ErrSessionNotFound.Error()+": "+missingID)
+			if tc.wantErr != "" {
+				assert.ErrorContains(t, err, tc.wantErr)
+			} else {
+				assert.EqualError(t, err, service.ErrSessionNotFound.Error()+": "+raw)
+			}
 		})
 	}
 }

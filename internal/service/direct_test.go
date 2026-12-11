@@ -1817,3 +1817,66 @@ func TestValidateUsageRefreshRequiresCombinedID(t *testing.T) {
 		require.ErrorIs(t, service.ValidateUsageRefresh(input), service.ErrInvalidUsageRefresh)
 	}
 }
+
+// Sync by an ID the archive hasn't stored indexes the session from its
+// transcript, while an excluded session whose transcript still exists stays
+// out.
+func TestDirectBackend_Sync_UnindexedID(t *testing.T) {
+	const claudeID = "0b5e8c1a-4f2d-4a6b-9c3e-1d2f3a4b5c6d"
+	const codexID = "7e6d5c4b-3a29-4180-8f7e-6d5c4b3a2918"
+	const freebuffID = "project-0:2026-07-15T10-00-00.000Z"
+	const excludedID = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
+	d := dbtest.OpenTestDB(t)
+	claudeRoot, codexRoot, codebuffRoot := t.TempDir(), t.TempDir(), t.TempDir()
+	engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{
+			parser.AgentClaude:   {claudeRoot},
+			parser.AgentCodex:    {codexRoot},
+			parser.AgentCodebuff: {codebuffRoot},
+		},
+		Machine: "local",
+	})
+	t.Cleanup(engine.Close)
+	backend := service.NewDirectBackend(d, engine)
+
+	writeClaude := func(id string) string {
+		t.Helper()
+		path := filepath.Join(claudeRoot, "-work-project", id+".jsonl")
+		dbtest.WriteTestFile(t, path, []byte(testjsonl.ClaudeUserWithSessionIDJSON("started minutes ago", "2026-12-10T12:00:00Z", id, "/work/project")+"\n"))
+		return path
+	}
+	writeClaude(claudeID)
+	dbtest.WriteTestFile(t, filepath.Join(codexRoot, "2026", "12", "10", "rollout-2026-12-10T12-00-00-"+codexID+".jsonl"), []byte(testjsonl.JoinJSONL(
+		testjsonl.CodexSessionMetaJSON(codexID, "/work/project", "codex_cli_rs", "2026-12-10T12:00:00Z"),
+		testjsonl.CodexMsgJSON("user", "started minutes ago", "2026-12-10T12:00:01Z"),
+	)))
+	chat := filepath.Join(codebuffRoot, "project-0", "chats", "2026-07-15T10-00-00.000Z")
+	dbtest.WriteTestFile(t, filepath.Join(chat, "chat-messages.json"),
+		[]byte(`[{"id":"user-1","variant":"user","content":"started minutes ago","timestamp":"03:04 PM"}]`))
+	dbtest.WriteTestFile(t, filepath.Join(chat, "run-state.json"),
+		[]byte(`{"sessionState":{"mainAgentState":{"agentType":"base2-free-deepseek"}}}`))
+
+	for _, tc := range []struct{ name, raw, stored string }{
+		{"Claude raw UUID", claudeID, claudeID},
+		{"Codex raw UUID", codexID, "codex:" + codexID},
+		// Found through the Codebuff folder but stored under freebuff:.
+		{"Freebuff raw ID", freebuffID, "freebuff:" + freebuffID},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			detail, err := backend.Sync(t.Context(), service.SyncInput{ID: tc.raw})
+			require.NoError(t, err)
+			require.NotNil(t, detail)
+			assert.Equal(t, tc.stored, detail.ID)
+		})
+	}
+
+	t.Run("excluded", func(t *testing.T) {
+		_, err := backend.Sync(t.Context(), service.SyncInput{Path: writeClaude(excludedID)})
+		require.NoError(t, err)
+		require.NoError(t, d.DeleteSession(t.Context(), excludedID))
+
+		detail, err := backend.Sync(t.Context(), service.SyncInput{ID: excludedID})
+		require.Error(t, err)
+		assert.Nil(t, detail)
+	})
+}
