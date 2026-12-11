@@ -423,3 +423,32 @@ func TestFrictionRunPrintsProgressDuringSlowRestart(t *testing.T) {
 	require.ErrorContains(t, err, "no new server answered within 20ms")
 	assert.Contains(t, buf.String(), "still waiting for AgentsView to restart")
 }
+
+func TestFrictionRunExplainsLostSettingsResponse(t *testing.T) {
+	atFrictionTerminal(t)
+	fd := startFrictionDaemon(t, true)
+	target, err := neturl.Parse(fd.url)
+	require.NoError(t, err)
+	proxy := &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) { r.SetURL(target) }}
+	// Save the setting, then drop the response.
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPut && r.URL.Path == "/api/v1/settings" {
+			proxy.ServeHTTP(httptest.NewRecorder(), r)
+			panic(http.ErrAbortHandler)
+		}
+		proxy.ServeHTTP(w, r)
+	}))
+	t.Cleanup(ts.Close)
+
+	_, err = runFrictionRun(t, "y\n", "--server", ts.URL)
+
+	require.ErrorContains(t, err, "Friction Log may be on")
+	require.ErrorContains(t, err, "run this command again")
+	assert.True(t, savedFrictionEnabled(t, fd.dataDir))
+	assert.Zero(t, fd.restarts.Load())
+
+	// Running it again finishes turning Friction Log on.
+	_, err = runFrictionRun(t, "y\n", "--server", fd.url)
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, fd.restarts.Load())
+}

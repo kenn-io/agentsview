@@ -302,7 +302,7 @@ func offerFrictionOnDaemon(cmd *cobra.Command, baseURL, token, runDate string) e
 			daemonErrorMessage(saved.StatusCode, saved.Body))
 	}
 	if err != nil {
-		return fmt.Errorf("turning on Friction Log: %w", err)
+		return fmt.Errorf("turning on Friction Log: %w; Friction Log may be on but not running yet, so run this command again to finish", err)
 	}
 	// A restart that drops its response may still have happened, so only an
 	// error status from the server ends the command here.
