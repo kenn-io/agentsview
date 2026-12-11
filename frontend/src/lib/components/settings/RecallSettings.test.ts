@@ -129,19 +129,18 @@ describe("RecallSettings", () => {
       },
     },
     {
-      name: "saved setup",
-      run: async () => {
-        settings.recallExtract = saved({ endpoint: "http://localhost:11434/…", model: "qwen3:8b" });
-        render(RecallSettings);
-        expect(toggle().disabled).toBe(false);
-      },
-    },
-    {
       name: "saved setup after failed Test",
       run: async () => {
         settings.recallExtract = saved({ endpoint: "http://localhost:11434/…", model: "qwen3:8b" });
         render(RecallSettings);
         expect(toggle().disabled).toBe(false);
+        expect(toggle().closest("label")?.textContent?.trim()).toBe("Off");
+        expect(
+          screen.getByText(
+            "Session text is sent to this server. Leave empty to keep the saved server.",
+          ),
+        ).toBeTruthy();
+        expect(screen.queryByText("Session text is sent to this server.")).toBeNull();
         await listModels(["qwen3:8b"]);
         expect(toggle().disabled).toBe(false);
         testRoute.mockRejectedValueOnce(apiError("qwen3:8b can't write Recall entries."));
@@ -165,33 +164,6 @@ describe("RecallSettings", () => {
     },
   ])("gates Recall after Test for $name", async ({ run }) => {
     await run();
-  });
-
-  it("labels the switch with its state", () => {
-    settings.recallExtract = saved({
-      enabled: true,
-      endpoint: "http://localhost:11434/…",
-      model: "qwen3:8b",
-    });
-    const { unmount } = render(RecallSettings);
-    expect(toggle().closest("label")?.textContent?.trim()).toBe("On");
-    unmount();
-
-    settings.recallExtract = saved({ model: "qwen3:8b" });
-    render(RecallSettings);
-    expect(toggle().closest("label")?.textContent?.trim()).toBe("Off");
-  });
-
-  it("shows one hint under a saved server", () => {
-    settings.recallExtract = saved({ endpoint: "http://localhost:11434/v1", model: "qwen3:8b" });
-    render(RecallSettings);
-
-    expect(
-      screen.getByText(
-        "Session text is sent to this server. Leave empty to keep the saved server.",
-      ),
-    ).toBeTruthy();
-    expect(screen.queryByText("Session text is sent to this server.")).toBeNull();
   });
 
   it("saves then restarts when Recall turns on", async () => {
@@ -261,6 +233,7 @@ describe("RecallSettings", () => {
     });
     save.mockResolvedValue(true);
     render(RecallSettings);
+    expect(toggle().closest("label")?.textContent?.trim()).toBe("On");
     expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
 
     await listModels(["llama3.2", "qwen3:8b"]);

@@ -368,12 +368,12 @@ func TestSecretScanCandidates(t *testing.T) {
 		want   []string
 	}{
 		{"included projects", SecretScanCandidateFilter{EndedBefore: cutoff, Projects: []string{"included"}}, []string{"old"}},
-		{"excluded projects", SecretScanCandidateFilter{EndedBefore: cutoff, ExcludeProjects: []string{"excluded", "other"}}, []string{"old"}},
+		{"excluded projects", SecretScanCandidateFilter{EndedBefore: cutoff, ExcludeProjects: []string{"excluded"}}, []string{"old", "elsewhere"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := d.SecretScanCandidates(ctx, tc.filter)
 			require.NoError(t, err)
-			assert.Equal(t, tc.want, got)
+			assert.ElementsMatch(t, tc.want, got)
 		})
 	}
 }
@@ -584,7 +584,7 @@ func TestOrphanCopyPreservesToolCallIndex(t *testing.T) {
 
 func TestSecretScanCandidatesNewestEndedFirst(t *testing.T) {
 	d := testDB(t)
-	// Start order and end order disagree, so only the end time orders them.
+	// ID order and end order disagree, so only the end time orders them.
 	for id, ended := range map[string]string{
 		"a": "2026-01-01T03:00:00Z", "b": "2026-01-01T01:00:00Z", "c": "2026-01-01T02:00:00Z",
 	} {

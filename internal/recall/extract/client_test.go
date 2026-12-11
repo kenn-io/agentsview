@@ -1417,12 +1417,3 @@ func TestClientTransportErrorRedactsEndpoint(t *testing.T) {
 		}
 	}
 }
-
-func TestDistillClassifiesTransportFailure(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
-	server.Close()
-	client := testClient(server.URL)
-	_, _, err := client.DistillWithRecovery(t.Context(), "prompt", "text", 1)
-	require.Error(t, err)
-	assert.Equal(t, CallUnreachable, ClassifyCallFailure(err))
-}

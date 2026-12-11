@@ -515,14 +515,16 @@ func TestExtractSchedulerPreparesOnlyModelPasses(t *testing.T) {
 	assert.True(t, started, "a failed scan must not block the pass")
 	assert.Equal(t, []int{0}, callsAtPrepare, "scan runs before the pass")
 
-	for _, more := range []bool{true, false} {
-		mgr := &fakePassManager{}
-		s := newExtractScheduler(mgr, time.Hour, 0, 0, nil)
-		s.beforePass = func(context.Context) (bool, error) { return more, nil }
-		_, _, err := s.tryPassWithLease(t.Context(), mgr, extract.PassOptions{})
-		require.NoError(t, err)
-		assert.Equal(t, more, len(s.dirty) == 1, "more=%v", more)
-	}
+	t.Run("rearm", func(t *testing.T) {
+		for _, more := range []bool{true, false} {
+			mgr := &fakePassManager{}
+			s := newExtractScheduler(mgr, time.Hour, 0, 0, nil)
+			s.beforePass = func(context.Context) (bool, error) { return more, nil }
+			_, _, err := s.tryPassWithLease(t.Context(), mgr, extract.PassOptions{})
+			require.NoError(t, err)
+			assert.Equal(t, more, len(s.dirty) == 1, "more=%v", more)
+		}
+	})
 }
 
 func scanEligibleIDs(t *testing.T, database *db.DB) []string {
@@ -561,7 +563,7 @@ func TestFullSecretScanClearsSessionsAPageAtATime(t *testing.T) {
 }
 
 // A full page of scans invalidated by transcript changes asks for no further page.
-func TestFullSecretScanStopsWhenTheTranscriptChangesMidScan(t *testing.T) {
+func TestFullSecretScanStopsWhenNothingInAPageScans(t *testing.T) {
 	const page = 1
 	ctx := t.Context()
 	database := dbtest.OpenTestDB(t)
@@ -611,24 +613,6 @@ func seedScanVersionSession(
 		ctx, id, findings, len(findings), version))
 }
 
-// A session stamped by a shipped earlier full scan and holding findings from
-// it is rescanned, so a rule that since stopped matching clears it for Recall.
-func TestFullSecretScanRescansKnownOlderFullScanWithFindings(t *testing.T) {
-	ctx := t.Context()
-	database := dbtest.OpenTestDB(t)
-	engine := agentsync.NewEngine(ctx, database, agentsync.EngineConfig{Ephemeral: true})
-	t.Cleanup(engine.Close)
-	// RulesVersion() as the v6 binary stamped it.
-	const v6Full = "5ed31683d8eea0bb1c18862fad98d9bc31b431ae6d63d1459da8e5cdd7df35f2"
-	seedScanVersionSession(t, database, "old-full", v6Full, true, time.Now().Add(-2*time.Hour))
-
-	more, err := fullSecretScan(engine, config.RecallExtractConfig{}, time.Hour, extractScanPage)(ctx)
-	require.NoError(t, err)
-	assert.False(t, more)
-
-	assert.Equal(t, []string{"old-full"}, scanEligibleIDs(t, database))
-}
-
 func TestFullSecretScanMakesOnlyCleanSettledSessionsEligible(t *testing.T) {
 	ctx := t.Context()
 	database := dbtest.OpenTestDB(t)
@@ -644,6 +628,7 @@ func TestFullSecretScanMakesOnlyCleanSettledSessionsEligible(t *testing.T) {
 		{"secret", "proj", old, "my key " + syntheticAWSAccessKey(t.Name()) + " here"},
 		{"recent", "proj", recent, "still working"},
 		{"elsewhere", "other", old, "refactor the parser"},
+		{"excluded", "excluded", old, "refactor the parser"},
 		{"robot", "proj", old, "You are a code reviewer. Review this diff."},
 	} {
 		require.NoError(t, database.UpsertSession(ctx, db.Session{
@@ -655,19 +640,32 @@ func TestFullSecretScanMakesOnlyCleanSettledSessionsEligible(t *testing.T) {
 		}))
 	}
 
+	const v6Full = "5ed31683d8eea0bb1c18862fad98d9bc31b431ae6d63d1459da8e5cdd7df35f2"
+	seedScanVersionSession(t, database, "old-full", v6Full, true, time.Now().Add(-2*time.Hour))
 	more, err := fullSecretScan(
 		engine, config.RecallExtractConfig{Projects: []string{"proj"}}, time.Hour, extractScanPage,
 	)(ctx)
 	require.NoError(t, err)
 	assert.False(t, more)
 
-	assert.Equal(t, []string{"clean"}, scanEligibleIDs(t, database))
-	for _, id := range []string{"recent", "robot"} {
+	assert.ElementsMatch(t, []string{"clean", "old-full"}, scanEligibleIDs(t, database))
+	for _, id := range []string{"recent", "robot", "elsewhere", "excluded"} {
 		got, err := database.GetSession(ctx, id)
 		require.NoError(t, err)
 		require.NotNil(t, got)
 		assert.Empty(t, got.SecretsRulesVersion, id)
 	}
+
+	_, err = fullSecretScan(engine, config.RecallExtractConfig{ExcludeProjects: []string{"excluded"}}, time.Hour, extractScanPage)(ctx)
+	require.NoError(t, err)
+	got, err := database.GetSession(ctx, "excluded")
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	assert.Empty(t, got.SecretsRulesVersion)
+	got, err = database.GetSession(ctx, "elsewhere")
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	assert.Equal(t, secrets.RulesVersion(), got.SecretsRulesVersion)
 }
 
 func TestEnableExtractScanOnlyWhileRecallIsOn(t *testing.T) {
