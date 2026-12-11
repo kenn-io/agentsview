@@ -680,7 +680,7 @@ fixtures retain this field; missing identities remain source-local.
   The parser stores that prompt with `source_subtype` `accepted_plan` and
   leaves the session kind alone and the text unchanged. Automation rules skip
   every built-in pattern for it, because the plan body is the user's text;
-  every rule the user configured still applies. Evidence remains `no-public-source`.
+  every rule the user configured still applies. Upgrading reparses each session from its source file, so an older archive row whose source file is gone keeps its earlier hidden flag. Evidence remains `no-public-source`.
   Reverified 2026-07-31 against the transcript shape reported in
   [#1265](https://github.com/kenn-io/agentsview/pull/1265): the extension can
   also prepend one `ide_opened_file`/`ide_selection` wrapper directly onto a

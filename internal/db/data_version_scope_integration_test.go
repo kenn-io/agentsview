@@ -3215,6 +3215,8 @@ func TestAcceptedPlanUpgradeReparsesInPlace(t *testing.T) {
 	const prompt = "Implement the following plan:\n\n# Add dark mode"
 	line := `{"type":"user","uuid":"u1","timestamp":"2026-10-01T10:00:00Z",%s"message":{"role":"user","content":"Implement the following plan:\n\n# Add dark mode"}}` + "\n"
 	dbtest.WriteTestFile(t, filepath.Join(root, "project", "accepted.jsonl"), fmt.Appendf(nil, line, `"planContent":"# Add dark mode",`))
+	// JSON permits escaping any key character, so the parser accepts this spelling too.
+	dbtest.WriteTestFile(t, filepath.Join(root, "project", "escaped.jsonl"), fmt.Appendf(nil, line, `"plan\u0043ontent":"# Add dark mode",`))
 	dbtest.WriteTestFile(t, filepath.Join(root, "project", "pasted.jsonl"), fmt.Appendf(nil, line, ""))
 
 	database := dbtest.OpenTestDB(t)
@@ -3224,7 +3226,7 @@ func TestAcceptedPlanUpgradeReparsesInPlace(t *testing.T) {
 		DisableFilesystemProjectDiscovery: true,
 	}
 	engine := sync.NewEngine(ctx, database, cfg)
-	require.Equal(t, 2, engine.SyncAll(ctx, nil).Synced)
+	require.Equal(t, 3, engine.SyncAll(ctx, nil).Synced)
 	engine.Close()
 
 	// Put the archive back in the state the version 219 parser left.
@@ -3248,8 +3250,8 @@ func TestAcceptedPlanUpgradeReparsesInPlace(t *testing.T) {
 	t.Cleanup(engine.Close)
 	stats := engine.SyncAll(ctx, nil)
 	require.Zero(t, stats.Failed)
-	assert.Equal(t, 1, stats.Synced)
-	assert.Equal(t, 1, stats.Skipped)
+	assert.Equal(t, 3, stats.Synced)
+	assert.Zero(t, stats.Skipped)
 
 	for _, tc := range []struct {
 		id        string
@@ -3258,8 +3260,8 @@ func TestAcceptedPlanUpgradeReparsesInPlace(t *testing.T) {
 		version   int
 	}{
 		{"accepted", false, parser.SourceSubtypeAcceptedPlan, db.CurrentDataVersion()},
-		// No planContent: the scoped reparse skips it (Skipped == 1 above),
-		// so it stays automated and untagged.
+		{"escaped", false, parser.SourceSubtypeAcceptedPlan, db.CurrentDataVersion()},
+		// No planContent: it reparses and stays automated and untagged.
 		{"pasted", true, "", db.CurrentDataVersion()},
 	} {
 		session, err := database.GetSession(ctx, tc.id)
