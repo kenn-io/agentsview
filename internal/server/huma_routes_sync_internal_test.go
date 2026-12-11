@@ -1765,6 +1765,35 @@ func TestHumaSyncSessionLocalNoSyncUsesOnDemandEngine(t *testing.T) {
 	assertFirstMessageContains(t, detail.FirstMessage, "no sync route")
 }
 
+// Sync by an ID the archive hasn't stored indexes its transcript on a server
+// that collects, answers a missing transcript with 409, and leaves a --no-sync
+// archive unchanged.
+func TestHumaSyncSessionUnindexedID(t *testing.T) {
+	const id = "4d5e6f7a-8b9c-4d0e-8f1a-3b4c5d6e7f80"
+	for _, noSync := range []bool{false, true} {
+		t.Run("no_sync="+strconv.FormatBool(noSync), func(t *testing.T) {
+			f := newSyncRouteFixture(t, func(c *syncRouteFixtureConfig) { c.noSync = noSync })
+			f.writeClaudeSession(t, "proj/"+id+".jsonl", "started minutes ago")
+
+			w := serveJSON(t, f.handler, http.MethodPost, "/api/v1/sessions/sync", service.SyncInput{ID: id})
+			stored, err := f.db.GetSession(t.Context(), id)
+			require.NoError(t, err)
+			if noSync {
+				assert.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+				assert.Contains(t, w.Body.String(), "no file_path recorded")
+				assert.Nil(t, stored)
+			} else {
+				require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+				assertFirstMessageContains(t, decodeRecorder[service.SessionDetail](t, w).FirstMessage, "started minutes ago")
+				assert.NotNil(t, stored)
+			}
+
+			w = serveJSON(t, f.handler, http.MethodPost, "/api/v1/sessions/sync", service.SyncInput{ID: "5e6f7a8b-9c0d-4e1f-8a2b-4c5d6e7f8091"})
+			assert.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+		})
+	}
+}
+
 func TestHumaSyncSessionRouteIsNotWriteTimeoutWrapped(t *testing.T) {
 	srv := testServer(
 		t, 10*time.Millisecond, //nolint:kennlint // deadlinetest: absence check; the unwrapped sync route must outlive the configured write deadline

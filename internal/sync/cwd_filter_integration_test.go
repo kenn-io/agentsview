@@ -849,6 +849,28 @@ func TestSyncSingleSessionBaselinesOnlyAdmittedStaleClaudeFork(t *testing.T) {
 		"single-session sync must preserve a filtered stale fork")
 }
 
+// A single-session sync that writes a session the archive never held tells
+// open session lists to reload.
+func TestSyncSingleSessionEmitsSessionsForNewSession(t *testing.T) {
+	t.Parallel()
+	emitter := &fakeEmitter{}
+	env := &testEnv{db: dbtest.OpenTestDB(t), claudeDir: t.TempDir()}
+	env.engine = sync.NewEngine(t.Context(), env.db, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{
+			parser.AgentClaude: {env.claudeDir},
+		},
+		Machine: "local",
+		Emitter: emitter,
+	})
+	t.Cleanup(env.engine.Close)
+	env.writeClaudeSession(t, "project", "new-session.jsonl", testjsonl.NewSessionBuilder().
+		AddClaudeUser(tsEarly, "hello", "/workspace/work/project").
+		String())
+
+	require.NoError(t, env.engine.SyncSingleSession("new-session"))
+	assert.Equal(t, []string{"messages", "sessions"}, emitter.got())
+}
+
 func TestSyncSingleSessionEmitsSessionsForStaleClaudeForkTombstone(
 	t *testing.T,
 ) {

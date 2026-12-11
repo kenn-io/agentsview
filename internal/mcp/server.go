@@ -1,5 +1,5 @@
 // ABOUTME: Builds and serves the agentsview MCP server (stdio or
-// ABOUTME: StreamableHTTP) over the supported read-only history tools.
+// ABOUTME: StreamableHTTP) over the supported history tools.
 package mcp
 
 import (
@@ -69,7 +69,7 @@ var routeInstructions = "\nFind sessions by topic: use " + ToolSearchContent + "
 type Profile string
 
 const (
-	// ProfileFull preserves the complete read-only AgentsView MCP surface.
+	// ProfileFull preserves the complete AgentsView MCP surface.
 	ProfileFull Profile = "full"
 	// ProfileMemory limits discovery to the evidence search/read pair used by
 	// conversation-memory clients.

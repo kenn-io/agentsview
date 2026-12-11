@@ -43,6 +43,7 @@ type directBackend struct {
 	local          *db.DB
 	engine         *sync.Engine
 	evidenceSource string
+	skipUnindexed  bool
 	memoryStatusMu stdsync.Mutex
 	memoryStatus   MemoryStatus
 	memoryStatusAt time.Time
@@ -74,6 +75,12 @@ func NewReadOnlyBackend(d db.Store, opts ...DirectBackendOption) SessionService 
 
 // DirectBackendOption configures a direct or read-only backend.
 type DirectBackendOption func(*directBackend)
+
+// WithoutUnindexedSync keeps Sync by ID from indexing a session the archive
+// has never stored, for servers that don't collect sessions.
+func WithoutUnindexedSync() DirectBackendOption {
+	return func(b *directBackend) { b.skipUnindexed = true }
+}
 
 // WithModelGroups configures model filters and optional display grouping.
 func WithModelGroups(groups ModelGroups) DirectBackendOption {
@@ -683,6 +690,9 @@ func (b *directBackend) Sync(
 		}
 		storedPath := b.local.GetSessionFilePath(ctx, in.ID)
 		if storedPath == "" {
+			if b.skipUnindexed {
+				return nil, noFilePathError(in.ID)
+			}
 			return b.syncUnindexed(ctx, in.ID)
 		}
 		// Visual Studio Copilot stores file_path as a
@@ -762,21 +772,24 @@ func (b *directBackend) syncUnindexed(
 		if b.engine.FindSourceFile(ctx, candidate) == "" {
 			continue
 		}
-		syncErr := b.engine.SyncSessionWithSubagentsContext(ctx, candidate)
+		if err := b.engine.SyncSessionWithSubagentsContext(ctx, candidate); err != nil {
+			return nil, err
+		}
 		detail, err := b.Get(ctx, candidate)
 		if err != nil || detail != nil {
 			return detail, err
 		}
-		if syncErr != nil {
-			return nil, syncErr
-		}
 		return nil, syncSessionNotFoundError(candidate)
 	}
-	return nil, fmt.Errorf("sync: no file_path recorded for session %q", id)
+	return nil, noFilePathError(id)
+}
+
+func noFilePathError(id string) error {
+	return fmt.Errorf("sync: no file_path recorded for session %q: %w", id, ErrSessionNotFound)
 }
 
 func syncSessionNotFoundError(id string) error {
-	return fmt.Errorf("sync: session %q was not found after sync", id)
+	return fmt.Errorf("sync: session %q was not found after sync: %w", id, ErrSessionNotFound)
 }
 
 func isVibeSessionID(id string) bool {

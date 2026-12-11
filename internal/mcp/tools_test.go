@@ -2989,3 +2989,30 @@ func TestSessionToolsUnindexedLookupKeepsRefusals(t *testing.T) {
 		require.ErrorContains(t, err, "session not found", id)
 	}
 }
+
+// failingSyncService has no stored sessions and fails every sync.
+type failingSyncService struct {
+	service.SessionService
+	err error
+}
+
+func (failingSyncService) Get(context.Context, string) (*service.SessionDetail, error) {
+	return nil, nil
+}
+
+func (failingSyncService) FindSessionIDsByRawSuffix(context.Context, string, int) ([]string, error) {
+	return nil, nil
+}
+
+func (s failingSyncService) Sync(context.Context, service.SyncInput) (*service.SessionDetail, error) {
+	return nil, s.err
+}
+
+// A lookup whose indexing fails still reports "session not found", with the
+// reason indexing failed.
+func TestSessionLookupReportsSyncFailure(t *testing.T) {
+	ts := &toolset{svc: failingSyncService{err: errors.New("archive is stale")}, now: time.Now}
+	_, err := ts.resolveSession(t.Context(), "6f7a8b9c-0d1e-4f2a-8b3c-5d6e7f8091a2")
+	require.ErrorIs(t, err, service.ErrSessionNotFound)
+	assert.ErrorContains(t, err, "archive is stale")
+}

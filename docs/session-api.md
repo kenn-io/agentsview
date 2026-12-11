@@ -683,7 +683,9 @@ already been parsed and every candidate session is written to the local
 archive. Re-run `session sync <id>` with the specific session you want. For
 Codex, an ID prefixed with `codex:` can find a session in configured source
 roots even before it is stored in the archive. Other session IDs resolve their
-file paths from the archive and must already be stored there.
+file paths from the archive, or from configured source roots when the archive
+hasn't stored them yet. A server started with `--no-sync` syncs only sessions
+it has already stored, plus `codex:` IDs.
 
 - `session sync` uses a writable local daemon when one is running, or starts a
   detached daemon when no compatible daemon is running. It then proxies to

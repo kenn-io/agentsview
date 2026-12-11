@@ -36,7 +36,8 @@ like these:
 
 MCP tools never edit or delete session history. When you look up a session the
 server hasn't indexed yet, such as one started a few minutes ago, the server
-indexes it from its transcript on disk first, the same way a sync would.
+indexes it from its transcript on disk first, the same way a sync would. A
+server started with `--no-sync` skips this and returns "session not found".
 
 When a call includes an unknown argument, its error lists the accepted
 arguments.
@@ -286,7 +287,8 @@ excluded active matches, the response includes `hints` with
 conversation, pass a full stored ID or a raw UUID as `current_session_id` so
 `search_content` excludes only that session before the result limit without
 hiding other recent work. If the ID is not indexed yet, the server indexes it
-first when its transcript is on disk; otherwise the search uses it as given. Ambiguous raw UUIDs return an error.
+first when its transcript is on disk; otherwise the search uses it as given.
+Ambiguous raw UUIDs return an error.
 
 Set `session_id` to a raw UUID or full stored session ID when you need one
 session. The lookup returns one metadata row, includes active sessions, ignores
@@ -502,8 +504,9 @@ Totals include any subagent sessions that the session started; pass
 any model lacks a known price, `has_cost` is false and `unpriced_models` lists
 those models, while `by_model` still shows the cost of every priced model.
 A session not yet indexed is indexed first. An indexed session is read as
-stored, without the CLI's refresh, like `agentsview session usage --no-sync`. It omits the CLI's
-deprecated `cost_usd`, `server_running`, and `refresh_incomplete` fields.
+stored, without the CLI's refresh, like `agentsview session usage --no-sync`.
+It omits the CLI's deprecated `cost_usd`, `server_running`, and
+`refresh_incomplete` fields.
 
 `get_activity_report` returns the same totals as `agentsview report activity`:
 agent minutes, sessions, tokens, and cost, peak concurrent agents, and

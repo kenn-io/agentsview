@@ -1315,8 +1315,14 @@ func (s *Server) emitRemoteSyncChanged(stats remotesync.SyncStats) {
 func (s *Server) sessionSyncService(ctx context.Context) service.SessionService {
 	if s.engine == nil {
 		if local, ok := s.db.(*db.DB); ok {
+			var opts []service.DirectBackendOption
+			if s.collectionOff() {
+				// A server that doesn't collect indexes only sessions it
+				// already holds, as before lookups could index new ones.
+				opts = append(opts, service.WithoutUnindexedSync())
+			}
 			return service.NewDirectBackend(
-				local, s.syncEngineForLocal(ctx, local),
+				local, s.syncEngineForLocal(ctx, local), opts...,
 			)
 		}
 	}
@@ -1373,7 +1379,9 @@ func (s *Server) humaSyncSession(
 		}
 		if errors.Is(err, syncpkg.ErrSyncInProgress) ||
 			errors.Is(err, db.ErrSessionExcluded) ||
-			errors.Is(err, db.ErrSessionTrashed) {
+			errors.Is(err, db.ErrSessionTrashed) ||
+			errors.Is(err, service.ErrSessionNotFound) ||
+			errors.Is(err, syncpkg.ErrSourceFileNotFound) {
 			return nil, apiError(http.StatusConflict, err.Error())
 		}
 		return nil, apiError(http.StatusInternalServerError, err.Error())

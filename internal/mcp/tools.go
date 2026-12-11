@@ -1,4 +1,4 @@
-// ABOUTME: The six read-only MCP tools, implemented as thin adapters
+// ABOUTME: The MCP tools, implemented as thin adapters
 // ABOUTME: over service.SessionService (the same seam the CLI and HTTP
 // ABOUTME: handlers use).
 package mcp
@@ -122,7 +122,7 @@ func (t *toolset) resolveSession(
 			return nil, ctxErr
 		}
 		if err != nil || detail == nil {
-			return nil, fmt.Errorf("%w: %s", service.ErrSessionNotFound, id)
+			return nil, errors.Join(fmt.Errorf("%w: %s", service.ErrSessionNotFound, id), err)
 		}
 	}
 	return detail, nil
