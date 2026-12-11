@@ -115,6 +115,24 @@ func TestMemorySessionStartHookPointsCompactedSessionToHistory(t *testing.T) {
 	}
 	// Codex sends a null transcript_path when it keeps no rollout file.
 	codex := `{"session_id":"` + childSessionID + `","hook_event_name":"SessionStart","source":"compact","cwd":"/tmp","transcript_path":null,"model":"m","permission_mode":"default"}`
+	// After a manual compaction, Codex runs the hook with source "compact" only
+	// when the next turn starts. A session closed before then resumes with
+	// source "resume", and the rollout's last conversation record is the
+	// compaction. The resume's own turn has started when the hook runs.
+	codexResume := func(records ...string) string {
+		path := filepath.Join(t.TempDir(), "rollout.jsonl")
+		require.NoError(t, os.WriteFile(path, []byte(strings.Join(records, "\n")+"\n"), 0o600))
+		return `{"session_id":"` + childSessionID + `","hook_event_name":"SessionStart","source":"resume","cwd":"/tmp","transcript_path":"` + path + `","model":"m","permission_mode":"default"}`
+	}
+	userTurn := `{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]}}`
+	compacted := `{"type":"compacted","payload":{"message":"","replacement_history":[]}}`
+	afterCompaction := []string{
+		`{"type":"world_state","payload":{}}`,
+		`{"type":"turn_context","payload":{}}`,
+		`{"type":"event_msg","payload":{"type":"task_complete"}}`,
+		`{"type":"event_msg","payload":{"type":"task_started"}}`,
+		`{"type":"turn_context","payload":{}}`,
+	}
 	for _, tc := range []struct {
 		name, payload string
 		wantHint      bool
@@ -126,6 +144,8 @@ func TestMemorySessionStartHookPointsCompactedSessionToHistory(t *testing.T) {
 		{name: "rejected memory setting", payload: sessionStartPayload("compact"), wantHint: true, mode: "hosted-reader", pg: "yes"},
 		{name: "startup", payload: sessionStartPayload("startup")},
 		{name: "resume", payload: sessionStartPayload("resume")},
+		{name: "codex resume after manual compaction", payload: codexResume(append([]string{userTurn, compacted}, afterCompaction...)...), wantHint: true},
+		{name: "codex resume after a turn since compaction", payload: codexResume(append([]string{compacted}, append(afterCompaction, userTurn)...)...)},
 		{name: "clear", payload: sessionStartPayload("clear")},
 		{name: "no input"},
 	} {

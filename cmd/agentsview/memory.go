@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -210,10 +211,22 @@ func runSessionStartHook(cmd *cobra.Command, started time.Time, recordLauncher b
 }
 
 // printCompactionHistoryHint tells a session that just compacted how to search
-// its earlier history. Claude Code and Codex add a SessionStart hook's stdout to
-// the agent's context.
+// its earlier history, including a Codex session resumed after a manual
+// compaction it never reported. Claude Code and Codex add a SessionStart hook's
+// stdout to the agent's context.
 func printCompactionHistoryHint(w io.Writer, in *agenthook.SessionStartInput) error {
-	if in == nil || in.Source != agenthook.SessionSourceCompact {
+	if in == nil {
+		return nil
+	}
+	if in.Source == agenthook.SessionSourceResume && in.TranscriptPath != "" {
+		compacted, err := parser.CodexEndsWithCompaction(in.TranscriptPath)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		if !compacted {
+			return nil
+		}
+	} else if in.Source != agenthook.SessionSourceCompact {
 		return nil
 	}
 	ids := fmt.Sprintf("session_id %q", in.SessionID)
