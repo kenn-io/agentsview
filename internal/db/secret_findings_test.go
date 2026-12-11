@@ -351,34 +351,7 @@ func TestSecretScanCandidates(t *testing.T) {
 	require.Len(t, all, 2, "forced candidates (scanned+stale)")
 }
 
-func TestSecretScanCandidatesAfterID(t *testing.T) {
-	d := testDB(t)
-	for _, id := range []string{"a", "b", "c"} {
-		insertSession(t, d, id, "proj", func(s *Session) { s.MessageCount = 1 })
-	}
-	ctx := t.Context()
-	filter := SecretScanCandidateFilter{CurrentVersion: "vCur", OnlyStale: true}
-	all, err := d.SecretScanCandidates(ctx, filter)
-	require.NoError(t, err)
-	require.Len(t, all, 3)
-
-	filter.AfterID, filter.Limit = all[0], 1
-	got, err := d.SecretScanCandidates(ctx, filter)
-	require.NoError(t, err)
-	assert.Equal(t, []string{all[1]}, got, "resumes after the cursor")
-
-	filter.AfterID, filter.Limit = all[2], 0
-	got, err = d.SecretScanCandidates(ctx, filter)
-	require.NoError(t, err)
-	assert.Empty(t, got, "nothing follows the last session")
-
-	filter.AfterID = "gone"
-	got, err = d.SecretScanCandidates(ctx, filter)
-	require.NoError(t, err)
-	assert.Empty(t, got, "an unknown cursor ends the page")
-}
-
-func TestSecretScanCandidatesAfterSortKeySurvivesDeletedAnchor(t *testing.T) {
+func TestSecretScanCandidatesKeysetPaging(t *testing.T) {
 	d := testDB(t)
 	for _, id := range []string{"a", "b", "c"} {
 		insertSession(t, d, id, "proj", func(s *Session) { s.MessageCount = 1 })
@@ -389,9 +362,20 @@ func TestSecretScanCandidatesAfterSortKeySurvivesDeletedAnchor(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, all, 3)
 
+	filter.AfterID, filter.AfterSortKey, filter.Limit = all[0].ID, all[0].SortKey, 1
+	got, err := d.SecretScanCandidates(ctx, filter)
+	require.NoError(t, err)
+	assert.Equal(t, []string{all[1].ID}, got, "resumes after the cursor")
+
+	filter.AfterID, filter.AfterSortKey, filter.Limit = all[2].ID, all[2].SortKey, 0
+	got, err = d.SecretScanCandidates(ctx, filter)
+	require.NoError(t, err)
+	assert.Empty(t, got, "nothing follows the last session")
+
+	// The position holds after its session is deleted.
 	require.NoError(t, d.DeleteSession(ctx, all[0].ID))
 	filter.AfterID, filter.AfterSortKey = all[0].ID, all[0].SortKey
-	got, err := d.SecretScanCandidates(ctx, filter)
+	got, err = d.SecretScanCandidates(ctx, filter)
 	require.NoError(t, err)
 	assert.Equal(t, []string{all[1].ID, all[2].ID}, got)
 }

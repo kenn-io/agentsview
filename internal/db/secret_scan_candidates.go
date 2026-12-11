@@ -28,14 +28,12 @@ type SecretScanCandidateFilter struct {
 	ExcludeAutomated bool
 	// Limit caps the number of IDs returned; zero returns all.
 	Limit int
-	// AfterID resumes after that session in the result order, so a caller
-	// can page past sessions whose scan failed. Without AfterSortKey an
-	// unknown ID returns nothing.
-	AfterID string
-	// AfterSortKey, with AfterID, resumes after that position even when the
-	// session itself has since been deleted. Take both from a returned
-	// candidate.
+	// AfterSortKey and AfterID resume after that position in the result
+	// order, so a caller can page past sessions whose scan failed, even
+	// when the session itself has since been deleted. Take both from a
+	// returned candidate.
 	AfterSortKey string
+	AfterID      string
 	// ReplaceableVersions, when non-nil, limits the scan to sessions never
 	// scanned or stamped with one of these versions. Versions are hashes with
 	// no order, so a session stamped with any other version may come from
@@ -120,10 +118,6 @@ func (db *DB) SecretScanCandidateRows(
 	if f.AfterSortKey != "" {
 		preds = append(preds, "("+orderKey+", id) > (?, ?)")
 		args = append(args, f.AfterSortKey, f.AfterID)
-	} else if f.AfterID != "" {
-		preds = append(preds, "("+orderKey+", id) > (SELECT "+orderKey+
-			", id FROM sessions WHERE id = ?)")
-		args = append(args, f.AfterID)
 	}
 	limit := ""
 	if f.Limit > 0 {
