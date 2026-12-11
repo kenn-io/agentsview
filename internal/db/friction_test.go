@@ -519,10 +519,17 @@ func TestStaleFrictionSessions(t *testing.T) {
 	require.NoError(t, d.replaceSessionFriction(ctx, "skipped", nil,
 		skipped.RulesVersion, skipped.Hash))
 
+	// Text order puts friction-v10 below friction-v3; newer rules still win.
+	for _, newer := range []string{"friction-v10", "friction-v10:skipped", "friction-v4"} {
+		insertSession(t, d, newer, "proj")
+		require.NoError(t, d.replaceSessionFriction(ctx, newer, nil,
+			newer, FrictionHash(nil, newer)))
+	}
+
 	ids, err := d.StaleFrictionSessions(ctx, 10)
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []string{"a", "c", "empty"}, ids,
-		"stale means version differs; skipped is current; empty sessions still settle once")
+		"stale means older rules; skipped and newer are current; empty sessions still settle once")
 	count, err := d.CountStaleFrictionSessions(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, 3, count, "progress includes every stale session across all pages")
@@ -582,7 +589,7 @@ func TestCountStaleFrictionSessionsSeeksPastCurrentArchive(t *testing.T) {
 			require.NoError(t, err)
 			count, err = d.CountStaleFrictionSessions(ctx)
 			require.NoError(t, err)
-			assert.Equal(t, 3, count, "every differing version needs recomputation")
+			assert.Equal(t, 2, count, "empty and older versions need recomputation; newer ones stay")
 		})
 	}
 }
