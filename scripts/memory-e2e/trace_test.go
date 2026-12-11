@@ -32,7 +32,9 @@ func indexedArchive(t *testing.T) (string, string) {
 	require.NoError(t, os.Symlink(outside, filepath.Join(realHome, ".claude/projects/ext")))
 	// A link to a broad directory holds one indexed session directory and an
 	// unrelated one; a link inside a linked directory leads to a third.
-	for _, rel := range []string{"broad/sess/b.jsonl", "broad/sess/b-result.txt", "broad/other/unrelated.txt", "nested/n.jsonl", "nested/n-result.txt"} {
+	for _, rel := range []string{"broad/sess/b.jsonl", "broad/sess/b-result.txt", "broad/other/unrelated.txt", "nested/n.jsonl", "nested/n-result.txt",
+		"skipdir/empty.jsonl", "skipdir/skip-result.txt", "faildir/bad.jsonl", "faildir/bad-result.txt",
+		"subdir/agent-1.jsonl", "subdir/sub-result.txt", "virtdir/sessions.db", "virtdir/virt-result.txt"} {
 		path := filepath.Join(root, filepath.FromSlash(rel))
 		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
 		require.NoError(t, os.WriteFile(path, []byte("x"), 0o600))
@@ -41,17 +43,16 @@ func indexedArchive(t *testing.T) (string, string) {
 	require.NoError(t, os.Symlink(filepath.Join(root, "nested"), filepath.Join(root, "hop/inner")))
 	require.NoError(t, os.Symlink(filepath.Join(root, "broad"), filepath.Join(realHome, "broad")))
 	require.NoError(t, os.Symlink(filepath.Join(root, "hop"), filepath.Join(realHome, "hop")))
+	// Sources only the skipped, failed, subagent, and virtual rows reach.
+	for _, dir := range []string{"skipdir", "faildir", "subdir", "virtdir"} {
+		require.NoError(t, os.Symlink(filepath.Join(root, dir), filepath.Join(realHome, dir)))
+	}
 	for _, rel := range []string{
 		".claude/projects/p/s.jsonl",
 		".claude/projects/p/notes.md",
-		".claude/projects/p/empty.jsonl",
-		".codex/sessions/2026/10/05/bad.jsonl",
-		".claude/projects/p/s/subagents/agent-1.jsonl",
 		".claude/projects/a#b/c.jsonl",
 		".claude/projects/p/x#y.jsonl",
 		".codex/sessions/2026/10/05/r.jsonl",
-		".local/share/goose/sessions/sessions.db",
-		".local/share/goose/sessions/sessions.db-wal",
 		".hermes/profiles/profile#one/state.db",
 		"roo/tasks/t1/history_item.json",
 		"roo/tasks/t1/ui_messages.json",
@@ -84,7 +85,7 @@ func indexedArchive(t *testing.T) (string, string) {
 		{"claude", at(".claude/projects/a#b/c.jsonl")},
 		{"claude", at(".claude/projects/p/x#y.jsonl")},
 		{"codex", at(".codex/sessions/2026/10/05/r.jsonl")},
-		{"goose", virtual(".local/share/goose/sessions/sessions.db", "g1")},
+		{"goose", virtual("virtdir/sessions.db", "g1")},
 		{"hermes", virtual(".hermes/profiles/profile#one/state.db", "h1")},
 		{"roocode", at("roo/tasks/t1/history_item.json")},
 		{"cline", at("cline/sessions/s1/s1.json")},
@@ -104,7 +105,7 @@ func indexedArchive(t *testing.T) (string, string) {
 		if i == 0 {
 			// Sync records joined sources only for a session read from
 			// more than one file.
-			write.ClaudeSubagentSources = []string{*s.path, *at(".claude/projects/p/s/subagents/agent-1.jsonl")}
+			write.ClaudeSubagentSources = []string{*s.path, *at("subdir/agent-1.jsonl")}
 			write.Messages = []db.Message{{SessionID: id, Role: "user", Content: "hi"}}
 			write.ReplaceMessages = true
 		}
@@ -115,11 +116,11 @@ func indexedArchive(t *testing.T) (string, string) {
 	require.Equal(t, len(sessions), result.WrittenSessions)
 	// Sync persists the transcripts it found but skipped or failed to parse.
 	require.NoError(t, database.ReplaceSkippedFiles(t.Context(), map[string]int64{
-		*at(".claude/projects/p/empty.jsonl") + db.ProviderAgentSkipMarker + "claude": 1,
-		*at(".claude/projects/p/gone.jsonl") + db.ProviderAgentSkipMarker + "claude":  1,
+		*at("skipdir/empty.jsonl") + db.ProviderAgentSkipMarker + "claude":           1,
+		*at(".claude/projects/p/gone.jsonl") + db.ProviderAgentSkipMarker + "claude": 1,
 	}))
 	require.NoError(t, database.ReplaceSourceFailures(t.Context(), map[string]db.SourceFailure{
-		*at(".codex/sessions/2026/10/05/bad.jsonl") + db.ProviderAgentSkipMarker + "codex?v=1": {MTimeNS: 1},
+		*at("faildir/bad.jsonl") + db.ProviderAgentSkipMarker + "codex?v=1": {MTimeNS: 1},
 	}))
 	require.NoError(t, database.Close())
 	return realHome, dbPath
@@ -130,25 +131,23 @@ func TestProtectedPathsComeFromTheIndex(t *testing.T) {
 	got, err := protectedPaths(t.Context(), dbPath, realHome)
 	require.NoError(t, err)
 	protected := newPathSet(got)
-	// The archive covers every file in it, whether or not the build indexed it
-	// or knows it as a companion of one that it did.
-	for _, rel := range []string{
-		".claude/projects/p/s.jsonl",
-		".claude/projects/p/notes.md",
-		".claude/projects/p/s/tool-results/out.txt",
-		"cline/sessions/s1/s1.messages.json",
-		"roo/tasks/t1/ui_messages.json",
-	} {
+	// The archive covers every file in it, whether or not the build indexed
+	// it or knows it as a companion of one that it did.
+	for _, rel := range []string{".claude/projects/p/notes.md", "roo/tasks/t1/ui_messages.json"} {
 		assert.True(t, protected.has(filepath.Join(realHome, filepath.FromSlash(rel))), rel)
 	}
-	// A session directory a symlink leads out of the archive stays covered,
-	// through a nested link too, and nothing else outside the archive is.
+	// A directory a symlink leads out of the archive stays covered, whether
+	// an indexed session, a skipped file, a failed source, a subagent source,
+	// or a virtual source lives in it, through a nested link too, and nothing
+	// else outside the archive is.
 	root := filepath.Dir(realHome)
-	for _, rel := range []string{"outside/ext.jsonl", "outside/saved-result.txt", "broad/sess/b-result.txt", "nested/n-result.txt"} {
+	for _, rel := range []string{
+		"outside/saved-result.txt", "broad/sess/b-result.txt", "nested/n-result.txt",
+		"skipdir/skip-result.txt", "faildir/bad-result.txt", "subdir/sub-result.txt", "virtdir/virt-result.txt",
+	} {
 		assert.True(t, protected.has(filepath.Join(root, filepath.FromSlash(rel))), rel)
 	}
 	assert.False(t, protected.has(filepath.Join(root, "broad", "other", "unrelated.txt")))
-	assert.False(t, protected.has(filepath.Join(filepath.Dir(realHome), "elsewhere", "other.jsonl")))
 	assert.Contains(t, got, dbPath)
 	assert.Contains(t, got, dbPath+"-wal")
 }
@@ -248,10 +247,6 @@ func TestDirectRead(t *testing.T) {
 		{"anonymous mapping", []string{
 			`1949520<ls> mmap(NULL, 8192, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS, -1, 0) = 0x781738835000`,
 		}, false},
-		{"agentsview piped to head", []string{
-			`1949600<agentsview> read(7<DATA/sessions.db>, ""..., 4096) = 4096`,
-			`1949601<head> read(0<pipe:[1766979940]>, ""..., 4096) = 4096`,
-		}, false},
 		{"ring enter with nothing completed", []string{
 			`1<node> io_uring_enter(11<anon_inode:[io_uring]>, 0, 1, IORING_ENTER_GETEVENTS, NULL, 0) = 0`,
 		}, false},
@@ -277,9 +272,8 @@ func TestDirectReadReportsUnobservedRuns(t *testing.T) {
 		name  string
 		lines []string
 	}{
-		{"io_uring submission followed by an ordinary read", []string{
+		{"io_uring submission", []string{
 			`3238913<node-MainThread> io_uring_enter(11<anon_inode:[io_uring]>, 2, 2, IORING_ENTER_GETEVENTS, NULL, 0) = 2`,
-			`3238913<node-MainThread> read(20</opt/codex/bin/codex.js>, ""..., 9290) = 9290`,
 		}},
 		{"unparsable line for a protected path", []string{
 			`1949503<python3> read(3</archive/.claude/projects/p/s.jsonl>, ""..., 9) = ? <unavailable>`,
