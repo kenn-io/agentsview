@@ -18,9 +18,9 @@
       ? server.replace(/\/+$/, "") + href.slice(getBasePath().length)
       : typeof hostBase === "string"
         ? hostBase + href.slice(getBasePath().length + 1)
-      : sync.isDesktop
-        ? `agentsview://sessions/${encodeURIComponent(sessionId)}?msg=${ordinal}`
-        : window.location.origin + href;
+        : sync.isDesktop
+          ? `agentsview://sessions/${encodeURIComponent(sessionId)}?msg=${ordinal}`
+          : window.location.origin + href;
   });
 
   // A link icon, not a copy icon: the button sits beside copy buttons in
