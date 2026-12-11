@@ -584,12 +584,8 @@ func printReport(w io.Writer, report compareReport) {
 	fmt.Fprintln(tw, "client\tscope\tbuild\tright\tno direct reads\tfailed\tmedian calls\ttokens")
 	for _, row := range report.Rows {
 		for i, t := range row.Builds {
-			label := ""
-			if i < len(report.Builds) {
-				label = report.Builds[i].Label
-			}
 			fmt.Fprintf(tw, "%s\t%s\t%s\t%d/%d\t%d/%d\t%d\t%.1f\t%d\n",
-				row.Client, row.Scope, label, t.Right, t.Runs, t.NoDirectReads, t.Runs-t.Failed,
+				row.Client, row.Scope, report.Builds[i].Label, t.Right, t.Runs, t.NoDirectReads, t.Runs-t.Failed,
 				t.Failed, t.MedianCalls, t.Tokens)
 		}
 	}
