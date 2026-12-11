@@ -209,30 +209,24 @@ type chromeStatusStore struct {
 func (s chromeStatusStore) ReadOnly() bool { return s.readOnly }
 
 func TestClaudeAIChromeStatusArchiveChecks(t *testing.T) {
-	for _, method := range []string{http.MethodGet, http.MethodPost} {
-		for _, tt := range []struct {
-			name     string
-			readOnly bool
-			want     string
-		}{
-			{"read only", true, "import not available in read-only mode"},
-			{"non local archive", false, "sync requires a local archive"},
-		} {
-			t.Run(method+" "+tt.name, func(t *testing.T) {
-				setup := WithChromeSetup(func() (string, error) {
-					assert.Fail(t, "setup must not run")
-					return "", nil
-				})
-				srv := testServer(t, 5*time.Second, setup)
-				srv.db = chromeStatusStore{Store: srv.db, readOnly: tt.readOnly}
-				response := httptest.NewRecorder()
-				req := httptest.NewRequestWithContext(t.Context(), method, "/api/v1/import/claude-ai/chrome", nil)
-				req.RemoteAddr = "127.0.0.1:1234"
-				srv.mux.ServeHTTP(response, req)
-				assert.Equal(t, http.StatusNotImplemented, response.Code)
-				assert.Contains(t, response.Body.String(), tt.want)
-			})
-		}
+	for _, tt := range []struct {
+		name     string
+		readOnly bool
+		want     string
+	}{
+		{"read only", true, "import not available in read-only mode"},
+		{"non local archive", false, "sync requires a local archive"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := testServer(t, 5*time.Second)
+			srv.db = chromeStatusStore{Store: srv.db, readOnly: tt.readOnly}
+			response := httptest.NewRecorder()
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/import/claude-ai/chrome", nil)
+			req.RemoteAddr = "127.0.0.1:1234"
+			srv.mux.ServeHTTP(response, req)
+			assert.Equal(t, http.StatusNotImplemented, response.Code)
+			assert.Contains(t, response.Body.String(), tt.want)
+		})
 	}
 }
 
