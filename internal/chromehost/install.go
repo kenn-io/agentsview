@@ -27,6 +27,8 @@ func ConfigRoot(home string) string {
 }
 
 // MissingProgram reports a missing executable in an unmodified generated launcher.
+// It checks this archive's launcher. With several archives per OS user, that
+// may differ from the launcher Chrome registered; Set up Chrome fixes either.
 func MissingProgram(dataDir string) (string, error) {
 	launcher, err := os.ReadFile(LauncherPath(dataDir))
 	if errors.Is(err, fs.ErrNotExist) {
