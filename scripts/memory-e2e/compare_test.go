@@ -356,3 +356,25 @@ func TestRunAttemptsKeepsFinishedResultsWhenARunFails(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(lines[0]), &got))
 	assert.Equal(t, attemptResult{Client: clientClaude, Question: "q", Attempt: 1, Build: "b", Right: true}, got)
 }
+
+func TestAgentEnvHidesCallerCodexInstructions(t *testing.T) {
+	callerHome := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(callerHome, "auth.json"), []byte(`{"token":"t"}`), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(callerHome, "AGENTS.md"), []byte("Use AgentsView first."), 0o600))
+	t.Setenv("CODEX_HOME", callerHome)
+	b, err := newBuildEnv(filepath.Join(t.TempDir(), "build"), "b", "/bin/true")
+	require.NoError(t, err)
+	b.server = &fixtureServer{url: "http://127.0.0.1:1"}
+	var codexHome string
+	for _, kv := range agentEnv(b, "/usr/bin") {
+		if v, ok := strings.CutPrefix(kv, "CODEX_HOME="); ok {
+			codexHome = v
+		}
+	}
+	require.NotEmpty(t, codexHome, "agent env must set its own CODEX_HOME")
+	assert.NotEqual(t, resolvePath(callerHome), resolvePath(codexHome))
+	auth, err := os.ReadFile(filepath.Join(codexHome, "auth.json"))
+	require.NoError(t, err, "the agent's CODEX_HOME must still carry the caller's sign-in")
+	assert.JSONEq(t, `{"token":"t"}`, string(auth))
+	assert.NoFileExists(t, filepath.Join(codexHome, "AGENTS.md"))
+}

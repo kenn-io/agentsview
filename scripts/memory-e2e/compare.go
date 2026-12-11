@@ -195,6 +195,7 @@ type buildEnv struct {
 	binDir     string
 	dataDir    string
 	projectDir string
+	codexHome  string
 	server     *fixtureServer
 	protected  []string
 	indexTime  time.Duration
@@ -228,8 +229,24 @@ func agentEnv(b *buildEnv, path string) []string {
 		"AGENTSVIEW_NO_DAEMON=1",
 		"AGENTSVIEW_MEMORY_MODE=hosted-reader",
 		"AGENTSVIEW_MEMORY_SERVER=" + b.server.url,
-		"DO_NOT_TRACK=1",
+		"DO_NOT_TRACK=1", "CODEX_HOME=" + b.codexHome,
 	}
+}
+
+// linkInstall links the build's executable into its bin directory under the
+// name agentsview, and gives it a Codex home of its own that holds only the
+// caller's sign-in, so the caller's AGENTS.md and config never reach a run.
+func linkInstall(b *buildEnv, bin string) error {
+	b.codexHome = filepath.Join(filepath.Dir(b.binDir), "codex")
+	if err := os.Mkdir(b.codexHome, 0o700); err != nil {
+		return err
+	}
+	home, _ := os.UserHomeDir()
+	callerHome := clientConfigDirs(os.Getenv, home)[1]
+	if err := os.Symlink(filepath.Join(callerHome, "auth.json"), filepath.Join(b.codexHome, "auth.json")); err != nil {
+		return err
+	}
+	return os.Symlink(bin, filepath.Join(b.binDir, ownProcessName))
 }
 
 // newBuildEnv lays out a build's scratch directories in a new directory dir,
@@ -250,7 +267,7 @@ func newBuildEnv(dir, label, bin string) (*buildEnv, error) {
 			return nil, err
 		}
 	}
-	return b, os.Symlink(bin, filepath.Join(b.binDir, ownProcessName))
+	return b, linkInstall(b, bin)
 }
 
 func startBuild(ctx context.Context, cfg compareConfig, dir, label, bin string) (*buildEnv, error) {

@@ -74,8 +74,10 @@ and installs its own skills into a scratch project. Agents get the full MCP
 profile plus their file and shell tools, and the build's `agentsview` comes
 first on `PATH`. The prompt says the sessions are searchable in AgentsView and
 names the archive's transcript directory. Codex runs with
-`--ignore-user-config`, but the caller's own Codex and Claude Code instructions
-still apply to every run. Builds alternate which runs first on each attempt.
+`--ignore-user-config` and a scratch `CODEX_HOME` that holds only a link to the
+caller's `auth.json`, so the caller's Codex and Claude Code instructions stay
+out of every run. Only `CLAUDE.md` files in `--output` or the directories above
+it still apply. Builds alternate which runs first on each attempt.
 
 The prompt asks for a final line `ANSWER: value | value`. A run is right when
 that line holds exactly the expected values, in order, ignoring case and
