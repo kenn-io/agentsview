@@ -828,6 +828,41 @@ func TestSearchContent_SubstringMatch(t *testing.T) {
 	assert.Equal(t, "s1", out.Matches[0].SessionID)
 }
 
+func TestSearchContent_QueryAliasesPattern(t *testing.T) {
+	d := dbtest.OpenTestDB(t)
+	dbtest.SeedSession(t, d, "s1", "proj", func(s *db.Session) {
+		s.UserMessageCount = 2
+		ended := "2024-06-15T10:00:00Z"
+		s.EndedAt = &ended
+	})
+	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{
+		dbtest.UserMsg("s1", 0, "login timeout again"),
+	}))
+	st, ct := newInMemoryPair(t, newServer(ServeOptions{
+		Service: service.NewDirectBackend(d, nil),
+		Now:     func() time.Time { return fixedNow },
+	}))
+	defer func() {
+		require.NoError(t, ct.Close())
+		require.NoError(t, st.Wait())
+	}()
+	search := func(args map[string]any) []contentMatch {
+		res, err := ct.CallTool(t.Context(), callParams(ToolSearchContent, args))
+		require.NoError(t, err)
+		require.False(t, res.IsError, "%v", res.Content)
+		raw, err := json.Marshal(res.StructuredContent)
+		require.NoError(t, err)
+		var out searchContentOut
+		require.NoError(t, json.Unmarshal(raw, &out))
+		return out.Matches
+	}
+
+	want := search(map[string]any{"pattern": "login timeout"})
+	require.Len(t, want, 1)
+	assert.Equal(t, want, search(map[string]any{"query": "login timeout"}))
+	assert.Equal(t, want, search(map[string]any{"pattern": "login timeout", "query": "login timeout"}))
+}
+
 func TestSearchContent_ReportsMatchedWords(t *testing.T) {
 	fake := &fakeContentSearchService{result: &service.ContentSearchResult{
 		Matches: []db.ContentMatch{{MatchedWords: 2}},
@@ -1890,6 +1925,8 @@ func TestSearchContent_RejectedBeforeService(t *testing.T) {
 	}{
 		{"neither", searchContentIn{}, "pattern or concepts required"},
 		{"both", searchContentIn{Pattern: "x", Concepts: []string{"a", "b"}}, "mutually exclusive"},
+		{"pattern and query differ", searchContentIn{Pattern: "x", Query: "y"}, `pattern "x" and query "y" differ`},
+		{"query and concepts", searchContentIn{Query: "x", Concepts: []string{"a", "b"}}, "mutually exclusive"},
 		{"cursor", searchContentIn{Concepts: []string{"a", "b"}, Cursor: 10}, "cursor is not supported"},
 		{"negative cursor", searchContentIn{Pattern: "x", Cursor: -1}, "cursor must not be negative"},
 	} {
