@@ -676,6 +676,108 @@ func TestFullSecretScanKeepsFindingsFromUnknownRulesVersion(t *testing.T) {
 		"a clean older stamp rescans; a session holding unknown findings never reaches the model")
 }
 
+// seedScanVersionSession adds a settled session and stamps it with a scan
+// version, with one finding when withFinding is set.
+func seedScanVersionSession(
+	t *testing.T, database *db.DB, id, version string, withFinding bool,
+) {
+	t.Helper()
+	ctx := t.Context()
+	ended := time.Now().Add(-2 * time.Hour).UTC().Format(time.RFC3339)
+	require.NoError(t, database.UpsertSession(ctx, db.Session{
+		ID: id, Project: "proj", Machine: "m", Agent: "claude",
+		EndedAt: &ended, MessageCount: 1, UserMessageCount: 1,
+	}))
+	require.NoError(t, database.ReplaceSessionMessages(ctx, id, []db.Message{
+		{SessionID: id, Ordinal: 0, Role: "user", Content: "refactor the parser"},
+	}))
+	var findings []db.SecretFinding
+	if withFinding {
+		findings = []db.SecretFinding{{
+			SessionID: id, RuleName: "old-rule", Confidence: "definite",
+			LocationKind: "message", MatchEnd: 4, RedactedMatch: "xxxx",
+			RulesVersion: version,
+		}}
+	}
+	require.NoError(t, database.ReplaceSessionSecretFindings(
+		ctx, id, findings, len(findings), version))
+}
+
+// A session stamped by a shipped earlier full scan and holding findings from
+// it is rescanned, so a rule that since stopped matching clears it for Recall.
+func TestFullSecretScanRescansKnownOlderFullScanWithFindings(t *testing.T) {
+	ctx := t.Context()
+	database := dbtest.OpenTestDB(t)
+	engine := agentsync.NewEngine(ctx, database, agentsync.EngineConfig{Ephemeral: true})
+	t.Cleanup(engine.Close)
+	// RulesVersion() as the v6 binary stamped it.
+	const v6Full = "5ed31683d8eea0bb1c18862fad98d9bc31b431ae6d63d1459da8e5cdd7df35f2"
+	seedScanVersionSession(t, database, "old-full", v6Full, true)
+
+	more, err := fullSecretScan(engine, config.RecallExtractConfig{}, time.Hour)(ctx)
+	require.NoError(t, err)
+	assert.False(t, more)
+
+	got, err := database.GetSession(ctx, "old-full")
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	assert.Equal(t, secrets.RulesVersion(), got.SecretsRulesVersion,
+		"a known older stamp is replaced by the current scan")
+	assert.Zero(t, got.SecretLeakCount, "the stale finding is gone")
+	ids, err := database.ExtractCandidates(ctx, db.ExtractCandidateQuery{
+		Fingerprint:  "test",
+		QuietCutoff:  time.Now().Add(-time.Hour),
+		ScanVersions: []string{secrets.RulesVersion()},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"old-full"}, ids)
+}
+
+// A session with no findings stamped by an unknown version may come from a
+// newer binary whose rules clear text these rules flag; an older scan leaves
+// it as it is, with or without findings.
+func TestFullSecretScanKeepsUnknownNewerVersionWithoutFindings(t *testing.T) {
+	ctx := t.Context()
+	database := dbtest.OpenTestDB(t)
+	engine := agentsync.NewEngine(ctx, database, agentsync.EngineConfig{Ephemeral: true})
+	t.Cleanup(engine.Close)
+	// The text carries a secret these rules flag, which a newer clean scan
+	// would have cleared.
+	ended := time.Now().Add(-2 * time.Hour).UTC().Format(time.RFC3339)
+	for _, id := range []string{"newer-clean", "newer-found"} {
+		require.NoError(t, database.UpsertSession(ctx, db.Session{
+			ID: id, Project: "proj", Machine: "m", Agent: "claude",
+			EndedAt: &ended, MessageCount: 1, UserMessageCount: 1,
+		}))
+		require.NoError(t, database.ReplaceSessionMessages(ctx, id, []db.Message{
+			{SessionID: id, Ordinal: 0, Role: "user",
+				Content: "my key AKIA7QHWN2DKR4FYPLJM here"},
+		}))
+	}
+	require.NoError(t, database.ReplaceSessionSecretFindings(
+		ctx, "newer-clean", nil, 0, "newer-rules"))
+	require.NoError(t, database.ReplaceSessionSecretFindings(ctx, "newer-found",
+		[]db.SecretFinding{{
+			SessionID: "newer-found", RuleName: "future-rule", Confidence: "definite",
+			LocationKind: "message", MatchEnd: 4, RedactedMatch: "xxxx",
+			RulesVersion: "newer-rules",
+		}}, 1, "newer-rules"))
+
+	_, err := fullSecretScan(engine, config.RecallExtractConfig{}, time.Hour)(ctx)
+	require.NoError(t, err)
+
+	for _, id := range []string{"newer-clean", "newer-found"} {
+		got, err := database.GetSession(ctx, id)
+		require.NoError(t, err)
+		require.NotNil(t, got)
+		assert.Equal(t, "newer-rules", got.SecretsRulesVersion,
+			"%s keeps its unknown newer stamp", id)
+	}
+	clean, err := database.GetSession(ctx, "newer-clean")
+	require.NoError(t, err)
+	assert.Zero(t, clean.SecretLeakCount, "the newer clean result is not overwritten")
+}
+
 func TestFullSecretScanContinuesWhenItsAnchorSessionIsDeleted(t *testing.T) {
 	ctx := t.Context()
 	database := dbtest.OpenTestDB(t)
