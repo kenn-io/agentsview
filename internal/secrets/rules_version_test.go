@@ -30,3 +30,21 @@ func TestActiveRulesVersionsSupersedePreRevocationStamps(t *testing.T) {
 			"a pre-revocation stamp must never satisfy a freshness check")
 	}
 }
+
+// TestShippedRulesVersionsStayInHistoricalCatalog pins that the current full
+// and definite stamps are recorded in supersededRulesVersions. A session
+// scanned by this binary keeps its stamp after the rules change, and the
+// next binary must still recognize that stamp as an earlier shipped scan
+// whose findings it may replace; otherwise it treats the stamp as possibly
+// newer, skips the session, and recall extraction stays blocked until a
+// manual backfill. Any change to the rules or rulesAlgorithmVersion changes
+// these hashes, so this fails until the new ones are added to the catalog.
+func TestShippedRulesVersionsStayInHistoricalCatalog(t *testing.T) {
+	for name, current := range map[string]string{
+		"full":     RulesVersion(),
+		"definite": DefiniteRulesVersion(),
+	} {
+		assert.Contains(t, supersededRulesVersions, current,
+			"the current %s stamp must be in the historical catalog so a later rules change still accepts it", name)
+	}
+}
