@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/BurntSushi/toml"
@@ -433,7 +435,7 @@ func unchangedInstanceClient(t *testing.T, onPing func()) *apiclient.Client {
 }
 
 func TestFrictionRunPrintsProgressDuringSlowRestart(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	// The ping follows the progress line, so cancelling there ends the wait
 	// after the line is printed, whatever the load.
@@ -448,11 +450,27 @@ func TestFrictionRunPrintsProgressDuringSlowRestart(t *testing.T) {
 	assert.Contains(t, buf.String(), "still waiting for AgentsView to restart")
 }
 
+type unchangedInstanceTransport struct{}
+
+func (unchangedInstanceTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": {"application/json"}},
+		Body:       io.NopCloser(strings.NewReader(`{"instance_id":"00000000-0000-0000-0000-000000000001"}`)),
+		Request:    req,
+	}, nil
+}
+
 func TestFrictionRunReportsRestartTimeout(t *testing.T) {
-	api := unchangedInstanceClient(t, nil)
-	const timeout = 20 * time.Millisecond
+	synctest.Test(t, func(t *testing.T) {
+		api, err := apiclient.NewHTTPClient("http://agentsview.invalid", "", &http.Client{Transport: unchangedInstanceTransport{}})
+		require.NoError(t, err)
+		const timeout = 30 * time.Second
+		started := time.Now()
 
-	err := waitForFrictionRestart(context.Background(), api, "00000000-0000-0000-0000-000000000001", timeout, nil, &bytes.Buffer{})
+		err = waitForFrictionRestart(t.Context(), api, "00000000-0000-0000-0000-000000000001", timeout, nil, &bytes.Buffer{})
 
-	require.ErrorContains(t, err, "no new server answered within "+timeout.String())
+		require.ErrorContains(t, err, "no new server answered within "+timeout.String())
+		assert.Equal(t, timeout, time.Since(started))
+	})
 }
