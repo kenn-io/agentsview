@@ -29,13 +29,16 @@ func TestSourceCompanionPaths(t *testing.T) {
 			filepath.Join(root, "inst", "history.jsonl"),
 			filepath.Join(conv, "c1.db-wal"),
 			filepath.Join(conv, "c1.trajectory.json"),
-			antigravityBrainTranscriptPath(filepath.Join(root, "inst"), "c1"),
+			filepath.Join(root, "inst", "brain", "c1", ".system_generated", "logs", "transcript.jsonl"),
 		},
 	}, {
 		name:  "registered JSONL companion hook",
 		agent: AgentKimi,
 		path:  wire,
-		want:  kimiTitleCompanionFiles(wire),
+		want: []string{
+			filepath.Join(root, "sessions", "a", "b", "state.json"),
+			filepath.Join(root, "sessions", "a", "b", "metadata.json"),
+		},
 	}, {
 		name:  "grok summary",
 		agent: AgentGrok,

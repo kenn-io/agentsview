@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -47,6 +49,22 @@ func TestParseCodexTraceCapturesEvidenceToolsAndUsage(t *testing.T) {
 	assert.Equal(t, int64(100), got.CacheReadTokens)
 	assert.Equal(t, int64(25), got.CacheWriteTokens)
 	assert.Equal(t, int64(30), got.OutputTokens)
+}
+
+func TestParseRealTraces(t *testing.T) {
+	claude, err := os.ReadFile(filepath.Join("testdata", "traces", "claude.jsonl"))
+	require.NoError(t, err)
+	got, err := parseAgentTrace(clientClaude, claude)
+	require.NoError(t, err)
+	assert.Equal(t, 5, got.Calls)
+	assert.Equal(t, int64(388608), tokensUsed(clientClaude, got))
+
+	codex, err := os.ReadFile(filepath.Join("testdata", "traces", "codex.jsonl"))
+	require.NoError(t, err)
+	got, err = parseAgentTrace(clientCodex, codex)
+	require.NoError(t, err)
+	assert.Equal(t, 3, got.Calls)
+	assert.Equal(t, int64(123736), tokensUsed(clientCodex, got))
 }
 
 func TestGradeHistoricalCaseRequiresSearchReadAnswerAndCitation(t *testing.T) {

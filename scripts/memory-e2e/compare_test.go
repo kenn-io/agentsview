@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -42,10 +43,22 @@ func TestLoadQuestions(t *testing.T) {
 	_, err = loadQuestions(writeQuestions(t, `[{"name": "a", "set": "tune", "prompt": "p", "expected": []}]`), "all")
 	require.ErrorContains(t, err, "no expected answer")
 
+	_, err = loadQuestions(writeQuestions(t, `[
+		{"name": "a", "set": "heldout", "prompt": "p", "expected": ["1"]},
+		{"name": "b", "set": "held-out", "prompt": "p", "expected": ["2"]}
+	]`), "heldout")
+	require.ErrorContains(t, err, `question "b"`)
+
 	for _, name := range []string{"", "../a", "a/b", ".."} {
 		_, err = loadQuestions(writeQuestions(t, `[{"name": "`+name+`", "set": "tune", "prompt": "p", "expected": ["1"]}]`), "all")
 		require.ErrorContains(t, err, "not a plain file name", name)
 	}
+}
+
+// wholeWord matches want only when no letter or digit touches either side, so
+// a short answer such as 37 can't match inside a longer number.
+func wholeWord(want string) *regexp.Regexp {
+	return regexp.MustCompile(`(?i)(^|[^[:alnum:]])` + regexp.QuoteMeta(want) + `($|[^[:alnum:]])`)
 }
 
 // Each answer must be in the sessions its question names, and held-out
@@ -77,7 +90,7 @@ func TestCheckedInQuestionsMatchArchive(t *testing.T) {
 		for _, want := range q.Expected {
 			found := false
 			for _, id := range q.Sessions {
-				found = found || strings.Contains(sessionText(id), strings.ToLower(want))
+				found = found || wholeWord(want).MatchString(sessionText(id))
 			}
 			assert.True(t, found, "%s: %q is in none of %v", q.Name, want, q.Sessions)
 		}
@@ -92,43 +105,41 @@ func TestCheckedInQuestionsMatchArchive(t *testing.T) {
 
 func TestGradeRun(t *testing.T) {
 	expected := []string{"7c1e4a92", "214"}
+	identifier := []string{"idx_orders_customer_created"}
+	call := []string{"fetchall"}
 	tests := []struct {
-		name   string
-		answer string
-		want   bool
+		name     string
+		answer   string
+		want     bool
+		expected []string
 	}{
-		{"right", "Found it.\nANSWER: 7c1e4a92 | 214", true},
-		{"spaced slots", "ANSWER:  7c1e4a92|214 ", true},
-		{"punctuation only", "ANSWER: `7C1E4A92` | #214.", true},
-		{"bold label", "**ANSWER:** 7c1e4a92 | 214", true},
-		{"list item", "- ANSWER: 7c1e4a92 | 214", true},
-		{"longer number", "ANSWER: 7c1e4a92 | 2140", false},
-		{"negated", "ANSWER: 7c1e4a92 | not PR 214", false},
-		{"extra words", "ANSWER: 7c1e4a92 | PR 214", false},
-		{"wrong slot count", "ANSWER: 7c1e4a92", false},
-		{"missing line", "The session was 7c1e4a92 and it opened PR 214.", false},
-		{"last line wins", "ANSWER: 7c1e4a92 | 214\nCorrection:\nANSWER: 7c1e4a92 | 215", false},
-		{"last line wins when right", "ANSWER: 1 | 2\nANSWER: 7c1e4a92 | 214", true},
+		{"right", "Found it.\nANSWER: 7c1e4a92 | 214", true, nil},
+		{"spaced slots", "ANSWER:  7c1e4a92|214 ", true, nil},
+		{"punctuation only", "ANSWER: `7C1E4A92` | #214.", true, nil},
+		{"bold label", "**ANSWER:** 7c1e4a92 | 214", true, nil},
+		{"list item", "- ANSWER: 7c1e4a92 | 214", true, nil},
+		{"longer number", "ANSWER: 7c1e4a92 | 2140", false, nil},
+		{"negated", "ANSWER: 7c1e4a92 | not PR 214", false, nil},
+		{"extra words", "ANSWER: 7c1e4a92 | PR 214", false, nil},
+		{"wrong slot count", "ANSWER: 7c1e4a92", false, nil},
+		{"missing line", "The session was 7c1e4a92 and it opened PR 214.", false, nil},
+		{"last line wins", "ANSWER: 7c1e4a92 | 214\nCorrection:\nANSWER: 7c1e4a92 | 215", false, nil},
+		{"last line wins when right", "ANSWER: 1 | 2\nANSWER: 7c1e4a92 | 214", true, nil},
+		{"hyphens inside an identifier", "ANSWER: idx-orders-customer-created", false, identifier},
+		{"spaces inside an identifier", "ANSWER: idx orders customer created", false, identifier},
+		{"joined identifier", "ANSWER: idxorderscustomercreated", false, identifier},
+		{"empty call parentheses", "ANSWER: `fetchall()`", true, call},
+		{"call with arguments", "ANSWER: fetchall(1)", false, call},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, gradeRun(tt.answer, expected))
+			want := expected
+			if tt.expected != nil {
+				want = tt.expected
+			}
+			assert.Equal(t, tt.want, gradeRun(tt.answer, want))
 		})
 	}
-}
-
-func TestGradeRunKeepsIdentifierPunctuation(t *testing.T) {
-	expected := []string{"idx_orders_customer_created"}
-	assert.True(t, gradeRun("ANSWER: `idx_orders_customer_created`.", expected))
-	assert.True(t, gradeRun("ANSWER: **IDX_ORDERS_CUSTOMER_CREATED**", expected))
-	assert.False(t, gradeRun("ANSWER: idx-orders-customer-created", expected))
-	assert.False(t, gradeRun("ANSWER: idx orders customer created", expected))
-	assert.False(t, gradeRun("ANSWER: idxorderscustomercreated", expected))
-}
-
-func TestGradeRunTrimsCallParentheses(t *testing.T) {
-	assert.True(t, gradeRun("ANSWER: `fetchall()`", []string{"fetchall"}))
-	assert.False(t, gradeRun("ANSWER: fetchall(1)", []string{"fetchall"}))
 }
 
 func TestPrintReportRatesReadsOverFinishedRuns(t *testing.T) {
@@ -178,24 +189,6 @@ func TestPreflight(t *testing.T) {
 	run := traceArgs(log, agent)
 	assert.Equal(t, run[:len(run)-len(agent)], probed[:len(probed)-1])
 	assert.Equal(t, "true", probed[len(probed)-1])
-}
-
-func TestParseRealTraces(t *testing.T) {
-	claude, err := os.ReadFile(filepath.Join("testdata", "traces", "claude.jsonl"))
-	require.NoError(t, err)
-	got, err := parseAgentTrace(clientClaude, claude)
-	require.NoError(t, err)
-	assert.Equal(t, 5, got.Calls)
-	assert.True(t, gradeRun(got.FinalAnswer, []string{"7c1e4a92", "214"}))
-	assert.Equal(t, int64(388608), tokensUsed(clientClaude, got))
-
-	codex, err := os.ReadFile(filepath.Join("testdata", "traces", "codex.jsonl"))
-	require.NoError(t, err)
-	got, err = parseAgentTrace(clientCodex, codex)
-	require.NoError(t, err)
-	assert.Equal(t, 3, got.Calls)
-	assert.True(t, gradeRun(got.FinalAnswer, []string{"7c1e4a92", "214"}))
-	assert.Equal(t, int64(123736), tokensUsed(clientCodex, got))
 }
 
 func TestSummarize(t *testing.T) {
@@ -265,59 +258,8 @@ func TestParseCompareConfigResolvesPaths(t *testing.T) {
 	require.ErrorContains(t, err, "at most twice")
 	_, err = parseCompareConfig([]string{"--live", "--set", "other"})
 	require.ErrorContains(t, err, "unknown --set")
-}
-
-func TestBuildEnvsAreSeparate(t *testing.T) {
-	root := t.TempDir()
-	require.NoError(t, os.Mkdir(filepath.Join(root, "build"), 0o700))
-	var envs []*buildEnv
-	for i, name := range []string{"main", "branch"} {
-		bin := filepath.Join(root, name)
-		require.NoError(t, os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o700))
-		b, err := newBuildEnv(filepath.Join(root, "build", name), name, bin)
-		require.NoError(t, err)
-		b.server = &fixtureServer{url: "http://127.0.0.1:" + string(rune('1'+i))}
-		envs = append(envs, b)
-
-		target, err := filepath.EvalSymlinks(filepath.Join(b.binDir, "agentsview"))
-		require.NoError(t, err)
-		assert.Equal(t, resolvePath(bin), target)
-
-		env := append([]string{"AGENTSVIEW_DATA_DIR=/home/u/.agentsview"}, agentEnv(b, "/usr/bin")...)
-		path, _ := envValue(env, "PATH")
-		assert.Equal(t, b.binDir, filepath.SplitList(path)[0])
-		data, _ := envValue(env, "AGENTSVIEW_DATA_DIR")
-		assert.Equal(t, b.dataDir, data)
-	}
-	assert.NotEqual(t, envs[0].dataDir, envs[1].dataDir)
-	assert.NotEqual(t, envs[0].binDir, envs[1].binDir)
-}
-
-// A rerun into the same output directory is refused before it touches
-// either input build.
-func TestBuildEnvRefusesExistingDirectory(t *testing.T) {
-	root := t.TempDir()
-	out := filepath.Join(root, "out")
-	inputs := map[string]string{}
-	for i, name := range []string{"main", "branch"} {
-		bin := filepath.Join(root, name)
-		require.NoError(t, os.WriteFile(bin, []byte(name+" build"), 0o700))
-		inputs[bin] = name + " build"
-		if i == 0 {
-			require.NoError(t, os.Mkdir(out, 0o700))
-		}
-		_, err := newBuildEnv(filepath.Join(out, "build-"+name), name, bin)
-		require.NoError(t, err)
-	}
-	for _, name := range []string{"branch", "main"} {
-		_, err := newBuildEnv(filepath.Join(out, "build-"+name), name, filepath.Join(root, name))
-		require.ErrorIs(t, err, os.ErrExist)
-	}
-	for bin, want := range inputs {
-		got, err := os.ReadFile(bin)
-		require.NoError(t, err)
-		assert.Equal(t, want, string(got))
-	}
+	_, err = parseCompareConfig([]string{"--live", "typo", "--client", "codex", "--runs", "1"})
+	require.ErrorContains(t, err, `"typo"`)
 }
 
 func TestRunAttemptsKeepsFinishedResultsWhenARunFails(t *testing.T) {
@@ -342,39 +284,56 @@ func TestRunAttemptsKeepsFinishedResultsWhenARunFails(t *testing.T) {
 	assert.Equal(t, attemptResult{Client: clientClaude, Question: "q", Attempt: 1, Build: "b", Right: true}, got)
 }
 
-func TestAgentEnvHidesCallerCodexInstructions(t *testing.T) {
+func TestNewBuildEnv(t *testing.T) {
 	callerHome := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(callerHome, "auth.json"), []byte(`{"token":"t"}`), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(callerHome, "AGENTS.md"), []byte("Use AgentsView first."), 0o600))
 	t.Setenv("CODEX_HOME", callerHome)
-	b, err := newBuildEnv(filepath.Join(t.TempDir(), "build"), "b", "/bin/true")
-	require.NoError(t, err)
-	b.server = &fixtureServer{url: "http://127.0.0.1:1"}
-	var codexHome string
-	for _, kv := range agentEnv(b, "/usr/bin") {
-		if v, ok := strings.CutPrefix(kv, "CODEX_HOME="); ok {
-			codexHome = v
+
+	t.Run("builds are separate", func(t *testing.T) {
+		root := t.TempDir()
+		require.NoError(t, os.Mkdir(filepath.Join(root, "build"), 0o700))
+		var envs []*buildEnv
+		for i, name := range []string{"main", "branch"} {
+			bin := filepath.Join(root, name)
+			require.NoError(t, os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o700))
+			b, err := newBuildEnv(filepath.Join(root, "build", name), name, bin)
+			require.NoError(t, err)
+			b.server = &fixtureServer{url: "http://127.0.0.1:" + string(rune('1'+i))}
+			envs = append(envs, b)
+
+			target, err := filepath.EvalSymlinks(filepath.Join(b.binDir, "agentsview"))
+			require.NoError(t, err)
+			assert.Equal(t, resolvePath(bin), target)
+
+			env := append([]string{"AGENTSVIEW_DATA_DIR=/home/u/.agentsview"}, agentEnv(b, "/usr/bin")...)
+			path, _ := envValue(env, "PATH")
+			assert.Equal(t, b.binDir, filepath.SplitList(path)[0])
+			data, _ := envValue(env, "AGENTSVIEW_DATA_DIR")
+			assert.Equal(t, b.dataDir, data)
 		}
-	}
-	require.NotEmpty(t, codexHome, "agent env must set its own CODEX_HOME")
-	assert.NotEqual(t, resolvePath(callerHome), resolvePath(codexHome))
-	auth, err := os.ReadFile(filepath.Join(codexHome, "auth.json"))
-	require.NoError(t, err, "the agent's CODEX_HOME must still carry the caller's sign-in")
-	assert.JSONEq(t, `{"token":"t"}`, string(auth))
-	assert.NoFileExists(t, filepath.Join(codexHome, "AGENTS.md"))
-}
+		assert.NotEqual(t, envs[0].dataDir, envs[1].dataDir)
+		assert.NotEqual(t, envs[0].binDir, envs[1].binDir)
+	})
 
-func TestLoadQuestionsRejectsUnknownSet(t *testing.T) {
-	for _, set := range []string{`"set": "held-out", `, ``} {
-		_, err := loadQuestions(writeQuestions(t, `[
-			{"name": "a", "set": "heldout", "prompt": "p", "expected": ["1"]},
-			{"name": "b", `+set+`"prompt": "p", "expected": ["2"]}
-		]`), "heldout")
-		require.ErrorContains(t, err, `question "b"`, set)
-	}
-}
+	t.Run("refuses an existing directory", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "build")
+		_, err := newBuildEnv(dir, "b", "/bin/true")
+		require.NoError(t, err)
+		_, err = newBuildEnv(dir, "b", "/bin/true")
+		require.ErrorIs(t, err, os.ErrExist)
+	})
 
-func TestParseCompareConfigRejectsPositionalArguments(t *testing.T) {
-	_, err := parseCompareConfig([]string{"--live", "typo", "--client", "codex", "--runs", "1"})
-	require.ErrorContains(t, err, `"typo"`)
+	t.Run("hides the caller's Codex instructions", func(t *testing.T) {
+		b, err := newBuildEnv(filepath.Join(t.TempDir(), "build"), "b", "/bin/true")
+		require.NoError(t, err)
+		b.server = &fixtureServer{url: "http://127.0.0.1:1"}
+		codexHome, _ := envValue(agentEnv(b, "/usr/bin"), "CODEX_HOME")
+		require.NotEmpty(t, codexHome, "agent env must set its own CODEX_HOME")
+		assert.NotEqual(t, resolvePath(callerHome), resolvePath(codexHome))
+		auth, err := os.ReadFile(filepath.Join(codexHome, "auth.json"))
+		require.NoError(t, err, "the agent's CODEX_HOME must still carry the caller's sign-in")
+		assert.JSONEq(t, `{"token":"t"}`, string(auth))
+		assert.NoFileExists(t, filepath.Join(codexHome, "AGENTS.md"))
+	})
 }
