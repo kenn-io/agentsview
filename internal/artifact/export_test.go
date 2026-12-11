@@ -807,7 +807,7 @@ func TestExportSkipsPushedSessionWithLocalMachine(t *testing.T) {
 	}
 }
 
-func TestExportManifestVersionTracksPRLinks(t *testing.T) {
+func TestExportManifestVersionTracksOptionalFields(t *testing.T) {
 	links := []db.PRLink{{URL: "https://github.com/owner/repo/pull/7", Host: "github.com", Repository: "owner/repo", Number: 7}}
 	for _, tt := range []struct {
 		links      []db.PRLink

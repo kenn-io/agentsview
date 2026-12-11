@@ -503,49 +503,49 @@ func TestHostedRawSpawnLinkReconcilesAutomatedWorker(t *testing.T) {
 }
 
 // The fork source of a launched fork is not its parent, so it needs its own
-// link to resolve to a public ID. Two copies of the source make that ID differ
-// from the stored one.
-func TestHostedForkSourceDiffersFromLauncher(t *testing.T) {
+// link to resolve to a public ID.
+func TestHostedForkSource(t *testing.T) {
 	t.Parallel()
-	f := newProjectionFixture(t)
-	for _, device := range []string{"device-a", "device-b"} {
-		source, _ := f.acceptScoped(t, device, "source-"+device, "", parser.AgentCodex, "root-a", "source.jsonl")
-		p := projectionOutcome("source on " + device)
-		p.Outcome.Results[0].Result.Session.ID = "codex:source"
-		p.Outcome.Results[0].Result.Session.SourceSessionID = "source"
-		require.NoError(t, f.sink.Project(t.Context(), f.lease(t, source), source, p))
-	}
-	child, _ := f.acceptScoped(t, "device-a", "child", "", parser.AgentCodex, "root-a", "child.jsonl")
-	fork := linkChildOutcome()
-	fork.Outcome.Results[0].Result.Session.ForkedFromSessionID = "codex:source"
-	require.NoError(t, f.sink.Project(t.Context(), f.lease(t, child), child, fork))
-
-	h, err := newHostedAdapter(t.Context(), f.runtime, f.tenant)
-	require.NoError(t, err)
-	got, err := h.GetSessionFull(t.Context(), "codex:child")
-	require.NoError(t, err)
-	require.NotNil(t, got)
-	assert.Contains(t, got.ForkedFromSessionID, "codex:source~")
-}
-
-// Two devices hold different copies of the source and the same fork of it, so
-// the fork source has two targets. The fork must still read.
-func TestHostedAmbiguousForkSourceKeepsID(t *testing.T) {
-	t.Parallel()
-	f := newProjectionFixture(t)
-	for _, device := range []string{"device-a", "device-b"} {
-		source, _ := f.acceptScoped(t, device, "source-"+device, "", parser.AgentCodex, "root-a", "source.jsonl")
-		require.NoError(t, f.sink.Project(t.Context(), f.lease(t, source), source, projectionOutcome("source on "+device)))
-		child, _ := f.acceptScoped(t, device, "child-"+device, "", parser.AgentCodex, "root-a", "child.jsonl")
+	t.Run("resolves to the copy on the fork's device", func(t *testing.T) {
+		t.Parallel()
+		f := newProjectionFixture(t)
+		for _, device := range []string{"device-a", "device-b"} {
+			source, _ := f.acceptScoped(t, device, "source-"+device, "", parser.AgentCodex, "root-a", "source.jsonl")
+			p := projectionOutcome("source on " + device)
+			p.Outcome.Results[0].Result.Session.ID = "codex:source"
+			p.Outcome.Results[0].Result.Session.SourceSessionID = "source"
+			require.NoError(t, f.sink.Project(t.Context(), f.lease(t, source), source, p))
+		}
+		child, _ := f.acceptScoped(t, "device-a", "child", "", parser.AgentCodex, "root-a", "child.jsonl")
 		fork := linkChildOutcome()
-		fork.Outcome.Results[0].Result.Session.ForkedFromSessionID = "codex:portable"
+		fork.Outcome.Results[0].Result.Session.ForkedFromSessionID = "codex:source"
 		require.NoError(t, f.sink.Project(t.Context(), f.lease(t, child), child, fork))
-	}
 
-	h, err := newHostedAdapter(t.Context(), f.runtime, f.tenant)
-	require.NoError(t, err)
-	got, err := h.GetSessionFull(t.Context(), "codex:child")
-	require.NoError(t, err)
-	require.NotNil(t, got)
-	assert.Equal(t, "codex:portable", got.ForkedFromSessionID)
+		h, err := newHostedAdapter(t.Context(), f.runtime, f.tenant)
+		require.NoError(t, err)
+		got, err := h.GetSessionFull(t.Context(), "codex:child")
+		require.NoError(t, err)
+		require.NotNil(t, got)
+		assert.Contains(t, got.ForkedFromSessionID, "codex:source~")
+	})
+
+	t.Run("keeps the stored ID when two copies match", func(t *testing.T) {
+		t.Parallel()
+		f := newProjectionFixture(t)
+		for _, device := range []string{"device-a", "device-b"} {
+			source, _ := f.acceptScoped(t, device, "source-"+device, "", parser.AgentCodex, "root-a", "source.jsonl")
+			require.NoError(t, f.sink.Project(t.Context(), f.lease(t, source), source, projectionOutcome("source on "+device)))
+			child, _ := f.acceptScoped(t, device, "child-"+device, "", parser.AgentCodex, "root-a", "child.jsonl")
+			fork := linkChildOutcome()
+			fork.Outcome.Results[0].Result.Session.ForkedFromSessionID = "codex:portable"
+			require.NoError(t, f.sink.Project(t.Context(), f.lease(t, child), child, fork))
+		}
+
+		h, err := newHostedAdapter(t.Context(), f.runtime, f.tenant)
+		require.NoError(t, err)
+		got, err := h.GetSessionFull(t.Context(), "codex:child")
+		require.NoError(t, err)
+		require.NotNil(t, got)
+		assert.Equal(t, "codex:portable", got.ForkedFromSessionID)
+	})
 }

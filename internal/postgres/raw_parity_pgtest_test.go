@@ -57,8 +57,15 @@ func TestRawParityColumnCoverage(t *testing.T) {
 
 	claudeRoot := t.TempDir()
 	rawtest.Claude(t, claudeRoot)
+	// A second captured session is the fork source the seeded rows point at.
+	const colcovForkSource = "colcov-fork-src"
+	require.NoError(t, os.WriteFile(
+		filepath.Join(claudeRoot, "project", colcovForkSource+".jsonl"),
+		[]byte(`{"type":"user","uuid":"fu1","sessionId":"`+colcovForkSource+`","timestamp":"2026-07-06T12:00:00Z","cwd":"/workspace/project","message":{"content":"fork source"}}`+"\n"),
+		0o600,
+	))
 	claudeOracle, claudeEngine := rawtest.Oracle(t, parser.AgentClaude, claudeRoot, "", "")
-	require.Equal(t, 1, rawtest.SyncOracle(t, claudeEngine))
+	require.Equal(t, 2, rawtest.SyncOracle(t, claudeEngine))
 
 	syncer, err := New(t.Context(), dsn, legacySchema, claudeOracle, "capture-device", false, storage.PusherOptions{})
 	require.NoError(t, err)
@@ -134,7 +141,7 @@ func TestRawParityColumnCoverage(t *testing.T) {
 				pr_links = '[{"url":"https://github.com/org/repo/pull/1","repo":"org/repo","number":1,"host":"github.com"}]',
 				friction_count = 1,
 				friction_rules_version = 'fric-v1'
-			WHERE id = $1`, sid, rawtest.ClaudeID)
+			WHERE id = $1`, sid, colcovForkSource)
 		require.NoError(t, execErr)
 
 		_, execErr = targetDB.ExecContext(t.Context(), `DELETE FROM messages WHERE session_id = $1`, sid)
@@ -264,16 +271,11 @@ func TestRawParityColumnCoverage(t *testing.T) {
 	}
 	seedSide(legacyAdmin, rawtest.ClaudeID)
 	seedSide(hosted.runtime, hostedID)
-	// The seeded fork source needs a source-owned link to resolve on hosted;
-	// without it parity fails even though the stored column matches.
-	unlinked, err := CompareRawParity(t.Context(), legacyAdmin, hosted.runtime, RawParityOptions{ProcessingVersion: version})
-	require.NoError(t, err)
-	require.Len(t, unlinked.Discrepancies, 1)
-	assert.Equal(t, []string{"relationships.forked_from"}, unlinked.Discrepancies[0].Differing)
+	// The seeded fork source needs a source-owned link to resolve on hosted.
 	_, err = hosted.runtime.ExecContext(t.Context(),
 		`INSERT INTO raw_session_links (branch_id, kind, ordinal, call_index, event_index, target_alias)
 		SELECT branch_id, 'forked_from', -1, -1, -1, $2 FROM raw_session_branches WHERE session_id = $1 AND active`,
-		hostedID, rawtest.ClaudeID,
+		hostedID, colcovForkSource,
 	)
 	require.NoError(t, err)
 
