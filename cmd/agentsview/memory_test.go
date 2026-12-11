@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -104,6 +105,49 @@ func TestMemorySessionStartHookReportsFailureWithoutBlocking(t *testing.T) {
 	cmd.SetArgs([]string{"memory", "session-start", "--hook"})
 	require.NoError(t, cmd.Execute())
 	assert.Contains(t, stderr.String(), "remote unavailable")
+}
+
+func TestMemorySessionStartHookPointsCompactedSessionToHistory(t *testing.T) {
+	original := runMemorySessionStart
+	t.Cleanup(func() { runMemorySessionStart = original })
+	runMemorySessionStart = func(context.Context, memorySessionStartRequest) error {
+		return errors.New("refresh failed")
+	}
+	// Codex sends a null transcript_path when it keeps no rollout file.
+	codex := `{"session_id":"` + childSessionID + `","hook_event_name":"SessionStart","source":"compact","cwd":"/tmp","transcript_path":null,"model":"m","permission_mode":"default"}`
+	for _, tc := range []struct {
+		name, payload string
+		wantHint      bool
+	}{
+		{"claude compact", sessionStartPayload("compact"), true},
+		{"codex compact", codex, true},
+		{"startup", sessionStartPayload("startup"), false},
+		{"resume", sessionStartPayload("resume"), false},
+		{"clear", sessionStartPayload("clear"), false},
+		{"no input", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stubLaunchProcesses(t, fakeProcess{name: "sh"})
+			var stdout bytes.Buffer
+			cmd := newMemorySessionStartCommand()
+			cmd.SetArgs([]string{"--hook"})
+			cmd.SetIn(strings.NewReader(tc.payload))
+			cmd.SetOut(&stdout)
+			cmd.SetErr(io.Discard)
+			require.NoError(t, cmd.ExecuteContext(t.Context()))
+			if !tc.wantHint {
+				assert.Empty(t, stdout.String())
+				return
+			}
+			assert.Equal(t, 1, strings.Count(stdout.String(), "\n"))
+			for _, want := range []string{
+				"search_content", `session_id "` + childSessionID + `"`,
+				"include_active: true", "include_one_shot: true", "include_automated: true",
+			} {
+				assert.Contains(t, stdout.String(), want)
+			}
+		})
+	}
 }
 
 func TestMemorySessionStartHookRecordsLauncherWithoutServer(t *testing.T) {

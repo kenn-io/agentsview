@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -27,6 +28,7 @@ import (
 const (
 	memorySessionStartTimeout = 1900 * time.Millisecond
 	memoryRefreshDebounce     = 250 * time.Millisecond
+	memoryHookInputTimeout    = time.Second
 )
 
 type memorySessionStartMode string
@@ -88,9 +90,10 @@ func newMemorySessionStartCommand() *cobra.Command {
 		Long: "Queue a local refresh, ask a hosted contributor to sync, " +
 			"or check a hosted reader. The command returns " +
 			"within two seconds without waiting for the refresh to finish. " +
-			"With --hook, it also reads the agent's SessionStart input and, " +
-			"for a new Claude Code or Codex session started by another one, " +
-			"records the launcher as its parent.",
+			"With --hook, it also reads the agent's SessionStart input. " +
+			"For a new Claude Code or Codex session started by another one, " +
+			"it records the launcher as its parent. After a compaction, " +
+			"it prints how to search the session's earlier history.",
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -123,6 +126,11 @@ func runMemorySessionStartCommand(
 	cmd *cobra.Command, pluginRoot string, hook bool,
 ) error {
 	started := time.Now()
+	if hook {
+		if err := printCompactionHistoryHint(cmd); err != nil {
+			fmt.Fprintf(cmd.ErrOrStderr(), "agentsview memory hook: history hint: %v\n", err)
+		}
+	}
 	if err := applyMemorySessionEnv(cmd); err != nil {
 		return err
 	}
@@ -178,6 +186,35 @@ func runMemorySessionStartCommand(
 	)
 	defer cancel()
 	return runMemorySessionStart(ctx, req)
+}
+
+// printCompactionHistoryHint tells a session that just compacted how to search
+// its earlier history. Claude Code and Codex add a SessionStart hook's stdout to
+// the agent's context. It leaves the hook input in place for later readers.
+func printCompactionHistoryHint(cmd *cobra.Command) error {
+	ctx, cancel := context.WithTimeout(cmd.Context(), memoryHookInputTimeout)
+	defer cancel()
+	data, err := readHookInput(ctx, cmd.InOrStdin())
+	cmd.SetIn(bytes.NewReader(data))
+	if err != nil || len(data) == 0 {
+		return err
+	}
+	// Claude Code and Codex name these fields alike.
+	capture := &sessionStartCapture{}
+	if err := agenthook.Handle(
+		ctx, agenthook.AgentClaude, bytes.NewReader(data), io.Discard, capture,
+	); err != nil {
+		return err
+	}
+	if in := capture.input; in != nil && in.Source == agenthook.SessionSourceCompact {
+		_, err = fmt.Fprintf(cmd.OutOrStdout(),
+			"This session's history from before compaction is in AgentsView: "+
+				"instead of reading the transcript file, call search_content with "+
+				"session_id %q, a pattern, include_active: true, "+
+				"include_one_shot: true, and include_automated: true.\n",
+			in.SessionID)
+	}
+	return err
 }
 
 func applyMemorySessionEnv(cmd *cobra.Command) error {
