@@ -295,12 +295,18 @@
       if (entriesChanged && entries.length <= ENTRIES_PAGE) {
         void loadEntries();
       }
+      // Same rule for progress rows, so a page the user loaded stays.
+      if (progressExpanded && !progressLoading && progress.length <= PROGRESS_PAGE) {
+        void loadProgress();
+      }
     } catch {
       // Refresh shows the reason.
     } finally {
       statusRead.finish(signal);
     }
   }
+
+  const PROGRESS_PAGE = 50;
 
   async function loadProgress(cursor = "") {
     const signal = progressRead.begin();
@@ -309,7 +315,7 @@
     progressError = null;
     try {
       const page = await RecallService.getApiV1RecallExtractionProgress({
-        limit: 50,
+        limit: PROGRESS_PAGE,
         generation: status?.fingerprint || undefined,
         state: progressState || undefined,
         cursor: cursor || undefined,
