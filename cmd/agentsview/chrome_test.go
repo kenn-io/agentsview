@@ -115,12 +115,14 @@ func TestChromeSetupAppImage(t *testing.T) {
 		require.NoError(t, err)
 		content, err := os.ReadFile(chromehost.LauncherPath(dir))
 		require.NoError(t, err)
-		assert.True(t, strings.Contains(string(content), appimage), "launcher should reference APPIMAGE path")
-		assert.False(t, strings.Contains(string(content), executable), "launcher should not reference temp executable")
+		assert.Contains(t, string(content), appimage)
+		assert.NotContains(t, string(content), executable)
 	})
 	t.Run("keeps own path when executable is outside APPDIR", func(t *testing.T) {
-		appdir := t.TempDir()
-		executable := filepath.Join(t.TempDir(), "agentsview")
+		root := t.TempDir()
+		appdir := filepath.Join(root, "app")
+		executable := filepath.Join(root, "app-other", "agentsview")
+		require.NoError(t, os.MkdirAll(filepath.Dir(executable), 0o700))
 		require.NoError(t, os.WriteFile(executable, []byte("#!/bin/sh\n"), 0o700))
 		t.Setenv("APPIMAGE", filepath.Join(t.TempDir(), "agentsview.AppImage"))
 		t.Setenv("APPDIR", appdir)
@@ -129,7 +131,7 @@ func TestChromeSetupAppImage(t *testing.T) {
 		require.NoError(t, err)
 		content, err := os.ReadFile(chromehost.LauncherPath(dir))
 		require.NoError(t, err)
-		assert.True(t, strings.Contains(string(content), executable), "launcher should reference executable path")
+		assert.Contains(t, string(content), executable)
 	})
 }
 
