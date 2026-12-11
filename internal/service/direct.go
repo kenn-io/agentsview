@@ -779,6 +779,19 @@ func (b *directBackend) syncUnindexed(
 		if err != nil || detail != nil {
 			return detail, err
 		}
+		// A provider can store a raw ID under another prefix than the one that
+		// found its file, as Codebuff does for Freebuff sessions.
+		if candidate != id {
+			ids, err := b.db.FindSessionIDsByRawSuffix(ctx, id, 2)
+			if err != nil {
+				return nil, err
+			}
+			if len(ids) == 1 {
+				if detail, err := b.Get(ctx, ids[0]); err != nil || detail != nil {
+					return detail, err
+				}
+			}
+		}
 		return nil, syncSessionNotFoundError(candidate)
 	}
 	return nil, noFilePathError(id)

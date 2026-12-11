@@ -2976,6 +2976,30 @@ func TestSessionToolsIndexUnindexedSession(t *testing.T) {
 	})
 }
 
+// A Freebuff session found through the shared Codebuff folder is indexed and
+// returned on the first lookup by its raw ID.
+func TestSessionLookupIndexesFreebuffByRawID(t *testing.T) {
+	const raw = "project-0:2026-07-15T10-00-00.000Z"
+	d := dbtest.OpenTestDB(t)
+	root := t.TempDir()
+	dir := filepath.Join(root, "project-0", "chats", "2026-07-15T10-00-00.000Z")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "chat-messages.json"),
+		[]byte(`[{"id":"user-1","variant":"user","content":"Freebuff started minutes ago","timestamp":"03:04 PM"}]`), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "run-state.json"),
+		[]byte(`{"sessionState":{"mainAgentState":{"agentType":"base2-free-deepseek"}}}`), 0o600))
+	engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentCodebuff: {root}},
+		Machine:   "local",
+	})
+	t.Cleanup(engine.Close)
+	ts := &toolset{svc: service.NewDirectBackend(d, engine), now: time.Now}
+
+	detail, err := ts.resolveSession(t.Context(), raw)
+	require.NoError(t, err)
+	assert.Equal(t, "freebuff:"+raw, detail.ID)
+}
+
 // failingSyncService has no stored sessions and fails every sync.
 type failingSyncService struct {
 	service.SessionService
