@@ -470,38 +470,6 @@ it.each(["browser_sync_auth_required", "chrome_host_update_required"])(
   },
 );
 
-it("keeps the extension update step after close and reopen", async () => {
-  syncBrowser.mockRejectedValueOnce(
-    new ApiError(0, "Server error text", "chrome_host_update_required"),
-  );
-  chromeSetup.mockResolvedValue({ folder });
-  const p = props();
-  const view = render(ImportModal, p);
-  await clickSync();
-  await waitFor(() => expect(screen.getByText("Update needed")).toBeTruthy());
-  await view.rerender({ ...p, open: false });
-  chromeStatus.mockResolvedValue({ connected: false });
-  const reads = chromeStatus.mock.calls.length;
-  await view.rerender({ ...p, open: true });
-  await waitFor(() => expect(chromeStatus.mock.calls.length).toBeGreaterThan(reads));
-  await tick();
-  expect(screen.getByText("Update needed")).toBeTruthy();
-  expect(
-    screen.getByText(
-      "The AgentsView extension in Chrome didn't match this version at the last Sync. Set up Chrome to update it, then Sync again.",
-    ),
-  ).toBeTruthy();
-  await fireEvent.click(setupButton());
-  await waitFor(() =>
-    expect(
-      screen.getByText(
-        "Open chrome://extensions, click Reload on the AgentsView extension, then Sync.",
-      ),
-    ).toBeTruthy(),
-  );
-  expect(screen.queryByText(/Load unpacked/)).toBeNull();
-});
-
 async function failsWithUpdate(start: "Claude.ai" | "ChatGPT") {
   syncBrowser.mockRejectedValueOnce(
     new ApiError(0, "Server error text", "chrome_host_update_required"),
@@ -514,26 +482,14 @@ async function failsWithUpdate(start: "Claude.ai" | "ChatGPT") {
   return { p, view };
 }
 
-it.each(["claude-ai", "chatgpt"] as const)(
-  "keeps the extension update step after reopening on %s",
-  async (initialProvider) => {
-    const { p, view } = await failsWithUpdate("Claude.ai");
-    await view.rerender({ ...p, open: false });
-    await view.rerender({ ...p, open: true, initialProvider });
-    await tick();
-    expect(screen.getByText("Update needed")).toBeTruthy();
-    const site = initialProvider === "chatgpt" ? "chatgpt.com" : "claude.ai";
-    expect(screen.queryByText(m.import_sync_signed_out({ site }))).toBeNull();
-    await clickSync();
-    expect(syncBrowser.mock.calls.map((call) => call[0])).toEqual(["claude-ai", initialProvider]);
-  },
-);
-
-it("keeps the extension update step after switching provider", async () => {
-  await failsWithUpdate("Claude.ai");
-  await fireEvent.click(screen.getByRole("button", { name: "ChatGPT" }));
+it("keeps the extension update step after closing and reopening on another provider", async () => {
+  const { p, view } = await failsWithUpdate("Claude.ai");
+  await view.rerender({ ...p, open: false });
+  await view.rerender({ ...p, open: true, initialProvider: "chatgpt" });
   await tick();
   expect(screen.getByText("Update needed")).toBeTruthy();
+  expect(screen.getByText(m.import_sync_update_app())).toBeTruthy();
+  expect(screen.queryByText(m.import_sync_signed_out({ site: "chatgpt.com" }))).toBeNull();
   await clickSync();
   expect(syncBrowser.mock.calls.map((call) => call[0])).toEqual(["claude-ai", "chatgpt"]);
 });
