@@ -467,6 +467,68 @@ describe("RecallCorpusPanel", () => {
     }
   });
 
+  it("lets a slow status poll finish instead of cancelling it on the next tick", async () => {
+    const defaultFetch = fetchMock as unknown as (input: RequestInfo | URL) => Promise<Response>;
+    let statusRequests = 0;
+    const slowPoll: { release: () => void } = { release: () => {} };
+    const json = (body: unknown) =>
+      new Response(JSON.stringify(body), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    const statusBody = (done: number) => ({
+      configured: true,
+      fingerprint: "generation-active",
+      source_runs: ["generation-active"],
+      generations: [],
+      stats: {
+        pending: 3 - done,
+        partial: 0,
+        done,
+        failed: 0,
+        units_done: 0,
+        units_total: 0,
+        entries: done,
+      },
+      eligible_backlog: 3,
+    });
+    fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = requestUrl(input);
+      if (url.includes("/recall/extraction/status")) {
+        statusRequests++;
+        if (statusRequests === 2) {
+          await new Promise<void>((resolve) => {
+            slowPoll.release = resolve;
+          });
+        }
+        return json(statusBody(statusRequests === 1 ? 0 : 2));
+      }
+      if (url.includes("/recall/entries?")) return json({ entries: [], trusted_only: false });
+      return defaultFetch(input);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    try {
+      component = mount(RecallCorpusPanel, { target: document.body });
+      await vi.waitFor(() => {
+        expect(document.body.textContent).toContain("0 done");
+      });
+
+      await vi.advanceTimersByTimeAsync(15_000);
+      await vi.waitFor(() => expect(statusRequests).toBe(2));
+      // The next tick lands while the slow poll is still in flight.
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(statusRequests).toBe(2);
+
+      slowPoll.release();
+      await vi.waitFor(() => {
+        expect(document.body.textContent).toContain("2 done");
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps the previous query timing when a refresh's status request fails", async () => {
     // The clock stands still during the first load, so it measures 0 ms. It
     // jumps by 500 ms while the refresh's entries request is in flight, so a

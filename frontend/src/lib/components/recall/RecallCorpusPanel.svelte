@@ -280,7 +280,7 @@
   const STATUS_POLL_MS = 15_000;
 
   async function pollStatus() {
-    if (document.hidden || statusLoading) return;
+    if (document.hidden || statusRead.pending) return;
     const signal = statusRead.begin();
     try {
       const next = await RecallService.getApiV1RecallExtractionStatus({ signal });
