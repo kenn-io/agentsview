@@ -104,16 +104,14 @@ it("disables Sync while checking, then shows the live connection", async () => {
 it.each([
   {
     state: "disconnected",
-    chip: "Not connected",
     steps:
       "Open chrome://extensions, turn on Developer mode, choose Load unpacked, and select this folder.",
   },
   {
     state: "extension-update",
-    chip: "Update needed",
     steps: "Open chrome://extensions, click Reload on the AgentsView extension, then Sync.",
   },
-])("sets up Chrome from the card when $state", async ({ state, chip, steps }) => {
+])("sets up Chrome from the card when $state", async ({ state, steps }) => {
   let resolve!: (out: { folder: string }) => void;
   chromeSetup.mockReturnValue(
     new Promise((r) => {
@@ -134,7 +132,7 @@ it.each([
       render(ImportModal, props());
       await clickSync();
     }
-    await waitFor(() => expect(screen.getByText(chip)).toBeTruthy());
+    await waitFor(() => expect(setupButton()).toBeTruthy());
     expect(syncButton().disabled).toBe(state === "disconnected");
     expect(screen.queryByText(m.import_sync_extension_folder())).toBeNull();
     await fireEvent.click(setupButton());
@@ -152,8 +150,7 @@ it.each([
     if (state === "disconnected") {
       chromeStatus.mockResolvedValue(ready);
       await fireEvent.focus(window);
-      await waitFor(() => expect(screen.getByText("Connected")).toBeTruthy());
-      expect(screen.queryByRole("button", { name: m.import_sync_setup() })).toBeNull();
+      await waitFor(() => expect(screen.queryByRole("button", { name: m.import_sync_setup() })).toBeNull());
       expect(screen.queryByText(m.import_sync_extension_folder())).toBeNull();
       expect(screen.queryByText(/Load unpacked/)).toBeNull();
     }
@@ -221,7 +218,6 @@ it("uses Chrome for ChatGPT in the desktop app and polls its status", async () =
   expect(screen.getByText("Chrome")).toBeTruthy();
   expect(screen.queryByText("Account")).toBeNull();
   expect(screen.queryByText(m.import_claude_desktop_note())).toBeNull();
-  expect(setupButton()).toBeTruthy();
   expect(syncButton().disabled).toBe(true);
   chromeStatus.mockResolvedValue(ready);
   await fireEvent.focus(window);

@@ -484,9 +484,8 @@ func TestChromeHostAcceptRetries(t *testing.T) {
 	})
 }
 
-// Concurrent calls to ServeChromeHost all return nil; only the first binds the
-// socket and the rest exit early once the mutex reveals stop is set. The
-// first endpoint keeps accepting connections afterward.
+// Concurrent calls to ServeChromeHost all return nil, and the endpoint keeps
+// accepting connections afterward.
 func TestChromeHostServeConcurrent(t *testing.T) {
 	srv := testServer(t, 5*time.Second)
 	dir, err := os.MkdirTemp("", "av") //nolint:usetesting // Keep the socket path below macOS's limit.
