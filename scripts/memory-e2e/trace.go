@@ -40,17 +40,16 @@ func traceArgs(log string, argv []string) []string {
 	}, argv...)
 }
 
-// protectedPaths lists the files a direct read would take session data
-// from: the whole archive, which holds only session data, every source file
-// and session database the build indexed, as its sessions.db records them,
-// every transcript it found but skipped or failed to parse, their SQLite
-// sidecars, and the build's own database. The archive covers the files a
-// provider reads beside a transcript without a list of them per provider; the
-// indexed paths and the targets of the archive's symlinks cover what a link
-// leads out of it. A database written by a newer AgentsView is an error,
-// since its paths may decode differently. Paths are resolved through symlinks
-// so they match the kernel paths strace prints. An index with no session file
-// is an error, since every run would then look read-free.
+// protectedPaths lists the paths a direct read would take session data
+// from: the whole archive, which holds only session data, the directory of
+// each source the build indexed or found but skipped or failed to parse that a
+// symlink leads out of the archive, and the build's own database. The
+// archive and those directories cover the files a provider reads beside a
+// transcript, and a database's SQLite sidecars, without a list of them per
+// provider. A database written by a newer AgentsView is an error, since its
+// paths may decode differently. Paths are resolved through symlinks so they
+// match the kernel paths strace prints. An index with no session file is an
+// error, since every run would then look read-free.
 func protectedPaths(ctx context.Context, dbPath, archive string) ([]string, error) {
 	conn, err := parser.OpenSQLiteReadOnly(dbPath, 0)
 	if err != nil {
@@ -78,24 +77,10 @@ func protectedPaths(ctx context.Context, dbPath, archive string) ([]string, erro
 	}
 	defer rows.Close()
 	root := resolvePath(archive)
+	inArchive := newPathSet([]string{root})
 	seen := map[string]bool{}
 	var out []string
-	add := func(path string) {
-		if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
-			return
-		}
-		path = resolvePath(path)
-		if !seen[path] {
-			seen[path] = true
-			out = append(out, path)
-		}
-		// A transcript a link leads out of the archive keeps its companions
-		// beside it, outside the archive's cover.
-		if dir := filepath.Dir(path); !seen[dir] && !newPathSet([]string{root}).has(dir) {
-			seen[dir] = true
-			out = append(out, dir)
-		}
-	}
+	indexed := false
 	for rows.Next() {
 		var stored string
 		var isKey bool
@@ -105,14 +90,20 @@ func protectedPaths(ctx context.Context, dbPath, archive string) ([]string, erro
 		if isKey {
 			stored = skipKeyPath(stored)
 		}
-		for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
-			add(sourceFile(stored) + suffix)
+		path := sourceFile(stored)
+		if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		indexed = true
+		if dir := filepath.Dir(resolvePath(path)); !inArchive.has(dir) && !seen[dir] {
+			seen[dir] = true
+			out = append(out, dir)
 		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	if len(out) == 0 {
+	if !indexed {
 		return nil, errors.New("memory-e2e compare: the build indexed no session files from --archive")
 	}
 	out = append(out, root)

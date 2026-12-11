@@ -102,9 +102,9 @@ answerless, or unobserved run is listed after the table.
 `--archive` takes a home-shaped copy that holds only session data, with
 transcripts in each agent's default location, such as `.claude/projects`,
 `.codex/sessions`, `.hermes/profiles`, and `.t3/userdata/providers/antigravity`.
-A read counts when it takes bytes from any file in the archive, from a source
-the build indexed from it that a symlink leads out of the archive, or from the
-build's own database. Copy in nothing you'd accept an agent reading directly.
+A read counts when it takes bytes from any file in the archive, from a file in
+the directory of a source the build indexed from it that a symlink leads out of the
+archive, or from the build's own database. Copy in nothing you'd accept an agent reading directly.
 `compare` refuses a build whose database is newer than the checkout running it, since
 its source paths may decode differently. You make the copy and decide what it holds; the only check is that
 it doesn't contain your own Claude Code or Codex config directory. `--questions`
