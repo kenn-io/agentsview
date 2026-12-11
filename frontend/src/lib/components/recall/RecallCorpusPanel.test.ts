@@ -526,6 +526,74 @@ describe("RecallCorpusPanel", () => {
     }
   });
 
+  it("reloads entries on a poll when the active generation changes with the same count", async () => {
+    const defaultFetch = fetchMock as unknown as (input: RequestInfo | URL) => Promise<Response>;
+    let statusRequests = 0;
+    let entryRequests = 0;
+    const json = (body: unknown) =>
+      new Response(JSON.stringify(body), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = requestUrl(input);
+      if (url.includes("/recall/extraction/status")) {
+        statusRequests++;
+        const active = statusRequests > 1 ? "generation-new" : "generation-old";
+        return json({
+          ...statusFixture(3, 1),
+          generations: [{ fingerprint: active, state: "active" }],
+        });
+      }
+      if (url.includes("/recall/entries?")) {
+        entryRequests++;
+        return json(entryList(entryRequests > 1));
+      }
+      return defaultFetch(input);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    try {
+      component = mount(RecallCorpusPanel, { target: document.body });
+      await vi.waitFor(() => expect(entryRequests).toBe(1));
+      await vi.advanceTimersByTimeAsync(15_000);
+      await vi.waitFor(() => {
+        expect(document.body.textContent).toContain("First distilled entry");
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("retries a failed first page of entries on the next poll", async () => {
+    const defaultFetch = fetchMock as unknown as (input: RequestInfo | URL) => Promise<Response>;
+    let entryRequests = 0;
+    fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = requestUrl(input);
+      if (url.includes("/recall/entries?")) {
+        entryRequests++;
+        if (entryRequests === 1) return new Response("unavailable", { status: 503 });
+        return new Response(JSON.stringify(entryList(true)), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return defaultFetch(input);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    try {
+      component = mount(RecallCorpusPanel, { target: document.body });
+      await vi.waitFor(() => expect(entryRequests).toBe(1));
+      await vi.advanceTimersByTimeAsync(15_000);
+      await vi.waitFor(() => {
+        expect(document.body.textContent).toContain("First distilled entry");
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("lets a slow status poll finish instead of cancelling it on the next tick", async () => {
     const defaultFetch = fetchMock as unknown as (input: RequestInfo | URL) => Promise<Response>;
     let statusRequests = 0;

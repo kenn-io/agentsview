@@ -288,11 +288,18 @@
       // A list load in flight predates this count; keep the old count so the
       // next poll still sees the change and refetches.
       if (entriesLoading) return;
-      const entriesChanged = next.stats?.entries !== status?.stats?.entries;
+      // Activation swaps the shown corpus without changing the entry count.
+      const activeOf = (s: typeof next | null) =>
+        s?.generations?.find((item) => item.state === "active")?.fingerprint;
+      const entriesChanged =
+        next.stats?.entries !== status?.stats?.entries ||
+        activeOf(next) !== activeOf(status);
       status = next;
       statusUpdatedAt = Date.now();
-      // Leave a list the user paged past its first page alone.
-      if (entriesChanged && entries.length <= ENTRIES_PAGE) {
+      // Leave a list the user paged past its first page alone. A failed first
+      // page reloads too, so it recovers once the connection does.
+      const firstPageFailed = entriesError !== null && entries.length === 0;
+      if ((entriesChanged || firstPageFailed) && entries.length <= ENTRIES_PAGE) {
         void loadEntries();
       }
       // Same rule for progress rows, so a page the user loaded stays.
