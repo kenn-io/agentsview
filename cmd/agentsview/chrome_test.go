@@ -235,18 +235,14 @@ func TestChromeHostRelayRefusesLoosePermissions(t *testing.T) {
 }
 
 func TestServeChromeHostRequiresSetup(t *testing.T) {
-	for _, tt := range []struct {
-		name  string
-		setup bool
-		live  bool
-	}{
-		{name: "disabled"},
-		{name: "enabled", setup: true},
+	for _, mode := range []string{
+		"disabled",
+		"enabled",
 		// Setup from the Import window on a running server starts the host,
 		// so Chrome connects without a restart.
-		{name: "set up while serving", live: true},
+		"set up while serving",
 	} {
-		t.Run(tt.name, func(t *testing.T) {
+		t.Run(mode, func(t *testing.T) {
 			t.Setenv("CHROME_CONFIG_HOME", "")
 			t.Setenv("XDG_CONFIG_HOME", "")
 			home := t.TempDir()
@@ -259,7 +255,7 @@ func TestServeChromeHostRequiresSetup(t *testing.T) {
 			t.Cleanup(func() { require.NoError(t, os.RemoveAll(dir)) })
 			assets := fstest.MapFS{"chrome-extension/manifest.json": {Data: []byte(`{"key":"dGVzdA=="}`)}}
 			executable := chromeTestExecutable(t)
-			if tt.setup {
+			if mode == "enabled" {
 				_, err := setupChrome(dir, home, executable, assets, func(string) error { return nil })
 				require.NoError(t, err)
 			}
@@ -283,12 +279,12 @@ func TestServeChromeHostRequiresSetup(t *testing.T) {
 				require.NoError(t, srv.Shutdown(t.Context()))
 				require.ErrorIs(t, <-run.ServeErrCh, http.ErrServerClosed)
 			}()
-			if !tt.setup && !tt.live {
+			if mode == "disabled" {
 				_, err := os.Lstat(filepath.Join(dir, "chrome"))
 				assert.ErrorIs(t, err, os.ErrNotExist, "serve must not create the Chrome socket directory before setup")
 				return
 			}
-			if tt.live {
+			if mode == "set up while serving" {
 				_, err := setup()
 				require.NoError(t, err)
 			}
