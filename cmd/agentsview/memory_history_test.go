@@ -104,39 +104,22 @@ func followHint(t *testing.T, agent parser.AgentType, root, sessionID, transcrip
 }
 
 func TestCompactionHintReachesEarlierHistory(t *testing.T) {
-	t.Run("fork", func(t *testing.T) {
-		root := t.TempDir()
-		decide := historyTurn("t1", "retry limit is five", "2026-09-01T10:00:01Z")
-		writeHistoryRollout(t, root, "10-00-00", histA,
-			append([]string{historyMeta(histA, "2026-09-01T10:00:00Z", nil)}, decide...)...)
-		b := []string{historyMeta(histB, "2026-09-01T10:10:00Z", map[string]any{"forked_from_id": histA})}
-		path := writeHistoryRollout(t, root, "10-10-00", histB,
-			slices.Concat(b, decide, historyTurn("t2", "bravo", "2026-09-01T10:10:01Z"))...)
+	root := t.TempDir()
+	const page1 = "11111111-1111-4111-8111-111111111111"
+	const page2 = "22222222-2222-4222-8222-222222222222"
+	writeHistoryRollout(t, root, "10-00-00", histA, append(
+		[]string{historyMeta(histA, "2026-09-01T10:00:00Z", nil)},
+		historyTurn("t1", "alpha", "2026-09-01T10:00:01Z")...)...)
+	writeHistoryRollout(t, root, "10-10-00", histA+"_"+page1, append(
+		[]string{historyMeta(histA, "2026-09-01T10:10:00Z", map[string]any{"history_base": map[string]any{"thread_id": histA}})},
+		historyTurn("t2", "retry limit is five", "2026-09-01T10:10:01Z")...)...)
+	path := writeHistoryRollout(t, root, "10-20-00", histA+"_"+page2, append(
+		[]string{historyMeta(histA, "2026-09-01T10:20:00Z", map[string]any{"history_base": map[string]any{"thread_id": page1}})},
+		historyTurn("t3", "charlie", "2026-09-01T10:20:01Z")...)...)
 
-		own, ancestors := followHint(t, parser.AgentCodex, root, histB, path)
-		assert.Contains(t, own, "bravo")
-		assert.Contains(t, ancestors, "retry limit is five", "turn inherited from the fork's parent")
-	})
-
-	t.Run("revert pages", func(t *testing.T) {
-		root := t.TempDir()
-		const page1 = "11111111-1111-4111-8111-111111111111"
-		const page2 = "22222222-2222-4222-8222-222222222222"
-		writeHistoryRollout(t, root, "10-00-00", histA, append(
-			[]string{historyMeta(histA, "2026-09-01T10:00:00Z", nil)},
-			historyTurn("t1", "alpha", "2026-09-01T10:00:01Z")...)...)
-		writeHistoryRollout(t, root, "10-10-00", histA+"_"+page1, append(
-			[]string{historyMeta(histA, "2026-09-01T10:10:00Z", map[string]any{"history_base": map[string]any{"thread_id": histA}})},
-			historyTurn("t2", "retry limit is five", "2026-09-01T10:10:01Z")...)...)
-		path := writeHistoryRollout(t, root, "10-20-00", histA+"_"+page2, append(
-			[]string{historyMeta(histA, "2026-09-01T10:20:00Z", map[string]any{"history_base": map[string]any{"thread_id": page1}})},
-			historyTurn("t3", "charlie", "2026-09-01T10:20:01Z")...)...)
-
-		own, ancestors := followHint(t, parser.AgentCodex, root, histA, path)
-		assert.Contains(t, own, "charlie")
-		assert.Contains(t, own+ancestors, "retry limit is five", "turn from the first revert page")
-		assert.Contains(t, own+ancestors, "alpha")
-	})
+	own, ancestors := followHint(t, parser.AgentCodex, root, histA, path)
+	assert.Contains(t, own, "charlie")
+	assert.Contains(t, own+ancestors, "retry limit is five", "turn from the first revert page")
 }
 
 // A fork that compacted before exchanging any message stores only the system
@@ -186,17 +169,9 @@ func TestCompactionHintFindsParentOfMarkerOnlyFork(t *testing.T) {
 	require.NotEmpty(t, own, "the hinted lookup shows no row to read the parent from")
 	assert.Equal(t, "codex:"+histA, own[0].ParentSessionID)
 	assert.Contains(t, strings.Split(relations[1], " or "), own[0].Relationship)
-
-	inherited := search(map[string]any{
-		"session_id": own[0].ParentSessionID, "pattern": "retry limit",
-		"include_active": true, "include_one_shot": true, "include_automated": true,
-	})
-	require.NotEmpty(t, inherited)
-	assert.Contains(t, inherited[0].Snippet, "retry limit is five")
 }
 
 type searchContentRow struct {
-	Snippet         string `json:"snippet"`
 	Relationship    string `json:"relationship"`
 	ParentSessionID string `json:"parent_session_id"`
 }

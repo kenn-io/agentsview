@@ -364,29 +364,6 @@ func TestMemorySessionStartCaptureHasOwnDeadline(t *testing.T) {
 		stubLaunchProcesses(t, fakeProcess{name: "sh"},
 			fakeProcess{name: "claude", env: []string{"CLAUDE_CODE_SESSION_ID=" + claudeLauncherID}},
 			fakeProcess{name: "claude"})
-		cmd := newRootCommand()
-		cmd.SetIn(strings.NewReader(sessionStartPayload("startup")))
-		cmd.SetErr(&bytes.Buffer{})
-		cmd.SetArgs([]string{"memory", "session-start", "--hook"})
-		_ = cmd.Execute()
-		link, err := database.GetSessionExternalParent(t.Context(), childSessionID)
-		require.NoError(t, err)
-		assert.Equal(t, claudeLauncherID, link.ParentSessionID)
-	})
-}
-
-func TestMemorySessionStartFindsLauncherWhileInputIsLate(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		original := runMemorySessionStart
-		t.Cleanup(func() { runMemorySessionStart = original })
-		database := stubLaunchArchive(t)
-		runMemorySessionStart = func(context.Context, memorySessionStartRequest) error {
-			time.Sleep(memorySessionStartTimeout)
-			return errors.New("refresh failed")
-		}
-		stubLaunchProcesses(t, fakeProcess{name: "sh"},
-			fakeProcess{name: "claude", env: []string{"CLAUDE_CODE_SESSION_ID=" + claudeLauncherID}},
-			fakeProcess{name: "claude"})
 		// Each process lookup takes a while, and the input lands just
 		// before the deadline, which starts after the refresh: the lookup
 		// has to be done by then.

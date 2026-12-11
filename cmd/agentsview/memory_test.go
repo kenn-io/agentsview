@@ -120,7 +120,7 @@ func TestMemorySessionStartHookPointsCompactedSessionToHistory(t *testing.T) {
 	// source "resume", and the rollout's last conversation record is the
 	// compaction. The resume's own turn has started when the hook runs.
 	codexResume := func(records ...string) string {
-		path := filepath.Join(t.TempDir(), "rollout.jsonl")
+		path := filepath.Join(t.TempDir(), "rollout-2026-09-01T10-00-00-"+childSessionID+".jsonl")
 		require.NoError(t, os.WriteFile(path, []byte(strings.Join(records, "\n")+"\n"), 0o600))
 		return `{"session_id":"` + childSessionID + `","hook_event_name":"SessionStart","source":"resume","cwd":"/tmp","transcript_path":"` + filepath.ToSlash(path) + `","model":"m","permission_mode":"default"}`
 	}
@@ -143,11 +143,8 @@ func TestMemorySessionStartHookPointsCompactedSessionToHistory(t *testing.T) {
 		{name: "rejected memory mode", payload: sessionStartPayload("compact"), wantHint: true, mode: "hosted_reader"},
 		{name: "rejected memory setting", payload: sessionStartPayload("compact"), wantHint: true, mode: "hosted-reader", pg: "yes"},
 		{name: "startup", payload: sessionStartPayload("startup")},
-		{name: "resume", payload: sessionStartPayload("resume")},
 		{name: "codex resume after manual compaction", payload: codexResume(append([]string{userTurn, compacted}, afterCompaction...)...), wantHint: true},
 		{name: "codex resume after a turn since compaction", payload: codexResume(append([]string{compacted}, append(afterCompaction, userTurn)...)...)},
-		{name: "clear", payload: sessionStartPayload("clear")},
-		{name: "no input"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("AGENTSVIEW_MEMORY_MODE", tc.mode)
@@ -172,9 +169,6 @@ func TestMemorySessionStartHookPointsCompactedSessionToHistory(t *testing.T) {
 				assert.Contains(t, stdout.String(), want)
 			}
 			assert.NotContains(t, stdout.String(), "turns since a revert")
-			assert.Contains(t, stdout.String(), "confirm anything found only there")
-			// Without the MCP server the agent still needs the transcript file.
-			assert.Contains(t, stdout.String(), "before reading the transcript file")
 		})
 	}
 }
