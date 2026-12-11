@@ -3,7 +3,6 @@ package main
 import (
 	"bufio"
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -53,7 +52,7 @@ func traceArgs(log string, argv []string) []string {
 // kernel paths strace prints. An index with no session file is an error,
 // since every run would then look read-free.
 func protectedPaths(ctx context.Context, dbPath, archive string) ([]string, error) {
-	conn, err := sql.Open("sqlite3", "file:"+dbPath+"?mode=ro")
+	conn, err := parser.OpenSQLiteReadOnly(dbPath, 0)
 	if err != nil {
 		return nil, err
 	}

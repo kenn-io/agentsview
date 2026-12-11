@@ -75,7 +75,8 @@ func indexedArchive(t *testing.T) (string, string) {
 		{"roocode", at("roo/tasks/t1/history_item.json")},
 		{"cline", at("cline/sessions/s1/s1.json")},
 	}
-	dataDir := filepath.Join(root, "data")
+	// A data directory name SQLite would otherwise read as URI syntax.
+	dataDir := filepath.Join(root, "data%41?x#y")
 	require.NoError(t, os.Mkdir(dataDir, 0o700))
 	dbPath := filepath.Join(dataDir, "sessions.db")
 	database, err := db.Open(t.Context(), dbPath)
