@@ -2232,7 +2232,7 @@
   "settings_github_token_saved": "Token de GitHub guardado.",
   "settings_github_save_failed": "No se pudo guardar el token",
   "settings_github_title": "Integración con GitHub",
-  "settings_github_description": "Token usado para publicar sesiones como Gists de GitHub.",
+  "settings_github_description": "Token usado para publicar Gists y cargar los totales de pull requests.",
   "settings_github_status": "Estado",
   "settings_github_configured": "Configurado",
   "settings_github_not_configured": "Sin configurar",

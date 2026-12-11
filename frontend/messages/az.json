@@ -2217,7 +2217,7 @@
   "settings_github_token_saved": "GitHub tokeni yadda saxlanıldı.",
   "settings_github_save_failed": "Tokeni yadda saxlamaq mümkün olmadı",
   "settings_github_title": "GitHub inteqrasiyası",
-  "settings_github_description": "Sessiyaları GitHub Gist kimi dərc etmək üçün istifadə olunan token.",
+  "settings_github_description": "GitHub Gist dərc etmək və pull request yekunlarını yükləmək üçün istifadə olunan token.",
   "settings_github_status": "Vəziyyət",
   "settings_github_configured": "Konfiqurasiya edilib",
   "settings_github_not_configured": "Konfiqurasiya edilməyib",

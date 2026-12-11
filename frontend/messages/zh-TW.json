@@ -2127,7 +2127,7 @@
   "settings_github_token_saved": "GitHub token 已儲存。",
   "settings_github_save_failed": "儲存 token 失敗",
   "settings_github_title": "GitHub 整合",
-  "settings_github_description": "用於將對話發布為 GitHub Gist 的 token。",
+  "settings_github_description": "用於發布 Gist 及載入拉取請求總數的 token。",
   "settings_github_status": "狀態",
   "settings_github_configured": "已設定",
   "settings_github_not_configured": "未設定",

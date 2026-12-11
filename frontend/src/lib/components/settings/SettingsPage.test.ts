@@ -83,6 +83,29 @@ describe("SettingsPage", () => {
     },
   );
 
+  it("says the GitHub token also loads pull-request totals", async () => {
+    router.params = { panel: "github" };
+    settingsService.getApiV1Settings.mockResolvedValue({
+      agent_dirs: {},
+      chart_palette: "agentsview",
+      github_configured: false,
+      host: "127.0.0.1",
+      port: 8080,
+      read_only: false,
+      require_auth: false,
+      terminal: { mode: "auto" },
+    });
+    const component = mount(SettingsPage, { target: document.body });
+    try {
+      await tick();
+      await tick();
+      const visible = document.querySelector<HTMLElement>(".settings-panel:not([hidden])")!;
+      expect(visible.textContent).toContain("Token used to publish Gists and load pull-request totals.");
+    } finally {
+      unmount(component);
+    }
+  });
+
   it("writes the selected panel while preserving other parameters", async () => {
     router.route = "settings";
     router.params = { source: "example" };

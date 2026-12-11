@@ -2127,7 +2127,7 @@
   "settings_github_token_saved": "GitHub 令牌已保存。",
   "settings_github_save_failed": "保存令牌失败",
   "settings_github_title": "GitHub 集成",
-  "settings_github_description": "用于将会话发布为 GitHub Gist 的令牌。",
+  "settings_github_description": "用于发布 Gist 和加载拉取请求总数的令牌。",
   "settings_github_status": "状态",
   "settings_github_configured": "已配置",
   "settings_github_not_configured": "未配置",

@@ -2199,7 +2199,7 @@
   "settings_github_token_saved": "GitHub トークンが保存されました。",
   "settings_github_save_failed": "トークンの保存に失敗しました",
   "settings_github_title": "GitHubの統合",
-  "settings_github_description": "セッションを GitHub Gist として公開するために使用されるトークン。",
+  "settings_github_description": "Gist の公開とプルリクエストの集計の読み込みに使用されるトークン。",
   "settings_github_status": "状態",
   "settings_github_configured": "設定済み",
   "settings_github_not_configured": "未設定",

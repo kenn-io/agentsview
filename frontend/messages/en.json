@@ -2228,7 +2228,7 @@
   "settings_github_token_saved": "GitHub token saved.",
   "settings_github_save_failed": "Failed to save token",
   "settings_github_title": "GitHub integration",
-  "settings_github_description": "Token used for publishing sessions as GitHub Gists.",
+  "settings_github_description": "Token used to publish Gists and load pull-request totals.",
   "settings_github_status": "Status",
   "settings_github_configured": "Configured",
   "settings_github_not_configured": "Not configured",
