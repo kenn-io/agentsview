@@ -802,7 +802,9 @@ describe("RecallCorpusPanel", () => {
         return new Response(
           JSON.stringify({
             generation_fingerprint: "generation-active",
-            progress: [second ? row("s2", "Second page session") : row("s1", "First page session")],
+            progress: second
+              ? [row("s2", "Second page session")]
+              : [row("s1", "First page session"), ...Array.from({ length: 49 }, (_, i) => row(`f${i}`, `Filler ${i}`))],
             ...(second ? {} : { next_cursor: "page-2" }),
           }),
           { status: 200, headers: { "Content-Type": "application/json" } },
@@ -835,6 +837,53 @@ describe("RecallCorpusPanel", () => {
       expect(statusRequests).toBeGreaterThan(statusBefore);
       expect(progressUrls).toHaveLength(requestsBefore);
       expect(document.body.textContent).toContain("Second page session");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("refreshes the first page of progress rows on each status poll", async () => {
+    const defaultFetch = fetchMock as unknown as (input: RequestInfo | URL) => Promise<Response>;
+    let progressRequests = 0;
+    fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = requestUrl(input);
+      if (url.includes("/recall/extraction/progress")) {
+        progressRequests++;
+        return new Response(
+          JSON.stringify({
+            generation_fingerprint: "generation-active",
+            progress: [{
+              session_id: "s1",
+              generation_fingerprint: "generation-active",
+              state: "pending",
+              unit_cursor: progressRequests,
+              units_total: 3,
+              updated_at: "2026-07-23T11:45:00Z",
+              session_title: "Polled session",
+              project: "agentsview",
+              agent: "codex",
+            }],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return defaultFetch(input);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    try {
+      component = mount(RecallCorpusPanel, { target: document.body });
+      await vi.waitFor(() => {
+        const show = Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find(
+          (candidate) => candidate.textContent?.trim() === "Show progress",
+        );
+        expect(show).toBeDefined();
+        show!.click();
+      });
+      await vi.waitFor(() => expect(progressRequests).toBe(1));
+      await vi.advanceTimersByTimeAsync(15_000);
+      await tick();
+      await vi.waitFor(() => expect(progressRequests).toBe(2));
     } finally {
       vi.useRealTimers();
     }
