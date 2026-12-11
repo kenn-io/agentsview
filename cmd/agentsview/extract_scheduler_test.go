@@ -2,10 +2,9 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
-	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -575,25 +574,27 @@ func TestFullSecretScanResumesPastEachPageEvenWhenItsAnchorIsDeleted(t *testing.
 }
 
 // Sessions whose scan fails stay unscanned, and a page of them must not keep
-// the sessions behind them from being attempted.
+// the sessions behind them from being attempted. A session whose transcript
+// changes during its scan is one such failure: its findings are not saved.
 func TestFullSecretScanAttemptsLaterSessionsPastAPageOfFailures(t *testing.T) {
 	const page = 3
 	ctx := t.Context()
-	path := filepath.Join(t.TempDir(), "test.db")
-	database := dbtest.OpenTestDBAt(t, path)
-	engine := agentsync.NewEngine(ctx, database, agentsync.EngineConfig{Ephemeral: true})
+	database := dbtest.OpenTestDB(t)
+	engine := agentsync.NewEngine(ctx, database, agentsync.EngineConfig{
+		Ephemeral: true,
+		AfterSecretScanRead: func(ctx context.Context, id string) {
+			if !strings.HasPrefix(id, "a-bad") {
+				return
+			}
+			require.NoError(t, database.ReplaceSessionMessages(ctx, id, []db.Message{{
+				SessionID: id, Ordinal: 0, Role: "user", Content: "edited mid-scan",
+			}}))
+		},
+	})
 	t.Cleanup(engine.Close)
 	// The failing sessions sort first and fill a whole page.
 	seedSettledSessions(t, database, "a-bad", page)
 	seedSettledSessions(t, database, "b-ok", 2)
-	raw, err := sql.Open("sqlite3", path)
-	require.NoError(t, err)
-	t.Cleanup(func() { raw.Close() })
-	_, err = raw.ExecContext(ctx, `CREATE TRIGGER fail_scan
-		BEFORE UPDATE OF secrets_rules_version ON sessions
-		WHEN NEW.id LIKE 'a-bad%'
-		BEGIN SELECT RAISE(ABORT, 'scan write failed'); END`)
-	require.NoError(t, err)
 	scan := fullSecretScan(engine, config.RecallExtractConfig{}, time.Hour, page)
 
 	more, err := scan(ctx)

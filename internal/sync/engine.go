@@ -249,6 +249,10 @@ type EngineConfig struct {
 	// the default (stagedCodexParseMinBytes). Tests lower it so the staged
 	// wiring is covered by small fixtures in the default test build.
 	StagedCodexParseMinBytes int64
+	// AfterSecretScanRead, when set, runs in a secret scan after it has read a
+	// session's transcript and before it saves findings. Tests use it to change
+	// the transcript at that point, as a sync can.
+	AfterSecretScanRead func(ctx context.Context, sessionID string)
 	// CodexStagingDir selects the directory for staged Codex scratch
 	// databases. Empty means the system temporary directory.
 	CodexStagingDir string
@@ -392,6 +396,8 @@ type Engine struct {
 	// stagedCodexMin is the resolved full-parse size above which Codex
 	// sources take the staged streaming path.
 	stagedCodexMin int64
+	// afterSecretScanRead is EngineConfig.AfterSecretScanRead.
+	afterSecretScanRead func(ctx context.Context, sessionID string)
 	// stagedCodexDir is the scratch directory for staged Codex parses.
 	stagedCodexDir   string
 	toolResultImages config.ToolResultImages
@@ -851,6 +857,7 @@ func NewEngine(ctx context.Context,
 		machine:                 cfg.Machine,
 		blockedResultCategories: ingest.BlockedCategorySet(cfg.BlockedResultCategories),
 		stagedCodexMin:          stagedCodexMinBytes(cfg.StagedCodexParseMinBytes),
+		afterSecretScanRead:     cfg.AfterSecretScanRead,
 		stagedCodexDir:          stagedCodexDir,
 		toolResultImages:        toolResultImages,
 		cwdFilter:               newCwdPrefixFilter(cfg.IncludeCwdPrefixes),
