@@ -49,9 +49,11 @@ func (r Runner) sshCommand() []string {
 	if path == "" {
 		path = "ssh"
 	}
-	return []string{path,
+	return []string{
+		path,
 		"-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "Compression=no",
-		"-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4"}
+		"-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4",
+	}
 }
 
 func (r Runner) command(ctx context.Context, script string) (*exec.Cmd, error) {

@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"go.kenn.io/kit/consolewindow"
 )
 
 // SQLiteRsyncSource is a Source that can name a remote SQLite file as a
@@ -193,7 +195,7 @@ func rsyncSQLiteFile(ctx context.Context, bin, ssh, origin, local string, entry 
 	}
 	// -v makes the tool report the size it synced. Without it, a remote that
 	// lacks sqlite3_rsync still exits 0 and leaves the replica unchanged.
-	cmd := exec.CommandContext(ctx, bin, "--ssh", ssh, "-v", origin, local)
+	cmd := consolewindow.CommandContext(ctx, bin, "--ssh", ssh, "-v", origin, local)
 	cmd.WaitDelay = 10 * time.Second
 	out, err := cmd.CombinedOutput()
 	if err != nil {

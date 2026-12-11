@@ -33,8 +33,10 @@ func (s rsyncFakeSource) SQLiteRsyncOrigin(remotePath string) string {
 }
 
 func (rsyncFakeSource) SQLiteRsyncSSH() []string {
-	return []string{"ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
-		"-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4"}
+	return []string{
+		"ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
+		"-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4",
+	}
 }
 
 // sqliteBytes returns a file that looks like a SQLite database of the given
@@ -138,7 +140,7 @@ func TestRsyncSQLiteSnapshotsFallsBackToArchive(t *testing.T) {
 		{"nonzero exit after a complete copy", fmt.Sprintf(`cp "$FAKE_ORIGIN" "$REPLICA"; echo "total size %d"; exit 3`, len(data)), ManifestEntry{Size: int64(len(data))}},
 		{"exit zero without a synced size", `cp "$FAKE_ORIGIN" "$REPLICA"`, ManifestEntry{Size: int64(len(data))}},
 		{"origin grew mid-copy", `cp "$FAKE_ORIGIN" "$REPLICA"; echo "total size 8192"`, ManifestEntry{Size: 4096}},
-		{"replica one page short of its header", fmt.Sprintf(`head -c 4096 "$FAKE_ORIGIN" > "$REPLICA"; echo "total size 4096"`), ManifestEntry{Size: 4096}},
+		{"replica one page short of its header", `head -c 4096 "$FAKE_ORIGIN" > "$REPLICA"; echo "total size 4096"`, ManifestEntry{Size: 4096}},
 		{"remote lacks the tool", `cp "$FAKE_ORIGIN" "$REPLICA"; echo "total size 0"`, ManifestEntry{Size: int64(len(data))}},
 	}
 	for i, tt := range tests {
@@ -176,7 +178,7 @@ func TestRsyncSQLiteSnapshotsNeedsCapableSource(t *testing.T) {
 	fakeRsync(t, "exit 0")
 	manifest := Manifest{Files: []ManifestEntry{{Path: hermesStateDB, Size: 1, MtimeNS: 1}}}
 	hs := RemoteSync{Host: "devbox"} // e.g. the HTTP source: no rsync origin
-	left := hs.rsyncSQLiteSnapshots(context.Background(), hermesTargets(), []string{hermesStateDB}, manifest, t.TempDir())
+	left := hs.rsyncSQLiteSnapshots(t.Context(), hermesTargets(), []string{hermesStateDB}, manifest, t.TempDir())
 	assert.Equal(t, []string{hermesStateDB}, left)
 }
 
