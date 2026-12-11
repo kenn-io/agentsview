@@ -584,6 +584,12 @@ To open a session directly without changing your sidebar filters:
 If the UUID matches more than one session, use its full ID with the provider
 prefix, such as `codex:550e8400-e29b-41d4-a716-446655440000`.
 
+On the machine that runs T3 Code, you can also paste a T3 Code thread link or
+thread ID. AgentsView reads T3 Code's `statev2.sqlite` and opens the session
+that ran in that thread, or the latest one when a delegated thread was resumed.
+A `/sessions/` URL accepts a bare thread ID, or a link percent-encoded as one
+path segment.
+
 ![Open a session by ID or UUID](/docs/assets/generated/screenshots/open-session.png)
 
 ### URL filters

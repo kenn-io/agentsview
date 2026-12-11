@@ -90,9 +90,12 @@
 
   async function handleCopyMarkdownExportLink() {
     if (!sessions.activeSessionId) return;
+    // A host app sets this only for a daemon running on this computer.
+    const hostOrigin = (window as Window & { __EMBED_HOST_LOCAL_ORIGIN__?: unknown })
+      .__EMBED_HOST_LOCAL_ORIGIN__;
     const url = new URL(
       getMarkdownExportUrl(sessions.activeSessionId),
-      window.location.origin,
+      typeof hostOrigin === "string" && hostOrigin ? hostOrigin : window.location.origin,
     ).toString();
     const ok = await copyToClipboard(url);
     if (!ok) return;

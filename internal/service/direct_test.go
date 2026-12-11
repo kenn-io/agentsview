@@ -24,6 +24,7 @@ import (
 	"go.kenn.io/agentsview/internal/secrets"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/t3code/t3test"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -61,6 +62,37 @@ func TestFindSessionIDsByRawSuffixTrashedExact(t *testing.T) {
 	ids, err := svc.FindSessionIDsByRawSuffix(t.Context(), "abc", 5)
 	require.ErrorIs(t, err, db.ErrSessionTrashed)
 	assert.Empty(t, ids)
+}
+
+func TestFindSessionIDsByRawSuffixT3Thread(t *testing.T) {
+	const (
+		thread = "3b8f2a61-1111-4222-8333-444455556666"
+		native = "5e7a1c90-aaaa-4bbb-8ccc-ddddeeeeffff"
+	)
+	home := t.TempDir()
+	statePath := t3test.Write(t, home,
+		t3test.Row{ThreadID: thread, Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: native},
+		t3test.Row{ThreadID: "unarchived", Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: "never-synced"},
+	)
+	d := dbtest.OpenTestDB(t)
+	dbtest.SeedSession(t, d, "antigravity-cli:"+native, "p1")
+	svc := service.NewDirectBackend(d, nil, service.WithT3Code(statePath))
+
+	for _, tc := range []struct{ name, input, want string }{
+		{"bare thread", thread, "antigravity-cli:" + native},
+		{"unarchived", "unarchived", ""},
+		{"unknown", "unknown-thread", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ids, err := svc.FindSessionIDsByRawSuffix(t.Context(), tc.input, 2)
+			require.NoError(t, err)
+			if tc.want == "" {
+				assert.Empty(t, ids)
+				return
+			}
+			assert.Equal(t, []string{tc.want}, ids)
+		})
+	}
 }
 
 type cursorCommitFixture struct {

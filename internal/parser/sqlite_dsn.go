@@ -60,6 +60,12 @@ func openSQLiteReadOnly(path string, options sqliteReadOptions) (*sql.DB, error)
 	return sql.Open("sqlite3", dsn)
 }
 
+// OpenSQLiteReadOnly opens another application's live SQLite database
+// read-only with the given busy timeout. Callers own Close.
+func OpenSQLiteReadOnly(path string, busyTimeoutMS int) (*sql.DB, error) {
+	return openSQLiteReadOnly(path, sqliteReadOptions{busyTimeoutMS: busyTimeoutMS})
+}
+
 // sqliteURIPath escapes a filesystem path for use in a SQLite file: URI.
 // SQLite percent-decodes URI paths and stops parsing them at '?' or '#',
 // and go-sqlite3 splits its driver parameters at the first '?', so these

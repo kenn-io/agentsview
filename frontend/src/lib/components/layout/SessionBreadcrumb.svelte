@@ -25,7 +25,8 @@
   import SessionFilterControl from "../filters/SessionFilterControl.svelte";
   import SidebarToggleButton from "./SidebarToggleButton.svelte";
   import { sessions } from "../../stores/sessions.svelte.js";
-  import { router } from "../../stores/router.svelte.js";
+  import { getBasePath, router } from "../../stores/router.svelte.js";
+  import { isRemoteConnection } from "../../api/runtime.js";
   import { insights } from "../../stores/insights.svelte.js";
   import { sync } from "../../stores/sync.svelte.js";
   import { sessionDisplayId } from "../../utils/sessionDisplayId.js";
@@ -100,11 +101,22 @@
   let copiedLinkId = $state("");
   let copiedLinkTimer: ReturnType<typeof setTimeout> | undefined;
 
+  // A host app that embeds this page may set
+  // `window.__KIT_UI_HOST_APP_LINK_BASE__` to a URL prefix ending in `/`, such
+  // as `myapp://agentsview/`, for the archive on this computer only. Copy link
+  // to session then copies that prefix plus the session route and filters.
+  function hostSessionLink(href: string): string | null {
+    const base = (window as { __KIT_UI_HOST_APP_LINK_BASE__?: unknown })
+      .__KIT_UI_HOST_APP_LINK_BASE__;
+    if (typeof base !== "string" || isRemoteConnection()) return null;
+    return base + href.slice(getBasePath().length + 1);
+  }
+
   async function copySessionLink() {
     if (!session) return;
     const id = session.id;
     const href = router.buildSessionHref(id);
-    const url = window.location.origin + href;
+    const url = hostSessionLink(href) ?? window.location.origin + href;
     const ok = await copyToClipboard(url);
     if (!ok) return;
     copiedLinkId = id;

@@ -68,7 +68,7 @@ def retain_tree(repository, revision, destination):
                        stdout=stream, check=True)
 
 
-def container(image, source, bundle, output, mode, environment, log_path):
+def container(image, source, bundle, output, mode, environment, log_path, label=""):
     command = ["docker", "run", "--rm", "--platform=linux/amd64",
                "--user", f"{os.getuid()}:{os.getgid()}", "-e", "HOME=/tmp/build-home"]
     if mode == "build":
@@ -84,7 +84,7 @@ def container(image, source, bundle, output, mode, environment, log_path):
     for key, value in environment.items():
         command += ["-e", f"{key}={value}"]
     command += ["--entrypoint", "/bin/bash", immutable_image(image), "/capture/build.sh", mode]
-    run_container(command, output / "container.id", log_path)
+    run_container(command, output / "container.id", log_path, label)
 
 
 def prepare(args):
@@ -129,7 +129,7 @@ def prepare(args):
     return manifest
 
 
-def build(prepared, output):
+def build(prepared, output, label=""):
     prepared, output = Path(prepared).resolve(), Path(output).resolve()
     manifest_bytes = (prepared / "prepared.json").read_bytes()
     manifest = json.loads(manifest_bytes)
@@ -150,7 +150,7 @@ def build(prepared, output):
         "AV_VERSION": manifest["version"], "AV_COMMIT": manifest["application_revision"][:9],
         "AV_BUILD_DATE": manifest["build_date"],
         "SOURCE_DATE_EPOCH": str(int(datetime.fromisoformat(manifest["build_date"]).timestamp())),
-    }, output / "build.log")
+    }, output / "build.log", label)
     receipt = {key: manifest[key] for key in (
         "application_revision", "version", "build_date", "builder_image", "runtime_image", "platform",
     )}

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { fireEvent, screen } from "@testing-library/svelte";
+import { fireEvent, render, screen } from "@testing-library/svelte";
 import { mount, tick, unmount } from "svelte";
 // @ts-ignore
 import WorktreeMappingRules from "./WorktreeMappingRules.svelte";
@@ -775,5 +775,163 @@ describe("WorktreeMappingRules", () => {
         pattern: "",
       },
     );
+  });
+
+  function retryButton() {
+    return screen.queryByRole("button", { name: "Retry" });
+  }
+
+  it("recovers a failed first load on Retry", async () => {
+    dataService.getApiV1DataProjectRules.mockRejectedValueOnce(new Error("rules down"));
+    dataService.getApiV1DataProjectRules.mockResolvedValue(response("remote-host", [rule()]));
+    component = mountRules();
+    await flush();
+    expect(screen.getByText("rules down")).toBeTruthy();
+
+    await fireEvent.click(retryButton()!);
+    await flush();
+    expect(screen.queryByText("rules down")).toBeNull();
+    expect(screen.getByText("/srv/worktrees/example")).toBeTruthy();
+  });
+
+  it("keeps the old rules after a failed reload and retries the same machine", async () => {
+    dataService.getApiV1DataProjectRules.mockResolvedValueOnce(response("remote-host", [rule()]));
+    dataService.getApiV1DataProjectRules.mockRejectedValueOnce(new Error("reload down"));
+    const retry = deferred<ReturnType<typeof response>>();
+    dataService.getApiV1DataProjectRules.mockReturnValue(retry.promise);
+    settingsService.deleteApiV1SettingsWorktreeMappingsById.mockResolvedValue(undefined);
+    component = mountRules();
+    await flush();
+    await fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Delete mapping" }));
+    await flush();
+
+    const apply = () => screen.getByRole<HTMLButtonElement>("button", { name: "Apply mappings" });
+    expect(screen.getByText("reload down")).toBeTruthy();
+    expect(screen.getByText("/srv/worktrees/example")).toBeTruthy();
+    expect(apply().disabled).toBe(true);
+
+    await fireEvent.click(retryButton()!);
+    await flush();
+    expect(dataService.getApiV1DataProjectRules.mock.lastCall?.[0]).toEqual({
+      machine: "remote-host",
+    });
+    expect(screen.getByText("/srv/worktrees/example")).toBeTruthy();
+    expect(screen.queryByText("Loading mappings...")).toBeNull();
+
+    retry.resolve(response("remote-host", [rule()]));
+    await flush();
+    expect(screen.queryByText("reload down")).toBeNull();
+    expect(apply().disabled).toBe(false);
+  });
+
+  it("disables Edit and Delete while the rules reload", async () => {
+    dataService.getApiV1DataProjectRules.mockResolvedValueOnce(response("remote-host", [rule()]));
+    dataService.getApiV1DataProjectRules.mockReturnValue(new Promise(() => {}));
+    settingsService.deleteApiV1SettingsWorktreeMappingsById.mockResolvedValue(undefined);
+    component = mountRules();
+    await flush();
+    await fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Delete mapping" }));
+    await flush();
+
+    for (const name of ["Edit", "Delete"]) {
+      expect(screen.getByRole<HTMLButtonElement>("button", { name }).disabled).toBe(true);
+    }
+  });
+
+  it("keeps a save error when the load Retry succeeds", async () => {
+    dataService.getApiV1DataProjectRules.mockResolvedValueOnce(response("remote-host", [rule()]));
+    dataService.getApiV1DataProjectRules.mockRejectedValueOnce(new Error("reload down"));
+    dataService.getApiV1DataProjectRules.mockResolvedValue(response("remote-host", [rule()]));
+    settingsService.deleteApiV1SettingsWorktreeMappingsById.mockResolvedValue(undefined);
+    settingsService.postApiV1SettingsWorktreeMappings.mockRejectedValue(
+      new Error("worktree mapping already exists"),
+    );
+    component = mountRules();
+    await flush();
+    await fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Delete mapping" }));
+    await flush();
+    expect(screen.getByText("reload down")).toBeTruthy();
+
+    await fireEvent.input(screen.getByRole("textbox", { name: "Path prefix" }), {
+      target: { value: "/srv/worktrees/example" },
+    });
+    await fireEvent.input(screen.getByRole("textbox", { name: "Project" }), {
+      target: { value: "example" },
+    });
+    await fireEvent.click(screen.getByRole("button", { name: "Add mapping" }));
+    await flush();
+    expect(screen.getByText("worktree mapping already exists")).toBeTruthy();
+
+    await fireEvent.click(retryButton()!);
+    await flush();
+    expect(screen.queryByText("reload down")).toBeNull();
+    expect(screen.getByText("worktree mapping already exists")).toBeTruthy();
+  });
+
+  it("offers no Retry for a failed delete", async () => {
+    dataService.getApiV1DataProjectRules.mockResolvedValue(response("remote-host", [rule()]));
+    settingsService.deleteApiV1SettingsWorktreeMappingsById.mockRejectedValue(
+      new Error("delete refused"),
+    );
+    component = mountRules();
+    await flush();
+    await fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Delete mapping" }));
+    await flush();
+    expect(screen.getByText("delete refused")).toBeTruthy();
+    expect(retryButton()).toBeNull();
+  });
+
+  it("keeps a first-load error and Retry during a background refresh", async () => {
+    dataService.getApiV1DataProjectRules.mockRejectedValueOnce(new Error("rules down"));
+    dataService.getApiV1DataProjectRules.mockReturnValue(new Promise(() => {}));
+    const view = render(WorktreeMappingRules, { props: { refreshVersion: 0 } });
+    await flush();
+
+    await view.rerender({ refreshVersion: 1 });
+    await flush();
+    expect(screen.getByText("rules down")).toBeTruthy();
+    expect(retryButton()).not.toBeNull();
+    view.unmount();
+  });
+
+  it("keeps a refresh error and Retry until a load succeeds", async () => {
+    dataService.getApiV1DataProjectRules.mockResolvedValueOnce(response("remote-host"));
+    dataService.getApiV1DataProjectRules.mockRejectedValueOnce(new Error("reload down"));
+    dataService.getApiV1DataProjectRules.mockReturnValue(new Promise(() => {}));
+    const view = render(WorktreeMappingRules, { props: { refreshVersion: 0 } });
+    await flush();
+    await view.rerender({ refreshVersion: 1 });
+    await flush();
+
+    await view.rerender({ refreshVersion: 2 });
+    await flush();
+    expect(screen.getByText("reload down")).toBeTruthy();
+    expect(retryButton()).not.toBeNull();
+    expect(screen.queryByText("Loading mappings...")).toBeNull();
+    view.unmount();
+  });
+
+  it("drops one machine's load error when another machine is selected", async () => {
+    dataService.getApiV1DataProjectRules.mockResolvedValueOnce(response("remote-host"));
+    dataService.getApiV1DataProjectRules.mockRejectedValueOnce(new Error("reload down"));
+    dataService.getApiV1DataProjectRules.mockReturnValue(new Promise(() => {}));
+    const view = render(WorktreeMappingRules, { props: { refreshVersion: 0 } });
+    await flush();
+    await view.rerender({ refreshVersion: 1 });
+    await flush();
+    expect(screen.getByText("reload down")).toBeTruthy();
+
+    await fireEvent.click(screen.getByTitle("Select machine"));
+    await fireEvent.mouseDown(screen.getByRole("option", { name: /local-host/ }));
+    await flush();
+    expect(dataService.getApiV1DataProjectRules.mock.lastCall?.[0]).toEqual({
+      machine: "local-host",
+    });
+    expect(screen.queryByText("reload down")).toBeNull();
+    view.unmount();
   });
 });

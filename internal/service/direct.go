@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/agentsview/internal/sessionwatch"
 	"go.kenn.io/agentsview/internal/signals"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/t3code"
 	"go.kenn.io/agentsview/internal/timeutil"
 	"golang.org/x/sync/errgroup"
 )
@@ -38,6 +39,7 @@ import (
 // on local+engine replace runtime type assertions.
 type directBackend struct {
 	docbank        *docbank.Client
+	t3State        string
 	modelGroups    ModelGroups
 	db             db.Store
 	local          *db.DB
@@ -220,7 +222,25 @@ func (b *directBackend) FindSessionIDsByPartial(
 func (b *directBackend) FindSessionIDsByRawSuffix(
 	ctx context.Context, raw string, limit int,
 ) ([]string, error) {
-	// An exact trashed ID must not resolve to another session's suffix.
+	ids, err := b.rawSuffixIDs(ctx, raw, limit)
+	if err != nil || len(ids) > 0 || b.t3State == "" {
+		return ids, err
+	}
+	native, err := t3code.NativeSession(ctx, b.t3State, raw)
+	if err != nil {
+		return nil, fmt.Errorf("t3 thread lookup: %w", err)
+	}
+	if native == "" {
+		return ids, nil
+	}
+	return b.rawSuffixIDs(ctx, native, limit)
+}
+
+// rawSuffixIDs finds sessions whose ID ends in raw. An exact trashed ID must
+// not resolve to another session's suffix.
+func (b *directBackend) rawSuffixIDs(
+	ctx context.Context, raw string, limit int,
+) ([]string, error) {
 	session, err := b.db.GetSessionFull(ctx, raw)
 	if err != nil {
 		identity, ok := errors.AsType[*db.SessionIdentityError](err)

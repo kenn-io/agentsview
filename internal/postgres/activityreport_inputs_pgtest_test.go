@@ -372,6 +372,7 @@ func TestPGActivityReportInputTranscriptAndCounts(t *testing.T) {
 		{SessionID: "a", Ordinal: 2, Role: "assistant", Content: "system", Timestamp: "2026-06-14T10:01:00Z", IsSystem: true},
 		{SessionID: "a", Ordinal: 3, Role: "user", Content: "result", Timestamp: "2026-06-14T10:02:00Z", SourceSubtype: "tool_result"},
 		{SessionID: "a", Ordinal: 4, Role: "assistant", Content: "boundary", Timestamp: "2026-06-14T10:05:00Z"},
+		{SessionID: "a", Ordinal: 5, Role: "user", Content: "delivery", Timestamp: "2026-06-14T10:03:00Z", SourceSubtype: "harness_message"},
 	}
 	require.NoError(t, local.UpsertSession(t.Context(), db.Session{
 		ID: "a", Project: "project-a", Machine: "test-machine", Agent: "claude",
@@ -381,7 +382,9 @@ func TestPGActivityReportInputTranscriptAndCounts(t *testing.T) {
 	pgKeptPush(t, syncer, false)
 	require.NoError(t, store.activityTranscriptSource(t.Context(), []string{"a"}, func(id string, got []activity.TranscriptMessage) {
 		assert.Equal(t, "a", id)
-		require.Len(t, got, 5)
+		require.Len(t, got, 6)
+		assert.False(t, got[5].Counted, "a harness delivery stays in the transcript but is not counted")
+		assert.True(t, got[1].Counted)
 		assert.Equal(t, 1, got[1].Ordinal)
 		assert.Equal(t, time.Date(2026, 6, 14, 10, 0, 0, 123456000, time.UTC), got[1].At)
 		assert.Equal(t, "user", got[1].Role)

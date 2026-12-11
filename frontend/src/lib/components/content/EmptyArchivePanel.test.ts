@@ -74,6 +74,7 @@ afterEach(() => {
   sync.serverVersion = null;
   sync.collectionOff = null;
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   mocks.copyToClipboard.mockReset();
   router.route = "sessions";
   router.params = {};
@@ -298,15 +299,19 @@ describe("EmptyArchivePanel", () => {
     expect(vi.getTimerCount()).toBe(timersAfterUnmount);
   });
 
-  it("names the server and leaves out the local setup prompt on a remote connection", async () => {
-    vi.spyOn(runtime, "isRemoteConnection").mockReturnValue(true);
-    component = mount(EmptyArchivePanel, { target: document.body });
-    await tick();
-    expect(document.querySelector("#empty-archive-detected")?.textContent?.trim()).toBe(
-      "Detected on the server",
-    );
-    expect(document.body.textContent).not.toContain("Set up with your coding agent");
-  });
+  it.each([false, true])(
+    "names the server and leaves out the local setup prompt on a remote connection, host local signal %j",
+    async (hostSignal) => {
+      if (hostSignal) vi.stubGlobal("__KIT_UI_HOST_LOCAL_APP__", true);
+      vi.spyOn(runtime, "isRemoteConnection").mockReturnValue(true);
+      component = mount(EmptyArchivePanel, { target: document.body });
+      await tick();
+      expect(document.querySelector("#empty-archive-detected")?.textContent?.trim()).toBe(
+        "Detected on the server",
+      );
+      expect(document.body.textContent).not.toContain("Set up with your coding agent");
+    },
+  );
 
   it.each(["192.0.2.10", "agentsview.example.com", ""])(
     "treats direct same-origin access at %j as remote when no Remote URL is saved",
@@ -346,6 +351,21 @@ describe("EmptyArchivePanel", () => {
       );
     },
   );
+
+  it("shows local wording and the setup prompt when the host app signals its local server at a private origin", async () => {
+    vi.stubGlobal("__KIT_UI_HOST_LOCAL_APP__", true);
+    Object.defineProperty(window, "location", {
+      value: { ...originalLocation, hostname: "app.example.invalid" },
+      configurable: true,
+      writable: true,
+    });
+    component = mount(EmptyArchivePanel, { target: document.body });
+    await tick();
+    expect(document.querySelector("#empty-archive-detected")?.textContent?.trim()).toBe(
+      "Detected agents",
+    );
+    expect(document.body.textContent).toContain("Set up with your coding agent");
+  });
 
   it("explains browser sync on a remote connection", async () => {
     vi.spyOn(runtime, "isRemoteConnection").mockReturnValue(true);
