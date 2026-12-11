@@ -80,7 +80,7 @@ func parseCompareConfig(args []string) (compareConfig, error) {
 	fs.StringVar(&cfg.questions, "questions", filepath.Join(repo, "scripts", "memory-e2e", "testdata", "questions.json"),
 		"questions file")
 	fs.IntVar(&cfg.parallel, "parallel", 4, "question runs in flight at once")
-	if err := fs.Parse(args); err != nil {
+	if err := parseArgs(fs, args); err != nil {
 		return compareConfig{}, err
 	}
 	cfg.builds = builds
@@ -107,12 +107,35 @@ func parseCompareConfig(args []string) (compareConfig, error) {
 	return cfg, nil
 }
 
+// parseArgs parses args and rejects any left after the flags, which the flag
+// package would otherwise ignore along with every flag after them.
+func parseArgs(fs *flag.FlagSet, args []string) error {
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("%s: unexpected argument %q", fs.Name(), fs.Arg(0))
+	}
+	return nil
+}
+
 func ptrs(values []string) []*string {
 	out := make([]*string, len(values))
 	for i := range values {
 		out[i] = &values[i]
 	}
 	return out
+}
+
+// check rejects a question with no expected answer or no known set.
+func (q question) check() error {
+	if len(q.Expected) == 0 {
+		return fmt.Errorf("memory-e2e compare: question %q has no expected answer", q.Name)
+	}
+	if q.Set != "tune" && q.Set != "heldout" {
+		return fmt.Errorf("memory-e2e compare: question %q has set %q; use tune or heldout", q.Name, q.Set)
+	}
+	return nil
 }
 
 // loadQuestions reads the questions file and keeps those in set.
@@ -135,8 +158,8 @@ func loadQuestions(path, set string) ([]question, error) {
 			return nil, fmt.Errorf("memory-e2e compare: question name %q is not a plain file name", q.Name)
 		}
 		seen[q.Name] = true
-		if len(q.Expected) == 0 {
-			return nil, fmt.Errorf("memory-e2e compare: question %q has no expected answer", q.Name)
+		if err := q.check(); err != nil {
+			return nil, err
 		}
 		if set == "all" || q.Set == set {
 			out = append(out, q)

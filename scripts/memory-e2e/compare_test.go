@@ -378,3 +378,18 @@ func TestAgentEnvHidesCallerCodexInstructions(t *testing.T) {
 	assert.JSONEq(t, `{"token":"t"}`, string(auth))
 	assert.NoFileExists(t, filepath.Join(codexHome, "AGENTS.md"))
 }
+
+func TestLoadQuestionsRejectsUnknownSet(t *testing.T) {
+	for _, set := range []string{`"set": "held-out", `, ``} {
+		_, err := loadQuestions(writeQuestions(t, `[
+			{"name": "a", "set": "heldout", "prompt": "p", "expected": ["1"]},
+			{"name": "b", `+set+`"prompt": "p", "expected": ["2"]}
+		]`), "heldout")
+		require.ErrorContains(t, err, `question "b"`, set)
+	}
+}
+
+func TestParseCompareConfigRejectsPositionalArguments(t *testing.T) {
+	_, err := parseCompareConfig([]string{"--live", "typo", "--client", "codex", "--runs", "1"})
+	require.ErrorContains(t, err, `"typo"`)
+}
