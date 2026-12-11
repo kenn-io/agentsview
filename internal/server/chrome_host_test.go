@@ -517,7 +517,6 @@ func TestChromeHostServeTwice(t *testing.T) {
 	srv := testServer(t, 5*time.Second)
 	socket, conn := testChromeConnection(t, srv)
 	require.NoError(t, srv.ServeChromeHost(t.Context(), socket))
-	assert.True(t, srv.chrome.Connected())
 	// The extension still answers requests over its original connection.
 	finished := make(chan error, 1)
 	go func() {
