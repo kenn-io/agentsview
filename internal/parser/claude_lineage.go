@@ -121,6 +121,8 @@ type claudeParseOptions struct {
 	// sibling agent-<id>.meta.json sidecar when the transcript carries no
 	// title of its own.
 	subagentMetaTitle bool
+	// claudeCode marks a transcript Claude Code wrote.
+	claudeCode bool
 }
 
 // claudeLineagePlan describes an established fork lineage: the leading

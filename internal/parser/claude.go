@@ -690,7 +690,7 @@ func claudeParseFile(
 		}
 		results[i].Session.TerminationStatus = Classify(
 			results[i].Messages,
-			lastAssistantStopReason(results[i].Messages),
+			opts.stopReason(results[i].Messages),
 			lastLineFailed,
 		)
 		results[i].Session.claudeRenameSeen = renameSeen
@@ -994,6 +994,33 @@ func lastAssistantStopReason(messages []ParsedMessage) string {
 		if v.Role == RoleAssistant {
 			return v.StopReason
 		}
+	}
+	return ""
+}
+
+// stopReason reads how the last turn stopped. Other agents share this
+// transcript format, so Claude Code's own notices count only for it.
+func (o claudeParseOptions) stopReason(messages []ParsedMessage) string {
+	if o.claudeCode {
+		return claudeStopReason(messages)
+	}
+	return lastAssistantStopReason(messages)
+}
+
+// claudeStopReason is lastAssistantStopReason for Claude Code transcripts.
+// Claude Code ends a run it can't continue, such as one that isn't logged in,
+// with a message it writes itself: model "<synthetic>", stop_reason
+// "stop_sequence". That counts as a finished turn. A real model's
+// stop_sequence doesn't.
+func claudeStopReason(messages []ParsedMessage) string {
+	for _, m := range slices.Backward(messages) {
+		if m.IsSystem || m.Role != RoleAssistant {
+			continue
+		}
+		if m.Model == "<synthetic>" && m.StopReason == "stop_sequence" {
+			return "end_turn"
+		}
+		return m.StopReason
 	}
 	return ""
 }

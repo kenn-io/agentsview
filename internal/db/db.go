@@ -800,9 +800,11 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // fx sources in place; source and session identities are unchanged.)
 // (223: tag accepted Claude plan prompts; reparse Claude, Cowork, Qoder, and
 // Icodemate in place.)
+// (224: a Claude transcript ending in a "<synthetic>" stop_sequence marks
+// the session awaiting_user; reparse Claude in place.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 223
+	dataVersion                         = 224
 )
 
 const archiveOnlyVersionBase = 1 << 20
