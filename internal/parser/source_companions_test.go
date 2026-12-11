@@ -88,6 +88,23 @@ func TestSourceCompanionPathsReadFromDisk(t *testing.T) {
 	writeSourceFile(t, claudeSession, "{}\n")
 	writeSourceFile(t, claudeResult, "saved output")
 
+	storage := filepath.Join(root, "oc")
+	storageSession := filepath.Join(storage, "storage", "session", "proj", "ses1.json")
+	storageMessage := filepath.Join(storage, "storage", "message", "ses1", "m1.json")
+	storagePart := filepath.Join(storage, "storage", "part", "m1", "p1.json")
+	for _, path := range []string{
+		storageSession, storageMessage, storagePart,
+		filepath.Join(storage, "storage", "message", "other", "m9.json"),
+		filepath.Join(storage, "storage", "part", "m9", "p9.json"),
+	} {
+		writeSourceFile(t, path, "{}")
+	}
+
+	cliSession := filepath.Join(root, "cli", "proj", "i1.jsonl")
+	cliResult := filepath.Join(root, "cli", "proj", "i1", "tool-results", "out.txt")
+	writeSourceFile(t, cliSession, "{}\n")
+	writeSourceFile(t, cliResult, "saved output")
+
 	tests := []struct {
 		name  string
 		agent AgentType
@@ -123,7 +140,30 @@ func TestSourceCompanionPathsReadFromDisk(t *testing.T) {
 		agent: AgentClaude,
 		path:  claudeSession,
 		want:  []string{claudeResult},
+	}, {
+		name:  "codebuddy CBC saved tool results",
+		agent: AgentCodeBuddy,
+		path:  cliSession,
+		want:  []string{cliResult},
+	}, {
+		name:  "icodemate CLI saved tool results",
+		agent: AgentIcodemate,
+		path:  cliSession,
+		want:  []string{cliResult},
 	}}
+	for _, agent := range []AgentType{AgentOpenCode, AgentKilo, AgentMiMoCode, AgentIcodemate} {
+		tests = append(tests, struct {
+			name  string
+			agent AgentType
+			path  string
+			want  []string
+		}{
+			name:  string(agent) + " storage messages and parts",
+			agent: agent,
+			path:  storageSession,
+			want:  []string{storageMessage, storagePart},
+		})
+	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			assert.ElementsMatch(t, tt.want, SourceCompanionPaths(tt.agent, tt.path))

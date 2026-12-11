@@ -3,6 +3,7 @@ package parser
 import (
 	"context"
 	"path/filepath"
+	"strings"
 )
 
 // companionFileLister is a source set or provider that knows the sidecar
@@ -33,15 +34,31 @@ func (p *SourceSetProvider) companionFiles(transcriptPath string) []string {
 }
 
 func (p *claudeProvider) companionFiles(transcriptPath string) []string {
+	return claudeLayoutCompanionFiles(transcriptPath)
+}
+
+func (p *codebuddyProvider) companionFiles(transcriptPath string) []string {
+	if strings.HasSuffix(transcriptPath, ".jsonl") {
+		return claudeLayoutCompanionFiles(transcriptPath)
+	}
+	return p.legacy.companionFiles(transcriptPath)
+}
+
+func (p *icodemateProvider) companionFiles(transcriptPath string) []string {
+	if strings.HasSuffix(transcriptPath, ".jsonl") {
+		return claudeLayoutCompanionFiles(transcriptPath)
+	}
+	return p.opencode.companionFiles(transcriptPath)
+}
+
+// claudeLayoutCompanionFiles lists a Claude-layout transcript's saved tool
+// results.
+func claudeLayoutCompanionFiles(transcriptPath string) []string {
 	files, err := claudeLayoutSidecarFiles(context.Background(), transcriptPath)
 	if err != nil {
 		return nil
 	}
 	return files
-}
-
-func (p *codebuddyProvider) companionFiles(transcriptPath string) []string {
-	return p.legacy.companionFiles(transcriptPath)
 }
 
 // SourceCompanionPaths lists the files beside a stored source path that the
