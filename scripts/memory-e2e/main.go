@@ -736,7 +736,7 @@ func executeAgent(
 	if dir != "" {
 		cmd.Dir = dir
 	}
-	cmd.Env = append(os.Environ(), extraEnv...)
+	cmd.Env = scratchEnv(os.Environ(), extraEnv...)
 	cmd.Stdin = nil
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr

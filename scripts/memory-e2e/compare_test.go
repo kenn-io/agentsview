@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -266,6 +267,20 @@ func TestScratchEnvDropsAgentsViewSettings(t *testing.T) {
 	assert.ElementsMatch(t, []string{
 		"PATH=/usr/bin", "HOME=/home/u", "AGENTSVIEW_DATA_DIR=/scratch/data", "DO_NOT_TRACK=1",
 	}, env)
+}
+
+func TestExecuteAgentDropsInheritedAgentsViewSettings(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs sh")
+	}
+	t.Setenv("AGENTSVIEW_MEMORY_SERVER", "http://ambient.invalid")
+	t.Setenv("AGENTSVIEW_DATA_DIR", "/ambient/data")
+	stdout, _, err := executeAgent(
+		context.Background(), "", []string{"AGENTSVIEW_DATA_DIR=/scratch/data"},
+		"sh", "-c", `printf '%s|%s' "$AGENTSVIEW_MEMORY_SERVER" "$AGENTSVIEW_DATA_DIR"`,
+	)
+	require.NoError(t, err)
+	assert.Equal(t, "|/scratch/data", string(stdout))
 }
 
 func TestParseCompareConfigResolvesPaths(t *testing.T) {
