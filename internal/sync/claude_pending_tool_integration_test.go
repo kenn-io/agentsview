@@ -9,8 +9,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// A live sync reads only the new lines, so it has to keep or drop a stored
-// "tool call pending" status according to which calls those lines answer.
+// A live sync reads only the new lines, so it can't tell whether every call has
+// been answered. Tool results turn a stored "tool call pending" status unknown.
 func TestIncrementalSync_ClaudePendingToolCalls(t *testing.T) {
 	t.Parallel()
 	const (
@@ -25,15 +25,14 @@ func TestIncrementalSync_ClaudePendingToolCalls(t *testing.T) {
 	lines := func(l ...string) string { return strings.Join(l, "\n") + "\n" }
 
 	for _, tc := range []struct {
-		name        string
-		call        string
-		appends     []string // each is written and synced on its own
-		wantPending bool
+		name    string
+		call    string
+		appends []string // each is written and synced on its own
 	}{
-		{"one of two parallel calls returned", twoCalls, []string{lines(firstResult)}, true},
-		{"both parallel calls returned together", twoCalls, []string{lines(firstResult, lastResult)}, false},
-		{"both parallel calls returned in separate syncs", twoCalls, []string{lines(firstResult), lines(lastResult)}, false},
-		{"tool call interrupted", oneCall, []string{lines(rejected, interrupt)}, false},
+		{"one of two parallel calls returned", twoCalls, []string{lines(firstResult)}},
+		{"both parallel calls returned together", twoCalls, []string{lines(firstResult, lastResult)}},
+		{"both parallel calls returned in separate syncs", twoCalls, []string{lines(firstResult), lines(lastResult)}},
+		{"tool call interrupted", oneCall, []string{lines(rejected, interrupt)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -60,11 +59,7 @@ func TestIncrementalSync_ClaudePendingToolCalls(t *testing.T) {
 				env.engine.SyncPaths([]string{path})
 			}
 
-			if tc.wantPending {
-				assert.Equal(t, "tool_call_pending", status())
-			} else {
-				assert.NotEqual(t, "tool_call_pending", status())
-			}
+			assert.Empty(t, status())
 		})
 	}
 }
