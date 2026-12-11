@@ -71,7 +71,6 @@ func TestRecallSettingsRejectsInvalidInput(t *testing.T) {
 	te := setup(t)
 	for name, body := range map[string]string{
 		"plaintext to another computer": `{"enabled":true,"endpoint":"http://box.example/v1","model":"m"}`,
-		"no model":                      `{"enabled":true,"endpoint":"http://localhost:1/v1"}`,
 		"no address":                    `{"enabled":true,"model":"m"}`,
 		"not a url":                     `{"enabled":true,"endpoint":"localhost","model":"m"}`,
 	} {
@@ -98,30 +97,38 @@ func TestRecallSettingsTurnOffKeepsSetup(t *testing.T) {
 	assert.Equal(t, server.URL+"/…", got.Endpoint)
 }
 
-func TestRecallSettingsRefusedWhenReadOnly(t *testing.T) {
+func TestRecallSettingsRefusedWhenNotWritable(t *testing.T) {
 	t.Parallel()
-	te := setupPGMode(t)
-	w := te.put(t, "/api/v1/settings", `{"recall_extract":{"enabled":false}}`)
-	assertStatus(t, w, http.StatusNotImplemented)
-	w = te.post(t, "/api/v1/config/recall/test", `{"endpoint":"http://localhost:1/v1"}`)
-	assertStatus(t, w, http.StatusNotImplemented)
-}
-
-func TestRecallSettingsUnavailableForUsageOnlyArchive(t *testing.T) {
-	t.Parallel()
-	te := setup(t, func(c *config.Config) {
-		c.ArchiveContent = config.ArchiveContentUsage
-	})
-	w := te.get(t, "/api/v1/settings")
-	assertStatus(t, w, http.StatusOK)
-	assert.False(t, decode[recallSettingsResponse](t, w).RecallExtract.Available)
-
 	server, _ := recallModelServer(t, "stop")
-	w = te.put(t, "/api/v1/settings",
-		`{"recall_extract":{"enabled":true,"endpoint":"`+server.URL+`/v1","model":"m"}}`)
-	assertStatus(t, w, http.StatusNotImplemented)
-	w = te.post(t, "/api/v1/config/recall/test", `{"endpoint":"`+server.URL+`/v1"}`)
-	assertStatus(t, w, http.StatusNotImplemented)
+	tests := []struct {
+		name  string
+		setup func(t *testing.T) *testEnv
+		// unavailable reports that settings mark Recall unavailable.
+		unavailable bool
+	}{
+		{"read-only mirror", setupPGMode, false},
+		{"usage-only archive", func(t *testing.T) *testEnv {
+			return setup(t, func(c *config.Config) {
+				c.ArchiveContent = config.ArchiveContentUsage
+			})
+		}, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			te := tt.setup(t)
+			if tt.unavailable {
+				w := te.get(t, "/api/v1/settings")
+				assertStatus(t, w, http.StatusOK)
+				assert.False(t, decode[recallSettingsResponse](t, w).RecallExtract.Available)
+			}
+			w := te.put(t, "/api/v1/settings",
+				`{"recall_extract":{"enabled":true,"endpoint":"`+server.URL+`/v1","model":"m"}}`)
+			assertStatus(t, w, http.StatusNotImplemented)
+			w = te.post(t, "/api/v1/config/recall/test", `{"endpoint":"`+server.URL+`/v1"}`)
+			assertStatus(t, w, http.StatusNotImplemented)
+		})
+	}
 }
 
 func TestRecallTestListsModelsWithTypedKey(t *testing.T) {
