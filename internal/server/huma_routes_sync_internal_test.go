@@ -1765,6 +1765,21 @@ func TestHumaSyncSessionLocalNoSyncUsesOnDemandEngine(t *testing.T) {
 	assertFirstMessageContains(t, detail.FirstMessage, "no sync route")
 }
 
+// Sync by an ID the archive hasn't stored leaves a --no-sync archive
+// unchanged and answers 409 with code session_not_found.
+func TestHumaSyncSessionUnindexedID(t *testing.T) {
+	const id = "4d5e6f7a-8b9c-4d0e-8f1a-3b4c5d6e7f80"
+	f := newSyncRouteFixture(t, func(c *syncRouteFixtureConfig) { c.noSync = true })
+	f.writeClaudeSession(t, "proj/"+id+".jsonl", "started minutes ago")
+
+	w := serveJSON(t, f.handler, http.MethodPost, "/api/v1/sessions/sync", service.SyncInput{ID: id})
+	assert.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), `"code":"`+service.SessionNotFoundCode+`"`)
+	stored, err := f.db.GetSession(t.Context(), id)
+	require.NoError(t, err)
+	assert.Nil(t, stored)
+}
+
 func TestHumaSyncSessionRouteIsNotWriteTimeoutWrapped(t *testing.T) {
 	srv := testServer(
 		t, 10*time.Millisecond, //nolint:kennlint // deadlinetest: absence check; the unwrapped sync route must outlive the configured write deadline

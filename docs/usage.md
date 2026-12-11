@@ -80,8 +80,11 @@ or worktrees count once, and each commit counts once across their branches.
 
 To include opened and merged pull request totals:
 
-1. Configure GitHub in **Settings**.
-2. Choose **Include pull requests**.
+- With no GitHub token yet, choose **Add GitHub token** in the **Outcomes**
+  panel and save a token. The panel starts loading pull request totals right
+  away.
+- With a token already added, in the panel or in **Settings**, choose **Include
+  pull requests**.
 
 AgentsView then requests GitHub data for each repository, which can take
 minutes. A **Not counted** list names any repository operations that failed, so

@@ -369,11 +369,13 @@ func compareRawParitySnapshots(
 	ls := normalizeParitySession(legacy.Session)
 	hs := normalizeParitySession(hosted.Session)
 	if scopedMachineDevice {
-		// S3-imported legacy sessions apply "<host>~" to both id and source_session_id;
-		// strip only the matched host prefix from the legacy source_session_id so
-		// equivalent scoped sessions pass while genuine differences still fail.
+		// S3-imported legacy sessions apply "<host>~" to id, source_session_id,
+		// and forked_from_session_id; strip only the matched host prefix from the
+		// legacy values so equivalent scoped sessions pass while genuine
+		// differences still fail.
 		if host, _ := parser.StripHostPrefix(legacy.Session.ID); host != "" {
 			ls.SourceSessionID = strings.TrimPrefix(ls.SourceSessionID, host+"~")
+			ls.ForkedFromSessionID = strings.TrimPrefix(ls.ForkedFromSessionID, host+"~")
 		}
 	}
 	compareStructFields("sessions", ls, hs, rawParityMaskedSessionFields, addDiff)
@@ -912,7 +914,7 @@ func compareParityRelationships(
 	for _, link := range hosted.RawLinks {
 		key := relCoord{kind: link.Kind}
 		switch link.Kind {
-		case "parent", "usage_root":
+		case "parent", "usage_root", "forked_from":
 		case "call":
 			key.ordinal, key.call = link.Ordinal, link.CallIndex
 		case "event":
@@ -989,6 +991,13 @@ func compareParityRelationships(
 	}
 	if legacyUsageRoot != hostedUsageRoot {
 		addDiff("relationships.usage_root")
+	}
+	hostedForked := ""
+	if id := hosted.Session.ForkedFromSessionID; id != "" {
+		hostedForked = singleTarget(resolvedByKey[linkKey{coord: relCoord{kind: "forked_from"}, alias: id}])
+	}
+	if legacyToken(legacy.Session.ForkedFromSessionID) != hostedForked {
+		addDiff("relationships.forked_from")
 	}
 	return nil
 }

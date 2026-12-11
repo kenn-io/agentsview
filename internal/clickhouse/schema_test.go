@@ -75,7 +75,7 @@ func TestSessionFingerprintCoversEveryMirroredColumn(t *testing.T) {
 
 // Labels and PR links live only on the session row, so a change to either
 // alone must change the fingerprint or the push would skip the session.
-func TestSnapshotFingerprintTracksLabelsAndPRLinks(t *testing.T) {
+func TestSnapshotFingerprintTracksOptionalSessionFields(t *testing.T) {
 	s := &Sync{machine: "m"}
 	fingerprint := func(sess db.Session) string {
 		t.Helper()
@@ -91,12 +91,15 @@ func TestSnapshotFingerprintTracksLabelsAndPRLinks(t *testing.T) {
 		URL: "https://github.com/acme/widgets/pull/1", Host: "github.com",
 		Repository: "acme/widgets", Number: 1,
 	}}
+	forked := base
+	forked.ForkedFromSessionID = "original"
 	cleared := base
 	cleared.Labels = []string{}
 
 	baseFP := fingerprint(base)
 	assert.NotEqual(t, baseFP, fingerprint(labeled), "label-only change")
 	assert.NotEqual(t, baseFP, fingerprint(linked), "pr-link-only change")
+	assert.NotEqual(t, baseFP, fingerprint(forked), "fork-source-only change")
 	assert.Equal(t, baseFP, fingerprint(cleared),
 		"no labels and an emptied label set write the same row")
 }
