@@ -1157,7 +1157,7 @@ func (t *toolset) countContentMatches(ctx context.Context, req service.ContentSe
 // It reads the raw argument names because searchContentIn cannot tell an empty
 // value from an omitted one.
 func checkQueryAlias(req *mcp.CallToolRequest, in searchContentIn) error {
-	if req == nil {
+	if req == nil || len(req.Params.Arguments) == 0 {
 		return nil
 	}
 	var sent map[string]jsontext.Value

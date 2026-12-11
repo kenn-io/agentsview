@@ -885,6 +885,39 @@ func TestSearchContent_QueryAliasesPattern(t *testing.T) {
 	}
 }
 
+func TestSearchContent_OmittedArgumentsRequiresPattern(t *testing.T) {
+	ctx := t.Context()
+	serverEnd, clientEnd := mcp.NewInMemoryTransports()
+	st, err := newServer(ServeOptions{
+		Service: &fakeContentSearchService{},
+		Now:     func() time.Time { return fixedNow },
+	}).Connect(ctx, serverEnd, nil)
+	require.NoError(t, err)
+	client := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "v0"}, nil)
+	// CallTool fills in empty arguments, so drop them just before sending.
+	client.AddSendingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			if params, ok := req.GetParams().(*mcp.CallToolParams); ok {
+				params.Arguments = nil
+			}
+			return next(ctx, method, req)
+		}
+	})
+	ct, err := client.Connect(ctx, clientEnd, nil)
+	require.NoError(t, err)
+	defer func() {
+		require.NoError(t, ct.Close())
+		require.NoError(t, st.Wait())
+	}()
+
+	res, err := ct.CallTool(ctx, &mcp.CallToolParams{Name: ToolSearchContent})
+	require.NoError(t, err)
+	require.True(t, res.IsError)
+	text, ok := res.Content[0].(*mcp.TextContent)
+	require.True(t, ok)
+	assert.Contains(t, text.Text, "pattern or concepts required")
+}
+
 func TestSearchContent_ReportsMatchedWords(t *testing.T) {
 	fake := &fakeContentSearchService{result: &service.ContentSearchResult{
 		Matches: []db.ContentMatch{{MatchedWords: 2}},
