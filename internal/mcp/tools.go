@@ -1154,22 +1154,21 @@ func (t *toolset) countContentMatches(ctx context.Context, req service.ContentSe
 }
 
 // checkQueryAlias rejects a call that sends different pattern and query values.
-// It reads the raw arguments because searchContentIn cannot tell an empty value
-// from an omitted one.
-func checkQueryAlias(req *mcp.CallToolRequest) error {
+// It reads the raw argument names because searchContentIn cannot tell an empty
+// value from an omitted one.
+func checkQueryAlias(req *mcp.CallToolRequest, in searchContentIn) error {
 	if req == nil {
 		return nil
 	}
-	var sent struct {
-		Pattern *string `json:"pattern"`
-		Query   *string `json:"query"`
-	}
+	var sent map[string]jsontext.Value
 	if err := json.Unmarshal(req.Params.Arguments, &sent,
 		jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true)); err != nil {
 		return fmt.Errorf("decoding arguments: %w", err)
 	}
-	if sent.Pattern != nil && sent.Query != nil && *sent.Pattern != *sent.Query {
-		return fmt.Errorf("pattern %q and query %q differ: pass only one", *sent.Pattern, *sent.Query)
+	_, hasPattern := sent["pattern"]
+	_, hasQuery := sent["query"]
+	if hasPattern && hasQuery && in.Pattern != in.Query {
+		return fmt.Errorf("pattern %q and query %q differ: pass only one", in.Pattern, in.Query)
 	}
 	return nil
 }
@@ -1180,7 +1179,7 @@ func (t *toolset) searchContent(
 	if in.Cursor < 0 {
 		return nil, searchContentOut{}, errors.New("cursor must not be negative")
 	}
-	if err := checkQueryAlias(call); err != nil {
+	if err := checkQueryAlias(call, in); err != nil {
 		return nil, searchContentOut{}, err
 	}
 	in.Pattern = cmp.Or(in.Pattern, in.Query)

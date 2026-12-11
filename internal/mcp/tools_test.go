@@ -862,6 +862,7 @@ func TestSearchContent_QueryAliasesPattern(t *testing.T) {
 	for _, args := range []string{
 		`{"pattern":"login timeout|\ud800","mode":"regex"}`,
 		`{"pattern":"first","pattern":"login timeout"}`,
+		`{"pattern":5,"pattern":"login timeout"}`,
 	} {
 		res, err := ct.CallTool(t.Context(), &mcp.CallToolParams{Name: ToolSearchContent, Arguments: jsontext.Value(args)})
 		require.NoError(t, err)
