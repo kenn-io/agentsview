@@ -1997,6 +1997,17 @@ func TestSearchContent_RejectedBeforeService(t *testing.T) {
 	}
 }
 
+func TestSearchContent_ConceptsConflictNamesPatternAndQuery(t *testing.T) {
+	for _, in := range []searchContentIn{{Query: "login"}, {Pattern: "login"}} {
+		ts := &toolset{svc: &fakeContentSearchService{}, now: func() time.Time { return fixedNow }}
+		in.Concepts = []string{"a", "b"}
+		_, _, err := ts.searchContent(t.Context(), nil, in)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "pattern")
+		assert.Contains(t, err.Error(), "query")
+	}
+}
+
 func TestSearchContent_BlankQueryWithConceptsSearchesConcepts(t *testing.T) {
 	fake := &fakeContentSearchService{result: &service.ContentSearchResult{}}
 	ts := &toolset{svc: fake, now: func() time.Time { return fixedNow }}
