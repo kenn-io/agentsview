@@ -96,7 +96,7 @@ func (s *Server) registerImportRoutes() {
 type chromeStatusOutput struct {
 	Body struct {
 		Connected              bool `json:"connected"`
-		LauncherProgramMissing bool `json:"launcher_program_missing,omitempty,omitzero"`
+		LauncherProgramMissing bool `json:"launcher_program_missing,omitzero"`
 	}
 }
 

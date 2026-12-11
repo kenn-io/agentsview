@@ -2808,7 +2808,7 @@
   "import_sync_copy_folder": "Copiar carpeta de la extensión",
   "import_sync_setup_load": "Abre {url}, activa el Modo de desarrollador, elige Cargar descomprimida y selecciona esta carpeta.",
   "import_sync_setup_reload": "Abre {url}, haz clic en Volver a cargar en la extensión de AgentsView y luego en Sincronizar.",
-  "import_sync_launcher_missing": "Chrome Sync apunta a un programa de AgentsView que ya no está en esa ubicación, como una AppImage que se ha movido. Reinicia el ordenador, abre AgentsView desde su ubicación actual, elige ChatGPT en Importar conversaciones y pulsa Configurar Chrome.",
+  "import_sync_launcher_missing": "Chrome Sync apunta a un programa de AgentsView que ya no está en esa ubicación, como una AppImage que se ha movido. Reinicia el ordenador, abre AgentsView desde su ubicación actual, pulsa Configurar Chrome.",
   "import_sync_open_chrome": "Abre Chrome con la extensión de AgentsView activada.",
   "import_sync_tab_note": "La sincronización abre una pestaña de {site} en segundo plano si no hay ninguna abierta. La pestaña permanece abierta después de la sincronización.",
   "import_sync_signed_out": "Inicia sesión en {site} en el perfil de Chrome con la extensión AgentsView. Activa la extensión en un solo perfil de Chrome. La sincronización usa el primer perfil que se conecta.",

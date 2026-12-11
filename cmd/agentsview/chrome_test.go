@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -114,6 +115,7 @@ func TestChromeSetupAppImage(t *testing.T) {
 		require.NoError(t, os.Symlink(appdir, link))
 		executable := filepath.Join(appdir, "usr", "bin", "agentsview")
 		appimage := filepath.Join(root, "agentsview.AppImage")
+		require.NoError(t, os.WriteFile(appimage, nil, 0o700))
 		t.Setenv("APPIMAGE", appimage)
 		t.Setenv("APPDIR", link)
 		dir := t.TempDir()
@@ -129,6 +131,8 @@ func TestChromeSetupAppImage(t *testing.T) {
 		appdir := filepath.Join(root, "app")
 		require.NoError(t, os.Mkdir(appdir, 0o700))
 		executable := filepath.Join(root, "app-other", "agentsview")
+		require.NoError(t, os.MkdirAll(filepath.Dir(executable), 0o700))
+		require.NoError(t, os.WriteFile(executable, nil, 0o700))
 		t.Setenv("APPIMAGE", filepath.Join(t.TempDir(), "agentsview.AppImage"))
 		t.Setenv("APPDIR", appdir)
 		dir := t.TempDir()
@@ -138,6 +142,32 @@ func TestChromeSetupAppImage(t *testing.T) {
 		require.NoError(t, err)
 		assert.Contains(t, string(content), executable)
 	})
+	t.Run("rejects missing AppImage before writing", func(t *testing.T) {
+		appdir := t.TempDir()
+		t.Setenv("APPIMAGE", filepath.Join(t.TempDir(), "missing.AppImage"))
+		t.Setenv("APPDIR", appdir)
+		dir := t.TempDir()
+		_, err := setupChrome(dir, t.TempDir(), filepath.Join(appdir, "agentsview"), assets, func(string) error { t.Fatal("unexpected registration"); return nil })
+		require.ErrorContains(t, err, "AgentsView is running from a program that no longer exists")
+		_, err = os.Stat(filepath.Join(dir, "chrome"))
+		assert.ErrorIs(t, err, os.ErrNotExist)
+	})
+}
+
+func TestWarnStaleChromeLauncherMissingProgram(t *testing.T) {
+	dir := t.TempDir()
+	path := chromehost.LauncherPath(dir)
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+	program := filepath.Join(dir, "missing")
+	require.NoError(t, os.WriteFile(path, []byte(chromehost.BuildLauncher(program, "socket", runtime.GOOS)), 0o600))
+	var output bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&output)
+	t.Cleanup(func() { log.SetOutput(previous) })
+	warnStaleChromeLauncher(dir, "socket")
+	assert.Contains(t, output.String(), program+" is unavailable")
+	assert.Contains(t, output.String(), "agentsview source chrome setup")
+	assert.NotContains(t, output.String(), "different socket")
 }
 
 func TestChromeHostRelay(t *testing.T) {

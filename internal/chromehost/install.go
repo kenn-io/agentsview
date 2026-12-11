@@ -35,13 +35,18 @@ func MissingProgram(dataDir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	program := launcherProgram(string(launcher), runtime.GOOS)
+	return MissingLauncherProgram(string(launcher)), nil
+}
+
+// MissingLauncherProgram reports an unstatable program in a generated launcher.
+func MissingLauncherProgram(launcher string) string {
+	program := launcherProgram(launcher, runtime.GOOS)
 	if program != "" {
-		if _, err := os.Stat(program); errors.Is(err, fs.ErrNotExist) {
-			return program, nil
+		if _, err := os.Stat(program); err != nil {
+			return program
 		}
 	}
-	return "", nil
+	return ""
 }
 
 func launcherProgram(launcher, platform string) string {

@@ -2790,7 +2790,7 @@
   "import_sync_copy_folder": "Copy extension folder",
   "import_sync_setup_load": "Open {url}, turn on Developer mode, choose Load unpacked, and select this folder.",
   "import_sync_setup_reload": "Open {url}, click Reload on the AgentsView extension, then Sync.",
-  "import_sync_launcher_missing": "Chrome Sync is set up for an AgentsView program that's no longer there, such as an AppImage that moved. Restart your computer, open AgentsView from where it is now, choose ChatGPT in Import conversations, then click Set up Chrome.",
+  "import_sync_launcher_missing": "Chrome Sync is set up for an AgentsView program that's no longer there, such as an AppImage that moved. Restart your computer, open AgentsView from where it is now, then click Set up Chrome.",
   "import_sync_open_chrome": "Open Chrome with the AgentsView extension enabled.",
   "import_sync_tab_note": "Sync opens a background {site} tab if none is open. The tab stays open after Sync.",
   "import_sync_signed_out": "Sign in to {site} in the Chrome profile with the AgentsView extension. Enable the extension in only one Chrome profile. Sync uses the first profile that connects.",

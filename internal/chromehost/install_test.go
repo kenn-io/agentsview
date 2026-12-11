@@ -36,7 +36,7 @@ func TestMissingProgram(t *testing.T) {
 		write(BuildLauncher(filepath.Join(program, "child"), "socket", runtime.GOOS))
 		got, err = MissingProgram(dir)
 		require.NoError(t, err)
-		assert.Empty(t, got) // ENOTDIR is not proof that the program is absent.
+		assert.Equal(t, filepath.Join(program, "child"), got)
 	}
 }
 
