@@ -988,7 +988,7 @@ func (t *toolset) getMessageBodyContinuation(
 // --- search_content ---
 
 type searchContentIn struct {
-	Pattern          string   `json:"pattern,omitempty" jsonschema:"Semantic/hybrid query, whitespace-separated literals for terms, substring, or regex over messages, thinking, and tools. Required unless concepts or session_id is set. Fully quoted substring matches exact text. Mutually exclusive with concepts."`
+	Pattern          string   `json:"pattern,omitempty" jsonschema:"Semantic/hybrid query, whitespace-separated literals for terms, substring, or regex over messages, thinking, and tools. Required without query/concepts/session_id. Fully quoted substring matches exact text. Mutually exclusive with concepts."`
 	Query            string   `json:"query,omitempty" jsonschema:"Same as pattern."`
 	Concepts         []string `json:"concepts,omitempty" jsonschema:"Two to five concepts with evidence in the same session, possibly across messages. Always uses semantic mode, does not page, and is mutually exclusive with pattern."`
 	Mode             string   `json:"mode,omitempty" jsonschema:"substring (default), regex, terms, semantic, or hybrid. Prefer hybrid for contextual questions. Hybrid returns keyword matches with a note when search by meaning is unavailable; semantic requires a ready index."`
@@ -1152,14 +1152,37 @@ func (t *toolset) countContentMatches(ctx context.Context, req service.ContentSe
 	}
 }
 
+// checkQueryAlias rejects a call that sends different pattern and query values.
+// It reads the raw arguments because searchContentIn cannot tell an empty value
+// from an omitted one.
+func checkQueryAlias(req *mcp.CallToolRequest) error {
+	if req == nil {
+		return nil
+	}
+	var sent struct {
+		Pattern *string `json:"pattern"`
+		Query   *string `json:"query"`
+	}
+	if err := json.Unmarshal(req.Params.Arguments, &sent); err != nil {
+		return fmt.Errorf("decoding arguments: %w", err)
+	}
+	if sent.Pattern != nil && sent.Query != nil && *sent.Pattern != *sent.Query {
+		return fmt.Errorf("pattern %q and query %q differ: pass only one", *sent.Pattern, *sent.Query)
+	}
+	return nil
+}
+
 func (t *toolset) searchContent(
-	ctx context.Context, _ *mcp.CallToolRequest, in searchContentIn,
+	ctx context.Context, call *mcp.CallToolRequest, in searchContentIn,
 ) (*mcp.CallToolResult, searchContentOut, error) {
 	if in.Cursor < 0 {
 		return nil, searchContentOut{}, errors.New("cursor must not be negative")
 	}
-	if in.Pattern != "" && in.Query != "" && in.Pattern != in.Query {
-		return nil, searchContentOut{}, fmt.Errorf("pattern %q and query %q differ: pass only one", in.Pattern, in.Query)
+	if err := checkQueryAlias(call); err != nil {
+		return nil, searchContentOut{}, err
+	}
+	if in.Pattern == "" && in.Query != "" && len(in.Concepts) > 0 {
+		return nil, searchContentOut{}, errors.New("query and concepts are mutually exclusive")
 	}
 	in.Pattern = cmp.Or(in.Pattern, in.Query)
 	listing := strings.TrimSpace(in.Pattern) == "" && len(in.Concepts) == 0 && in.SessionID != ""

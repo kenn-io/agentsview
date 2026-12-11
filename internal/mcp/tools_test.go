@@ -849,18 +849,27 @@ func TestSearchContent_QueryAliasesPattern(t *testing.T) {
 	search := func(args map[string]any) []contentMatch {
 		res, err := ct.CallTool(t.Context(), callParams(ToolSearchContent, args))
 		require.NoError(t, err)
-		require.False(t, res.IsError, "%v", res.Content)
-		raw, err := json.Marshal(res.StructuredContent)
-		require.NoError(t, err)
-		var out searchContentOut
-		require.NoError(t, json.Unmarshal(raw, &out))
-		return out.Matches
+		return decodeStructured[searchContentOut](t, res).Matches
 	}
 
 	want := search(map[string]any{"pattern": "login timeout"})
 	require.Len(t, want, 1)
 	assert.Equal(t, want, search(map[string]any{"query": "login timeout"}))
 	assert.Equal(t, want, search(map[string]any{"pattern": "login timeout", "query": "login timeout"}))
+
+	for _, tc := range []struct{ pattern, query string }{
+		{"login", "timeout"},
+		{"", "login timeout"},
+		{"login timeout", ""},
+	} {
+		res, err := ct.CallTool(t.Context(), callParams(ToolSearchContent,
+			map[string]any{"pattern": tc.pattern, "query": tc.query}))
+		require.NoError(t, err)
+		require.True(t, res.IsError, "pattern %q, query %q", tc.pattern, tc.query)
+		text, ok := res.Content[0].(*mcp.TextContent)
+		require.True(t, ok)
+		assert.Contains(t, text.Text, "differ: pass only one")
+	}
 }
 
 func TestSearchContent_ReportsMatchedWords(t *testing.T) {
@@ -1925,8 +1934,7 @@ func TestSearchContent_RejectedBeforeService(t *testing.T) {
 	}{
 		{"neither", searchContentIn{}, "pattern or concepts required"},
 		{"both", searchContentIn{Pattern: "x", Concepts: []string{"a", "b"}}, "mutually exclusive"},
-		{"pattern and query differ", searchContentIn{Pattern: "x", Query: "y"}, `pattern "x" and query "y" differ`},
-		{"query and concepts", searchContentIn{Query: "x", Concepts: []string{"a", "b"}}, "mutually exclusive"},
+		{"query and concepts", searchContentIn{Query: "x", Concepts: []string{"a", "b"}}, "query and concepts are mutually exclusive"},
 		{"cursor", searchContentIn{Concepts: []string{"a", "b"}, Cursor: 10}, "cursor is not supported"},
 		{"negative cursor", searchContentIn{Pattern: "x", Cursor: -1}, "cursor must not be negative"},
 	} {
