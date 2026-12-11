@@ -354,5 +354,4 @@ func TestScanOneSessionKeepsUnknownNewerVersion(t *testing.T) {
 		assert.Equal(t, "newer-rules", got.SecretsRulesVersion, "withFinding=%v", withFinding)
 		assert.Equal(t, len(findings), got.SecretLeakCount, "withFinding=%v", withFinding)
 	}
-
 }
