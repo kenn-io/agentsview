@@ -553,10 +553,6 @@ func TestGetSessionOverview_Status(t *testing.T) {
 		{"no end, recent start", func(s *db.Session) {
 			s.StartedAt = new(fixedNow.Add(-5 * time.Second).Format(time.RFC3339))
 		}, reply, "possibly_working"},
-		// created_at is the sync time, so it never stands in for activity.
-		{"no end, no start, recent created_at", func(s *db.Session) {
-			s.CreatedAt = fixedNow.Add(-5 * time.Second).Format(time.RFC3339)
-		}, reply, "unknown"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

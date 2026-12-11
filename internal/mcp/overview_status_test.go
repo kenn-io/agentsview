@@ -2,9 +2,7 @@ package mcp
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -15,6 +13,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
 // Parser-driven overview status tests: transcripts go through a real sync,
@@ -24,12 +23,6 @@ const overviewClaudeID = "11111111-1111-4111-8111-111111111111"
 
 func ago(d time.Duration) string { return fixedNow.Add(-d).Format(time.RFC3339) }
 
-func writeTranscript(t *testing.T, path string, lines ...string) {
-	t.Helper()
-	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
-	require.NoError(t, os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o644))
-}
-
 func claudeUserLine(entry, ts, uuid, parent, content string) string {
 	return fmt.Sprintf(`{"type":"user","timestamp":%q,"uuid":%q,"parentUuid":%s,"sessionId":%q,"cwd":"/tmp/proj","entrypoint":%q,"message":{"role":"user","content":%s}}`,
 		ts, uuid, parent, overviewClaudeID, entry, content)
@@ -38,10 +31,6 @@ func claudeUserLine(entry, ts, uuid, parent, content string) string {
 func claudeAsstLine(entry, ts, uuid, parent, stop, content string) string {
 	return fmt.Sprintf(`{"type":"assistant","timestamp":%q,"uuid":%q,"parentUuid":%q,"sessionId":%q,"cwd":"/tmp/proj","entrypoint":%q,"message":{"id":"msg_%s","role":"assistant","model":"claude-x","stop_reason":%q,"content":%s}}`,
 		ts, uuid, parent, overviewClaudeID, entry, uuid, stop, content)
-}
-
-func claudeTranscript(root string) string {
-	return filepath.Join(root, "-tmp-proj", overviewClaudeID+".jsonl")
 }
 
 // Each transcript goes through a full sync before the overview reads it.
@@ -67,7 +56,8 @@ func TestOverviewStatus_ClaudeTranscripts(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
-			writeTranscript(t, claudeTranscript(root), tc.lines...)
+			dbtest.WriteTestFile(t, filepath.Join(root, "-tmp-proj", overviewClaudeID+".jsonl"),
+				[]byte(testjsonl.JoinJSONL(tc.lines...)))
 			d := dbtest.OpenTestDB(t)
 			e := sync.NewEngine(t.Context(), d, sync.EngineConfig{
 				AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}},
