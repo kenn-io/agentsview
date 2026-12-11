@@ -408,16 +408,6 @@ func firstUserMessage(msgs []Message) (Message, bool) {
 	return Message{}, false
 }
 
-func isAutomatedFromTextCandidates(
-	userMessageCount int,
-	firstUserMessage, firstMessage sql.NullString,
-	acceptedPlan bool,
-) bool {
-	return IsAutomatedFromTextCandidates(
-		userMessageCount, firstUserMessage, firstMessage, acceptedPlan,
-	)
-}
-
 // IsAutomatedFromTextCandidates applies the authoritative transcript fallback
 // order to storage values shared by the SQLite and PostgreSQL audits.
 // acceptedPlan skips every built-in pattern, for a session whose

@@ -137,7 +137,6 @@ func ProjectSessionForStoragePolicy(
 	case config.ArchiveContentUsage:
 		// Some importers do not precompute IsAutomated. Classify from the raw
 		// messages before the storage projection drops user text.
-		session.SetAcceptedPlanPrompt(IsAcceptedPlanSession(messages))
 		session.IsAutomated = sessionIsAutomated(session) ||
 			IsAutomatedTranscript(
 				session.UserMessageCount, messages, session.FirstMessage,

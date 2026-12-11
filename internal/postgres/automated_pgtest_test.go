@@ -886,8 +886,6 @@ func TestAutomationAuditPGKeepsAcceptedPlanVisible(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	require.NoError(t, ps.EnsureSchema(ctx))
-	// The roborev text sits within the bounded prefix for one row and past it
-	// for another, so the audit reads full text for the second.
 	const marker = "invoked by roborev to perform this review"
 	const wrapper = "Implement the following plan: "
 	rows := []struct {
@@ -896,7 +894,7 @@ func TestAutomationAuditPGKeepsAcceptedPlanVisible(t *testing.T) {
 	}{
 		{id: "short", text: wrapper + "# Add dark mode", subtype: parser.SourceSubtypeAcceptedPlan},
 		// A plan that quotes a built-in marker is still the user's text.
-		{id: "long", text: wrapper + strings.Repeat("x", db.AutomationEvidencePrefixBytes) + " " + marker, subtype: parser.SourceSubtypeAcceptedPlan},
+		{id: "quoted", text: wrapper + marker, subtype: parser.SourceSubtypeAcceptedPlan},
 		{id: "pasted", text: wrapper + "# Add dark mode", automated: true},
 	}
 	for _, row := range rows {

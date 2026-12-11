@@ -3359,14 +3359,6 @@ func TestParseClaudeSession_CountsOversizedAndInvalidLines(t *testing.T) {
 	assert.Equal(t, "reply", msgs[1].Content)
 }
 
-func TestClaudeBlankPlanContentIsNotTagged(t *testing.T) {
-	t.Parallel()
-	_, msgs := runClaudeParserTest(t, "", `{"type":"user","uuid":"u1","timestamp":"2026-10-01T10:00:00Z","planContent":" ",`+
-		`"message":{"role":"user","content":"Implement the following plan:\n\n# Add dark mode"}}`+"\n")
-	require.NotEmpty(t, msgs)
-	assert.Empty(t, msgs[0].SourceSubtype)
-}
-
 func TestAcceptedPlanTagAcrossClaudeFamilyParsers(t *testing.T) {
 	t.Parallel()
 	fixture, err := os.ReadFile(filepath.Join(

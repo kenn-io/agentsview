@@ -2881,7 +2881,7 @@ func sessionAutomationStateTx(
 	}
 
 	want = IsAutomatedSessionMetadata(sessionKind, entrypoint) ||
-		isAutomatedFromTextCandidates(
+		IsAutomatedFromTextCandidates(
 			userMsgCount, firstUserMessage, firstMessage,
 			firstUserSubtype.String == parser.SourceSubtypeAcceptedPlan,
 		)

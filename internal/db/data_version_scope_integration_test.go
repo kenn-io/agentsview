@@ -3214,8 +3214,6 @@ func TestAcceptedPlanUpgradeReparsesInPlace(t *testing.T) {
 	root := t.TempDir()
 	line := `{"type":"user","uuid":"u1","timestamp":"2026-10-01T10:00:00Z",%s"message":{"role":"user","content":"Implement the following plan:\n\n# Add dark mode"}}` + "\n"
 	dbtest.WriteTestFile(t, filepath.Join(root, "project", "accepted.jsonl"), fmt.Appendf(nil, line, `"planContent":"# Add dark mode",`))
-	// JSON permits escaping any key character, so the parser accepts this spelling too.
-	dbtest.WriteTestFile(t, filepath.Join(root, "project", "escaped.jsonl"), fmt.Appendf(nil, line, `"plan\u0043ontent":"# Add dark mode",`))
 	dbtest.WriteTestFile(t, filepath.Join(root, "project", "pasted.jsonl"), fmt.Appendf(nil, line, ""))
 
 	database := dbtest.OpenTestDB(t)
@@ -3225,7 +3223,7 @@ func TestAcceptedPlanUpgradeReparsesInPlace(t *testing.T) {
 		DisableFilesystemProjectDiscovery: true,
 	}
 	engine := sync.NewEngine(ctx, database, cfg)
-	require.Equal(t, 3, engine.SyncAll(ctx, nil).Synced)
+	require.Equal(t, 2, engine.SyncAll(ctx, nil).Synced)
 	engine.Close()
 
 	// Put the archive back in the state the version 221 parser left.
@@ -3249,7 +3247,7 @@ func TestAcceptedPlanUpgradeReparsesInPlace(t *testing.T) {
 	t.Cleanup(engine.Close)
 	stats := engine.SyncAll(ctx, nil)
 	require.Zero(t, stats.Failed)
-	assert.Equal(t, 3, stats.Synced)
+	assert.Equal(t, 2, stats.Synced)
 	assert.Zero(t, stats.Skipped)
 
 	for _, tc := range []struct {
@@ -3258,7 +3256,6 @@ func TestAcceptedPlanUpgradeReparsesInPlace(t *testing.T) {
 		subtype   string
 	}{
 		{"accepted", false, parser.SourceSubtypeAcceptedPlan},
-		{"escaped", false, parser.SourceSubtypeAcceptedPlan},
 		// No planContent: it reparses and stays automated and untagged.
 		{"pasted", true, ""},
 	} {

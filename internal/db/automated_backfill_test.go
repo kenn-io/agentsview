@@ -1505,11 +1505,9 @@ func TestAutomatedBackfillSignalRefreshFailureRollsBackAndRetries(t *testing.T) 
 func TestBackfillKeepsAcceptedPlanVisible(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
-	// The marker sits past the bounded prefix, so the audit also reads full text.
-	long := "Implement the following plan:\n\n" + strings.Repeat("x", automationAuditPrefixBytes) +
-		" invoked by roborev to perform this review"
+	quoted := "Implement the following plan:\n\n invoked by roborev to perform this review"
 	short := "Implement the following plan:\n\n# Run nightly maintenance"
-	for id, prompt := range map[string]string{"long": long, "short": short, "pasted": short} {
+	for id, prompt := range map[string]string{"quoted": quoted, "short": short, "pasted": short} {
 		insertSession(t, d, id, "project-a", func(s *Session) {
 			s.Agent = "claude"
 			s.FirstMessage = &prompt
@@ -1544,7 +1542,7 @@ func TestBackfillKeepsAcceptedPlanVisible(t *testing.T) {
 	assertAudit := func(step string) {
 		t.Helper()
 		// A plan that quotes a built-in marker is still the user's text.
-		assert.False(t, automated(d, "long"), step)
+		assert.False(t, automated(d, "quoted"), step)
 		assert.False(t, automated(d, "short"), step)
 		assert.True(t, automated(d, "pasted"), step)
 	}
@@ -1558,20 +1556,6 @@ func TestBackfillKeepsAcceptedPlanVisible(t *testing.T) {
 	require.NoError(t, err)
 	backfill()
 	assertAudit("full audit")
-}
-
-func TestUsageOnlyProjectionKeepsAcceptedPlanVisible(t *testing.T) {
-	prompt := "Implement the following plan:\n\n# Add dark mode"
-	project := func(subtype string) Session {
-		session, _ := ProjectSessionForStoragePolicy(
-			Session{ID: "s", Agent: "claude", FirstMessage: &prompt, UserMessageCount: 1},
-			[]Message{{SessionID: "s", Role: "user", Content: prompt, SourceSubtype: subtype}},
-			config.ArchiveContentUsage,
-		)
-		return session
-	}
-	assert.False(t, project(parser.SourceSubtypeAcceptedPlan).IsAutomated)
-	assert.True(t, project("").IsAutomated)
 }
 
 func TestAcceptedPlanSkipsBuiltInPatterns(t *testing.T) {

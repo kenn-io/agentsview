@@ -1431,7 +1431,7 @@ func claudeAcceptedPlanSubtype(e dagEntry) string {
 		return ""
 	}
 	plan := gjson.Get(e.line, "planContent")
-	if plan.Type != gjson.String || strings.TrimSpace(plan.Str) == "" {
+	if plan.Type != gjson.String || plan.Str == "" {
 		return ""
 	}
 	return SourceSubtypeAcceptedPlan
