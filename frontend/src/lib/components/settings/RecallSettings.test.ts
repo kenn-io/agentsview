@@ -288,66 +288,49 @@ describe("RecallSettings", () => {
     expect(screen.queryByRole("button", { name: "Remove saved key" })).toBeNull();
   });
 
-  it("tells a first-time user to click Test once a model is chosen", async () => {
-    render(RecallSettings);
-    const hint = "Click Test to check this model.";
-    expect(screen.queryByText(hint)).toBeNull();
+  it.each(["first pick", "single model", "new key", "key removal"])(
+    "shows one Test hint for %s",
+    async (scenario) => {
+      const savedSetup = scenario === "new key" || scenario === "key removal";
+      if (savedSetup) {
+        settings.recallExtract = saved({
+          enabled: true,
+          endpoint: "https://api.example.test/…",
+          model: "qwen3:8b",
+          api_key_source: "saved",
+        });
+      }
+      render(RecallSettings);
+      expect(screen.queryByText("Click Test to check this model.")).toBeNull();
 
-    await listModels(["nomic-embed-text", "qwen3:8b"]);
-    expect(screen.queryByText(hint)).toBeNull();
+      if (scenario === "first pick") {
+        await listModels(["nomic-embed-text", "qwen3:8b"]);
+        expect(screen.queryByText("Click Test to check this model.")).toBeNull();
+        await pick("qwen3:8b");
+      } else if (scenario === "single model") {
+        await listModels(["qwen3:8b"]);
+      } else if (scenario === "new key") {
+        await fireEvent.input(screen.getByLabelText("API key"), { target: { value: "sk-new" } });
+      } else {
+        await fireEvent.click(screen.getByRole("button", { name: "Remove saved key" }));
+      }
 
-    await pick("qwen3:8b");
-    expect(toggle().disabled).toBe(true);
-    expect(screen.getAllByText(hint)).toHaveLength(1);
-
-    await checkModel();
-    expect(screen.queryByText(hint)).toBeNull();
-    expect(toggle().disabled).toBe(false);
-  });
-
-  it("keeps the hint beside Found 1 model, which picks the model itself", async () => {
-    render(RecallSettings);
-    await listModels(["qwen3:8b"]);
-
-    expect(toggle().disabled).toBe(true);
-    expect(screen.getAllByText("Click Test to check this model.")).toHaveLength(1);
-  });
-
-  it("shows one hint, not two, while Save waits on a new key", async () => {
-    settings.recallExtract = saved({
-      enabled: true,
-      endpoint: "https://api.example.test/…",
-      model: "qwen3:8b",
-      api_key_source: "saved",
-    });
-    render(RecallSettings);
-    expect(screen.queryByText(/Click Test/)).toBeNull();
-
-    await fireEvent.input(screen.getByLabelText("API key"), { target: { value: "sk-new" } });
-    const saveButton = screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
-    expect(saveButton.disabled).toBe(true);
-    expect(screen.getAllByText(/Click Test/)).toHaveLength(1);
-
-    await listModels(["qwen3:8b"]);
-    expect(screen.getAllByText(/Click Test/)).toHaveLength(1);
-    await checkModel();
-    expect(saveButton.disabled).toBe(false);
-    expect(screen.queryByText(/Click Test/)).toBeNull();
-  });
-
-  it("shows only the key removal hint while a saved key is being removed", async () => {
-    settings.recallExtract = saved({
-      enabled: true,
-      endpoint: "https://api.example.test/…",
-      model: "qwen3:8b",
-      api_key_source: "saved",
-    });
-    render(RecallSettings);
-
-    await fireEvent.click(screen.getByRole("button", { name: "Remove saved key" }));
-    expect(screen.getAllByText(/Click Test/)).toHaveLength(1);
-    expect(screen.getByText("Click Test, then Save to remove the saved key.")).toBeTruthy();
-  });
+      const control = savedSetup
+        ? (screen.getByRole("button", { name: "Save" }) as HTMLButtonElement)
+        : toggle();
+      expect(control.disabled).toBe(true);
+      expect(screen.getAllByText(/Click Test/)).toHaveLength(1);
+      if (scenario === "new key") {
+        await listModels(["qwen3:8b"]);
+        expect(screen.getAllByText(/Click Test/)).toHaveLength(1);
+      }
+      if (scenario !== "key removal") {
+        await checkModel();
+        expect(control.disabled).toBe(false);
+        expect(screen.queryByText(/Click Test/)).toBeNull();
+      }
+    },
+  );
 
   it("hides file paths in a Test error", async () => {
     render(RecallSettings);

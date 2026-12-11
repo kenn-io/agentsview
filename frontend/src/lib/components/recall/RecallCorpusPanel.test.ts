@@ -676,6 +676,7 @@ describe("RecallCorpusPanel", () => {
   it("keeps progress pages the user loaded when the status poll returns the same generation", async () => {
     const defaultFetch = fetchMock as unknown as (input: RequestInfo | URL) => Promise<Response>;
     const progressUrls: string[] = [];
+    let statusRequests = 0;
     const row = (id: string, title: string) => ({
       session_id: id,
       generation_fingerprint: "generation-active",
@@ -689,6 +690,7 @@ describe("RecallCorpusPanel", () => {
     });
     fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = requestUrl(input);
+      if (url.includes("/recall/extraction/status")) statusRequests++;
       if (url.includes("/recall/extraction/progress")) {
         progressUrls.push(url);
         const second = url.includes("cursor=page-2");
@@ -720,10 +722,12 @@ describe("RecallCorpusPanel", () => {
         expect(document.body.textContent).toContain("Second page session");
       });
       const requestsBefore = progressUrls.length;
+      const statusBefore = statusRequests;
 
       await vi.advanceTimersByTimeAsync(15_000);
       await tick();
 
+      expect(statusRequests).toBe(statusBefore + 1);
       expect(progressUrls).toHaveLength(requestsBefore);
       expect(document.body.textContent).toContain("Second page session");
     } finally {
