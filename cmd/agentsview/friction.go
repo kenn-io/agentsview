@@ -251,8 +251,7 @@ func printFrictionOn(cmd *cobra.Command) {
 	fmt.Fprintln(cmd.OutOrStdout(), "Friction Log is on. Reviewing existing sessions...")
 }
 
-var frictionRestartPoll = 250 * time.Millisecond
-var frictionRestartWaitTimeout = backgroundAutoStartReadyTimeout
+const frictionRestartPoll = 250 * time.Millisecond
 
 // offerFrictionOnDaemon does what the Friction Log page's Turn on button does:
 // save the setting, restart the daemon, and wait for its replacement. It does
@@ -312,28 +311,30 @@ func offerFrictionOnDaemon(cmd *cobra.Command, baseURL, token, runDate string) e
 		return frictionNotRestarted(daemonErrorMessage(restarted.StatusCode, restarted.Body))
 	}
 	printFrictionOn(cmd)
-	waitCtx, cancel := context.WithTimeout(ctx, frictionRestartWaitTimeout)
+	progressTicker := time.NewTicker(5 * time.Second)
+	defer progressTicker.Stop()
+	return waitForFrictionRestart(ctx, api, before.JSON200.InstanceID.String(), backgroundAutoStartReadyTimeout, progressTicker.C, cmd.ErrOrStderr())
+}
+
+func waitForFrictionRestart(ctx context.Context, api *apiclient.Client, beforeID string, timeout time.Duration, progressCh <-chan time.Time, out io.Writer) error {
+	waitCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	ticker := time.NewTicker(frictionRestartPoll)
 	defer ticker.Stop()
-	var n int
 	for {
 		select {
 		case <-waitCtx.Done():
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			return frictionNotRestarted(fmt.Sprintf(
-				"no new server answered within %s", frictionRestartWaitTimeout))
+			return frictionNotRestarted(fmt.Sprintf("no new server answered within %s", timeout))
+		case <-progressCh:
+			fmt.Fprintln(out, "still waiting for AgentsView to restart…")
 		case <-ticker.C:
-			n++
-			if n%20 == 0 {
-				fmt.Fprintln(cmd.ErrOrStderr(), "still waiting for AgentsView to restart…")
-			}
 		}
 		// Pings fail while the old server hands over to its replacement.
 		now, err := api.GetAPIPingWithResponse(waitCtx)
-		if err == nil && now.JSON200 != nil && now.JSON200.InstanceID != before.JSON200.InstanceID {
+		if err == nil && now.JSON200 != nil && now.JSON200.InstanceID.String() != beforeID {
 			return nil
 		}
 	}

@@ -22,6 +22,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -401,36 +402,24 @@ func TestFrictionRunPrintsBuiltDaysBeforeServerConflict(t *testing.T) {
 }
 
 func TestFrictionRunPrintsProgressDuringSlowRestart(t *testing.T) {
-	atFrictionTerminal(t)
-	origPoll, origTimeout := frictionRestartPoll, frictionRestartWaitTimeout
-	frictionRestartPoll = time.Millisecond
-	frictionRestartWaitTimeout = 50 * time.Millisecond
-	t.Cleanup(func() {
-		frictionRestartPoll = origPoll
-		frictionRestartWaitTimeout = origTimeout
-	})
-
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		switch r.URL.Path {
-		case "/api/v1/version":
-			_, _ = w.Write([]byte(`{"api_version":60,"friction_can_enable":true}`))
-		case "/api/v1/ping":
-			_, _ = w.Write([]byte(`{"instance_id":"00000000-0000-0000-0000-000000000001"}`))
-		default:
-			w.WriteHeader(http.StatusOK)
-		}
+		_, _ = w.Write([]byte(`{"instance_id":"00000000-0000-0000-0000-000000000001"}`))
 	}))
 	t.Cleanup(ts.Close)
 
-	var stderr bytes.Buffer
-	root := newRootCommand()
-	root.SetIn(strings.NewReader("y\n"))
-	root.SetOut(&bytes.Buffer{})
-	root.SetErr(&stderr)
-	root.SetArgs([]string{"friction", "run", "--server", ts.URL})
-	_, err := root.ExecuteC()
+	api, err := apiclient.NewHTTPClient(ts.URL, "", &http.Client{})
+	require.NoError(t, err)
 
-	require.ErrorContains(t, err, "no new server answered")
-	assert.Contains(t, stderr.String(), "still waiting")
+	progressCh := make(chan time.Time, 1)
+	progressCh <- time.Now()
+
+	var buf bytes.Buffer
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+
+	err = waitForFrictionRestart(ctx, api, "00000000-0000-0000-0000-000000000001", 20*time.Millisecond, progressCh, &buf)
+
+	require.ErrorContains(t, err, "no new server answered within 20ms")
+	assert.Contains(t, buf.String(), "still waiting for AgentsView to restart")
 }
