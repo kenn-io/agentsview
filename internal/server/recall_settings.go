@@ -63,7 +63,7 @@ func cloneRecallExtract(c config.RecallExtractConfig) config.RecallExtractConfig
 }
 
 func (s *Server) recallWritable() bool {
-	return !s.db.ReadOnly() && !s.cfg.HostedRawMode()
+	return !s.db.ReadOnly() && !s.cfg.HostedRawMode() && !s.cfg.ArchiveContent.UsageOnly()
 }
 
 // recallExtractSettings reads the saved setup. Callers hold s.mu.
