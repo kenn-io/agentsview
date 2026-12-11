@@ -12,8 +12,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/recall/extract"
+	"go.kenn.io/agentsview/internal/secrets"
 	"go.kenn.io/agentsview/internal/server"
+	agentsync "go.kenn.io/agentsview/internal/sync"
 )
 
 // fakePassManager records every TryPass call and returns scripted
@@ -489,4 +494,85 @@ func TestExtractSchedulerBatteryShortBackstopReleasesStartupLease(t *testing.T) 
 			assert.Fail(t, "battery reconciliation kept the startup lease")
 		}
 	})
+}
+
+func TestExtractSchedulerPreparesOnlyModelPasses(t *testing.T) {
+	mgr, reconciler := &fakePassManager{}, &fakePassManager{}
+	s := newExtractScheduler(mgr, time.Hour, 0, 0, nil)
+	var callsAtPrepare []int
+	s.beforePass = func(context.Context) error {
+		callsAtPrepare = append(callsAtPrepare, mgr.callCount())
+		return errors.New("scan failed")
+	}
+
+	_, _, err := s.tryPassWithLease(t.Context(), reconciler, extract.PassOptions{})
+	require.NoError(t, err)
+	assert.Empty(t, callsAtPrepare, "battery passes must not scan")
+
+	started, _, err := s.tryPassWithLease(t.Context(), mgr, extract.PassOptions{})
+	require.NoError(t, err)
+	assert.True(t, started, "a failed scan must not block the pass")
+	assert.Equal(t, []int{0}, callsAtPrepare, "scan runs before the pass")
+}
+
+func TestFullSecretScanMakesOnlyCleanSettledSessionsEligible(t *testing.T) {
+	ctx := t.Context()
+	database := dbtest.OpenTestDB(t)
+	engine := agentsync.NewEngine(ctx, database, agentsync.EngineConfig{Ephemeral: true})
+	t.Cleanup(engine.Close)
+
+	old := time.Now().Add(-2 * time.Hour).UTC().Format(time.RFC3339)
+	recent := time.Now().UTC().Format(time.RFC3339)
+	for _, tc := range []struct{ id, project, endedAt, content string }{
+		{"clean", "proj", old, "refactor the parser"},
+		{"secret", "proj", old, "my key AKIA7QHWN2DKR4FYPLJM here"},
+		{"recent", "proj", recent, "still working"},
+		{"elsewhere", "other", old, "refactor the parser"},
+	} {
+		require.NoError(t, database.UpsertSession(ctx, db.Session{
+			ID: tc.id, Project: tc.project, Machine: "m", Agent: "claude",
+			EndedAt: &tc.endedAt, MessageCount: 1, UserMessageCount: 1,
+		}))
+		require.NoError(t, database.ReplaceSessionMessages(ctx, tc.id, []db.Message{
+			{SessionID: tc.id, Ordinal: 0, Role: "user", Content: tc.content},
+		}))
+	}
+
+	require.NoError(t, fullSecretScan(engine, config.RecallExtractConfig{Projects: []string{"proj"}}, time.Hour)(ctx))
+
+	ids, err := database.ExtractCandidates(ctx, db.ExtractCandidateQuery{
+		Fingerprint:  "test",
+		QuietCutoff:  time.Now().Add(-time.Hour),
+		ScanVersions: []string{secrets.RulesVersion()},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"clean"}, ids)
+	unsettled, err := database.GetSession(ctx, "recent")
+	require.NoError(t, err)
+	require.NotNil(t, unsettled)
+	assert.NotEqual(t, secrets.RulesVersion(), unsettled.SecretsRulesVersion)
+	outside, err := database.GetSession(ctx, "elsewhere")
+	require.NoError(t, err)
+	require.NotNil(t, outside)
+	assert.NotEqual(t, secrets.RulesVersion(), outside.SecretsRulesVersion,
+		"a session outside projects stays unscanned")
+}
+
+func TestEnableExtractScanOnlyWhileRecallIsOn(t *testing.T) {
+	ctx := t.Context()
+	database := dbtest.OpenTestDB(t)
+	mgr := &fakePassManager{}
+
+	off := newExtractScheduler(mgr, time.Hour, 0, 0, nil)
+	cfg := config.Config{}
+	cfg.Recall.Extract.QuietPeriod = "30m"
+	assert.Nil(t, enableExtractScan(ctx, off, cfg, database, nil))
+	assert.Nil(t, off.beforePass, "Recall off scans nothing")
+
+	on := newExtractScheduler(mgr, time.Hour, 0, 0, nil)
+	cfg.Recall.Extract.Enabled = true
+	closeScan := enableExtractScan(ctx, on, cfg, database, nil)
+	require.NotNil(t, closeScan, "no sync engine means an ephemeral one")
+	t.Cleanup(closeScan)
+	assert.NotNil(t, on.beforePass)
 }

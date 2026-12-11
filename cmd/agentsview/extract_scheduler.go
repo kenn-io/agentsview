@@ -7,6 +7,8 @@ import (
 	"log"
 	"time"
 
+	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/recall/extract"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/sync"
@@ -47,6 +49,9 @@ type extractScheduler struct {
 	onPassFinished func()
 	onBattery      func() bool
 	onBatteryMgr   extractPassManager
+	// beforePass prepares sessions for extraction ahead of each pass of mgr.
+	// Battery passes skip it.
+	beforePass func(context.Context) error
 
 	dirty chan struct{}
 	stop  chan struct{}
@@ -243,11 +248,62 @@ func (s *extractScheduler) tryPassWithLease(
 		return false, false, nil
 	}
 	defer release()
+	if s.beforePass != nil && mgr == s.mgr {
+		// A failed scan leaves its sessions ineligible, so the pass can
+		// still extract the ones already cleared.
+		if err := s.beforePass(ctx); err != nil {
+			log.Printf("extract scheduler: preparing pass: %v", err)
+		}
+	}
 	started, _, err = mgr.TryPass(ctx, opts)
 	if started && s.onPassFinished != nil {
 		s.onPassFinished()
 	}
 	return started, true, err
+}
+
+// enableExtractScan has sched scan Recall's sessions for secrets before each
+// pass, only while Recall is on: the cleanup passes that run with Recall off
+// scan nothing. Without a sync engine it scans through an ephemeral one,
+// which the returned function closes.
+func enableExtractScan(
+	ctx context.Context, sched *extractScheduler, cfg config.Config,
+	database *db.DB, engine *sync.Engine,
+) (closeEngine func()) {
+	if sched == nil || !cfg.Recall.Extract.Enabled {
+		return nil
+	}
+	quiet, err := time.ParseDuration(cfg.Recall.Extract.QuietPeriod)
+	if err != nil {
+		fatal("setting up recall extraction: parsing quiet_period: %v", err)
+	}
+	if engine == nil {
+		engine = sync.NewEngine(ctx, database, sync.EngineConfig{
+			Ephemeral: true, ArchiveContent: cfg.ArchiveContent,
+		})
+		closeEngine = engine.Close
+	}
+	sched.beforePass = fullSecretScan(engine, cfg.Recall.Extract, quiet)
+	return closeEngine
+}
+
+// fullSecretScan runs the full secret scan on sessions in Recall's projects
+// that ended before the quiet period and lack a current scan. Extraction
+// accepts no others, and sync runs only the definite rules. Skipping sessions
+// still inside the quiet period keeps a growing session from being rescanned
+// on every pass.
+func fullSecretScan(
+	engine *sync.Engine, cfg config.RecallExtractConfig, quiet time.Duration,
+) func(context.Context) error {
+	return func(ctx context.Context) error {
+		_, err := engine.ScanSecrets(ctx, sync.SecretScanInput{
+			Backfill:        true,
+			EndedBefore:     time.Now().Add(-quiet),
+			Projects:        cfg.Projects,
+			ExcludeProjects: cfg.ExcludeProjects,
+		}, nil)
+		return err
+	}
 }
 
 // extractTeeEmitter fans a sync completion out to the wrapped emitter and

@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 )
 
@@ -28,15 +29,47 @@ type SecretFinding struct {
 func (db *DB) ReplaceSessionSecretFindings(ctx context.Context,
 	sessionID string, findings []SecretFinding, leakCount int, rulesVersion string,
 ) error {
+	_, err := db.replaceSessionSecretFindings(
+		ctx, sessionID, findings, leakCount, rulesVersion, nil, false)
+	return err
+}
+
+// ReplaceSessionSecretFindingsAtRevision is ReplaceSessionSecretFindings for
+// a scan that read the transcript at revision. It saves nothing and returns
+// false when the transcript has changed since, so a session re-uploaded
+// mid-scan is not marked scanned from its old text; a later scan retries.
+func (db *DB) ReplaceSessionSecretFindingsAtRevision(ctx context.Context,
+	sessionID string, findings []SecretFinding, leakCount int, rulesVersion string,
+	revision *string,
+) (bool, error) {
+	return db.replaceSessionSecretFindings(
+		ctx, sessionID, findings, leakCount, rulesVersion, revision, true)
+}
+
+func (db *DB) replaceSessionSecretFindings(ctx context.Context,
+	sessionID string, findings []SecretFinding, leakCount int, rulesVersion string,
+	revision *string, guarded bool,
+) (bool, error) {
 	db.mu.Lock()
 	defer db.mu.Unlock()
 
 	tx, err := db.getWriter().Begin(ctx)
 	if err != nil {
-		return fmt.Errorf("beginning tx: %w", err)
+		return false, fmt.Errorf("beginning tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	if guarded {
+		var current sql.NullString
+		if err := tx.QueryRowContext(ctx,
+			"SELECT transcript_revision FROM sessions WHERE id = ?", sessionID,
+		).Scan(&current); err != nil {
+			return false, fmt.Errorf("reading transcript revision for %s: %w", sessionID, err)
+		}
+		if !nullableStringEqual(current, revision) {
+			return false, nil
+		}
+	}
 	if db.usageOnlyStorage() {
 		err = settleUsageOnlySignalsTx(tx, sessionID)
 	} else {
@@ -45,9 +78,9 @@ func (db *DB) ReplaceSessionSecretFindings(ctx context.Context,
 		)
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
-	return tx.Commit()
+	return true, tx.Commit()
 }
 
 // replaceSecretFindingsTx deletes all existing findings for the session,

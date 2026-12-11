@@ -46,8 +46,8 @@ func resolveExtractDistillation(
 ) (extractDistillation, error) {
 	var dist extractDistillation
 	if !cfg.Enabled {
-		return dist, errors.New("recall extraction is not enabled; set enabled = true under " +
-			"[recall.extract] and configure a model and server")
+		return dist, errors.New("recall extraction is off; turn it on in AgentsView Settings > Recall, " +
+			"or set enabled = true under [recall.extract]")
 	}
 	if err := cfg.Validate(); err != nil {
 		return dist, err
@@ -65,26 +65,9 @@ func resolveExtractDistillation(
 	if err != nil {
 		return dist, fmt.Errorf("[recall.extract.servers.%s] %w", serverName, err)
 	}
-	profile, err := extract.ResolveProfile(cfg.Prompts.Profile, cfg.Model)
+	recipe, err := extract.ResolveRecipe(cfg)
 	if err != nil {
 		return dist, err
-	}
-	var overrides map[extract.PromptRole]string
-	if cfg.Prompts.Dir != "" {
-		overrides, err = extract.LoadPromptOverrides(cfg.Prompts.Dir)
-		if err != nil {
-			return dist, err
-		}
-	}
-	request := profile.Request
-	if cfg.Request.Temperature != nil {
-		request.Temperature = *cfg.Request.Temperature
-	}
-	if cfg.MaxTokens > 0 {
-		request.MaxTokens = cfg.MaxTokens
-	}
-	if len(cfg.Request.ExtraBody) > 0 {
-		request.ExtraBody = cfg.Request.ExtraBody
 	}
 	quiet, err := time.ParseDuration(cfg.QuietPeriod)
 	if err != nil {
@@ -108,9 +91,9 @@ func resolveExtractDistillation(
 			APIKey:     apiKey,
 			Model:      cfg.Model,
 			HTTPClient: httpClient,
-			Request:    request,
+			Request:    recipe.Request,
 		},
-		Prompts:   extract.PromptsFor(profile, overrides),
+		Prompts:   recipe.Prompts,
 		Segmenter: extract.TurnsV1{MaxWindowChars: cfg.MaxWindowChars},
 		Identity: extract.ModelIdentity{
 			Model:      cfg.Model,
@@ -121,7 +104,7 @@ func resolveExtractDistillation(
 		Backstop:    backstop,
 		Concurrency: server.Concurrency,
 		Server:      serverName,
-		Profile:     profile.Name,
+		Profile:     recipe.Profile,
 	}, nil
 }
 
