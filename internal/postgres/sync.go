@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cenkalti/backoff/v7"
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"go.kenn.io/agentsview/internal/db"
@@ -286,6 +287,8 @@ type Sync struct {
 
 	// fullRun tracks the running full push's progress; nil outside one.
 	fullRun *fullPushRunTracker
+	// incRun tracks committed sessions during an incremental push; nil on full pushes.
+	incRun *incrementalPushTracker
 	// fullRunCheckpointInterval, when positive, replaces
 	// fullPushRunCheckpointInterval.
 	fullRunCheckpointInterval time.Duration
@@ -294,6 +297,19 @@ type Sync struct {
 	fullRunSaveTimeout time.Duration
 	// pushBatchSize, when positive, replaces the session batch size.
 	pushBatchSize int
+	// pushBatchRetryMaxTries, when positive, overrides the transient
+	// connection retry budget for a push batch.
+	pushBatchRetryMaxTries int
+	// pushBatchRetryBackoff, when non-nil, overrides the backoff policy used
+	// between transient connection retries in tests.
+	pushBatchRetryBackoff func() backoff.BackOff
+	// sequentialExistingSessions, a test hook, writes existing sessions one
+	// statement at a time instead of using existingSessionBatch.
+	sequentialExistingSessions bool
+	// beforeExistingSessionBatch is a test hook called after a chunk's
+	// existing metadata-only sessions are chosen and before their batched
+	// writes are sent.
+	beforeExistingSessionBatch func()
 	// afterPushBatch is a test hook called after each session batch.
 	afterPushBatch func()
 	// afterMessagePage is a test hook called after each copied message page.

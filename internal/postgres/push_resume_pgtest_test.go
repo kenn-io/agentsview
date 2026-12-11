@@ -7,9 +7,11 @@ import (
 	"database/sql"
 	"encoding/json/v2"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/cenkalti/backoff/v7"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -347,4 +349,221 @@ func TestErroredFullPushRunDroppedWhenNoFullPushRequired(t *testing.T) {
 	stored, err = state.GetSyncState(t.Context(), fullPushRunStateKey)
 	require.NoError(t, err)
 	assert.Empty(t, stored, "the errored run record is cleared")
+}
+
+// An incremental push touching every session (as after a quality_signal_version
+// or data_version upgrade) checkpoints committed batches so interruptions
+// resume from persisted progress instead of restarting from zero.
+func TestIncrementalPushResumesAcrossRestarts(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f := newResumeFixture(t)
+
+	// Initial push completes cleanly and establishes last_push_at.
+	first, err := f.sync().Push(ctx, false, nil)
+	require.NoError(t, err)
+	require.Equal(t, 3, first.SessionsPushed)
+	require.Zero(t, first.Errors)
+
+	state := f.sync().effectiveSyncState()
+	beforeLastPush, err := state.GetSyncState(ctx, "last_push_at")
+	require.NoError(t, err)
+	require.NotEmpty(t, beforeLastPush)
+
+	newCTID := f.messageCTID(t, "new")
+	midCTID := f.messageCTID(t, "mid")
+	oldCTID := f.messageCTID(t, "old")
+
+	// Simulate an upgrade bumping quality_signal_version and data_version
+	// across all three sessions without changing message content.
+	for _, id := range []string{"old", "mid", "new"} {
+		require.NoError(t, f.local.UpdateSessionSignals(ctx, id, db.SessionSignalUpdate{
+			Outcome:           "completed",
+			OutcomeConfidence: "high",
+			QualitySignals:    db.QualitySignals{Version: db.CurrentQualitySignalVersion},
+		}))
+		require.NoError(t, f.local.SetSessionDataVersion(ctx, id, db.CurrentDataVersion()))
+	}
+
+	// Pass 1: interrupted after committing the newest session.
+	f.killedPush(t)
+	savedProgress, err := state.GetSyncState(ctx, incrementalPushRunStateKey)
+	require.NoError(t, err)
+	require.NotEmpty(t, savedProgress, "interrupted incremental push must persist progress")
+	stillLastPush, err := state.GetSyncState(ctx, "last_push_at")
+	require.NoError(t, err)
+	assert.Equal(t, beforeLastPush, stillLastPush, "last_push_at must not advance before completion")
+
+	var newVer, midVer, oldVer int
+	require.NoError(t, f.pg.QueryRowContext(ctx, `SELECT quality_signal_version FROM sessions WHERE id = 'new'`).Scan(&newVer))
+	require.NoError(t, f.pg.QueryRowContext(ctx, `SELECT quality_signal_version FROM sessions WHERE id = 'mid'`).Scan(&midVer))
+	require.NoError(t, f.pg.QueryRowContext(ctx, `SELECT quality_signal_version FROM sessions WHERE id = 'old'`).Scan(&oldVer))
+	assert.Equal(t, db.CurrentQualitySignalVersion, newVer, "first batch committed to PG")
+	assert.Zero(t, midVer, "remaining batches not yet pushed")
+	assert.Zero(t, oldVer, "remaining batches not yet pushed")
+
+	// Pass 2: interrupted after committing the second session.
+	var secondProgress []storage.PushProgress
+	s2 := f.sync()
+	ctx2, kill2 := context.WithCancel(ctx)
+	defer kill2()
+	s2.afterPushBatch = kill2
+	_, err = s2.Push(ctx2, false, func(p storage.PushProgress) {
+		if p.Phase == "" {
+			secondProgress = append(secondProgress, p)
+		}
+	})
+	require.ErrorIs(t, err, context.Canceled)
+	require.Len(t, secondProgress, 1)
+	assert.Equal(t, 2, secondProgress[0].SessionsTotal, "resumed pass only counts remaining sessions")
+	assert.Equal(t, 1, secondProgress[0].SessionsDone)
+
+	// Pass 3: completes the final remaining session.
+	res, err := f.sync().Push(ctx, false, nil)
+	require.NoError(t, err)
+	assert.False(t, res.Full)
+	assert.Equal(t, 1, res.SessionsPushed)
+	assert.Equal(t, 2, res.SkippedResumed)
+	assert.Zero(t, res.MessagesPushed, "metadata-only upgrade must not rewrite messages")
+	assert.Zero(t, res.Errors)
+
+	assert.Equal(t, newCTID, f.messageCTID(t, "new"), "messages must not be rewritten")
+	assert.Equal(t, midCTID, f.messageCTID(t, "mid"), "messages must not be rewritten")
+	assert.Equal(t, oldCTID, f.messageCTID(t, "old"), "messages must not be rewritten")
+
+	clearedProgress, err := state.GetSyncState(ctx, incrementalPushRunStateKey)
+	require.NoError(t, err)
+	assert.Empty(t, clearedProgress, "completed incremental push must clear progress record")
+
+	// Pass 4: steady-state push has nothing left to send.
+	next, err := f.sync().Push(ctx, false, nil)
+	require.NoError(t, err)
+	assert.False(t, next.Full)
+	assert.Zero(t, next.SessionsPushed)
+	assert.Zero(t, next.SkippedResumed)
+}
+
+// A session committed before an incremental interruption that changes locally
+// before the resumed run must be re-pushed with its updated data.
+func TestIncrementalPushResumeRepushesLocallyModifiedSession(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f := newResumeFixture(t)
+
+	first, err := f.sync().Push(ctx, false, nil)
+	require.NoError(t, err)
+	require.Equal(t, 3, first.SessionsPushed)
+
+	for _, id := range []string{"old", "mid", "new"} {
+		require.NoError(t, f.local.SetSessionDataVersion(ctx, id, db.CurrentDataVersion()))
+	}
+
+	// Interrupt after committing "new".
+	f.killedPush(t)
+
+	// Modify "new" locally before resuming.
+	require.NoError(t, f.local.RefreshSessionName(ctx, "new", new("updated after interrupt")))
+
+	res, err := f.sync().Push(ctx, false, nil)
+	require.NoError(t, err)
+	assert.False(t, res.Full)
+	assert.Equal(t, 3, res.SessionsPushed, "modified session must not be skipped on resume")
+	assert.Zero(t, res.SkippedResumed)
+
+	var sessionName sql.NullString
+	require.NoError(t, f.pg.QueryRowContext(ctx, `SELECT session_name FROM sessions WHERE id = 'new'`).Scan(&sessionName))
+	assert.Equal(t, "updated after interrupt", sessionName.String)
+}
+
+// A session committed before an incremental interruption that PG subsequently
+// lost must be re-pushed rather than skipped on resume.
+func TestIncrementalPushResumeRepushesSessionDeletedFromPG(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f := newResumeFixture(t)
+
+	first, err := f.sync().Push(ctx, false, nil)
+	require.NoError(t, err)
+	require.Equal(t, 3, first.SessionsPushed)
+
+	for _, id := range []string{"old", "mid", "new"} {
+		require.NoError(t, f.local.SetSessionDataVersion(ctx, id, db.CurrentDataVersion()))
+	}
+
+	f.killedPush(t)
+	_, err = f.pg.ExecContext(ctx, `DELETE FROM messages WHERE session_id = 'new'`)
+	require.NoError(t, err)
+	_, err = f.pg.ExecContext(ctx, `DELETE FROM sessions WHERE id = 'new'`)
+	require.NoError(t, err)
+
+	res, err := f.sync().Push(ctx, false, nil)
+	require.NoError(t, err)
+	assert.False(t, res.Full)
+	assert.Equal(t, 3, res.SessionsPushed)
+	assert.Zero(t, res.SkippedResumed)
+	assert.Equal(t, []string{"mid", "new", "old"}, f.sessionIDs(t))
+}
+
+// Terminating the pushing backend mid-batch (SQLSTATE 57P01, as happens on a
+// PostgreSQL hub restart) must retry the batch inside the same pass instead of
+// aborting the run or counting the sessions as errored.
+func TestPushRetriesTransientConnectionTermination57P01(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	const schema = "push_retry_57p01"
+	const appName = "agentsview_test_retry_57p01"
+	pgURL := testPGSchemaURL(t, schema)
+	cleanNamedPGSchema(t, pgURL, schema)
+
+	adminPG, err := Open(ctx, pgURL, schema, true)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = adminPG.Close() })
+	require.NoError(t, EnsureSchema(ctx, adminPG, schema))
+
+	pushURL, err := appendConnParams(pgURL, map[string]string{"application_name": appName})
+	require.NoError(t, err)
+	pushPG, err := Open(ctx, pushURL, schema, true)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = pushPG.Close() })
+
+	local := openResumeArchive(t)
+	syncer := &Sync{
+		pg: pushPG, local: local, machine: "machine", schema: schema,
+		schemaDone: true, pushBatchSize: 2,
+		pushBatchRetryMaxTries: 4,
+		pushBatchRetryBackoff:  func() backoff.BackOff { return &backoff.ZeroBackOff{} },
+	}
+	first, err := syncer.Push(ctx, false, nil)
+	require.NoError(t, err)
+	require.Equal(t, 3, first.SessionsPushed)
+
+	for _, id := range []string{"old", "mid", "new"} {
+		require.NoError(t, local.UpdateSessionSignals(ctx, id, db.SessionSignalUpdate{
+			Outcome:           "completed",
+			OutcomeConfidence: "high",
+			QualitySignals:    db.QualitySignals{Version: db.CurrentQualitySignalVersion},
+		}))
+	}
+
+	var terminated atomic.Int32
+	syncer.beforeExistingSessionBatch = func() {
+		if terminated.Add(1) == 1 {
+			_, _ = adminPG.ExecContext(ctx,
+				`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = $1 AND pid <> pg_backend_pid()`,
+				appName,
+			)
+		}
+	}
+
+	res, err := syncer.Push(ctx, false, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 3, res.SessionsPushed)
+	assert.Zero(t, res.Errors)
+	assert.GreaterOrEqual(t, terminated.Load(), int32(2), "batch should have retried after 57P01")
+
+	for _, id := range []string{"old", "mid", "new"} {
+		var version int
+		require.NoError(t, adminPG.QueryRowContext(ctx, `SELECT quality_signal_version FROM sessions WHERE id = $1`, id).Scan(&version))
+		assert.Equal(t, db.CurrentQualitySignalVersion, version, id)
+	}
 }
