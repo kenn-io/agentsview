@@ -168,10 +168,10 @@ type SecretScanInput struct {
 	// holds even if that session has been deleted.
 	AfterID      string
 	AfterSortKey string
-	// ReplaceableVersions, when non-nil, leaves alone any session whose
-	// stored scan version is neither empty nor listed: its findings may come
-	// from rules newer than this binary's, and replacing them could lose
-	// some.
+	// ReplaceableVersions, when non-nil, leaves alone any session that holds
+	// findings and whose stored scan version is neither empty nor listed:
+	// they may come from rules newer than this binary's, and replacing them
+	// could lose some. A session with no findings rescans whatever its stamp.
 	ReplaceableVersions []string
 }
 
@@ -288,7 +288,10 @@ func (e *Engine) scanOneSession(
 	}
 	if replaceable != nil && sess.SecretsRulesVersion != "" &&
 		!slices.Contains(replaceable, sess.SecretsRulesVersion) {
-		return 0, 0, false
+		held, err := e.db.SessionSecretFindings(ctx, id)
+		if err != nil || len(held) > 0 {
+			return 0, 0, false
+		}
 	}
 	// Read before the messages: a change after this point shows as a
 	// different revision when the findings save.

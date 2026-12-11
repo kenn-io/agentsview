@@ -636,7 +636,7 @@ func TestFullSecretScanKeepsFindingsFromUnknownRulesVersion(t *testing.T) {
 	engine := agentsync.NewEngine(ctx, database, agentsync.EngineConfig{Ephemeral: true})
 	t.Cleanup(engine.Close)
 	ended := time.Now().Add(-2 * time.Hour).UTC().Format(time.RFC3339)
-	for _, id := range []string{"newer", "fresh"} {
+	for _, id := range []string{"newer", "fresh", "older"} {
 		require.NoError(t, database.UpsertSession(ctx, db.Session{
 			ID: id, Project: "proj", Machine: "m", Agent: "claude",
 			EndedAt: &ended, MessageCount: 1, UserMessageCount: 1,
@@ -653,6 +653,10 @@ func TestFullSecretScanKeepsFindingsFromUnknownRulesVersion(t *testing.T) {
 			RulesVersion: "newer-rules",
 		}}, 1, "newer-rules"))
 
+	// An earlier binary scanned "older" and found nothing; no ordering is
+	// needed to rescan it, since there is nothing to lose.
+	require.NoError(t, database.ReplaceSessionSecretFindings(ctx, "older", nil, 0, "older-rules"))
+
 	more, err := fullSecretScan(engine, config.RecallExtractConfig{}, time.Hour)(ctx)
 	require.NoError(t, err)
 	assert.False(t, more)
@@ -668,7 +672,8 @@ func TestFullSecretScanKeepsFindingsFromUnknownRulesVersion(t *testing.T) {
 		ScanVersions: []string{secrets.RulesVersion()},
 	})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"fresh"}, ids, "the unknown-version session never reaches the model")
+	assert.ElementsMatch(t, []string{"fresh", "older"}, ids,
+		"a clean older stamp rescans; a session holding unknown findings never reaches the model")
 }
 
 func TestFullSecretScanContinuesWhenItsAnchorSessionIsDeleted(t *testing.T) {
