@@ -115,13 +115,13 @@ func TestResumeCommandCodexRevertPage(t *testing.T) {
 	}
 }
 
-func TestCommandInWorkspace(t *testing.T) {
+func TestCommandWithDir(t *testing.T) {
 	for _, tc := range []struct{ dir, want string }{
 		{"/work/it's", `cd '/work/it'"'"'s' && agy`},
 		{`C:\work\it's`, `Set-Location -LiteralPath 'C:\work\it''s' -ErrorAction Stop; agy`},
 		{`\\server\share`, `Set-Location -LiteralPath '\\server\share' -ErrorAction Stop; agy`},
 	} {
-		assert.Equal(t, tc.want, commandInWorkspace("agy", tc.dir))
+		assert.Equal(t, tc.want, commandWithDir("agy", tc.dir))
 	}
 }
 
@@ -139,6 +139,9 @@ func TestCommandWithCleanup(t *testing.T) {
 func TestClaudeMessagePointResponseCommandUsesPOSIXShellOffWindows(
 	t *testing.T,
 ) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX paths")
+	}
 	cwd := t.TempDir()
 	promptPath := filepath.Join(t.TempDir(), "prompt file.txt")
 

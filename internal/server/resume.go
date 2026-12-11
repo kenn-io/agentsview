@@ -192,19 +192,30 @@ func commandWithCwd(cmd, cwd string) string {
 	return commandWithDir(cmd, cwd)
 }
 
+// commandWithDir enters dir before cmd in the shell of the machine that
+// recorded it: PowerShell for a drive or UNC path, POSIX sh otherwise.
 func commandWithDir(cmd, dir string) string {
 	if dir == "" {
 		return cmd
 	}
+	if windowsPath(dir) {
+		return fmt.Sprintf("Set-Location -LiteralPath %s -ErrorAction Stop; %s", shellquote.PowerShell(dir), cmd)
+	}
 	return fmt.Sprintf("cd %s && %s", shellQuote(dir), cmd)
 }
 
-func commandInWorkspace(cmd, dir string) string {
-	// This includes UNC paths; looksWindowsDrivePath only recognizes drive paths.
-	if len(dir) >= 3 && ((dir[0] >= 'A' && dir[0] <= 'Z') || (dir[0] >= 'a' && dir[0] <= 'z')) && dir[1] == ':' && (dir[2] == '\\' || dir[2] == '/') || strings.HasPrefix(dir, `\\`) {
-		return fmt.Sprintf("Set-Location -LiteralPath %s -ErrorAction Stop; %s", shellquote.PowerShell(dir), cmd)
+// powerShellArg quotes like shellQuote, but with PowerShell's rules where
+// quoting is needed.
+func powerShellArg(s string) string {
+	if q := shellQuote(s); q == s {
+		return s
 	}
-	return commandWithDir(cmd, dir)
+	return shellquote.PowerShell(s)
+}
+
+// windowsPath reports whether s is a Windows drive or UNC path.
+func windowsPath(s string) bool {
+	return len(s) >= 3 && ((s[0] >= 'A' && s[0] <= 'Z') || (s[0] >= 'a' && s[0] <= 'z')) && s[1] == ':' && (s[2] == '\\' || s[2] == '/') || strings.HasPrefix(s, `\\`)
 }
 
 func commandWithCleanup(cmd, cleanupPath string) string {
