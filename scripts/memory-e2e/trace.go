@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -78,15 +77,23 @@ func protectedPaths(ctx context.Context, dbPath, archive string) ([]string, erro
 		return nil, fmt.Errorf("memory-e2e compare: read indexed sources: %w", err)
 	}
 	defer rows.Close()
+	root := resolvePath(archive)
 	seen := map[string]bool{}
 	var out []string
 	add := func(path string) {
 		if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
 			return
 		}
-		if path = resolvePath(path); !seen[path] {
+		path = resolvePath(path)
+		if !seen[path] {
 			seen[path] = true
 			out = append(out, path)
+		}
+		// A transcript a link leads out of the archive keeps its companions
+		// beside it, outside the archive's cover.
+		if dir := filepath.Dir(path); !seen[dir] && !newPathSet([]string{root}).has(dir) {
+			seen[dir] = true
+			out = append(out, dir)
 		}
 	}
 	for rows.Next() {
@@ -108,35 +115,11 @@ func protectedPaths(ctx context.Context, dbPath, archive string) ([]string, erro
 	if len(out) == 0 {
 		return nil, errors.New("memory-e2e compare: the build indexed no session files from --archive")
 	}
-	out = append(out, resolvePath(archive))
-	links, err := archiveLinkTargets(archive)
-	if err != nil {
-		return nil, err
-	}
-	out = append(out, links...)
+	out = append(out, root)
 	for _, suffix := range []string{"", "-wal", "-shm"} {
 		out = append(out, filepath.Join(resolvePath(filepath.Dir(dbPath)), filepath.Base(dbPath)+suffix))
 	}
 	return out, nil
-}
-
-// archiveLinkTargets returns where each symlink in the archive leads, so a
-// read through a link out of the archive, indexed or not, counts as a direct
-// read. A link to a missing target is skipped.
-func archiveLinkTargets(archive string) ([]string, error) {
-	var out []string
-	err := filepath.WalkDir(archive, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if entry.Type()&fs.ModeSymlink != 0 {
-			if target, err := filepath.EvalSymlinks(path); err == nil {
-				out = append(out, target)
-			}
-		}
-		return nil
-	})
-	return out, err
 }
 
 // sourceFile maps one stored source path to the file it reads: the path

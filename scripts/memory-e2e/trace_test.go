@@ -30,6 +30,17 @@ func indexedArchive(t *testing.T) (string, string) {
 	require.NoError(t, os.WriteFile(filepath.Join(outside, "saved-result.txt"), []byte("x"), 0o600))
 	require.NoError(t, os.MkdirAll(filepath.Join(realHome, ".claude/projects"), 0o700))
 	require.NoError(t, os.Symlink(outside, filepath.Join(realHome, ".claude/projects/ext")))
+	// A link to a broad directory holds one indexed session directory and an
+	// unrelated one; a link inside a linked directory leads to a third.
+	for _, rel := range []string{"broad/sess/b.jsonl", "broad/sess/b-result.txt", "broad/other/unrelated.txt", "nested/n.jsonl", "nested/n-result.txt"} {
+		path := filepath.Join(root, filepath.FromSlash(rel))
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+		require.NoError(t, os.WriteFile(path, []byte("x"), 0o600))
+	}
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "hop"), 0o700))
+	require.NoError(t, os.Symlink(filepath.Join(root, "nested"), filepath.Join(root, "hop/inner")))
+	require.NoError(t, os.Symlink(filepath.Join(root, "broad"), filepath.Join(realHome, "broad")))
+	require.NoError(t, os.Symlink(filepath.Join(root, "hop"), filepath.Join(realHome, "hop")))
 	for _, rel := range []string{
 		".claude/projects/p/s.jsonl",
 		".claude/projects/p/notes.md",
@@ -68,6 +79,8 @@ func indexedArchive(t *testing.T) (string, string) {
 	}{
 		{"claude", at(".claude/projects/p/s.jsonl")},
 		{"claude", at(".claude/projects/ext/ext.jsonl")},
+		{"claude", at("broad/sess/b.jsonl")},
+		{"claude", at("hop/inner/n.jsonl")},
 		{"claude", at(".claude/projects/a#b/c.jsonl")},
 		{"claude", at(".claude/projects/p/x#y.jsonl")},
 		{"codex", at(".codex/sessions/2026/10/05/r.jsonl")},
@@ -128,10 +141,13 @@ func TestProtectedPathsComeFromTheIndex(t *testing.T) {
 	} {
 		assert.True(t, protected.has(filepath.Join(realHome, filepath.FromSlash(rel))), rel)
 	}
-	// Files a symlink in the archive leads out of it stay covered, indexed or
-	// not, and nothing else outside the archive is.
-	assert.True(t, protected.has(filepath.Join(filepath.Dir(realHome), "outside", "ext.jsonl")))
-	assert.True(t, protected.has(filepath.Join(filepath.Dir(realHome), "outside", "saved-result.txt")))
+	// A session directory a symlink leads out of the archive stays covered,
+	// through a nested link too, and nothing else outside the archive is.
+	root := filepath.Dir(realHome)
+	for _, rel := range []string{"outside/ext.jsonl", "outside/saved-result.txt", "broad/sess/b-result.txt", "nested/n-result.txt"} {
+		assert.True(t, protected.has(filepath.Join(root, filepath.FromSlash(rel))), rel)
+	}
+	assert.False(t, protected.has(filepath.Join(root, "broad", "other", "unrelated.txt")))
 	assert.False(t, protected.has(filepath.Join(filepath.Dir(realHome), "elsewhere", "other.jsonl")))
 	assert.Contains(t, got, dbPath)
 	assert.Contains(t, got, dbPath+"-wal")
