@@ -101,6 +101,20 @@ it("disables Sync while checking, then shows the live connection", async () => {
   expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
 });
 
+it("shows recovery for a missing launcher after an extension update", async () => {
+  syncBrowser.mockRejectedValueOnce(
+    new ApiError(0, "Server error text", "chrome_host_update_required"),
+  );
+  render(ImportModal, props());
+  await clickSync();
+  chromeStatus.mockResolvedValue({ connected: false, launcher_program_missing: true });
+  await fireEvent.focus(window);
+  await waitFor(() => expect(screen.getByText(m.import_sync_launcher_missing())).toBeTruthy());
+  expect(setupButton()).toBeTruthy();
+  expect(screen.queryByText(m.import_sync_open_chrome())).toBeNull();
+  expect(screen.queryByText(m.import_sync_update_app())).toBeNull();
+});
+
 it.each([
   {
     state: "disconnected",
