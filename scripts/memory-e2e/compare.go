@@ -336,10 +336,10 @@ func comparePrompt(q question, archive string) string {
 
 // normalizeSlot lowercases an answer slot, collapses its whitespace, and
 // trims wrapper formatting such as backticks, bold, quotes, a leading #,
-// and trailing punctuation. Interior punctuation stays, so
+// trailing punctuation, and a trailing call's (). Interior punctuation stays, so
 // idx_orders_customer_created and idx-orders-customer-created differ.
 func normalizeSlot(s string) string {
-	return strings.Trim(strings.Join(strings.Fields(strings.ToLower(s)), " "), "*`\"'#.,;:!? ")
+	return strings.TrimSuffix(strings.Trim(strings.Join(strings.Fields(strings.ToLower(s)), " "), "*`\"'#.,;:!? "), "()")
 }
 
 // gradeRun reports whether the last ANSWER line holds exactly the expected
@@ -348,7 +348,7 @@ func gradeRun(answer string, expected []string) bool {
 	var last string
 	found := false
 	for line := range strings.SplitSeq(answer, "\n") {
-		line = strings.Trim(strings.TrimSpace(line), "*`")
+		line = strings.Trim(strings.TrimSpace(line), "-*` ")
 		if rest, ok := strings.CutPrefix(line, "ANSWER:"); ok {
 			last, found = strings.Trim(rest, "*` "), true
 		}
@@ -550,7 +550,7 @@ func printReport(w io.Writer, report compareReport) {
 		cells := []string{string(row.Client), row.Scope}
 		for _, t := range row.Builds {
 			cells = append(cells,
-				fmt.Sprintf("%d/%d", t.Right, t.Runs), fmt.Sprintf("%d/%d", t.NoDirectReads, t.Runs),
+				fmt.Sprintf("%d/%d", t.Right, t.Runs), fmt.Sprintf("%d/%d", t.NoDirectReads, t.Runs-t.Failed),
 				strconv.Itoa(t.Failed), fmt.Sprintf("%.1f", t.MedianCalls), strconv.FormatInt(t.Tokens, 10))
 		}
 		fmt.Fprintln(tw, strings.Join(cells, "\t"))

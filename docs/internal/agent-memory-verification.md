@@ -58,8 +58,8 @@ repository.
 `compare` asks Claude Code and Codex the history questions in
 `scripts/memory-e2e/testdata/questions.json` against one or two AgentsView
 builds and reports, per question, per set (`tune`, `heldout`), and in total,
-each build's right answers, runs with no direct reads, failed runs, median tool
-calls, and tokens:
+each build's right answers, finished runs with no direct reads, failed runs,
+median tool calls, and tokens:
 
 ```bash
 make memory-e2e-compare MEMORY_E2E_COMPARE_ARGS='--build ./main-agentsview --build ./emptied-agentsview --runs 3 --set tune'
@@ -79,7 +79,8 @@ still apply to every run. Builds alternate which runs first on each attempt.
 
 The prompt asks for a final line `ANSWER: value | value`. A run is right when
 that line holds exactly the expected values, in order, ignoring case and
-surrounding quotes, backticks, `#`, and trailing punctuation. Punctuation inside
+surrounding quotes, backticks, `#`, a list marker, a trailing `()`, and trailing
+punctuation. Punctuation inside
 a value counts: `idx_x` and `idx-x` differ.
 
 A run has a direct read when any traced process other than the build's own
@@ -102,7 +103,7 @@ default location, such as `.claude/projects`, `.codex/sessions`,
 when it takes bytes from a file or database the build indexed from it or found
 but skipped as empty or unparseable, or from a transcript file its provider
 reads beside one, such as Roo Code's `ui_messages.json`, Grok's
-`chat_history.jsonl`, Antigravity's trajectory and brain files, or a Claude
+`chat_history.jsonl`, Antigravity's trajectory, brain, and shared history files, or a Claude
 subagent file. A read of any other file in the archive does not count. `compare`
 refuses a build whose database is newer than the checkout running it, since
 its source paths may decode differently. You make the copy and decide what it holds; the only check is that

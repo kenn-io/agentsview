@@ -22,10 +22,11 @@ func TestSourceCompanionPaths(t *testing.T) {
 		path:  filepath.Join(root, "tasks", "t1", "history_item.json"),
 		want:  []string{filepath.Join(root, "tasks", "t1", "ui_messages.json")},
 	}, {
-		name:  "antigravity database without shared history",
+		name:  "antigravity database with shared history",
 		agent: AgentAntigravityCLI,
 		path:  filepath.Join(conv, "c1.db"),
 		want: []string{
+			filepath.Join(root, "inst", "history.jsonl"),
 			filepath.Join(conv, "c1.db-wal"),
 			filepath.Join(conv, "c1.trajectory.json"),
 			antigravityBrainTranscriptPath(filepath.Join(root, "inst"), "c1"),

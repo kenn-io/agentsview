@@ -108,6 +108,7 @@ func TestGradeRun(t *testing.T) {
 		{"spaced slots", "ANSWER:  7c1e4a92|214 ", true},
 		{"punctuation only", "ANSWER: `7C1E4A92` | #214.", true},
 		{"bold label", "**ANSWER:** 7c1e4a92 | 214", true},
+		{"list item", "- ANSWER: 7c1e4a92 | 214", true},
 		{"longer number", "ANSWER: 7c1e4a92 | 2140", false},
 		{"negated", "ANSWER: 7c1e4a92 | not PR 214", false},
 		{"extra words", "ANSWER: 7c1e4a92 | PR 214", false},
@@ -130,6 +131,23 @@ func TestGradeRunKeepsIdentifierPunctuation(t *testing.T) {
 	assert.False(t, gradeRun("ANSWER: idx-orders-customer-created", expected))
 	assert.False(t, gradeRun("ANSWER: idx orders customer created", expected))
 	assert.False(t, gradeRun("ANSWER: idxorderscustomercreated", expected))
+}
+
+func TestGradeRunTrimsCallParentheses(t *testing.T) {
+	assert.True(t, gradeRun("ANSWER: `fetchall()`", []string{"fetchall"}))
+	assert.False(t, gradeRun("ANSWER: fetchall(1)", []string{"fetchall"}))
+}
+
+func TestPrintReportRatesReadsOverFinishedRuns(t *testing.T) {
+	var out strings.Builder
+	printReport(&out, compareReport{
+		Builds: []buildInfo{{Label: "x"}},
+		Rows: []scopeRow{{Client: clientClaude, Scope: "total", Builds: []tally{
+			{Runs: 3, Right: 1, NoDirectReads: 1, Failed: 1},
+		}}},
+	})
+	fields := strings.Fields(strings.Split(out.String(), "\n")[3])
+	assert.Equal(t, []string{"claude", "total", "1/3", "1/2", "1"}, fields[:5])
 }
 
 func TestPreflight(t *testing.T) {

@@ -41,7 +41,7 @@ func SourceCompanionPaths(agent AgentType, path string) []string {
 		return []string{filepath.Join(filepath.Dir(path), rooCodeMessagesFile)}
 	}
 	if agent == AgentAntigravityCLI {
-		return antigravityCLIProviderCompanionPaths(path)
+		return antigravityCLICompanionPaths(path)
 	}
 	factory, ok := ProviderFactoryByType(agent)
 	if !ok {

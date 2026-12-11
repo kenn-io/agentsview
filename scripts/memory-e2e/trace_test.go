@@ -135,6 +135,7 @@ func TestProtectedPathsComeFromTheIndex(t *testing.T) {
 		".local/share/goose/sessions/sessions.db-wal",
 		".hermes/profiles/profile#one/state.db",
 		".hermes/profiles/profile#one/sessions/t.jsonl",
+		".t3/userdata/providers/antigravity/inst/history.jsonl",
 		".t3/userdata/providers/antigravity/inst/conversations/c1.db",
 		".t3/userdata/providers/antigravity/inst/conversations/c1.trajectory.json",
 		".t3/userdata/providers/antigravity/inst/brain/c1/.system_generated/logs/transcript.jsonl",
@@ -226,7 +227,7 @@ func TestDirectRead(t *testing.T) {
 		}, false},
 		{"shared antigravity history", []string{
 			`1949485<cat> read(3<HOME/.t3/userdata/providers/antigravity/inst/history.jsonl>, ""..., 4096) = 1`,
-		}, false},
+		}, true},
 		{"non-session file beside a session", []string{
 			`1949485<cat> read(3<HOME/.claude/projects/p/notes.md>, ""..., 4096) = 12`,
 		}, false},
