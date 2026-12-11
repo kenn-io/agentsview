@@ -20,8 +20,9 @@ import (
 // with few distinct values to LowCardinality (see convertToLowCardinality).
 // Version 12 moves pricing metadata out of model_pricing (see
 // movePricingMeta) and stores pricing times as timestamps (see
-// typePricingTimes). Version 13 records launcher-link provenance.
-const SchemaVersion = 13
+// typePricingTimes). Version 13 records launcher-link provenance. Version 14
+// adds the fork source of a session.
+const SchemaVersion = 14
 
 // Metadata keys shared by every archive that pushes into the mirror.
 const (
@@ -262,6 +263,7 @@ var mirrorTables = []tableSpec{
 			col("cwd", tString),
 			col("git_branch", tString),
 			col("source_session_id", tString),
+			col("forked_from_session_id", tString),
 			col("source_version", tString),
 			col("group_key", tString),
 			col("transcript_fidelity", tLowString),

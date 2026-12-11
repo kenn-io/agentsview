@@ -375,6 +375,7 @@ type sessionRow struct {
 	HealthGrade      string      `json:"health_grade,omitempty"`
 	GitBranch        string      `json:"git_branch,omitempty"`
 	ParentSessionID  string      `json:"parent_session_id,omitempty"`
+	ForkedFromID     string      `json:"forked_from_session_id,omitempty" jsonschema:"The session this one was forked from, when parent_session_id is its launcher. Search it for history before the fork; its later messages are not part of this session."`
 	Labels           []string    `json:"labels,omitempty"`
 	Models           []string    `json:"models,omitempty"`
 	PullRequests     []db.PRLink `json:"pull_requests,omitempty" jsonschema:"Pull or merge requests the session's transcript linked to."`
@@ -446,6 +447,7 @@ func toSessionRow(s db.Session) sessionRow {
 		HealthGrade:      strval(s.HealthGrade),
 		GitBranch:        s.GitBranch,
 		ParentSessionID:  strval(s.ParentSessionID),
+		ForkedFromID:     s.ForkedFromSessionID,
 		Labels:           s.Labels,
 		Models:           s.Models,
 		PullRequests:     s.PRLinks,

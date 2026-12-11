@@ -211,6 +211,10 @@ func (r *hostedRefs) session(s *db.Session) {
 	r.add(&s.ID)
 	r.parent(s.ID, &s.ParentSessionID, &s.ParentSessionIDs)
 	s.ParserParentSessionID = nil
+	if s.ForkedFromSessionID != "" {
+		// A plural slot leaves an ambiguous fork source empty instead of failing the read.
+		r.links = append(r.links, hostedLink{owner: s.ID, alias: s.ForkedFromSessionID, field: &s.ForkedFromSessionID, plural: new([]string)})
+	}
 }
 
 func (r *hostedRefs) messages(msgs []db.Message) []db.Message {

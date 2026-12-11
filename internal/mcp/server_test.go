@@ -222,10 +222,10 @@ func TestServer_GetMemoryStatus(t *testing.T) {
 	assert.Equal(t, service.MemoryPartial, status.Status)
 }
 
-// Measured catalogs: full 98,303 bytes, memory 24,940 bytes.
+// Measured catalogs: full 98,897 bytes, memory 24,940 bytes.
 // Increases need review and matching docs/mcp.md updates.
 const (
-	fullCatalogBudget   = 98_500
+	fullCatalogBudget   = 99_000
 	memoryCatalogBudget = 25_000
 )
 

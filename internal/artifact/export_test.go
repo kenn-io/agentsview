@@ -831,6 +831,22 @@ func TestExportManifestVersionTracksPRLinks(t *testing.T) {
 	}
 }
 
+func TestExportManifestVersionTracksForkSource(t *testing.T) {
+	t.Parallel()
+	database := testExportDB(t)
+	store := newTestArtifactStore(t)
+	seedSession(t, database, "sess-1", "alpha", func(sess *db.Session) { sess.ForkedFromSessionID = "original" })
+	_, err := ExportToStore(t.Context(), database, store, ExportOptions{Origin: contractOrigin})
+	require.NoError(t, err)
+	checkpoint := latestStoreCheckpointForTest(t, store, contractOrigin)
+	ref, err := NewRef(contractOrigin, KindManifests, checkpoint.Sessions[contractOrigin+"~sess-1"]+".json")
+	require.NoError(t, err)
+	published, err := decodeManifestWithLimits(readContractArtifact(t, store, ref), productionArtifactLimits())
+	require.NoError(t, err)
+	assert.Equal(t, 9, published.Version)
+	assert.Equal(t, "original", published.Session.ForkedFromSessionID)
+}
+
 func TestExportKeepsAgentSessionNameSeparateFromUserDisplayName(t *testing.T) {
 	t.Parallel()
 

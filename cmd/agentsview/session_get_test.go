@@ -45,6 +45,28 @@ func TestPrintSessionDetailHidesZeroSecretLeak(t *testing.T) {
 		"clean session should not show a Secrets line")
 }
 
+func TestPrintSessionDetailShowsForkSource(t *testing.T) {
+	d := &service.SessionDetail{}
+	d.ID = "fork"
+	parent := "launcher"
+	d.ParentSessionID = &parent
+	d.RelationshipType = "subagent"
+	d.ForkedFromSessionID = "original"
+	var buf bytes.Buffer
+	require.NoError(t, printSessionDetailHuman(&buf, d))
+	out := buf.String()
+	assert.Contains(t, out, "Parent:        launcher (subagent)")
+	assert.Contains(t, out, "Forked From:   original")
+}
+
+func TestPrintSessionDetailHidesEmptyForkSource(t *testing.T) {
+	d := &service.SessionDetail{}
+	d.ID = "s1"
+	var buf bytes.Buffer
+	require.NoError(t, printSessionDetailHuman(&buf, d))
+	assert.NotContains(t, buf.String(), "Forked From")
+}
+
 // stubGetService implements service.SessionService. Only Get and
 // FindSessionIDsByPartial are wired up; every other method panics to
 // surface unintended use. Tests must not exercise them.

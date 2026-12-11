@@ -725,12 +725,13 @@ fixtures retain this field; missing identities remain source-local.
   parent when no record does. The trim drops that run, so copied rows reach no
   table, and re-roots the first own entry. A version 1 `subprocess` entry
   whose `started` field names the current session identifies its launcher;
-  entries inherited from an earlier session do not. Reverified 2026-08-09 by
-  fork-resuming a transcript containing a uuid-less `queued_command`
-  attachment: only uuid-bearing chain entries are replayed into the fork;
-  uuid-less records (queued commands, queue-operations, ai-title, mode) never
-  appear in the replay region, so every uuid-less line in a fork transcript is
-  the fork's own. Reverified
+  entries inherited from an earlier session do not. The launcher replaces the
+  fork source as the parent, so a launched fork keeps its source in
+  `forked_from_session_id`. Reverified 2026-08-09 by fork-resuming a transcript
+  containing a uuid-less `queued_command` attachment: only uuid-bearing chain
+  entries are replayed into the fork; uuid-less records (queued commands,
+  queue-operations, ai-title, mode) never appear in the replay region, so
+  every uuid-less line in a fork transcript is the fork's own. Reverified
   2026-08-09 by forking a fully bg-marked transcript with a plain non-bg
   `--fork-session` process: every replayed line in the new transcript carries
   no `sessionKind` — the writer re-stamps the current process's kind on each
@@ -753,11 +754,11 @@ fixtures retain this field; missing identities remain source-local.
   controlled `claude -p --session-id <uuid>` probe under an isolated
   `CLAUDE_CONFIG_DIR`. Before the deliberately bounded probe was terminated
   during its API retry, Claude had created the exact UUID transcript under
-  `projects/<sanitized-cwd>/`. A working directory containing spaces, `.`, `_`,
-  `@`, and separators confirmed that the producer preserves ASCII letters,
-  digits, and `-` and replaces every other character with `-`. The transcript
-  existed before process exit, so an interrupted wrapper can retain exact
-  recovery evidence. One-shot capture copies the exact root and bounded
+  `projects/<sanitized-cwd>/`. A working directory containing spaces, `.`,
+  `_`, `@`, and separators confirmed that the producer preserves ASCII
+  letters, digits, and `-` and replaces every other character with `-`. The
+  transcript existed before process exit, so an interrupted wrapper can retain
+  exact recovery evidence. One-shot capture copies the exact root and bounded
   subagent tree after an unchanged-file interval, requires every persisted
   child reference to have a captured transcript, and includes every captured
   subagent file even when interruption prevented its link record from being
@@ -772,31 +773,31 @@ fixtures retain this field; missing identities remain source-local.
   child-start failure is persisted as a terminal capture state: later
   `capture report` retries do not discover or attribute a matching transcript
   for an execution that never started. Reverified 2026-08-21 that recovery
-  refuses to seal when the wrapper did not durably record execution completion,
-  even if the transcript is temporarily quiescent and receives more usage
-  later. Reverified 2026-08-21 that exact token projection compares canonical
-  output and context coverage separately for every included session, while
-  crediting a deduplicated snapshot to each source session that contained its
-  equivalent row. It also requires the materialized breakdown length to match
-  its recorded count. A larger context row from another session therefore
-  cannot hide missing delegated input or cache usage. Reverified 2026-08-22
-  that an incomplete category breakdown, malformed included transcript, or
-  unfinished included session withholds computed or mixed cost;
-  provider-reported cost remains authoritative. Reverified 2026-08-27 that
-  raw-capture membership mirrors persisted tool output resolution: it includes
-  regular files at any depth in the session's `tool-results/` directory and,
-  for subagents, the enclosing parent session's `tool-results/` directory.
-  These immutable companions are captured with the appendable transcript so a
-  reconstructed tree preserves the parser's physical inputs. Reverified
-  2026-09-16 against the persisted-output reader and
-  `TestClaudePersistedToolResultUTF8`: the 16 MiB display cap backs up to a
-  UTF-8 boundary before appending its truncation notice. This is an Agentsview
-  limit, not a producer-format limit. The shared first-message preview helper
-  retains its rune-count limit, whitespace trimming, and trailing `...`, as
-  covered by `TestTruncateRespectsRuneBoundaries`. Reverified 2026-09-10 that
-  hosted tool parsing derives skill names from recorded paths without
-  consulting worker-local `SKILL.md` frontmatter or the local parse cache;
-  local parsing retains frontmatter lookup.
+  refuses to seal when the wrapper did not durably record execution
+  completion, even if the transcript is temporarily quiescent and receives
+  more usage later. Reverified 2026-08-21 that exact token projection compares
+  canonical output and context coverage separately for every included session,
+  while crediting a deduplicated snapshot to each source session that
+  contained its equivalent row. It also requires the materialized breakdown
+  length to match its recorded count. A larger context row from another
+  session therefore cannot hide missing delegated input or cache usage.
+  Reverified 2026-08-22 that an incomplete category breakdown, malformed
+  included transcript, or unfinished included session withholds computed or
+  mixed cost; provider-reported cost remains authoritative. Reverified
+  2026-08-27 that raw-capture membership mirrors persisted tool output
+  resolution: it includes regular files at any depth in the session's
+  `tool-results/` directory and, for subagents, the enclosing parent session's
+  `tool-results/` directory. These immutable companions are captured with the
+  appendable transcript so a reconstructed tree preserves the parser's
+  physical inputs. Reverified 2026-09-16 against the persisted-output reader
+  and `TestClaudePersistedToolResultUTF8`: the 16 MiB display cap backs up to
+  a UTF-8 boundary before appending its truncation notice. This is an
+  Agentsview limit, not a producer-format limit. The shared first-message
+  preview helper retains its rune-count limit, whitespace trimming, and
+  trailing `...`, as covered by `TestTruncateRespectsRuneBoundaries`. Reverified
+  2026-09-10 that hosted tool parsing derives skill names from recorded paths
+  without consulting worker-local `SKILL.md` frontmatter or the local parse
+  cache; local parsing retains frontmatter lookup.
   `TestHostedSkillInferenceKeepsNamesLexical` covers this boundary. Reverified
   2026-08-22 against local sessions launched from repository-local
   `REPO/.claude/worktrees/<generated-name>` worktrees: the transcript retains
@@ -6251,9 +6252,9 @@ schemas keep their existing ordering behavior.
   (`nativeThreadRef.driver` and `nativeId`). Observed drivers on disk are
   `claudeAgent`, `codex`, and `antigravity`. The 0.1.14 binary also names
   `kiro`, `cursor`, `grok`, `muse`, `opencode`, `pi`, `acpRegistry`,
-  `openaiCompatible`, `fx`, and `remote` drivers;
-  `parser.T3SessionID` maps every driver that has an AgentsView agent and
-  leaves `acpRegistry`, `openaiCompatible`, `fx`, and `remote` runs top-level. The native ID shape
+  `openaiCompatible`, `fx`, and `remote` drivers; `parser.T3SessionID` maps
+  every driver that has an AgentsView agent and leaves `acpRegistry`,
+  `openaiCompatible`, `fx`, and `remote` runs top-level. The native ID shape
   of the `kiro`, `cursor`, `grok`, `muse`, `opencode`, and `pi` drivers is
   unverified against recorded data. Evidence remains `no-public-source`.
 

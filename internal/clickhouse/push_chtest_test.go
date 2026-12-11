@@ -571,3 +571,27 @@ func TestPushHonorsTargetPushBatchSize(t *testing.T) {
 		})
 	}
 }
+
+func TestPushMirrorsForkSource(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	local, target := seedFixture(t)
+	s := newTestSync(t, local, target, storage.PusherOptions{})
+	_, err := s.Push(ctx, false, nil)
+	require.NoError(t, err)
+
+	session, err := local.GetSessionFull(ctx, fixtureAlphaID)
+	require.NoError(t, err)
+	session.ForkedFromSessionID = "original"
+	require.NoError(t, local.UpsertSession(ctx, *session))
+	_, err = s.Push(ctx, true, nil)
+	require.NoError(t, err)
+
+	store, err := NewStore(ctx, target)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, store.Close()) })
+	got, err := store.GetSessionFull(ctx, fixtureAlphaID)
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	assert.Equal(t, "original", got.ForkedFromSessionID)
+}

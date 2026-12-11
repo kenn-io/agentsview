@@ -11,4 +11,5 @@ func ApplyParsedSessionIdentity(dst *Session, src parser.ParsedSession) {
 	dst.SessionKind = src.SessionKind
 	dst.RecordedProject = src.RecordedProject
 	dst.PRLinks = src.PRLinks
+	dst.ForkedFromSessionID = src.ForkedFromSessionID
 }

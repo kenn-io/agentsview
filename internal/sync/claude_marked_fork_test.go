@@ -63,3 +63,44 @@ func TestClaudeMarkedForkAndLaunchedHelperActivity(t *testing.T) {
 	assert.Equal(t, 3, users)
 	assert.Equal(t, 3, report.Totals.InteractiveSessions)
 }
+
+func TestClaudeLaunchedForkStoresForkSource(t *testing.T) {
+	for _, prefix := range []string{"", "remote~"} {
+		t.Run("prefix="+prefix, func(t *testing.T) {
+			ctx := t.Context()
+			root := t.TempDir()
+			project := filepath.Join(root, "project")
+			require.NoError(t, os.MkdirAll(project, 0o700))
+			fork := `{"type":"derived-from","v":1,"sessions":[{"id":"original","via":"fork"},{"id":"launcher","via":"subprocess","started":"fork"}]}` + "\n" +
+				claudeForkTestLine("user", "u1", "null", "fork", "00", `"forkedFrom":{"sessionId":"original"},`) +
+				claudeForkTestLine("user", "u2", `"u1"`, "fork", "03", "")
+			path := filepath.Join(project, "fork.jsonl")
+			require.NoError(t, os.WriteFile(path, []byte(fork), 0o600))
+			database := dbtest.OpenTestDB(t)
+			engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
+				AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}},
+				Machine:   "local", IDPrefix: prefix,
+			})
+			t.Cleanup(engine.Close)
+			require.Zero(t, engine.SyncAll(ctx, nil).Failed)
+			assertLinks := func() {
+				t.Helper()
+				session, err := database.GetSession(ctx, prefix+"fork")
+				require.NoError(t, err)
+				require.NotNil(t, session)
+				require.NotNil(t, session.ParentSessionID)
+				assert.Equal(t, prefix+"launcher", *session.ParentSessionID)
+				assert.Equal(t, prefix+"original", session.ForkedFromSessionID)
+			}
+			assertLinks()
+
+			f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+			require.NoError(t, err)
+			_, err = f.WriteString(claudeForkTestLine("user", "u3", `"u2"`, "fork", "05", ""))
+			require.NoError(t, err)
+			require.NoError(t, f.Close())
+			engine.SyncPaths([]string{path})
+			assertLinks()
+		})
+	}
+}

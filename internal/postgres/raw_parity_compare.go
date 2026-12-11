@@ -369,11 +369,13 @@ func compareRawParitySnapshots(
 	ls := normalizeParitySession(legacy.Session)
 	hs := normalizeParitySession(hosted.Session)
 	if scopedMachineDevice {
-		// S3-imported legacy sessions apply "<host>~" to both id and source_session_id;
-		// strip only the matched host prefix from the legacy source_session_id so
-		// equivalent scoped sessions pass while genuine differences still fail.
+		// S3-imported legacy sessions apply "<host>~" to id, source_session_id,
+		// and forked_from_session_id; strip only the matched host prefix from the
+		// legacy values so equivalent scoped sessions pass while genuine
+		// differences still fail.
 		if host, _ := parser.StripHostPrefix(legacy.Session.ID); host != "" {
 			ls.SourceSessionID = strings.TrimPrefix(ls.SourceSessionID, host+"~")
+			ls.ForkedFromSessionID = strings.TrimPrefix(ls.ForkedFromSessionID, host+"~")
 		}
 	}
 	compareStructFields("sessions", ls, hs, rawParityMaskedSessionFields, addDiff)

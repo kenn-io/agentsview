@@ -178,6 +178,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     parent_session_id  TEXT,
     parser_parent_session_id TEXT,
     external_parent_session_id TEXT,
+    forked_from_session_id TEXT NOT NULL DEFAULT '',
     parser_relationship_type TEXT,
     relationship_inferred BOOLEAN NOT NULL DEFAULT FALSE,
     spawn_linked       BOOLEAN NOT NULL DEFAULT FALSE,
