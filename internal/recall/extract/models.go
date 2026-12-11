@@ -29,6 +29,7 @@ const (
 	CallRejected CallFailure = iota
 	CallUnreachable
 	CallRefusedKey
+	CallBusy
 )
 
 // ClassifyCallFailure sorts a ListModels or DistillWithRecovery error.
@@ -38,6 +39,9 @@ func ClassifyCallFailure(err error) CallFailure {
 		return CallRefusedKey
 	case errors.Is(err, ErrModelServerUnreachable):
 		return CallUnreachable
+	}
+	if _, ok := errors.AsType[*transientError](err); ok {
+		return CallBusy
 	}
 	if rejection, ok := errors.AsType[*requestStatusError](err); ok &&
 		(rejection.status == http.StatusUnauthorized || rejection.status == http.StatusForbidden) {

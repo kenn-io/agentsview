@@ -236,6 +236,8 @@ func recallCallError(err error, key, rejected string) error {
 		message = "Can't reach the model server. Check the address and that the server is running."
 	case extract.CallRefusedKey:
 		message = recallRefusedKeyMessage(key)
+	case extract.CallBusy:
+		message = "The model server is busy or slow. Try Test again."
 	}
 	return apiError(http.StatusBadGateway, message)
 }
