@@ -2979,8 +2979,9 @@ agentsview friction unlink <fingerprint>
   digest yet. Pass `--date` to build one day, `--rebuild` to rebuild an
   existing day while keeping the sessions it already covered, and `--dry-run`
   to compute without writing. It prints one summary line per day, or the
-  summary JSON with `--json`. A dry run reports how many sessions it left out
-  because they still need review.
+  summary JSON with `--json`. When sessions on a day are still waiting for
+  review, a dry run says its preview is incomplete and how many sessions it
+  leaves out.
 - `friction digest` prints the latest digest as Markdown unless you pass
   `--date` or a range; pass `--format json` to print the stored summary JSON.
 - `friction findings` lists stored findings, while `friction patterns` ranks

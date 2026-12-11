@@ -99,7 +99,7 @@ func newFrictionRunCommand() *cobra.Command {
 					}
 					if r.Pending > 0 {
 						fmt.Fprintf(cmd.ErrOrStderr(),
-							"%s: preview leaves out %d session(s) that still need review\n", r.Date, r.Pending)
+							"%s: incomplete preview, leaves out %d session(s) waiting for review\n", r.Date, r.Pending)
 					}
 				}
 				return nil
@@ -254,7 +254,7 @@ func frictionRunLine(r frictionRunReport) (string, error) {
 	if !r.Written {
 		state = "not written"
 		if r.Pending > 0 {
-			state = fmt.Sprintf("not written; leaves out %d session(s) that still need review", r.Pending)
+			state = fmt.Sprintf("not written; incomplete preview, leaves out %d session(s) waiting for review", r.Pending)
 		}
 	}
 	diagnosticCount := ""

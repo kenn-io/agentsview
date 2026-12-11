@@ -180,8 +180,8 @@ func seedPendingFrictionSession(t *testing.T, d *db.DB) {
 func TestFrictionRunDryRunReportsPendingSessions(t *testing.T) {
 	const line = "2026-09-14: 0 session(s) scanned; 0 correction(s), 0 error(s), 0 workaround(s), " +
 		"0 deferral(s), 0 pattern(s), 0 frustration(s), 0 interruption(s); 0 P0 alert(s) " +
-		"(not written; leaves out 1 session(s) that still need review)\n"
-	const note = "2026-09-14: preview leaves out 1 session(s) that still need review\n"
+		"(not written; incomplete preview, leaves out 1 session(s) waiting for review)\n"
+	const note = "2026-09-14: incomplete preview, leaves out 1 session(s) waiting for review\n"
 
 	t.Run("local", func(t *testing.T) {
 		dataDir := testDataDir(t)
