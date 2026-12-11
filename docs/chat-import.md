@@ -82,17 +82,19 @@ supported. Set up Chrome once:
 
 1. Click **Set up Chrome** on the Chrome card in **Import conversations**, or
    run `agentsview source chrome setup`.
-2. If AgentsView is already running, restart it. AgentsView opens its Chrome
-   connection only after setup, so a server started before setup cannot reach
-   Chrome.
+2. If you ran the command while AgentsView was running, restart AgentsView. It
+   opens its Chrome connection at startup only when setup has already run. The
+   **Set up Chrome** button opens the connection right away.
 3. Open `chrome://extensions` in Chrome and turn on **Developer mode**.
 4. Click **Load unpacked** and select the extension folder that the card shows
    or the command prints.
 
 Keep Chrome open while Sync runs. If your executable path or data directory
 changes, rerun setup and reload the extension at `chrome://extensions`. After
-an upgrade mismatch, restart AgentsView if you upgraded it, rerun setup, reload
-the extension, and click **Sync** again. The extension reconnects automatically
+an upgrade, Sync may report that the extension needs an update. Click **Set up
+Chrome**, reload the extension, and click **Sync** again. If you use the command
+instead, restart AgentsView first so the running server matches the extension
+the command writes. The extension reconnects automatically
 when AgentsView restarts. Registration is per OS user, and the last setup wins.
 AgentsView uses the first Chrome profile that connects until it disconnects.
 
@@ -129,8 +131,8 @@ macOS and Linux. Also delete the native host registration for your platform:
   `$CHROME_CONFIG_HOME/google-chrome` first, then
   `$XDG_CONFIG_HOME/google-chrome`, then `~/.config/google-chrome`.
 
-If Sync reports a disconnected host after setup, restart AgentsView if it was
-running during setup, then open Chrome and enable the extension at
+If Sync reports a disconnected host after setup, restart AgentsView if you ran
+the setup command while it was running, then open Chrome and enable the extension at
 `chrome://extensions`. If it still fails, check the server startup error log
 for a Chrome host endpoint bind failure.
 
@@ -148,9 +150,10 @@ Claude.ai session, including Google sign-in.
 If Sync needs authentication, the card shows **Signed out**. Click **Sign in**,
 complete sign-in in the Chrome profile that has the AgentsView extension, then
 return and click **Sync**. Enable the extension in only one Chrome profile.
-Sync uses the first profile that connects. **Update needed** offers **Set up
-Chrome** and asks you to restart AgentsView if you upgraded it. **Sync** stays
-enabled while Chrome is connected. While Sync runs, progress replaces the file
+Sync uses the first profile that connects. **Update needed** means the
+extension doesn't match this version of AgentsView. Click **Set up Chrome**,
+then reload the extension at `chrome://extensions`. **Sync** stays enabled
+while Chrome is connected. While Sync runs, progress replaces the file
 upload area and **Stop** cancels the run. Finished runs show the new, updated,
 unchanged, and error counts. Other failures show **Sync failed** with a
 **Retry** button.
@@ -234,8 +237,9 @@ command line.
 
 1. Set up the Chrome extension by following
    [Sync Claude.ai chats](#sync-claudeai-chats). If you set it up before this
-   release, rerun `agentsview source chrome setup`, reload the extension at
-   `chrome://extensions`, and approve its new access to `chatgpt.com`.
+   release, click **Set up Chrome** or rerun `agentsview source chrome setup`,
+   reload the extension at `chrome://extensions`, and approve its new access to
+   `chatgpt.com`.
 2. Sign in to ChatGPT in the Chrome profile that has the extension enabled.
 3. Open **Import conversations**, select **ChatGPT**, and click **Sync** on the
    Chrome card above the ZIP upload. Alternatively, with AgentsView and Chrome
