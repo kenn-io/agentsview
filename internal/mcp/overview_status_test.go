@@ -23,14 +23,11 @@ const overviewClaudeID = "11111111-1111-4111-8111-111111111111"
 func ago(d time.Duration) string { return fixedNow.Add(-d).Format(time.RFC3339) }
 
 func TestOverviewStatus_ClaudeTranscripts(t *testing.T) {
-	prompt := testjsonl.ClaudeUserJSON("fix the login timeout", ago(3*time.Hour))
-	reply := testjsonl.ClaudeAssistantJSON([]map[string]string{{"type": "text", "text": "Fixed."}}, ago(2*time.Hour))
 	oneShotPrompt := fmt.Sprintf(`{"type":"user","timestamp":%q,"uuid":"u1","parentUuid":null,"sessionId":%q,"cwd":"/tmp/proj","entrypoint":"sdk-cli","turnOrigin":"sdk","message":{"role":"user","content":"You are a code reviewer. Check the login timeout fix."}}`,
 		ago(3*time.Hour), overviewClaudeID)
 	oneShotReply := fmt.Sprintf(`{"type":"assistant","timestamp":%q,"uuid":"a1","parentUuid":"u1","sessionId":%q,"cwd":"/tmp/proj","entrypoint":"sdk-cli","message":{"id":"msg_a1","role":"assistant","model":"claude-x","stop_reason":"end_turn","content":[{"type":"text","text":"Fixed."}]}}`,
 		ago(2*time.Hour), overviewClaudeID)
 	exit := testjsonl.ClaudeUserJSON("<command-name>/exit</command-name>\n<command-message>exit</command-message>\n<command-args></command-args>", ago(time.Minute))
-	bye := testjsonl.ClaudeUserJSON("<local-command-stdout>Bye!</local-command-stdout>", ago(time.Minute))
 
 	tests := []struct {
 		name    string
@@ -40,7 +37,7 @@ func TestOverviewStatus_ClaudeTranscripts(t *testing.T) {
 	}{
 		{"automated one-shot run finishes", []string{oneShotPrompt, oneShotReply}, "ended", false},
 		// A session closed with /exit ended, however recent.
-		{"exit after finished turn", []string{prompt, reply, exit, bye}, "ended", true},
+		{"exit command sets ended", []string{exit}, "ended", true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

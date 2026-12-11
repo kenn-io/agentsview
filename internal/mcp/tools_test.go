@@ -526,12 +526,9 @@ func TestGetSessionOverview_Status(t *testing.T) {
 			state("awaiting_user", old)(s)
 			s.IsAutomated = true
 		}, "", "waiting_on_user"},
-		{"finished turn non-interactive fork", func(s *db.Session) {
+		{"finished turn non-interactive run", func(s *db.Session) {
 			state("awaiting_user", old)(s)
 			s.SessionKind = parser.SessionKindNonInteractive
-			// A non-interactive session with no parent could be a user's own
-			// run; the parent marks this one as spawned by another session.
-			s.ParentSessionID, s.RelationshipType = new("parent"), "fork"
 		}, "", "ended"},
 		{"finished turn subagent", func(s *db.Session) {
 			state("awaiting_user", old)(s)
