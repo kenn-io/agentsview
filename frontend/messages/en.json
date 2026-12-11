@@ -3486,6 +3486,7 @@
   "settings_recall_toggle_label": "Recall",
   "settings_recall_save": "Save",
   "settings_recall_saving": "Saving…",
+  "settings_recall_test_needed": "Click Test to check this model.",
   "settings_recall_save_failed": "Couldn't save Recall settings.",
   "recall_page_set_up": "Set up Recall"
 }

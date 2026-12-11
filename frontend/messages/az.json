@@ -3475,6 +3475,7 @@
   "settings_recall_toggle_label": "Yada salma",
   "settings_recall_save": "Saxla",
   "settings_recall_saving": "Saxlanılır…",
+  "settings_recall_test_needed": "Bu modeli yoxlamaq üçün Yoxla düyməsinə basın.",
   "settings_recall_save_failed": "Yada salma ayarlarını saxlamaq alınmadı.",
   "recall_page_set_up": "Yada salmanı qur"
 }

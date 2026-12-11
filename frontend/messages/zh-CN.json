@@ -3359,6 +3359,7 @@
   "settings_recall_toggle_label": "召回",
   "settings_recall_save": "保存",
   "settings_recall_saving": "正在保存…",
+  "settings_recall_test_needed": "点击“测试”检查此模型。",
   "settings_recall_save_failed": "无法保存召回设置。",
   "recall_page_set_up": "设置召回"
 }

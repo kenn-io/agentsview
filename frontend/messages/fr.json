@@ -3512,6 +3512,7 @@
   "settings_recall_toggle_label": "Rappel",
   "settings_recall_save": "Enregistrer",
   "settings_recall_saving": "Enregistrement…",
+  "settings_recall_test_needed": "Cliquez sur Tester pour vérifier ce modèle.",
   "settings_recall_save_failed": "Impossible d’enregistrer les réglages du rappel.",
   "recall_page_set_up": "Configurer le rappel"
 }

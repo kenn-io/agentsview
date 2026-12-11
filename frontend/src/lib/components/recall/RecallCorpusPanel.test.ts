@@ -673,6 +673,64 @@ describe("RecallCorpusPanel", () => {
     });
   });
 
+  it("keeps progress pages the user loaded when the status poll returns the same generation", async () => {
+    const defaultFetch = fetchMock as unknown as (input: RequestInfo | URL) => Promise<Response>;
+    const progressUrls: string[] = [];
+    const row = (id: string, title: string) => ({
+      session_id: id,
+      generation_fingerprint: "generation-active",
+      state: "pending",
+      unit_cursor: 0,
+      units_total: 3,
+      updated_at: "2026-07-23T11:45:00Z",
+      session_title: title,
+      project: "agentsview",
+      agent: "codex",
+    });
+    fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = requestUrl(input);
+      if (url.includes("/recall/extraction/progress")) {
+        progressUrls.push(url);
+        const second = url.includes("cursor=page-2");
+        return new Response(
+          JSON.stringify({
+            generation_fingerprint: "generation-active",
+            progress: [second ? row("s2", "Second page session") : row("s1", "First page session")],
+            ...(second ? {} : { next_cursor: "page-2" }),
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return defaultFetch(input);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    const button = (label: string) =>
+      Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find(
+        (candidate) => candidate.textContent?.trim() === label,
+      );
+    try {
+      component = mount(RecallCorpusPanel, { target: document.body });
+      await vi.waitFor(() => expect(button("Show progress")).toBeDefined());
+      button("Show progress")!.click();
+      await vi.waitFor(() => expect(button("Load more progress")).toBeDefined());
+      button("Load more progress")!.click();
+      await vi.waitFor(() => {
+        expect(document.body.textContent).toContain("First page session");
+        expect(document.body.textContent).toContain("Second page session");
+      });
+      const requestsBefore = progressUrls.length;
+
+      await vi.advanceTimersByTimeAsync(15_000);
+      await tick();
+
+      expect(progressUrls).toHaveLength(requestsBefore);
+      expect(document.body.textContent).toContain("Second page session");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("returns refresh to idle when pending progress is hidden", async () => {
     const defaultFetch = fetchMock as unknown as (
       input: RequestInfo | URL,

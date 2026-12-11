@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { formatCount } from "../../utils/format.js";
   import {
     Button,
@@ -539,6 +540,8 @@
   });
 
   const configured = $derived(status?.configured ?? false);
+  // A poll that returns the same generation leaves paged progress alone.
+  const fingerprint = $derived(status?.fingerprint);
   $effect(() => {
     if (!configured) return;
     const timer = setInterval(() => void pollStatus(), STATUS_POLL_MS);
@@ -548,8 +551,9 @@
   $effect(() => {
     if (!progressExpanded) return;
     void progressState;
-    void status?.fingerprint;
-    void loadProgress();
+    void fingerprint;
+    // loadProgress reads status too; only a new generation or filter reloads.
+    untrack(() => void loadProgress());
   });
 </script>
 

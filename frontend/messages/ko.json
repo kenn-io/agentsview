@@ -3365,6 +3365,7 @@
   "settings_recall_toggle_label": "리콜",
   "settings_recall_save": "저장",
   "settings_recall_saving": "저장 중…",
+  "settings_recall_test_needed": "테스트를 눌러 이 모델을 확인하세요.",
   "settings_recall_save_failed": "리콜 설정을 저장하지 못했습니다.",
   "recall_page_set_up": "리콜 설정"
 }

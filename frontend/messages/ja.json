@@ -3435,6 +3435,7 @@
   "settings_recall_toggle_label": "リコール",
   "settings_recall_save": "保存",
   "settings_recall_saving": "保存中…",
+  "settings_recall_test_needed": "「テスト」をクリックして、このモデルを確認してください。",
   "settings_recall_save_failed": "リコールの設定を保存できませんでした。",
   "recall_page_set_up": "リコールを設定"
 }
