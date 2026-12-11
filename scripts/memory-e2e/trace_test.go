@@ -91,6 +91,12 @@ func TestDirectRead(t *testing.T) {
 		{"archive name as a prefix only", []string{
 			`1949485<cat> splice(3<ROOT/home-old/.claude/projects/p/s.jsonl>, NULL, 5<pipe:[1766297259]>, NULL, 1048576, 0) = 2`,
 		}, false},
+		{"cat of the goose session database", []string{
+			`1949485<cat> splice(3<ROOT/home/.local/share/goose/sessions/sessions.db>, NULL, 5<pipe:[1766979940]>, NULL, 1048576, 0) = 4096`,
+		}, true},
+		{"sqlite3 on the crush database", []string{
+			`1949530<sqlite3> pread64(3<ROOT/home/.local/share/crush/crush.db>, ""..., 4096, 0) = 4096`,
+		}, true},
 		{"config in the data directory", []string{
 			`1949485<cat> splice(3<ROOT/data/config.toml>, NULL, 5<pipe:[1766979940]>, NULL, 1048576, 0) = 4`,
 		}, false},
@@ -129,6 +135,8 @@ func TestProtectedPathsCoverIndexedDirectories(t *testing.T) {
 		filepath.Join(resolved, ".claude", "projects"),
 		filepath.Join(resolved, ".codex", "sessions"),
 		filepath.Join(resolved, ".codex", "archived_sessions"),
+		filepath.Join(resolved, ".local", "share", "goose", "sessions"),
+		filepath.Join(resolved, ".local", "share", "crush"),
 		filepath.Join(data, "sessions.db"),
 		filepath.Join(data, "sessions.db-wal"),
 		filepath.Join(data, "sessions.db-shm"),

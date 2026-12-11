@@ -75,6 +75,15 @@ func TestGradeRun(t *testing.T) {
 	}
 }
 
+func TestGradeRunKeepsIdentifierPunctuation(t *testing.T) {
+	expected := []string{"idx_orders_customer_created"}
+	assert.True(t, gradeRun("ANSWER: `idx_orders_customer_created`.", expected))
+	assert.True(t, gradeRun("ANSWER: **IDX_ORDERS_CUSTOMER_CREATED**", expected))
+	assert.False(t, gradeRun("ANSWER: idx-orders-customer-created", expected))
+	assert.False(t, gradeRun("ANSWER: idx orders customer created", expected))
+	assert.False(t, gradeRun("ANSWER: idxorderscustomercreated", expected))
+}
+
 func TestPreflight(t *testing.T) {
 	found := func(string) (string, error) { return "/usr/bin/strace", nil }
 	writeLog := func(argv []string) error {
@@ -223,4 +232,50 @@ func TestBuildEnvsAreSeparate(t *testing.T) {
 	}
 	assert.NotEqual(t, envs[0].dataDir, envs[1].dataDir)
 	assert.NotEqual(t, envs[0].binDir, envs[1].binDir)
+}
+
+func TestBuildEnvRefusesExistingEntry(t *testing.T) {
+	tests := []struct {
+		name  string
+		setup func(t *testing.T, entry, sentinel string) string
+	}{
+		{"symlink to an earlier build", func(t *testing.T, entry, sentinel string) string {
+			t.Helper()
+			require.NoError(t, os.Symlink(sentinel, entry))
+			return filepath.Join(filepath.Dir(sentinel), "new")
+		}},
+		{"regular file", func(t *testing.T, entry, sentinel string) string {
+			t.Helper()
+			require.NoError(t, os.WriteFile(entry, []byte("user file"), 0o700))
+			return sentinel
+		}},
+		{"input is the entry", func(t *testing.T, entry, _ string) string {
+			t.Helper()
+			require.NoError(t, os.WriteFile(entry, []byte("user file"), 0o700))
+			return entry
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			sentinel := filepath.Join(root, "old")
+			require.NoError(t, os.WriteFile(sentinel, []byte("old build"), 0o700))
+			require.NoError(t, os.WriteFile(filepath.Join(root, "new"), []byte("new build"), 0o700))
+			dir := filepath.Join(root, "out", "build-1")
+			entry := filepath.Join(dir, "bin", "agentsview")
+			require.NoError(t, os.MkdirAll(filepath.Dir(entry), 0o700))
+			bin := tt.setup(t, entry, sentinel)
+			before, err := os.ReadFile(entry)
+			require.NoError(t, err)
+
+			_, err = newBuildEnv(dir, "b", bin)
+			require.ErrorContains(t, err, "use a new --output")
+			after, err := os.ReadFile(entry)
+			require.NoError(t, err)
+			assert.Equal(t, before, after)
+			old, err := os.ReadFile(sentinel)
+			require.NoError(t, err)
+			assert.Equal(t, "old build", string(old))
+		})
+	}
 }

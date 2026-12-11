@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -272,6 +273,9 @@ func newBuildEnv(dir, label, bin string) (*buildEnv, error) {
 	entry := filepath.Join(b.binDir, ownProcessName)
 	if err := os.Symlink(bin, entry); err != nil {
 		if err := copyFile(bin, entry); err != nil {
+			if errors.Is(err, fs.ErrExist) {
+				return nil, fmt.Errorf("memory-e2e compare: %s already exists; use a new --output", entry)
+			}
 			return nil, err
 		}
 	}
@@ -318,7 +322,17 @@ func copyFile(from, to string) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(to, body, 0o700)
+	// O_EXCL never writes through an existing entry, so a reused output
+	// directory can't overwrite an earlier run's input build.
+	f, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o700)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(body); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
 }
 
 // compareSession is the agent command for one run: the full MCP profile and
@@ -364,6 +378,14 @@ func comparePrompt(q question, archive string) string {
 
 // gradeRun reports whether the last ANSWER line holds exactly the expected
 // values, slot by slot, ignoring case and punctuation.
+// normalizeSlot lowercases an answer slot, collapses its whitespace, and
+// trims wrapper formatting such as backticks, bold, quotes, a leading #,
+// and trailing punctuation. Interior punctuation stays, so
+// idx_orders_customer_created and idx-orders-customer-created differ.
+func normalizeSlot(s string) string {
+	return strings.Trim(strings.Join(strings.Fields(strings.ToLower(s)), " "), "*`\"'#.,;:!? ")
+}
+
 func gradeRun(answer string, expected []string) bool {
 	var last string
 	found := false
@@ -381,7 +403,7 @@ func gradeRun(answer string, expected []string) bool {
 		return false
 	}
 	for i, slot := range slots {
-		if normalizePhrase(slot) != normalizePhrase(expected[i]) {
+		if normalizeSlot(slot) != normalizeSlot(expected[i]) {
 			return false
 		}
 	}

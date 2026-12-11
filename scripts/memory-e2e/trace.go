@@ -30,16 +30,13 @@ func traceArgs(log string, argv []string) []string {
 	}, argv...)
 }
 
-// protectedPaths lists every transcript directory the indexer reads under
-// archive, from each file-based agent's default directories, plus the
-// build's database files. Paths are resolved through symlinks so they match
+// protectedPaths lists every session directory the indexer reads under
+// archive, from each agent's default directories (file-based and
+// database-backed), plus the build's database files. Paths are resolved through symlinks so they match
 // the kernel paths strace prints.
 func protectedPaths(archive, dataDir string) []string {
 	var out []string
 	for _, def := range parser.Registry {
-		if !def.FileBased {
-			continue
-		}
 		for _, rel := range def.DefaultDirs {
 			out = append(out, resolvePath(filepath.Join(archive, rel)))
 		}
