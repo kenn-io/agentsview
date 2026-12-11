@@ -2759,7 +2759,7 @@
   "import_sync_setup_failed": "セットアップに失敗しました",
   "import_sync_extension_folder": "拡張機能フォルダー",
   "import_sync_copy_folder": "拡張機能フォルダーをコピー",
-  "import_sync_setup_load": "{url} を開きます。AgentsView が表示されていれば「再読み込み」をクリックしてください。表示されていなければ、デベロッパー モードをオンにして「パッケージ化されていない拡張機能を読み込む」を選び、このフォルダーを選択してください。",
+  "import_sync_setup_load": "{url} を開きます。AgentsView が一覧にあり、このフォルダーから読み込まれている場合は「再読み込み」をクリックしてください。別のフォルダーから読み込まれている場合は、先に削除してください。そのあとデベロッパー モードをオンにして「パッケージ化されていない拡張機能を読み込む」を選び、このフォルダーを選択してください。",
   "import_sync_launcher_missing": "Chrome Sync は、移動された AppImage など、存在しなくなった AgentsView プログラムを参照しています。Chrome をセットアップをクリックして修復してください。",
   "import_sync_open_chrome": "AgentsView 拡張機能を有効にした状態で Chrome を開いてください。",
   "import_sync_tab_note": "{site} のタブが開いていない場合、同期時にバックグラウンドでタブを開きます。同期後もタブは開いたままになります。",
