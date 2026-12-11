@@ -22,6 +22,7 @@ function paint(stored: string | null, deviceDark: boolean): string | undefined {
 describe("color-scheme.js", () => {
   afterEach(() => {
     document.head.querySelectorAll('meta[name="color-scheme"]').forEach((meta) => meta.remove());
+    document.documentElement.classList.remove("dark");
     localStorage.removeItem("theme");
     vi.restoreAllMocks();
   });
@@ -40,5 +41,18 @@ describe("color-scheme.js", () => {
 
   it("follows a light device when no mode was saved", () => {
     expect(paint(null, false)).toBe("light");
+  });
+
+  // kit-ui's stylesheet sets :root to light and only :root.dark to dark, so
+  // without the class the page turns white once the stylesheet loads and
+  // stays white until the app starts.
+  it("keeps a dark page dark once the stylesheet loads", () => {
+    paint("dark", false);
+    expect(document.documentElement.classList.contains("dark")).toBe(true);
+  });
+
+  it("leaves a light page light once the stylesheet loads", () => {
+    paint("light", true);
+    expect(document.documentElement.classList.contains("dark")).toBe(false);
   });
 });
