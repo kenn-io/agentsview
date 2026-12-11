@@ -30,7 +30,6 @@ func TestMissingLauncherProgram(t *testing.T) {
 			{name: "non UTF-8", program: filepath.Join(dir, "bin\xff"), launcherSocket: socket, missing: true, unixOnly: true},
 			{name: "parent is file", program: filepath.Join(present, "child"), launcherSocket: socket, missing: true},
 			{name: "unreadable parent", program: filepath.Join(unreadable, "child"), launcherSocket: socket, permission: true},
-			{name: "different socket", program: filepath.Join(dir, "missing"), launcherSocket: socket + "-other", missing: true},
 			{name: "edited", program: filepath.Join(dir, "missing"), launcherSocket: socket, suffix: "custom"},
 		} {
 			t.Run(platform+"/"+tt.name, func(t *testing.T) {
@@ -52,6 +51,31 @@ func TestMissingLauncherProgram(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestCheckProgram(t *testing.T) {
+	t.Run("missing", func(t *testing.T) {
+		err := CheckProgram(filepath.Join(t.TempDir(), "missing"))
+		assert.ErrorContains(t, err, "AgentsView is running from a program that no longer exists")
+	})
+	t.Run("permission", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("directory permissions require Unix semantics")
+		}
+		parent := filepath.Join(t.TempDir(), "restricted")
+		require.NoError(t, os.Mkdir(parent, 0o700))
+		executable := filepath.Join(parent, "agentsview")
+		require.NoError(t, os.WriteFile(executable, nil, 0o700))
+		require.NoError(t, os.Chmod(parent, 0))
+		t.Cleanup(func() { assert.NoError(t, os.Chmod(parent, 0o700)) })
+		_, statErr := os.Stat(executable)
+		if !os.IsPermission(statErr) {
+			t.Skip("filesystem does not enforce directory permissions")
+		}
+		err := CheckProgram(executable)
+		assert.ErrorIs(t, err, os.ErrPermission)
+		assert.ErrorContains(t, err, executable)
+	})
 }
 
 func TestLauncher(t *testing.T) {

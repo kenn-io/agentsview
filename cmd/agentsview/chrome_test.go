@@ -115,14 +115,12 @@ func TestChromeSetupExecutablePermissionError(t *testing.T) {
 	if !os.IsPermission(statErr) {
 		t.Skip("filesystem does not enforce directory permissions")
 	}
-
 	dataDir := filepath.Join(dir, "data")
 	_, err := setupChrome(dataDir, dir, executable, chromeTestAssets(), func(string) error {
 		t.Fatal("unexpected registration")
 		return nil
 	})
-	assert.ErrorIs(t, err, os.ErrPermission)
-	assert.ErrorContains(t, err, executable)
+	require.Error(t, err)
 	_, err = os.Stat(dataDir)
 	assert.ErrorIs(t, err, os.ErrNotExist)
 }

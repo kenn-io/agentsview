@@ -53,8 +53,6 @@ const syncButton = () => screen.getByRole("button", { name: m.import_sync() }) a
 const setupButton = () =>
   screen.getByRole("button", { name: m.import_sync_setup() }) as HTMLButtonElement;
 const folder = "/home/me/.agentsview/chrome/extension";
-const setupSteps =
-  "Open chrome://extensions. If AgentsView is listed and was loaded from this folder, click Reload on it. Otherwise, remove any AgentsView loaded from another folder, turn on Developer mode, choose Load unpacked, and select this folder.";
 async function clickSync() {
   await waitFor(() => expect(syncButton().disabled).toBe(false));
   await fireEvent.click(syncButton());
@@ -103,28 +101,19 @@ it("disables Sync while checking, then shows the live connection", async () => {
   expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
 });
 
-it.each(["disconnected", "extension-update"])(
-  "shows recovery for a missing launcher in %s",
-  async (state) => {
-    if (state === "extension-update") {
-      syncBrowser.mockRejectedValueOnce(
-        new ApiError(0, "Server error text", "chrome_host_update_required"),
-      );
-    } else {
-      chromeStatus.mockResolvedValue({ connected: false, launcher_program_missing: true });
-    }
-    render(ImportModal, props());
-    if (state === "extension-update") {
-      await clickSync();
-      chromeStatus.mockResolvedValue({ connected: false, launcher_program_missing: true });
-      await fireEvent.focus(window);
-    }
-    await waitFor(() => expect(screen.getByText(m.import_sync_launcher_missing())).toBeTruthy());
-    expect(setupButton()).toBeTruthy();
-    expect(screen.queryByText(m.import_sync_open_chrome())).toBeNull();
-    expect(screen.queryByText(m.import_sync_update_app())).toBeNull();
-  },
-);
+it("shows recovery for a missing launcher after an extension update", async () => {
+  syncBrowser.mockRejectedValueOnce(
+    new ApiError(0, "Server error text", "chrome_host_update_required"),
+  );
+  render(ImportModal, props());
+  await clickSync();
+  chromeStatus.mockResolvedValue({ connected: false, launcher_program_missing: true });
+  await fireEvent.focus(window);
+  await waitFor(() => expect(screen.getByText(m.import_sync_launcher_missing())).toBeTruthy());
+  expect(setupButton()).toBeTruthy();
+  expect(screen.queryByText(m.import_sync_open_chrome())).toBeNull();
+  expect(screen.queryByText(m.import_sync_update_app())).toBeNull();
+});
 
 it.each([
   {
@@ -193,13 +182,15 @@ it("follows live status for the missing launcher after setup", async () => {
   });
   render(ImportModal, props());
   await waitFor(() => expect(screen.getByText(m.import_sync_launcher_missing())).toBeTruthy());
+  expect(screen.queryByText(m.import_sync_open_chrome())).toBeNull();
+  expect(screen.queryByText(m.import_sync_update_app())).toBeNull();
   await fireEvent.click(setupButton());
-  await waitFor(() => expect(screen.getByText(setupSteps)).toBeTruthy());
-  expect(screen.queryByText(m.import_sync_launcher_missing())).toBeNull();
+  await waitFor(() => expect(screen.getByText(m.import_sync_setup_load({ url: "chrome://extensions" }))).toBeTruthy());
+  await waitFor(() => expect(screen.queryByText(m.import_sync_launcher_missing())).toBeNull());
   chromeStatus.mockResolvedValue({ connected: false, launcher_program_missing: true });
   await fireEvent.focus(window);
   await waitFor(() => expect(screen.getByText(m.import_sync_launcher_missing())).toBeTruthy());
-  expect(screen.getByText(setupSteps)).toBeTruthy();
+  expect(screen.getByText(m.import_sync_setup_load({ url: "chrome://extensions" }))).toBeTruthy();
 });
 
 it("shows the server's error when Chrome setup fails", async () => {
