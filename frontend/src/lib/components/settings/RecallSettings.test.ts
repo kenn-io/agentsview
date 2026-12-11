@@ -133,6 +133,23 @@ describe("RecallSettings", () => {
     expect(toggle().disabled).toBe(false);
   });
 
+  it("keeps Recall off after Test fails on the saved setup", async () => {
+    settings.recallExtract = saved({ endpoint: "http://localhost:11434/…", model: "qwen3:8b" });
+    render(RecallSettings);
+    expect(toggle().disabled).toBe(false);
+
+    await listModels(["qwen3:8b"]);
+    expect(toggle().disabled).toBe(false);
+
+    testRoute.mockRejectedValueOnce(apiError("qwen3:8b can't write Recall entries."));
+    await fireEvent.click(testButton());
+    await screen.findByText("qwen3:8b can't write Recall entries.");
+    expect(toggle().disabled).toBe(true);
+
+    await checkModel();
+    expect(toggle().disabled).toBe(false);
+  });
+
   it("labels the switch with its state", () => {
     settings.recallExtract = saved({ enabled: true, model: "qwen3:8b" });
     const { unmount } = render(RecallSettings);
