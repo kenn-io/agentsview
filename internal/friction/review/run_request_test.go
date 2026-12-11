@@ -67,12 +67,13 @@ func TestRunnerRunReviewsUnreviewedSessions(t *testing.T) {
 		assert.Empty(t, rulesOf(t, d, "old"), "a day outside the window stays unreviewed")
 	})
 	t.Run("single_date_counts_them", func(t *testing.T) {
-		d, r := setup(t, map[string]string{"a": "2026-09-14", "b": "2026-09-15"})
+		d, r := setup(t, map[string]string{"a": "2026-09-14", "old": "2026-09-14", "b": "2026-09-15"})
+		stamp(t, d, "old", "friction-v2")
 		var reviewed []string
 		reports, err := runReports(t, r, RunRequest{Date: "2026-09-14", ReviewSession: reviewer(t, d, &reviewed)})
 		require.NoError(t, err)
-		assert.Equal(t, map[string]int{"2026-09-14": 1}, scanned(reports))
-		assert.Equal(t, []string{"a"}, reviewed)
+		assert.Equal(t, map[string]int{"2026-09-14": 2}, scanned(reports))
+		assert.ElementsMatch(t, []string{"a", "old"}, reviewed)
 	})
 	t.Run("bare_rebuild_reviews_a_changed_digest_member", func(t *testing.T) {
 		d, r := setup(t, map[string]string{"a": "2026-09-15"})
@@ -110,15 +111,6 @@ func TestRunnerRunReviewsUnreviewedSessions(t *testing.T) {
 			assert.Empty(t, reviewed)
 		})
 	}
-	t.Run("older_rules_are_reviewed_before_the_day_builds", func(t *testing.T) {
-		d, r := setup(t, map[string]string{"old": "2026-09-14"})
-		stamp(t, d, "old", "friction-v2")
-		var reviewed []string
-		reports, err := runReports(t, r, RunRequest{Date: "2026-09-14", ReviewSession: reviewer(t, d, &reviewed)})
-		require.NoError(t, err)
-		assert.Equal(t, []string{"old"}, reviewed)
-		assert.Equal(t, map[string]int{"2026-09-14": 1}, scanned(reports))
-	})
 	t.Run("existing_digest_is_returned_without_reviewing_late_sessions", func(t *testing.T) {
 		d, r := setup(t, map[string]string{"a": "2026-09-14"})
 		var reviewed []string

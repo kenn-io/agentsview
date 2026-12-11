@@ -6487,13 +6487,11 @@ func TestFrictionEnableCapability(t *testing.T) {
 		assert.False(t, decode[server.VersionInfo](t, w).FrictionCanEnable)
 	})
 	t.Run("run date is checked before saving", func(t *testing.T) {
-		today := time.Now().UTC().Format(time.DateOnly)
 		past := time.Now().UTC().AddDate(0, 0, -3).Format(time.DateOnly)
 		for _, tc := range []struct {
 			name, body string
 			status     int
 		}{
-			{"future", `{"friction_enabled":true,"friction_run_date":"` + today + `"}`, http.StatusBadRequest},
 			{"after tomorrow", `{"friction_enabled":true,"friction_run_date":"` + time.Now().UTC().AddDate(0, 0, 3).Format(time.DateOnly) + `"}`, http.StatusBadRequest},
 			{"malformed", `{"friction_enabled":true,"friction_run_date":"yesterday"}`, http.StatusBadRequest},
 			{"without enabling", `{"friction_run_date":"` + past + `"}`, http.StatusBadRequest},

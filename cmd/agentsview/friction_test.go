@@ -323,34 +323,49 @@ func TestFrictionFindingsAndPatterns(t *testing.T) {
 	}
 }
 
-func TestRunFrictionReviewHTTPKeepsSavedDaysOnServerError(t *testing.T) {
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusInternalServerError)
-		_, _ = w.Write([]byte(`{"error":"internal error","reports":[{"date":"2026-09-14","written":true,"summary":{"date":"2026-09-14"}}]}`))
-	}))
-	t.Cleanup(ts.Close)
+func TestRunFrictionReviewHTTPReportsServerError(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		serve   func(http.ResponseWriter)
+		wantErr string
+		hint    string
+		days    []string
+	}{
+		{
+			name: "json body keeps saved days",
+			serve: func(w http.ResponseWriter) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = w.Write([]byte(`{"error":"internal error","reports":[{"date":"2026-09-14","written":true,"summary":{"date":"2026-09-14"}}]}`))
+			},
+			wantErr: "friction run stopped after 2026-09-14: HTTP 500: internal error",
+			hint:    "hint: check the server's log on the host serving this archive\n",
+			days:    []string{"2026-09-14"},
+		},
+		{
+			name:    "plain text body",
+			serve:   func(w http.ResponseWriter) { http.Error(w, "bad gateway", http.StatusBadGateway) },
+			wantErr: "friction run: HTTP 502: bad gateway",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { tc.serve(w) }))
+			t.Cleanup(ts.Close)
 
-	reports, err := runFrictionReviewHTTP(t.Context(), ts.URL, "", review.RunRequest{})
+			reports, err := runFrictionReviewHTTP(t.Context(), ts.URL, "", review.RunRequest{})
 
-	require.EqualError(t, err, "friction run stopped after 2026-09-14: HTTP 500: internal error")
-	var stderr bytes.Buffer
-	writeCLIDiagnostic(&stderr, contextualizeCLIError(nil, err, false))
-	assert.Equal(t, "fatal: friction run stopped after 2026-09-14: HTTP 500: internal error\n"+
-		"hint: check the server's log on the host serving this archive\n", stderr.String())
-	require.Len(t, reports, 1)
-	assert.Equal(t, "2026-09-14", reports[0].Date)
-	assert.True(t, reports[0].Written)
-}
-
-func TestRunFrictionReviewHTTPReportsPlainErrorBody(t *testing.T) {
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		http.Error(w, "bad gateway", http.StatusBadGateway)
-	}))
-	t.Cleanup(ts.Close)
-
-	reports, err := runFrictionReviewHTTP(t.Context(), ts.URL, "", review.RunRequest{})
-
-	require.EqualError(t, err, "friction run: HTTP 502: bad gateway")
-	assert.Empty(t, reports)
+			require.EqualError(t, err, tc.wantErr)
+			if tc.hint != "" {
+				var stderr bytes.Buffer
+				writeCLIDiagnostic(&stderr, contextualizeCLIError(nil, err, false))
+				assert.Equal(t, "fatal: "+tc.wantErr+"\n"+tc.hint, stderr.String())
+			}
+			var days []string
+			for _, r := range reports {
+				assert.True(t, r.Written)
+				days = append(days, r.Date)
+			}
+			assert.Equal(t, tc.days, days)
+		})
+	}
 }
