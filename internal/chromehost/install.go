@@ -29,15 +29,12 @@ func ConfigRoot(home string) string {
 // MissingProgram reports a missing executable in an unmodified generated launcher.
 // It checks this archive's launcher. With several archives per OS user, that
 // may differ from the launcher Chrome registered; Set up Chrome fixes either.
-func MissingProgram(dataDir string) (string, error) {
+func MissingProgram(dataDir string) string {
 	launcher, err := os.ReadFile(LauncherPath(dataDir))
-	if errors.Is(err, fs.ErrNotExist) {
-		return "", nil
-	}
 	if err != nil {
-		return "", err
+		return ""
 	}
-	return MissingLauncherProgram(string(launcher)), nil
+	return MissingLauncherProgram(string(launcher))
 }
 
 // MissingLauncherProgram reports a missing program in a generated launcher.
@@ -75,40 +72,21 @@ func CheckProgram(program string) error {
 }
 
 func launcherProgram(launcher, platform string) string {
-	prefix, suffix, quote, escaped := "#!/bin/sh\nexec ", "\n", "'", "'\"'\"'"
+	prefix, suffix, escaped, unescaped := "#!/bin/sh\nexec ", "\n", "'\"'\"'", "'"
 	if platform == "windows" {
-		prefix, suffix, quote, escaped = "@echo off\r\n", "\r\n", "\"", "%%"
+		prefix, suffix, escaped, unescaped = "@echo off\r\n", "\r\n", "%%", "%"
 	}
-	middle, ok := strings.CutPrefix(launcher, prefix)
-	if !ok {
+	middle := strings.TrimSuffix(strings.TrimPrefix(launcher, prefix), suffix)
+	programArg, socketArg, ok := strings.Cut(middle, " chrome-host --socket ")
+	if !ok || len(programArg) < 2 || len(socketArg) < 2 {
 		return ""
 	}
-	middle, ok = strings.CutSuffix(middle, suffix)
-	if !ok {
+	program := strings.ReplaceAll(programArg[1:len(programArg)-1], escaped, unescaped)
+	socket := strings.ReplaceAll(socketArg[1:len(socketArg)-1], escaped, unescaped)
+	if program == "" || BuildLauncher(program, socket, platform) != launcher {
 		return ""
 	}
-	const marker = " chrome-host --socket "
-	for start := 0; start < len(middle); {
-		index := strings.Index(middle[start:], marker)
-		if index < 0 {
-			break
-		}
-		index += start
-		programArg, socketArg := middle[:index], middle[index+len(marker):]
-		if len(programArg) >= 2 && len(socketArg) >= 2 && strings.HasPrefix(programArg, quote) && strings.HasSuffix(programArg, quote) && strings.HasPrefix(socketArg, quote) && strings.HasSuffix(socketArg, quote) {
-			replacement := quote
-			if platform == "windows" {
-				replacement = "%"
-			}
-			program := strings.ReplaceAll(programArg[1:len(programArg)-1], escaped, replacement)
-			socket := strings.ReplaceAll(socketArg[1:len(socketArg)-1], escaped, replacement)
-			if program != "" && BuildLauncher(program, socket, platform) == launcher {
-				return program
-			}
-		}
-		start = index + len(marker)
-	}
-	return ""
+	return program
 }
 
 func ManifestPath(dataDir, home string) string {

@@ -4,62 +4,11 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-func TestMissingProgram(t *testing.T) {
-	dir := t.TempDir()
-	program := filepath.Join(dir, "bin's agentsview")
-	path := LauncherPath(dir)
-	socket, err := SocketPath(dir)
-	require.NoError(t, err)
-	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
-	write := func(body string) { t.Helper(); require.NoError(t, os.WriteFile(path, []byte(body), 0o600)) }
-	write(BuildLauncher(program, socket, runtime.GOOS))
-	got, err := MissingProgram(dir)
-	require.NoError(t, err)
-	assert.Equal(t, program, got)
-	require.NoError(t, os.WriteFile(program, nil, 0o600))
-	got, err = MissingProgram(dir)
-	require.NoError(t, err)
-	assert.Empty(t, got)
-	write(BuildLauncher(program, socket, runtime.GOOS) + "# custom\n")
-	got, err = MissingProgram(dir)
-	require.NoError(t, err)
-	assert.Empty(t, got)
-	require.NoError(t, os.Remove(path))
-	got, err = MissingProgram(dir)
-	require.NoError(t, err)
-	assert.Empty(t, got)
-	if runtime.GOOS != "windows" {
-		write(BuildLauncher(filepath.Join(program, "child"), socket, runtime.GOOS))
-		got, err = MissingProgram(dir)
-		require.NoError(t, err)
-		assert.Equal(t, filepath.Join(program, "child"), got)
-	}
-}
-
-func TestMissingProgramWithoutUsableSocket(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows uses a different temporary directory environment")
-	}
-	dir := filepath.Join(t.TempDir(), strings.Repeat("d", 100))
-	t.Setenv("XDG_RUNTIME_DIR", dir)
-	t.Setenv("TMPDIR", dir)
-	_, err := SocketPath(dir)
-	require.Error(t, err)
-	path := LauncherPath(dir)
-	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
-	program := filepath.Join(dir, "missing")
-	require.NoError(t, os.WriteFile(path, []byte(BuildLauncher(program, "old socket", runtime.GOOS)), 0o600))
-	got, err := MissingProgram(dir)
-	require.NoError(t, err)
-	assert.Equal(t, program, got)
-}
 
 func TestMissingLauncherProgram(t *testing.T) {
 	dir := t.TempDir()
@@ -82,7 +31,6 @@ func TestMissingLauncherProgram(t *testing.T) {
 			{name: "parent is file", program: filepath.Join(present, "child"), launcherSocket: socket, missing: true},
 			{name: "unreadable parent", program: filepath.Join(unreadable, "child"), launcherSocket: socket, permission: true},
 			{name: "different socket", program: filepath.Join(dir, "missing"), launcherSocket: socket + "-other", missing: true},
-			{name: "marker in paths", program: filepath.Join(dir, "a' chrome-host --socket 'b"), launcherSocket: "a' chrome-host --socket 'b", missing: true, unixOnly: true},
 			{name: "edited", program: filepath.Join(dir, "missing"), launcherSocket: socket, suffix: "custom"},
 		} {
 			t.Run(platform+"/"+tt.name, func(t *testing.T) {

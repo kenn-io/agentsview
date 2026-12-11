@@ -110,8 +110,7 @@ func (s *Server) humaChromeStatus(_ context.Context, _ *struct{}) (*chromeStatus
 	out := &chromeStatusOutput{}
 	out.Body.Connected = s.chrome.Connected()
 	if !out.Body.Connected {
-		program, _ := chromehost.MissingProgram(s.cfg.DataDir)
-		out.Body.LauncherProgramMissing = program != ""
+		out.Body.LauncherProgramMissing = chromehost.MissingProgram(s.cfg.DataDir) != ""
 	}
 	return out, nil
 }

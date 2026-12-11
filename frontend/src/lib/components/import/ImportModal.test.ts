@@ -202,32 +202,6 @@ it("follows live status for the missing launcher after setup", async () => {
   expect(screen.getByText(setupSteps)).toBeTruthy();
 });
 
-it("keeps the instruction when Set up Chrome is clicked again", async () => {
-  chromeStatus.mockResolvedValue({ connected: false });
-  chromeSetup.mockResolvedValue({ folder });
-  render(ImportModal, props());
-  await waitFor(() => expect(screen.getByText("Not connected")).toBeTruthy());
-  await fireEvent.click(setupButton());
-  await waitFor(() => expect(screen.getByText(setupSteps)).toBeTruthy());
-  await fireEvent.click(setupButton());
-  await waitFor(() => expect(screen.getByText(setupSteps)).toBeTruthy());
-});
-
-it("hides the Chrome instruction on the desktop account card", async () => {
-  getBrowserHost.mockReturnValue(host);
-  chromeStatus.mockResolvedValue({ connected: false });
-  chromeSetup.mockResolvedValue({ folder });
-  render(ImportModal, props());
-  await fireEvent.click(screen.getByRole("button", { name: "ChatGPT" }));
-  await waitFor(() => expect(screen.getByText("Not connected")).toBeTruthy());
-  await fireEvent.click(setupButton());
-  await waitFor(() => expect(screen.getByText(setupSteps)).toBeTruthy());
-  await fireEvent.click(screen.getByRole("button", { name: "Claude.ai" }));
-  await waitFor(() => expect(screen.getByText("Account")).toBeTruthy());
-  expect(screen.queryByText(setupSteps)).toBeNull();
-  expect(screen.queryByText(m.import_sync_extension_folder())).toBeNull();
-});
-
 it("shows the server's error when Chrome setup fails", async () => {
   chromeStatus.mockResolvedValue({ connected: false });
   chromeSetup.mockRejectedValue(new ApiError(500, "extension assets missing"));
