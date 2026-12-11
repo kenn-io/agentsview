@@ -1656,11 +1656,14 @@ type ParsedSession struct {
 	GitBranch string
 	// GitRemote is the sanitized repository URL recorded by the provider.
 	// It remains evidence when the original checkout is no longer available.
-	GitRemote          string
-	SourceSessionID    string
-	SourceVersion      string
-	GroupKey           string `json:"group_key,omitempty"`
-	KeepStoredGroupKey bool   `json:"keep_stored_group_key,omitempty"`
+	GitRemote       string
+	SourceSessionID string
+	SourceVersion   string
+	// ForkedFromSessionID is the session this one was forked from, set when
+	// ParentSessionID names the agent that launched it instead.
+	ForkedFromSessionID string
+	GroupKey            string `json:"group_key,omitempty"`
+	KeepStoredGroupKey  bool   `json:"keep_stored_group_key,omitempty"`
 	// TranscriptFidelity classifies how complete a stored transcript is
 	// relative to the agent's full session data: "full" when the
 	// high-resolution source was used, "summary" for a degraded/fallback
