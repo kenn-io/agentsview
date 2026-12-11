@@ -638,8 +638,7 @@ func (s *Server) humaRunFrictionReview(
 	if err = errors.Join(err, decodeErr); err != nil {
 		herr := internalError("friction review", err)
 		// Days built before the failure stay saved, so report them too.
-		var apiErr *apiResponseError
-		if len(out) > 0 && errors.As(herr, &apiErr) {
+		if apiErr, ok := errors.AsType[*apiResponseError](herr); ok && len(out) > 0 {
 			return nil, &frictionRunConflictError{
 				Status: apiErr.Status, Message: apiErr.Message, Reports: out,
 			}
