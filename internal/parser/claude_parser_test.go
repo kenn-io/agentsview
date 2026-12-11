@@ -915,7 +915,7 @@ func TestParseClaudeSessionFrom_Incremental(t *testing.T) {
 
 	// Append new messages.
 	appended := testjsonl.JoinJSONL(
-		testjsonl.ClaudeUserJSON("follow up", tsEarlyS5),
+		`{"type":"user","uuid":"u1","timestamp":"2026-10-01T10:00:00Z","planContent":"# Add dark mode","message":{"role":"user","content":"follow up"}}`,
 		testjsonl.ClaudeAssistantJSON("got it", tsLate),
 	)
 	f, err := os.OpenFile(
@@ -937,6 +937,7 @@ func TestParseClaudeSessionFrom_Incremental(t *testing.T) {
 	assert.Equal(t, 2, newMsgs[0].Ordinal)
 	assert.Equal(t, RoleUser, newMsgs[0].Role)
 	assert.Contains(t, newMsgs[0].Content, "follow up")
+	assert.Equal(t, SourceSubtypeAcceptedPlan, newMsgs[0].SourceSubtype)
 
 	assert.Equal(t, 3, newMsgs[1].Ordinal)
 	assert.Equal(t, RoleAssistant, newMsgs[1].Role)

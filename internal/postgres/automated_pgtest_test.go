@@ -887,7 +887,7 @@ func TestAutomationAuditPGKeepsAcceptedPlanVisible(t *testing.T) {
 	defer cancel()
 	require.NoError(t, ps.EnsureSchema(ctx))
 	const marker = "invoked by roborev to perform this review"
-	const wrapper = "Implement the following plan: "
+	const wrapper = "Implement the following plan:\n\n"
 	rows := []struct {
 		id, text, subtype string
 		automated         bool
