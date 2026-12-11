@@ -80,17 +80,20 @@ refreshes automatically.
 Chrome Sync registers Google Chrome only; Chromium, Edge, and Brave are not
 supported. Set up Chrome once:
 
-1. Run `agentsview source chrome setup`.
-2. If AgentsView is already running, restart it. AgentsView opens its Chrome
-   connection only after setup, so a server started before setup cannot reach
-   Chrome.
-3. Open `chrome://extensions` in Chrome and turn on **Developer mode**.
-4. Click **Load unpacked** and select the folder printed by the setup command.
+1. Click **Set up Chrome** on the Chrome card in **Import conversations**, or
+   run `agentsview source chrome setup`. The button connects the running
+   server to Chrome at once. After the command, restart AgentsView if it is
+   running, because a server opens its Chrome connection only after setup.
+2. Open `chrome://extensions` in Chrome and turn on **Developer mode**.
+3. Click **Load unpacked** and select the extension folder that the card shows
+   or the command prints.
 
 Keep Chrome open while Sync runs. If your executable path or data directory
-changes, rerun setup and reload the extension at `chrome://extensions`. After
-an upgrade mismatch, restart AgentsView if you upgraded it, rerun setup, reload
-the extension, and click **Sync** again. The extension reconnects automatically
+changes, rerun setup, click **Load unpacked** at `chrome://extensions`, and
+select the extension folder again; Chrome may still load an older copy from
+another data directory. After an upgrade mismatch, restart AgentsView if you
+upgraded it, rerun setup, load the extension folder the same way, and click
+**Sync** again. The extension reconnects automatically
 when AgentsView restarts. Registration is per OS user, and the last setup wins.
 AgentsView uses the first Chrome profile that connects until it disconnects.
 
@@ -136,8 +139,8 @@ To start a sync from the UI, open **Import conversations** and select
 **Claude.ai**. Local web UIs connected to a writable archive show a Chrome
 card; other connections show file upload alone. The card checks the connection
 automatically, and **Sync** stays disabled until Chrome connects. **Not
-connected** asks you to open Chrome and shows the setup command and extension
-loading steps. Once the card shows **Connected**, **Sync** is enabled and uses
+connected** asks you to open Chrome and offers **Set up Chrome**, which shows
+the extension folder with a copy button and the extension loading steps. Once the card shows **Connected**, **Sync** is enabled and uses
 your existing Claude.ai session, including Google sign-in.
 
 ![Claude.ai Sync with Chrome connected](/docs/assets/generated/screenshots/import-claude-sync.png)
@@ -146,7 +149,8 @@ If Sync needs authentication, the card shows **Signed out**. Click **Sign in**,
 complete sign-in in the Chrome profile that has the AgentsView extension, then
 return and click **Sync**. Enable the extension in only one Chrome profile.
 Sync uses the first profile that connects. **Update needed** keeps **Sync**
-enabled and shows the restart, setup, and reload steps described above. While
+enabled, offers **Set up Chrome**, and asks you to restart AgentsView if you
+upgraded it, since a running server writes only its own extension version. While
 Sync runs, progress replaces the file upload area and **Stop** cancels the run.
 Finished runs show the new, updated, unchanged, and error counts. Other
 failures show **Sync failed** with a **Retry** button.

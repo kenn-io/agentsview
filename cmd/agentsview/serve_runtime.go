@@ -137,6 +137,20 @@ func startChromeHost(ctx context.Context, dataDir string, srv *server.Server) er
 	return srv.ServeChromeHost(ctx, socket)
 }
 
+// setupChromeHost listens for the extension until ctx ends, then writes
+// Chrome's files, so a running server needs no restart after setup. It
+// listens first so a failure leaves Chrome's existing registration alone.
+func setupChromeHost(ctx context.Context, dataDir string, srv *server.Server, setup func(string) (string, error)) (string, error) {
+	socket, err := chromehost.SocketPath(dataDir)
+	if err != nil {
+		return "", err
+	}
+	if err := srv.ServeChromeHost(ctx, socket); err != nil {
+		return "", err
+	}
+	return setup(dataDir)
+}
+
 func startServerWithOptionalCaddy(
 	ctx context.Context,
 	cfg config.Config,
