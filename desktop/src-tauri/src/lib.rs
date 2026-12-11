@@ -357,8 +357,35 @@ enum BackendRecoveryAction {
     Relaunch,
 }
 
+/// When the AppImage is called with `chrome-host` as the first argument
+/// (Chrome native messaging), exec the sibling `agentsview` Go binary with
+/// those args so Tauri does not open a window.
+#[cfg(target_os = "linux")]
+fn chrome_host_target(exe: &Path, args: &[String]) -> Option<(PathBuf, Vec<String>)> {
+    if args.first().map(|s| s.as_str()) != Some("chrome-host") {
+        return None;
+    }
+    let sibling = exe.parent()?.join("agentsview");
+    if sibling == exe {
+        return None;
+    }
+    Some((sibling, args.to_vec()))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "linux")]
+    {
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some((target, target_args)) = chrome_host_target(&exe, &args) {
+                use std::os::unix::process::CommandExt;
+                let err = std::process::Command::new(&target).args(&target_args).exec();
+                eprintln!("[agentsview] chrome-host exec failed: {err}");
+                std::process::exit(1);
+            }
+        }
+    }
     // WebKitGTK 2.40+ DMABUF renderer aborts on some Linux EGL
     // setups (NVIDIA, headless, certain Wayland sessions); fall
     // back to the legacy compositing path unless the user opted
@@ -7872,5 +7899,37 @@ mod claude_sync_tests {
         assert!(state
             .finish_browser_request(result(id, "duplicate"))
             .is_err());
+    }
+}
+
+#[cfg(test)]
+#[cfg(target_os = "linux")]
+mod chrome_host_tests {
+    use super::*;
+
+    #[test]
+    fn chrome_host_resolves_to_sibling_with_args() {
+        let exe = Path::new("/usr/lib/agentsview-desktop/agentsview-desktop");
+        let args = vec![
+            "chrome-host".to_string(),
+            "--socket".to_string(),
+            "/run/user/1000/agentsview.sock".to_string(),
+        ];
+        let (target, target_args) = chrome_host_target(exe, &args).unwrap();
+        assert_eq!(target, Path::new("/usr/lib/agentsview-desktop/agentsview"));
+        assert_eq!(target_args, args);
+    }
+
+    #[test]
+    fn chrome_host_no_args_returns_none() {
+        let exe = Path::new("/usr/lib/agentsview-desktop/agentsview-desktop");
+        assert!(chrome_host_target(exe, &[]).is_none());
+    }
+
+    #[test]
+    fn chrome_host_other_first_arg_returns_none() {
+        let exe = Path::new("/usr/lib/agentsview-desktop/agentsview-desktop");
+        let args = vec!["serve".to_string()];
+        assert!(chrome_host_target(exe, &args).is_none());
     }
 }
