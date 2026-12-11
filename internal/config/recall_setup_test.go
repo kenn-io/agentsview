@@ -178,7 +178,7 @@ func TestSaveRecallExtractRejectsWithoutWriting(t *testing.T) {
 			}
 			err := cfg.SaveRecallExtract(tt.setup)
 			require.ErrorIs(t, err, ErrInvalidRecallSetup)
-			assert.ErrorContains(t, err, tt.want)
+			require.ErrorContains(t, err, tt.want)
 			after, _ := os.ReadFile(cfg.configPath())
 			assert.Equal(t, string(before), string(after))
 		})
