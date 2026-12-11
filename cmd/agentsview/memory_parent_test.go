@@ -7,6 +7,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -354,6 +355,35 @@ func TestMemorySessionStartCaptureHasOwnDeadline(t *testing.T) {
 		cmd.SetErr(&bytes.Buffer{})
 		cmd.SetArgs([]string{"memory", "session-start", "--hook"})
 		_ = cmd.Execute()
+		link, err := database.GetSessionExternalParent(t.Context(), childSessionID)
+		require.NoError(t, err)
+		assert.Equal(t, claudeLauncherID, link.ParentSessionID)
+	})
+}
+
+func TestMemorySessionStartRecordsLauncherFromLateInput(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		original := runMemorySessionStart
+		t.Cleanup(func() { runMemorySessionStart = original })
+		database := stubLaunchArchive(t)
+		runMemorySessionStart = func(context.Context, memorySessionStartRequest) error {
+			return nil
+		}
+		stubLaunchProcesses(t, fakeProcess{name: "sh"},
+			fakeProcess{name: "claude", env: []string{"CLAUDE_CODE_SESSION_ID=" + claudeLauncherID}},
+			fakeProcess{name: "claude"})
+		input, harness := io.Pipe()
+		defer input.Close()
+		go func() {
+			time.Sleep(3 * time.Second)
+			_, _ = io.WriteString(harness, sessionStartPayload("startup"))
+			_ = harness.Close()
+		}()
+		cmd := newRootCommand()
+		cmd.SetIn(input)
+		cmd.SetErr(&bytes.Buffer{})
+		cmd.SetArgs([]string{"memory", "session-start", "--hook"})
+		require.NoError(t, cmd.Execute())
 		link, err := database.GetSessionExternalParent(t.Context(), childSessionID)
 		require.NoError(t, err)
 		assert.Equal(t, claudeLauncherID, link.ParentSessionID)

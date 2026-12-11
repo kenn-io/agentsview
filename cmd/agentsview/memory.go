@@ -28,7 +28,7 @@ import (
 const (
 	memorySessionStartTimeout = 1900 * time.Millisecond
 	memoryRefreshDebounce     = 250 * time.Millisecond
-	memoryHookInputTimeout    = time.Second
+	memoryHookInputTimeout    = 6 * time.Second
 )
 
 type memorySessionStartMode string
