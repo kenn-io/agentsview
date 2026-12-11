@@ -2,6 +2,7 @@ package db
 
 import (
 	"strconv"
+	"strings"
 	"testing"
 
 	"go.kenn.io/agentsview/internal/export"
@@ -458,39 +459,29 @@ func TestSessionFilterGitBranchComposite(t *testing.T) {
 	}, []string{"alpha-unknown"})
 }
 
-// A usage-page deselect-all excludes every known (project, branch)
-// pair; over ~1000 pairs a flat OR chain exceeds SQLite's expression
-// depth limit ("Expression tree is too large"), so the predicate must
-// nest as a balanced tree. Exercised end-to-end through GetDailyUsage
-// on both the include and exclude sides.
-func TestGetDailyUsageManyBranchPairs(t *testing.T) {
-	d := testDB(t)
-	ctx := t.Context()
-	seedBranchUsageFixture(t, d)
-
-	tokens := make([]BranchInfo, 0, 1500)
-	for i := range 1500 {
-		tokens = append(tokens, BranchInfo{
-			Project: "proj-a",
-			Branch:  "branch-" + strconv.Itoa(i),
-		})
+// SQLite caps expression depth at 1000, and a flat OR chain parses
+// left-deep, one level per branch. The predicate must nest as a balanced
+// tree so a long branch list stays within the cap.
+func TestBranchPairPredicateNestsAsBalancedTree(t *testing.T) {
+	tokens := make([]BranchInfo, 0, 8)
+	for i := range 8 {
+		tokens = append(tokens, branchInfoForTest("proj-a", "branch-"+strconv.Itoa(i)))
 	}
-	tokens = append(tokens, branchInfoForTest("proj-a", "main"))
-	list := encodeBranchFilterTokensForTest(tokens...)
+	pred := BranchPairPredicate("project", "git_branch",
+		encodeBranchFilterTokensForTest(tokens...),
+		func(string) string { return "?" })
 
-	included, err := d.GetDailyUsage(ctx, UsageFilter{
-		From: "2026-05-14", To: "2026-05-14",
-		GitBranch: list,
-	})
-	require.NoError(t, err)
-	assert.Equal(t, 110, included.Totals.InputTokens+included.Totals.OutputTokens,
-		"include list should match only (proj-a, main)")
-
-	excluded, err := d.GetDailyUsage(ctx, UsageFilter{
-		From: "2026-05-14", To: "2026-05-14",
-		ExcludeGitBranch: list,
-	})
-	require.NoError(t, err)
-	assert.Equal(t, 1540, excluded.Totals.InputTokens+excluded.Totals.OutputTokens,
-		"exclude list should drop only (proj-a, main)")
+	depth, deepest := 0, 0
+	for _, r := range pred {
+		switch r {
+		case '(':
+			depth++
+			deepest = max(deepest, depth)
+		case ')':
+			depth--
+		}
+	}
+	// Eight pairs nest three OR levels deep, plus each pair's own parentheses.
+	assert.Equal(t, 4, deepest, pred)
+	assert.Equal(t, 8, strings.Count(pred, "git_branch = ?"))
 }

@@ -335,7 +335,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 5px;
+    gap: 4px;
     padding: 3px 10px;
     border: var(--border-width, 1px) solid var(--edge-control, var(--border-muted));
     border-radius: var(--kit-control-radius, var(--radius-sm));

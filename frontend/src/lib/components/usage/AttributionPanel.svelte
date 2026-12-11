@@ -107,13 +107,7 @@
     const s = usage.attributionSummary ?? usage.summary;
     if (!s && !zoomedProject) return [];
 
-    let items: Array<{
-      id: string;
-      label: string;
-      value: number;
-      planOnly?: boolean;
-      selectable?: boolean;
-    }> = [];
+    let items: RowItem[] = [];
 
     if (zoomedProject && groupBy === "project") {
       const zoomRows = usage.zoomRows ?? [];
@@ -221,9 +215,15 @@
     ];
   }
 
-  function foldBranchItems<T extends { id: string; label: string; value: number; selectable?: boolean }>(
-    sorted: T[],
-  ): Array<T | { id: string; label: string; value: number; selectable: boolean }> {
+  interface RowItem {
+    id: string;
+    label: string;
+    value: number;
+    planOnly?: boolean;
+    selectable?: boolean;
+  }
+
+  function foldBranchItems(sorted: RowItem[]): RowItem[] {
     const named = sorted.filter((item) => item.id !== UNATTRIBUTED_ID);
     const unattributed = sorted.filter((item) => item.id === UNATTRIBUTED_ID);
     if (named.length <= BRANCH_ROW_LIMIT) return [...named, ...unattributed];
