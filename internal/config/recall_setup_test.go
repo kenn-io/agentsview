@@ -229,9 +229,12 @@ func TestSaveRecallExtractWritesKeyToPrivateFile(t *testing.T) {
 }
 
 func TestSaveRecallExtractKeyFileCleanup(t *testing.T) {
-	for _, name := range []string{"replaced", "other recall server", "insights", "hand written"} {
+	for _, name := range []string{"replaced", "other recall server", "insights", "insights home", "hand written"} {
 		t.Run(name, func(t *testing.T) {
 			cfg := recallSetupConfig(t, "")
+			if name == "insights home" {
+				setTestHome(t, filepath.Dir(cfg.DataDir))
+			}
 			var keyFile string
 			if name == "hand written" {
 				keyFile = filepath.Join(testutil.PrivateTempDir(t), "box.key")
@@ -254,7 +257,11 @@ func TestSaveRecallExtractKeyFileCleanup(t *testing.T) {
 				if name == "other recall server" {
 					section = "[recall.extract.servers.other]\nendpoint = \"https://other.example/v1\""
 				}
-				extra := fmt.Sprintf("\n%s\napi_key_file = %q\n", section, keyFile)
+				reference := keyFile
+				if name == "insights home" {
+					reference = filepath.Join("~", filepath.Base(cfg.DataDir), filepath.Base(keyFile))
+				}
+				extra := fmt.Sprintf("\n%s\napi_key_file = %q\n", section, reference)
 				require.NoError(t, os.WriteFile(cfg.configPath(), append(data, extra...), 0o600))
 			}
 

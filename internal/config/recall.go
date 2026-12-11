@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/BurntSushi/toml"
+	"go.kenn.io/agentsview/internal/pathutil"
 	"go.kenn.io/kit/atomicfile"
 )
 
@@ -615,7 +616,8 @@ func (c *Config) ownsRecallKeyFile(path string) bool {
 func recallKeyFileInUse(value any, path string) bool {
 	switch v := value.(type) {
 	case string:
-		return strings.TrimSpace(v) == path
+		got, err := pathutil.ExpandHome(strings.TrimSpace(v))
+		return err == nil && got == path
 	case map[string]any:
 		for _, child := range v {
 			if recallKeyFileInUse(child, path) {
