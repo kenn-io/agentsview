@@ -444,7 +444,8 @@ func (p *claudeProvider) ParseIncremental(
 }
 
 // claudeAppendOutcome reports what appended messages add to a session.
-// An assistant message says how the last turn stopped. Tool results or a new
+// An assistant message with a stop reason says how the last turn stopped; one
+// without is still being written, so only a pending tool call is known. Tool results or a new
 // prompt without one make the status unknown, since the append may not show
 // whether every tool call has finished. Other system rows keep the stored status.
 func claudeAppendOutcome(newMsgs []ParsedMessage) IncrementalOutcome {
@@ -460,8 +461,10 @@ func claudeAppendOutcome(newMsgs []ParsedMessage) IncrementalOutcome {
 	}
 	if slices.ContainsFunc(newMsgs, func(m ParsedMessage) bool { return !m.IsSystem || len(m.ToolResults) > 0 }) {
 		var status TerminationStatus
-		if _, ok := lastAssistantMessage(newMsgs); ok {
-			status = Classify(newMsgs, claudeStopReason(newMsgs), false)
+		if stop := claudeStopReason(newMsgs); stop != "" {
+			status = Classify(newMsgs, stop, false)
+		} else if hasOrphanedToolCall(newMsgs) {
+			status = TerminationToolCallPending
 		}
 		outcome.TerminationStatus = &status
 	}

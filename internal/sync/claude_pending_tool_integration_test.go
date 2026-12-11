@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 // A live sync reads only the new lines, so it can't tell whether every call has
@@ -43,6 +44,34 @@ func TestIncrementalSync_ClaudePendingToolCalls(t *testing.T) {
 		env.engine.SyncPaths([]string{path})
 		assert.Empty(t, status())
 	}
+}
+
+// An assistant message with no stop reason is a turn still being written. The
+// failed call before it must stay open, not read as an ended session.
+func TestIncrementalSync_ClaudeMidTurnAppendStaysUnknown(t *testing.T) {
+	const (
+		prompt = `{"type":"user","uuid":"u1","timestamp":"2024-01-01T10:00:00Z","message":{"role":"user","content":"Read it"}}`
+		call   = `{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2024-01-01T10:00:01Z","message":{"id":"msg_a1","role":"assistant","model":"claude-x","stop_reason":"tool_use","content":[{"type":"tool_use","id":"toolu_1","name":"Read","input":{"file_path":"a.txt"}}]}}`
+		failed = `{"type":"user","uuid":"r1","parentUuid":"a1","timestamp":"2024-01-01T10:00:02Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","is_error":true,"content":"no such file"}]}}`
+		text   = `{"type":"assistant","uuid":"a2","parentUuid":"r1","timestamp":"2024-01-01T10:00:03Z","message":{"id":"msg_a2","role":"assistant","model":"claude-x","stop_reason":null,"content":[{"type":"text","text":"Let me try another way"}]}}`
+	)
+	env := setupTestEnv(t)
+	path := env.writeClaudeSession(t, "proj", "midturn.jsonl", prompt+"\n"+call+"\n"+failed+"\n")
+	env.engine.SyncAll(t.Context(), nil)
+
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
+	require.NoError(t, err)
+	_, err = f.WriteString(text + "\n")
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+	env.engine.SyncPaths([]string{path})
+
+	s, err := env.db.GetSessionFull(t.Context(), "midturn")
+	require.NoError(t, err)
+	require.NotNil(t, s)
+	require.NotNil(t, s.TerminationStatus)
+	assert.Empty(t, *s.TerminationStatus)
+	assert.False(t, parser.TerminationComplete(s.TerminationStatus))
 }
 
 // A transcript read mid-write is stored as truncated. A later append rewrites
