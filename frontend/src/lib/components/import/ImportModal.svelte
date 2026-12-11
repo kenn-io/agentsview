@@ -813,11 +813,12 @@
     gap: var(--space-2);
   }
 
-  /* Status, Set up Chrome, and Sync wrap inside a phone-width card. */
-  :global(.chrome-card .kit-card__actions) {
-    flex-wrap: wrap;
-    flex-shrink: 1;
-    min-width: 0;
+  /* On a phone, the status stays beside the title and the buttons wrap
+   * together onto the next row, left-aligned with the title. */
+  @media (max-width: 640px) {
+    :global(.chrome-card .kit-card__actions) {
+      display: contents;
+    }
   }
 
   .chatgpt-scope {
