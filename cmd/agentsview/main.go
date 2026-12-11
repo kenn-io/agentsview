@@ -766,6 +766,10 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 			return nil
 		}))
 	}
+	srvOpts = append(srvOpts, server.WithChromeSetup(func() (string, error) {
+		// Listen for the life of the server, not the setup request.
+		return setupChromeHost(serverContext, cfg.DataDir, srv, setupInstalledChrome)
+	}))
 	if rtOpts.BasePath != "" {
 		srvOpts = append(srvOpts, server.WithBasePath(rtOpts.BasePath))
 	}

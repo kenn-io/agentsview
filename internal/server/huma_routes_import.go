@@ -44,6 +44,8 @@ func (s *Server) registerImportRoutes() {
 	}
 	registerRoute(group, http.MethodGet, "/claude-ai/chrome", "Get Chrome Sync status", s.humaChromeStatus,
 		func(op *huma.Operation) { op.Middlewares = append(op.Middlewares, localChrome) })
+	registerRoute(group, http.MethodPost, "/claude-ai/chrome", "Set up Chrome Sync", s.humaChromeSetup,
+		func(op *huma.Operation) { op.Middlewares = append(op.Middlewares, localChrome) })
 	registerRoute(group, http.MethodGet, "/chatgpt/projects", "List saved ChatGPT Projects", s.humaListChatGPTProjects,
 		func(op *huma.Operation) { op.Middlewares = append(op.Middlewares, localChrome) })
 	registerRoute(group, http.MethodPost, "/chatgpt/projects", "Save a ChatGPT Project", s.humaSaveChatGPTProject,
@@ -97,15 +99,46 @@ type chromeStatusOutput struct {
 	}
 }
 
-func (s *Server) humaChromeStatus(_ context.Context, _ *struct{}) (*chromeStatusOutput, error) {
+func (s *Server) chromeArchiveError() error {
 	if s.db.ReadOnly() {
-		return nil, apiError(http.StatusNotImplemented, "import not available in read-only mode")
+		return apiError(http.StatusNotImplemented, "import not available in read-only mode")
 	}
 	if _, ok := s.db.(*db.DB); !ok {
-		return nil, apiError(http.StatusNotImplemented, "sync requires a local archive")
+		return apiError(http.StatusNotImplemented, "sync requires a local archive")
+	}
+	return nil
+}
+
+func (s *Server) humaChromeStatus(_ context.Context, _ *struct{}) (*chromeStatusOutput, error) {
+	if err := s.chromeArchiveError(); err != nil {
+		return nil, err
 	}
 	out := &chromeStatusOutput{}
 	out.Body.Connected = s.chrome.Connected()
+	return out, nil
+}
+
+type chromeSetupOutput struct {
+	Body struct {
+		Folder string `json:"folder" doc:"Extension folder to load unpacked in Chrome"`
+	}
+}
+
+func (s *Server) humaChromeSetup(_ context.Context, _ *struct{}) (*chromeSetupOutput, error) {
+	if err := s.chromeArchiveError(); err != nil {
+		return nil, err
+	}
+	if s.chrome.setup == nil {
+		return nil, apiError(http.StatusNotImplemented, "Chrome setup is not available from this server")
+	}
+	s.chrome.setupMu.Lock()
+	defer s.chrome.setupMu.Unlock()
+	folder, err := s.chrome.setup()
+	if err != nil {
+		return nil, apiError(http.StatusInternalServerError, err.Error())
+	}
+	out := &chromeSetupOutput{}
+	out.Body.Folder = folder
 	return out, nil
 }
 

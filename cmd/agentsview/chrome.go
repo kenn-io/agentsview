@@ -36,19 +36,7 @@ func newChromeCommand() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		executable, err := os.Executable()
-		if err != nil {
-			return err
-		}
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return err
-		}
-		assets, err := web.Assets()
-		if err != nil {
-			return err
-		}
-		folder, err := setupChrome(cfg.DataDir, home, executable, assets, registerChromeHost)
+		folder, err := setupInstalledChrome(cfg.DataDir)
 		if err != nil {
 			return err
 		}
@@ -169,6 +157,24 @@ func (r chromeHostSocketReader) Read(p []byte) (int, error) {
 		}
 		return n, err
 	}
+}
+
+// setupInstalledChrome writes Chrome's files for this executable and its
+// bundled extension, and returns the extension folder.
+func setupInstalledChrome(dataDir string) (string, error) {
+	executable, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	assets, err := web.Assets()
+	if err != nil {
+		return "", err
+	}
+	return setupChrome(dataDir, home, executable, assets, registerChromeHost)
 }
 
 func setupChrome(dataDir, home, executable string, assets fs.FS, register func(string) error) (string, error) {

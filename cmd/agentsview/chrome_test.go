@@ -286,6 +286,92 @@ func TestServeChromeHostRequiresSetup(t *testing.T) {
 	}
 }
 
+// serveChromeSetupTest starts a server on a short temporary data directory and
+// returns it with its directory and context.
+func serveChromeSetupTest(t *testing.T) (context.Context, string, *server.Server) {
+	t.Helper()
+	t.Setenv("CHROME_CONFIG_HOME", "")
+	t.Setenv("XDG_CONFIG_HOME", "")
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	dir, err := os.MkdirTemp("", "av") //nolint:usetesting // Keep the socket path below macOS's limit.
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, os.RemoveAll(dir)) })
+	listener, err := server.ListenAvailablePort(t.Context(), "127.0.0.1", 0)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = listener.Close() })
+	cfg := config.Config{Host: "127.0.0.1", Port: listener.Addr().(*net.TCPAddr).Port, DataDir: dir}
+	srv := server.New(cfg, dbtest.OpenTestDB(t), nil)
+	ctx, cancel := context.WithCancel(t.Context())
+	run, err := startServerWithOptionalCaddy(ctx, cfg, srv, serveRuntimeOptions{Mode: "serve", Listener: listener})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		require.NoError(t, srv.Shutdown(context.WithoutCancel(ctx)))
+		require.ErrorIs(t, <-run.ServeErrCh, http.ErrServerClosed)
+		cancel()
+	})
+	return ctx, dir, srv
+}
+
+func TestSetupChromeHostWhileServing(t *testing.T) {
+	ctx, dir, srv := serveChromeSetupTest(t)
+	home := os.Getenv("HOME")
+	socket, err := chromehost.SocketPath(dir)
+	require.NoError(t, err)
+	assets := fstest.MapFS{"chrome-extension/manifest.json": {Data: []byte(`{"key":"dGVzdA=="}`)}}
+	setup := func(dataDir string) (string, error) {
+		return setupChrome(dataDir, home, chromeTestExecutable(t), assets, func(string) error { return nil })
+	}
+	// A second setup, such as after an extension update, rewrites the files
+	// and keeps the endpoint the first one opened.
+	for range 2 {
+		folder, err := setupChromeHost(ctx, dir, srv, setup)
+		require.NoError(t, err)
+		assert.Equal(t, filepath.Join(dir, "chrome", "extension"), folder)
+		conn, err := (&net.Dialer{}).DialContext(t.Context(), "unix", socket)
+		require.NoError(t, err, "setup must listen for Chrome without a restart")
+		require.NoError(t, conn.Close())
+	}
+}
+
+func TestSetupChromeHostSocketGone(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		replace bool
+	}{{"deleted", false}, {"replaced", true}} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, dir, srv := serveChromeSetupTest(t)
+			_, err := setupChromeHost(ctx, dir, srv, func(string) (string, error) { return "", nil })
+			require.NoError(t, err)
+			socket, err := chromehost.SocketPath(dir)
+			require.NoError(t, err)
+			require.NoError(t, os.Remove(socket))
+			if tt.replace {
+				other, err := (&net.ListenConfig{}).Listen(t.Context(), "unix", socket)
+				require.NoError(t, err)
+				t.Cleanup(func() { _ = other.Close() })
+			}
+			_, err = setupChromeHost(ctx, dir, srv, func(string) (string, error) {
+				assert.Fail(t, "setup must not point Chrome at an endpoint this server no longer owns")
+				return "", nil
+			})
+			require.ErrorContains(t, err, "restart AgentsView")
+		})
+	}
+}
+
+func TestSetupChromeHostListenFailureKeepsRegistration(t *testing.T) {
+	ctx, dir, srv := serveChromeSetupTest(t)
+	// A file where the socket directory belongs makes listening fail.
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "chrome"), nil, 0o600))
+	_, err := setupChromeHost(ctx, dir, srv, func(string) (string, error) {
+		assert.Fail(t, "setup must not point Chrome at an archive that cannot listen")
+		return "", nil
+	})
+	require.Error(t, err)
+}
+
 func TestChromeLongDataDirSetupAndServe(t *testing.T) {
 	root, err := os.MkdirTemp("", "av") //nolint:usetesting // Keep the socket path below macOS's limit.
 	require.NoError(t, err)
