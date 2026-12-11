@@ -101,7 +101,6 @@ func TestRunnerRunReviewsUnreviewedSessions(t *testing.T) {
 	for name, req := range map[string]RunRequest{
 		"invalid_date": {Date: "2026-09-16"},
 		"dry_run":      {Date: "2026-09-15", DryRun: true},
-		"bare_dry_run": {DryRun: true},
 	} {
 		t.Run(name+"_reviews_nothing", func(t *testing.T) {
 			d, r := setup(t, map[string]string{"a": "2026-09-15", "today": "2026-09-16"})

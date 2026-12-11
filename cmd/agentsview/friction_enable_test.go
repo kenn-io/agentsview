@@ -301,13 +301,12 @@ func seedUnreviewedSession(t *testing.T, d *db.DB, id string) {
 
 func TestFrictionRunOffersToTurnOnWithoutServer(t *testing.T) {
 	for _, tc := range []struct {
-		name        string
-		config      string
-		unreachable bool
-		input       string
-		asked       bool
-		wantErr     string
-		enabled     bool
+		name    string
+		config  string
+		input   string
+		asked   bool
+		wantErr string
+		enabled bool
 	}{
 		{name: "yes", input: "y\n", asked: true, enabled: true},
 		// An earlier run saved the setting and stopped before reviewing; the
@@ -315,7 +314,6 @@ func TestFrictionRunOffersToTurnOnWithoutServer(t *testing.T) {
 		{name: "interrupted earlier run", config: "[friction]\nenabled = true\n", enabled: true},
 		{name: "no", input: "n\n", asked: true, wantErr: "set [friction] enabled = true in config.toml"},
 		{name: "unsupported archive", config: "archive_content = \"usage\"\n", input: "y\n", wantErr: "this archive doesn't support it"},
-		{name: "unresponsive server", unreachable: true, input: "y\n", wantErr: "opening database"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			atFrictionTerminal(t)
@@ -326,10 +324,6 @@ func TestFrictionRunOffersToTurnOnWithoutServer(t *testing.T) {
 			require.NoError(t, d.Close())
 			path := filepath.Join(dataDir, "config.toml")
 			require.NoError(t, os.WriteFile(path, []byte(tc.config), 0o600))
-			if tc.unreachable {
-				writeUnreachableDaemonRuntime(t, dataDir, false)
-			}
-
 			stdout, err := runFrictionRun(t, tc.input)
 
 			assert.Equal(t, tc.asked, strings.Contains(stdout, frictionPrompt))

@@ -324,6 +324,13 @@ func TestFrictionRunRoute(t *testing.T) {
 		assert.Equal(t, 1, got.Reports[0].SessionsPending)
 	})
 	t.Run("build_then_read", func(t *testing.T) {
+		ended := "2026-09-14T12:00:00Z"
+		dbtest.SeedSessionWithMessages(t, te.db, "s1", "proj",
+			[]db.Message{
+				dbtest.UserMsg("s1", 0, "run the tests"),
+				dbtest.AsstMsg("s1", 1, "done"),
+			},
+			func(s *db.Session) { s.EndedAt = &ended })
 		w := post(t, `{"date":"2026-09-14"}`, "")
 		assertStatus(t, w, http.StatusOK)
 		got := decode[runResp](t, w)
@@ -373,24 +380,6 @@ func TestVersionFrictionBuildAllowedMatchesRunRoute(t *testing.T) {
 			assert.Equal(t, tt.want, run.Code != http.StatusForbidden, "run status %d: %s", run.Code, run.Body.String())
 		})
 	}
-}
-
-func TestFrictionRunRouteReviewsUnreviewedSessions(t *testing.T) {
-	fixed := time.Date(2026, 9, 16, 2, 30, 0, 0, time.UTC)
-	runner := &review.Runner{Loc: time.UTC, Now: func() time.Time { return fixed }, BackfillDays: 7}
-	te := setupWithServerOpts(t, []server.Option{server.WithFriction(runner, nil)})
-	runner.Store = te.db
-	ended := "2026-09-14T12:00:00Z"
-	dbtest.SeedSessionWithMessages(t, te.db, "s1", "proj",
-		[]db.Message{
-			dbtest.UserMsg("s1", 0, "run the tests"),
-			dbtest.AsstMsg("s1", 1, "done"),
-		},
-		func(s *db.Session) { s.EndedAt = &ended })
-
-	w := te.post(t, "/api/v1/friction/run", `{"date":"2026-09-14"}`)
-
-	assertStatus(t, w, http.StatusOK)
 }
 
 func TestFrictionRunRouteReportsBuiltDaysWithStaleDay(t *testing.T) {
