@@ -83,16 +83,12 @@ func (r *Runner) Run(
 	if req.Date == "" && !req.Rebuild && !req.DryRun {
 		return r.catchUp(ctx, exclusive, req.ReviewSession, onReport)
 	}
-	latest := r.LatestCompleteDate()
 	date := req.Date
 	if date == "" {
-		date = latest
+		date = r.LatestCompleteDate()
 	}
-	if err := CheckDateFormat(date); err != nil {
+	if err := CheckRunDate(date, r.now(), r.loc()); err != nil {
 		return err
-	}
-	if date > latest {
-		return fmt.Errorf("%w: %s is not a complete local day (latest is %s)", ErrInvalidRunDate, date, latest)
 	}
 	if req.ReviewSession != nil && !req.DryRun {
 		if err := r.reviewDate(ctx, date, req.Rebuild, exclusive, req.ReviewSession); err != nil {
