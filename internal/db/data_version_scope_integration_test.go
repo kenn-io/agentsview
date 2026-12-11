@@ -3251,14 +3251,27 @@ func TestAcceptedPlanUpgradeReparsesInPlace(t *testing.T) {
 	assert.Equal(t, 1, stats.Synced)
 	assert.Equal(t, 1, stats.Skipped)
 
-	for id, automated := range map[string]bool{"accepted": false, "pasted": true} {
-		session, err := database.GetSession(ctx, id)
+	for _, tc := range []struct {
+		id        string
+		automated bool
+		subtype   string
+		version   int
+	}{
+		{"accepted", false, parser.SourceSubtypeAcceptedPlan, db.CurrentDataVersion()},
+		// No planContent: the scoped reparse skips it (Skipped == 1 above),
+		// so it stays automated and untagged.
+		{"pasted", true, "", db.CurrentDataVersion()},
+	} {
+		session, err := database.GetSession(ctx, tc.id)
 		require.NoError(t, err)
-		require.NotNil(t, session, id)
-		assert.Equal(t, automated, session.IsAutomated, id)
-		messages, err := database.GetAllMessages(ctx, id)
+		require.NotNil(t, session, tc.id)
+		assert.Equal(t, tc.id, session.ID)
+		assert.Equal(t, tc.automated, session.IsAutomated, tc.id)
+		assert.Equal(t, tc.version, session.DataVersion, tc.id)
+		messages, err := database.GetAllMessages(ctx, tc.id)
 		require.NoError(t, err)
-		require.Len(t, messages, 1, id)
-		assert.Equal(t, prompt, messages[0].Content, id)
+		require.Len(t, messages, 1, tc.id)
+		assert.Equal(t, prompt, messages[0].Content, tc.id)
+		assert.Equal(t, tc.subtype, messages[0].SourceSubtype, tc.id)
 	}
 }

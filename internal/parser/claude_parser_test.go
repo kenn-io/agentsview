@@ -3385,3 +3385,58 @@ func TestClaudeAcceptedPlanPromptIsTagged(t *testing.T) {
 		})
 	}
 }
+
+func TestAcceptedPlanTagAcrossClaudeFamilyParsers(t *testing.T) {
+	t.Parallel()
+	fixture, err := os.ReadFile(filepath.Join(
+		"testdata", "data-version-corpus", "claude", "project", "accepted_plan.jsonl",
+	))
+	require.NoError(t, err)
+	line := func(text string) string {
+		return `{"type":"user","uuid":"u1","timestamp":"2026-10-01T10:00:00Z",` +
+			`"planContent":"# Add dark mode","message":{"role":"user","content":` +
+			strconv.Quote(text) + `}}` + "\n"
+	}
+	parsers := map[string]func(t *testing.T, path string) []ParsedMessage{
+		"claude": func(t *testing.T, path string) []ParsedMessage {
+			results, err := parseClaudeSession(path, "my_app", "local")
+			require.NoError(t, err)
+			require.NotEmpty(t, results)
+			return results[0].Messages
+		},
+		"cowork": func(t *testing.T, path string) []ParsedMessage {
+			results, _, err := parseCoworkSession(t.Context(), path, "local")
+			require.NoError(t, err)
+			require.NotEmpty(t, results)
+			return results[0].Messages
+		},
+		"icodemate": func(t *testing.T, path string) []ParsedMessage {
+			results, _, err := parseIcodemateCLISession(t.Context(), path, "my_app", "local", nil)
+			require.NoError(t, err)
+			require.NotEmpty(t, results)
+			return results[0].Messages
+		},
+	}
+	for _, tc := range []struct {
+		name, content, subtype string
+		system                 bool
+	}{
+		{"fixture", string(fixture), SourceSubtypeAcceptedPlan, false},
+		{"system reminder", line("<system-reminder>x</system-reminder>"), "system_reminder", true},
+		{"continuation", line("This session is being continued from a previous conversation."), "continuation", true},
+	} {
+		for name, parse := range parsers {
+			t.Run(name+"/"+tc.name, func(t *testing.T) {
+				t.Parallel()
+				path := createTestFile(t, "plan.jsonl", tc.content)
+				msgs := parse(t, path)
+				require.NotEmpty(t, msgs)
+				assert.Equal(t, tc.subtype, msgs[0].SourceSubtype)
+				assert.Equal(t, tc.system, msgs[0].IsSystem)
+				if tc.name == "fixture" {
+					assert.True(t, strings.HasPrefix(msgs[0].Content, "Implement the following plan:"))
+				}
+			})
+		}
+	}
+}
