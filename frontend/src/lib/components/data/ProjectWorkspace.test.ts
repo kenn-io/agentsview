@@ -432,6 +432,18 @@ describe("ProjectWorkspace", () => {
     expect(screen.getByText("1 of 2")).toBeTruthy();
   });
 
+  it("keeps the session list error and Retry while the retry runs", async () => {
+    api.listSessions.mockRejectedValueOnce(new Error("down"));
+    api.listSessions.mockReturnValue(new Promise(() => {}));
+    render();
+    await flush();
+
+    await fireEvent.click(screen.getByRole("button", { name: m.shared_retry() }));
+    await flush();
+    expect(screen.getByText(m.data_reclassify_session_preview_failed())).toBeTruthy();
+    expect(screen.getByRole("button", { name: m.shared_retry() })).toBeTruthy();
+  });
+
   it("reloads the transcript on Retry", async () => {
     api.listMessages.mockRejectedValueOnce(new Error("down"));
     render();

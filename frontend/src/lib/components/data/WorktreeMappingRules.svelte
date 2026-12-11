@@ -77,7 +77,11 @@
   let mappingsLoaded = $state(false);
   let saving = $state(false);
   let applying = $state(false);
-  let loadError = $state("");
+  // A load error belongs to one machine, so changing machine resets it.
+  let loadError = $derived.by(() => {
+    void machine;
+    return "";
+  });
   let error = $state("");
   let applyMessage = $state("");
   // Apply failures show beside the Apply action above the list; save and
@@ -158,7 +162,6 @@
     const signal = mappingsRead.begin();
     loading = true;
     mappingsLoaded = false;
-    loadError = "";
     try {
       const res = await DataService.getApiV1DataProjectRules({
             machine: requestedMachine || undefined,
@@ -170,6 +173,7 @@
         .filter(Boolean);
       mappings = res.rules ?? [];
       mappingsLoaded = true;
+      loadError = "";
     } catch (err) {
       if (isAbortError(err) || !mappingsRead.isCurrent(signal)) return;
       loadError = err instanceof Error ? err.message : m.worktree_failed_load();
@@ -394,10 +398,10 @@
     <p class="description">{m.worktree_description()}</p>
   </div>
 
-  {#if loading && machine === ""}
-    <div class="muted">{m.worktree_loading()}</div>
-  {:else if loadError && machine === ""}
+  {#if loadError && machine === ""}
     {@render loadFailure()}
+  {:else if loading && machine === ""}
+    <div class="muted">{m.worktree_loading()}</div>
   {:else}
     <!-- Applying acts on every enabled rule listed for the machine,
          including read-only config.toml rules, so it sits with the machine
@@ -435,7 +439,7 @@
     {/if}
 
     <div class="rules-list" aria-busy={loading}>
-      {#if loading && mappings.length === 0}
+      {#if loading && mappings.length === 0 && !loadError}
         <div class="muted">{m.worktree_loading()}</div>
       {:else if mappings.length === 0}
         {#if !loadError}

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { fireEvent, screen } from "@testing-library/svelte";
+import { fireEvent, render, screen } from "@testing-library/svelte";
 import { mount, tick, unmount } from "svelte";
 // @ts-ignore
 import WorktreeMappingRules from "./WorktreeMappingRules.svelte";
@@ -868,5 +868,55 @@ describe("WorktreeMappingRules", () => {
     await flush();
     expect(screen.getByText("delete refused")).toBeTruthy();
     expect(retryButton()).toBeNull();
+  });
+
+  it("keeps a first-load error and Retry during a background refresh", async () => {
+    dataService.getApiV1DataProjectRules.mockRejectedValueOnce(new Error("rules down"));
+    dataService.getApiV1DataProjectRules.mockReturnValue(new Promise(() => {}));
+    const view = render(WorktreeMappingRules, { props: { refreshVersion: 0 } });
+    await flush();
+
+    await view.rerender({ refreshVersion: 1 });
+    await flush();
+    expect(screen.getByText("rules down")).toBeTruthy();
+    expect(retryButton()).not.toBeNull();
+    view.unmount();
+  });
+
+  it("keeps a refresh error and Retry until a load succeeds", async () => {
+    dataService.getApiV1DataProjectRules.mockResolvedValueOnce(response("remote-host"));
+    dataService.getApiV1DataProjectRules.mockRejectedValueOnce(new Error("reload down"));
+    dataService.getApiV1DataProjectRules.mockReturnValue(new Promise(() => {}));
+    const view = render(WorktreeMappingRules, { props: { refreshVersion: 0 } });
+    await flush();
+    await view.rerender({ refreshVersion: 1 });
+    await flush();
+
+    await view.rerender({ refreshVersion: 2 });
+    await flush();
+    expect(screen.getByText("reload down")).toBeTruthy();
+    expect(retryButton()).not.toBeNull();
+    expect(screen.queryByText("Loading mappings...")).toBeNull();
+    view.unmount();
+  });
+
+  it("drops one machine's load error when another machine is selected", async () => {
+    dataService.getApiV1DataProjectRules.mockResolvedValueOnce(response("remote-host"));
+    dataService.getApiV1DataProjectRules.mockRejectedValueOnce(new Error("reload down"));
+    dataService.getApiV1DataProjectRules.mockReturnValue(new Promise(() => {}));
+    const view = render(WorktreeMappingRules, { props: { refreshVersion: 0 } });
+    await flush();
+    await view.rerender({ refreshVersion: 1 });
+    await flush();
+    expect(screen.getByText("reload down")).toBeTruthy();
+
+    await fireEvent.click(screen.getByTitle("Select machine"));
+    await fireEvent.mouseDown(screen.getByRole("option", { name: /local-host/ }));
+    await flush();
+    expect(dataService.getApiV1DataProjectRules.mock.lastCall?.[0]).toEqual({
+      machine: "local-host",
+    });
+    expect(screen.queryByText("reload down")).toBeNull();
+    view.unmount();
   });
 });

@@ -61,7 +61,6 @@
     const signal = sessionsRead.begin();
     if (append) loadingMore = true;
     else loading = true;
-    loadError = "";
     try {
       const response = await DataService.getApiV1DataProjectsByProjectKeySessions({
           projectKey,
@@ -71,6 +70,7 @@
       sessions = append ? [...sessions, ...page] : page;
       total = response.total;
       nextCursor = response.next_cursor;
+      loadError = "";
       if (!append) {
         activeIndex = 0;
         targetProject = "";
@@ -270,10 +270,10 @@
     {@render loadFailure()}
   {/if}
 
-  {#if loading}
-    <p class="preview-status">{m.data_reclassify_session_preview_loading()}</p>
-  {:else if loadError && !nextPageFailed}
+  {#if loadError && !nextPageFailed}
     {@render loadFailure()}
+  {:else if loading}
+    <p class="preview-status">{m.data_reclassify_session_preview_loading()}</p>
   {:else if expanded && !activeSession}
     <p class="preview-status">{data.includeAutomatedPreviews
       ? m.data_reclassify_session_preview_no_message()
