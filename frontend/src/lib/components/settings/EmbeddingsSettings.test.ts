@@ -614,19 +614,41 @@ describe("EmbeddingsSettings", () => {
     }
   });
 
-  it("flashes why Retry build could not start a build and keeps the button", async () => {
-    embeddingsService.getApiV1EmbeddingsStatus.mockResolvedValue(
+  it("shows an already running build after Retry build without a flash", async () => {
+    embeddingsService.getApiV1EmbeddingsStatus.mockResolvedValueOnce(
       runningStatus(0, { running: false, last_error: "model crashed" }),
     );
+    embeddingsService.getApiV1EmbeddingsStatus.mockResolvedValue(runningStatus(10));
     embeddingsService.postApiV1EmbeddingsBuild.mockRejectedValue(
-      new ApiError(409, "a build is already running"),
+      new ApiError(409, "an embeddings build is already running"),
     );
     const component = mount(EmbeddingsSettings, { target: document.body });
     try {
       await settle();
       click("Retry build");
       await settle();
-      expect(getFlashMessage()).toBe("a build is already running");
+      expect(getFlashMessage()).toBeFalsy();
+      expect(document.body.textContent).not.toContain("model crashed");
+      expect(document.body.textContent).not.toContain("Retry build");
+    } finally {
+      dismissFlash();
+      unmount(component);
+    }
+  });
+
+  it("flashes why Retry build could not start a build and keeps the button", async () => {
+    embeddingsService.getApiV1EmbeddingsStatus.mockResolvedValue(
+      runningStatus(0, { running: false, last_error: "model crashed" }),
+    );
+    embeddingsService.postApiV1EmbeddingsBuild.mockRejectedValue(
+      new ApiError(500, "model not found"),
+    );
+    const component = mount(EmbeddingsSettings, { target: document.body });
+    try {
+      await settle();
+      click("Retry build");
+      await settle();
+      expect(getFlashMessage()).toBe("model not found");
       expect(document.body.textContent).toContain("model crashed");
       expect(document.body.textContent).toContain("Retry build");
     } finally {
