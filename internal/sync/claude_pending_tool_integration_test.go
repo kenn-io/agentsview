@@ -44,3 +44,37 @@ func TestIncrementalSync_ClaudePendingToolCalls(t *testing.T) {
 		assert.Empty(t, status())
 	}
 }
+
+// A transcript read mid-write is stored as truncated. A later append rewrites
+// the tail past the cut, so a bookkeeping-only append must not keep that flag.
+func TestIncrementalSync_ClaudeTruncatedClearedByBookkeepingAppend(t *testing.T) {
+	const (
+		prompt  = `{"type":"user","uuid":"u1","timestamp":"2024-01-01T10:00:00Z","message":{"role":"user","content":"Hi"}}`
+		reply   = `{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2024-01-01T10:00:01Z","message":{"id":"msg_a1","role":"assistant","model":"claude-x","stop_reason":"end_turn","content":[{"type":"text","text":"Hello"}]}}`
+		partial = `{"type":"system","uuid":"s1","timestamp":"2024-01-01T10:00:02Z","subty`
+		rest    = `pe":"info","content":"note"}`
+		compact = `{"type":"system","uuid":"s2","parentUuid":"s1","timestamp":"2024-01-01T10:00:03Z","isCompactSummary":true,"message":{"role":"user","content":"summary"}}`
+	)
+
+	env := setupTestEnv(t)
+	path := env.writeClaudeSession(t, "proj", "truncated.jsonl", prompt+"\n"+reply+"\n"+partial)
+	env.engine.SyncAll(t.Context(), nil)
+	status := func() string {
+		s, err := env.db.GetSessionFull(t.Context(), "truncated")
+		require.NoError(t, err)
+		require.NotNil(t, s)
+		if s.TerminationStatus == nil {
+			return ""
+		}
+		return *s.TerminationStatus
+	}
+	require.Equal(t, "truncated", status(), "after the full sync of a cut-off line")
+
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
+	require.NoError(t, err)
+	_, err = f.WriteString(rest + "\n" + compact + "\n")
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+	env.engine.SyncPaths([]string{path})
+	assert.Empty(t, status())
+}

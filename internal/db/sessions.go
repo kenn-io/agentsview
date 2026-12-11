@@ -3747,7 +3747,8 @@ func (db *DB) FileIdentityChanged(ctx context.Context, path string, inode, devic
 //
 // A non-nil termination_status is an authoritative incremental verdict and
 // is stored as-is. Nil means the append says nothing about how the last turn
-// stopped, such as bookkeeping lines only, so the stored status stays.
+// stopped, such as bookkeeping lines only, so the stored status stays, except
+// truncated, which an append always outdates.
 func updateSessionIncrementalTx(ctx context.Context,
 	tx *sql.Tx, id string, update IncrementalSessionUpdate,
 ) error {
@@ -3772,7 +3773,7 @@ func updateSessionIncrementalTx(ctx context.Context,
 			peak_context_tokens = ?,
 			has_total_output_tokens = ?,
 			has_peak_context_tokens = ?,
-			termination_status = COALESCE(?, termination_status),
+			termination_status = COALESCE(?, NULLIF(termination_status, 'truncated')),
 			-- Mark the row as last written by the incremental-append path.
 			-- The full-replace writer (upsertSessionArgs) resets this to
 			-- false; parse-diff reads it to classify benign
