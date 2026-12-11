@@ -614,6 +614,66 @@ describe("AppHeader export actions", () => {
     expect(document.body.textContent).toContain("Recall");
   });
 
+  describe("at phone width", () => {
+    const original = window.matchMedia;
+
+    function stubWidth(width: number) {
+      window.matchMedia = ((query: string) => {
+        const max = /max-width:\s*(\d+)px/.exec(query);
+        return {
+          matches: !!max && width <= Number(max[1]),
+          media: query,
+          addEventListener: () => {},
+          removeEventListener: () => {},
+        } as unknown as MediaQueryList;
+      }) as typeof window.matchMedia;
+    }
+
+    afterEach(() => {
+      window.matchMedia = original;
+    });
+
+    const button = (label: string) =>
+      document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+
+    it("moves Theme and Settings into More actions", async () => {
+      sessions.activeSessionId = null;
+      stubWidth(390);
+      component = mount(AppHeader, { target: document.body });
+      await tick();
+
+      expect(button("Toggle theme")).toBeNull();
+      expect(button("Settings")).toBeNull();
+      expect(button("Keyboard shortcuts")).not.toBeNull();
+
+      const theme = ui.theme;
+      onTestFinished(() => {
+        ui.theme = theme;
+      });
+      await openMoreActions();
+      menuItem("Toggle theme")!.click();
+      await tick();
+      expect(ui.theme).not.toBe(theme);
+
+      await openMoreActions();
+      menuItem("Settings")!.click();
+      await tick();
+      expect(router.route).toBe("settings");
+    });
+
+    it("keeps Theme and Settings as buttons on wide screens", async () => {
+      stubWidth(1280);
+      component = mount(AppHeader, { target: document.body });
+      await tick();
+
+      expect(button("Toggle theme")).not.toBeNull();
+      expect(button("Settings")).not.toBeNull();
+      await openMoreActions();
+      expect(menuItem("Toggle theme")).toBeUndefined();
+      expect(menuItem("Settings")).toBeUndefined();
+    });
+  });
+
   it("renders translated shell navigation when locale is Simplified Chinese", async () => {
     setLocale("zh-CN");
 

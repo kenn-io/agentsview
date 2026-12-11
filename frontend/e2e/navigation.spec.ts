@@ -264,6 +264,46 @@ test.describe("Top bar current tab", () => {
   });
 });
 
+test.describe("phone top bar", () => {
+  test.use({ hasTouch: true, isMobile: true });
+
+  for (const width of [360, 390, 430, 480]) {
+    test(`every header control takes its own taps at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 844 });
+      await page.goto("/sessions");
+      const bar = page.locator(".kit-top-bar");
+      await expect(bar.locator(".kit-top-bar__nav-select")).toBeVisible();
+
+      // The collapsed nav dropdown must not cover the buttons after it.
+      for (const name of ["Sync sessions", "Keyboard shortcuts"]) {
+        const button = bar.getByRole("button", { name, exact: true });
+        const hit = await button.evaluate((el) => {
+          const r = el.getBoundingClientRect();
+          const target = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+          return !!target && el.contains(target);
+        });
+        expect(hit, `${name} at ${width}px`).toBe(true);
+      }
+      // FitStages keeps its wider search stage as a hidden probe.
+      const offscreen = await bar.evaluate((el) =>
+        Array.from(el.querySelectorAll("button"))
+          .filter(
+            (b) => b.getClientRects().length > 0 && getComputedStyle(b).visibility !== "hidden",
+          )
+          .filter((b) => b.getBoundingClientRect().right > window.innerWidth + 0.5)
+          .map((b) => b.getAttribute("aria-label") ?? b.textContent?.trim()),
+      );
+      expect(offscreen).toEqual([]);
+
+      // Theme and Settings move into the menu at phone widths.
+      await bar.getByRole("button", { name: "More actions" }).tap();
+      await expect(page.getByRole("menuitem", { name: "Toggle theme" })).toBeVisible();
+      await page.getByRole("menuitem", { name: "Settings" }).tap();
+      await expect(page).toHaveURL(/\/settings/);
+    });
+  }
+});
+
 test.describe("Project picker", () => {
   const projects = Array.from({ length: 60 }, (_, i) => ({
     name: `project-${String(i).padStart(2, "0")}`,
