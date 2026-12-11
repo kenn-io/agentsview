@@ -2682,7 +2682,7 @@
   "import_sync_stop": "停止",
   "import_sync_setup": "设置 Chrome",
   "import_sync_setup_failed": "设置失败",
-  "import_sync_extension_folder": "扩展程序文件夹：",
+  "import_sync_extension_folder": "扩展程序文件夹",
   "import_sync_copy_folder": "复制扩展程序文件夹",
   "import_sync_setup_load": "打开 {url}，开启开发者模式，选择加载已解压的扩展程序，再选择此文件夹。",
   "import_sync_setup_reload": "打开 {url}，在 AgentsView 扩展程序上点击“重新加载”。",
