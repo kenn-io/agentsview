@@ -32,11 +32,16 @@
   const detected = $derived(enabledProviders.filter((provider) => provider.found_dirs.length > 0));
   const checkedFolders = $derived(enabledProviders.filter((provider) => provider.dirs.length > 0));
   // Same-origin non-loopback pages (LAN IP or reverse proxy) have no saved
-  // remote URL, so check the page hostname as well as Remote settings.
+  // remote URL, so check the page hostname as well as Remote settings. A host
+  // app serving its own local server from a private origin sets
+  // __KIT_UI_HOST_LOCAL_APP__, and a saved Remote URL still wins.
   const isRemoteServer = $derived(
     isRemoteConnection() ||
       typeof window === "undefined" ||
-      !isLoopbackHostname(window.location.hostname),
+      !(
+        isLoopbackHostname(window.location.hostname) ||
+        (globalThis as { __KIT_UI_HOST_LOCAL_APP__?: unknown }).__KIT_UI_HOST_LOCAL_APP__ === true
+      ),
   );
   // The prompt is omitted when the page is known to be talking to a remote
   // server (saved Remote URL or non-loopback origin).
