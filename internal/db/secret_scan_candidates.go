@@ -26,6 +26,8 @@ type SecretScanCandidateFilter struct {
 	ExcludeProjects []string
 	// ExcludeAutomated skips automated sessions.
 	ExcludeAutomated bool
+	// Limit caps the number of IDs returned; zero returns all.
+	Limit int
 }
 
 // SecretScanCandidates returns session IDs needing a secret scan, oldest first
@@ -67,9 +69,14 @@ func (db *DB) SecretScanCandidates(
 	if f.ExcludeAutomated {
 		preds = append(preds, "is_automated = 0")
 	}
+	limit := ""
+	if f.Limit > 0 {
+		limit = " LIMIT ?"
+		args = append(args, f.Limit)
+	}
 	rows, err := db.getReader().QueryContext(ctx,
 		"SELECT id FROM sessions WHERE "+strings.Join(preds, " AND ")+
-			" ORDER BY COALESCE(NULLIF(started_at, ''), created_at) ASC, id ASC",
+			" ORDER BY COALESCE(NULLIF(started_at, ''), created_at) ASC, id ASC"+limit,
 		args...)
 	if err != nil {
 		return nil, fmt.Errorf("secret scan candidates: %w", err)

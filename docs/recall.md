@@ -301,31 +301,33 @@ automated, secret-bearing, and project-excluded sessions.
 
 ### Turn on extraction in Settings
 
-1. Open **Settings → Recall**, or select **Set up recall** on the Recall page.
+1. Open **Settings → Recall**, or select **Set up Recall** on the Recall page.
 1. Enter the model server's OpenAI-compatible base URL. The field starts as
    `http://localhost:11434/v1`, Ollama's address on this computer. Session
    text goes to this server, and a server on another computer needs an
    `https://` address.
-1. Enter an API key if the server needs one. AgentsView saves it as the server's
-   `api_key` in `config.toml`. Settings never shows a saved key, and shows a
-   saved server as its address with the rest hidden, such as
+1. Enter an API key if the server needs one. AgentsView saves it to a private
+   file in its data directory and points the server's `api_key_file` at it, so
+   the key stays out of `config.toml`. Settings never shows a saved key, and
+   shows a saved server as its address with the rest hidden, such as
    `http://localhost:11434/…`. Select **Remove saved key** to drop a key the
    server no longer needs.
 1. Select **Test** to list the server's models, and pick one.
 1. Select **Test** again to send the model one short extraction request. A model
-   that can't extract, such as an embedding model, fails here, and Recall
-   can't be turned on with it.
+   that can't extract, such as an embedding model, fails here. Recall turns on
+   only after this check passes.
 1. Turn on **Turn on Recall**. AgentsView saves `[recall.extract]`, restarts
    itself, and the Recall page then shows extraction progress. Where
    AgentsView can't restart itself, Settings says to restart it the way you
    started it.
 
-While Recall is on, change a field and select **Save** to apply it. Changing the
-model later builds a new generation of entries. Turning Recall off changes only
-`enabled`. Settings edits only the selected server, or the only one, or adds one
-named `settings`; a new address drops that server's key and `allow_http`. Every
-other key below stays as you wrote it. On a read-only or hosted server, Recall
-settings can't be changed from the web UI.
+While Recall is on, change a field, check the model with **Test**, and select
+**Save** to apply it. Changing the model later builds a new generation of
+entries. Turning Recall off changes only `enabled`. Settings edits only the
+selected server, or the only one, or adds one named `settings`; a new address
+drops that server's key and `allow_http`. Every other key below stays as you
+wrote it. On a read-only or hosted server, Recall settings can't be changed from
+the web UI.
 
 ### Configure extraction in config.toml
 
@@ -362,8 +364,7 @@ corpus), `server` (selects among multiple named servers), `quiet_period`
 while startup, sync-triggered, and periodic incremental scans still run),
 `failure_backoff` (default `"1h"`), `max_window_chars` (default 50000),
 `max_tokens`, `candidate_findings` (`"block"` by default, or `"allow"`,
-described below), one per-server key source: `api_key`, `api_key_env`, or
-`api_key_file` (see
+described below), per-server `api_key_env` or `api_key_file` (see
 [Read secrets from files](/docs/configuration/#read-secrets-from-files)),
 per-server `concurrency` (default 1, described below), a
 `[recall.extract.prompts]` table (`profile`, `dir`), and a
@@ -391,8 +392,9 @@ trashed, and have a clean, current **full** secret scan. By default, a session
 with secret findings of any confidence, a session that has never been scanned,
 or one covered only by the fast inline sync scan never reaches the model. While
 extraction is on, the daemon runs the full scan before each background pass on
-sessions in Recall's projects that ended before the quiet period, so the first
-pass scans that history. It skips this on battery power. Before a manual
+sessions in Recall's projects that ended before the quiet period, 200 sessions
+per pass, oldest first, so extraction starts while older history is still being
+scanned. It skips this on battery power. Before a manual
 `agentsview recall extract run` without the daemon, run
 `agentsview secrets scan --backfill`. AgentsView sends session content only to
 the endpoints you configure.
