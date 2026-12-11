@@ -685,4 +685,32 @@ func TestEnableExtractScanOnlyWhileRecallIsOn(t *testing.T) {
 	require.NotNil(t, closeScan, "no sync engine means an ephemeral one")
 	t.Cleanup(closeScan)
 	assert.NotNil(t, on.beforePass)
+
+	for _, tc := range []struct {
+		name                       string
+		configUsage, databaseUsage bool
+	}{
+		{"configured usage only", true, false},
+		{"database usage only", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			database := dbtest.OpenTestDB(t)
+			cfg := config.Config{}
+			cfg.Recall.Extract.Enabled = true
+			cfg.Recall.Extract.QuietPeriod = "30m"
+			if tc.configUsage {
+				cfg.ArchiveContent = config.ArchiveContentUsage
+			}
+			if tc.databaseUsage {
+				database.SetArchiveContent(config.ArchiveContentUsage)
+			}
+			sched := newExtractScheduler(&fakePassManager{}, time.Hour, 0, 0, nil)
+			closeScan := enableExtractScan(t.Context(), sched, cfg, database, nil)
+			if closeScan != nil {
+				t.Cleanup(closeScan)
+			}
+			assert.Nil(t, closeScan)
+			assert.Nil(t, sched.beforePass, "usage-only archives must not start a secret scan")
+		})
+	}
 }

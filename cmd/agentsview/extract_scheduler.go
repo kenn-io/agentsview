@@ -276,14 +276,14 @@ func (s *extractScheduler) tryPassWithLease(
 }
 
 // enableExtractScan has sched scan Recall's sessions for secrets before each
-// pass, only while Recall is on: the cleanup passes that run with Recall off
-// scan nothing. Without a sync engine it scans through an ephemeral one,
-// which the returned function closes.
+// pass when Recall is on and the archive holds transcripts. Cleanup passes
+// and usage-only archives scan nothing. Without a sync engine it scans through
+// an ephemeral one, which the returned function closes.
 func enableExtractScan(
 	ctx context.Context, sched *extractScheduler, cfg config.Config,
 	database *db.DB, engine *sync.Engine,
 ) (closeEngine func()) {
-	if sched == nil || !cfg.Recall.Extract.Enabled {
+	if sched == nil || !cfg.Recall.Extract.Enabled || cfg.ArchiveContent.UsageOnly() || database.ArchiveContent().UsageOnly() {
 		return nil
 	}
 	quiet, err := time.ParseDuration(cfg.Recall.Extract.QuietPeriod)
