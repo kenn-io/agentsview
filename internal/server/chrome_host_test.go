@@ -241,7 +241,7 @@ func TestClaudeAIChromeSetup(t *testing.T) {
 		{"folder", []Option{WithChromeSetup(func() (string, error) { return "/data/chrome/extension", nil })}, false, http.StatusOK, `"folder":"/data/chrome/extension"`},
 		{"failed", []Option{WithChromeSetup(func() (string, error) { return "", errors.New("extension assets missing") })}, false, http.StatusInternalServerError, "extension assets missing"},
 		{"unavailable", nil, false, http.StatusNotImplemented, "Chrome setup is not available from this server"},
-		{"read only", []Option{WithChromeSetup(func() (string, error) { return "/data/chrome/extension", nil })}, true, http.StatusNotImplemented, "import not available in read-only mode"},
+		{"read only", []Option{WithChromeSetup(func() (string, error) { return "/data/chrome/extension", nil })}, true, http.StatusNotImplemented, "Chrome setup is not available from this server"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			srv := testServer(t, 5*time.Second, tt.opts...)
