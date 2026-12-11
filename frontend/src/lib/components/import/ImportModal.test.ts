@@ -54,7 +54,7 @@ const setupButton = () =>
   screen.getByRole("button", { name: m.import_sync_setup() }) as HTMLButtonElement;
 const folder = "/home/me/.agentsview/chrome/extension";
 const setupSteps =
-  "Open chrome://extensions. If AgentsView is listed, click Reload on it. Otherwise, turn on Developer mode, choose Load unpacked, and select this folder.";
+  "Open chrome://extensions. If AgentsView is listed and was loaded from this folder, click Reload on it. Otherwise, remove any AgentsView loaded from another folder, turn on Developer mode, choose Load unpacked, and select this folder.";
 async function clickSync() {
   await waitFor(() => expect(syncButton().disabled).toBe(false));
   await fireEvent.click(syncButton());
