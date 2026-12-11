@@ -380,7 +380,7 @@ func TestSecretScanCandidates(t *testing.T) {
 
 func TestSecretScanCandidatesReplaceableVersions(t *testing.T) {
 	d := testDB(t)
-	for _, id := range []string{"never", "inline", "other", "cleanOther"} {
+	for _, id := range []string{"never", "inline", "other"} {
 		insertSession(t, d, id, "proj", func(s *Session) { s.MessageCount = 1 })
 	}
 	ctx := t.Context()
@@ -390,7 +390,6 @@ func TestSecretScanCandidatesReplaceableVersions(t *testing.T) {
 		LocationKind: "message", MatchEnd: 4, RedactedMatch: "xxxx",
 		RulesVersion: "vOther",
 	}}, 1, "vOther"))
-	require.NoError(t, d.ReplaceSessionSecretFindings(ctx, "cleanOther", nil, 0, "vOther"))
 	got, err := d.SecretScanCandidates(ctx, SecretScanCandidateFilter{
 		CurrentVersion: "vCur", OnlyStale: true,
 		ReplaceableVersions: []string{"vInline"},

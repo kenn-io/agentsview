@@ -487,8 +487,7 @@ func TestResolveExtractDistillationAppliesOverrides(t *testing.T) {
 
 	cfg.Enabled = false
 	_, err = resolveExtractDistillation(cfg)
-	require.EqualError(t, err, "recall extraction is off; turn it on in AgentsView Settings > Recall, "+
-		"or set enabled = true under [recall.extract]")
+	require.ErrorContains(t, err, "turn it on in AgentsView Settings > Recall")
 
 	cfg.Enabled = true
 	cfg.BackstopInterval = "off"

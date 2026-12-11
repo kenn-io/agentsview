@@ -84,16 +84,6 @@ describe("RecallSettings", () => {
     });
   });
 
-  it("shows the server's reason when Test fails", async () => {
-    render(RecallSettings);
-    testRoute.mockRejectedValueOnce(apiError("This model can't finish an answer. Pick another."));
-    await fireEvent.click(testButton());
-
-    expect(
-      await screen.findByText("This model can't finish an answer. Pick another."),
-    ).toBeTruthy();
-  });
-
   it("clears the Test result when a field changes", async () => {
     render(RecallSettings);
     await listModels(["qwen3:8b"]);

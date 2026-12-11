@@ -62,6 +62,24 @@ describe("RecallCorpusPanel", () => {
   let component: ReturnType<typeof mount> | undefined;
   let fetchMock: ReturnType<typeof vi.fn>;
 
+  function json(body: unknown): Response {
+    return new Response(JSON.stringify(body), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  }
+
+  function overrideFetch(
+    handler: (
+      input: RequestInfo | URL,
+      fallback: (input: RequestInfo | URL) => Promise<Response>,
+    ) => Promise<Response>,
+  ) {
+    const fallback = fetchMock as unknown as (input: RequestInfo | URL) => Promise<Response>;
+    fetchMock = vi.fn((input: RequestInfo | URL) => handler(input, fallback));
+    vi.stubGlobal("fetch", fetchMock);
+  }
+
   // Opens the refresh control's timeline and returns its row labels and
   // total duration.
   async function queryTimeline(): Promise<{ names: string[]; total: string }> {
@@ -438,16 +456,10 @@ describe("RecallCorpusPanel", () => {
     { name: "after the list loads", slow: false },
     { name: "while the list is loading", slow: true },
   ])("updates extraction progress $name", async ({ slow }) => {
-    const defaultFetch = fetchMock as unknown as (input: RequestInfo | URL) => Promise<Response>;
     let statusRequests = 0;
     let entryRequests = 0;
     const slowEntries: { release: () => void } = { release: () => {} };
-    const json = (body: unknown) =>
-      new Response(JSON.stringify(body), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      });
-    fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    overrideFetch(async (input, defaultFetch) => {
       const url = requestUrl(input);
       if (url.includes("/recall/extraction/status")) {
         statusRequests++;
@@ -467,7 +479,6 @@ describe("RecallCorpusPanel", () => {
       }
       return defaultFetch(input);
     });
-    vi.stubGlobal("fetch", fetchMock);
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
     try {
       component = mount(RecallCorpusPanel, { target: document.body });
@@ -490,15 +501,9 @@ describe("RecallCorpusPanel", () => {
   });
 
   it("reloads entries on a poll when the active generation changes with the same count", async () => {
-    const defaultFetch = fetchMock as unknown as (input: RequestInfo | URL) => Promise<Response>;
     let statusRequests = 0;
     let entryRequests = 0;
-    const json = (body: unknown) =>
-      new Response(JSON.stringify(body), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      });
-    fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    overrideFetch(async (input, defaultFetch) => {
       const url = requestUrl(input);
       if (url.includes("/recall/extraction/status")) {
         statusRequests++;
@@ -514,7 +519,6 @@ describe("RecallCorpusPanel", () => {
       }
       return defaultFetch(input);
     });
-    vi.stubGlobal("fetch", fetchMock);
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
     try {
       component = mount(RecallCorpusPanel, { target: document.body });
@@ -529,21 +533,16 @@ describe("RecallCorpusPanel", () => {
   });
 
   it("retries a failed first page of entries on the next poll", async () => {
-    const defaultFetch = fetchMock as unknown as (input: RequestInfo | URL) => Promise<Response>;
     let entryRequests = 0;
-    fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    overrideFetch(async (input, defaultFetch) => {
       const url = requestUrl(input);
       if (url.includes("/recall/entries?")) {
         entryRequests++;
         if (entryRequests === 1) return new Response("unavailable", { status: 503 });
-        return new Response(JSON.stringify(entryList(true)), {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        });
+        return json(entryList(true));
       }
       return defaultFetch(input);
     });
-    vi.stubGlobal("fetch", fetchMock);
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
     try {
       component = mount(RecallCorpusPanel, { target: document.body });
@@ -558,15 +557,9 @@ describe("RecallCorpusPanel", () => {
   });
 
   it("lets a slow status poll finish instead of cancelling it on the next tick", async () => {
-    const defaultFetch = fetchMock as unknown as (input: RequestInfo | URL) => Promise<Response>;
     let statusRequests = 0;
     const slowPoll: { release: () => void } = { release: () => {} };
-    const json = (body: unknown) =>
-      new Response(JSON.stringify(body), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      });
-    fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    overrideFetch(async (input, defaultFetch) => {
       const url = requestUrl(input);
       if (url.includes("/recall/extraction/status")) {
         statusRequests++;
@@ -580,7 +573,6 @@ describe("RecallCorpusPanel", () => {
       if (url.includes("/recall/entries?")) return json(entryList(false));
       return defaultFetch(input);
     });
-    vi.stubGlobal("fetch", fetchMock);
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
     try {
       component = mount(RecallCorpusPanel, { target: document.body });
@@ -813,7 +805,6 @@ describe("RecallCorpusPanel", () => {
     { name: "refreshes the first page", paged: false },
     { name: "keeps pages the user loaded", paged: true },
   ])("$name on a status poll", async ({ paged }) => {
-    const defaultFetch = fetchMock as unknown as (input: RequestInfo | URL) => Promise<Response>;
     const progressUrls: string[] = [];
     let statusRequests = 0;
     const row = (id: string, title: string) => ({
@@ -827,29 +818,25 @@ describe("RecallCorpusPanel", () => {
       project: "agentsview",
       agent: "codex",
     });
-    fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    overrideFetch(async (input, defaultFetch) => {
       const url = requestUrl(input);
       if (url.includes("/recall/extraction/status")) statusRequests++;
       if (url.includes("/recall/extraction/progress")) {
         progressUrls.push(url);
         const second = url.includes("cursor=page-2");
-        return new Response(
-          JSON.stringify({
-            generation_fingerprint: "generation-active",
-            progress: second
-              ? [row("s2", "Second page session")]
-              : [
-                  row("s1", "First page session"),
-                  ...Array.from({ length: 49 }, (_, i) => row(`f${i}`, `Filler ${i}`)),
-                ],
-            ...(second ? {} : { next_cursor: "page-2" }),
-          }),
-          { status: 200, headers: { "Content-Type": "application/json" } },
-        );
+        return json({
+          generation_fingerprint: "generation-active",
+          progress: second
+            ? [row("s2", "Second page session")]
+            : [
+                row("s1", "First page session"),
+                ...Array.from({ length: 49 }, (_, i) => row(`f${i}`, `Filler ${i}`)),
+              ],
+          ...(second ? {} : { next_cursor: "page-2" }),
+        });
       }
       return defaultFetch(input);
     });
-    vi.stubGlobal("fetch", fetchMock);
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
     const button = (label: string) =>
       Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find(
