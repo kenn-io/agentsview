@@ -110,7 +110,8 @@
     try {
       await EmbeddingsService.postApiV1EmbeddingsBuild({});
     } catch (e) {
-      // 409 means a build is already running; the refresh below shows it.
+      // 409 means a build is running or builds are paused for a server switch.
+      // Neither is shown as a failure, matching the search palette.
       if (!(e instanceof ApiError && e.status === 409)) {
         showFlash(failureMessage(e), { tone: "danger" });
       }
