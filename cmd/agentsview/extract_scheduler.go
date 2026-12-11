@@ -312,16 +312,9 @@ func enableExtractScan(
 // a terminal backfill. Stamps are unordered hashes, so a session under any
 // other stamp may come from rules newer than this binary; it stays as it is
 // and out of extraction.
-//
-// Each call resumes after the last session the previous one attempted, so a
-// page of sessions that fail to scan cannot hold back the ones behind it. A
-// failed session stays unscanned; the scan returns to the start once it
-// reaches the end, and tries it again then. A failed or canceled scan leaves
-// the position where it was.
 func fullSecretScan(
 	engine *sync.Engine, cfg config.RecallExtractConfig, quiet time.Duration,
 ) func(context.Context) (bool, error) {
-	var after, afterKey string
 	return func(ctx context.Context) (bool, error) {
 		sum, err := engine.ScanSecrets(ctx, sync.SecretScanInput{
 			Backfill:         true,
@@ -330,21 +323,11 @@ func fullSecretScan(
 			ExcludeProjects:  cfg.ExcludeProjects,
 			ExcludeAutomated: true,
 			Limit:            extractScanPage,
-			AfterID:          after,
-			AfterSortKey:     afterKey,
 			// Findings stamped by rules this binary can't order against its
 			// own may be newer; leave those sessions as they are.
 			ReplaceableVersions: secrets.ReplaceableRulesVersions(),
 		}, nil)
-		if err != nil {
-			return false, err
-		}
-		if sum.Visited < extractScanPage {
-			after, afterKey = "", ""
-			return false, nil
-		}
-		after, afterKey = sum.LastID, sum.LastSortKey
-		return true, nil
+		return sum.Scanned == extractScanPage, err
 	}
 }
 
