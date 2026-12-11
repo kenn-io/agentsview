@@ -165,9 +165,13 @@ func TestWarnStaleChromeLauncherMissingProgram(t *testing.T) {
 	log.SetOutput(&output)
 	t.Cleanup(func() { log.SetOutput(previous) })
 	warnStaleChromeLauncher(dir, "socket")
-	assert.Contains(t, output.String(), program+" is unavailable")
+	assert.Contains(t, output.String(), program+" no longer exists")
 	assert.Contains(t, output.String(), "agentsview source chrome setup")
 	assert.NotContains(t, output.String(), "different socket")
+	output.Reset()
+	warnStaleChromeLauncher(dir, "other socket")
+	assert.Contains(t, output.String(), "different socket")
+	assert.NotContains(t, output.String(), "no longer exists")
 }
 
 func TestChromeHostRelay(t *testing.T) {

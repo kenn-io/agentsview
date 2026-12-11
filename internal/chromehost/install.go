@@ -9,8 +9,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 
-	"github.com/google/shlex"
 	"go.kenn.io/kit/safefileio"
 )
 
@@ -35,44 +35,45 @@ func MissingProgram(dataDir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return MissingLauncherProgram(string(launcher)), nil
+	socket, err := SocketPath(dataDir)
+	if err != nil {
+		return "", err
+	}
+	return MissingLauncherProgram(string(launcher), socket), nil
 }
 
-// MissingLauncherProgram reports an unstatable program in a generated launcher.
-func MissingLauncherProgram(launcher string) string {
-	program := launcherProgram(launcher, runtime.GOOS)
+// MissingLauncherProgram reports a missing program in a generated launcher.
+func MissingLauncherProgram(launcher, socket string) string {
+	return missingLauncherProgram(launcher, socket, runtime.GOOS)
+}
+
+func missingLauncherProgram(launcher, socket, platform string) string {
+	program := launcherProgram(launcher, socket, platform)
 	if program != "" {
-		if _, err := os.Stat(program); err != nil {
+		if _, err := os.Stat(program); errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 			return program
 		}
 	}
 	return ""
 }
 
-func launcherProgram(launcher, platform string) string {
-	var program, socket string
+func launcherProgram(launcher, socket, platform string) string {
+	empty := BuildLauncher("", socket, platform)
+	quotedEmpty := launcherArg("", platform)
+	prefix, suffix, _ := strings.Cut(empty, quotedEmpty)
+	middle, ok := strings.CutPrefix(launcher, prefix)
+	if !ok {
+		return ""
+	}
+	middle, ok = strings.CutSuffix(middle, suffix)
+	if !ok || len(middle) < 2 {
+		return ""
+	}
+	var program string
 	if platform == "windows" {
-		line, ok := strings.CutPrefix(launcher, "@echo off\r\n\"")
-		if !ok {
-			return ""
-		}
-		program, line, ok = strings.Cut(line, "\" chrome-host --socket \"")
-		if !ok || !strings.HasSuffix(line, "\"\r\n") {
-			return ""
-		}
-		socket = strings.TrimSuffix(line, "\"\r\n")
-		program = strings.ReplaceAll(program, "%%", "%")
-		socket = strings.ReplaceAll(socket, "%%", "%")
+		program = strings.ReplaceAll(middle[1:len(middle)-1], "%%", "%")
 	} else {
-		line, ok := strings.CutPrefix(launcher, "#!/bin/sh\nexec ")
-		if !ok {
-			return ""
-		}
-		args, err := shlex.Split(line)
-		if err != nil || len(args) != 4 || args[1] != "chrome-host" || args[2] != "--socket" {
-			return ""
-		}
-		program, socket = args[0], args[3]
+		program = strings.ReplaceAll(middle[1:len(middle)-1], "'\"'\"'", "'")
 	}
 	if program == "" || BuildLauncher(program, socket, platform) != launcher {
 		return ""

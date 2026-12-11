@@ -14,9 +14,11 @@ func TestMissingProgram(t *testing.T) {
 	dir := t.TempDir()
 	program := filepath.Join(dir, "bin's agentsview")
 	path := LauncherPath(dir)
+	socket, err := SocketPath(dir)
+	require.NoError(t, err)
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
 	write := func(body string) { t.Helper(); require.NoError(t, os.WriteFile(path, []byte(body), 0o600)) }
-	write(BuildLauncher(program, "socket", runtime.GOOS))
+	write(BuildLauncher(program, socket, runtime.GOOS))
 	got, err := MissingProgram(dir)
 	require.NoError(t, err)
 	assert.Equal(t, program, got)
@@ -24,7 +26,7 @@ func TestMissingProgram(t *testing.T) {
 	got, err = MissingProgram(dir)
 	require.NoError(t, err)
 	assert.Empty(t, got)
-	write(BuildLauncher(program, "socket", runtime.GOOS) + "# custom\n")
+	write(BuildLauncher(program, socket, runtime.GOOS) + "# custom\n")
 	got, err = MissingProgram(dir)
 	require.NoError(t, err)
 	assert.Empty(t, got)
@@ -33,17 +35,55 @@ func TestMissingProgram(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, got)
 	if runtime.GOOS != "windows" {
-		write(BuildLauncher(filepath.Join(program, "child"), "socket", runtime.GOOS))
+		write(BuildLauncher(filepath.Join(program, "child"), socket, runtime.GOOS))
 		got, err = MissingProgram(dir)
 		require.NoError(t, err)
 		assert.Equal(t, filepath.Join(program, "child"), got)
 	}
 }
 
-func TestLauncherProgramWindows(t *testing.T) {
-	program := `C:\bin 100%\agentsview.exe`
-	assert.Equal(t, program, launcherProgram(BuildLauncher(program, `C:\data 100%\host.sock`, "windows"), "windows"))
-	assert.Empty(t, launcherProgram(BuildLauncher(program, "socket", "windows")+"custom", "windows"))
+func TestMissingLauncherProgram(t *testing.T) {
+	dir := t.TempDir()
+	socket, err := SocketPath(dir)
+	require.NoError(t, err)
+	present := filepath.Join(dir, "present")
+	require.NoError(t, os.WriteFile(present, nil, 0o600))
+	unreadable := filepath.Join(dir, "unreadable")
+	require.NoError(t, os.Mkdir(unreadable, 0o700))
+	require.NoError(t, os.Chmod(unreadable, 0))
+	t.Cleanup(func() { assert.NoError(t, os.Chmod(unreadable, 0o700)) })
+	for _, platform := range []string{"linux", "windows"} {
+		for _, tt := range []struct {
+			name, program, launcherSocket, suffix string
+			missing, unixOnly, permission         bool
+		}{
+			{name: "present", program: present, launcherSocket: socket},
+			{name: "missing quoted", program: filepath.Join(dir, "bin's 100%"), launcherSocket: socket, missing: true},
+			{name: "non UTF-8", program: filepath.Join(dir, "bin\xff"), launcherSocket: socket, missing: true, unixOnly: true},
+			{name: "parent is file", program: filepath.Join(present, "child"), launcherSocket: socket, missing: true},
+			{name: "unreadable parent", program: filepath.Join(unreadable, "child"), launcherSocket: socket, permission: true},
+			{name: "different socket", program: filepath.Join(dir, "missing"), launcherSocket: socket + "-other"},
+			{name: "edited", program: filepath.Join(dir, "missing"), launcherSocket: socket, suffix: "custom"},
+		} {
+			t.Run(platform+"/"+tt.name, func(t *testing.T) {
+				if tt.unixOnly && runtime.GOOS == "windows" {
+					t.Skip("Windows paths are Unicode")
+				}
+				if tt.permission {
+					_, err := os.Stat(tt.program)
+					if !os.IsPermission(err) {
+						t.Skip("filesystem does not enforce directory permissions")
+					}
+				}
+				launcher := BuildLauncher(tt.program, tt.launcherSocket, platform) + tt.suffix
+				want := ""
+				if tt.missing {
+					want = tt.program
+				}
+				assert.Equal(t, want, missingLauncherProgram(launcher, socket, platform))
+			})
+		}
+	}
 }
 
 func TestLauncher(t *testing.T) {
