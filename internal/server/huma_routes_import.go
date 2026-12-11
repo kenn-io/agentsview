@@ -117,20 +117,10 @@ type chromeSetupOutput struct {
 	}
 }
 
-func (s *Server) chromeSetupAvailable() error {
-	if s.db.ReadOnly() {
-		return apiError(http.StatusNotImplemented, "import not available in read-only mode")
-	}
-	// Replica servers have no archive to set Chrome up for.
-	if s.chrome.setup == nil {
-		return apiError(http.StatusNotImplemented, "Chrome setup is not available from this server")
-	}
-	return nil
-}
-
 func (s *Server) humaChromeSetup(_ context.Context, _ *struct{}) (*chromeSetupOutput, error) {
-	if err := s.chromeSetupAvailable(); err != nil {
-		return nil, err
+	// Replica and read-only servers have no archive to set Chrome up for.
+	if s.chrome.setup == nil || s.db.ReadOnly() {
+		return nil, apiError(http.StatusNotImplemented, "Chrome setup is not available from this server")
 	}
 	folder, err := s.chrome.setup()
 	if err != nil {
