@@ -224,6 +224,7 @@
     chromeSetup = { running: true, folder: chromeSetup.folder };
     try {
       const { folder } = await ImportService.postApiV1ImportClaudeAiChrome();
+      await refreshChrome();
       if (run === chromeSetupRun) chromeSetup = { running: false, folder };
     } catch (e) {
       if (run === chromeSetupRun) chromeSetup = { running: false, folder: chromeSetup.folder, error: e instanceof Error ? e.message : String(e) };
@@ -567,7 +568,7 @@
           {#snippet actions()}
             {#if chromeState === "signed-out"}
               <Chip size="xs" tone="warning">{m.import_sync_status_signed_out()}</Chip>
-            {:else if chromeState === "extension-update"}
+            {:else if chromeState === "extension-update" && (chromeStatus?.launcher_program_missing || !chromeSetup.folder)}
               <Chip size="xs" tone="warning">{m.import_sync_status_update()}</Chip>
             {:else if chromeState === "disconnected"}
               <Chip size="xs" tone="muted">{m.import_sync_status_disconnected()}</Chip>
@@ -590,12 +591,12 @@
             {#if activeHost}
               <p class="hint">{m.import_claude_desktop_note()}</p>
             {:else if chromeState === "disconnected"}
-              <p class="hint">{chromeStatus?.launcher_program_missing && !chromeSetup.folder ? m.import_sync_launcher_missing() : m.import_sync_open_chrome()}</p>
+              <p class="hint">{chromeStatus?.launcher_program_missing ? m.import_sync_launcher_missing() : m.import_sync_open_chrome()}</p>
             {:else if chromeState === "connected"}
               <p class="hint">{m.import_sync_tab_note({ site: platform.site })}</p>
             {:else if chromeState === "signed-out"}
               <p class="hint">{m.import_sync_signed_out({ site: platform.site })}</p>
-            {:else if chromeState === "extension-update" && !chromeSetup.folder}
+            {:else if chromeState === "extension-update" && (chromeStatus?.launcher_program_missing || !chromeSetup.folder)}
               <p class="hint">{chromeStatus?.launcher_program_missing ? m.import_sync_launcher_missing() : m.import_sync_update_app()}</p>
             {/if}
             {#if !activeHost && chromeSetup.folder}
