@@ -147,7 +147,7 @@ func TestChromeSetupAppImage(t *testing.T) {
 		t.Setenv("APPIMAGE", filepath.Join(t.TempDir(), "missing.AppImage"))
 		t.Setenv("APPDIR", appdir)
 		dir := t.TempDir()
-		_, err := setupChrome(dir, t.TempDir(), filepath.Join(appdir, "agentsview"), assets, func(string) error { t.Fatal("unexpected registration"); return nil })
+		_, err := setupChrome(dir, t.TempDir(), filepath.Join(appdir, "agentsview"), assets, func(string) error { require.FailNow(t, "unexpected registration"); return nil })
 		require.ErrorContains(t, err, "no longer exists")
 		_, err = os.Stat(filepath.Join(dir, "chrome"))
 		assert.ErrorIs(t, err, os.ErrNotExist)

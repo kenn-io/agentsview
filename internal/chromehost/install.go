@@ -62,7 +62,7 @@ func programMissing(err error) bool {
 func CheckProgram(program string) error {
 	if _, err := os.Stat(program); err != nil {
 		if programMissing(err) {
-			return errors.New("AgentsView is running from a program that no longer exists. Quit it, stop the background server (`agentsview serve stop`, or restart your computer), and open it from where it is now.")
+			return errors.New("AgentsView is running from a program that no longer exists. Quit it, stop the background server (`agentsview serve stop`, or restart your computer), and open it from where it is now")
 		}
 		return err
 	}
