@@ -42,14 +42,19 @@ func (s *Store) ListFrictionFindings(
 	}
 	limitParam := pb.add(limit + 1)
 	offsetParam := pb.add(offset)
-	rows, err := s.pg.QueryContext(ctx, `
+	retryCols, retryJoin := db.FrictionRetrySQL(false)
+	rows, err := s.pg.QueryContext(ctx, `WITH page AS (
+			SELECT ff.*, s.agent,
+				(s.friction_rules_version <> '' AND s.friction_rules_version = ff.rules_version) AS finding_current
+			FROM friction_findings ff JOIN sessions s ON s.id = ff.session_id
+			WHERE `+strings.Join(preds, " AND ")+`
+			ORDER BY ff.session_id, ff.seq, ff.id LIMIT `+limitParam+` OFFSET `+offsetParam+`
+		)
 		SELECT ff.session_id, ff.kind, ff.detector, ff.message_ordinal,
 			ff.call_index, ff.tool_name, ff.label, ff.text, ff.evidence,
-			ff.title, ff.fingerprint, ff.occurred_at, ff.seq, ff.rules_version
-		FROM friction_findings ff JOIN sessions s ON s.id = ff.session_id
-		WHERE `+strings.Join(preds, " AND ")+`
-		ORDER BY ff.session_id, ff.seq, ff.id
-		LIMIT `+limitParam+` OFFSET `+offsetParam, pb.args...)
+			ff.title, ff.fingerprint, ff.occurred_at, ff.seq, ff.rules_version, `+retryCols+`
+		FROM page ff `+retryJoin+`
+		ORDER BY ff.session_id, ff.seq, ff.id`, pb.args...)
 	if err != nil {
 		return nil, "", fmt.Errorf("listing friction findings: %w", err)
 	}
@@ -57,17 +62,19 @@ func (s *Store) ListFrictionFindings(
 	out := make([]db.FrictionFinding, 0, limit+1)
 	for rows.Next() {
 		var (
-			r                  db.FrictionFinding
-			ordinal, callIndex sql.NullInt64
-			occurred           sql.NullTime
+			r                        db.FrictionFinding
+			ordinal, callIndex       sql.NullInt64
+			retryOrdinal, retryIndex sql.NullInt64
+			occurred                 sql.NullTime
 		)
 		if err := rows.Scan(&r.SessionID, &r.Kind, &r.Detector, &ordinal,
 			&callIndex, &r.ToolName, &r.Label, &r.Text, &r.Evidence,
-			&r.Title, &r.Fingerprint, &occurred, &r.Seq, &r.RulesVersion); err != nil {
+			&r.Title, &r.Fingerprint, &occurred, &r.Seq, &r.RulesVersion, &retryOrdinal, &retryIndex); err != nil {
 			return nil, "", fmt.Errorf("scanning friction finding: %w", err)
 		}
 		r.MessageOrdinal = pgNullIntPtr(ordinal)
 		r.CallIndex = pgNullIntPtr(callIndex)
+		r.Retry = db.FrictionRetryPosition(retryOrdinal, retryIndex)
 		if occurred.Valid {
 			r.OccurredAt = new(occurred.Time.UTC())
 		}
