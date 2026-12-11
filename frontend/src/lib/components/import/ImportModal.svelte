@@ -577,7 +577,7 @@
               {#if needsSetup}
                 <Button size="sm" label={m.import_sync_setup()} tone={chromeSetup.folder ? "neutral" : "info"} surface={chromeSetup.folder ? "outline" : "soft"} busy={chromeSetup.running} onclick={setUpChrome} />
               {/if}
-              <Button size="sm" label={m.import_sync()} tone={chromeState === "signed-out" || needsSetup ? "neutral" : "info"} surface={chromeState === "signed-out" || needsSetup ? "outline" : "soft"} disabled={syncDisabled} onclick={() => sync(syncProvider)} />
+              <Button size="sm" label={m.import_sync()} tone={chromeState === "signed-out" || (needsSetup && !chromeSetup.folder) ? "neutral" : "info"} surface={chromeState === "signed-out" || (needsSetup && !chromeSetup.folder) ? "outline" : "soft"} disabled={syncDisabled} onclick={() => sync(syncProvider)} />
             {/if}
           {/snippet}
           <div class="chrome-body">
@@ -589,10 +589,10 @@
               <p class="hint">{m.import_sync_tab_note({ site: platform.site })}</p>
             {:else if chromeState === "signed-out"}
               <p class="hint">{m.import_sync_signed_out({ site: platform.site })}</p>
-            {:else if chromeState === "extension-update"}
+            {:else if chromeState === "extension-update" && !chromeSetup.folder}
               <p class="hint">{m.import_sync_update_app()}</p>
             {/if}
-            {#if !activeHost && chromeSetup.folder}
+            {#if needsSetup && chromeSetup.folder}
               <div class="chrome-folder">
                 <p class="hint">{m.import_sync_extension_folder()}</p>
                 <CopyCommand command={chromeSetup.folder} width="fill" ariaLabel={m.import_sync_copy_folder()} copiedLabel={m.common_copied()} failedLabel={m.common_copy_failed()} />
