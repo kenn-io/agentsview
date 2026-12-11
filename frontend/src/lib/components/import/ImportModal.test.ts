@@ -502,6 +502,54 @@ it("keeps the extension update step after close and reopen", async () => {
   expect(screen.queryByText(/Load unpacked/)).toBeNull();
 });
 
+async function failsWithUpdate(start: "Claude.ai" | "ChatGPT") {
+  syncBrowser.mockRejectedValueOnce(
+    new ApiError(0, "Server error text", "chrome_host_update_required"),
+  );
+  const p = props();
+  const view = render(ImportModal, p);
+  await fireEvent.click(screen.getByRole("button", { name: start }));
+  await clickSync();
+  await waitFor(() => expect(screen.getByText("Update needed")).toBeTruthy());
+  return { p, view };
+}
+
+it.each(["claude-ai", "chatgpt"] as const)(
+  "keeps the extension update step after reopening on %s",
+  async (initialProvider) => {
+    const { p, view } = await failsWithUpdate("Claude.ai");
+    await view.rerender({ ...p, open: false });
+    await view.rerender({ ...p, open: true, initialProvider });
+    await tick();
+    expect(screen.getByText("Update needed")).toBeTruthy();
+    const site = initialProvider === "chatgpt" ? "chatgpt.com" : "claude.ai";
+    expect(screen.queryByText(m.import_sync_signed_out({ site }))).toBeNull();
+    await clickSync();
+    expect(syncBrowser.mock.calls.map((call) => call[0])).toEqual(["claude-ai", initialProvider]);
+  },
+);
+
+it("keeps the extension update step after switching provider", async () => {
+  await failsWithUpdate("Claude.ai");
+  await fireEvent.click(screen.getByRole("button", { name: "ChatGPT" }));
+  await tick();
+  expect(screen.getByText("Update needed")).toBeTruthy();
+  await clickSync();
+  expect(syncBrowser.mock.calls.map((call) => call[0])).toEqual(["claude-ai", "chatgpt"]);
+});
+
+it("hides the extension update step for the desktop account", async () => {
+  getBrowserHost.mockReturnValue(host);
+  await failsWithUpdate("ChatGPT");
+  await fireEvent.click(screen.getByRole("button", { name: "Claude.ai" }));
+  await tick();
+  expect(screen.getByText("Account")).toBeTruthy();
+  expect(screen.queryByText("Update needed")).toBeNull();
+  await fireEvent.click(screen.getByRole("button", { name: "ChatGPT" }));
+  await tick();
+  expect(screen.getByText("Update needed")).toBeTruthy();
+});
+
 it("clears a Sync conflict after closing while status hangs", async () => {
   syncBrowser.mockRejectedValueOnce(
     new ApiError(409, "Server conflict text", "chrome_sync_running"),
