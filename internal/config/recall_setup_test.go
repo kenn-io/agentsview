@@ -19,6 +19,8 @@ func recallSetupConfig(t *testing.T, content string) Config {
 	cfg, err := Default()
 	require.NoError(t, err)
 	cfg.DataDir = testutil.PrivateTempDir(t)
+	// A group-writable umask would make the folder one, which startup rejects.
+	require.NoError(t, os.Chmod(cfg.DataDir, 0o700))
 	if content != "" {
 		require.NoError(t, os.WriteFile(cfg.configPath(), []byte(content), 0o600))
 	}
@@ -286,4 +288,33 @@ func TestSaveRecallExtractLeavesHandWrittenKeyFile(t *testing.T) {
 	require.NoError(t, cfg.SaveRecallExtract(RecallExtractSetup{Enabled: true, Model: "m", APIKey: new("typed")}))
 	assert.FileExists(t, keyFile)
 	assert.Equal(t, "typed", serverKey(t, reloadRecall(t, cfg), "box"))
+}
+
+func TestSaveRecallExtractRejectsKeyFileStartupWouldReject(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX permission bits")
+	}
+	cfg := recallSetupConfig(t, "")
+	require.NoError(t, cfg.SaveRecallExtract(localSetup(new("first"))))
+	before, err := os.ReadFile(cfg.configPath())
+	require.NoError(t, err)
+	oldFiles := recallKeyFiles(t, cfg)
+	require.Len(t, oldFiles, 1)
+
+	// Startup refuses a key file under a group-writable folder, such as a
+	// home folder with mode 775.
+	parent := filepath.Dir(cfg.DataDir)
+	info, err := os.Stat(parent)
+	require.NoError(t, err)
+	require.NoError(t, os.Chmod(parent, 0o775))
+	t.Cleanup(func() { _ = os.Chmod(parent, info.Mode().Perm()) })
+
+	err = cfg.SaveRecallExtract(localSetup(new("second")))
+	require.ErrorIs(t, err, ErrInvalidRecallSetup)
+
+	after, err := os.ReadFile(cfg.configPath())
+	require.NoError(t, err)
+	assert.Equal(t, string(before), string(after))
+	assert.Equal(t, oldFiles, recallKeyFiles(t, cfg))
+	assert.Equal(t, "first", serverKey(t, cfg.Recall.Extract, "settings"))
 }

@@ -583,9 +583,12 @@ func (c *Config) SaveRecallExtract(in RecallExtractSetup) error {
 				return fmt.Errorf("writing recall API key: %w", err)
 			}
 			server["api_key_file"] = keyFile
-			saved := candidate.Servers[name]
-			saved.APIKeyFile, saved.apiKey = keyFile, *in.APIKey
-			candidate.Servers[name] = saved
+			// Startup rejects a key file in an unsafe location, so read the
+			// file back the way startup does before committing the config.
+			if candidate, err = c.recallExtractCandidate(existing); err != nil {
+				_ = os.Remove(keyFile)
+				return invalidRecallSetupError{err}
+			}
 		}
 		if err := c.writeConfigMap(existing); err != nil {
 			if keyFile != "" {
