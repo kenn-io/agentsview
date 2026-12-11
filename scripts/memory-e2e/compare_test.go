@@ -276,7 +276,7 @@ func TestExecuteAgentDropsInheritedAgentsViewSettings(t *testing.T) {
 	t.Setenv("AGENTSVIEW_MEMORY_SERVER", "http://ambient.invalid")
 	t.Setenv("AGENTSVIEW_DATA_DIR", "/ambient/data")
 	stdout, _, err := executeAgent(
-		context.Background(), "", []string{"AGENTSVIEW_DATA_DIR=/scratch/data"},
+		t.Context(), "", []string{"AGENTSVIEW_DATA_DIR=/scratch/data"},
 		"sh", "-c", `printf '%s|%s' "$AGENTSVIEW_MEMORY_SERVER" "$AGENTSVIEW_DATA_DIR"`,
 	)
 	require.NoError(t, err)

@@ -32,9 +32,11 @@ func indexedArchive(t *testing.T) (string, string) {
 	require.NoError(t, os.Symlink(outside, filepath.Join(realHome, ".claude/projects/ext")))
 	// A link to a broad directory holds one indexed session directory and an
 	// unrelated one; a link inside a linked directory leads to a third.
-	for _, rel := range []string{"broad/sess/b.jsonl", "broad/sess/b-result.txt", "broad/other/unrelated.txt", "nested/n.jsonl", "nested/n-result.txt",
+	for _, rel := range []string{
+		"broad/sess/b.jsonl", "broad/sess/b-result.txt", "broad/other/unrelated.txt", "nested/n.jsonl", "nested/n-result.txt",
 		"skipdir/empty.jsonl", "skipdir/skip-result.txt", "faildir/bad.jsonl", "faildir/bad-result.txt",
-		"subdir/agent-1.jsonl", "subdir/sub-result.txt", "virtdir/sessions.db", "virtdir/virt-result.txt"} {
+		"subdir/agent-1.jsonl", "subdir/sub-result.txt", "virtdir/sessions.db", "virtdir/virt-result.txt",
+	} {
 		path := filepath.Join(root, filepath.FromSlash(rel))
 		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
 		require.NoError(t, os.WriteFile(path, []byte("x"), 0o600))
