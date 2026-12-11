@@ -310,12 +310,9 @@ test.describe("phone top bar", () => {
       await page.goto("/sessions");
       await tapHeaderActions(page);
 
-      // Theme and Settings move into the menu at phone widths.
       const bar = page.locator(".kit-top-bar");
       await bar.getByRole("button", { name: "More actions" }).tap();
-      await expect(page.getByRole("menuitem", { name: "Toggle theme" })).toBeVisible();
-      await page.getByRole("menuitem", { name: "Settings" }).tap();
-      await expect(page).toHaveURL(/\/settings/);
+      await expect(page.getByRole("menuitem", { name: "Import conversations" })).toBeVisible();
     });
   }
 
@@ -345,18 +342,6 @@ test.describe("phone top bar", () => {
     await tapHeaderActions(page);
     await bar.getByRole("button", { name: "More actions" }).tap();
     await expect(page.getByRole("menuitem", { name: "Import conversations" })).toBeVisible();
-  });
-
-  test("keeps Theme and Settings as buttons above 480px", async ({ page }) => {
-    await page.setViewportSize({ width: 560, height: 844 });
-    await page.goto("/sessions");
-    const bar = page.locator(".kit-top-bar");
-    await expect(bar.getByRole("button", { name: "Toggle theme" })).toBeVisible();
-    await expect(bar.getByRole("button", { name: "Settings" })).toBeVisible();
-    await bar.getByRole("button", { name: "More actions" }).tap();
-    await expect(page.getByRole("menuitem", { name: "Import conversations" })).toBeVisible();
-    await expect(page.getByRole("menuitem", { name: "Toggle theme" })).toHaveCount(0);
-    await expect(page.getByRole("menuitem", { name: "Settings" })).toHaveCount(0);
   });
 });
 

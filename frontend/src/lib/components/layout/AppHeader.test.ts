@@ -618,6 +618,10 @@ describe("AppHeader export actions", () => {
   describe("at phone width", () => {
     const original = window.matchMedia;
 
+    beforeEach(() => {
+      sessions.activeSessionId = null;
+    });
+
     afterEach(() => {
       window.matchMedia = original;
     });
@@ -626,7 +630,6 @@ describe("AppHeader export actions", () => {
       document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
 
     it("moves Theme and Settings into More actions", async () => {
-      sessions.activeSessionId = null;
       stubMatchMediaWidth(390);
       component = mount(AppHeader, { target: document.body });
       await tick();
@@ -650,8 +653,10 @@ describe("AppHeader export actions", () => {
       expect(router.route).toBe("settings");
     });
 
-    it("keeps Theme and Settings as buttons on wide screens", async () => {
-      stubMatchMediaWidth(1280);
+    // 560px is above the 480px gate but below kit-ui's 640px compact
+    // breakpoint, so a wider gate fails here.
+    it("keeps Theme and Settings as buttons above 480px", async () => {
+      stubMatchMediaWidth(560);
       component = mount(AppHeader, { target: document.body });
       await tick();
 
