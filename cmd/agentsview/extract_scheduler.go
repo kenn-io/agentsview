@@ -291,16 +291,18 @@ func enableExtractScan(
 // that ended before the quiet period and lack a current scan. Extraction
 // accepts no others, and sync runs only the definite rules. Skipping sessions
 // still inside the quiet period keeps a growing session from being rescanned
-// on every pass.
+// on every pass. Automated sessions are skipped because extraction rejects
+// them.
 func fullSecretScan(
 	engine *sync.Engine, cfg config.RecallExtractConfig, quiet time.Duration,
 ) func(context.Context) error {
 	return func(ctx context.Context) error {
 		_, err := engine.ScanSecrets(ctx, sync.SecretScanInput{
-			Backfill:        true,
-			EndedBefore:     time.Now().Add(-quiet),
-			Projects:        cfg.Projects,
-			ExcludeProjects: cfg.ExcludeProjects,
+			Backfill:         true,
+			EndedBefore:      time.Now().Add(-quiet),
+			Projects:         cfg.Projects,
+			ExcludeProjects:  cfg.ExcludeProjects,
+			ExcludeAutomated: true,
 		}, nil)
 		return err
 	}

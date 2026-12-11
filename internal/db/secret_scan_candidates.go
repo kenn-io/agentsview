@@ -24,6 +24,8 @@ type SecretScanCandidateFilter struct {
 	EndedBefore     time.Time
 	Projects        []string
 	ExcludeProjects []string
+	// ExcludeAutomated skips automated sessions.
+	ExcludeAutomated bool
 }
 
 // SecretScanCandidates returns session IDs needing a secret scan, oldest first
@@ -61,6 +63,9 @@ func (db *DB) SecretScanCandidates(
 	if scope, scopeArgs := projectScopeSQL("project", f.Projects, f.ExcludeProjects); scope != "" {
 		preds = append(preds, scope)
 		args = append(args, scopeArgs...)
+	}
+	if f.ExcludeAutomated {
+		preds = append(preds, "is_automated = 0")
 	}
 	rows, err := db.getReader().QueryContext(ctx,
 		"SELECT id FROM sessions WHERE "+strings.Join(preds, " AND ")+

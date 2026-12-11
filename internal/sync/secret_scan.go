@@ -159,6 +159,8 @@ type SecretScanInput struct {
 	// project names.
 	Projects        []string
 	ExcludeProjects []string
+	// ExcludeAutomated skips automated sessions.
+	ExcludeAutomated bool
 }
 
 // SecretScanProgress is one progress tick.
@@ -200,6 +202,7 @@ func (e *Engine) ScanSecrets(
 		DateFrom: in.DateFrom, DateTo: in.DateTo,
 		EndedBefore: in.EndedBefore,
 		Projects:    in.Projects, ExcludeProjects: in.ExcludeProjects,
+		ExcludeAutomated: in.ExcludeAutomated,
 	})
 	if err != nil {
 		return SecretScanSummary{}, err
