@@ -1595,13 +1595,32 @@ func TestUsageOnlyProjectionKeepsAcceptedPlanVisible(t *testing.T) {
 }
 
 func TestAcceptedPlanSkipsBuiltInPatterns(t *testing.T) {
+	// Rules equal to built-ins survive configuration.
+	SetUserAutomationPrefixes([]string{"# Fix Request"})
+	SetUserAutomationSubstrings([]string{"invoked by roborev to perform this review"})
+	SetUserAutomationExactMatches([]string{"Warmup"})
+	assert.Equal(t, []string{"# Fix Request"}, UserAutomationPrefixes())
+	assert.Len(t, UserAutomationSubstrings(), 1)
+	assert.Equal(t, []string{"Warmup"}, UserAutomationExactMatches())
+	SetUserAutomationPrefixes(nil)
+	SetUserAutomationSubstrings(nil)
+	SetUserAutomationExactMatches(nil)
+
 	SetUserAutomationPrefixes([]string{acceptedPlanWrapper})
 	t.Cleanup(func() { SetUserAutomationPrefixes(nil) })
 	assert.Equal(t, []string{acceptedPlanWrapper}, UserAutomationPrefixes())
-	SetUserAutomationPrefixes([]string{"# Fix Request"})
-	assert.Empty(t, UserAutomationPrefixes(), "other built-in duplicates drop")
 	SetUserAutomationPrefixes(nil)
 	plain := snapshotAutomationPatterns()
+	userSub := "invoked by roborev to perform this review"
+	subRule := automationPatternSnapshot{
+		userSubstrings:     []string{userSub},
+		userSubstringBytes: automationPatternsAsBytes([]string{userSub}),
+	}
+	exactRule := automationPatternSnapshot{userExactMatches: []string{"Warmup"}}
+	otherRule := automationPatternSnapshot{
+		userPrefixes:    []string{"# Fix Request"},
+		userPrefixBytes: automationPatternsAsBytes([]string{"# Fix Request"}),
+	}
 	withRule := automationPatternSnapshot{
 		userPrefixes:    []string{acceptedPlanWrapper},
 		userPrefixBytes: automationPatternsAsBytes([]string{acceptedPlanWrapper}),
@@ -1621,6 +1640,9 @@ func TestAcceptedPlanSkipsBuiltInPatterns(t *testing.T) {
 		{"quoted marker", plain, acceptedPlanWrapper + " invoked by roborev to perform this review", true, false},
 		{"quoted marker, scripted", plain, "x invoked by roborev to perform this review", false, true},
 		{"exact", plain, "Warmup", true, false},
+		{"user substring rule equal to built-in, accepted", subRule, "x " + userSub, true, true},
+		{"user exact rule equal to built-in, accepted", exactRule, "Warmup", true, true},
+		{"user prefix rule equal to built-in, accepted", otherRule, "# Fix Request\nx", true, true},
 	} {
 		assert.Equal(t, tc.want, tc.patterns.matches(tc.text, tc.plan), tc.name)
 		got, conclusive := tc.patterns.verdictFromPrefix([]byte(tc.text), int64(len(tc.text)), tc.plan)

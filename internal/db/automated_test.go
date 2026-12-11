@@ -403,9 +403,9 @@ func TestNormalizeUserPrefixes(t *testing.T) {
 		{"DropDuplicate", []string{"a", "b", "a"}, []string{"a", "b"}},
 		{"DropDuplicateAfterTrim", []string{"a", " a "}, []string{"a"}},
 		{
-			"DropBuiltInOverlap",
+			"KeepsBuiltInOverlap",
 			[]string{"You are a code reviewer.", "novel"},
-			[]string{"novel"},
+			[]string{"You are a code reviewer.", "novel"},
 		},
 		{
 			"PreservesUserOrder",
@@ -415,7 +415,7 @@ func TestNormalizeUserPrefixes(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := normalizeUserAutomationPatterns(tt.in, automatedPrefixes)
+			got := normalizeUserAutomationPatterns(tt.in)
 			assert.Equal(t, tt.want, got,
 				"normalizeUserAutomationPatterns(%q)", tt.in)
 		})
@@ -496,9 +496,9 @@ func TestNormalizeUserSubstrings(t *testing.T) {
 		{"DropDuplicate", []string{"a", "b", "a"}, []string{"a", "b"}},
 		{"DropDuplicateAfterTrim", []string{"a", " a "}, []string{"a"}},
 		{
-			"DropBuiltInOverlap",
+			"KeepsBuiltInOverlap",
 			[]string{"invoked by roborev to perform this review", "novel"},
-			[]string{"novel"},
+			[]string{"invoked by roborev to perform this review", "novel"},
 		},
 		{
 			"PreservesUserOrder",
@@ -508,7 +508,7 @@ func TestNormalizeUserSubstrings(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := normalizeUserAutomationPatterns(tt.in, automatedSubstrings)
+			got := normalizeUserAutomationPatterns(tt.in)
 			assert.Equal(t, tt.want, got,
 				"normalizeUserAutomationPatterns(%q)", tt.in)
 		})
@@ -532,9 +532,9 @@ func TestNormalizeUserExactMatches(t *testing.T) {
 		{"DropDuplicate", []string{"a", "b", "a"}, []string{"a", "b"}},
 		{"DropDuplicateAfterTrim", []string{"a", " a "}, []string{"a"}},
 		{
-			"DropBuiltInOverlap",
+			"KeepsBuiltInOverlap",
 			[]string{"Warmup", "novel"},
-			[]string{"novel"},
+			[]string{"Warmup", "novel"},
 		},
 		{
 			"PreservesUserOrder",
@@ -544,7 +544,7 @@ func TestNormalizeUserExactMatches(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := normalizeUserAutomationPatterns(tt.in, automatedExactMatches)
+			got := normalizeUserAutomationPatterns(tt.in)
 			assert.Equal(t, tt.want, got,
 				"normalizeUserAutomationPatterns(%q)", tt.in)
 		})

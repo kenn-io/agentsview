@@ -93,18 +93,13 @@ var (
 
 // SetUserAutomationPrefixes replaces the user-prefix slice
 // with a normalized copy of the input. Normalization (trim,
-// drop empty, length cap, dedupe within input, drop entries
-// that equal a built-in prefix) happens here so callers can
+// drop empty, length cap, dedupe within input) happens here so callers can
 // pass the raw list straight from config. Pass nil to clear.
 // Idempotent and silent, safe to call from quiet CLI paths
 // (statusline, JSON output). Callers that want a startup
 // summary should read the relevant getter(s).
 func SetUserAutomationPrefixes(prefixes []string) {
-	// A user prefix equal to the wrapper stays: accepted plans skip only the
-	// built-in wrapper prefix, so the user's rule still hides them.
-	builtIns := slices.DeleteFunc(slices.Clone(automatedPrefixes),
-		func(p string) bool { return p == acceptedPlanWrapper })
-	setUserAutomationPatterns(&userPrefixes, prefixes, builtIns)
+	setUserAutomationPatterns(&userPrefixes, prefixes)
 }
 
 // SetUserAutomationSubstrings replaces the user-substring
@@ -112,14 +107,14 @@ func SetUserAutomationPrefixes(prefixes []string) {
 // dedupe, and length rules apply; overlap filtering only
 // removes built-in substrings.
 func SetUserAutomationSubstrings(substrings []string) {
-	setUserAutomationPatterns(&userSubstrings, substrings, automatedSubstrings)
+	setUserAutomationPatterns(&userSubstrings, substrings)
 }
 
 // SetUserAutomationExactMatches replaces the user exact-match
 // slice with a normalized copy of the input. Matching trims
 // the message before comparing against these literals.
 func SetUserAutomationExactMatches(matches []string) {
-	setUserAutomationPatterns(&userExactMatches, matches, automatedExactMatches)
+	setUserAutomationPatterns(&userExactMatches, matches)
 }
 
 // UserAutomationPrefixes returns a copy of the current
@@ -141,8 +136,8 @@ func UserAutomationExactMatches() []string {
 	return copyUserAutomationPatterns(&userExactMatches)
 }
 
-func setUserAutomationPatterns(dst *[]string, in []string, builtIns []string) {
-	cleaned := normalizeUserAutomationPatterns(in, builtIns)
+func setUserAutomationPatterns(dst *[]string, in []string) {
+	cleaned := normalizeUserAutomationPatterns(in)
 	userPatternsMu.Lock()
 	defer userPatternsMu.Unlock()
 	*dst = cleaned
@@ -208,9 +203,9 @@ func automationPatternsAsBytes(patterns []string) [][]byte {
 }
 
 // normalizeUserAutomationPatterns applies the validation rules from the
-// design spec ("Validation behavior" section). Built-in overlap is checked
-// against the category-specific pattern slice directly.
-func normalizeUserAutomationPatterns(in []string, builtIns []string) []string {
+// design spec ("Validation behavior" section). A rule equal to a built-in
+// stays: accepted plans skip built-ins, so only the user's copy still applies.
+func normalizeUserAutomationPatterns(in []string) []string {
 	seen := make(map[string]struct{}, len(in))
 	out := make([]string, 0, len(in))
 	for _, raw := range in {
@@ -219,9 +214,6 @@ func normalizeUserAutomationPatterns(in []string, builtIns []string) []string {
 			continue
 		}
 		if _, dup := seen[s]; dup {
-			continue
-		}
-		if slices.Contains(builtIns, s) {
 			continue
 		}
 		seen[s] = struct{}{}
