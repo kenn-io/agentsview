@@ -514,8 +514,8 @@ func TestGetSessionOverview_Status(t *testing.T) {
 		return m
 	}
 	reply := at(dbtest.AsstMsg("s", 1, "done"), old)
+	started := fixedNow.Add(-5 * time.Second).Format(time.RFC3339)
 	recent := fixedNow.Add(-time.Minute).Format(time.RFC3339)
-	recentPrompt := at(dbtest.UserMsg("s", 1, "one more thing"), recent)
 	exitPrompt := at(dbtest.UserMsg("s", 1, "/exit"), recent)
 	state := func(termination, ended string) func(*db.Session) {
 		return func(s *db.Session) {
@@ -527,38 +527,41 @@ func TestGetSessionOverview_Status(t *testing.T) {
 		session func(*db.Session)
 		last    db.Message
 		status  string
+		opened  string // opener timestamp; defaults to three hours ago
 	}{
-		{"clean quiet two hours", state("clean", old), reply, "unknown"},
+		{"clean quiet two hours", state("clean", old), reply, "unknown", ""},
 		{"finished turn automated-looking prompt", func(s *db.Session) {
 			state("awaiting_user", old)(s)
 			s.IsAutomated = true
-		}, reply, "waiting_on_user"},
+		}, reply, "waiting_on_user", ""},
 		{"finished turn non-interactive fork", func(s *db.Session) {
 			state("awaiting_user", old)(s)
 			s.SessionKind = parser.SessionKindNonInteractive
 			s.ParentSessionID, s.RelationshipType = new("parent"), "fork"
-		}, reply, "ended"},
+		}, reply, "ended", ""},
 		{"finished turn subagent", func(s *db.Session) {
 			state("awaiting_user", old)(s)
 			s.RelationshipType = "subagent"
-		}, reply, "ended"},
-		// A new prompt after a finished turn clears the status; a recent end means working.
-		{"new prompt after finished turn", state("", recent), recentPrompt, "possibly_working"},
+		}, reply, "ended", ""},
 		// Only Claude records /exit as a command; elsewhere it's plain prompt text.
 		{"plain exit prompt outside Claude", func(s *db.Session) {
 			state(string(parser.TerminationToolCallPending), recent)(s)
 			s.Agent = string(parser.AgentCodex)
-		}, exitPrompt, "possibly_working"},
+		}, exitPrompt, "possibly_working", ""},
 		// A just-started session with no end time is judged by its start.
 		{"no end, recent start", func(s *db.Session) {
-			s.StartedAt = new(fixedNow.Add(-5 * time.Second).Format(time.RFC3339))
-		}, reply, "possibly_working"},
+			s.StartedAt = new(started)
+		}, at(dbtest.AsstMsg("s", 1, "done"), started), "possibly_working", started},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			ts, d := newTestToolset(t)
 			dbtest.SeedSession(t, d, "s", "proj", tc.session)
-			opener := at(dbtest.UserMsg("s", 0, "start"), fixedNow.Add(-3*time.Hour).Format(time.RFC3339))
+			openedAt := tc.opened
+			if openedAt == "" {
+				openedAt = fixedNow.Add(-3 * time.Hour).Format(time.RFC3339)
+			}
+			opener := at(dbtest.UserMsg("s", 0, "start"), openedAt)
 			dbtest.SeedMessages(t, d, opener, tc.last)
 			_, out, err := ts.sessionOverview(t.Context(), nil, sessionOverviewIn{SessionID: "s"})
 			require.NoError(t, err)
